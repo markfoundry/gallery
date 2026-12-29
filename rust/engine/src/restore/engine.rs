@@ -261,7 +261,15 @@ type Go = Result<(), Flow>;
 impl RestoreEngine {
     /// Runs the queue as far as it goes and answers the state it ended in. A queue that is not going is left as it is.
     pub fn run(&self) -> RestoreState {
-        let Some(data) = self.queue.load() else { return RestoreState::default() };
+        let data = match self.queue.read() {
+            Ok(Some(data)) => data,
+            Ok(None) => return RestoreState::default(),
+            // The kept folder could not be read now: the queue is still there, so the run pauses (unsaved), never ends.
+            Err(_) => {
+                self.log.w(TAG.into(), "run: the queue could not be read, paused".into());
+                return RestoreState { status: RestoreStatus::PausedSystem, ..RestoreState::default() };
+            }
+        };
         if data.status != RestoreStatus::Going {
             return data.state();
         }

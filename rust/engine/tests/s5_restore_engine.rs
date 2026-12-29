@@ -917,3 +917,19 @@ fn a_resume_keeps_the_reserve_for_what_is_left_of_the_file_and_goes_on_once_ther
     assert_eq!(env.bucket.window_starts(&a.id).iter().filter(|f| **f == 0).count(), 1, "chunk 0 was not fetched again");
     assert!(env.shown_only(&[&a]));
 }
+
+#[test]
+fn a_queue_the_kept_folder_cannot_read_now_pauses_the_run_and_is_not_taken_for_none() {
+    let mut env = Env::new();
+    let a = env.put(1, plain(500, 1));
+    env.begin(&[&a], false);
+    let flaky = common::s5::Flaky::new(env.keep.clone());
+    flaky.fail.store(true, Ordering::SeqCst);
+    let mut engine = env.engine();
+    engine.queue = RestoreQueueFile::new(flaky.clone(), Some(env.stamp.clone()));
+    let end = engine.run();
+    assert_eq!(end.status, RestoreStatus::PausedSystem, "paused, never Idle as if there were no queue (review B R7)");
+    assert!(env.phone.with(|p| p.events.is_empty()));
+    flaky.fail.store(false, Ordering::SeqCst);
+    assert_eq!(engine.run().status, RestoreStatus::Done, "the queue was there all along");
+}

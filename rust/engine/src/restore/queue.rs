@@ -174,19 +174,26 @@ impl RestoreQueueFile {
         self.lock.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// The queue as saved, or `None`: no file, another destination's, another version, or not whole.
+    /// The queue as saved, or `None`: no file, another destination's, another version, not whole, or the kept folder
+    /// could not be read (`read` tells that apart).
     pub fn load(&self) -> Option<QueueData> {
-        let _g = self.guard();
-        self.load_locked()
+        self.read().ok().flatten()
     }
 
-    fn raw(&self) -> Option<Vec<u8>> {
-        self.keep.read(FILE_NAME.to_owned()).ok().flatten()
+    /// The queue as saved, `Ok(None)` when there is none for this view, `Err` when the kept folder could not be read now
+    /// (the queue may well be there: a run then pauses, it never ends as if there were none).
+    pub fn read(&self) -> Result<Option<QueueData>, PortError> {
+        let _g = self.guard();
+        self.read_locked()
+    }
+
+    fn read_locked(&self) -> Result<Option<QueueData>, PortError> {
+        let Some(raw) = self.keep.read(FILE_NAME.to_owned())? else { return Ok(None) };
+        Ok(json::parse_bytes(&raw).ok().and_then(|value| parse(&value, self.stamp.as_deref())))
     }
 
     fn load_locked(&self) -> Option<QueueData> {
-        let value = json::parse_bytes(&self.raw()?).ok()?;
-        parse(&value, self.stamp.as_deref())
+        self.read_locked().ok().flatten()
     }
 
     /// Saves `data` whole. A queue that is gone is not made again (`QueueError::Gone`): only `begin` makes one.
@@ -196,10 +203,17 @@ impl RestoreQueueFile {
     }
 
     fn save_locked(&self, data: &QueueData) -> Result<(), QueueError> {
-        let raw = self.raw().ok_or(QueueError::Gone)?;
+        // Only "is it still there" is asked, one byte, unless the keyless view needs the stamp the file holds. A folder that
+        // cannot be read now is that error, never "the queue was removed".
         let stamped = match &self.stamp {
-            Some(s) => s.clone(),
-            None => stamp_of(&raw).ok_or(QueueError::NoStamp)?,
+            Some(s) => {
+                self.keep.read_range(FILE_NAME.to_owned(), 0, 1).map_err(QueueError::Port)?.ok_or(QueueError::Gone)?;
+                s.clone()
+            }
+            None => {
+                let raw = self.keep.read(FILE_NAME.to_owned()).map_err(QueueError::Port)?.ok_or(QueueError::Gone)?;
+                stamp_of(&raw).ok_or(QueueError::NoStamp)?
+            }
         };
         self.write(data, &stamped)
     }
@@ -260,9 +274,8 @@ impl RestoreQueueFile {
     /// Forgets the queue (through `RestoreJob::clear` or `Repository::forget_local`, which remove its hidden rows first).
     pub fn delete(&self) -> Result<(), PortError> {
         let _g = self.guard();
-        if self.raw().is_none() {
-            return Ok(());
-        }
+        // Asked whether it is there or not (deleting a name that is not there is no error): a folder that cannot be read
+        // now still has the file deleted.
         self.keep.delete(FILE_NAME.to_owned())
     }
 
