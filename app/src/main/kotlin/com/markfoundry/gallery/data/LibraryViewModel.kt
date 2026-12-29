@@ -50,7 +50,7 @@ data class ViewerSession(val items: List<MediaItem>, val index: Int, val restore
 }
 
 /** The app's one viewer session ([LibraryViewModel.viewer]) and the numbers of its openings; the main thread only. */
-class ViewerSessions {
+internal class ViewerSessions {
     private val _session = MutableStateFlow<ViewerSession?>(null)
     val session: StateFlow<ViewerSession?> = _session.asStateFlow()
 
@@ -470,10 +470,10 @@ class LibraryViewModel(private val app: Application) : AndroidViewModel(app) {
     fun endViewer(opening: Long) = sessions.end(opening)
 
     /** [ViewerSessions.pending]. */
-    val pendingOpening: Long? get() = sessions.pending
+    internal val pendingOpening: Long? get() = sessions.pending
 
     /** [ViewerSessions.take]. */
-    fun takeOpening(opening: Long) = sessions.take(opening)
+    internal fun takeOpening(opening: Long) = sessions.take(opening)
 
     override fun onCleared() {
         app.contentResolver.unregisterContentObserver(observer)
