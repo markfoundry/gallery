@@ -1,7 +1,6 @@
 package com.markfoundry.gallery.backup
 
 import com.markfoundry.gallery.domain.BackupSource
-import com.markfoundry.gallery.perf.Reason
 import java.io.IOException
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
@@ -38,8 +37,8 @@ internal sealed interface Attempt {
  * Each upload runs on a thread of its own and only reads the phone and talks to the target ([KeyedTarget.alreadyHas], then [copy]). The run's own
  * thread, the one that calls [run], alone writes the ledger ([record], [leaveAlone]), counts into [tally], reports and asks the pacer
  * ([BackupControl.between]) after each file. The first end decides the run's ending and halts the uploads still in flight; [run] returns (or throws
- * what ended the run, for the engine to word) only once every upload has ended, and an upload that finished meanwhile is still recorded. A pause of
- * the pacer for the battery or the charger is no such end: no file starts after it, and the ones in flight finish.
+ * what ended the run, for the engine to word) only once every upload has ended, and an upload that finished meanwhile is still recorded. A pause
+ * that is [PauseKind.LET_UPLOADS_FINISH] is no such end: no file starts after it, and the ones in flight finish.
  *
  * With a [hasher] (docs/CLOUD_BACKUP.md 13.14), each upload first hashes its file on its own thread, after [KeyedTarget.alreadyHas] and before
  * anything is sent, and asks [KeyedTarget.holderOf]: a file the destination holds already is recorded as a duplicate of that object
@@ -92,11 +91,7 @@ internal class KeyedUploads(
     /** The run is ending: each upload in flight ends at its next chunk, and the target's requests at their next slice ([KeyedTarget.halt]). */
     @Volatile private var halted = false
 
-    /**
-     * The pacer said to leave the phone alone for its battery (battery saver, a low battery, unplugged with "Only while charging"): no file starts
-     * any more, and the ones in flight finish, as a started file always did one at a time (cut, a long video would start again from its first
-     * byte next run). A hot phone or one short of memory is not left with uploads running: those pauses end them.
-     */
+    /** The host paused the run with [PauseKind.LET_UPLOADS_FINISH]: no file starts any more, and the ones in flight finish, as a started file always did one at a time. */
     private var paused = false
 
     /** A file this size or more failed for its size: every bigger one is left alone without a try (as one at a time). */
@@ -163,7 +158,7 @@ internal class KeyedUploads(
                 val held = control.hold()
                 control.notes.paused(why, held)
                 when {
-                    why in LET_FINISH -> paused = true
+                    why == PauseKind.LET_UPLOADS_FINISH -> paused = true
                     held -> endWith(BackupEnd.VaultImportOpen)
                     else -> endWith(BackupEnd.Stopped)
                 }
@@ -328,9 +323,6 @@ internal class KeyedUploads(
 
     private companion object {
         const val POLL_MS = 1_000L
-
-        /** The pauses whose uploads in flight may finish: they ask for the battery, not for a phone that is hot or short of memory. */
-        val LET_FINISH = setOf(Reason.BATTERY_SAVER, Reason.LOW_BATTERY, Reason.NOT_CHARGING)
         const val THREAD_NAME = "backup-upload"
     }
 }

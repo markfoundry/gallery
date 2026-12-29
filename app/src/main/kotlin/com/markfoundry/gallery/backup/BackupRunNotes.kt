@@ -1,7 +1,5 @@
 package com.markfoundry.gallery.backup
 
-import com.markfoundry.gallery.perf.Reason
-
 /**
  * What the engine tells about a run besides its progress, for the log (docs/CLOUD_BACKUP.md 13.15). Every method has an empty default: a
  * run with no log ([None]) costs nothing. Called from the run's own thread only.
@@ -13,8 +11,8 @@ interface BackupRunNotes {
     /** How far the run is: asked often (a poll of the uploads, each file end), says something at most once a minute. */
     fun heartbeat(done: Int, total: Int, bytesDone: Long, inFlight: Int) = Unit
 
-    /** The run ends at a file boundary: [reason] is what the pacer said (the phone's state), else [held] is the Vault hold, else it was a Stop. */
-    fun paused(reason: Reason?, held: Boolean) = Unit
+    /** The run ends at a file boundary: [kind] is what [BackupControl.pausedFor] said (on the phone, the pacer), else [held] is the hold, else it was a Stop. */
+    fun paused(kind: PauseKind?, held: Boolean) = Unit
 
     /** One file of the run ended: the library [id], its size, how long it took, and how it ended ([FILE_COPIED], [FILE_ALREADY], [FILE_FAILED], ...). */
     fun fileEnded(id: Long, sizeBytes: Long, seconds: Long, outcome: String) = Unit

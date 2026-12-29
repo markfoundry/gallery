@@ -4,7 +4,6 @@ import com.markfoundry.gallery.backup.cloud.CloudFull
 import com.markfoundry.gallery.backup.cloud.CloudUnavailable
 import com.markfoundry.gallery.backup.cloud.CloudWhy
 import com.markfoundry.gallery.domain.BackupSource
-import com.markfoundry.gallery.perf.Reason
 import java.io.InputStream
 import java.io.InterruptedIOException
 import java.util.concurrent.CopyOnWriteArrayList
@@ -248,23 +247,22 @@ class KeyedUploadsTest {
     @Test
     fun aPacerThatSaysToLeaveThePhoneAloneEndsTheRunAtThatFile() {
         val target = Scripted(1)
-        val end = uploads(target, BackupControl(between = { false }, pausedFor = { Reason.LOW_BATTERY })) { _, _ -> Attempt.Copied(10) }.run((1L..4L).map { phone.add(it) })
+        val end = uploads(target, BackupControl(between = { false }, pausedFor = { PauseKind.LET_UPLOADS_FINISH })) { _, _ -> Attempt.Copied(10) }.run((1L..4L).map { phone.add(it) })
         assertEquals(BackupEnd.Stopped, end)
         assertEquals(1, tally.done)
         assertEquals("nothing was in flight to halt", emptyList<Boolean>(), target.halts)
     }
 
     @Test
-    fun aPauseForTheBatteryLetsTheUploadsInFlightFinishAndAnyOtherEndsThem() {
-        val letFinish = setOf(Reason.BATTERY_SAVER, Reason.LOW_BATTERY, Reason.NOT_CHARGING)
-        for (reason in Reason.entries + null) {
+    fun aPauseThatLetsUploadsFinishLetsTheOnesInFlightFinishAndAnyOtherEndsThem() {
+        for (kind in PauseKind.entries + null) {
             recorded.clear()
             val target = Scripted(2)
             val asked = CountDownLatch(1)
             val started = CopyOnWriteArrayList<Long>()
-            val finishes = reason in letFinish
+            val finishes = kind == PauseKind.LET_UPLOADS_FINISH
             val end = KeyedUploads(
-                target, BackupControl(between = { asked.countDown(); false }, pausedFor = { reason }), Tally(), { _, _ -> },
+                target, BackupControl(between = { asked.countDown(); false }, pausedFor = { kind }), Tally(), { _, _ -> },
                 copy = { s, shared, _, _ ->
                     started += s.mediaId
                     // The second file is half way up when the pacer is asked after the first.
@@ -276,14 +274,14 @@ class KeyedUploadsTest {
                 },
                 record = { recorded += it.mediaId }, leaveAlone = {}, chunk = 16, pollMs = 20,
             ).run((1L..4L).map { phone.add(it) })
-            assertEquals("$reason", BackupEnd.Stopped, end)
-            assertEquals("$reason: no file started after the pause", setOf(1L, 2L), started.toSet())
+            assertEquals("$kind", BackupEnd.Stopped, end)
+            assertEquals("$kind: no file started after the pause", setOf(1L, 2L), started.toSet())
             if (finishes) {
-                assertEquals("$reason: the one in flight finished", listOf(1L, 2L), recorded)
-                assertEquals("$reason: nothing was halted", emptyList<Boolean>(), target.halts)
+                assertEquals("$kind: the one in flight finished", listOf(1L, 2L), recorded)
+                assertEquals("$kind: nothing was halted", emptyList<Boolean>(), target.halts)
             } else {
-                assertEquals("$reason: the one in flight was ended", listOf(1L), recorded)
-                assertEquals("$reason", listOf(true, false), target.halts)
+                assertEquals("$kind: the one in flight was ended", listOf(1L), recorded)
+                assertEquals("$kind", listOf(true, false), target.halts)
             }
         }
     }

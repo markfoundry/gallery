@@ -1383,7 +1383,9 @@ starts. When it says to leave the phone alone for the battery (battery saver, a 
 starts after it and the uploads in flight finish**, as a started file always did one at a time: cut, a long video would start again from its
 first byte on the next run, and the same pause could come back before it ever finished. When the phone is hot or short of memory, the uploads
 in flight **end at once** (a hot or starved phone is not left with up to N long uploads running), as for a Stop or the Vault hold (5). The
-pacer says which (`BackupControl.pausedFor`, from its `deferredFor`; every backup run is unattended, so a pause always ends it). What it
+pacer says which: the engine is told only the kind of the pause (`BackupControl.pausedFor`, a `PauseKind`: `LET_UPLOADS_FINISH` or
+`END_UPLOADS`), which the app maps from the pacer's `deferredFor` (`PacerPause`, a table test); the log line still says the pacer's own
+reason (13.15). Every backup run is unattended, so a pause always ends it. What it
 measures is the process's CPU time while files are worked on, and the CPU the uploads use while it sleeps falls between two of its windows:
 above one upload the budget is looser than it says (little at 10 Mbit/s up; on fast Wi-Fi the automatic 0.4 of a core can be passed). The
 pacer is shared with the scans, so it is left as it is.

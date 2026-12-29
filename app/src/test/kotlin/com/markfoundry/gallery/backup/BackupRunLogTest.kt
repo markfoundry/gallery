@@ -123,6 +123,36 @@ class BackupRunLogTest {
     }
 
     @Test
+    fun theEngineIsGivenNotesThatTellAPauseWithThePacersOwnReason() {
+        val log = run()
+        var asked = 0
+        val notes = log.notes { asked++; Reason.NOT_CHARGING }
+        notes.planned(2, 3_000_000, 3)
+        notes.fileEnded(7, bigSize, 4, BackupRunNotes.FILE_COPIED)
+        now += 60_000
+        notes.heartbeat(1, 2, 2_000_000, 1)
+        // The engine knows only that the uploads may finish; the line says the pacer's own reason, and the closing line gets it too.
+        notes.paused(PauseKind.LET_UPLOADS_FINISH, held = false)
+        assertEquals(Reason.NOT_CHARGING, log.lastPause)
+        // A pause the pacer did not make (the Vault hold, a Stop) says so, and the pacer is not asked.
+        notes.paused(null, held = true)
+        notes.paused(null, held = false)
+        assertEquals(null, log.lastPause)
+        assertEquals(1, asked)
+        assertEquals(
+            listOf(
+                "run: start files=2 mb=3 uploads=3 network=wifi charging=yes auto=no",
+                "file: id=7 size=big mb=33 seconds=4 outcome=copied",
+                "heartbeat: done=1/2 mb=2/3 avg=0.0MB/s inflight=1 small=0 big=1",
+                "pause: why=battery detail=not_charging",
+                "pause: why=vault_hold",
+                "pause: why=stop",
+            ),
+            lines,
+        )
+    }
+
+    @Test
     fun theLastReasonThePacerGaveIsKeptForTheClosingLine() {
         val log = run()
         assertEquals(null, log.lastPause)

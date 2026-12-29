@@ -9,7 +9,6 @@ import com.markfoundry.gallery.domain.BackupRun
 import com.markfoundry.gallery.domain.BackupSkip
 import com.markfoundry.gallery.domain.BackupSource
 import com.markfoundry.gallery.domain.BackupSpace
-import com.markfoundry.gallery.perf.Reason
 import java.io.IOException
 import java.time.ZoneId
 import java.util.Locale
@@ -25,16 +24,16 @@ data class BackupProgress(val done: Int, val total: Int, val bytesDone: Long, va
  * [between] is asked after every file but the last (docs/EFFICIENCY.md: it sleeps to the CPU budget and says false when the phone
  * is to be left alone or the run was stopped): false ends the run at that file boundary as [BackupEnd.Stopped], with every file
  * so far in the ledger and none counted as failed, or as [BackupEnd.VaultImportOpen] when it was the Vault hold that stopped it.
- * [pausedFor] says why the last [between] said false when nobody stopped the run (the pacer's `deferredFor`). With uploads at once
- * (docs/CLOUD_BACKUP.md 13.11) the files in flight finish first when the pause is for the battery or the charger; any other pause, a stop
- * or the hold ends them.
+ * [pausedFor] says why the last [between] said false when nobody stopped the run (on the phone, the pacer's reason). With uploads at once
+ * (docs/CLOUD_BACKUP.md 13.11) the files in flight finish first when it is [PauseKind.LET_UPLOADS_FINISH]; any other pause, a stop or the
+ * hold ends them.
  */
 class BackupControl(
     val stop: () -> Boolean = { false },
     val progress: (BackupProgress) -> Unit = {},
     val hold: () -> Boolean = { false },
     val between: () -> Boolean = { true },
-    val pausedFor: () -> Reason? = { null },
+    val pausedFor: () -> PauseKind? = { null },
     /** What the run says in the log besides its progress (the plan, a heartbeat, a file that took long, a pause); nothing by default. */
     val notes: BackupRunNotes = BackupRunNotes.None,
 )

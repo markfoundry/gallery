@@ -74,7 +74,7 @@ class BackupPassTest {
     private fun worker(job: ScanJob, target: BackupTarget, sources: List<BackupSource>, between: (() -> Boolean) -> () -> Boolean = { it }, progress: (BackupProgress) -> Unit = {}): BackupResult? {
         if (BackupPass.deferred(runner, job, stop)) return null
         return BackupPass.run(runner, job, { stop() || vault }) { pacing ->
-            engine(target).run(sources, BackupControl(stop = stop, progress = progress, hold = { vault }, between = between { pacing.between() }, pausedFor = { pacing.deferredFor }))
+            engine(target).run(sources, BackupControl(stop = stop, progress = progress, hold = { vault }, between = between { pacing.between() }, pausedFor = { pacing.deferredFor?.let(PacerPause::kind) }))
         }
     }
 
@@ -278,7 +278,7 @@ class BackupPassTest {
         assertTrue("before the notification", asks < foreground)
         assertTrue("and the paced run comes after the foreground", foreground < run)
         assertTrue("the engine's pacer is the one the run was given", src.contains("between = { pacing.between() }"))
-        assertTrue("and so is the reason of its pause, which decides whether uploads in flight finish", src.contains("pausedFor = { pacing.deferredFor },"))
+        assertTrue("and so is the reason of its pause, which decides whether uploads in flight finish", src.contains("pausedFor = { pacing.deferredFor?.let(PacerPause::kind) },"))
         assertTrue("the pacer's stop test is the run's own and the Vault hold", src.contains("BackupPass.run(Perf.runner, job, { stop() || vaultOpen() })"))
         assertTrue("and the engine's own hold is the same watcher", src.contains("hold = vaultOpen,") && src.contains("stop = stop,"))
     }
