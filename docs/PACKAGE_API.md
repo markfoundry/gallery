@@ -11,7 +11,7 @@ designed from facts. It is not that design.
   override is listed where it is the package's). A constructor row is one a host can call; a property row of a class with a
   constructor list is one of its `val`/`var` parameters, and a property row shows its type only. A string in a signature reads `"..."`.
 
-1346 declarations a host may call (1319 in `cloudcore`, 27 in `cloudcore-jdk`); 312 held back.
+1344 declarations a host may call (1317 in `cloudcore`, 27 in `cloudcore-jdk`); 314 held back.
 
 ## What a host may call
 
@@ -720,8 +720,7 @@ designed from facts. It is not that design.
 | `cloudcore/com/markfoundry/gallery/backup/cloud/library/CloudLibraryApi.kt` | `RestoreCheck.count` | val | `Int` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/library/CloudLibraryApi.kt` | `RestoreCheck.allowed` | val | `Boolean` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/library/CloudReader.kt` | `Link` | enum class | `class Link` |
-| `cloudcore/com/markfoundry/gallery/backup/cloud/library/CloudReader.kt` | `CloudReader` | class | `class CloudReader(...) : AutoCloseable` |
-| `cloudcore/com/markfoundry/gallery/backup/cloud/library/CloudReader.kt` | `CloudReader()` | constructor | `CloudReader(private val makeClient: (stop: () -> Boolean, maxTries: Int) -> S3Client, private val keys: CloudKeys, private val code: CloudCode, val stamp: St...` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/library/CloudReader.kt` | `CloudReader` | class | `class CloudReader @SealedBucketInternal constructor(...) : AutoCloseable` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/library/CloudReader.kt` | `CloudReader.stamp` | val | `String` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/library/CloudReader.kt` | `CloudReader.targetId` | val | `String` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/library/CloudReader.kt` | `CloudReader.lostIds` | val | `Set<String>` |
@@ -740,7 +739,6 @@ designed from facts. It is not that design.
 | `cloudcore/com/markfoundry/gallery/backup/cloud/library/CloudReader.kt` | `CloudReader.RepoCheck.Unreachable` | data object | `object Unreachable : RepoCheck` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/library/CloudReader.kt` | `CloudReader.RepoCheck.Closed` | data object | `object Closed : RepoCheck` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/library/CloudReader.kt` | `CloudReader.check` | fun | `fun check(): RepoCheck` |
-| `cloudcore/com/markfoundry/gallery/backup/cloud/library/CloudReader.kt` | `CloudReader.withMaster` | fun | `fun <T> withMaster(block: (ByteArray) -> T): T` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/library/CloudReader.kt` | `CloudReader.closeWith` | fun | `fun closeWith(job: Job)` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/library/CloudReader.kt` | `CloudReader.INTERACTIVE_TRIES` | const val | `(inferred)` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/library/LibraryVisit.kt` | `MarksPending` | class | `class MarksPending(...) : LibraryRows` |
@@ -1527,7 +1525,9 @@ designed from facts. It is not that design.
 | `cloudcore/com/markfoundry/gallery/backup/cloud/library/CloudReader.kt` | `BucketReads.get` | fun | `fun get(name: String, limit: Int): ByteArray?` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/library/CloudReader.kt` | `BucketReads.getRanged` | fun | `fun getRanged(name: String, from: Long, toInclusive: Long): RangedAnswer` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/library/CloudReader.kt` | `BucketReads.cancel` | fun | `fun cancel()` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/library/CloudReader.kt` | `CloudReader()` | constructor | `CloudReader(private val makeClient: (stop: () -> Boolean, maxTries: Int) -> S3Client, private val keys: CloudKeys, private val code: CloudCode, val stamp: St...` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/library/CloudReader.kt` | `CloudReader.withKeys` | fun | `fun <T> withKeys(block: (CloudKeys) -> T): T` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/library/CloudReader.kt` | `CloudReader.withMaster` | fun | `fun <T> withMaster(block: (ByteArray) -> T): T` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/library/IndexMerge.kt` | `IndexStats` | class | `class IndexStats(...)` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/library/IndexMerge.kt` | `IndexStats()` | constructor | `IndexStats(val segments: Int, val unreadable: Int, val gaps: Int, val maxSeq: Int, val duplicateSeqs: Int, val strays: Int, val badLines: Int)` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/library/IndexMerge.kt` | `IndexStats.segments` | val | `Int` |
