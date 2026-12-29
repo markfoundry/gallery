@@ -160,7 +160,7 @@ object IntegHarness {
     fun seed(c: Context, photos: Int) {
         clean(c)
         val app = c.applicationContext
-        val code = CloudCode.generate()
+        val code: CloudCode = HarnessKit.newCode()
         val master = CloudRepo.newMaster()
         val keys = CloudKeys(master)
         val root = bucketDir(app).also { it.mkdirs() }

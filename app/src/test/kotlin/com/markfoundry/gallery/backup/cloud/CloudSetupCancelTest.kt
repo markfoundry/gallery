@@ -32,7 +32,8 @@ class CloudSetupCancelTest {
     @get:Rule val tmp = TemporaryFolder()
     private val rig by lazy { CloudRig(tmp.newFolder()) }
     private val secretsFile by lazy { File(tmp.newFolder(), "cloud-secrets.bin") }
-    private val secrets by lazy { CloudSecrets(secretsFile, FakeDeviceKey()) }
+    private val device = FakeDeviceKey()
+    private val secrets by lazy { CloudSecrets(secretsFile, device) }
     private var forgotten = 0
     private var inCommit: (() -> Unit)? = null
 
@@ -41,14 +42,11 @@ class CloudSetupCancelTest {
 
     private val flow by lazy {
         CloudSetupFlow(
-            newClient = { config, creds, consent, stop ->
-                S3Client(
-                    BucketGateway(LoopbackNet.bucketPolicy("127.0.0.1", rig.server.bucket, rig.server.port), LoopbackNet.transport(), consent, { creds }, config.region),
-                    config.prefix,
-                    stop,
+            setupFor = { consent ->
+                BucketSetup(
+                    Host(secretsFile.parentFile, tmp.root, device, { to, access -> BucketGateway(LoopbackNet.bucketPolicy("127.0.0.1", rig.server.bucket, rig.server.port), LoopbackNet.transport(), consent, access, to.region) }, consent),
                 )
             },
-            secrets = secrets,
             forgetLocal = { forgotten++ },
             forgetLedger = { inCommit?.invoke() },
         )
