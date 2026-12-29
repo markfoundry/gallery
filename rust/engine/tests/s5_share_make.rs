@@ -199,7 +199,7 @@ fn a_link_made_over_the_visits_session_is_kotlins_link_manifest_and_registration
     // The list holds both, under this destination's key.
     let master = *CloudSecrets::new(w.repo.host.keep.clone(), w.repo.host.wrap.clone()).load().unwrap().master;
     let target = w.repo.destination().unwrap().target_id();
-    let listed = LinkFiles::of(&w.repo).with_list(&target, &master, |l| l.all().len()).unwrap();
+    let listed = LinkFiles::of(&w.repo).with_list(&target, &master, |l| l.all().unwrap().len()).unwrap();
     assert_eq!(listed, 2);
 }
 
