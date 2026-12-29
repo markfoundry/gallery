@@ -562,7 +562,8 @@ own tests too, with no app file read: `PackageLogTest` (a `CoreLog` line carries
 `Repository.kt`. `Host` is what the device gives: `keep`, a folder outside every device backup (the secrets, the index journal, the state,
 the saved list, the restore queue, the share files); `cache`, a folder the system may clear (thumbnails, open originals, saved copies);
 `wrap`, the `SecretWrap` that seals the secrets file; `doors`, a `BucketDoors` that makes a new `BucketDoor` for each client, so that a
-cancel closes only that client's connections; `consent`, read when a run is made and asked again by each door before every request; and
+cancel closes only that client's connections; `consent`, read when a run is made, which a host's door must ask again before every
+request (the app's `BucketGateway` does; the package cannot make a second host's door do it); and
 `log`. `Destination` is the place (host, bucket, folder, region); its `targetId`, `cloud:host/bucket/folder`, is the ledger's id and the
 input of the stamp, and never changes. `Repository(host) { destination }` holds no key: `cannotStart()` says why nothing can start from
 what is saved (no destination, no consent, a folder with one of the backup's own names, then secrets that are missing, kept for another
