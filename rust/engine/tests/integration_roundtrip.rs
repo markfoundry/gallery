@@ -5,17 +5,17 @@
 mod common;
 
 use gcb_core::share::Tier;
-use gcb_engine::backup::engine::{NoControl, NoNotes};
+use gcb_engine::backup::engine::{BackupResult, Control, NoControl, NoNotes, Progress};
 use gcb_engine::bucket::gateway::AccessKeys;
 use gcb_engine::cancel::Cancel;
 use gcb_engine::destination::Destination;
 use gcb_engine::error::{BackupEnd, RestoreStatus};
 use gcb_engine::library::rows::LibraryRows;
 use gcb_engine::library::visit::{LibraryHost, LibraryVisit};
-use gcb_engine::ports::{BackupSource, Link, LinkSource};
+use gcb_engine::ports::{BackupSource, Ledger, Link, LinkSource, Method};
 use gcb_engine::repository::{BackupOptions, BackupParts, Repository};
-use gcb_engine::restore::engine::CHUNK;
-use gcb_engine::restore::job::RestoreRun;
+use gcb_engine::restore::engine::{RestoreWatch, CHUNK};
+use gcb_engine::restore::job::{RestoreJob, RestoreRun, RestoreState};
 use gcb_engine::setup::bucket_setup::{BucketSetup, Held, Opened, SetupAttempt};
 use gcb_engine::setup::cloud_setup::{Created, Probe};
 use gcb_engine::setup::code::{CloudCode, Parsed};
@@ -72,18 +72,35 @@ impl Device {
         gcb_core::to_hex(&keys.id(&s.key, s.size_bytes, s.modified_ms).unwrap())
     }
 
-    fn back_up(&self, sources: &[BackupSource]) -> gcb_engine::backup::engine::BackupResult {
-        let parts = BackupParts {
-            thumbnails: Arc::new(Thumbs(Some(vec![7, 7, 7]))),
-            ledger: self.ledger.clone(),
-            reader: self.camera.clone(),
-            sources: sources.to_vec(),
-            private_folders: Vec::new(),
-            link: Arc::new(Wifi),
-            control: Arc::new(NoControl),
-            notes: Arc::new(NoNotes),
-        };
-        self.repo.back_up(parts, BackupOptions::default(), Cancel::new())
+    fn back_up(&self, sources: &[BackupSource]) -> BackupResult {
+        (self.backer(sources.to_vec()))(Arc::new(NoControl))
+    }
+
+    /// The worker's run of `sources`, with the worker's control, callable from another run's callback.
+    fn backer(&self, sources: Vec<BackupSource>) -> impl Fn(Arc<dyn Control>) -> BackupResult + Send + Sync + 'static {
+        let (repo, camera, ledger) = (self.repo.clone(), self.camera.clone(), self.ledger.clone());
+        move |control| {
+            let parts = BackupParts {
+                thumbnails: Arc::new(Thumbs(Some(vec![7, 7, 7]))),
+                ledger: ledger.clone(),
+                reader: camera.clone(),
+                sources: sources.clone(),
+                private_folders: Vec::new(),
+                link: Arc::new(Wifi),
+                control,
+                notes: Arc::new(NoNotes),
+            };
+            repo.back_up(parts, BackupOptions::default(), Cancel::new())
+        }
+    }
+
+    /// Setup over an empty folder with new keys.
+    fn set_up(&self) {
+        let a = self.attempt();
+        assert_eq!(a.probe(), Probe::New);
+        let keys = a.new_keys().unwrap();
+        assert!(matches!(a.create(&keys, &|| true), Created::Done));
+        a.keep(&keys).unwrap();
     }
 
     fn host(&self) -> LibraryHost {
@@ -127,11 +144,7 @@ fn a_new_folder_set_up_here_backs_up_lists_restores_and_shares() {
     let _one = ONE_AT_A_TIME.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     let d = Device::over(&MemBucket::new("s3.example.test", "photos-test"));
     // Setup: an empty folder, new keys, the repository made, the keys kept.
-    let a = d.attempt();
-    assert_eq!(a.probe(), Probe::New);
-    let keys = a.new_keys().unwrap();
-    assert!(matches!(a.create(&keys, &|| true), Created::Done));
-    a.keep(&keys).unwrap();
+    d.set_up();
     assert!(d.repo.cannot_start().is_none(), "set up: a backup may start");
     // A backup of a file of three chunks and a small one.
     let big = d.camera.add(1, (2 * CHUNK + 9) as usize);
@@ -209,4 +222,74 @@ fn the_bucket_kotlin_wrote_is_joined_read_added_to_and_read_again() {
     assert_eq!(d.restored(&d.camera.content(7)), 1);
     let sha = common::s4::text(original, "sha256");
     assert!(d.new_phone.with(|p| p.items.values().any(|i| gcb_core::hash::sha256_hex(&i.bytes) == sha)), "the bytes Kotlin sealed");
+}
+
+/// A worker's control that runs the restore queue once, from inside the backup run's progress.
+struct RestoreInside {
+    job: Arc<RestoreJob>,
+    seen: Mutex<Option<RestoreRun>>,
+}
+
+impl Control for RestoreInside {
+    fn progress(&self, _: Progress) {
+        let mut seen = self.seen.lock().unwrap();
+        if seen.is_none() {
+            *seen = Some(self.job.run(Arc::new(StopSwitch::default()), None));
+        }
+    }
+}
+
+/// A restore's watch that asks for a backup run once, from inside the restore run.
+struct BackupInside {
+    back_up: Box<dyn Fn() -> BackupResult + Send + Sync>,
+    seen: Mutex<Option<BackupResult>>,
+}
+
+impl RestoreWatch for BackupInside {
+    fn state(&self, _: RestoreState) {
+        let mut seen = self.seen.lock().unwrap();
+        if seen.is_none() {
+            *seen = Some((self.back_up)());
+        }
+    }
+}
+
+#[test]
+fn one_run_at_a_time_a_restore_waits_for_a_backup_and_a_backup_for_a_restore() {
+    let _one = ONE_AT_A_TIME.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let d = Device::over(&MemBucket::new("s3.example.test", "photos-test"));
+    d.set_up();
+    let a = d.camera.add(1, 4000);
+    assert_eq!(d.back_up(std::slice::from_ref(&a)).copied, 1);
+    let job = d.repo.restore(d.host());
+    let (session, reader) = job.open().expect("a session");
+    job.begin_in(&session, &[(d.id_of(&a), a.size_bytes)], false).unwrap().expect("begun");
+    reader.close();
+    // A restore run asked for while a backup runs reads nothing and waits for Continue (Kotlin RestoreEngine over
+    // BackupRunning.global).
+    let b = d.camera.add(2, 3000);
+    let inside = Arc::new(RestoreInside { job: job.clone(), seen: Mutex::new(None) });
+    let r = (d.backer(vec![a.clone(), b]))(inside.clone());
+    assert_eq!((r.end, r.copied), (BackupEnd::Complete, 1));
+    match inside.seen.lock().unwrap().take() {
+        Some(RestoreRun::Ended(s)) => assert_eq!(s.status, RestoreStatus::PausedBackup, "a restore cannot start while a backup runs"),
+        other => panic!("the backup's progress ran no restore: {other:?}"),
+    }
+    assert_eq!(d.restored(&d.camera.content(1)), 0);
+    // Continued once the backup has left, the restore goes; a backup asked for while it runs has nothing to do (Kotlin
+    // BackupWorker.doWork): nothing sent, no ending written.
+    job.continue_now().unwrap();
+    let c = d.camera.add(3, 2000);
+    let (puts, finish) = (d.rig.bucket.count(Method::Put, "o/"), d.ledger.last_finish(d.place().target_id()));
+    let backer = d.backer(vec![c.clone()]);
+    let watch = Arc::new(BackupInside { back_up: Box::new(move || backer(Arc::new(NoControl))), seen: Mutex::new(None) });
+    let RestoreRun::Ended(end) = job.run(Arc::new(StopSwitch::default()), Some(watch.clone())) else { panic!("the run did not end") };
+    assert_eq!(end.status, RestoreStatus::Done);
+    let held = watch.seen.lock().unwrap().take().expect("the restore's watch asked for a backup");
+    assert_eq!((held.end, held.copied), (BackupEnd::Held, 0), "a backup cannot start while a restore runs");
+    assert_eq!(d.rig.bucket.count(Method::Put, "o/"), puts, "nothing sent");
+    assert_eq!(d.ledger.last_finish(d.place().target_id()), finish, "no ending written");
+    assert_eq!(d.restored(&d.camera.content(1)), 1);
+    // With neither inside, the next backup runs.
+    assert_eq!(d.back_up(&[c]).copied, 1);
 }
