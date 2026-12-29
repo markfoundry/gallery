@@ -100,7 +100,7 @@ impl ShareDoor for ShareGateway {
         if let Some(ua) = &self.user_agent {
             headers.push(Header::new("User-Agent", ua));
         }
-        let r = self.transport.send(HttpRequest { method, url: self.policy.url(&path), headers, body })?;
+        let r = self.transport.send(HttpRequest { method, url: self.policy.url(&path), headers, body, max_body: None })?;
         if (300..=399).contains(&r.status) {
             return Err(NetError::HttpStatus { code: r.status });
         }

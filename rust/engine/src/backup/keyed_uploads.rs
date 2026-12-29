@@ -297,7 +297,7 @@ impl KeyedUploads<'_> {
                 }
                 let now = self.clock.now_ms();
                 let seconds = ((now - started_at.remove(&e.index).unwrap_or(now)) / 1000).max(0) as u64;
-                let noted = |outcome: &str| self.notes.file_ended(e.index as u64, s.size_bytes, seconds, outcome);
+                let noted = |outcome: &str| self.notes.file_ended(u64::try_from(s.media_id).unwrap_or(0), s.size_bytes, seconds, outcome);
                 let counted = |run: &mut Run, tally: &mut Tally, sink: &mut dyn RunSink, current: &mut String, block: &mut dyn FnMut(&mut Tally, &mut dyn RunSink) -> Result<(), Fail>| {
                     if let Err(f) = block(tally, sink) {
                         run.fail(f, self.target);

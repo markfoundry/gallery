@@ -69,7 +69,7 @@ impl Kit {
     }
 
     fn back_up(&self, sources: &[BackupSource]) -> gcb_engine::backup::engine::BackupResult {
-        self.repo.back_up(self.parts(sources), BackupOptions::default(), Cancel::new())
+        self.repo.back_up(self.parts(sources), BackupOptions::default(), Cancel::new()).expect("no other run is going")
     }
 
     fn finish(&self) -> Option<endings::BackupFinish> {
@@ -119,7 +119,7 @@ fn a_twin_on_the_phone_is_found_through_the_librarys_list_and_with_the_switch_of
     assert_eq!(kit.ledger.row(&kit.target_id(), &twin.key).unwrap().dest_path, format!("o/{}", kit.id_of(&a)));
     kit.ledger.forget(kit.target_id(), twin.key.clone());
     let off = BackupOptions { skip_duplicates: false, ..BackupOptions::default() };
-    let r = kit.repo.back_up(kit.parts(&[a, twin.clone()]), off, Cancel::new());
+    let r = kit.repo.back_up(kit.parts(&[a, twin.clone()]), off, Cancel::new()).unwrap();
     assert_eq!((r.copied, r.duplicates), (1, 0));
     assert_eq!(kit.ledger.row(&kit.target_id(), &twin.key).unwrap().dest_path, format!("o/{}", kit.id_of(&twin)));
 }
@@ -165,7 +165,7 @@ impl gcb_engine::backup::engine::Control for Holding {
 fn the_workers_control_reaches_the_run() {
     let kit = Kit::new();
     let parts = BackupParts { control: Arc::new(Holding), ..kit.parts(&[kit.phone.add(1, 100)]) };
-    let r = kit.repo.back_up(parts, BackupOptions::default(), Cancel::new());
+    let r = kit.repo.back_up(parts, BackupOptions::default(), Cancel::new()).unwrap();
     assert_eq!(r.end, BackupEnd::Held, "a Vault import the worker sees holds the run");
     assert_eq!(kit.rig.bucket.count(Method::Put, "o/"), 0);
     assert_eq!(kit.finish().map(|f| f.result.end), Some(BackupEnd::Held));

@@ -155,22 +155,27 @@ impl Repository {
         crate::backup::engine::open_target(self, parts, options, cancel)
     }
 
-    /// One whole run: plan, uploads, endings (the worker's single call). One run at a time in the process, a restore's
-    /// included (Kotlin `BackupWorker.doWork` over `BackupRunning.global`): a call that finds one going has nothing to do,
-    /// sends nothing, writes no ending and answers `Held`.
-    pub fn back_up(&self, parts: BackupParts, options: BackupOptions, cancel: Arc<Cancel>) -> BackupResult {
-        let running = crate::restore::engine::process_running();
-        if !running.try_enter() {
+    /// One whole run: plan, uploads, endings (the worker's single call). One run at a time in the process, a restore's and
+    /// the host's own included (Kotlin `BackupWorker.doWork` over `BackupRunning.global`): a call that finds one going has
+    /// nothing to do and answers `None`, having sent nothing and saved no ending (Kotlin returns with no outcome).
+    pub fn back_up(&self, parts: BackupParts, options: BackupOptions, cancel: Arc<Cancel>) -> Option<BackupResult> {
+        let Some(_inside) = self.try_enter_run() else {
             self.host.log.i(TAG.to_owned(), "backUp: a run is going already, this one has nothing to do".to_owned());
-            return BackupResult { end: crate::error::BackupEnd::Held, ..BackupResult::default() };
-        }
-        let _inside = Inside(&running);
-        crate::backup::engine::back_up(self, parts, options, cancel)
+            return None;
+        };
+        Some(crate::backup::engine::back_up(self, parts, options, cancel))
     }
 
-    /// True once no backup or restore run is inside the process's flag, false when `timeout_ms` passes first (Kotlin
-    /// `BackupRunning.global.awaitIdle`, which Free up space, the albums and the worker's stop ask): the host asks this, as an
-    /// engine run enters only the engine's flag.
+    /// The process's one run flag for a run the engine does not make itself (Kotlin `BackupRunning.global.tryEnter`: an
+    /// album's move, a drive run): `None` while a backup, a restore or another such run is inside. The run is inside until
+    /// `RunGuard::leave` (or the guard's drop). `back_up` and `RestoreJob::run` take the flag themselves.
+    pub fn try_enter_run(&self) -> Option<Arc<RunGuard>> {
+        let running = crate::restore::engine::process_running();
+        running.try_enter().then(|| Arc::new(RunGuard { running, left: std::sync::atomic::AtomicBool::new(false) }))
+    }
+
+    /// True once no run is inside the process's flag, false when `timeout_ms` passes first (Kotlin
+    /// `BackupRunning.global.awaitIdle`: Free up space, the worker's stop). Kotlin's own flag never sees an engine run.
     pub fn run_idle(&self, timeout_ms: u64) -> bool {
         crate::restore::engine::process_running().await_idle(timeout_ms)
     }
@@ -321,11 +326,30 @@ pub(crate) fn delete_tree(store: &dyn Store, dir: &str) {
 
 /// The reads of a session whose later door the host would not give: every call is the place the host may not reach.
 /// A backup run inside the process's flag: it leaves however the run ends.
-struct Inside<'a>(&'a crate::backup::engine::BackupRunning);
+/// A run inside the process's one flag (`Repository::try_enter_run`): it leaves once, at `leave` or at the drop.
+pub struct RunGuard {
+    running: Arc<crate::backup::engine::BackupRunning>,
+    left: std::sync::atomic::AtomicBool,
+}
 
-impl Drop for Inside<'_> {
+impl RunGuard {
+    /// The run is over. Asked again, nothing: a second leave never lets another run's entry go.
+    pub fn leave(&self) {
+        if !self.left.swap(true, std::sync::atomic::Ordering::SeqCst) {
+            self.running.exit();
+        }
+    }
+}
+
+impl Drop for RunGuard {
     fn drop(&mut self) {
-        self.0.exit();
+        self.leave();
+    }
+}
+
+impl core::fmt::Debug for RunGuard {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.write_str("RunGuard")
     }
 }
 

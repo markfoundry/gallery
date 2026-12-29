@@ -412,3 +412,38 @@ fn the_kotlin_buckets_thumbnail_opens_to_its_hash() {
     assert_eq!(common::s4::int(th, "size") as usize, plain.len());
     drop(s);
 }
+
+/// Review L4 (Kotlin's cancellable permit): a tile that scrolled away while it waited for a lane asks for nothing; every
+/// lane held by slow tiles, a waiting call cancelled meanwhile sends no request once a lane is free.
+#[test]
+fn a_tile_that_scrolled_away_while_it_waited_for_a_lane_asks_for_nothing() {
+    let t = T::new();
+    for n in 1..=LANES as u32 + 1 {
+        t.rig.put_thumb(n, 3000);
+    }
+    let s = Arc::new(t.store());
+    s.jpeg(&orig_id(99), false);
+    let open = Arc::new(AtomicBool::new(false));
+    let o = open.clone();
+    t.rig.bucket.inject(LANES, Fault::Slow { ms: 400 }, move |q| !o.load(Ordering::SeqCst) && q.key.starts_with("t/"));
+    let slow: Vec<_> = (1..=LANES as u32).map(|n| {
+        let s = s.clone();
+        std::thread::spawn(move || s.jpeg(&orig_id(n), false))
+    }).collect();
+    let end = Instant::now() + Duration::from_secs(10);
+    while t.gets() < LANES + 1 {
+        assert!(Instant::now() < end, "the lanes never filled");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let gone = gcb_engine::cancel::Cancel::new();
+    let (s2, g) = (s.clone(), gone.clone());
+    let waiting = std::thread::spawn(move || s2.jpeg_until(&orig_id(LANES as u32 + 1), false, &g));
+    std::thread::sleep(Duration::from_millis(50));
+    gone.cancel();
+    open.store(true, Ordering::SeqCst);
+    for h in slow {
+        assert!(matches!(h.join().unwrap(), ThumbResult::Jpeg(_)));
+    }
+    assert_eq!(ThumbResult::Unavailable { why: OpenWhy::Closed, refused: None }, waiting.join().unwrap());
+    assert_eq!(0, t.rig.bucket.count(Method::Get, &format!("t/{}", orig_id(LANES as u32 + 1))), "the scrolled-away tile asked for nothing");
+}

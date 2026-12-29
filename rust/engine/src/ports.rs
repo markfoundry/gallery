@@ -43,6 +43,8 @@ pub struct Call {
     /// Whole, so a retry can send it again (a part is at most a few MiB, `UploadSlots` budgets them).
     pub body: Option<Vec<u8>>,
     pub payload_sha256: String,
+    /// The most body bytes the caller reads of the answer (`HttpRequest::max_body`); `None`: the whole body.
+    pub max_body: Option<u64>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -72,7 +74,7 @@ pub const EMPTY_SHA256: &str = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934c
 impl Call {
     /// A call without a body or headers.
     pub fn new(method: Method, key: Option<&str>) -> Call {
-        Call { method, key: key.map(str::to_owned), query: Vec::new(), headers: Vec::new(), body: None, payload_sha256: EMPTY_SHA256.to_owned() }
+        Call { method, key: key.map(str::to_owned), query: Vec::new(), headers: Vec::new(), body: None, payload_sha256: EMPTY_SHA256.to_owned(), max_body: None }
     }
 
     pub fn header(&self, name: &str) -> Option<&str> {
@@ -171,6 +173,11 @@ pub struct HttpRequest {
     pub url: String,
     pub headers: Vec<Header>,
     pub body: Option<Vec<u8>>,
+    /// `Some(n)`: the engine reads at most `n` bytes of this answer's body (a ranged or capped read sets one more than it
+    /// can use, so a server that ignores `Range` and sends a whole video is never held in memory). The `Transport` stops
+    /// reading the body at `n` bytes, closes that connection and answers with those `n` bytes; `None`: the whole body. The
+    /// gateway refuses an answer whose body is longer than `n` (`NetError::BadAnswer`).
+    pub max_body: Option<u64>,
 }
 
 /// The host's network (on Android the `net/` code): the only port that opens a socket.

@@ -147,3 +147,15 @@ fn no_file_means_no_secrets_and_clear_removes_the_file_and_never_prints_anything
     assert!(s.load().is_none());
     assert!(kit.keep.names().is_empty(), "the Kotlin build's temporary file goes too");
 }
+
+#[test]
+fn a_saved_master_of_another_length_loads_as_no_key_and_never_panics() {
+    let kit = Kit::new();
+    for m in ["AAECAwQFBgcICQoLDA0ODw==", "", "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8gISIjJCUmJygpKissLS4vMA=="] {
+        let plain = format!("{{\"k\":\"KEYID-1\",\"s\":\"{}\",\"c\":\"{}\",\"m\":\"{m}\",\"t\":\"cloud:h\\/b\\/\"}}", "v".repeat(8), code().text());
+        kit.keep.replace(FILE.to_owned(), kit.wrap.seal(plain.into_bytes(), b"gcb1/secrets".to_vec()).unwrap()).unwrap();
+        let saved = kit.secrets().load().expect("the file opens");
+        assert_eq!(*saved.master, [0u8; 32], "a key of {} base64 characters is no key", m.len());
+        assert!(!gcb_engine::entry::repo::usable(&saved.master[..]));
+    }
+}

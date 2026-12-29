@@ -9,6 +9,7 @@ use crate::error::{CloudWhy, OpenWhy};
 use crate::library::chunks::{head, window, ChunkError, ChunkSource, ChunkedObject, RangeFetch, CHUNK, PHOTO_WINDOW, VIDEO_WINDOW};
 use crate::library::reader::{CloudReader, ObjectReads};
 use crate::ports::{Rng, Store};
+use crate::setup::caches::ChunkCache;
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex, PoisonError};
@@ -96,9 +97,15 @@ impl CloudOriginals {
     /// The whole photo `id`, decrypted and checked chunk by chunk; `progress` gets (bytes done, bytes in all). Shown only when
     /// every chunk opened: a photo is never partial, and one that does not open leaves nothing behind.
     pub fn photo(&self, id: &str, allow_metered: bool, progress: &mut dyn FnMut(u64, u64)) -> OpenResult {
+        self.photo_until(id, allow_metered, &Cancel::new(), progress)
+    }
+
+    /// `photo` that a dismissed viewer can stop: once `cancel` fired, no further window is asked for, and what was written
+    /// goes (Kotlin's `ensureActive` between windows).
+    pub fn photo_until(&self, id: &str, allow_metered: bool, cancel: &Cancel, progress: &mut dyn FnMut(u64, u64)) -> OpenResult {
         let Some(listed) = (self.size_of)(id) else { return OpenResult::failed(ChunkError::Missing) };
         let fetch = guarded(&self.reader, &self.fetch_of, self.reader.reads().clone(), id, allow_metered);
-        match self.photo_of(id, listed, &*fetch, progress) {
+        match self.photo_of(id, listed, &*fetch, cancel, progress) {
             Ok(r) => r,
             Err(_) if self.reader.closed() => OpenResult::failed(ChunkError::Closed),
             Err(ChunkError::NoRoom { .. }) => {
@@ -109,11 +116,11 @@ impl CloudOriginals {
         }
     }
 
-    fn photo_of(&self, id: &str, listed: u64, fetch: &RangeFetch<'_>, progress: &mut dyn FnMut(u64, u64)) -> Result<OpenResult, ChunkError> {
+    fn photo_of(&self, id: &str, listed: u64, fetch: &RangeFetch<'_>, cancel: &Cancel, progress: &mut dyn FnMut(u64, u64)) -> Result<OpenResult, ChunkError> {
         let obj = head(&self.reader, id, listed, fetch)?;
         if obj.size <= self.in_memory_max {
             let mut out = vec![0u8; obj.size as usize];
-            self.windows(&obj, fetch, progress, &mut |i, p| {
+            self.windows(&obj, fetch, cancel, progress, &mut |i, p| {
                 let at = (i * CHUNK) as usize;
                 out[at..at + p.len()].copy_from_slice(p);
                 Ok(())
@@ -127,22 +134,27 @@ impl CloudOriginals {
         let name = self.open_name();
         let cache = &self.cache;
         // In order, chunk after chunk: the file is the photo or, at any failure, nothing.
-        let result = self.windows(&obj, fetch, progress, &mut |_, p| cache.append(name.clone(), p.to_vec()).map_err(|_| ChunkError::NoRoom { need_bytes: 0 }));
+        let result = self.windows(&obj, fetch, cancel, progress, &mut |_, p| cache.append(name.clone(), p.to_vec()).map_err(|_| ChunkError::NoRoom { need_bytes: 0 }));
+        // A file that lost its start (deleted under it and made again by a later chunk) is not the photo.
+        let whole = || cache.list(name.clone()).ok().is_some_and(|l| l.iter().any(|e| e.name == name && e.size == obj.size));
         match result {
-            Ok(()) => Ok(OpenResult::InCache { name }),
-            Err(e) => {
+            Ok(()) if whole() => Ok(OpenResult::InCache { name }),
+            other => {
                 let _ = self.cache.delete(name);
-                Err(e)
+                Err(other.err().unwrap_or(ChunkError::Damaged))
             }
         }
     }
 
     /// Every window of `obj` in order. A failure of `sink` (the phone could not keep it) ends the photo.
-    fn windows(&self, obj: &ChunkedObject, fetch: &RangeFetch<'_>, progress: &mut dyn FnMut(u64, u64), sink: &mut dyn FnMut(u64, &[u8]) -> Result<(), ChunkError>) -> Result<(), ChunkError> {
+    fn windows(&self, obj: &ChunkedObject, fetch: &RangeFetch<'_>, cancel: &Cancel, progress: &mut dyn FnMut(u64, u64), sink: &mut dyn FnMut(u64, &[u8]) -> Result<(), ChunkError>) -> Result<(), ChunkError> {
         let mut done = 0u64;
         progress(0, obj.size);
         let mut first = 0;
         while first < obj.chunk_count() {
+            if cancel.is_cancelled() {
+                return Err(ChunkError::Closed);
+            }
             let mut failed = None;
             window(&self.reader, obj, first, PHOTO_WINDOW, fetch, &mut |i, p| {
                 if failed.is_none() {
@@ -161,11 +173,14 @@ impl CloudOriginals {
         Ok(())
     }
 
-    /// A name of its own under `cloud-open/`, random, so it says nothing of the object.
+    /// A folder of its own under `cloud-open/` (Kotlin `ChunkCache.newFolder`), random, so it says nothing of the object.
+    /// It marks `cloud-open` swept for this process, so the start sweep never deletes a photo being opened.
     fn open_name(&self) -> String {
-        let n = self.handles.fetch_add(1, Ordering::SeqCst);
-        let random = self.rng.bytes(16).map(|b| gcb_core::to_hex(&b)).unwrap_or_else(|_| format!("{n:032x}"));
-        format!("{OPEN_DIR}/{random}/original")
+        let folder = ChunkCache::new_folder(&*self.cache, OPEN_DIR, &*self.rng).unwrap_or_else(|| {
+            ChunkCache::sweep_once(&*self.cache, OPEN_DIR);
+            format!("{OPEN_DIR}/{:032x}", self.handles.fetch_add(1, Ordering::SeqCst))
+        });
+        format!("{folder}/original")
     }
 
     /// The viewer moved on from an `InCache` photo: its file goes.

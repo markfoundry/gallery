@@ -28,7 +28,7 @@ fn the_marks_of_a_session_say_here_by_the_ledger_and_by_the_id_and_info_finds_a_
     let reader = rig.reader();
     let phone = Arc::new(FakePhone::new());
     let ledger = Arc::new(MemLedger::default());
-    let host = LibraryHost { link: Arc::new(Wifi), phone: phone.clone(), ledger: ledger.clone(), saved_cap: 0 };
+    let host = LibraryHost { link: Arc::new(Wifi), phone: phone.clone(), ledger: ledger.clone(), saved_cap: 0, private_folder: gcb_engine::library::rows::Marks::None };
     let keys = gcb_core::keys::CloudKeys::new(&rig.master);
     let id_now = |s: &gcb_engine::ports::BackupSource| gcb_core::to_hex(&keys.id(&s.key, s.size_bytes, s.modified_ms).unwrap());
 
@@ -68,7 +68,7 @@ fn a_phone_that_cannot_be_read_gives_no_marks_rather_than_none_here() {
     let reader = rig.reader();
     let phone = Arc::new(FakePhone::new());
     phone.with(|p| p.library_fails = true);
-    let host = LibraryHost { link: Arc::new(Wifi), phone, ledger: Arc::new(MemLedger::default()), saved_cap: 0 };
+    let host = LibraryHost { link: Arc::new(Wifi), phone, ledger: Arc::new(MemLedger::default()), saved_cap: 0, private_folder: gcb_engine::library::rows::Marks::None };
     let look = session_phone(&host, Arc::new(ManualClock::new(1)), Arc::new(NoLog), &reader);
     assert!(phone_marks(&look).is_none(), "unknown, not 'not on this phone'");
 }

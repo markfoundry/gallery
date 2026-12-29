@@ -370,7 +370,8 @@ impl BucketBackupTarget {
             }
         };
         let opened = repo::unwrap_master(&self.code, &obj).map_err(|_| Fail::Cloud(CloudWhy::WrongCode))?;
-        if opened[..] != master[..] {
+        // In constant time, as Kotlin's `MessageDigest.isEqual`.
+        if !crate::setup::cloud_setup::same(&opened[..], &master[..]) {
             return Err(Fail::Cloud(CloudWhy::WrongCode));
         }
         Ok(())
@@ -590,8 +591,9 @@ impl Upload<'_> {
             Some(u) => u.clone(),
             None => {
                 let u = t.guard(t.client.create_upload(&self.object, &self.meta))?;
-                t.state.add(&self.object, &u).map_err(|_| Fail::File)?;
+                // Kept before the state write (Kotlin sets uploadId first): a phone too full to save it still aborts it.
                 self.upload_id = Some(u.clone());
+                t.state.add(&self.object, &u).map_err(|_| Fail::File)?;
                 u
             }
         };

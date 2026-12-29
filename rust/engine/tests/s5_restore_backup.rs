@@ -120,7 +120,7 @@ impl Device {
             control: Arc::new(NoControl),
             notes: Arc::new(NoNotes),
         };
-        self.repo.back_up(parts, BackupOptions::default(), Cancel::new())
+        self.repo.back_up(parts, BackupOptions::default(), Cancel::new()).expect("no other run is going")
     }
 
     /// The bucket's entries of `ids`, as a restore's session reads them.
@@ -133,7 +133,7 @@ impl Device {
     }
 
     fn host(&self) -> LibraryHost {
-        LibraryHost { link: Arc::new(Wifi), phone: self.phone.clone(), ledger: self.ledger.clone(), saved_cap: 0 }
+        LibraryHost { link: Arc::new(Wifi), phone: self.phone.clone(), ledger: self.ledger.clone(), saved_cap: 0, private_folder: gcb_engine::library::rows::Marks::None }
     }
 
     /// A restore of `ids` over a session of this phone, beside no backup.
