@@ -51,13 +51,13 @@ URLSession, the Keychain, BackgroundTasks, notifications and the screens. An ada
   local package as an `XCLocalSwiftPackageReference`, and the settings in an `.xcconfig`. The command is
   `xcodebuild -project ios/App/Gallery.xcodeproj -target Gallery -sdk iphoneos CODE_SIGNING_ALLOWED=NO SYMROOT=<dir> OBJROOT=<dir> build`.
   It compiles the package for iOS and links it into an arm64 `Gallery.app`.
-- What does not build here: the brief's `-destination 'generic/platform=iOS'` (and any `-scheme` build). xcodebuild refuses it with "iOS 26.5 is not installed.
-  Please download and install the platform from Xcode > Settings > Components." The iOS **SDK** is installed (`xcodebuild -showsdks` lists `iphoneos26.5`), the
-  iOS **platform component** is not. It was not downloaded. **The owner's Mac needs that component** to install on the iPhone and for `refresh.sh`; Xcode
-  offers it the first time a phone is chosen.
-- Why not an app product inside the package (`AppleProductTypes`, `.iOSApplication`): xcodebuild builds a package only with `-destination`
-  ("Building a Swift package requires that a destination is provided"), which fails as above, and that product type is meant for Swift Playgrounds.
-  A hand-written project also keeps every setting in plain text.
+- What did not build at first: the brief's `-destination 'generic/platform=iOS'` (and any `-scheme` build). xcodebuild refused it with "iOS 26.5 is not installed.
+  Please download and install the platform from Xcode > Settings > Components." The iOS **SDK** was installed, the iOS **platform component** was not. Once the
+  iOS 26.5 simulator runtime was installed on this Mac (later on 29 Dec, not by this work), the scheme built with
+  `-scheme Gallery -destination 'generic/platform=iOS'` and with `'generic/platform=iOS Simulator'` (both unsigned, `CODE_SIGNING_ALLOWED=NO`), each giving a
+  `Gallery.app`. **The owner's Mac needs that component** to install on the iPhone and for `refresh.sh`; Xcode offers it the first time a phone is chosen.
+- Why not an app product inside the package (`AppleProductTypes`, `.iOSApplication`): that product type is meant for Swift Playgrounds, and xcodebuild builds a
+  package only with `-destination`. A hand-written project keeps every setting in plain text.
 - Not used: XcodeGen, Tuist or any tool that would have to be downloaded.
 
 **The bundle id is `com.markfoundry.gallery`** (the Android app's id; the two stores never meet) **and is never changed (O2)**: iOS keeps an app's data and its
