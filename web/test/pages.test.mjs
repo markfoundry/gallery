@@ -24,8 +24,12 @@ const sample = () => [
   { name: 'notes.pdf', mime: 'application/pdf', bytes: randomBytes(500), thumb: null },
 ];
 const page = (world, hash, over = {}) => {
-  const calls = { replaced: [] };
-  return { calls, hash, pathname: '/', search: '', hostname: 'viewer.invalid', origin: world.origin, locale: 'en-GB', replace: (url) => calls.replaced.push(url), ...over };
+  const calls = { replaced: [], reloads: 0, order: [], watchers: [] };
+  const replace = (url) => (calls.replaced.push(url), calls.order.push('replace'));
+  return {
+    calls, hash, pathname: '/', search: '', hostname: 'viewer.invalid', origin: world.origin, locale: 'en-GB', replace,
+    reload: () => calls.reloads++, onNewLink: (fn) => calls.watchers.push(fn), ...over,
+  };
 };
 const routed = (world) => (url, init) => (String(url) === 'viewer-config.json' ? new Response(JSON.stringify(world.config), { status: 200 }) : world.fetch(url, init));
 const fresh = () => {
@@ -111,6 +115,21 @@ test('share mode: Download keeps the file name, from the grid and from the light
   assert.deepEqual(doc.downloads.map((d) => d.download), ['notes.pdf', 'beach.jpg']);
 });
 
+test('share mode: the fragment is taken out of the address before anything is fetched, and a second link in the same tab reloads the page', async () => {
+  const world = makeWorld({ tier: 2, items: sample() });
+  const p = page(world, world.fragment);
+  globalThis.fetch = (url, init) => (p.calls.order.push('fetch'), routed(world)(url, init));
+  const root = fresh();
+  await startShare(root, p);
+  await settle();
+  assert.equal(p.calls.order[0], 'replace', 'the address is cleaned first');
+  assert.ok(p.calls.order.length > 2 && p.calls.order.slice(1).every((o) => o === 'fetch'));
+  assert.equal(p.calls.watchers.length, 1, 'the page listens for a new fragment');
+  assert.equal(p.calls.reloads, 0);
+  p.calls.watchers[0]();
+  assert.equal(p.calls.reloads, 1, 'a new link: the page reads it by reloading, which also takes it out of the address bar again');
+});
+
 test('share mode: a link that ended says one sentence; any other trouble says it in plain words; nothing technical is shown', async () => {
   const world = makeWorld({ tier: 2, items: sample() });
   world.service.live = false;
@@ -121,7 +140,8 @@ test('share mode: a link that ended says one sentence; any other trouble says it
   assert.equal(all(root, 'share-gone').length, 1);
   root = fresh();
   await startShare(root, page(world, ''));
-  assert.match(root.textContent, /^This link is not complete/);
+  assert.match(root.textContent, /^This page forgets your link/, 'after a reload there is no link: the page says why, it does not blame the link');
+  assert.match(root.textContent, /Open your link again/);
   root = fresh();
   await startShare(root, page(world, '2.nonsense'));
   assert.match(root.textContent, /^This link is not complete/);

@@ -29,7 +29,7 @@ test('a link of the right shape is read, whatever the address is (the pin decide
 
 test('every malformed link is a link error', async () => {
   const cases = {
-    empty: '', 'only a hash': '#', 'tier 0': `0.${s}.${id}`, 'tier 3': `3.${s}.${id}`, 'tier 01': `01.${s}.${id}`, 'tier 1 with three parts': `1.${s}.${id}`,
+    'tier 0': `0.${s}.${id}`, 'tier 3': `3.${s}.${id}`, 'tier 01': `01.${s}.${id}`, 'tier 1 with three parts': `1.${s}.${id}`,
     'tier 2 with four parts': `2.${s}.${id}.${address}`, 'tier 2 with five': `2.${s}.${id}.${address}.x`, 'S too short': `2.${s.slice(0, -4)}.${id}`, 'S too long': `2.${s}AAAA.${id}`,
     'S with padding': `2.${s}=.${id}`, 'S with a standard alphabet character': `2.${s.slice(0, 5)}+${s.slice(6)}.${id}`, 'S not canonical': `2.${s.slice(0, -1)}B.${id}`,
     'id upper case': `2.${s}.${id.toUpperCase()}`, 'id 31 characters': `2.${s}.${id.slice(1)}`, 'id 33': `2.${s}.${id}0`, 'id not hex': `2.${s}.${'g'.repeat(32)}`,
@@ -42,5 +42,8 @@ test('every malformed link is a link error', async () => {
     'an address over 4096 bytes': `1.${s}.${id}.${Buffer.from('https://a.example/' + 'x'.repeat(4100)).toString('base64url')}`,
   };
   for (const [name, bad] of Object.entries(cases)) assert.equal((await refusal(() => parseLink(bad)).catch((e) => { throw new Error(`${name}: ${e.message}`); })).why, 'link', name);
-  for (const bad of [undefined, null, 5, {}]) assert.equal((await refusal(() => parseLink(bad))).why, 'link');
+});
+
+test('no link at all (as after a reload, which has no fragment) is its own refusal, so the page can say why instead of blaming the link', async () => {
+  for (const none of ['', '#', undefined, null, 5, {}]) assert.equal((await refusal(() => parseLink(none))).why, 'no-link', String(none));
 });

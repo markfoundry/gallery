@@ -11,8 +11,12 @@ import * as media from './media.js';
 import { makeThumbs } from './thumbs.js';
 import { countWords, describeEnd, GONE, say } from './words.js';
 
-/** Starts the page: `root` is where it draws, `page` is `{ hash, pathname, search, hostname, origin, replace }` (the window's, or a test's). */
+/**
+ * Starts the page: `root` is where it draws, `page` is `{ hash, pathname, search, hostname, origin, locale, replace, reload, onNewLink }`
+ * (the window's, or a test's). A second link pasted into the same tab only changes the fragment, so the page reloads to read it.
+ */
 export async function start(root, page) {
+  page.onNewLink(page.reload);
   // The fragment is read once and then taken out of the address bar and out of history.
   const hash = page.hash;
   if (hash) page.replace(page.pathname + page.search);

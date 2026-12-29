@@ -7,6 +7,7 @@ export const GONE = 'This link has ended or was cancelled.';
 const SAY = {
   gone: GONE,
   link: 'This link is not complete. Open it again from the message it came in, copying all of it.',
+  'no-link': 'This page forgets your link as soon as it is open, so it cannot be read again. Open your link again from the message it came in.',
   config: 'This viewer has not been set up to open links yet.',
   pin: 'This link is not for this viewer.',
   'newer-link': 'This link was made by a newer version. Reload this page, or try again later.',

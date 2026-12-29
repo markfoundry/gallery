@@ -13,14 +13,16 @@ const bad = () => new ViewerError('link', 'This link is not complete.');
 
 /**
  * The link in `fragment` (the text after `#`, a leading `#` is dropped): `{ tier, s, id, manifestUrl }` with `s` the link's 32 bytes,
- * `id` 32 lower-case hex and `manifestUrl` the presigned address (tier 1 only, else null). Anything else is a `link` error: a tier
+ * `id` 32 lower-case hex and `manifestUrl` the presigned address (tier 1 only, else null). No fragment at all is `no-link` (the page
+ * took the link out of the address on purpose, so a reload has none). Anything else is a `link` error: a tier
  * other than `1` or `2`, a wrong count of parts, `S` that is not canonical base64url of 32 bytes, an id that is not 32 lower-case hex,
  * an address that is not canonical base64url of strict UTF-8 or does not end with `/s/<its own id>`, or a text with a space in it.
  */
 export function parseLink(fragment) {
   let text = typeof fragment === 'string' ? fragment : '';
   if (text.startsWith('#')) text = text.slice(1);
-  if (text.length === 0 || text.length > MAX_FRAGMENT) throw bad();
+  if (text.length === 0) throw new ViewerError('no-link', 'There is no link in the address.');
+  if (text.length > MAX_FRAGMENT) throw bad();
   const parts = text.split('.');
   const tier = parts[0] === '1' ? 1 : parts[0] === '2' ? 2 : 0;
   if (tier === 0 || parts.length !== (tier === 1 ? 4 : 3)) throw bad();
