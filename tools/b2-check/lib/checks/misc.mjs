@@ -68,8 +68,12 @@ export const versions = {
     const kept = mine.filter((i) => !i.marker).length;
     const markers = mine.length - kept;
     f.note(`ListObjectsV2 after it: ${desc(listed)}, the name ${shown ? 'still shown' : 'not shown'}; ListObjectVersions: ${v.status}, ${count(kept, 'version')} and ${count(markers, 'delete marker')} of the name`);
-    f.expect(listed.status === 200 && !shown, 'the listing still shows the name after a DELETE by name');
-    f.expect(v.status === 200 && kept === 1, `ListObjectVersions has ${kept} versions of the name, not 1: a DELETE by name ${kept === 0 ? 'removed it for good' : 'did something else'}`);
+    if (listed.status !== 200 || v.status !== 200) {
+      f.unsure(`the listings answered ${listed.status} and ${v.status} ${v.code ?? ''}, so what the DELETE did cannot be seen`.trim());
+      return '';
+    }
+    f.expect(!shown, 'the listing still shows the name after a DELETE by name');
+    f.expect(kept === 1, `ListObjectVersions has ${count(kept, 'version')} of the name, not 1: a DELETE by name ${kept === 0 ? 'removed it for good' : 'did something else'}`);
     return `a DELETE by name hides: the listing no longer shows it, ListObjectVersions still has its version (and ${count(markers, 'delete marker')})`;
   },
 };

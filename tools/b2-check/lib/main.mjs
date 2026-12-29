@@ -3,6 +3,7 @@
 
 import { randomBytes } from 'node:crypto';
 import { existsSync } from 'node:fs';
+import { dirname, resolve } from 'node:path';
 
 import { parseArgs, USAGE } from './args.mjs';
 import { pick } from './checks/index.mjs';
@@ -36,6 +37,7 @@ export async function main({ argv, transport = null, now = Date.now, sleep = rea
       return 0;
     }
     if (o.report !== undefined && existsSync(o.report)) throw new Refusal('the --report file exists; choose a new path');
+    if (o.report !== undefined && !existsSync(dirname(resolve(o.report)))) throw new Refusal('the folder of the --report file does not exist');
     if (o.probeLink !== undefined) {
       code = await probeLink({ o, transport: send, uid, io, learn });
     } else {
@@ -57,8 +59,13 @@ export async function main({ argv, transport = null, now = Date.now, sleep = rea
     own?.close();
   }
   if (o?.report !== undefined && code !== 2) {
-    writeNewFile(o.report, io.markdown({ When: new Date(now()).toISOString(), Mode: modeOf(o), 'CORS origin': o.origin }));
-    io.say('the report is written (mode 0600)');
+    try {
+      writeNewFile(o.report, io.markdown({ When: new Date(now()).toISOString(), Mode: modeOf(o), 'CORS origin': o.origin }));
+      io.say('the report is written (mode 0600)');
+    } catch (e) {
+      io.warn(`b2-check: the report could not be written (${e.code ?? 'error'})`);
+      code ||= 1;
+    }
   }
   return code;
 }
