@@ -305,7 +305,8 @@ class BucketBackupEngineTest {
                 atWithdrawal = rig.server.requests.size
             }
         })
-        val r = engine(rig.target()).run(sources, control)
+        // One file at a time: it counts the files copied before the withdrawal; with uploads at once a file in flight may finish meanwhile (13.11).
+        val r = engine(rig.target(uploads = 1)).run(sources, control)
         assertEquals(BackupEnd.Cloud(CloudWhy.NOT_ALLOWED), r.end)
         assertEquals(2, r.copied)
         assertTrue("the progress callback ran when the second file was done", atWithdrawal > 0)
@@ -416,7 +417,8 @@ class BucketBackupEngineTest {
     fun aCapMessageOnA403IsAFullBucketNotAWrongKey() {
         val sources = (1L..3L).map { phone.add(it, size = 500) }
         rig.server.inject(times = 100, fault = Fault.Status(403, "AccessDenied", "Cannot upload files, storage cap exceeded")) { it.method == "PUT" && it.key.startsWith("t/") && it.key.length > 5 && rig.server.requests("PUT", "t/").size >= 2 }
-        val r = engine(rig.target()).run(sources)
+        // One file at a time: it counts the file done before the bucket filled; with uploads at once the first may still be in flight (13.11).
+        val r = engine(rig.target(uploads = 1)).run(sources)
         assertEquals(BackupEnd.Cloud(CloudWhy.FULL), r.end)
         assertEquals("the first file was done before the bucket filled", 1, r.copied)
     }
@@ -475,7 +477,8 @@ class BucketBackupEngineTest {
     @Test
     fun theIndexIsStoredEveryFewFilesAndAtTheEndAndAReaderSeesAll() {
         val sources = (1L..23L).map { phone.add(it, size = 200) }
-        val r = engine(rig.target(flushEvery = 10)).run(sources)
+        // One file at a time: it counts segments, and entries that finish together may make one hold more than ten (13.11).
+        val r = engine(rig.target(flushEvery = 10, uploads = 1)).run(sources)
         assertEquals(23, r.copied)
         assertEquals("segments at 10, 20 and the end", 3, rig.segments().size)
         assertEquals(23, rig.indexEntries().size)

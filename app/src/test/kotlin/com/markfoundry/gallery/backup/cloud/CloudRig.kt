@@ -72,8 +72,8 @@ class CloudRig(val dir: File, val server: FakeS3Server = FakeS3Server(), val pre
         s3: S3Client = s3(),
         keys: CloudKeys = this.keys,
         adoptAtMost: Int = 500,
-        /** Files uploaded at once: one, as before parallel uploads, unless a test asks for more. */
-        uploads: Int = 1,
+        /** Files uploaded at once: as many as the app uploads, unless a test pins one for what it counts. */
+        uploads: Int = BucketBackupTarget.DEFAULT_UPLOADS,
     ): BucketBackupTarget {
         val state = state()
         return BucketBackupTarget(s3, keys, code, index(s3, state), state, thumbnails, isPrivate, CloudDestination("127.0.0.1", server.bucket, prefix), { nowMs }, flushEvery, adoptAtMost, uploads)

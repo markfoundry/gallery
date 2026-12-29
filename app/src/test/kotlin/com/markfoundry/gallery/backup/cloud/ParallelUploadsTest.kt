@@ -565,6 +565,19 @@ class ParallelUploadsTest {
     }
 
     @Test
+    fun aProviderWhoseEtagTellsNothingCostsTheFilesInFlightTheirTriesAndNoMore() {
+        rig.server.randomEtags = true
+        val sources = (1L..9L).map { phone.add(it, size = 300) }
+        val r = engine(rig.target(uploads = 3)).run(sources)
+        assertEquals(BackupEnd.Cloud(CloudWhy.UNVERIFIABLE_ETAG), r.end)
+        assertEquals(0, r.copied)
+        // One at a time this was one file's thumbnail and five tries of its object; at three, it is up to three files' worth, never the library's.
+        val writes = rig.server.requests("PUT").filter { it.key.startsWith("o/") || it.key.startsWith("t/") }
+        assertTrue("only the files in flight: ${writes.map { it.key }.toSet()}", writes.map { it.key }.toSet().size <= 6)
+        assertTrue("${writes.size} writes", writes.size <= 3 * 6)
+    }
+
+    @Test
     fun countsAndProgressAreExactAndComeFromTheRunsOwnThread() {
         val sources = listOf(video(1), video(2, 10 * mib)) + (3L..20L).map { phone.add(it, size = 2000 + 37 * it.toInt()) }
         phone.unreadable = setOf(5L, 11L)

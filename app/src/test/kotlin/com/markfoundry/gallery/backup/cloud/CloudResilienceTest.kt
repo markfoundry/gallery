@@ -270,7 +270,8 @@ class CloudResilienceTest {
     @Test
     fun aSegmentThatIsGoneShowsAsAGapAndOneThatDoesNotOpenIsCountedAndTheFilesAreStillFound() {
         val sources = (1L..4L).map { phone.add(it, size = 300) }
-        engine(rig.target(flushEvery = 1)).run(sources)
+        // One file at a time: it counts on one entry per segment, and entries that finish together may share one (13.11).
+        engine(rig.target(flushEvery = 1, uploads = 1)).run(sources)
         val numbers = rig.segments().associateBy { seqOf(it) }
         assertEquals(setOf(1, 2, 3, 4), numbers.keys)
         // Take away the segment with number 2: its entry is rebuilt from the object's metadata block, but a gap is a loss of the list.
@@ -328,7 +329,8 @@ class CloudResilienceTest {
     @Test
     fun aNewPhoneContinuesTheSegmentNumbersOfTheBucketAndNeverStartsFromOne() {
         val sources = (1L..3L).map { phone.add(it, size = 300) }
-        engine(rig.target(flushEvery = 1)).run(sources)
+        // One file at a time: it counts on one entry per segment, and entries that finish together may share one (13.11).
+        engine(rig.target(flushEvery = 1, uploads = 1)).run(sources)
         // The phone lost its state file (a reinstall, a new phone with the same key and code).
         rig.stateFile.delete()
         rig.journal.delete()
@@ -345,7 +347,8 @@ class CloudResilienceTest {
     @Test
     fun aPhoneThatCouldNotCheckTheBucketStillNumbersItsSegmentsFromTheBucketsOwn() {
         val sources = (1L..3L).map { phone.add(it, size = 300) }
-        engine(rig.target(flushEvery = 1)).run(sources)
+        // One file at a time: it counts on one entry per segment, and entries that finish together may share one (13.11).
+        engine(rig.target(flushEvery = 1, uploads = 1)).run(sources)
         rig.stateFile.delete()
         rig.journal.delete()
         // The listing of the objects fails, so the check is skipped: the segments are still read before one is written.
@@ -589,7 +592,8 @@ class CloudResilienceTest {
     @Test
     fun aWipedFolderNumbersItsNewIndexFromOneSoTheListIsNotCalledIncompleteForEver() {
         val files = (1L..3L).map { phone.add(it, size = 300) }
-        engine(rig.target(flushEvery = 1)).run(files)
+        // One file at a time: it counts on one entry per segment, and entries that finish together may share one (13.11).
+        engine(rig.target(flushEvery = 1, uploads = 1)).run(files)
         assertTrue("segments 1 to 3 are written: the next one is 4 or later", rig.state().nextSeq() >= 4)
         rig.server.objects.clear()
         val d = phone.add(4, size = 300)
@@ -607,7 +611,8 @@ class CloudResilienceTest {
     @Test
     fun aFolderWhoseSegmentsAndObjectsWereDeletedButNotItsKeyObjectNumbersItsNewIndexFromOneToo() {
         val files = (1L..3L).map { phone.add(it, size = 300) }
-        engine(rig.target(flushEvery = 1)).run(files)
+        // One file at a time: it counts on one entry per segment, and entries that finish together may share one (13.11).
+        engine(rig.target(flushEvery = 1, uploads = 1)).run(files)
         assertTrue("segments 1 to 3 are written: the next one is 4 or later", rig.state().nextSeq() >= 4)
         // Only o/, t/ and x/ are deleted: the key object and the marker stay, so nothing tells the phone the folder was emptied but the list of segments itself.
         rig.server.objects.keys.removeAll { it.startsWith("o/") || it.startsWith("t/") || it.startsWith("x/") }
@@ -1092,7 +1097,8 @@ class CloudResilienceTest {
     fun aProviderWhoseEtagIsAnotherOneEveryTimeEndsTheRunAtItsFirstFileInsteadOfFailingEveryFileOfTheLibrary() {
         rig.server.randomEtags = true
         val sources = (1L..6L).map { phone.add(it, size = 300) }
-        val r = engine().run(sources)
+        // One file at a time: it counts the tries of one file; with uploads at once each file in flight makes its own (13.11, ParallelUploadsTest).
+        val r = engine(rig.target(uploads = 1)).run(sources)
         assertEquals(BackupEnd.Cloud(CloudWhy.UNVERIFIABLE_ETAG), r.end)
         assertEquals(0, r.copied)
         val keys = rig.server.requests("PUT").map { it.key }.filter { it.startsWith("o/") || it.startsWith("t/") }.toSet()
