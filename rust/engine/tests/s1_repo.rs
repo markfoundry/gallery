@@ -4,7 +4,8 @@
 mod common;
 
 use common::s1::ClientRig;
-use gcb_engine::bucket::repo_check::{Folder, parse_repo, read_folder, repo_json};
+use gcb_engine::bucket::repo_check::{Folder, read_folder};
+use gcb_engine::entry::repo::{parse_repo, repo_json};
 use gcb_engine::error::{CloudError, CloudWhy};
 use std::path::PathBuf;
 
