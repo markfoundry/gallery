@@ -1,6 +1,8 @@
 [workspace]
 resolver = "3"
-members = ["core"]
+members = ["core", "host"]
+# A plain `cargo test` here builds the format crate only; the others are built by name.
+default-members = ["core"]
 
 [workspace.package]
 version = "0.1.0"
@@ -9,6 +11,7 @@ rust-version = "1.88"
 publish = false
 
 [workspace.dependencies]
+gcb-core = { path = "core", default-features = false }
 # RustCrypto: pure Rust on every target (wasm needs no C compiler) and the key schedules are wiped on drop.
 aes-gcm = { version = "=0.11.1", default-features = false, features = ["aes", "zeroize"] }
 hkdf = { version = "=0.13.0", default-features = false }

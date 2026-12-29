@@ -171,6 +171,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "gcb-host"
+version = "0.1.0"
+dependencies = [
+ "gcb-core",
+]
+
+[[package]]
 name = "getrandom"
 version = "0.4.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
