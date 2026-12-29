@@ -90,6 +90,8 @@ val androidLib = tasks.register<BuildRustLib>("androidLib") {
     sources.from(rustSources)
     flavour.set("android")
     outDir.set(layout.buildDirectory.dir("jniLibs"))
+    // One cargo job at a time, also inside one Gradle run.
+    mustRunAfter(hostLib)
 }
 
 dependencies {
