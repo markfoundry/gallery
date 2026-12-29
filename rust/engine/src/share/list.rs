@@ -77,10 +77,14 @@ impl ShareRecord {
         }
     }
 
-    fn json(&self) -> String {
-        let mut o = Obj::new()
+    /// The record as written, wiped when it goes; sized once (escaping at most doubles a field, `\u00xx` aside) so a growing
+    /// buffer leaves no copy of the key.
+    fn json(&self) -> Zeroizing<String> {
+        let s = Zeroizing::new(gcb_core::b64::encode(&self.s[..]));
+        let host = self.service_host.as_deref().unwrap_or("");
+        let mut o = Obj::with_capacity(256 + 2 * s.len() + 6 * (self.link.len() + host.len()))
             .str("id", self.id.hex())
-            .str("s", &Zeroizing::new(gcb_core::b64::encode(&self.s[..])))
+            .str("s", &s)
             .int("tier", tier_number(self.tier))
             .int("c", self.created_ms)
             .int("e", self.end_ms)
@@ -91,7 +95,7 @@ impl ShareRecord {
         if let Some(h) = &self.service_host {
             o = o.str("host", h);
         }
-        o.end()
+        Zeroizing::new(o.end())
     }
 
     /// One link of an opened list, or `None` when a field is missing or of another type (never coerced).
@@ -217,9 +221,9 @@ impl ShareList {
     }
 
     fn save(&self, loaded: &mut Loaded, records: Vec<ShareRecord>) -> Result<(), ListError> {
-        let plain = Zeroizing::new(json(&records).into_bytes());
+        let plain = json(&records);
         let nonce: [u8; 12] = self.rng.bytes(12).map_err(ListError::Port)?.try_into().map_err(|_| ListError::Port(PortError::Failed { what: "random".to_owned() }))?;
-        let sealed = self.seal.seal(&self.key, &nonce, &plain, &self.ad).ok_or(ListError::NotSealed)?;
+        let sealed = self.seal.seal(&self.key, &nonce, plain.as_bytes(), &self.ad).ok_or(ListError::NotSealed)?;
         self.keep.replace(FILE.to_owned(), sealed).map_err(ListError::Port)?;
         *loaded = Loaded { records, damaged: false };
         Ok(())
@@ -287,15 +291,17 @@ impl ShareList {
     }
 }
 
-/// The plaintext of a list, as Android's `org.json` writes it.
-pub fn json(records: &[ShareRecord]) -> String {
-    Obj::new().int("v", 1).raw("links", &org_json::array(records.iter().map(ShareRecord::json))).end()
+/// The plaintext of a list, as Android's `org.json` writes it; every copy of it is wiped when it goes.
+pub fn json(records: &[ShareRecord]) -> Zeroizing<String> {
+    let each: Vec<Zeroizing<String>> = records.iter().map(ShareRecord::json).collect();
+    let links = Zeroizing::new(org_json::array(&each));
+    Zeroizing::new(Obj::with_capacity(links.len() + 32).int("v", 1).raw("links", &links).end())
 }
 
 /// The records of an opened list, or `None` when it is not one this version writes (it was authenticated, so that is another
 /// version's or a bug).
 pub fn parse(plain: &[u8]) -> Option<Vec<ShareRecord>> {
-    let o = json::parse_bytes(plain).ok()?;
+    let o = org_json::Wiped(json::parse_bytes(plain).ok()?);
     if o.get("v") != Some(&Value::Int(1)) {
         return None;
     }
