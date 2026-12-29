@@ -527,16 +527,19 @@ with its tests. So is the format layer (`CloudFormat`, `CloudEntry`, `CloudCode`
 of AES-GCM, HKDF and random bytes, `Fingerprint`, `SecretWrap`, `CoreLog`, in `backup/cloud/`) and the Vault's `RecoveryCode` (`vault/`).
 So are the upload engine and what it runs against (`BackupEngine`, `BackupTarget` with the ledger and source contracts, `KeyedUploads`,
 `UploadSlots`, `BackupOutcome`, in `backup/`; `BackupLayout`, `BackupPlan`, in `domain/`) and the bucket client with the state around it
-(`S3Client`, `BucketBackupTarget`, `CloudIndex`, `CloudState`, `CloudSecrets`, `CloudSetup`, `CloudFailures`, in `backup/cloud/`); the
-workers, the stores and the setup flow stay in the app. Its test fixtures (`CoreKit`, `HarnessKit`, `RecordingLog`, the plain backup
-fakes of `BackupFixtures`, `FakeDeviceWrap`) reach debug builds and tests only, never a release: `CoreFixturesGuardTest`
-keeps them out of the app's main code. That module opens no socket: `NoNetworkInCoreTest` fails if its sources or fixtures name a class
+(`S3Client`, `BucketBackupTarget`, `CloudIndex`, `CloudState`, `CloudSecrets`, `CloudSetup`, `CloudFailures`, in `backup/cloud/`), and the
+cloud library (every file of `backup/cloud/library/` but `CloudCaches` and `DeviceLink`, which need a `Context`) with the three restore
+contracts it reads (`RestoreList`, `PhoneSide`, `LocalMatch`, in `backup/cloud/restore/`); the workers, the stores, the caches and the
+setup flow stay in the app. Its test fixtures (`CoreKit`, `HarnessKit`, `RecordingLog`, the plain backup fakes of `BackupFixtures`,
+`FakeDeviceWrap`, the library's `LibraryKit` and `OriginalKit`, the restore's `FakeRestorePhone`) reach debug builds and tests only, never
+a release: `CoreFixturesGuardTest` keeps them out of the app's main code. That module opens no socket: `NoNetworkInCoreTest` fails if its sources or fixtures name a class
 `NetworkOnlyInNetTest` forbids, and the app's guards that read every source (network, brand, privacy claims, log, spelling) read it too.
 Only the transport opens a connection: `JdkTransport`, `BucketPolicy`, `BucketGateway`, `SharePolicy`, `ShareGateway` and the
 `@TestOnlyNetworkHook` marker are built in the second package module `cloudcore-jdk/` (same Kotlin package,
 `cloudcore-jdk/src/main/kotlin/com/markfoundry/gallery/net/`), with their tests; `NetworkOnlyInNetTest` fails if anything but its
 `JdkTransport` opens a connection. The plain-http hooks for a local test server stay `internal` to that module: tests and the model download
-harness reach them only through `LoopbackNet` in its test fixtures (with the fake bucket and share service), and `NetworkOnlyInNetTest` keeps
+harness reach them only through `LoopbackNet` in its test fixtures (with the fake bucket and share service, and `CloudRig`, `NoBucket` and
+`LibraryBucket`, which wire the core to them), and `NetworkOnlyInNetTest` keeps
 those fixtures out of the app's main code and allows `LoopbackNet` in debug code only in `ml/ModelDownloadHarnessActivity.kt`.
 
 ## 11. Limits of version 1, and what is phase 2

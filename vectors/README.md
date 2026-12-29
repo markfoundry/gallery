@@ -19,6 +19,6 @@ Readers: Kotlin (`app/src/test`, `cloudcore/src/test`), the viewer (`web/test`),
 core (`ios/GalleryCore`, which also keeps a byte copy of `repo/` and `share/`) and the Rust crate (`rust/`, when present).
 
 To make them again after a deliberate format change, run the three Kotlin classes with `WRITE_VECTORS=1`, then every reader:
-`WRITE_VECTORS=1 ./gradlew :app:testDebugUnitTest --tests '*WebFixturesTest*' --tests '*WebShareFixturesTest*' --rerun :cloudcore:test --tests '*cloud.VectorsTest' --rerun`.
+`WRITE_VECTORS=1 ./gradlew :app:testDebugUnitTest --tests '*WebShareFixturesTest*' --rerun :cloudcore:test --tests '*cloud.VectorsTest' --tests '*WebFixturesTest*' --rerun`.
 Presigned addresses are stored in base64url because a plain one reads as a credential to the secret scanner.
 `tools/vectors/check.sh` is the live half: every port seals 7 objects with fresh salts and opens every other port's, then signs `sigv4/`.
