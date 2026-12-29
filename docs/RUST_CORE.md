@@ -106,6 +106,37 @@ Not ported (S2):
 Port order: `plan.rs`, `slots.rs`, `state.rs`, `journal.rs`, `content_ids.rs`, `keyed_uploads.rs`, `target.rs`, `endings.rs`,
 `engine.rs` (with `open_target` and `back_up`, which `Repository` delegates to).
 
+As landed (feat/rust-s3):
+
+- `UploadSlots` is pure, as Kotlin's (the run's own thread drives it); `DEFAULT_UPLOADS` is 3 as in Kotlin (this file said 4).
+- The uploads run on `std::thread::scope` workers; the run's thread alone writes the ledger and counts. Every worker is joined,
+  so a panic of one (a bug) is passed on as itself once every upload has ended and the halt is lifted.
+- One `S3Client` per target, halted and lifted with S1's re-usable `halt(on)`, as Kotlin (not a client per purpose).
+- `CloudState`, the finish (`endings::encode`) and the journal's records are Kotlin's bytes; Kotlin-written files read back and
+  rewrite byte for byte. The journal's AES-GCM is the `aes-gcm` crate (the engine's one added dependency).
+- `open_target` reads `Repository::ready`, opens one client with `MAX_TRIES`, and with `skip_duplicates` S4's `LibraryContents`
+  over `Repository::reader`. `private_folders` match the relative path exactly, as Kotlin's `isMarked`. `back_up` is the
+  worker's whole run over a bucket: the finish is written for every ending, a run that cannot start included, and a run
+  stopped while it ended without the bucket is not counted as one more that could not reach it.
+- An abort of a stale upload refused for the key, the clock or a bucket a 404 names lets the id go, as Kotlin's raw-status
+  `refused`; the client classifies first, so these three reasons are read as a 4xx. A full bucket there still ends the run.
+- Interop with `vectors/repo`: a Rust run finds Kotlin's video there and its twin by Kotlin's hash, reads Kotlin's segments
+  to the entries Kotlin's merge gives and numbers its own segment after Kotlin's last; for that video it writes Kotlin's id,
+  object and thumbnail lengths, a metadata block of the same entry and the same index line. The vector's block is JVM
+  org.json text (other key order, `/` unescaped), so blocks are compared as entries, not bytes. `GCB_S3_DUMP=<dir>` dumps the
+  Rust-written bucket of that test for a Kotlin read.
+
+Not ported (S3):
+
+- The drive half: `FileBackupTarget`'s path through `BackupEngine` (folders, names, temp files, times, read-back compare),
+  `BackupLayout`'s drive names, `DrivePresence`, and their tests (about 45 of `BackupEngineTest`'s 59). There is no drive
+  target in `ports.rs`.
+- Kotlin tests that need what MemBucket or the Rust client does not have: a TLS certificate-dates failure, per-thread throttle
+  sleeps, a request cut on its way out at the door, `startFile` twice in a row with its one-second wait, the location-blanking
+  reader cases of `DuplicatesTest`, a fault thrown by the run's own report, a thread that cannot be made, and the released
+  target's key wipe (Rust drops `Zeroizing` keys with the target).
+- A Kotlin read of a Rust-written bucket: needs gradle.
+
 ### S4, the library reader
 
 | Kotlin | Lines | Rust |
