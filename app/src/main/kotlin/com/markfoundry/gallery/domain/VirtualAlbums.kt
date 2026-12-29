@@ -53,6 +53,12 @@ data class VirtualAlbum(
 /** What an "Add to album" did, so Undo takes back exactly that (and the album too when the add made it). */
 data class AlbumAdd(val key: String, val added: List<Long>, val created: Boolean)
 
+/**
+ * What a merge did ([VirtualAlbums.merge]), so Undo puts both albums back: the [source] as it was and its place
+ * ([index]), the target [before] the merge and as the merge left it ([after]), and the ids it [added] to the target.
+ */
+data class AlbumMerge(val source: VirtualAlbum, val index: Int, val before: VirtualAlbum, val after: VirtualAlbum, val added: List<Long>)
+
 /** Whether an album already holds the photos being added (the picker's rows, design 5.6). */
 enum class Holds { NONE, SOME, ALL }
 
@@ -143,6 +149,49 @@ data class VirtualAlbums(val albums: List<VirtualAlbum> = emptyList()) {
     /** Undo of [delete]: back at its old place, unless an album with its id exists again. */
     fun restore(album: VirtualAlbum, at: Int = albums.size): VirtualAlbums =
         if (albums.any { it.id == album.id }) this else VirtualAlbums(albums.toMutableList().apply { add(at.coerceIn(0, size), album) })
+
+    /**
+     * "Merge into another album" (b46): every member of [from] joins [into] once, in the order they were added, a photo
+     * in both keeping the earlier time it was added; then [from] goes. Members in Trash or missing come along as they
+     * are, so a photo restored later shows in [into]. [into] keeps its name, cover and creation time, and is used at
+     * [nowMs] when photos joined. Photos never move. Refused (the same value, no change) when either album is missing
+     * or both are the same.
+     */
+    fun merge(from: String, into: String, nowMs: Long): Pair<VirtualAlbums, AlbumMerge?> {
+        val source = byKey(from)
+        val target = byKey(into)
+        if (source == null || target == null || source.id == target.id) return this to null
+        val had = target.members.associateBy { it.id }
+        val earlier = HashMap<Long, Long>()
+        val fresh = ArrayList<AlbumMember>()
+        for (m in source.members) {
+            val there = had[m.id]
+            if (there == null) fresh += m else if (m.addedMs < there.addedMs) earlier[m.id] = m.addedMs
+        }
+        val members = (target.members.map { m -> earlier[m.id]?.let { m.copy(addedMs = it) } ?: m } + fresh).sortedBy { it.addedMs }
+        val after = target.copy(members = members, usedMs = if (fresh.isEmpty()) target.usedMs else maxOf(target.usedMs, nowMs))
+        val next = VirtualAlbums(albums.mapNotNull { if (it.id == source.id) null else if (it.id == target.id) after else it })
+        return next to AlbumMerge(source, albums.indexOf(source), target, after, fresh.map { it.id })
+    }
+
+    /**
+     * Undo of [merge]: the source back at its place, and the target as it was. A target changed since keeps those
+     * changes: only what the merge added goes and the times it moved earlier go back. A target deleted since stays deleted.
+     */
+    fun unmerge(change: AlbumMerge): VirtualAlbums {
+        val now = albums.firstOrNull { it.id == change.before.id }
+        val back = when (now) {
+            null -> this
+            change.after -> replace(change.before)
+            else -> {
+                val added = change.added.toHashSet()
+                val was = change.before.members.associateBy { it.id }
+                val members = now.members.filterNot { it.id in added }.map { m -> was[m.id]?.let { m.copy(addedMs = it.addedMs) } ?: m }
+                replace(now.copy(members = members.sortedBy { it.addedMs }, coverId = now.coverId?.takeUnless { it in added }))
+            }
+        }
+        return back.restore(change.source, change.index)
+    }
 
     /** Most recently used first, then by name: the "Add to album" picker (design 5.6). */
     fun recentFirst(): List<VirtualAlbum> =
