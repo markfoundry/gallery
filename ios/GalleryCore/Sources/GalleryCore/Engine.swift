@@ -353,8 +353,8 @@ public final class BackupEngine {
         guard try bucket.head("o/" + hexId) == length else { throw CloudCryptoError("the stored object is not the length that was sent") }
         try index.add(entry)
         if againAt != nil {
-            // Its segment goes at once, as a removal's does; the mark goes once the entry is written.
-            try index.flush()
+            // Its segment goes at once, as a removal's does, after the same read of the new segments; the mark goes once the entry is written.
+            try flush(nil)
             try ledger.unremove(target, id: hexId)
         }
         try ledger.record(target, row)

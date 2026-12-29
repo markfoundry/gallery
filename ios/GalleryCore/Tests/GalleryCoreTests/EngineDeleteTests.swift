@@ -298,6 +298,33 @@ final class EngineDeleteTests: XCTestCase {
         XCTAssertEqual(try ledger().rows(target)[b.key]?.id, id(b))
     }
 
+    /// The segment a Back up again sends at once carries the run's other entries too: they get the same read of the new segments first.
+    func testTheSegmentBackUpAgainSendsAtOnceIsReadBeforeToo() throws {
+        let y = source.add("iPhone/IMG_1.jpg#aa", size: 5000)
+        let x = source.add("iPhone/IMG_2.jpg#bb", size: 6000)
+        _ = try engine().run()
+        let firstY = try XCTUnwrap(try read().shown(id(y))).atMs
+        let deletedAt = clock.now + 1000
+        try putSegment(seq: 2, [tombstone(id(x), at: deletedAt, pa: deletedAt)])
+        bucket.objects["o/" + id(x)] = nil
+        clock.now += week
+        XCTAssertEqual(try engine().run().removed, 1)
+        XCTAssertTrue(try ledger().markAgain(target, key: x.key))
+        bucket.objects["o/" + id(y)] = nil
+        clock.now += week
+        bucket.fail = { [unowned self] line in
+            if line == "PUT o/" + id(x), !bucket.objects.keys.contains("x/" + Bytes.hex([UInt8](repeating: 0xEE, count: 15) + [3])) {
+                try? putSegment(seq: 3, [tombstone(id(y), at: firstY + 1, pa: firstY + 30 * day)])
+            }
+            return nil
+        }
+        let r = try engine(bucketNow: deletedAt).run()
+        XCTAssertEqual(r.uploaded, 2, "the lost one and the one backed up again")
+        let view = try read()
+        XCTAssertEqual(view.held(at: clock.now).map(\.id), [id(y)], "deleted on another device during the run, and its new entry left out")
+        XCTAssertEqual(view.live.map(\.id), [id(x)])
+    }
+
     func testAReadAgainFetchesOnlyTheNewSegments() throws {
         try putSegment(seq: 1, [])
         let keys = CloudKeys(master: master)
