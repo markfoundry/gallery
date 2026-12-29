@@ -128,8 +128,6 @@ internal object OrganizeSizes {
     val largeTitleExtra: Dp = Spacing.xl
     /** Album covers in the All albums grid are about this wide (two columns on a phone): the thumbnail size asked for. */
     val albumThumb: Dp = 192.dp
-    /** An album tile in the Photos tab's Albums row: about two and a half across a phone. */
-    val albumRowTile: Dp = 140.dp
     /** An empty state inside a scrolling list gets at most this much height (it scrolls inside when text is huge). */
     val emptyInList: Dp = 400.dp
     /** The days-left and "Pinned" pills sit this far in from the tile edge (design 2.9). */

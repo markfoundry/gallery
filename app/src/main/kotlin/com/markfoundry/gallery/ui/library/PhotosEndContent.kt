@@ -41,7 +41,6 @@ import com.markfoundry.gallery.ui.albums.AlbumCoverPlaceholder
 import com.markfoundry.gallery.ui.albums.CollectionsRow
 import com.markfoundry.gallery.ui.albums.HiddenAlbumsRow
 import com.markfoundry.gallery.ui.albums.LocalAlbumHub
-import com.markfoundry.gallery.ui.albums.OrganizeSizes
 import com.markfoundry.gallery.ui.albums.itemMotion
 import com.markfoundry.gallery.ui.albums.rememberVaultSetUp
 import com.markfoundry.gallery.ui.components.SegmentedListItem
@@ -50,6 +49,7 @@ import com.markfoundry.gallery.ui.components.ToolGroup
 import com.markfoundry.gallery.ui.components.dot.DotHeading
 import com.markfoundry.gallery.ui.components.dot.dotCase
 import com.markfoundry.gallery.ui.components.segmentShape
+import com.markfoundry.gallery.ui.theme.AlbumRowSizes
 import com.markfoundry.gallery.ui.theme.LocalUiStyle
 import com.markfoundry.gallery.ui.theme.Spacing
 import com.markfoundry.gallery.ui.theme.isDot
@@ -175,7 +175,7 @@ private fun AlbumsRow(albums: List<Album>, nameOf: (Album) -> String, pinned: (S
                 pinned = pinned(album.key),
                 onClick = { onOpen(album.key) },
                 onLongClick = { onOptions(album) },
-                modifier = itemMotion().width(OrganizeSizes.albumRowTile),
+                modifier = itemMotion().width(AlbumRowSizes.tile),
             )
         }
     }
@@ -185,7 +185,7 @@ private fun AlbumsRow(albums: List<Album>, nameOf: (Album) -> String, pinned: (S
 @Composable
 private fun AlbumsRowPlaceholder() {
     Row(Modifier.padding(horizontal = Spacing.screenMargin), horizontalArrangement = Arrangement.spacedBy(Spacing.sm)) {
-        repeat(PLACEHOLDER_TILES) { AlbumCoverPlaceholder(Modifier.width(OrganizeSizes.albumRowTile)) }
+        repeat(PLACEHOLDER_TILES) { AlbumCoverPlaceholder(Modifier.width(AlbumRowSizes.tile)) }
     }
 }
 
