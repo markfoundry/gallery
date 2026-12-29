@@ -34,6 +34,8 @@ dependencies {
     // The core's helpers (the recording log, accessors): these fixtures and the tests here build on them, and so does whoever takes these fixtures.
     testFixturesApi(testFixtures(project(":cloudcore")))
 
+    // The old JCA format code, test-only: the fixed-salt cases and the differential tests judge the Rust-backed classes against it.
+    testImplementation(project(":cloudcore-oracle"))
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.json:json:20240303")
 }
