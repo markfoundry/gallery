@@ -7,7 +7,8 @@ same recovery code and the same on-bucket format** as the Android app (`CLOUD_BA
 **What "read in Apple's documentation" means here.** No network was used. Every iOS behaviour this document states was read in the documentation that
 ships with Xcode 26.5 on this Mac: the doc comments of the iOS 26.5 SDK's headers (`iPhoneOS26.5.sdk/System/Library/Frameworks/<Framework>.framework/Headers/`)
 and CryptoKit's Swift interface, plus `man xcodebuild`. Each such claim names its header. **Anything else is marked "unconfirmed, needs the real phone".**
-No iOS simulator runtime is installed, so nothing here has run on iOS: the core runs on macOS under `swift test`, and the app target is only compiled.
+Stage 1 had no iOS simulator runtime, so nothing ran on iOS then. Since W3 and W5 (section 9.1) the app's own tests run on one iOS 26.5 simulator device, and
+what was seen there is said where it is used; the simulator is still not the phone, so the rule above stands.
 
 **Owner's open choices** (each is also marked where it is discussed; a default is given so work can go on):
 
@@ -197,8 +198,9 @@ Each step is made durable (section 4.4) before the next one relies on it.
 
 1. **Room.** The free space is read (`NSURLVolumeAvailableCapacityForImportantUsageKey`, `NSURL.h`). A file needs **about twice its size** (the export and its
    sealed parts exist together while it is sealed) plus 64 MiB. A file that does not fit is **left for later and counted**, not failed: "N items need more free
-   space on this iPhone (the largest needs X GB)". The run goes on with the files that fit. Not built yet: the reading is the file store adapter's (W3), and the
-   rule goes into the engine with it.
+   space on this iPhone (the largest needs X GB)". The run goes on with the files that fit. Built in W3: the size is known only after the export, so the PhotoKit source
+   asks twice, 64 MiB free before the export and the size plus 64 MiB still free after it (together, twice the size plus 64 MiB before), and a file that does not
+   fit ends as `PhotoSourceError.needsRoom` (the one core change of W3), which the engine counts in `RunResult.needsRoom` with the largest size.
 2. **Export** the resource to a temporary file (`PHAssetResourceManager.writeData(for:toFile:options:)`). Its length is the size; the id is made now:
    `HMAC(idKey, key, size, mod)`.
 3. **Already there?** As `CLOUD_BACKUP.md` section 7 (the lost ledger): an `o/<id>` of the right length whose own metadata block opens to this id, size and `mod`
@@ -342,11 +344,12 @@ section 11 assumes **one phone per prefix**. What two writers do to it (a findin
   key ID, the application key, the recovery code's 16 bytes, the master key `M`, and the destination it is for (the ledger's target id, as `cloud-secrets.bin` does
   on Android, section 8). Its accessibility is `kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly`: `SecItem.h` says it is "recommended for items that need to be
   accessible by background applications" and that such items "will never migrate to a new device". Not synchronisable (no iCloud Keychain).
-- **"Show the recovery code"** asks for the device's own lock first (Face ID, Touch ID or the passcode) and draws the code in a view that is hidden from the app
-  switcher's snapshot (unconfirmed, needs the real phone). The code is never copied to the clipboard by the app.
+- **"Show the recovery code"** asks for the device's own lock first (Face ID, Touch ID or the passcode) and drops the code from the view as soon as the scene is no
+  longer active or the page closes, so the app switcher's snapshot should not hold it (unconfirmed, needs the real phone). The code is never copied to the clipboard by the app.
 - **The normal first run adopts the existing backup**: endpoint, bucket, key ID, application key, the folder, then the Android app's recovery code, which opens `k`
-  (`CLOUD_BACKUP.md` section 6, steps 2, 5 and 9). Nothing is written but a damaged or missing `repo.json` (never one that says it is newer). Making a new
-  repository from the iPhone is allowed only in an empty folder, exactly as on Android, and is not the expected path.
+  (`CLOUD_BACKUP.md` section 6, steps 2, 5 and 9). Nothing is written but a damaged or missing `repo.json` (never one that says it is newer). **A new repository is not made from the iPhone**
+  (a decision of W5, for the owner to confirm): an empty folder is answered with words ("This iPhone adds to the backup your other phone makes. Set that one up
+  first"), a folder with other files is refused, and a newer format is refused. The iPhone adds to the backup the Android app makes.
 - **Files** the core writes (ledger, journal, state, flight records, temporary exports and parts) use `NSFileProtectionCompleteUntilFirstUserAuthentication`
   (`NSFileManager.h`, `NSURL.h`: readable after the first unlock even when the iPhone is locked, so a background run works) and are excluded from the iPhone's own
   backups with `NSURLIsExcludedFromBackupKey` (`NSURL.h`), as the Android app excludes every domain. Nothing in them is secret.
@@ -377,8 +380,8 @@ All words UK spelling, no em dashes, the app's name from `AppInfo.name`, and the
 |---|---|---|
 | Destination | the bucket and folder, "Change" | as Android |
 | Only back up items added after | "Only back up items added after 1 Dec 2026" with a date picker; summary "Older items are already on your other phone." | `addedDate` on iOS 26 ("the date and time this asset was added to the photo library", `PHAsset.h`), `creationDate` below it (O9) |
-| Wi-Fi only | "Only on Wi-Fi" / "Backups wait for Wi-Fi. Turn this off to use mobile data as well." | `allowsCellularAccess`, `allowsExpensiveNetworkAccess` off (`NSURLSession.h`) |
-| Only while charging | "Only while charging" / "Backups in the background wait for the charger." | `requiresExternalPower` |
+| Wi-Fi only | "Only on Wi-Fi" / "Backups use Wi-Fi only. Turn this off to use mobile data as well." (a run pressed on mobile data ends as "could not reach the bucket": the session does not wait for connectivity) | `allowsCellularAccess`, `allowsExpensiveNetworkAccess` off (`NSURLSession.h`) |
+| Only while charging | "Only while charging" / "For backups iOS starts by itself in the background, when it chooses. This version does not start those yet." | `requiresExternalPower`, from W4; until then the switch is kept and has no effect, and the words say so |
 | Keep the screen on | "Keep the screen on while backing up" / "Only while this app is open." | `isIdleTimerDisabled` |
 | iCloud originals | "Download originals from iCloud over Wi-Fi" / "N items are in iCloud, not on this iPhone." | section 3 |
 | Hidden photos | "Back up hidden photos" / "N hidden items are not backed up." | O4 |
@@ -386,6 +389,12 @@ All words UK spelling, no em dashes, the app's name from `AppInfo.name`, and the
 | Signing | "Signing ends on 5 Jan 2027" / "Install it again from the Mac before then." | section 6, hidden with no profile |
 | Show the recovery code | "Asks for Face ID or your passcode first" | section 5 |
 | Stop using this bucket | as Android (`CloudText.FORGET_SUMMARY`), with "iPhone" for "phone" | |
+
+Every sentence the app shows is in `ios/App/Sources/Words.swift`; the table quotes it, and the file wins where they differ.
+
+**Colours.** Persimmon #CC4A1E is the accent in light mode (white text on it is 4.6:1). In dark mode the accent is the Android app's dark tone of Persimmon,
+#FFB599 (9.98:1 on the dark row colour #1C1C1E, where #CC4A1E is 3.7:1), with #3D1300 text on it (9.5:1). Problems and the Stop using row use the Android app's
+error tones, #B3193A light (6.7:1 on white) and #FFB0C4 dark (9.9:1 on #1C1C1E), since the system red is 3.6:1 on white. The owner may want other tones.
 
 ## 8. Privacy
 
@@ -408,23 +417,23 @@ All words UK spelling, no em dashes, the app's name from `AppInfo.name`, and the
 | Package | What it needs | Size |
 |---|---|---|
 | **W1 Core** (this stage) | format, crypto, strict JSON, recovery code, container, SigV4, id and tag, index entries and segments, journal, ledger, planner and engine over protocols, the profile parser; cross-implementation tests | L (done here) |
-| **W2 S3 request layer** (in the core) | requests built and signed, answers parsed (listings, uploads, errors, `Content-Range`), retries and back-off, the error classes and the ETag check of section 7, over a `Transport` protocol; the rest of the weekly check (adopting objects no entry names, losses kept on the phone, strays) and the segment race narrowing of 4.8; tests with canned answers | M (done: `Transport`, `S3Client`, `S3Bucket`, `WeeklyCheck`, `LossWords`. Not in it: the check of `k` and `repo.json` at the start of every run, `CLOUD_BACKUP.md` section 6, which goes with setup, W5) |
-| **W3 Adapters** (app target) | PhotoKit source (enumeration, export, version, thumbnail), URLSession transport (ephemeral and background, re-signing, redirect check), Keychain store, file store with protection and backup exclusion, clock; the free-space rule of 4.1 in the engine | M |
+| **W2 S3 request layer** (in the core) | requests built and signed, answers parsed (listings, uploads, errors, `Content-Range`), retries and back-off, the error classes and the ETag check of section 7, over a `Transport` protocol; the rest of the weekly check (adopting objects no entry names, losses kept on the phone, strays) and the segment race narrowing of 4.8; tests with canned answers | M (done: `Transport`, `S3Client`, `S3Bucket`, `WeeklyCheck`, `LossWords`. The check of `k` and `repo.json` at the start of every run, `CLOUD_BACKUP.md` section 6, came with setup in W5: `SetupFlow.beforeRun` in the app) |
+| **W3 Adapters** (app target) | PhotoKit source (enumeration, export, version, thumbnail), URLSession transport (ephemeral and background, re-signing, redirect check), Keychain store, file store with protection and backup exclusion, clock; the free-space rule of 4.1 in the engine | M (done, section 9.1. The background session is made and tested but starts nothing until W4) |
 | **W4 Background engine hardening** | the flight records of 4.4 and part files, BGContinuedProcessingTask and BGProcessingTask wiring, expiration as Stop, relaunch for a part's end, the time budget of a background launch | M, needs the real phone to tune |
-| **W5 Screens** | setup (consent, form, recovery code), the Back up page (status, counts, words), Settings rows of section 7, "Show the recovery code", Stop using | L |
+| **W5 Screens** | setup (consent, form, recovery code), the Back up page (status, counts, words), Settings rows of section 7, "Show the recovery code", Stop using | L (done, section 9.1) |
 | **W6 Library browsing** (reader) | the cloud library on the iPhone over the same core (index merge, thumbnails, ranged originals) | L, optional while the web viewer exists |
 | **W7 Kind 5 reader** | open a share manifest (`WEB_SHARING.md` section 3) in the core | S (done: `ShareLink` reads both link forms, `ShareManifest` reads the plaintext strictly and opens an item's original and thumbnail with its own `K_o` and `K_t`, held to the Android share fixtures. Not in it: fetching through a tier 2 service and any screen, which go with W6) |
 | **W8 Duplicates by hash** | `DEDUP.md` on the iPhone: the index's `h256` set, the ledger state | M, after Android's |
 | **W9 Store build** | paid account, privacy manifest, App Review words | S |
 
-**A test plan with no simulator.** Everything with a rule in it is in the core and runs under `swift test` on macOS: known answers (RFC 5869, AWS SigV4, the AES-GCM
+**The core's test plan (no simulator).** Everything with a rule in it is in the core and runs under `swift test` on macOS: known answers (RFC 5869, AWS SigV4, the AES-GCM
 zero-key cases), an independent implementation (Node 24's crypto) for AES-GCM with associated data, the Android app's own fixtures (copied byte for byte from
 `web/test/fixtures/` of the share branches, and held to that folder by `FixtureCopyTests` once it is in this tree: decrypt each and match `expected.json`; seal the
 same plaintexts with the same master key, salts and ids and match the bytes), strictness cases from the Kotlin tests, and the engine over a fake bucket, a fake
 photo source, a fake clock and files in memory (a run, a killed run at every step, a lost
-ledger, a missing object, Stop, an iCloud-only item, two phones' segment numbers, the weekly check; no room comes with W3), and the request layer over canned
-answers (what is sent and signed, listings, multipart, retries, the clock fix, the ETag check, the failure classes), and the share reader against the Android share fixtures. The app target is compiled for every change with the command of
-section 1; adapters stay thin enough to be read.
+ledger, a missing object, Stop, an iCloud-only item, two phones' segment numbers, the weekly check, a file without room), and the request layer over canned
+answers (what is sent and signed, listings, multipart, retries, the clock fix, the ETag check, the failure classes), and the share reader against the Android share fixtures. The app target's own tests (section 9.1) run on one simulator device; what
+needs the phone is the check list below.
 
 **The owner's check list on the real iPhone** (each is a line of this document marked unconfirmed):
 
@@ -443,3 +452,61 @@ section 1; adapters stay thin enough to be read.
 12. The Android app's Cloud library shows the iPhone's items under "iPhone" with their dates; the web viewer opens one.
 13. Low free space: a big video is left for later with its words, the small files go on.
 14. Settings, date rule: items added before the date are not uploaded.
+15. VoiceOver on every page: each control is read with its words, and the recovery code is read as groups.
+16. "Show the recovery code" with Face ID and with the passcode; the app switcher's picture of the app does not show the code.
+17. Setup on the real bucket from a signed build: the Keychain item is kept (an unsigned simulator build cannot keep it), and a second press of Back up now finds
+    everything unchanged.
+
+### 9.1 What W3 and W5 built, and what was seen (branch `feat/ios-app`)
+
+**Built.** In `ios/App/Sources`:
+
+- **Adapters**: `PhotoKitSource`, `PhotoRules` and `SystemPhotoLibrary` (full access only; one item per resource with the key rule of section 3; hidden photos left
+  out and counted; iCloud-only originals skipped and counted; one export at a time, to a temporary file, under the room rule of 4.1; 320 px JPEG thumbnails; a
+  library change watcher). `URLSessionTransport` (an ephemeral session; https on port 443 to the saved host and bucket only; no redirect followed; a capped body;
+  Stop; the failure classes). `PartUploads`, the background session (its fixed identifier, launch events on, discretionary off, each part signed again when iOS
+  starts it late, an answer from another host refused); it is made and tested and has no caller until W4. `KeychainStore`, `ProtectedFileStore`, `SystemClock`,
+  `FreeSpace`, `NetworkWatch`, and `SigningReminder` (the expiry from the embedded profile, the notification at 10:00 two days before, permission asked only
+  when the user turns the reminder on).
+- **Models**: `CloudForm` (the form's checks, ported from `BucketEndpoint.kt`), `Choices` (what is chosen, with the consent for one host and bucket),
+  `SetupFlow` (the look at the folder, the code opening `k`, the check before each run), `BackupService` (the pieces put together), `SetupModel`, `AppModel`, and
+  `Words.swift` (every sentence).
+- **Screens**: Setup (the form, the consent sheet naming the host and the bucket, the recovery code, the messages), Back up, Settings, Show the recovery code,
+  Stop using, Signing, Privacy. Debug builds carry sample screens (`Samples.swift`, launched with `-screen <name>`, and `-bottom` to open scrolled to the end).
+- **Tests**: `ios/App/Tests`, hosted in the app, run with `cd ios/App && xcodebuild -scheme Gallery -destination 'platform=iOS Simulator,name=gallery-ios-test'
+  test CODE_SIGNING_ALLOWED=NO`: 118 tests, 2 skipped (the real Keychain, the file protection class). The setup, runs, the check before a run and Stop using go
+  end to end over a bucket in memory (`MemoryS3`) seeded the way the Android app leaves a folder. The three `SystemPhotoLibraryTests` use the simulator's own
+  library and skip on a device with no photos or no full access.
+
+**Found on the simulator** (iOS 26.5, Xcode 26.5):
+
+- `xcrun simctl privacy <udid> grant photos` writes a permission row of version 1, and Photos on iOS 26.5 asks for version 2 first, so the app saw "not asked".
+  Setting the row of the test device to version 2 gave full access. This is the simulator's tooling, not the phone.
+- An unsigned build has no Keychain entitlement: `SecItemAdd` answers -34018. The store is tested over a fake, and setup on the simulator would end with "Could
+  not keep the key on this iPhone". The real Keychain needs a signed build (check list, 17).
+- Hiding a photo from code shows a system question that names the app by its home-screen name ("Allow "Photos" to hide this photo?"), so O3 shows in system
+  prompts too. An asset created hidden is not returned to the app at all, and creating an asset with a render and a recipe was refused (error 3300). The
+  hidden count and the edited render's resources are therefore tested with fakes only.
+- The simulator reports no file protection class (that test skips), and a background upload task in the unsigned test host logs "remote session is unavailable"
+  (no test starts one).
+
+**Seen** (simulator screenshots, each looked at and then deleted), in light mode, dark mode and the largest accessibility text size: Setup (the form, its
+problems, the consent sheet, the code step, a message), Back up (with counts, running, without full access), Settings, Show the recovery code (before and after
+the reveal), Stop using, Signing and Privacy. Long pages were seen at the top and at the end, not in the middle; in dark mode the end was seen for Setup,
+Settings, Back up, Privacy and Stop using only. Titles and labels wrapped at the largest size with nothing cut off; every button is given at least 44 points in code.
+
+**Not seen**: VoiceOver (the labels are set in code, not heard: check list, 15); the reveal through Face ID or the passcode (the simulator device has no
+passcode, so the page would ask for one; the revealed state was seen with a sample: check list, 16); a notification arriving; the signing row with a real profile
+(the simulator build has none; seen with a sample date); setup against a real bucket; anything in the background.
+
+**Decisions for the owner** (made so the work could go on):
+
+1. No new repository from the iPhone (section 5).
+2. "Only while charging" is kept and has no effect until W4; its words say so (section 7).
+3. The dark accent and the error tones (section 7, Colours).
+4. The working name "Photos" shows in system prompts as well as on the home screen (O3).
+5. `feat/ios` (W2's request layer) was merged into `feat/ios-app`, so the app codes to the real `Transport`.
+6. The one change to the core: `PhotoSourceError.needsRoom` and `RunResult.needsRoom`, `needsRoomLargest` (commit f96452e1), so a file without room is left for
+   later and counted rather than failed (4.1).
+7. The check before each run reads `repo.json` and `k` at every press (two small requests). Stop using does not abort uploads begun in the bucket; the other
+   phone's next backup clears them a day later, as its words say.
