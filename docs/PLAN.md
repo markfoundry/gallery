@@ -183,7 +183,7 @@ Still open
 
 Three tabs: Photos | Utilities | Search. The labels come from `TabNames`; the route ids stay `photos`, `albums` and `search`, so a saved start tab still opens the same tab.
 
-- **Photos.** The timeline grid as before. After the oldest photo, in the same lazy grid, comes one more line (`Row.End`). The grid composes it, and so reads the albums, only when it is scrolled to or the album button is tapped. It holds:
+- **Photos.** The timeline grid as before. After the oldest photo, in the same lazy grid, comes one more line (`Row.End`). Top-down the grid composes it, and so reads the albums, only when it is scrolled to or the album button is tapped; bottom-up (below) it composes at open, as its top lies under the bar. It holds:
   - the end marker, "End of photos";
   - **Albums**: a row of the first 10 albums, with the same tile, cover, count and long-press options sheet as before. See all opens **All albums** (route `albums/all`, with a back arrow): every album with Sort, New album, merge and the Hidden albums link (it says "Hidden albums" with no count, here and in the Photos block);
   - **Collections**: Memories, Favourites, Videos, Screenshots, Recently added and pinned albums;
