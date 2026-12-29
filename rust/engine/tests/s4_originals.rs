@@ -6,7 +6,8 @@
 
 use gcb_engine::error::{CloudWhy, OpenWhy};
 use gcb_engine::library::chunks::{ChunkError, ChunkSource, CHUNK, HEAD};
-use gcb_engine::library::originals::{CloudOriginals, OpenResult, VideoHandle, MEMORY_CHUNKS, RESERVE_BYTES};
+use gcb_engine::library::originals::{CloudOriginals, OpenResult, VideoHandle, MEMORY_CHUNKS, OPEN_DIR, RESERVE_BYTES};
+use gcb_engine::setup::caches::ChunkCache;
 use gcb_engine::library::reader::CloudReader;
 use gcb_engine::ports::Link;
 use gcb_engine::testkit::s4::{noise, orig_id, seal_original, LibRig};
@@ -414,4 +415,52 @@ fn a_videos_address_names_no_object() {
     assert!(a.uri.starts_with("cloudvid://"));
     assert!(!a.uri.contains(&id) && !a.uri.contains(&id[..16]) && !a.uri.contains(&id[48..]));
     assert_ne!(a.uri, b.uri);
+}
+
+/// Review L3: a big photo's file is named by `ChunkCache::new_folder` (so the start sweep leaves it), and one that lost its
+/// start while it was written (its folder deleted under it, then made again by a later chunk) is never handed out.
+#[test]
+fn a_big_photos_file_swept_while_it_opens_is_never_handed_out_cut() {
+    let t = T::new();
+    let p = noise(9 * C, 6);
+    let id = t.put(1, &p);
+    let o = t.originals().with_in_memory_max(2 * CHUNK);
+    let OpenResult::InCache { name } = t.photo(&o, &id, false) else { panic!("not in the cache") };
+    let folder = name.strip_prefix("cloud-open/").and_then(|n| n.strip_suffix("/original")).expect("cloud-open/<folder>/original");
+    assert!(folder.len() == 32 && folder.bytes().all(|b| b.is_ascii_hexdigit()), "a folder of its own: {name}");
+    ChunkCache::sweep_once(&*t.cache, OPEN_DIR);
+    assert!(p == t.cache.get(&name).unwrap(), "the start sweep leaves what this process opens");
+    o.release(&name);
+    let cache = t.cache.clone();
+    let mut swept = false;
+    let r = o.photo(&id, false, &mut |done, total| {
+        if done > 0 && done < total && !swept {
+            swept = true;
+            ChunkCache::sweep(&*cache, OPEN_DIR);
+        }
+    });
+    assert!(swept);
+    assert_eq!(OpenResult::Failed { why: OpenWhy::Damaged, refused: None, need_bytes: 0 }, r, "a file missing its start is not the photo");
+    assert!(t.files().is_empty(), "and nothing is left behind");
+}
+
+/// Review L4 (Kotlin `ensureActive` between windows): a photo whose viewer was dismissed asks for no further window, and
+/// leaves nothing behind.
+#[test]
+fn a_dismissed_photo_asks_for_no_further_window_and_leaves_nothing() {
+    let t = T::new();
+    let p = noise(17 * C, 8);
+    let id = t.put(1, &p);
+    let o = t.originals().with_in_memory_max(2 * CHUNK);
+    let gone = gcb_engine::cancel::Cancel::new();
+    let g = gone.clone();
+    let r = o.photo_until(&id, false, &gone, &mut |done, _| {
+        if done > 0 {
+            g.cancel();
+        }
+    });
+    assert_eq!(OpenResult::Failed { why: OpenWhy::Closed, refused: None, need_bytes: 0 }, r);
+    let ranged = t.rig.bucket.requests().iter().filter(|s| s.key == format!("o/{id}") && s.header("Range").is_some()).count();
+    assert_eq!(2, ranged, "the head and the first window only");
+    assert!(t.files().is_empty());
 }
