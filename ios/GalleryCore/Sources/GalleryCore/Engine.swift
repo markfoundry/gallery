@@ -18,6 +18,8 @@ public struct RunResult: Equatable, Sendable {
     /// Left out because they were deleted from the backup (docs/CLOUD_DELETE.md section 5.4): a removed row of their version, a row whose object a tombstone
     /// decides (moved to the removed rows), or a file whose own id one decides.
     public var removed = 0
+    /// Not sent yet because their entry needs the bucket clock (an id with a tombstone, docs/CLOUD_DELETE.md section 2.1) and no valid `Date` has come.
+    public var waitingForClock = 0
     public var stopped = false
     /// Why the destination ended the run, nil when it did not.
     public var ended: CloudWhy?
@@ -207,6 +209,7 @@ public final class BackupEngine {
                 case .alreadyThere: result.alreadyThere += 1
                 case .tooBig: result.tooBig += 1
                 case .removed: result.removed += 1
+                case .waitingForClock: result.waitingForClock += 1
                 }
             } catch PhotoSourceError.notOnThisPhone {
                 result.notOnThisPhone += 1
@@ -320,7 +323,7 @@ public final class BackupEngine {
         return p
     }
 
-    private enum Outcome { case uploaded, alreadyThere, tooBig, removed }
+    private enum Outcome { case uploaded, alreadyThere, tooBig, removed, waitingForClock }
 
     private func backUp(_ item: PhotoItem, listing: [String: Int64]?, view: IndexRead?) throws -> Outcome {
         let file = try source.export(item)
@@ -329,22 +332,28 @@ public final class BackupEngine {
         let hexId = Bytes.hex(id)
         // The target's third answer, `Removed` (docs/CLOUD_DELETE.md section 3.6): a file whose own id a tombstone decides (no row: a new phone, a lost
         // ledger) is never sent again nor found again by the look below; its removed row keeps it out of the next plans without an export. "Back up again"
-        // lets a marked one past: a new copy whose entry is later than every tombstone (section 3.7), by the bucket clock, or not yet when there is none.
-        var againAt: Int64?
+        // lets a marked one past, as a new copy.
+        var again = false
         if let view, let t = view.deleted[hexId] {
             guard let r = ledger.removed(target)[item.key], r.again, r.row.id == hexId else {
                 try ledger.recordRemoved(target, RemovedRow(row: LedgerRow(key: item.key, id: hexId, size: file.size, version: item.version), atMs: t.atMs))
                 return .removed
             }
-            guard let w = writerClock(), let at = FormatTwoWriter.entryAt(hexId, in: view, writerClock: w, phone: clock.nowMs()) else { return .removed }
-            againAt = at
+            again = true
+        }
+        // An entry for an id with any tombstone (backed up again, or put back and sent again) is later than every one of them, by the bucket clock (section 3.7);
+        // with no valid `Date` yet it waits. Any other entry keeps version 1's phone time.
+        var at = clock.nowMs()
+        if let view, view.tombstones[hexId] != nil {
+            guard let w = writerClock(), let later = FormatTwoWriter.entryAt(hexId, in: view, writerClock: w, phone: at) else { return .waitingForClock }
+            at = later
         }
         var entry = CloudEntry(
             id: hexId, name: item.name, folder: "iPhone/", mime: item.mime, size: file.size, modifiedMs: item.modifiedMs, takenMs: item.takenMs, width: item.width,
-            height: item.height, privateFolder: item.privateFolder, sha256: nil, thumbnail: false, atMs: againAt ?? clock.nowMs()
+            height: item.height, privateFolder: item.privateFolder, sha256: nil, thumbnail: false, atMs: at
         )
         let row = LedgerRow(key: item.key, id: hexId, size: file.size, version: item.version)
-        if againAt == nil, try alreadyHas(id, size: file.size, modifiedMs: item.modifiedMs, listing: listing) {
+        if !again, try alreadyHas(id, size: file.size, modifiedMs: item.modifiedMs, listing: listing) {
             // Found again: recorded, and indexed only when the index lacks it (with no hash: the file is not read again).
             try index.ensureIndexed(entry)
             try ledger.record(target, row)
@@ -359,13 +368,13 @@ public final class BackupEngine {
         if let thumb = source.thumbnail(item) {
             try bucket.put("t/" + hexId, try CloudSeal.seal(master, kind: CloudFormat.kindThumb, id: id, plain: thumb), tag: nil)
             entry.thumbnail = true
-        } else if againAt != nil {
+        } else if again {
             try bucket.put("t/" + hexId, try CloudSeal.seal(master, kind: CloudFormat.kindThumb, id: id, plain: []), tag: nil)
         }
         entry.sha256 = try putObject(file, entry: entry, id: id, master: master, length: length, part: part)
         guard try bucket.head("o/" + hexId) == length else { throw CloudCryptoError("the stored object is not the length that was sent") }
         try index.add(entry)
-        if againAt != nil {
+        if again {
             // Its segment goes at once, as a removal's does, after the same read of the new segments; the mark goes once the entry is written.
             try flush(nil)
             try ledger.unremove(target, id: hexId)

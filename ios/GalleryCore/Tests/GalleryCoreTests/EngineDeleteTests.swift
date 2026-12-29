@@ -227,7 +227,7 @@ final class EngineDeleteTests: XCTestCase {
         XCTAssertTrue(try ledger().removed(target)[a.key]!.again, "kept on the row")
         world.log.removeAll()
         let none = try engine().run()
-        XCTAssertEqual([none.uploaded, none.removed], [0, 1])
+        XCTAssertEqual([none.uploaded, none.removed, none.waitingForClock], [0, 0, 1])
         XCTAssertTrue(sent().isEmpty, "no valid Date: nothing written")
         XCTAssertTrue(try ledger().removed(target)[a.key]!.again)
         source.thumbs[a.key] = nil
@@ -300,6 +300,28 @@ final class EngineDeleteTests: XCTestCase {
         XCTAssertEqual(view.live.map(\.id), [id(b)])
         XCTAssertEqual(try ledger().removed(target)[a.key]?.row.id, id(a), "and its row follows")
         XCTAssertEqual(try ledger().rows(target)[b.key]?.id, id(b))
+    }
+
+    /// Put back on another device, then lost: the file sent again gets an entry later than every tombstone, by the bucket clock; with none yet it waits, and a
+    /// file whose id has no tombstone goes on with the phone's time.
+    func testAnUploadForAnIdWithATombstoneTakesTheBucketClockOrWaits() throws {
+        let a = source.add("iPhone/IMG_1.jpg#aa", size: 5000)
+        _ = try engine().run()
+        let deletedAt = clock.now + 1000
+        try putSegment(seq: 2, [tombstone(id(a), at: deletedAt, pa: deletedAt + 30 * day)])
+        var back = try XCTUnwrap(try read().shown(id(a)))
+        back.atMs = deletedAt + 1
+        try putSegment(seq: 3, [back.json()])
+        bucket.objects["o/" + id(a)] = nil
+        let b = source.add("iPhone/IMG_2.jpg#bb", size: 6000)
+        clock.now += week
+        let none = try engine().run()
+        XCTAssertEqual([none.uploaded, none.waitingForClock], [1, 1], "the one with no tombstone goes on")
+        XCTAssertEqual(try read().shown(id(b))?.atMs, clock.now)
+        clock.now += week
+        XCTAssertEqual(try engine(bucketNow: 5).run().uploaded, 1)
+        XCTAssertEqual(try read().shown(id(a))?.atMs, deletedAt + 1, "max(W, greatest tombstone at + 1), not the phone's time")
+        XCTAssertNotNil(bucket.objects["o/" + id(a)])
     }
 
     /// The rule is a new tombstone in the new segments, not a tombstone that decides: one that an older entry still beats drops the run's entry too.
