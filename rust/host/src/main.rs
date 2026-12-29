@@ -4,6 +4,7 @@
 //! `{"op":"seal","kind":1-5,"ikm":b64,"id":hex64 | "name":hex32,"in":path,"out":path,"meta":text?,"salt":b64?}` (`salt`: feature `fixed-salt`)
 //! `{"op":"open","kind":1-5,"ikm":b64 | "key":b64,"size":n?,"id"|"name","in":path,"out":path?}`
 //! `{"op":"sign","cases":[...]}` (header form, or presigned with `expires`), `{"op":"bench","mib":n}`
+//! `{"op":"parse","in":path,"out":path}`: the text readers over a batch (parse.rs)
 //! A refusal is `{"ok":false,"error":"<Variant>(...)"}`; the exit code is always 0.
 //! Built for tools/vectors/check.sh with `cargo build --release --features fixed-salt --bin gcb` in rust/.
 
@@ -14,6 +15,8 @@ use gcb_core::sigv4::{self, Credentials, Request};
 use gcb_core::{b64, index, keys};
 use std::io::{Read, Write};
 use std::time::Instant;
+
+mod parse;
 
 const PIECE: usize = 1 << 20;
 
@@ -207,6 +210,7 @@ fn main() {
             "open" => open(&v),
             "sign" => sign(&v),
             "bench" => bench(&v),
+            "parse" => parse::run(&v),
             other => Err(format!("no op {other}")),
         });
     let line = answer.unwrap_or_else(|e| format!("{{\"ok\":false,\"error\":{}}}", esc(&e)));
