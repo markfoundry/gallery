@@ -50,7 +50,9 @@ object Known {
         else -> null
     }
 
-    fun code(typed: String, oracle: String, subject: String): String? = when {
+    /** C2 and C3 hold for the raw bindings only ([rawBindings]): any other subject (the wrappers after the swap) must answer as Kotlin. */
+    fun code(typed: String, oracle: String, subject: String, rawBindings: Boolean): String? = when {
+        !rawBindings -> null
         typed.indices.any { i -> typed[i].isSurrogate() && !(typed[i].isHighSurrogate() && i + 1 < typed.length && typed[i + 1].isLowSurrogate()) && !(typed[i].isLowSurrogate() && i > 0 && typed[i - 1].isHighSurrogate()) } &&
             subject.startsWith("refused") -> "C2 a lone surrogate in a typed code cannot cross UniFFI (Kotlin answers BadCharacter): the wrapper answers it"
         Regex("char:U\\+D[89AB][0-9A-F]{2}").matches(oracle) && Regex("char:U\\+[0-9A-F]{5,6}").matches(subject) -> "C3 a bad character outside the BMP: Kotlin names its first UTF-16 unit, Rust the character: the wrapper answers it"
