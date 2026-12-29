@@ -354,6 +354,22 @@ class S3ClientTest {
     }
 
     @Test
+    fun theLastSlowDownARequestGetsStillHoldsBackTheNextOne() {
+        rig.server.inject(times = 5, fault = Fault.Status(503, "SlowDown", headers = mapOf("Retry-After" to "30"))) { it.key == "pre/o/x" }
+        val client = rig.s3()
+        try {
+            client.head("o/x")
+            fail("expected an error")
+        } catch (e: S3Error) {
+            assertEquals(503, e.status)
+        }
+        assertEquals("four waits between five tries", 4 * 30_000L, rig.sleeps.sum())
+        client.put("o/y", ByteArray(10))
+        // The fifth answer asked for 30 s too: another upload's request waits it out instead of running into it.
+        assertTrue("waited ${rig.sleeps.sum() - 120_000} ms", rig.sleeps.sum() - 120_000 in 29_000..30_000)
+    }
+
+    @Test
     fun theBackOffIsOneTwoFourEightSecondsAndFiveTriesAreMade() {
         rig.server.inject(times = 100, fault = Fault.Status(500, "InternalError")) { true }
         try {

@@ -136,13 +136,16 @@ class S3Client(
                 // (An answer whose checksum is wrong was an answer: it says nothing about the connection.)
                 val counts = error.retryable && error.code != CHECKSUM_MISMATCH
                 if (!counts) failures.set(0)
+                val throttled = error.retryable && (error.status == 429 || error.status == 503)
+                val asked = if (error.retryable) maxOf(MIN_REPUT_MS, retryAfterMs(r) ?: backoffMs(attempt)) else 0L
                 if (!error.retryable || attempt >= tries) {
                     if (counts) failures.incrementAndGet()
+                    // This request gives up, but the bucket's last "slow down" still holds back the others, which would each run into it.
+                    if (throttled) gate.hold(asked)
                     throw error
                 }
-                wait = maxOf(MIN_REPUT_MS, retryAfterMs(r) ?: backoffMs(attempt))
                 // The bucket asks for less: every request waits, this one too (and as long as another answer asked, if that is longer).
-                if (error.status == 429 || error.status == 503) wait = maxOf(wait, gate.hold(wait))
+                wait = if (throttled) maxOf(asked, gate.hold(asked)) else asked
             } catch (e: NetError) {
                 if (!e.retryable || attempt >= tries) {
                     if (e.retryable) failures.incrementAndGet()
