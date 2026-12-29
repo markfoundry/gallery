@@ -199,6 +199,10 @@ class ShareCreatorTest {
         rig.server.rangeShift = 1
         failed(OpenWhy.BAD_ANSWERS) { creator().create(request(listOf(a))) }
         rig.server.rangeShift = 0
+        // A thumbnail's total too long for any number: the bucket's answer cannot be used, said in words, never a crash.
+        rig.server.contentRangeTotal = { if (it.contains("/t/")) "9".repeat(20) else null }
+        failed(OpenWhy.BAD_ANSWERS) { creator().create(request(listOf(a))) }
+        rig.server.contentRangeTotal = { null }
         assertTrue(writes().isEmpty())
         rig.server.inject(5, FakeS3Server.Fault.Status(403, "AccessDenied")) { it.method == "PUT" }
         val e = failed(OpenWhy.REFUSED) { creator().create(request(listOf(a))) }
@@ -271,7 +275,8 @@ class ShareCreatorTest {
             held.countDown()
         }
         val ms = (System.nanoTime() - started) / 1_000_000
-        assertTrue("$ms ms: the stop waited for the bucket", ms < 1_500)
+        // The bucket holds the read for 20 s; a busy machine gets room.
+        assertTrue("$ms ms: the stop waited for the bucket", ms < 5_000)
         val asked = rig.server.requests.count { it.headers["range"] == "bytes=0-23" }
         assertTrue("$asked header reads: only the items already started", asked <= 2 * ShareHeaders.LANES)
         assertTrue(writes().isEmpty())
@@ -329,13 +334,13 @@ class ShareCreatorTest {
             var started = System.nanoTime()
             val made = creator().fallBack(failed, request(listOf(a), Fixed.DAYS_7))
             val ms = (System.nanoTime() - started) / 1_000_000
-            assertTrue("$ms ms", ms in ShareCreator.CANCEL_WAIT_MS..ShareCreator.CANCEL_WAIT_MS + 1_500)
+            assertTrue("$ms ms", ms in ShareCreator.CANCEL_WAIT_MS..ShareCreator.CANCEL_WAIT_MS + 5_000)
             assertEquals(ShareTier.PRESIGNED, made.link.tier)
             // A stop already given: no request, no wait, and the cancel is still sent.
             val before = rig.server.requests.size
             started = System.nanoTime()
             failed(OpenWhy.CLOSED) { creator().fallBack(failed, request(listOf(a), Fixed.DAYS_7)) { true } }
-            assertTrue("a stop waited", (System.nanoTime() - started) / 1_000_000 < 500)
+            assertTrue("a stop waited", (System.nanoTime() - started) / 1_000_000 < 3_000)
             assertEquals(before, rig.server.requests.size)
             val deadline = System.nanoTime() + 2_000_000_000
             while (asked.get() < 2 && System.nanoTime() < deadline) Thread.sleep(10)

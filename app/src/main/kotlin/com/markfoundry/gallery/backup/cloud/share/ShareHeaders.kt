@@ -142,7 +142,8 @@ internal object ShareHeaders {
             // The whole object, shorter than a header: a thumbnail cut short, not a bucket that misreads ranges.
             if (got in 1 until CloudFormat.HEADER && contentRangeStarts(answer.contentRange, got, got.toLong())) throw ChunkRefused(OpenWhy.DAMAGED, "shorter than a header")
             if (got != CloudFormat.HEADER || !contentRangeStarts(answer.contentRange, CloudFormat.HEADER)) throw ChunkRefused(OpenWhy.BAD_ANSWERS, "not the range that was asked")
-            val length = answer.contentRange!!.trim(' ').substringAfterLast('/').toLong()
+            // A total too long for a number is the bucket's answer, not this thumbnail's: like any other answer that cannot be used.
+            val length = answer.contentRange!!.trim(' ').substringAfterLast('/').toLongOrNull() ?: throw ChunkRefused(OpenWhy.BAD_ANSWERS, "a total that is no number")
             if (CloudFormat.plainLength(kind, length) < 0) throw ChunkRefused(OpenWhy.DAMAGED, "a length no object of this kind has")
         }
         CloudFormat.parseHeader(answer.bytes, kind)
