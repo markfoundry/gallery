@@ -5,10 +5,10 @@
 
 mod common;
 
-use common::s3::{master_of, Cloud};
+use common::s3::{master_of, Cloud, Opts};
 use gcb_engine::backup::engine::BackupEngine;
 use gcb_engine::error::{BackupEnd, CloudWhy};
-use gcb_engine::ports::{BackupSource, Ledger, Method};
+use gcb_engine::ports::{BackupSource, Clock, Ledger, Method};
 use gcb_engine::testkit::s3::MemoryLedger;
 use std::sync::Arc;
 
@@ -126,4 +126,331 @@ fn a_run_killed_between_an_object_and_its_entry_is_found_by_the_next_and_its_ent
     assert_eq!(c.bucket.count(Method::Put, "o/"), puts);
     assert_eq!(fresh.records(c.target_id.clone()).len(), 1);
     assert!(indexed(&c, &a), "its entry is made again from the object's block");
+}
+
+// ------------------------------------------------------------------------------------------------ the order of a commit
+
+const DAY: i64 = 24 * 3_600_000;
+
+fn seq_of(c: &Cloud, key: &str) -> u32 {
+    let name = key.strip_prefix("x/").unwrap();
+    let id = gcb_engine::backup::journal::segment_id_hex(name).unwrap();
+    let plain = gcb_core::container::open_small(&c.master, gcb_core::format::KIND_INDEX, &id, &c.object(key)).unwrap();
+    gcb_engine::entry::parse_segment(&plain).unwrap().seq
+}
+
+fn forget_phone_files(c: &Cloud) {
+    use gcb_engine::ports::Store;
+    let _ = c.keep.delete(gcb_engine::backup::journal::FILE.to_owned());
+    let _ = c.keep.delete(gcb_engine::repository::files::STATE.to_owned());
+}
+
+#[test]
+fn a_kill_between_the_last_byte_and_the_entry_leaves_an_object_the_next_run_finds_again() {
+    let c = Cloud::new();
+    let a = c.phone.add(1, 400);
+    let heads_dead = Arc::new(std::sync::atomic::AtomicBool::new(true));
+    let (h, key) = (heads_dead.clone(), format!("o/{}", c.id_of(&a)));
+    // The length check after the object is complete never gets an answer: the object is stored, no entry names it, no row.
+    c.bucket.inject(1000, gcb_engine::testkit::Fault::Drop, move |s| h.load(std::sync::atomic::Ordering::SeqCst) && s.method == Method::Head && s.key == key);
+    let first = c.run(&c.target(), std::slice::from_ref(&a));
+    assert_eq!(first.failed, 1);
+    assert!(c.object_keys().contains(&format!("o/{}", c.id_of(&a))));
+    assert!(c.index_entries().is_empty(), "no entry before the length is known");
+    assert!(c.ledger.records(c.target_id.clone()).is_empty());
+    heads_dead.store(false, std::sync::atomic::Ordering::SeqCst);
+    let puts = c.bucket.count(Method::Put, "o/");
+    let second = c.run(&c.target(), std::slice::from_ref(&a));
+    assert_eq!((second.already_there, second.copied), (1, 0));
+    assert_eq!(c.bucket.count(Method::Put, "o/"), puts, "the object is not uploaded again");
+    assert_eq!(c.index_entries().iter().map(|e| e.id.clone()).collect::<Vec<_>>(), vec![c.id_of(&a)]);
+}
+
+#[test]
+fn an_object_no_entry_names_is_added_back_from_its_own_metadata_block_even_when_the_file_is_gone_from_the_phone() {
+    let c = Cloud::new();
+    let a = c.phone.add_as(1, "IMG_77.jpg", "DCIM/Camera/", 400, 1_700_000_001_000);
+    let key = format!("o/{}", c.id_of(&a));
+    c.bucket.inject(1000, gcb_engine::testkit::Fault::Drop, move |s| s.method == Method::Head && s.key == key);
+    assert_eq!(c.run(&c.target(), std::slice::from_ref(&a)).failed, 1);
+    assert!(c.index_entries().is_empty());
+    for k in c.bucket.keys().into_iter().filter(|k| k.starts_with("t/")) {
+        c.bucket.remove(&k);
+    }
+    c.later(8 * DAY);
+    let r = c.run(&c.target(), &[]);
+    assert_eq!(r.end, BackupEnd::Complete);
+    let e = c.index_entries();
+    assert_eq!(e.len(), 1);
+    assert_eq!((e[0].name.as_str(), e[0].id.clone(), e[0].size), ("IMG_77.jpg", c.id_of(&a), 400));
+    assert!(e[0].rebuilt, "made again from the object's own block, and marked so");
+}
+
+// ----------------------------------------------------------------------------------------------- a stale upload id
+
+fn stale_id_of_ours(c: &Cloud) {
+    c.state().add(&format!("o/{}", "a".repeat(64)), "stale-upload-id").unwrap();
+}
+
+#[test]
+fn a_stale_upload_id_the_bucket_calls_bad_or_may_not_abort_is_let_go_and_the_run_goes_on() {
+    for (status, code) in [(400, "InvalidArgument"), (403, "AccessDenied")] {
+        let c = Cloud::new();
+        stale_id_of_ours(&c);
+        c.bucket.inject(100, gcb_engine::testkit::Fault::status(status, code), |s| s.method == Method::Delete && s.has("uploadId"));
+        let r = c.run(&c.target(), &[c.phone.add(1, 400)]);
+        assert_eq!((r.end, r.copied), (BackupEnd::Complete, 1), "{code}: the key works for everything else");
+        assert!(c.state().all().is_empty(), "{code}: the id is not kept to fail again");
+    }
+}
+
+#[test]
+fn a_busy_bucket_keeps_the_id_for_a_few_runs_and_then_lets_it_go_and_a_rate_limit_is_not_a_gone_id() {
+    for status in [503, 429] {
+        let c = Cloud::new();
+        stale_id_of_ours(&c);
+        c.bucket.inject(1000, gcb_engine::testkit::Fault::status(status, "SlowDown"), |s| s.method == Method::Delete && s.has("uploadId"));
+        let mut files = Vec::new();
+        for n in 0..4 {
+            files.push(c.phone.add(n + 1, 400));
+            let r = c.run(&c.target(), &files);
+            assert_eq!(r.end, BackupEnd::Complete, "{status}: run {n} goes on though the abort failed");
+            assert_eq!(c.state().all().len(), 1, "{status}: kept for the next run (run {n})");
+            assert_eq!(r.copied, 1);
+        }
+        files.push(c.phone.add(9, 400));
+        c.run(&c.target(), &files);
+        assert!(c.state().all().is_empty(), "{status}: after five failed tries the id is let go");
+    }
+}
+
+#[test]
+fn consent_withdrawn_at_the_abort_ends_the_run_and_is_not_counted_against_the_stale_id() {
+    let c = Cloud::new();
+    stale_id_of_ours(&c);
+    // Checked a moment ago, so the key object is the request just before the abort: consent goes as it is answered.
+    c.state().set_reconciled(c.clock.now_ms(), 1, &[], 0, true, "").unwrap();
+    let bucket = c.bucket.clone();
+    c.bucket.on_request(move |s| {
+        if s.method == Method::Get && s.key == "k" {
+            bucket.set_allowed(false);
+        }
+    });
+    let r = c.run(&c.target(), &[c.phone.add(1, 400)]);
+    assert_eq!(r.end, BackupEnd::Cloud(CloudWhy::NotAllowed));
+    assert_eq!(c.bucket.count(Method::Delete, ""), 0, "the abort was refused before it was sent");
+    assert_eq!(c.state().all(), vec![(format!("o/{}", "a".repeat(64)), "stale-upload-id".to_owned())], "the id waits");
+    let text = String::from_utf8(c.keep.get(gcb_engine::repository::files::STATE).unwrap()).unwrap();
+    assert!(!text.contains("stale-upload-id 1"), "with no failed try against it");
+}
+
+#[test]
+fn an_upload_list_that_cannot_be_read_does_not_stop_the_run() {
+    let c = Cloud::new();
+    c.bucket.inject(100, gcb_engine::testkit::Fault::status(501, "NotImplemented"), |s| s.method == Method::Get && s.has("uploads"));
+    let r = c.run(&c.target(), &[c.phone.add(1, 400)]);
+    assert_eq!((r.end, r.copied), (BackupEnd::Complete, 1));
+}
+
+// ------------------------------------------------------------------------------------------------------------ loss
+
+#[test]
+fn a_ledger_from_an_older_repository_does_not_make_a_new_one_skip_every_file() {
+    let c = Cloud::new();
+    let sources: Vec<BackupSource> = (1..=3).map(|i| c.phone.add(i, 300)).collect();
+    assert_eq!(c.run(&c.target(), &sources).copied, 3);
+    // The bucket's objects and index are gone and a new repository was made in the same place, on a phone whose state and
+    // journal were cleared by the setup.
+    for k in c.bucket.keys() {
+        c.bucket.remove(&k);
+    }
+    c.write_repo();
+    forget_phone_files(&c);
+    let r = c.run(&c.target(), &sources);
+    assert_eq!((r.end, r.copied), (BackupEnd::Complete, 3), "every file is uploaded again, none is skipped as backed up");
+    assert_eq!(c.open_original(&c.id_of(&sources[1])), c.phone.content(2));
+    assert_eq!(c.index_entries().len(), 3);
+}
+
+#[test]
+fn a_ledger_row_whose_object_is_missing_or_the_wrong_length_is_queued_again_even_when_no_index_entry_names_it() {
+    let c = Cloud::new();
+    let sources: Vec<BackupSource> = (1..=3).map(|i| c.phone.add(i, 300)).collect();
+    c.run(&c.target(), &sources);
+    for k in c.segments() {
+        c.bucket.remove(&k);
+    }
+    forget_phone_files(&c);
+    let a = format!("o/{}", c.id_of(&sources[0]));
+    let cut = c.object(&a)[..100].to_vec();
+    c.bucket.put(&a, &cut);
+    c.bucket.remove(&format!("o/{}", c.id_of(&sources[1])));
+    let r = c.run(&c.target(), &sources);
+    assert_eq!((r.copied, r.lost), (2, 0), "the cut one and the missing one are written again, the good one is not");
+    assert_eq!(c.open_original(&c.id_of(&sources[0])), c.phone.content(1));
+    assert_eq!(c.open_original(&c.id_of(&sources[1])), c.phone.content(2));
+    assert_eq!(c.index_entries().len(), 3, "the good object is named in the list again");
+}
+
+#[test]
+fn without_a_list_of_objects_the_ledger_is_still_believed_between_checks() {
+    let c = Cloud::new();
+    let sources: Vec<BackupSource> = (1..=2).map(|i| c.phone.add(i, 300)).collect();
+    c.run(&c.target(), &sources);
+    c.bucket.remove(&format!("o/{}", c.id_of(&sources[0])));
+    c.later(DAY);
+    let before = c.bucket.requests().len();
+    let r = c.run(&c.target(), &sources);
+    assert_eq!(r.copied, 0);
+    assert!(c.bucket.requests()[before..].iter().all(|s| s.method != Method::Head && !s.key.starts_with("o/")), "nothing asks the bucket about each file");
+}
+
+struct Always {
+    stop: bool,
+}
+
+impl gcb_engine::backup::engine::Control for Always {
+    fn stop(&self) -> bool {
+        self.stop
+    }
+    fn hold(&self) -> bool {
+        !self.stop
+    }
+}
+
+#[test]
+fn a_run_that_ends_before_it_looks_neither_forgets_a_recorded_loss_nor_says_nothing_is_lost() {
+    let c = Cloud::new();
+    let (a, b) = (c.phone.add(1, 400), c.phone.add(2, 400));
+    c.run(&c.target(), &[a.clone(), b.clone()]);
+    c.bucket.remove(&format!("o/{}", c.id_of(&a)));
+    c.later(8 * DAY);
+    assert_eq!(c.run(&c.target(), std::slice::from_ref(&b)).lost, 1);
+    // Stopped before the first file, so before the bucket was looked at.
+    let stopped = c.run_with(&c.target(), std::slice::from_ref(&b), &Always { stop: true });
+    assert_eq!((stopped.end, stopped.lost), (BackupEnd::Stopped, 1), "the loss is still said");
+    assert_eq!(c.state().lost_ids().len(), 1, "and still written down");
+    let held = c.run_with(&c.target(), std::slice::from_ref(&b), &Always { stop: false });
+    assert_eq!((held.end, held.lost), (BackupEnd::Held, 1));
+    assert_eq!(c.run(&c.target(), std::slice::from_ref(&b)).lost, 1, "the next run that looks still reports it");
+}
+
+#[test]
+fn an_object_of_the_wrong_length_is_lost_too() {
+    let c = Cloud::new();
+    let a = c.phone.add(1, 400);
+    c.run(&c.target(), std::slice::from_ref(&a));
+    let key = format!("o/{}", c.id_of(&a));
+    let mut longer = c.object(&key);
+    longer.resize(longer.len() + 20, 0);
+    c.bucket.put(&key, &longer);
+    c.later(8 * DAY);
+    assert_eq!(c.run(&c.target(), &[]).lost, 1);
+}
+
+#[test]
+fn a_segment_that_is_gone_shows_as_a_gap_and_one_that_does_not_open_is_counted_and_the_files_are_still_found() {
+    let c = Cloud::new();
+    let sources: Vec<BackupSource> = (1..=4).map(|i| c.phone.add(i, 300)).collect();
+    c.run(&c.target_with(Opts { flush_every: 1, uploads: 1, ..c.opts() }), &sources);
+    let numbers: std::collections::HashMap<u32, String> = c.segments().into_iter().map(|k| (seq_of(&c, &k), k)).collect();
+    let mut seen: Vec<u32> = numbers.keys().copied().collect();
+    seen.sort();
+    assert_eq!(seen, vec![1, 2, 3, 4]);
+    c.bucket.remove(&numbers[&2]);
+    c.bucket.put(&numbers[&3], &[0u8; 80]);
+    c.later(8 * DAY);
+    let read = c.index().read().unwrap();
+    assert_eq!(read.gaps, vec![2, 3], "2 is gone, and 3 cannot be read so its number is not seen either");
+    assert_eq!((read.unreadable, read.max_seq), (1, 4));
+    let r = c.run(&c.target(), &sources);
+    assert_eq!((r.lost, r.damaged, r.copied), (0, 2, 0), "no file is missing, only the list has a hole");
+    assert_eq!(c.run_with(&c.target(), &sources, &Always { stop: true }).damaged, 2, "a run that ends before it looks still says so");
+    assert_eq!(c.index_entries().len(), 4, "every file is in the list again");
+}
+
+#[test]
+fn more_objects_than_one_check_adopts_leave_the_check_not_done_and_the_next_run_adopts_the_rest() {
+    let c = Cloud::new();
+    let sources: Vec<BackupSource> = (1..=3).map(|i| c.phone.add(i, 300)).collect();
+    c.run(&c.target(), &sources);
+    for k in c.segments() {
+        c.bucket.remove(&k);
+    }
+    use gcb_engine::ports::Store;
+    let _ = c.keep.delete(gcb_engine::backup::journal::FILE.to_owned());
+    let before = c.state().reconciled_at_ms();
+    c.later(8 * DAY);
+    c.run(&c.target_with(Opts { adopt_at_most: 2, ..c.opts() }), &[]);
+    assert_eq!(c.index_entries().len(), 2, "two of three adopted");
+    assert_eq!(c.state().reconciled_at_ms(), before, "the check is not marked done: it is due again at the next run");
+    c.run(&c.target_with(Opts { adopt_at_most: 2, ..c.opts() }), &[]);
+    let ids: std::collections::HashSet<String> = c.index_entries().into_iter().map(|e| e.id).collect();
+    assert_eq!(ids.len(), 3, "the next run adopts the one that is left");
+    assert_eq!(c.state().reconciled_at_ms(), c.clock.now_ms(), "and now it is done");
+}
+
+#[test]
+fn a_check_that_adopted_exactly_as_many_as_it_may_is_done() {
+    let c = Cloud::new();
+    let sources: Vec<BackupSource> = (1..=2).map(|i| c.phone.add(i, 300)).collect();
+    c.run(&c.target(), &sources);
+    for k in c.segments() {
+        c.bucket.remove(&k);
+    }
+    use gcb_engine::ports::Store;
+    let _ = c.keep.delete(gcb_engine::backup::journal::FILE.to_owned());
+    c.later(8 * DAY);
+    c.run(&c.target_with(Opts { adopt_at_most: 2, ..c.opts() }), &[]);
+    assert_eq!(c.index_entries().len(), 2);
+    assert_eq!(c.state().reconciled_at_ms(), c.clock.now_ms(), "nothing is left to adopt: the weekly pause starts");
+}
+
+#[test]
+fn a_new_phone_continues_the_segment_numbers_of_the_bucket_and_never_starts_from_one() {
+    for listing_fails in [false, true] {
+        let c = Cloud::new();
+        let sources: Vec<BackupSource> = (1..=3).map(|i| c.phone.add(i, 300)).collect();
+        c.run(&c.target_with(Opts { flush_every: 1, uploads: 1, ..c.opts() }), &sources);
+        // The phone lost its state file (a reinstall, a new phone with the same key and code).
+        forget_phone_files(&c);
+        if listing_fails {
+            // The listing of the objects fails, so the check is skipped: the segments are still read before one is written.
+            c.bucket.inject(1000, gcb_engine::testkit::Fault::Drop, |s| s.method == Method::Get && s.has("list-type") && s.param("prefix") == Some("o/"));
+        }
+        let mut all = sources.clone();
+        all.push(c.phone.add(9, 300));
+        c.run(&c.target_with(Opts { flush_every: 1, ..c.opts() }), &all);
+        let mut seqs: Vec<u32> = c.segments().iter().map(|k| seq_of(&c, k)).collect();
+        seqs.sort();
+        assert_eq!(seqs, vec![1, 2, 3, 4], "listing_fails={listing_fails}: every number once");
+        let read = c.index().read().unwrap();
+        assert_eq!((read.gaps.len(), read.unreadable, read.max_seq), (0, 0, 4));
+    }
+}
+
+#[test]
+fn the_check_is_made_every_few_days_and_not_every_run_and_an_offline_check_does_not_end_the_run() {
+    let c = Cloud::new();
+    let lists = || c.bucket.requests().iter().filter(|s| s.method == Method::Get && s.has("list-type")).count();
+    let a = c.phone.add(1, 300);
+    c.run(&c.target(), std::slice::from_ref(&a));
+    let first = lists();
+    assert_eq!(first, 4, "the first run listed the folder at its start, then the objects, the thumbnails and the segments");
+    let checked = c.state().reconciled_at_ms();
+    c.run(&c.target(), std::slice::from_ref(&a));
+    assert_eq!(lists(), first, "a second run the same day lists nothing");
+    c.later(8 * DAY);
+    let offline = Arc::new(std::sync::atomic::AtomicBool::new(true));
+    let o = offline.clone();
+    c.bucket.inject(1000, gcb_engine::testkit::Fault::Drop, move |s| {
+        o.load(std::sync::atomic::Ordering::SeqCst) && s.method == Method::Get && s.has("list-type") && !s.param("prefix").unwrap_or("").is_empty()
+    });
+    let b = c.phone.add(2, 300);
+    let r = c.run(&c.target(), &[a.clone(), b.clone()]);
+    assert_eq!((r.end, r.copied), (BackupEnd::Complete, 1));
+    assert_eq!(c.state().reconciled_at_ms(), checked, "not done, so not marked as done");
+    offline.store(false, std::sync::atomic::Ordering::SeqCst);
+    c.run(&c.target(), &[a, b]);
+    assert_eq!(c.state().reconciled_at_ms(), c.clock.now_ms());
 }
