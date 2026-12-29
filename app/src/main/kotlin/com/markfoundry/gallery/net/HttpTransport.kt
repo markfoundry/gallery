@@ -15,7 +15,6 @@ class HttpResponse(
 ) : Closeable {
     /** The address this answer came from (after redirects); set by the gateway. */
     var finalUrl: String = ""
-        internal set
 
     fun header(name: String): String? = headers.entries.firstOrNull { it.key.equals(name, ignoreCase = true) }?.value
 

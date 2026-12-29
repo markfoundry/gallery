@@ -8,11 +8,11 @@ import com.markfoundry.gallery.backup.cloud.CloudKeys
 import com.markfoundry.gallery.backup.cloud.CloudRepo
 import com.markfoundry.gallery.backup.cloud.CloudSeal
 import com.markfoundry.gallery.backup.cloud.CloudWhy
+import com.markfoundry.gallery.backup.cloud.CoreLog
 import com.markfoundry.gallery.backup.cloud.RangedAnswer
 import com.markfoundry.gallery.backup.cloud.S3Client
 import com.markfoundry.gallery.backup.cloud.S3Error
 import com.markfoundry.gallery.backup.cloud.S3Object
-import com.markfoundry.gallery.log.Log
 import java.io.IOException
 import java.io.InterruptedIOException
 import java.security.MessageDigest
@@ -70,7 +70,7 @@ class BucketReads internal constructor(private val s3: S3Client, private val can
  * [close] (leaving the screen; [closeWith] ties it to a coroutine) ends every request at once and for good, and wipes the keys and the code.
  * Keys are only used inside [withKeys] / [withMaster], which a close waits for, so a key is never read while it is being wiped.
  */
-class CloudReader internal constructor(
+class CloudReader(
     /** A new client of the destination that asks `stop` before each request and wait, with that many tries. */
     private val makeClient: (stop: () -> Boolean, maxTries: Int) -> S3Client,
     private val keys: CloudKeys,
@@ -82,6 +82,7 @@ class CloudReader internal constructor(
     private val link: () -> Link,
     /** What the last backup check found missing in the bucket (read once, never written here). */
     val lostIds: Set<String> = emptySet(),
+    private val log: CoreLog = CoreLog.None,
 ) : AutoCloseable {
     @Volatile var closed = false
         private set
@@ -165,7 +166,7 @@ class CloudReader internal constructor(
             checked = result
             code.wipe()
         }
-        Log.i(TAG, "check: ${result.javaClass.simpleName}")
+        log.i(TAG, "check: ${result.javaClass.simpleName}")
         return result
     }
 
@@ -197,7 +198,7 @@ class CloudReader internal constructor(
     }
 
     /** [block] with a copy of the master key, wiped after. As [withKeys]. */
-    internal fun <T> withMaster(block: (ByteArray) -> T): T = withKeys { k ->
+    fun <T> withMaster(block: (ByteArray) -> T): T = withKeys { k ->
         val master = k.master()
         try {
             block(master)

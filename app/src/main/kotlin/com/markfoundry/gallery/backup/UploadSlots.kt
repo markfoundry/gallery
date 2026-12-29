@@ -11,7 +11,7 @@ package com.markfoundry.gallery.backup
  * - What the files in flight hold in memory stays within [memoryBudget]: a file that does not fit waits, except that a file always starts
  *   when nothing runs, and a small one when no other small one runs.
  */
-internal class UploadSlots(private val slots: Int, private val memoryBudget: Long, private val smallBelow: Long = SMALL_BELOW) {
+class UploadSlots internal constructor(private val slots: Int, private val memoryBudget: Long, private val smallBelow: Long = SMALL_BELOW) {
     private class Waiting(val index: Int, val small: Boolean, val memory: Long)
 
     private val small = ArrayDeque<Waiting>()

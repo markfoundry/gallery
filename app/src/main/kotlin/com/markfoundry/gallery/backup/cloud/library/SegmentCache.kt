@@ -1,6 +1,6 @@
 package com.markfoundry.gallery.backup.cloud.library
 
-import com.markfoundry.gallery.log.Log
+import com.markfoundry.gallery.backup.cloud.CoreLog
 import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
@@ -26,6 +26,7 @@ class SegmentCache(
     private val root: File,
     /** [CloudKeys.stamp][com.markfoundry.gallery.backup.cloud.CloudKeys.stamp] of the destination (the reader's). */
     private val stamp: String,
+    private val log: CoreLog = CoreLog.None,
     /** The phone's free space now (the volume of [root]; a folder that does not exist yet says 0, so this is the caller's to give). */
     private val freeBytes: () -> Long,
 ) {
@@ -70,7 +71,7 @@ class SegmentCache(
             if (listed == null) writeManifest(Manifest(emptyList(), 0, 0))
         }
         prepared = true
-        Log.d(TAG, "prepare: ${savedNames().size} saved")
+        log.d(TAG, "prepare: ${savedNames().size} saved")
     }
 
     /** The bytes saved for [name] exactly as fetched, or null when none are (or [name] is not a segment's name). */

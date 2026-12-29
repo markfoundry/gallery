@@ -21,7 +21,7 @@ object ChunkCache {
     /** A new folder of its own under [root], with a random name. The first one of a process clears what a killed process left in [root]. */
     fun newFolder(root: File): File = synchronized(swept) {
         sweepOnce(root)
-        File(root, CloudKeys.hex(com.markfoundry.gallery.vault.Rng.bytes(16)))
+        File(root, CloudKeys.hex(com.markfoundry.gallery.backup.cloud.Rng.bytes(16)))
     }
 
     /**

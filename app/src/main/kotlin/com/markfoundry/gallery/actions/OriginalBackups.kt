@@ -5,34 +5,12 @@ import com.markfoundry.gallery.data.MediaItem
 import com.markfoundry.gallery.settings.DurableJson
 import java.io.File
 import java.io.FileOutputStream
-import java.io.InputStream
 import java.nio.channels.FileChannel
 import java.nio.file.StandardOpenOption
-import java.security.MessageDigest
 import org.json.JSONObject
 
-/** The size and SHA-256 of some bytes: how a replace tells the original, its backup and the new file apart. */
-data class Fingerprint(val size: Long, val sha256: String) {
-    companion object {
-        fun of(file: File): Fingerprint = file.inputStream().use(::of)
-
-        /** The fingerprint of what [input] holds; [each] sees every chunk on the way (the first n bytes of the buffer), for a second look in the same pass. */
-        fun of(input: InputStream, each: ((ByteArray, Int) -> Unit)? = null): Fingerprint {
-            val digest = MessageDigest.getInstance("SHA-256")
-            val buf = ByteArray(256 * 1024)
-            var size = 0L
-            while (true) {
-                val n = input.read(buf)
-                if (n < 0) break
-                if (n == 0) continue
-                digest.update(buf, 0, n)
-                each?.invoke(buf, n)
-                size += n
-            }
-            return Fingerprint(size, digest.digest().joinToString("") { "%02x".format(it) })
-        }
-    }
-}
+/** The cloud package's [com.markfoundry.gallery.backup.cloud.Fingerprint], under the name the app's own code uses. */
+typealias Fingerprint = com.markfoundry.gallery.backup.cloud.Fingerprint
 
 /** [WRITING]: the original is being overwritten (a note left in this state means the app died mid-write). [KEPT]: done, kept for Undo. */
 enum class BackupState { WRITING, KEPT }

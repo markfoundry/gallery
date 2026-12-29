@@ -10,6 +10,7 @@ import com.markfoundry.gallery.backup.BackupProgress
 import com.markfoundry.gallery.backup.BackupResult
 import com.markfoundry.gallery.backup.KeyedTarget
 import com.markfoundry.gallery.backup.MemoryLedger
+import com.markfoundry.gallery.backup.PauseKind
 import com.markfoundry.gallery.backup.Phone
 import com.markfoundry.gallery.backup.SimulatedKill
 import com.markfoundry.gallery.backup.SourceReader
@@ -26,7 +27,6 @@ import com.markfoundry.gallery.net.FakeS3Server.Fault
 import com.markfoundry.gallery.net.HttpResponse
 import com.markfoundry.gallery.net.JdkTransport
 import com.markfoundry.gallery.net.NetError
-import com.markfoundry.gallery.perf.Reason
 import java.io.IOException
 import java.io.InputStream
 import java.security.MessageDigest
@@ -434,7 +434,7 @@ class ParallelUploadsTest {
         // An import into the Vault begins once the photo is done.
         val importing = AtomicBoolean(false)
         val r = engine(watched).run(listOf(photo, clip), BackupControl(progress = { p -> if (p.done == 1) importing.set(true) }, hold = { importing.get() }))
-        assertEquals(BackupEnd.VaultImportOpen, r.end)
+        assertEquals(BackupEnd.Held, r.end)
         assertEquals(1, r.copied)
         assertEquals(0, r.failed)
         assertEquals("the halt ended the clip's retry: its part was asked for once", 1, rig.server.requests("PUT").count { it.has("uploadId") })
@@ -467,7 +467,7 @@ class ParallelUploadsTest {
 
     @Test
     fun aPauseOfThePacerLetsTheLongUploadInFlightFinishAndStartsNoOtherFile() {
-        // An unattended run: the phone warms up, or is unplugged with "Only while charging", while a video is half way up.
+        // An unattended run: the phone is unplugged with "Only while charging" (a pause that lets uploads finish) while a video is half way up.
         val clip = video(1, size = 20 * mib)
         val photos = (2L..5L).map { phone.add(it, size = 800) }
         val asked = CountDownLatch(1)
@@ -476,7 +476,7 @@ class ParallelUploadsTest {
             // The clip's second part reaches the bucket only once the pacer has said to leave the phone alone.
             if (s.method == "PUT" && s.has("uploadId") && parts.incrementAndGet() == 2) await(asked)
         }
-        val r = engine(rig.target(uploads = 3)).run(listOf(clip) + photos, BackupControl(between = { asked.countDown(); false }, pausedFor = { Reason.NOT_CHARGING }))
+        val r = engine(rig.target(uploads = 3)).run(listOf(clip) + photos, BackupControl(between = { asked.countDown(); false }, pausedFor = { PauseKind.LET_UPLOADS_FINISH }))
         assertEquals(BackupEnd.Stopped, r.end)
         assertEquals("the clip and the two photos in flight with it", 3, r.copied)
         assertEquals(0, r.failed)
@@ -512,7 +512,7 @@ class ParallelUploadsTest {
                 }
             }
         }
-        val r = engine(watched).run(listOf(clip) + photos, BackupControl(between = { await(firstPart); false }, pausedFor = { Reason.THERMAL }))
+        val r = engine(watched).run(listOf(clip) + photos, BackupControl(between = { await(firstPart); false }, pausedFor = { PauseKind.END_UPLOADS }))
         assertEquals(BackupEnd.Stopped, r.end)
         assertEquals(0, r.failed)
         assertTrue("no third part: ${parts.get()}", parts.get() in 1..2)
@@ -607,7 +607,7 @@ class ParallelUploadsTest {
         val importing = AtomicBoolean(false)
         val control = BackupControl(progress = { p -> if (p.done == 2) importing.set(true) }, hold = { importing.get() })
         val r = engine(rig.target(uploads = 3)).run(sources, control)
-        assertEquals(BackupEnd.VaultImportOpen, r.end)
+        assertEquals(BackupEnd.Held, r.end)
         assertTrue("the files in flight when it began may finish, nothing new starts: ${r.copied}", r.copied in 2..4)
         assertEquals(r.copied, ledger.records(rig.targetId).size)
         assertEquals(r.copied, rig.indexEntries().size)

@@ -1393,7 +1393,9 @@ starts. When it says to leave the phone alone for the battery (battery saver, a 
 starts after it and the uploads in flight finish**, as a started file always did one at a time: cut, a long video would start again from its
 first byte on the next run, and the same pause could come back before it ever finished. When the phone is hot or short of memory, the uploads
 in flight **end at once** (a hot or starved phone is not left with up to N long uploads running), as for a Stop or the Vault hold (5). The
-pacer says which (`BackupControl.pausedFor`, from its `deferredFor`; every backup run is unattended, so a pause always ends it). What it
+pacer says which: the engine is told only the kind of the pause (`BackupControl.pausedFor`, a `PauseKind`: `LET_UPLOADS_FINISH` or
+`END_UPLOADS`), which the app maps from the pacer's `deferredFor` (`PacerPause`, a table test); the log line still says the pacer's own
+reason (13.15). Every backup run is unattended, so a pause always ends it. What it
 measures is the process's CPU time while files are worked on, and the CPU the uploads use while it sleeps falls between two of its windows:
 above one upload the budget is looser than it says (little at 10 Mbit/s up; on fast Wi-Fi the automatic 0.4 of a core can be passed). The
 pacer is shared with the scans, so it is left as it is.
@@ -1608,7 +1610,9 @@ section records what was built, what the JVM tests check and what was not seen.
   stops the next one. The token goes only in `X-Gallery-Owner` and must have the service's shape (`[A-Za-z0-9_-]{43}`). Fixed headers (a user
   agent of its own, `Accept: application/json`, a type only with a body), no redirect followed (a 3xx is a failure), answers capped at 4 KiB,
   bodies at 256 KiB, the transport's timeouts and a 30 s deadline for the whole request (an answer that comes after it is refused: the JDK may
-  send a GET again on a new connection). `backup/cloud/ShareStores` is the one place that builds a `ShareGateway` (`NetworkOnlyInNetTest`).
+  send a GET again on a new connection). `backup/cloud/ShareStores` is the one place that builds a `ShareGateway` (`NetworkOnlyInNetTest`),
+  and it gives the gateway its user agent (`ShareStores.USER_AGENT`, the app's name plus `-share-links`). The core sees the gateway only as a
+  `ShareDoor` (`ServiceRegistrar`), and a bucket's as a `BucketDoor` (`S3Client`): the doors are the interfaces the cloud package asks the host for.
 - **`ServiceRegistrar`** (the `ShareRegistrar` of the core): exact statuses (ping 200 with exactly `{"ok":true,"v":2}`, register 201, cancel
   204), every other answer a plain `ServiceWhy` (not allowed, no token, unreachable, not a share service, token refused, id exists, invalid,
   service error, stopped, retry). **The registrar tries nothing again**: a lost answer to a `PUT` would come back as "exists". Only the exact
@@ -1861,7 +1865,9 @@ goes to a file on the phone, and a backup run says why it started, how fast it w
   `MM-dd HH:mm:ss.SSS L/Tag(pid): message`, the same text logcat gets (`v` and `d` only in a debuggable build; a throwable as `Log.describe` in a
   release build, as a one-line trace in a debuggable one). **A release build never writes an error's message; a debug build can** (owner decision
   29 Dec: the build on the S24 is a release build, and PRIVACY.md and the app's own words say which is which). The messages of the app itself carry
-  counts, ids (the opaque numbers of the phone's own photo list) and reasons, never file or place names; every description of the log says so. Only `Log` may append (`LogHygieneTest`). Two files, `gallery-log-0.txt` (current) and
+  counts, ids (the opaque numbers of the phone's own photo list) and reasons, never file or place names; every description of the log says so. Only `Log` may append (`LogHygieneTest`). The cloud code logs through
+  `CoreLog`, which the app gives as `log/AppLog` (each line handed to `Log` as it is); a class made without one writes nothing, so `LogHygieneTest`
+  checks that the app and the debug harnesses give `AppLog` to every one they make, and scans its `log.d/i/w` calls with the rest. Two files, `gallery-log-0.txt` (current) and
   `gallery-log-1.txt`, of 1 MiB at most: when the next line would pass the limit the current file becomes the previous one and the old previous one
   goes, so the last 1 to 2 MiB are kept, oldest first in `-1` then `-0`. A line is cut at 4,000 characters and a message's line breaks become ` | `.
 - **Where:** `getExternalFilesDir("logs")` (`/sdcard/Android/data/<package>/files/logs`, so `adb pull` works with no permission, and a computer reads it

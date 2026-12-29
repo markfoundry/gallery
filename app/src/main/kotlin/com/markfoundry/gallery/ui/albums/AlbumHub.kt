@@ -19,7 +19,11 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.platform.LocalContext
 import com.markfoundry.gallery.actions.ActionEngine
 import com.markfoundry.gallery.actions.ActionStatus
+import com.markfoundry.gallery.actions.FolderFiles
 import com.markfoundry.gallery.actions.MediaActions
+import com.markfoundry.gallery.backup.BackupRunning
+import com.markfoundry.gallery.convert.AlbumIdJournal
+import com.markfoundry.gallery.convert.AlbumRemap
 import com.markfoundry.gallery.data.Access
 import com.markfoundry.gallery.data.JsonFileState
 import com.markfoundry.gallery.data.LibraryViewModel
@@ -28,13 +32,17 @@ import com.markfoundry.gallery.data.OrganizeStores
 import com.markfoundry.gallery.domain.Album
 import com.markfoundry.gallery.domain.AlbumAdd
 import com.markfoundry.gallery.domain.AlbumMember
+import com.markfoundry.gallery.domain.AlbumMerge
 import com.markfoundry.gallery.domain.AlbumPrefs
 import com.markfoundry.gallery.domain.RecentlyDeleted
 import com.markfoundry.gallery.domain.VirtualAlbum
 import com.markfoundry.gallery.domain.VirtualAlbums
+import com.markfoundry.gallery.freeup.FreeUpScheduler
+import com.markfoundry.gallery.log.Log
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
@@ -50,19 +58,31 @@ internal sealed interface AlbumAsk {
     data class Folder(val items: List<MediaItem>, val move: Boolean, val onDone: () -> Unit) : AlbumAsk
     data class NewFolder(val items: List<MediaItem>, val move: Boolean, val onDone: () -> Unit) : AlbumAsk
     data class Vault(val items: List<MediaItem>, val from: String?, val virtual: Boolean) : AlbumAsk
+
+    /** "Merge into another album" (b46): the picker for the album with key [source]. */
+    data class MergePick(val source: String) : AlbumAsk
+
+    /** The confirm of merging [source] into [target], as they were when picked. */
+    data class MergeConfirm(val source: Album, val target: Album) : AlbumAsk
 }
 
-/** A deleted album of the user's own and what Undo needs to put it back as it was. */
-data class DeletedAlbum(val album: VirtualAlbum, val index: Int, val prefsBefore: AlbumPrefs)
+/**
+ * A deleted album of the user's own and what Undo needs to put it back as it was; [idMark]: where the album id journal
+ * stood, so a photo converted to HEIC meanwhile comes back as the HEIC.
+ */
+data class DeletedAlbum(val album: VirtualAlbum, val index: Int, val prefsBefore: AlbumPrefs, val idMark: Long)
+
+/** A merge of two albums of the user's own and what Undo needs to put both back as they were ([idMark] as for [DeletedAlbum]). */
+data class MergedAlbums(val change: AlbumMerge, val prefsBefore: AlbumPrefs, val idMark: Long)
 
 /**
  * The albums the user makes, for every screen (one per shell, read through [LocalAlbumHub]):
  * - [mine]: those albums as the Library shows them (members in the library, newest first), kept up to date off the
  *   main thread whenever the library or the albums change;
  * - the changes screens make to them (create, add, remove, rename, cover, delete), each with what its Undo needs;
- * - "Add to album", "Move to folder", "Copy to folder" and the album-level "Move to Vault": their sheets and
- *   dialogs ([AlbumHubSheets]), the writes (through [MediaActions]) and the snackbars (the shell's host, so they show
- *   over any screen).
+ * - "Add to album", "Move to folder", "Copy to folder" and the album-level "Move to Vault" and "Merge into another
+ *   album": their sheets and dialogs ([AlbumHubSheets]), the writes (through [MediaActions]) and the snackbars (the
+ *   shell's host, so they show over any screen).
  * Deleting an album or taking a photo out of one never touches a file.
  */
 @Stable
@@ -72,9 +92,16 @@ class AlbumHub internal constructor(
     private val scope: CoroutineScope,
     private val actions: () -> MediaActions,
     internal val messages: SnackbarHostState,
+    /** True while backup work is running in WorkManager (asked off the main thread): a folder merge is refused then. */
+    private val backupWork: () -> Boolean,
     private val recentlyDeleted: RecentlyDeleted = OrganizeStores.recentlyDeleted,
     private val now: () -> Long = System::currentTimeMillis,
     private val newId: () -> String = { UUID.randomUUID().toString() },
+    /** Moves and copies of many files: [actions] on the phone, a fake in tests. */
+    private val files: () -> FolderFiles = actions,
+    private val ids: AlbumIdJournal = AlbumIdJournal.shared,
+    /** The backup's run lock: a folder merge holds it for the whole move, so no backup run starts meanwhile. */
+    private val running: BackupRunning = BackupRunning.global,
 ) {
     /** The user's albums as shown; null until first worked out. */
     var mine: List<Album>? by mutableStateOf(null)
@@ -126,18 +153,105 @@ class AlbumHub internal constructor(
     /** Deletes the album (never its photos) and drops its pin, row card, hiding and view. */
     fun delete(key: String): DeletedAlbum? {
         val before = prefs.flow.value
+        // Before the write: a conversion recorded between the two would otherwise be missed by the Undo.
+        val mark = ids.mark()
         var index = -1
         val album = change { s ->
             index = s.albums.indexOfFirst { it.key == key }
             s.delete(key)
         } ?: return null
         prefs.update { it.forget(key) }
-        return DeletedAlbum(album, index, before)
+        return DeletedAlbum(album, index, before, mark)
     }
 
+    /** Undo of [delete], its photos as they are now ([AlbumIdJournal]); nothing, and says so, once that is not known. */
     fun restore(deleted: DeletedAlbum) {
-        store.update { it.restore(deleted.album, deleted.index) }
+        ids.since(deleted.idMark) { batches -> store.update { it.restore(AlbumRemap.apply(deleted.album, batches), deleted.index) } } ?: return tooLate()
         prefs.update { it.unforget(deleted.album.key, deleted.prefsBefore) }
+    }
+
+    /** "Merge into another album" from [source]'s options: the picker, then the confirm (b46). */
+    fun mergeAlbum(source: Album) {
+        ask = AlbumAsk.MergePick(source.key)
+    }
+
+    /**
+     * Merges the album [from] into [into] ([VirtualAlbums.merge]) and drops the source's pin, row card, hiding and view;
+     * the target keeps its own. Null when either is gone: nothing changed. A store that cannot be written (a newer
+     * version's file) keeps the merge in memory only, so the source's prefs stay too.
+     */
+    fun merge(from: String, into: String): MergedAlbums? {
+        val before = prefs.flow.value
+        // Before the write: a conversion recorded between the two would otherwise be missed by the Undo (one recorded
+        // between the mark and the write is applied twice, which changes nothing).
+        val mark = ids.mark()
+        val change = change { it.merge(from, into, now()) } ?: return null
+        if (!store.readOnly) prefs.update { it.forget(from) }
+        return MergedAlbums(change, before, mark)
+    }
+
+    /** Undo of [merge], the photos as they are now ([AlbumIdJournal]: a HEIC conversion may have moved one meanwhile). */
+    fun unmerge(merged: MergedAlbums) {
+        ids.since(merged.idMark) { batches -> store.update { it.unmerge(AlbumRemap.apply(merged.change, batches)) } } ?: return tooLate()
+        prefs.update { it.unforget(merged.change.source.key, merged.prefsBefore) }
+    }
+
+    /** An Undo whose photos may have changed since in a way no longer known: putting back the old ids could point at a JPG in Trash. */
+    private fun tooLate() {
+        Log.i(TAG, "undo: refused, a photo id change it needed is forgotten")
+        notify(AlbumText.UNDO_TOO_LATE)
+    }
+
+    /**
+     * The confirmed merge of [source] into [target] (b46). Albums of the user's own merge in their store, with Undo. A
+     * folder's files move through [transfer] as "Move to folder" moves them (its system dialog, progress, Cancel and
+     * words; a move has no Undo), taken from [folders] (the device folders now). An album gone since the picker changes
+     * nothing and says so.
+     */
+    internal fun confirmMerge(source: Album, target: Album, folders: List<Album>) {
+        val names = prefs.flow.value
+        val from = names.nameOf(source)
+        val into = names.nameOf(target)
+        if (source.virtual) {
+            val merged = merge(source.key, target.key)
+            if (merged == null) {
+                Log.i(TAG, "merge: refused, an album of the user's own is gone")
+                val gone = MergeTargets.gone(source, target) { store.flow.value.byKey(it) != null } ?: source
+                notify(AlbumText.mergeGone(names.nameOf(gone)))
+            } else {
+                Log.i(TAG, "merge: ${merged.change.source.members.size} members, ${merged.change.added.size} new to the target")
+                notify(AlbumText.merged(from, into), UNDO) { unmerge(merged) }
+            }
+            return
+        }
+        val move = MergeTargets.folderMove(source, target, folders)
+        val gone = move.gone
+        if (gone != null) {
+            Log.i(TAG, "merge: refused, a folder is gone")
+            notify(AlbumText.mergeGone(names.nameOf(gone)))
+            return
+        }
+        scope.launch {
+            // A backup run would take some files under their old folder and then again under the new one. The lock is held
+            // for the whole move, the system dialog and the return from it included, so a run that starts meanwhile (the
+            // automatic one when the app comes back to the front, or Back up now) ends at once (review 2, P2 3). It lives
+            // in memory, so it never outlives the process.
+            if (!running.tryEnter()) return@launch refusedForBackup()
+            try {
+                if (withContext(Dispatchers.IO) { backupWork() }) return@launch refusedForBackup()
+                Log.i(TAG, "merge: ${move.items.size} files to move")
+                // One system request for every file, as Move to folder asks; groups of 500 only when Android cannot take
+                // one (owner decision 29 Dec 2026: no merge-only splitting, which would mean a dialog per 500 files).
+                moveFiles(move.items, move.path, into, move = true, declined = AlbumText.NOTHING_MOVED)
+            } finally {
+                running.exit()
+            }
+        }
+    }
+
+    private fun refusedForBackup() {
+        Log.i(TAG, "merge: refused, a backup is running")
+        notify(AlbumText.MERGE_BACKUP_RUNNING)
     }
 
     /** Runs [op] on the store inside its lock and hands back what it said. */
@@ -172,31 +286,35 @@ class AlbumHub internal constructor(
         }
     }
 
-    /**
-     * Moves or copies [items] into [path] (shown as [name]) through [MediaActions]: off the main thread, a line with
-     * Cancel once it takes a while (design 5.6: over 50 items at once), then how it went.
-     */
+    /** Moves or copies [items] into [path] (shown as [name]) through [MediaActions], off the main thread ([moveFiles]). */
     internal fun transfer(items: List<MediaItem>, path: String, name: String, move: Boolean) {
+        scope.launch { moveFiles(items, path, name, move) }
+    }
+
+    /**
+     * [transfer]'s work, returning once it ended: a line with Cancel once it takes a while (design 5.6: over 50 items at
+     * once), then how it went; [declined] is said when the system dialog was declined (Move to folder says nothing then:
+     * the user knows).
+     */
+    private suspend fun moveFiles(items: List<MediaItem>, path: String, name: String, move: Boolean, declined: String? = null): Unit = coroutineScope {
         val stop = AtomicBoolean(false)
         val done = mutableIntStateOf(0)
-        scope.launch {
-            val live = launch {
-                if (items.size <= ActionEngine.CHUNK) delay(ActionEngine.SHOW_AFTER_MS)
-                // Not while the system dialog is still up: the first item moved says the work has started.
-                snapshotFlow { done.intValue }.first { it > 0 }
-                messages.currentSnackbarData?.dismiss()
-                val visuals = object : SnackbarVisuals {
-                    override val message: String get() = AlbumText.transferring(move, done.intValue, items.size, name)
-                    override val actionLabel: String = CANCEL
-                    override val withDismissAction: Boolean = false
-                    override val duration: SnackbarDuration = SnackbarDuration.Indefinite
-                }
-                if (messages.showSnackbar(visuals) == SnackbarResult.ActionPerformed) stop.set(true)
+        val live = launch {
+            if (items.size <= ActionEngine.CHUNK) delay(ActionEngine.SHOW_AFTER_MS)
+            // Not while the system dialog is still up: the first item moved says the work has started.
+            snapshotFlow { done.intValue }.first { it > 0 }
+            messages.currentSnackbarData?.dismiss()
+            val visuals = object : SnackbarVisuals {
+                override val message: String get() = AlbumText.transferring(move, done.intValue, items.size, name)
+                override val actionLabel: String = CANCEL
+                override val withDismissAction: Boolean = false
+                override val duration: SnackbarDuration = SnackbarDuration.Indefinite
             }
-            val outcome = actions().transferAll(items, path, move, stop::get) { done.intValue = it }
-            live.cancel()
-            AlbumText.transfer(outcome, move, name)?.let { notify(it) }
+            if (messages.showSnackbar(visuals) == SnackbarResult.ActionPerformed) stop.set(true)
         }
+        val outcome = files().transferAll(items, path, move, stop::get) { done.intValue = it }
+        live.cancel()
+        (AlbumText.transfer(outcome, move, name) ?: declined)?.let { notify(it) }
     }
 
     internal fun confirmVault(items: List<MediaItem>) = actions().moveToVault(items)
@@ -215,6 +333,7 @@ class AlbumHub internal constructor(
     }
 
     internal companion object {
+        private const val TAG = "AlbumHub"
         const val UNDO = ActionStatus.UNDO
         const val CANCEL = ActionStatus.CANCEL
 
@@ -237,7 +356,11 @@ fun rememberAlbumHub(vm: LibraryViewModel, actions: MediaActions, messages: Snac
     val scope = rememberCoroutineScope()
     val latest = rememberUpdatedState(actions)
     val hub = remember(context, messages) {
-        AlbumHub(OrganizeStores.virtualAlbums(context), OrganizeStores.albumPrefs(context), scope, { latest.value }, messages)
+        val app = context.applicationContext
+        AlbumHub(
+            OrganizeStores.virtualAlbums(context), OrganizeStores.albumPrefs(context), scope, { latest.value }, messages,
+            backupWork = { FreeUpScheduler.backupWorkRunning(app) },
+        )
     }
     LaunchedEffect(hub, vm) {
         combine(hub.store.flow, vm.items) { albums, items -> albums to items }.collectLatest { (albums, items) ->

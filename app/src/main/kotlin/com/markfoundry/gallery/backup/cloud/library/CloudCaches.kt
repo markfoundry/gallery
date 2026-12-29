@@ -10,6 +10,7 @@ import com.markfoundry.gallery.backup.cloud.CloudStores
 import com.markfoundry.gallery.backup.cloud.restore.AndroidRestorePhone
 import com.markfoundry.gallery.backup.cloud.restore.ChunkBucket
 import com.markfoundry.gallery.backup.cloud.restore.LocalMatch
+import com.markfoundry.gallery.log.AppLog
 import java.io.File
 import java.io.InterruptedIOException
 import java.lang.ref.WeakReference
@@ -89,10 +90,10 @@ object CloudCaches {
     }
 
     /** The saved copies of [reader]'s destination, one per process. */
-    fun media(context: Context, reader: CloudReader): SealedStore = SealedStore.of(mediaRoot(context), reader.stamp, cap(context), freeBytes(context))
+    fun media(context: Context, reader: CloudReader): SealedStore = SealedStore.of(mediaRoot(context), reader.stamp, cap(context), freeBytes(context), log = AppLog)
 
     fun thumbs(context: Context, reader: CloudReader, takenOf: (String) -> Long? = { null }): ThumbStore =
-        ThumbStore(reader, thumbsRoot(context), freeBytes = freeBytes(context), takenOf = takenOf, phone = phone(context, reader))
+        ThumbStore(reader, thumbsRoot(context), freeBytes = freeBytes(context), takenOf = takenOf, phone = phone(context, reader), log = AppLog)
 
     /** A library visit's originals: kept copies first, the phone's own file before both. The visit sweeps the copies (what expired, another key's). */
     fun originals(context: Context, reader: CloudReader, sizeOf: (String) -> Long?): CloudOriginals {
@@ -119,6 +120,7 @@ object CloudCaches {
                 { BackupStores.ledger(app).records(targetId) },
                 { source -> ChunkBucket(ref.get() ?: throw InterruptedIOException("the session is over")).idOf(source) },
                 { MediaStoreReader.uriOf(it).toString() },
+                log = AppLog,
             )
         }
     }

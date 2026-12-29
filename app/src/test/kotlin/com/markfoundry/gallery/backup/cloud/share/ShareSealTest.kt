@@ -3,7 +3,7 @@ package com.markfoundry.gallery.backup.cloud.share
 import com.markfoundry.gallery.backup.cloud.CloudCryptoException
 import com.markfoundry.gallery.backup.cloud.CloudFormat
 import com.markfoundry.gallery.backup.cloud.CloudSeal
-import com.markfoundry.gallery.vault.hkdfSha256
+import com.markfoundry.gallery.backup.cloud.hkdfSha256
 import java.io.ByteArrayOutputStream
 import java.util.Random
 import javax.crypto.Cipher

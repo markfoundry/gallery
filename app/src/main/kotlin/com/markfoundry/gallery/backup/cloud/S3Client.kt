@@ -2,12 +2,11 @@ package com.markfoundry.gallery.backup.cloud
 
 import com.markfoundry.gallery.net.BucketBody
 import com.markfoundry.gallery.net.BucketCall
-import com.markfoundry.gallery.net.BucketGateway
+import com.markfoundry.gallery.net.BucketDoor
 import com.markfoundry.gallery.net.HttpResponse
 import com.markfoundry.gallery.net.NetError
 import com.markfoundry.gallery.net.RequestStopped
 import com.markfoundry.gallery.net.SigV4
-import com.markfoundry.gallery.log.Log
 import java.io.IOException
 import java.io.InterruptedIOException
 import java.time.Instant
@@ -31,7 +30,7 @@ class S3Head(val length: Long, val tag: String?)
 class S3Upload(val key: String, val uploadId: String, val initiatedMs: Long)
 
 /**
- * The operations a cloud backup needs, over a [BucketGateway] (which holds every rule about who may be reached and what may
+ * The operations a cloud backup needs, over a [BucketDoor] (on the phone the gateway, which holds every rule about who may be reached and what may
  * be sent). Every key given here is relative to the destination's folder [prefix]. A request that fails for a reason that
  * can pass (a dropped connection, 429, 503 and other 5xx) is tried again up to [maxTries] times with back-off (the
  * `Retry-After` header when the bucket gives one, else 1, 2, 4 ... up to 64 seconds); the waiting is done in slices that
@@ -39,12 +38,13 @@ class S3Upload(val key: String, val uploadId: String, val initiatedMs: Long)
  * a throttle answer to any of them holds back all of them ([gate]).
  */
 class S3Client(
-    private val gateway: BucketGateway,
+    private val gateway: BucketDoor,
     val prefix: String,
     private val stop: () -> Boolean = { false },
     private val sleep: (Long) -> Unit = { Thread.sleep(it) },
     private val maxTries: Int = 5,
     private val now: () -> Long = System::currentTimeMillis,
+    private val log: CoreLog = CoreLog.None,
 ) {
     /** When each name was last written by a plain PUT (a few are kept: a thumbnail's PUT sits between two PUTs of one object). Guarded by itself. */
     private val putAt = LinkedHashMap<String, Long>()
@@ -144,7 +144,7 @@ class S3Client(
                     if (counts) failures.incrementAndGet()
                     // This request gives up, but the bucket's last "slow down" still holds back the others, which would each run into it.
                     if (throttled) gate.hold(asked)
-                    Log.w("S3Client", "exec: ${call.method} failed for good, status=${error.status}, tries=$attempt")
+                    log.w("S3Client", "exec: ${call.method} failed for good, status=${error.status}, tries=$attempt")
                     throw error
                 }
                 failure = "status=${error.status}"
@@ -153,13 +153,13 @@ class S3Client(
             } catch (e: NetError) {
                 if (!e.retryable || attempt >= tries) {
                     if (e.retryable) failures.incrementAndGet()
-                    Log.w("S3Client", "exec: ${call.method} failed for good, ${classOf(e)}, tries=$attempt")
+                    log.w("S3Client", "exec: ${call.method} failed for good, ${classOf(e)}, tries=$attempt")
                     throw e
                 }
                 failure = classOf(e)
                 wait = maxOf(MIN_REPUT_MS, backoffMs(attempt))
             }
-            Log.w("S3Client", "exec: ${call.method} will be tried again, $failure, retry $attempt of $tries, waiting ${wait / 1000} s")
+            log.w("S3Client", "exec: ${call.method} will be tried again, $failure, retry $attempt of $tries, waiting ${wait / 1000} s")
             pause(wait)
         }
     }
@@ -391,7 +391,7 @@ class S3Client(
             etagsComparable = false
             synchronized(disputed) { disputed.clear() }
             // Once, and with nothing of the bucket in it: the run goes on.
-            Log.w("S3Client", "checkEtag: the same bytes came back twice with the same ETag, which is not their MD5, and the length is right, so ETags are not compared in this run")
+            log.w("S3Client", "checkEtag: the same bytes came back twice with the same ETag, which is not their MD5, and the length is right, so ETags are not compared in this run")
             return
         }
         throw S3Error(500, CHECKSUM_MISMATCH)

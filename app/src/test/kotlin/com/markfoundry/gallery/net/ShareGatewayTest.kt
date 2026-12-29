@@ -34,7 +34,7 @@ class ShareGatewayTest {
     }
 
     private fun gateway(s: FakeShareService = service, transport: BucketTransport = JdkTransport(allowCleartext = true), deadlineMs: Long = ShareGateway.DEADLINE_MS) =
-        ShareGateway(SharePolicy.forLocalService("127.0.0.1", s.port), transport, { host -> asked.set(host); consent.get() }, { saved.get() }, deadlineMs)
+        ShareGateway(SharePolicy.forLocalService("127.0.0.1", s.port), transport, { host -> asked.set(host); consent.get() }, { saved.get() }, FakeShareService.AGENT, deadlineMs)
 
     private fun expectNet(block: () -> Unit): NetError = try {
         block()
@@ -53,7 +53,7 @@ class ShareGatewayTest {
         assertEquals(emptyList<String>(), service.problems)
         assertEquals("/api/owner/ping", seen.path)
         assertEquals(owner, seen.headers["x-gallery-owner"])
-        assertEquals(ShareGateway.USER_AGENT, seen.headers["user-agent"])
+        assertEquals(FakeShareService.AGENT, seen.headers["user-agent"])
         // Exactly these names, plus what the connection itself needs: no cookie, referer, origin, Authorization or identifier.
         val allowed = setOf("x-gallery-owner", "accept", "user-agent")
         val plumbing = setOf("host", "connection", "accept-encoding", "cache-control", "pragma")
@@ -205,6 +205,5 @@ class ShareGatewayTest {
             assertTrue("$fault: ended by the deadline", System.nanoTime() - started < 4_000_000_000L)
         }
         assertEquals(30_000L, ShareGateway.DEADLINE_MS)
-        assertEquals("${com.markfoundry.gallery.AppInfo.NAME}-share-links", ShareGateway.USER_AGENT)
     }
 }

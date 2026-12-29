@@ -27,7 +27,6 @@ import com.markfoundry.gallery.R
 import com.markfoundry.gallery.backup.BackupRunning
 import com.markfoundry.gallery.backup.BackupStores
 import com.markfoundry.gallery.backup.BackupThrottle
-import com.markfoundry.gallery.backup.cloud.CloudEntry
 import com.markfoundry.gallery.backup.cloud.CloudSession
 import com.markfoundry.gallery.backup.cloud.CloudWhy
 import com.markfoundry.gallery.backup.cloud.library.CloudReader
@@ -37,6 +36,7 @@ import com.markfoundry.gallery.backup.cloud.library.RestoreNetwork
 import com.markfoundry.gallery.backup.cloud.library.RestoreState
 import com.markfoundry.gallery.backup.cloud.library.RestoreStatus
 import com.markfoundry.gallery.domain.BackupSource
+import com.markfoundry.gallery.log.AppLog
 import com.markfoundry.gallery.log.Log
 import com.markfoundry.gallery.perf.Perf
 import java.io.File
@@ -156,6 +156,7 @@ class RestoreWorker(context: Context, params: WorkerParameters) : CoroutineWorke
                     // A stopped work's foreground is not asked for again (Android may refuse it, or keep a notice nothing ends).
                     if (RestoreScheduler.publishIfCurrent(generation, s) && !isStopped && updates.due()) setForegroundAsync(notifier.info(RestoreNotices.progress(s)))
                 },
+                log = AppLog,
             ).run()
         } finally {
             RestoreScheduler.inside.exit()
@@ -268,16 +269,6 @@ internal object RestoreGate {
     fun constraints(allowMetered: Boolean): Constraints = Constraints.Builder()
         .setRequiredNetworkType(if (allowMetered) NetworkType.CONNECTED else NetworkType.UNMETERED)
         .build()
-}
-
-/** The bucket's list as a run reads it: names and folders come only from here, never from the queue. */
-fun interface RestoreList {
-    /**
-     * The entry of [id], or null **only when the complete list does not name it** (the item then fails as missing and its hidden row goes). A list
-     * that cannot be read whole now must throw [IOException]: nothing is decided, and the run pauses.
-     */
-    @Throws(IOException::class)
-    fun entry(id: String): CloudEntry?
 }
 
 /** What one run reads from, closed with the scope it was opened in: the bucket, its list and the id a backup gives a library file, under the destination's stamp. */

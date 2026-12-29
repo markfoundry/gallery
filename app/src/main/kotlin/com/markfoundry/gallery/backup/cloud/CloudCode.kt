@@ -1,7 +1,6 @@
 package com.markfoundry.gallery.backup.cloud
 
 import com.markfoundry.gallery.vault.RecoveryCode
-import com.markfoundry.gallery.vault.Rng
 import java.security.MessageDigest
 
 /**

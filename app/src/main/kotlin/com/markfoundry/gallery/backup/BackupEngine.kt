@@ -9,7 +9,6 @@ import com.markfoundry.gallery.domain.BackupRun
 import com.markfoundry.gallery.domain.BackupSkip
 import com.markfoundry.gallery.domain.BackupSource
 import com.markfoundry.gallery.domain.BackupSpace
-import com.markfoundry.gallery.perf.Reason
 import java.io.IOException
 import java.time.ZoneId
 import java.util.Locale
@@ -21,20 +20,20 @@ data class BackupProgress(val done: Int, val total: Int, val bytesDone: Long, va
 
 /**
  * What the caller can do to a run: [stop] is asked between chunks of a file, [progress] is told as it goes, and [hold]
- * (asked as often as [stop]) ends the run when something else needs the photos left alone, an unfinished Vault import.
+ * (asked as often as [stop]) ends the run when something else needs the photos left alone (on the phone, an unfinished Vault import).
  * [between] is asked after every file but the last (docs/EFFICIENCY.md: it sleeps to the CPU budget and says false when the phone
  * is to be left alone or the run was stopped): false ends the run at that file boundary as [BackupEnd.Stopped], with every file
- * so far in the ledger and none counted as failed, or as [BackupEnd.VaultImportOpen] when it was the Vault hold that stopped it.
- * [pausedFor] says why the last [between] said false when nobody stopped the run (the pacer's `deferredFor`). With uploads at once
- * (docs/CLOUD_BACKUP.md 13.11) the files in flight finish first when the pause is for the battery or the charger; any other pause, a stop
- * or the hold ends them.
+ * so far in the ledger and none counted as failed, or as [BackupEnd.Held] when it was the hold that stopped it.
+ * [pausedFor] says why the last [between] said false when nobody stopped the run (on the phone, the pacer's reason). With uploads at once
+ * (docs/CLOUD_BACKUP.md 13.11) the files in flight finish first when it is [PauseKind.LET_UPLOADS_FINISH]; any other pause, a stop or the
+ * hold ends them.
  */
 class BackupControl(
     val stop: () -> Boolean = { false },
     val progress: (BackupProgress) -> Unit = {},
     val hold: () -> Boolean = { false },
     val between: () -> Boolean = { true },
-    val pausedFor: () -> Reason? = { null },
+    val pausedFor: () -> PauseKind? = { null },
     /** What the run says in the log besides its progress (the plan, a heartbeat, a file that took long, a pause); nothing by default. */
     val notes: BackupRunNotes = BackupRunNotes.None,
 )
@@ -59,8 +58,8 @@ sealed interface BackupEnd {
     /** The system no longer lets Photos write to the destination (the grant was taken back). Checked before a run starts. */
     data object NoAccess : BackupEnd
 
-    /** Adding photos to the Vault is not finished: their originals are still in the library, and a copy would not be protected. */
-    data object VaultImportOpen : BackupEnd
+    /** The host's hold ended it ([BackupControl.hold]). On the phone: adding photos to the Vault is not finished, and a copy would not be protected. */
+    data object Held : BackupEnd
 
     /** This phone has no room to keep the backup's list of what is copied. */
     data object PhoneFull : BackupEnd
@@ -165,7 +164,7 @@ class BackupEngine(
         }
 
         try {
-            if (control.hold()) return result(BackupEnd.VaultImportOpen)
+            if (control.hold()) return result(BackupEnd.Held)
             if (control.stop()) return result(BackupEnd.Stopped)
             if (!ledger.hasRoom()) return result(BackupEnd.PhoneFull)
             val records = ledger.records(target.id)
@@ -179,7 +178,7 @@ class BackupEngine(
             }
             jobs = planJobs()
             // Listing the drive's folders can take long: a stop asked meanwhile ends the run before anything is written.
-            if (control.hold()) return result(BackupEnd.VaultImportOpen)
+            if (control.hold()) return result(BackupEnd.Held)
             if (control.stop()) return result(BackupEnd.Stopped)
             var toCopy = jobs.filterNot { it.check }
             var preflighted = toCopy.isNotEmpty()
@@ -233,11 +232,11 @@ class BackupEngine(
                 if (index >= jobs.lastIndex || control.between()) return null
                 val held = control.hold()
                 control.notes.paused(control.pausedFor(), held)
-                return if (held) BackupEnd.VaultImportOpen else BackupEnd.Stopped
+                return if (held) BackupEnd.Held else BackupEnd.Stopped
             }
 
             for ((index, job) in jobs.withIndex()) {
-                if (control.hold()) return result(BackupEnd.VaultImportOpen)
+                if (control.hold()) return result(BackupEnd.Held)
                 if (control.stop()) return result(BackupEnd.Stopped)
                 val s = job.source
                 val plain = !job.check
@@ -252,7 +251,7 @@ class BackupEngine(
                             goOn(index)?.let { return result(it) }
                             continue
                         }
-                        Compared.Interrupted -> return result(if (control.hold()) BackupEnd.VaultImportOpen else BackupEnd.Stopped)
+                        Compared.Interrupted -> return result(if (control.hold()) BackupEnd.Held else BackupEnd.Stopped)
                         Compared.Different -> {
                             if (!preflighted) {
                                 target.preflight()
@@ -278,7 +277,7 @@ class BackupEngine(
                             leaveAlone(s)
                         }
                         Attempt.Stopped -> return result(BackupEnd.Stopped)
-                        Attempt.Held -> return result(BackupEnd.VaultImportOpen)
+                        Attempt.Held -> return result(BackupEnd.Held)
                     }
                 }
                 if (plain) stillNeeded -= s.sizeBytes
@@ -294,7 +293,7 @@ class BackupEngine(
             return result((e as? CloudFailure)?.let { BackupEnd.Cloud(it.why) } ?: BackupEnd.DriveFull)
         } catch (e: java.io.InterruptedIOException) {
             // A bucket asked to stop while it was looking at itself (before the first file): nothing is half written.
-            return result(if (control.hold()) BackupEnd.VaultImportOpen else BackupEnd.Stopped)
+            return result(if (control.hold()) BackupEnd.Held else BackupEnd.Stopped)
         } catch (e: TargetReadOnly) {
             return result(BackupEnd.ReadOnly)
         } catch (e: LedgerFull) {

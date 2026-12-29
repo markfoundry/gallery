@@ -39,6 +39,7 @@ import com.markfoundry.gallery.backup.cloud.restore.RestoreList
 import com.markfoundry.gallery.backup.cloud.restore.RestoreQueueFile
 import com.markfoundry.gallery.backup.cloud.restore.RestoreScheduler
 import com.markfoundry.gallery.data.PrivateFoldersStore
+import com.markfoundry.gallery.log.AppLog
 import com.markfoundry.gallery.log.Log
 import com.markfoundry.gallery.vault.Rng
 import java.io.File
@@ -400,7 +401,7 @@ class BucketLibrary(
     override fun make(request: ShareRequest, service: ShareRegistrar?, failed: ShareRegistrationFailed?, progress: (Int, Int) -> Unit, stop: () -> Boolean): MadeLink {
         val s = session() ?: whyNot().let { throw ShareFailed(it.first, it.second) }
         val tools = s.share ?: throw ShareFailed(OpenWhy.CLOSED)
-        val creator = ShareCreator(s.reader, tools.writer, tools.signing, service, now, Rng::bytes)
+        val creator = ShareCreator(s.reader, tools.writer, tools.signing, service, now, Rng::bytes, AppLog)
         val made = if (failed == null) creator.create(request, progress, stop) else creator.fallBack(failed, request, progress, stop)
         // The link is made: a list that cannot take it leaves the link working and the sheet says so (Copy it now).
         val listed = try {
@@ -560,7 +561,7 @@ class BucketLibrary(
  */
 fun workerRestoreList(context: Context, reader: CloudReader): RestoreList {
     val allowMetered = RestoreQueueFile(RestoreScheduler.queueFile(context), reader.stamp).load()?.allowMetered == true
-    return LibraryRestoreList(LibraryIndex(reader, PhoneLibraryParts.segments(context, reader.stamp)), allowMetered)
+    return LibraryRestoreList(LibraryIndex(reader, PhoneLibraryParts.segments(context, reader.stamp), log = AppLog), allowMetered)
 }
 
 /** The phone's own parts of a visit: the saved choices and secrets, this phone's caches, its library and the backup ledger. */
@@ -574,7 +575,7 @@ class PhoneLibraryParts(context: Context) : LibraryParts {
 
     override fun index(reader: CloudReader): LibraryIndex {
         val folders = PrivateFoldersStore.of(app)
-        return LibraryIndex(reader, segments(app, reader.stamp), privateFolder = { folders.flow.value.isMarked(it) })
+        return LibraryIndex(reader, segments(app, reader.stamp), privateFolder = { folders.flow.value.isMarked(it) }, log = AppLog)
     }
 
     override fun thumbs(reader: CloudReader, takenOf: (String) -> Long?): ThumbStore = CloudCaches.thumbs(app, reader, takenOf)
@@ -596,7 +597,7 @@ class PhoneLibraryParts(context: Context) : LibraryParts {
         /** The library's saved list of [stamp]'s destination (`no_backup/cloud-library`), measured against that folder's own free space. */
         fun segments(context: Context, stamp: String): SegmentCache {
             val dir = context.applicationContext.noBackupFilesDir
-            return SegmentCache(File(dir, SegmentCache.ROOT), stamp) { dir.usableSpace }
+            return SegmentCache(File(dir, SegmentCache.ROOT), stamp, AppLog) { dir.usableSpace }
         }
     }
 }

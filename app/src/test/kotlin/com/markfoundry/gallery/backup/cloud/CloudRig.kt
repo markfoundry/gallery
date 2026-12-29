@@ -50,8 +50,8 @@ class CloudRig(val dir: File, val server: FakeS3Server = FakeS3Server(), val pre
     }
 
     /** The client's time is the real one plus every wait it asked for: a retry that waits does not make a second request "quick". */
-    fun s3(credentials: com.markfoundry.gallery.net.BucketCredentials = server.credentials) =
-        S3Client(gateway(credentials), prefix, stop = { stopped }, sleep = { sleeps += it }, now = { System.currentTimeMillis() + sleeps.sum() })
+    fun s3(credentials: com.markfoundry.gallery.net.BucketCredentials = server.credentials, log: CoreLog = CoreLog.None) =
+        S3Client(gateway(credentials), prefix, stop = { stopped }, sleep = { sleeps += it }, now = { System.currentTimeMillis() + sleeps.sum() }, log = log)
 
     /** What a run's state file holds, read fresh (a "restart" reads it again). */
     fun state() = CloudState(stateFile)
@@ -140,7 +140,7 @@ class CloudRig(val dir: File, val server: FakeS3Server = FakeS3Server(), val pre
             val n = java.nio.ByteBuffer.wrap(bytes, at, 4).int
             val plain = if (n in 1..64 * 1024 && at + 4 + n <= bytes.size) {
                 try {
-                    com.markfoundry.gallery.vault.Gcm.open(key, bytes.copyOfRange(at + 4, at + 4 + n), ad)
+                    Gcm.open(key, bytes.copyOfRange(at + 4, at + 4 + n), ad)
                 } catch (_: java.security.GeneralSecurityException) {
                     null
                 }

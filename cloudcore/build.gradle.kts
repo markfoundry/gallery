@@ -1,0 +1,34 @@
+import org.jetbrains.kotlin.gradle.dsl.JvmTarget
+
+// The cloud backup core: format, keys, ids, the bucket client and the engines. Plain JVM: no Android, no socket. It builds calls; the
+// host sends them (cloudcore-jdk on the phone).
+plugins {
+    `java-library`
+    // No version: the root build has the Kotlin Gradle plugin on its classpath already, and builds run offline.
+    id("org.jetbrains.kotlin.jvm")
+}
+
+java {
+    sourceCompatibility = JavaVersion.VERSION_17
+    targetCompatibility = JavaVersion.VERSION_17
+}
+
+kotlin {
+    compilerOptions {
+        jvmTarget = JvmTarget.JVM_17
+    }
+}
+
+dependencies {
+    // Android has org.json built in; a plain JVM host adds the jar itself. Not shipped by this module.
+    compileOnly("org.json:json:20240303")
+
+    testImplementation("junit:junit:4.13.2")
+    testImplementation("org.json:json:20240303")
+}
+
+// The Kotlin JVM plugin puts its scripting compiler plugin (for .kts script sources) on every compilation's plugin classpath. This module
+// has no scripts, and that plugin's 2.5.0 jars are not in the offline Gradle cache.
+configurations.matching { it.name.startsWith("kotlinCompilerPluginClasspath") }.configureEach {
+    exclude(group = "org.jetbrains.kotlin", module = "kotlin-scripting-compiler-embeddable")
+}

@@ -81,7 +81,7 @@ class MediaActions internal constructor(
     private val status: () -> ActionStatus? = { ActionStatus.shared },
     /** True while a write dialog this app opened is up; saved with the screen, so an answer after a restart is known. */
     private val asking: MutableState<Boolean>? = null,
-) {
+) : FolderFiles {
     private val resolver = context.contentResolver
     private val app = context.applicationContext
 
@@ -231,7 +231,7 @@ class MediaActions internal constructor(
      * Download/ or Documents/ (see [moveTo]). A copy needs no dialog: the copies are the app's own. [stop] (checked
      * between items) cancels; [progress] counts.
      */
-    suspend fun transferAll(items: List<MediaItem>, folder: String, move: Boolean, stop: () -> Boolean, progress: (Int) -> Unit): FolderOutcome =
+    override suspend fun transferAll(items: List<MediaItem>, folder: String, move: Boolean, stop: () -> Boolean, progress: (Int) -> Unit): FolderOutcome =
         IconSwitchHold.during("move or copy to folder") {
             val transfer = FolderTransfer(Folders(), Dispatchers.IO)
             val outcome = if (move) transfer.move(items, folder, stop, progress) else transfer.copy(items, folder, stop, progress)

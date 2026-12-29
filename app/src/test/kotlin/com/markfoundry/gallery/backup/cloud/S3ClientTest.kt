@@ -1,12 +1,9 @@
 package com.markfoundry.gallery.backup.cloud
 
-import com.markfoundry.gallery.log.LogFile
-import com.markfoundry.gallery.log.LogFileWriter
 import com.markfoundry.gallery.net.FakeS3Server
 import com.markfoundry.gallery.net.FakeS3Server.Fault
 import java.io.File
 import java.io.InterruptedIOException
-import java.time.ZoneOffset
 import org.junit.After
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
@@ -373,26 +370,19 @@ class S3ClientTest {
         assertTrue("waited ${rig.sleeps.sum() - 120_000} ms", rig.sleeps.sum() - 120_000 in 29_000..30_000)
     }
 
-    /** The log file as the app has it while [block] runs: what a client wrote to the log, one line each. */
-    private fun logged(block: () -> Unit): List<String> {
-        val writer = LogFileWriter({ File(tmp.root, "log") }, { true }, {}, pid = 1, zone = ZoneOffset.UTC, flushEveryMs = 50)
-        LogFile.attach(writer)
-        try {
-            block()
-            assertTrue(writer.flush(5_000))
-            return File(tmp.root, "log/${LogFileWriter.CURRENT}").readLines().map { it.substringAfter("): ") }
-        } finally {
-            LogFile.attach(null)
-            writer.stop(2_000)
-        }
+    /** What a client logs while [block] runs on it, one message each (the app's log writes each as it is). */
+    private fun logged(block: (S3Client) -> Unit): List<String> {
+        val log = RecordingLog()
+        block(rig.s3(log = log))
+        return log.lines
     }
 
     @Test
     fun everyRetryIsLoggedWithItsStatusAndNumberAndNothingThatNamesTheBucketTheKeyOrTheAddress() {
         rig.server.inject(times = 100, fault = Fault.Status(500, "InternalError", "a message that names the bucket")) { true }
-        val lines = logged {
+        val lines = logged { client ->
             try {
-                s3.head("o/secret-name")
+                client.head("o/secret-name")
                 fail("expected an error")
             } catch (_: S3Error) {
             }
@@ -413,9 +403,9 @@ class S3ClientTest {
     @Test
     fun aConnectionThatKeepsDroppingIsLoggedByTheClassOfWhatBrokeAndNotItsText() {
         rig.server.inject(times = 100, fault = Fault.Drop) { true }
-        val lines = logged {
+        val lines = logged { client ->
             try {
-                s3.head("o/x")
+                client.head("o/x")
                 fail("expected an error")
             } catch (_: com.markfoundry.gallery.net.NetError) {
             }

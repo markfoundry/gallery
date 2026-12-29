@@ -242,7 +242,7 @@ object BackupMessages {
                 BackupMessage.Tone.ERROR, "${AppInfo.NAME} can no longer write to ${if (dest.isBlank()) "the drive" else name}",
                 "Android took the permission back. Choose the folder or drive again.",
             )
-            BackupEnd.VaultImportOpen -> vaultHold()
+            BackupEnd.Held -> vaultHold()
             BackupEnd.PhoneFull -> BackupMessage(
                 BackupMessage.Tone.ERROR, "Not enough room on this phone",
                 "${AppInfo.NAME} needs a little room on this phone to keep its list of what is copied. " +

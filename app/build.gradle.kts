@@ -289,8 +289,15 @@ dependencies {
     implementation("com.google.crypto.tink:tink-android:1.24.0") // Vault streaming AEAD (Apache-2.0)
     implementation("org.bouncycastle:bcprov-jdk18on:1.79") // Vault PIN KDF, pure-Java Argon2id (MIT)
     implementation("androidx.heifwriter:heifwriter:1.2.0") // heicconv: Cleanup "Save space: JPG to HEIC" (Apache-2.0)
+    // The cloud backup package: the core, and the JDK transport that is its only way to the network.
+    implementation(project(":cloudcore"))
+    implementation(project(":cloudcore-jdk"))
 
     testImplementation("junit:junit:4.13.2")
+    // The fake bucket and share service the cloud tests run against, and the loopback network of the tests and debug harnesses.
+    // Never in a release build.
+    testImplementation(testFixtures(project(":cloudcore-jdk")))
+    debugImplementation(testFixtures(project(":cloudcore-jdk")))
     // org.json is a stub on the JVM; this real implementation is for tests only and is not shipped.
     testImplementation("org.json:json:20240303")
 }

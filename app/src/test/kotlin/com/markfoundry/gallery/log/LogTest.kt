@@ -92,6 +92,17 @@ class LogTest {
     }
 
     @Test
+    fun theCloudCodesLogWritesEachLineAsLogDoes() {
+        val w = fileOn()
+        Log.debuggable = true
+        AppLog.d("Tag", "debug line")
+        AppLog.i("Tag", "info line")
+        AppLog.w("Tag", "warning line")
+        val lines = text(w).lines().filter { it.isNotEmpty() }
+        assertEquals(listOf("D/Tag(7): debug line", "I/Tag(7): info line", "W/Tag(7): warning line"), lines.map { it.substringAfter(" ").substringAfter(" ") })
+    }
+
+    @Test
     fun debugAndVerboseAreNotInTheFileOfAReleaseBuild() {
         val w = fileOn()
         Log.debuggable = false

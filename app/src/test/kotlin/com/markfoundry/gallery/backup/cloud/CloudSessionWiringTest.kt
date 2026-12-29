@@ -62,7 +62,7 @@ class CloudSessionWiringTest {
         val made = session.substringAfter("private fun contentsFor(").substringBefore("\n    }\n")
         assertTrue("its requests stop with the run's", made.contains("{ s() || stop() }"))
         assertTrue("its own copies of the key and the code, which it wipes", made.contains("CloudKeys(master)") && made.contains("master.fill(0)") && made.contains("code = secrets.code.copy()"))
-        assertTrue("the library's saved list, so only new parts of the list are fetched", made.contains("SegmentCache(File(app.noBackupFilesDir, SegmentCache.ROOT), stamp)"))
+        assertTrue("the library's saved list, so only new parts of the list are fetched", made.contains("SegmentCache(File(app.noBackupFilesDir, SegmentCache.ROOT), stamp, AppLog)"))
         val target = SourceScan.code(SourceScan.files().first { it.first == "backup/cloud/BucketBackupTarget.kt" }.second)
         assertTrue("released with the target however the run ends", target.substringAfter("override fun release() {").substringBefore("}").contains("contents?.close()"))
     }

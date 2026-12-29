@@ -1,6 +1,5 @@
 package com.markfoundry.gallery.backup.cloud
 
-import com.markfoundry.gallery.vault.DeviceKey
 import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
@@ -11,12 +10,12 @@ import org.json.JSONException
 import org.json.JSONObject
 
 /**
- * The secrets of a cloud destination, in one file in the no-backup folder (`no_backup/cloud-secrets.bin`) sealed by an Android
- * Keystore key ([DeviceKey]; no user authentication, so a background run can open it): the key id, the application key, the
+ * The secrets of a cloud destination, in one file in the no-backup folder (`no_backup/cloud-secrets.bin`) sealed by the device key
+ * ([SecretWrap]; on the phone a Keystore key with no user authentication, so a background run can open it): the key id, the application key, the
  * recovery code (so "show the code again" works) and the master key. Never logged, never in a notification, never in a backup
  * of the phone (the folder is outside every backup domain). [Saved.toString] hides everything.
  */
-class CloudSecrets(private val file: File, private val deviceKey: DeviceKey) {
+class CloudSecrets(private val file: File, private val deviceKey: SecretWrap) {
     /**
      * [targetId] is the destination these secrets are for ([com.markfoundry.gallery.backup.BackupTargetIds.cloud]: host, bucket and folder), kept **inside** the
      * sealed file: the choices in `files/cloud.json` and `files/backup.json` are written later and by other code, and a process death between them must not

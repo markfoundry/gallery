@@ -1,0 +1,39 @@
+import org.jetbrains.kotlin.gradle.dsl.JvmTarget
+
+// The one way out of the cloud core: the JDK transport (the only class that opens a connection) and the bucket and share gateways,
+// which ask for consent before every request. The fake servers the tests run against are its test fixtures.
+plugins {
+    `java-library`
+    `java-test-fixtures`
+    // No version: the root build has the Kotlin Gradle plugin on its classpath already, and builds run offline.
+    id("org.jetbrains.kotlin.jvm")
+}
+
+java {
+    sourceCompatibility = JavaVersion.VERSION_17
+    targetCompatibility = JavaVersion.VERSION_17
+}
+
+kotlin {
+    compilerOptions {
+        jvmTarget = JvmTarget.JVM_17
+    }
+}
+
+dependencies {
+    api(project(":cloudcore"))
+    // Android has org.json built in; a plain JVM host adds the jar itself. Not shipped by this module.
+    compileOnly("org.json:json:20240303")
+
+    // Compile only, like the main code: a debug build that takes the fixtures uses the platform's org.json, and tests add the jar.
+    testFixturesCompileOnly("org.json:json:20240303")
+
+    testImplementation("junit:junit:4.13.2")
+    testImplementation("org.json:json:20240303")
+}
+
+// The Kotlin JVM plugin puts its scripting compiler plugin (for .kts script sources) on every compilation's plugin classpath. This module
+// has no scripts, and that plugin's 2.5.0 jars are not in the offline Gradle cache.
+configurations.matching { it.name.startsWith("kotlinCompilerPluginClasspath") }.configureEach {
+    exclude(group = "org.jetbrains.kotlin", module = "kotlin-scripting-compiler-embeddable")
+}

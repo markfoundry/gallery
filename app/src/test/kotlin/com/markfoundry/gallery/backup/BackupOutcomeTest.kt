@@ -1,5 +1,6 @@
 package com.markfoundry.gallery.backup
 
+import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
@@ -9,7 +10,7 @@ import org.junit.Test
 class BackupOutcomeTest {
     private val ends = listOf(
         BackupEnd.Complete, BackupEnd.Stopped, BackupEnd.Refused(12_000_000_000, 3_000_000_000), BackupEnd.DriveFull, BackupEnd.Unavailable,
-        BackupEnd.NoAccess, BackupEnd.VaultImportOpen, BackupEnd.PhoneFull, BackupEnd.ReadOnly, BackupEnd.NoLibraryAccess,
+        BackupEnd.NoAccess, BackupEnd.Held, BackupEnd.PhoneFull, BackupEnd.ReadOnly, BackupEnd.NoLibraryAccess,
     )
 
     @Test
@@ -18,6 +19,23 @@ class BackupOutcomeTest {
             val f = BackupFinish(BackupResult(end, 4, 1, 2, 5_000, 3, skipped = 6), 1_800_000_000_000L, freeAtEnd = 77, seen = true)
             assertEquals("$end", f.copy(target = "saf:x"), BackupFinishCodec.decode(BackupFinishCodec.encode(f), "saf:x"))
         }
+    }
+
+    /** The names saved on the phone: renaming an end in the code must not change them, or an ending saved before reads as none. */
+    @Test
+    fun theSavedNamesOfTheEndsStayAsTheyAre() {
+        val saved = { end: BackupEnd -> JSONObject(BackupFinishCodec.encode(BackupFinish(BackupResult(end, 0, 0, 0, 0, 0), 1))).getString("end") }
+        assertEquals(
+            listOf("complete", "stopped", "refused", "drive_full", "unavailable", "no_access", "vault", "phone_full", "read_only", "no_library"),
+            ends.map(saved),
+        )
+        assertEquals(
+            listOf(
+                "cloud_wrong_key", "cloud_no_bucket", "cloud_no_connection", "cloud_not_allowed", "cloud_full", "cloud_wrong_endpoint", "cloud_wrong_code",
+                "cloud_newer_format", "cloud_no_secrets", "cloud_bad_folder", "cloud_clock", "cloud_bad_repository", "cloud_unverifiable_etag",
+            ),
+            com.markfoundry.gallery.backup.cloud.CloudWhy.entries.map { saved(BackupEnd.Cloud(it)) },
+        )
     }
 
     @Test

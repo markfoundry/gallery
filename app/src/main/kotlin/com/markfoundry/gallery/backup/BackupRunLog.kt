@@ -4,35 +4,6 @@ import com.markfoundry.gallery.perf.Reason
 import java.util.Locale
 
 /**
- * What the engine tells about a run besides its progress, for the log (docs/CLOUD_BACKUP.md 13.15). Every method has an empty default: a
- * run with no log ([None]) costs nothing. Called from the run's own thread only.
- */
-interface BackupRunNotes {
-    /** The plan is made: [files] to copy, [bytes] of them, at most [uploads] at once (1 for a drive). */
-    fun planned(files: Int, bytes: Long, uploads: Int) = Unit
-
-    /** How far the run is: asked often (a poll of the uploads, each file end), says something at most once a minute. */
-    fun heartbeat(done: Int, total: Int, bytesDone: Long, inFlight: Int) = Unit
-
-    /** The run ends at a file boundary: [reason] is what the pacer said (the phone's state), else [held] is the Vault hold, else it was a Stop. */
-    fun paused(reason: Reason?, held: Boolean) = Unit
-
-    /** One file of the run ended: the library [id], its size, how long it took, and how it ended ([FILE_COPIED], [FILE_ALREADY], [FILE_FAILED], ...). */
-    fun fileEnded(id: Long, sizeBytes: Long, seconds: Long, outcome: String) = Unit
-
-    companion object {
-        const val FILE_COPIED = "copied"
-        const val FILE_ALREADY = "already_there"
-        const val FILE_FAILED = "failed"
-        const val FILE_TOO_BIG = "too_big"
-        const val FILE_STOPPED = "stopped"
-        const val FILE_ERROR = "error"
-    }
-
-    object None : BackupRunNotes
-}
-
-/**
  * The lines one backup run writes, apart from Android so each is a unit test ([BackupRunLogTest]): the start (what is planned, the network,
  * the charger), a heartbeat a minute while it goes, the files worth a line, why it paused, and the closing numbers. Counts, ids, seconds,
  * sizes and reasons only: never a name, a path, a key or the bucket. [log] is one line to the log; [clock] is milliseconds that only go up.
@@ -50,7 +21,7 @@ internal class BackupRunLog(
     private val auto: Boolean = false,
     /** WorkManager's stop reason while it has stopped the work, else null: a pause it caused is told as such, like the closing line. */
     private val systemStop: () -> Int? = { null },
-) : BackupRunNotes {
+) {
     private val startedAt = clock()
     private var beatAt = startedAt
     private var beatBytes = 0L
@@ -62,7 +33,7 @@ internal class BackupRunLog(
     var lastPause: Reason? = null
         private set
 
-    override fun planned(files: Int, bytes: Long, uploads: Int) {
+    fun planned(files: Int, bytes: Long, uploads: Int) {
         totalBytes = bytes
         // Planning (a bucket's index can take minutes to read) is not copying: the first speed counts from here.
         beatAt = clock()
@@ -70,7 +41,7 @@ internal class BackupRunLog(
         log("run: start files=$files mb=${mb(bytes)} uploads=$uploads network=$network charging=${yesNo(charging)} auto=${yesNo(auto)}")
     }
 
-    override fun heartbeat(done: Int, total: Int, bytesDone: Long, inFlight: Int) {
+    fun heartbeat(done: Int, total: Int, bytesDone: Long, inFlight: Int) {
         val now = clock()
         val ms = now - beatAt
         if (ms < BEAT_MS) return
@@ -80,7 +51,7 @@ internal class BackupRunLog(
         log("heartbeat: done=$done/$total mb=${mb(bytesDone)}/${mb(totalBytes)} avg=${rate(rate)} inflight=$inFlight small=$smallCopied big=$bigCopied")
     }
 
-    override fun fileEnded(id: Long, sizeBytes: Long, seconds: Long, outcome: String) {
+    fun fileEnded(id: Long, sizeBytes: Long, seconds: Long, outcome: String) {
         val small = sizeBytes < UploadSlots.SMALL_BELOW
         val ok = outcome == BackupRunNotes.FILE_COPIED || outcome == BackupRunNotes.FILE_ALREADY
         if (ok) if (small) smallCopied++ else bigCopied++
@@ -88,9 +59,21 @@ internal class BackupRunLog(
         log("file: id=$id size=${if (small) "small" else "big"} mb=${mb(sizeBytes)} seconds=$seconds outcome=$outcome")
     }
 
-    override fun paused(reason: Reason?, held: Boolean) {
+    /** The run ended at a file boundary: [reason] is the pacer's (the phone's state), else [held] is the Vault hold, else it was a Stop. */
+    fun paused(reason: Reason?, held: Boolean) {
         lastPause = reason
         log("pause: ${BackupWhy.pauseText(reason, held, systemStop(), memory)}")
+    }
+
+    /**
+     * What the engine is told to write to ([BackupControl.notes]) for a run whose pacer says why it paused in [reason]. The engine knows only the
+     * kind of a pause ([PacerPause]); the line says the pacer's own reason, read when the engine reports that the pacer paused the run.
+     */
+    fun notes(reason: () -> Reason?): BackupRunNotes = object : BackupRunNotes {
+        override fun planned(files: Int, bytes: Long, uploads: Int) = this@BackupRunLog.planned(files, bytes, uploads)
+        override fun heartbeat(done: Int, total: Int, bytesDone: Long, inFlight: Int) = this@BackupRunLog.heartbeat(done, total, bytesDone, inFlight)
+        override fun fileEnded(id: Long, sizeBytes: Long, seconds: Long, outcome: String) = this@BackupRunLog.fileEnded(id, sizeBytes, seconds, outcome)
+        override fun paused(kind: PauseKind?, held: Boolean) = this@BackupRunLog.paused(kind?.let { reason() }, held)
     }
 
     /** The closing numbers for the run's last line: how long, how many bytes it copied and the average speed over the whole run. */

@@ -49,6 +49,7 @@ import com.markfoundry.gallery.backup.cloud.restore.View
 import com.markfoundry.gallery.data.MediaRead
 import com.markfoundry.gallery.data.MediaSource
 import com.markfoundry.gallery.domain.BackupArrangement
+import com.markfoundry.gallery.log.AppLog
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.IOException
@@ -373,6 +374,7 @@ class RestoreHarnessActivity : ComponentActivity() {
             onState = { s -> Log.i(TAG, "state: ${s.status} total ${s.total} restored ${s.restored} here ${s.alreadyHere} trash ${s.inTrash} failed ${s.failed} dates not kept ${s.datesNotKept} bytes ${s.bytesDone}/${s.bytesTotal}") },
             window = window,
             syncEvery = syncEvery,
+            log = AppLog,
         )
 
         private fun run(c: Context, queue: RestoreQueueFile, bucket: BucketReader) {

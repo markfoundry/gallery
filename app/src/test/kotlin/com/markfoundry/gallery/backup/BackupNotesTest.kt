@@ -2,7 +2,6 @@ package com.markfoundry.gallery.backup
 
 import com.markfoundry.gallery.domain.BackupArrangement
 import com.markfoundry.gallery.domain.BackupSource
-import com.markfoundry.gallery.perf.Reason
 import java.io.File
 import java.io.InputStream
 import java.time.ZoneId
@@ -24,7 +23,7 @@ class BackupNotesTest {
         data class Planned(val files: Int, val bytes: Long, val uploads: Int)
         data class Beat(val done: Int, val total: Int, val bytes: Long, val inFlight: Int)
         data class Ended(val id: Long, val size: Long, val seconds: Long, val outcome: String)
-        data class Paused(val reason: Reason?, val held: Boolean)
+        data class Paused(val kind: PauseKind?, val held: Boolean)
 
         val planned = CopyOnWriteArrayList<Planned>()
         val beats = CopyOnWriteArrayList<Beat>()
@@ -43,8 +42,8 @@ class BackupNotesTest {
             ended += Ended(id, sizeBytes, seconds, outcome)
         }
 
-        override fun paused(reason: Reason?, held: Boolean) {
-            paused += Paused(reason, held)
+        override fun paused(kind: PauseKind?, held: Boolean) {
+            paused += Paused(kind, held)
         }
     }
 
@@ -70,8 +69,8 @@ class BackupNotesTest {
 
     @Test
     fun aDriveRunThePacerEndsSaysWhyAndSoDoesAVaultHoldAndAStop() {
-        drive(BackupControl(between = { false }, pausedFor = { Reason.THERMAL }, notes = notes), (1L..3L).map { phone.add(it) })
-        assertEquals(listOf(Recorder.Paused(Reason.THERMAL, false)), notes.paused)
+        drive(BackupControl(between = { false }, pausedFor = { PauseKind.END_UPLOADS }, notes = notes), (1L..3L).map { phone.add(it) })
+        assertEquals(listOf(Recorder.Paused(PauseKind.END_UPLOADS, false)), notes.paused)
 
         // The Vault's hold begins while the pacer is asked: the run ends as the Vault's and says so.
         val held = Recorder()
@@ -185,8 +184,8 @@ class BackupNotesTest {
     @Test
     fun aPauseOfThePacerIsToldWithItsReasonAndAVaultHoldWithoutOne() {
         val battery = Recorder()
-        uploads(Bucket(1), BackupControl(between = { false }, pausedFor = { Reason.LOW_BATTERY }, notes = battery)) { Attempt.Copied(100) }.run((1L..3L).map { phone.add(it) })
-        assertEquals(listOf(Recorder.Paused(Reason.LOW_BATTERY, false)), battery.paused)
+        uploads(Bucket(1), BackupControl(between = { false }, pausedFor = { PauseKind.LET_UPLOADS_FINISH }, notes = battery)) { Attempt.Copied(100) }.run((1L..3L).map { phone.add(it) })
+        assertEquals(listOf(Recorder.Paused(PauseKind.LET_UPLOADS_FINISH, false)), battery.paused)
         // The Vault's hold begins while the pacer is asked.
         val vault = Recorder()
         var held = false
@@ -222,7 +221,7 @@ class BackupNotesTest {
     fun theWorkerGivesTheRunItsLogAndClosesWithWhyHowLongAndHowFast() {
         val worker = source("BackupWorker.kt")
         assertTrue(worker.contains("val runLog = BackupRunLog("))
-        assertTrue("the engine tells the log what it does", worker.contains("notes = runLog,"))
+        assertTrue("the engine tells the log what it does, and the log says the pacer's own reason for a pause", worker.contains("notes = runLog.notes { pacing.deferredFor },"))
         assertTrue("the closing line keeps its counts and adds the reason and the numbers", worker.contains("remaining ${'$'}{result.remaining}, why=${'$'}why${'$'}systemStop, ${'$'}{runLog.closing(result.bytes)}"))
         assertTrue("the reason is the pacer's, else WorkManager's, else a Stop", worker.contains("BackupWhy.ending(result.end, runLog.lastPause, stoppedBy, byUser = changed || (result.end == BackupEnd.Stopped && cancelledByUser()))"))
     }

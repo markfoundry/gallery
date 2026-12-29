@@ -1,8 +1,8 @@
 package com.markfoundry.gallery.backup.cloud.share
 
+import com.markfoundry.gallery.backup.cloud.SecretWrap
 import com.markfoundry.gallery.net.ShareAddress
-import com.markfoundry.gallery.net.ShareGateway
-import com.markfoundry.gallery.vault.DeviceKey
+import com.markfoundry.gallery.net.ShareDoor
 import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
@@ -23,7 +23,7 @@ class ShareSite(val viewer: String, token: String?, val consentHost: String, val
     private val token: ByteArray? = token?.toByteArray(Charsets.US_ASCII)
 
     init {
-        require(ShareAddress.viewer(viewer) == viewer && (token == null || ShareGateway.TOKEN.matches(token)))
+        require(ShareAddress.viewer(viewer) == viewer && (token == null || ShareDoor.TOKEN.matches(token)))
     }
 
     /** The host of the viewer and of the share service. */
@@ -61,7 +61,7 @@ class ShareSite(val viewer: String, token: String?, val consentHost: String, val
  * ([com.markfoundry.gallery.backup.cloud.CloudSecrets] style, its own authenticated data): the address, the consented host, the owner token and the
  * destination it is for. Never logged, never in a backup of the phone. A site of another destination reads as none. It goes with Stop using.
  */
-class ShareSiteStore(private val file: File, private val deviceKey: DeviceKey) {
+class ShareSiteStore(private val file: File, private val deviceKey: SecretWrap) {
     /** The site of [targetId], or null when none is saved, it is another destination's, or the phone's key cannot open it. Blocking. */
     fun load(targetId: String): ShareSite? {
         if (!file.isFile) return null

@@ -6,8 +6,8 @@ import com.markfoundry.gallery.backup.cloud.CloudFormat
 import com.markfoundry.gallery.backup.cloud.CloudIndex
 import com.markfoundry.gallery.backup.cloud.CloudWhy
 import com.markfoundry.gallery.backup.cloud.ContentIds
+import com.markfoundry.gallery.backup.cloud.CoreLog
 import com.markfoundry.gallery.backup.cloud.S3Error
-import com.markfoundry.gallery.log.Log
 import java.io.IOException
 import java.io.InterruptedIOException
 import java.util.concurrent.ConcurrentHashMap
@@ -43,6 +43,7 @@ class LibraryIndex(
     private val privateMarks: (() -> Set<String>)? = null,
     /** What segments that could not be saved (a full phone) may weigh in memory in one visit. */
     private val inMemoryMax: Long = IN_MEMORY_MAX,
+    private val log: CoreLog = CoreLog.None,
 ) {
     /** The list as saved on this phone, with the time it was last checked against the bucket. */
     class Saved(val rows: PackedRows, val health: LibraryHealth, val savedAtMs: Long)
@@ -241,7 +242,7 @@ class LibraryIndex(
         cache.remember(SegmentCache.Manifest(names, strays, savedAt, cut, tooBigBefore + tooBig))
         if (!cut) cache.retain(sizes)
         current = Snapshot(built.rows, memory)
-        Log.i(TAG, "visit: ${names.size} segments, ${todo.size} fetched, ${built.stats.unreadable} unreadable, ${built.rows.size} rows, cut $cut")
+        log.i(TAG, "visit: ${names.size} segments, ${todo.size} fetched, ${built.stats.unreadable} unreadable, ${built.rows.size} rows, cut $cut")
         return Visit.Done(built.rows, health(built, keyObjectMissing, cut), savedAt, built.stats)
     }
 
@@ -266,7 +267,7 @@ class LibraryIndex(
             memory[name] = bytes
         } else {
             inMemory.addAndGet(-bytes.size.toLong())
-            Log.w(TAG, "fetch: no room on the phone and the memory for this visit is full, a segment is not kept")
+            log.w(TAG, "fetch: no room on the phone and the memory for this visit is full, a segment is not kept")
         }
     }
 

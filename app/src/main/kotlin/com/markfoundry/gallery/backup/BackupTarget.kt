@@ -249,7 +249,4 @@ object BackupTargetIds {
 
     /** A bucket destination: its host, bucket and folder prefix (never a key). The same for the same destination, on every run. */
     fun cloud(host: String, bucket: String, prefix: String): String = "cloud:$host/$bucket/$prefix"
-
-    /** The ledger id of the destination in [config], or null when there is none. */
-    fun of(config: com.markfoundry.gallery.domain.BackupConfig): String? = config.cloudTarget ?: config.treeUri?.let(::saf)
 }

@@ -4,10 +4,10 @@ import com.markfoundry.gallery.backup.cloud.CloudEntry
 import com.markfoundry.gallery.backup.cloud.CloudErrors
 import com.markfoundry.gallery.backup.cloud.CloudKeys
 import com.markfoundry.gallery.backup.cloud.CloudWhy
+import com.markfoundry.gallery.backup.cloud.CoreLog
 import com.markfoundry.gallery.backup.cloud.library.ChunkRefused
 import com.markfoundry.gallery.backup.cloud.library.CloudReader
 import com.markfoundry.gallery.backup.cloud.library.OpenWhy
-import com.markfoundry.gallery.log.Log
 import com.markfoundry.gallery.net.BucketCredentials
 import com.markfoundry.gallery.net.ShareAddress
 import com.markfoundry.gallery.net.SigV4
@@ -83,6 +83,7 @@ class ShareCreator(
     /** The clock links are signed and dated with (the gateway's, which a bucket's own time corrects). */
     private val now: () -> Long,
     private val rng: (Int) -> ByteArray,
+    private val log: CoreLog = CoreLog.None,
 ) {
     /** [progress] is told how many of the items' headers are read so far, of how many (500 items are up to 1,000 reads), from the reading threads. */
     fun create(request: ShareRequest, progress: (done: Int, total: Int) -> Unit = { _, _ -> }, stop: () -> Boolean = { false }): ShareCreated =
@@ -150,7 +151,7 @@ class ShareCreator(
             service.cancel(id)
         } catch (e: Exception) {
             // On a thread of its own: nothing it throws may end the app.
-            Log.w(TAG, "fallBack: the failed share could not be cancelled, ${e.javaClass.simpleName}")
+            log.w(TAG, "fallBack: the failed share could not be cancelled, ${e.javaClass.simpleName}")
         }
     }
 
@@ -196,7 +197,7 @@ class ShareCreator(
         val link = if (presigned) ShareLink.presigned(request.viewer, s, id, url(id.objectName)) else register(request.viewer, s, id, endMs, items, salts, stopped)
         val photos = items.count { !it.mime.startsWith("video/") }
         val record = ShareRecord(id, s, request.tier, at, endMs, photos, items.size - photos, link.text, registrar?.host?.takeIf { !presigned })
-        Log.i(TAG, "create: tier ${request.tier.number}, ${items.size} items")
+        log.i(TAG, "create: tier ${request.tier.number}, ${items.size} items")
         return ShareCreated(link, record, endMs)
     }
 
@@ -213,7 +214,7 @@ class ShareCreator(
             try {
                 service.cancel(id)
             } catch (e: IOException) {
-                Log.w(TAG, "register: a share made under a stop could not be cancelled, ${e.javaClass.simpleName}")
+                log.w(TAG, "register: a share made under a stop could not be cancelled, ${e.javaClass.simpleName}")
             }
             throw ShareFailed(OpenWhy.CLOSED)
         }

@@ -142,7 +142,7 @@ class BackupWorker(context: Context, params: WorkerParameters) : CoroutineWorker
         val vaultDir = VaultImportHold.dir(app)
         val sources = BackupPreflight.sources(config, items, vaultDir) ?: run {
             Log.i(TAG, "doWork: an import into the Vault is not finished, nothing is copied")
-            nothing(BackupEnd.VaultImportOpen)
+            nothing(BackupEnd.Held)
             return Result.success()
         }
         val target: BackupTarget = if (cloud != null) {
@@ -195,8 +195,9 @@ class BackupWorker(context: Context, params: WorkerParameters) : CoroutineWorker
                     // After every file but the last: sleeps to the CPU budget; false (a pause, a stop, a Vault import) ends the run at this file boundary.
                     between = { pacing.between() },
                     // Why it said false, if the phone said pause: for uploads at once, only the battery's reasons let the files in flight finish.
-                    pausedFor = { pacing.deferredFor },
-                    notes = runLog,
+                    pausedFor = { pacing.deferredFor?.let(PacerPause::kind) },
+                    // The log says the pacer's own reason for a pause.
+                    notes = runLog.notes { pacing.deferredFor },
                 ),
             )
         }

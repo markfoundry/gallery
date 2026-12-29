@@ -8,6 +8,7 @@ import com.markfoundry.gallery.backup.cloud.share.ShareSite
 import com.markfoundry.gallery.backup.cloud.share.ShareSiteStore
 import com.markfoundry.gallery.backup.cloud.share.ShareTier
 import com.markfoundry.gallery.domain.CloudConfig
+import com.markfoundry.gallery.net.FakeShareService
 import com.markfoundry.gallery.net.JdkTransport
 import com.markfoundry.gallery.net.ShareConsent
 import com.markfoundry.gallery.net.ShareGateway
@@ -83,6 +84,11 @@ class ShareStoresTest {
         assertNull("damaged", ShareStores.liveLinks(off, secrets(), file, now))
     }
 
+    @Test
+    fun theShareServiceSeesTheSameUserAgentAsBeforeTheGatewayLeftTheApp() {
+        assertEquals("${com.markfoundry.gallery.AppInfo.NAME}-share-links", ShareStores.USER_AGENT)
+    }
+
     private class Built(val consent: ShareConsent, val token: () -> String?)
 
     @Test
@@ -93,7 +99,7 @@ class ShareStoresTest {
         fun registrar(policy: (String) -> SharePolicy? = { SharePolicy.forLocalService("127.0.0.1", 9) }) =
             ShareStores.registrarOf(store, target, policy) { p, c, t ->
                 built = Built(c, t)
-                ShareGateway(p, JdkTransport(allowCleartext = true), c, t)
+                ShareGateway(p, JdkTransport(allowCleartext = true), c, t, FakeShareService.AGENT)
             }
         assertNull("no site", registrar())
         store.save(ShareSite("https://viewer.example", null, "viewer.example", target))

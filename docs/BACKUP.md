@@ -204,7 +204,7 @@ carry one: a shared key gets the library id instead (above).
 went away; "Plug it back in and back up again to go on. Nothing was lost."), NoAccess (the grant was taken back), ReadOnly
 (a write-protected card: "<name> is write-protected", not "disconnected"; the storage provider does not mark its folders as
 taking new files, which `SafBackupTarget.preflight` reads once before a run with files to write, and the errno inside the
-`IllegalStateException` it throws for a failed touch is read from the whole chain of messages), VaultImportOpen, PhoneFull, NoLibraryAccess (the
+`IllegalStateException` it throws for a failed touch is read from the whole chain of messages), Held (the Vault hold), PhoneFull, NoLibraryAccess (the
 photo permission is off: said once, no retry; a library that does not answer is tried three times, then said).
 `TargetUnavailable`, `TargetFull` and `TargetReadOnly` end the run at once instead of failing every remaining file. A
 provider that throws something odd (`IllegalStateException`, `UnsupportedOperationException`, `NullPointerException`) while it
@@ -274,7 +274,7 @@ costs nothing. No code of the worker sleeps: the only waiting is the pacer's CPU
 that look for Stop, a Vault import and the destination changing).
 
 **The Vault hold wins over the pacer.** The pacer's stop test is the run's own plus the Vault-import journal, so an import that
-starts while the run sleeps between two files ends it as "Finish adding to the Vault first" (`BackupEnd.VaultImportOpen`), not
+starts while the run sleeps between two files ends it as "Finish adding to the Vault first" (`BackupEnd.Held`), not
 as a plain pause that WorkManager would run again into the same hold.
 
 **A retry from the background.** A deferred run (or any retry) that WorkManager starts while the app is not on screen cannot
@@ -337,7 +337,7 @@ wrapper (`FaultyTarget`) and an in-memory ledger drive the failure tests.
 | `BackupStatusTest`, `BackupMessagesTest`, `BackupNoticesTest`, `BackupAutoRuleTest`, `BackupOutcomeTest`, `BackupThrottleTest` | The card and settings lines, every way a run can end and its saved form, notification text, the open-the-app rule (stopped, full drive, nothing but failures, Vault), the one-a-second throttle |
 | `NotificationIdsTest`, `BackupLogsTest`, `StoresOffMainTest` | No two notices share an id or channel; no log line carries an exception or a document id; no screen reads a store file on the main thread |
 | `DriveCopierTest`, `DriveCopyJobTest` | The copy loop over a fake phone library (skips, failures, stop between and during files, a cancel through the tally); the job runs the real `DriveCopier`: state file by file, the result, Cancel, a cancelled work that still says what it did, a failure frees the job |
-| `BackupPassTest` | The pacer around a run through the real runner, pacer and engine with fake device states: both jobs unattended, a hot, low-battery or battery-saver phone defers before anything is read (Back up now included), a mid-run pause ends as Stopped at a file boundary and shows nothing, a Vault journal that appears during a pacer sleep ends as `VaultImportOpen`, no pacer call after the last file, and source guards on the worker's order (probe, library, foreground, run), the retry answer, the `autoOnOpen` check, the status line clearing and the short linear back-off |
+| `BackupPassTest` | The pacer around a run through the real runner, pacer and engine with fake device states: both jobs unattended, a hot, low-battery or battery-saver phone defers before anything is read (Back up now included), a mid-run pause ends as Stopped at a file boundary and shows nothing, a Vault journal that appears during a pacer sleep ends as `BackupEnd.Held`, no pacer call after the last file, and source guards on the worker's order (probe, library, foreground, run), the retry answer, the `autoOnOpen` check, the status line clearing and the short linear back-off |
 | `BackupAutoLookTest`, `BackupSchedulerTest`, `BackupRunningTest`, `DrivePresenceTest` | The open-time look through its real code with a fake phone (no second library read, a bad ledger, an unread library, the gap), KEEP or REPLACE, waiting for a run to leave, the presence listing |
 | `DriveBlurGuardTest` | Every drive picture request says whether it is blurred; the grid asks the folders in the composition; the fetcher blurs before it returns; the viewer covers a blurred folder's page |
 | `DriveListingTest` | The `DocumentsContract` parsing seam with a fake cursor (columns, natural order, other files, hidden names, missing columns, bad rows); error classes |

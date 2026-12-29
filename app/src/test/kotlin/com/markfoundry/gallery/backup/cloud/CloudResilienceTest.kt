@@ -251,7 +251,7 @@ class CloudResilienceTest {
         assertEquals("and still written down", 1, rig.state().lostIds().size)
         // On hold (a Vault import is open): the same.
         val held = engine().run(listOf(b), com.markfoundry.gallery.backup.BackupControl(hold = { true }))
-        assertEquals(BackupEnd.VaultImportOpen, held.end)
+        assertEquals(BackupEnd.Held, held.end)
         assertEquals(1, held.lost)
         assertEquals("the next run that looks still reports it", 1, engine().run(listOf(b)).lost)
     }

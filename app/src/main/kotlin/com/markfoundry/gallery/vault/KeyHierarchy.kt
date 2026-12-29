@@ -235,7 +235,7 @@ internal class KeyHierarchy(private val file: File, private val platform: VaultP
 
         fun recoveryWrap(vaultId: String, bundle: ByteArray, code: RecoveryCode): RecoveryWrap {
             val salt = Rng.bytes(16)
-            val kek = hkdfSha256(code.secret, salt, Labels.recoveryKek(), 32)
+            val kek = code.deriveKey(salt, Labels.recoveryKek(), 32)
             try {
                 return RecoveryWrap(salt, Gcm.seal(kek, bundle, Labels.recoveryWrap(vaultId)))
             } finally {
@@ -245,7 +245,7 @@ internal class KeyHierarchy(private val file: File, private val platform: VaultP
 
         /** Also used for export files, which carry the exporting vault's recovery wrapper. */
         fun unwrapRecovery(vaultId: String, wrap: RecoveryWrap, code: RecoveryCode): VaultKeys {
-            val kek = hkdfSha256(code.secret, wrap.salt, Labels.recoveryKek(), 32)
+            val kek = code.deriveKey(wrap.salt, Labels.recoveryKek(), 32)
             val bundle = try {
                 Gcm.open(kek, wrap.blob, Labels.recoveryWrap(vaultId))
             } catch (_: GeneralSecurityException) {

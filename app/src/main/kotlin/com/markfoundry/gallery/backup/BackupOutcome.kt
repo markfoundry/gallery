@@ -64,7 +64,7 @@ object BackupFinishCodec {
         BackupEnd.DriveFull -> "drive_full"
         BackupEnd.Unavailable -> "unavailable"
         BackupEnd.NoAccess -> "no_access"
-        BackupEnd.VaultImportOpen -> "vault"
+        BackupEnd.Held -> "vault"
         BackupEnd.PhoneFull -> "phone_full"
         BackupEnd.ReadOnly -> "read_only"
         BackupEnd.NoLibraryAccess -> "no_library"
@@ -78,7 +78,7 @@ object BackupFinishCodec {
         "drive_full" -> BackupEnd.DriveFull
         "unavailable" -> BackupEnd.Unavailable
         "no_access" -> BackupEnd.NoAccess
-        "vault" -> BackupEnd.VaultImportOpen
+        "vault" -> BackupEnd.Held
         "phone_full" -> BackupEnd.PhoneFull
         "read_only" -> BackupEnd.ReadOnly
         "no_library" -> BackupEnd.NoLibraryAccess
