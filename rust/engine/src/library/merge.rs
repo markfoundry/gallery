@@ -1,8 +1,319 @@
-//! Kotlin `IndexMerge`: entries from many segments and phones merged into one row per file (newest wins, deletes hide).
-#![allow(unused_variables, dead_code)]
+//! Kotlin `IndexMerge` and `IndexStats`: the bucket's index segments merged by the rules of version 1 (docs/CLOUD_BACKUP.md
+//! section 5) into `LibraryRows`, without keeping an entry per file. The segments are read one at a time in the order the
+//! bucket listed them (a tie on `at` goes to the entry listed first), each parsed by `gcb_core::index::parse_segment`:
+//! - an entry of the same id replaces the one kept when it is later (`at`), a full entry always beats a rebuilt one, and the
+//!   first of equal ones stays;
+//! - the plaintext hash is the one of the latest write that has one (its segment is remembered, for `LibraryIndex::entry`);
+//! - a segment whose number another segment lists in `replaces` is not read for its entries.
 
-use crate::entry::CloudEntry;
+use crate::library::rows::{parse_id, Columns, FolderMarks, LibraryRows, Marks, Older, Row, ID, LOST, PRIVATE, THUMB, VIDEO};
+use gcb_core::index::{parse_segment, Entry};
+use std::collections::{HashMap, HashSet};
 
-pub fn merge(entries: Vec<CloudEntry>) -> Vec<CloudEntry> {
-    todo!("S4: IndexMerge.merge")
+/// What reading the index found (Kotlin `IndexStats`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct IndexStats {
+    /// Segments listed in the bucket, strays included.
+    pub segments: u32,
+    /// Segments that were not there, did not open or have no valid first line.
+    pub unreadable: u32,
+    /// Numbers from 1 to the highest seen that no segment carries and no segment replaces.
+    pub gaps: u32,
+    pub max_seq: u32,
+    /// Segments that carry a number another segment carries too.
+    pub duplicate_seqs: u32,
+    pub strays: u32,
+    /// Damaged lines of the segments that were read (not of the ones another segment replaces).
+    pub bad_lines: u32,
+}
+
+/// The merge's result: the rows, the stats and the entries (any copy) whose id the last backup check found missing.
+pub struct Built {
+    pub rows: LibraryRows,
+    pub stats: IndexStats,
+    pub lost: u32,
+}
+
+/// The merge was stopped by its `check` (a closed reader).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Stopped;
+
+/// Merges the segments `names` (32 hex each, in the bucket's order); `plain` opens one (`None`: not there or does not open).
+/// `strays` are the objects under `x/` that are no segment's (counted, never read). `check` is asked before each segment.
+pub fn build(
+    names: &[String],
+    plain: &dyn Fn(&str) -> Option<Vec<u8>>,
+    strays: u32,
+    lost_ids: &HashSet<String>,
+    marks: Marks,
+    check: &dyn Fn() -> bool,
+) -> Result<Built, Stopped> {
+    let n = names.len();
+    let mut seq_of = vec![0u32; n];
+    let mut malformed = vec![0u32; n];
+    let mut replaces_of: Vec<Option<Vec<u32>>> = vec![None; n];
+    let mut unreadable = 0u32;
+    let mut acc = Acc::default();
+    for (si, name) in names.iter().enumerate() {
+        if !check() {
+            return Err(Stopped);
+        }
+        let Some(seg) = plain(name).and_then(|p| parse_segment(&p).ok()) else {
+            unreadable += 1;
+            continue;
+        };
+        seq_of[si] = seg.seq;
+        malformed[si] = seg.damaged as u32;
+        replaces_of[si] = Some(seg.replaces);
+        for e in seg.entries {
+            acc.fold(e, si as u32);
+        }
+    }
+    let read: Vec<usize> = (0..n).filter(|si| replaces_of[*si].is_some()).collect();
+    let seqs: Vec<u32> = read.iter().map(|si| seq_of[*si]).collect();
+    let mut replaced = HashSet::new();
+    for si in &read {
+        for r in replaces_of[*si].iter().flatten() {
+            if *r != seq_of[*si] {
+                replaced.insert(*r);
+            }
+        }
+    }
+    let max = seqs.iter().copied().max().unwrap_or(0);
+    let kept: Vec<usize> = read.iter().copied().filter(|si| !replaced.contains(&seq_of[*si])).collect();
+    // The common case folded every segment once; a segment another one replaces must not have contributed, so merge again without it.
+    if kept.len() != read.len() {
+        acc = Acc::default();
+        for si in &kept {
+            if !check() {
+                return Err(Stopped);
+            }
+            let Some(seg) = plain(&names[*si]).and_then(|p| parse_segment(&p).ok()) else { continue };
+            for e in seg.entries {
+                acc.fold(e, *si as u32);
+            }
+        }
+    }
+    let mut numbers: HashSet<u32> = seqs.iter().copied().collect();
+    let distinct = numbers.len();
+    numbers.extend(replaced.iter().copied());
+    let present = numbers.iter().filter(|x| (1..=max).contains(*x)).count() as u32;
+    let stats = IndexStats {
+        segments: n as u32 + strays,
+        unreadable,
+        gaps: max - present,
+        max_seq: max,
+        duplicate_seqs: (seqs.len() - distinct) as u32,
+        strays,
+        bad_lines: kept.iter().map(|si| malformed[*si]).sum(),
+    };
+    Ok(acc.finish(names, stats, lost_ids, marks))
+}
+
+#[cfg(test)]
+#[path = "merge_tests.rs"]
+mod tests;
+
+const REBUILT: u8 = 32;
+
+/// One id's best write so far.
+struct Slot {
+    id: [u8; ID],
+    taken: i64,
+    size: u64,
+    modified: i64,
+    at: i64,
+    width: u32,
+    height: u32,
+    mime: u32,
+    folder: u32,
+    name: u32,
+    flags: u8,
+    seg: u32,
+    hash_seg: i32,
+    hash_at: i64,
+}
+
+#[derive(Default)]
+struct Acc {
+    slots: Vec<Slot>,
+    by_id: HashMap<[u8; ID], u32>,
+    strings: Vec<String>,
+    interned: HashMap<String, u32>,
+}
+
+impl Acc {
+    fn intern(&mut self, s: String) -> u32 {
+        if let Some(i) = self.interned.get(&s) {
+            return *i;
+        }
+        let i = self.strings.len() as u32;
+        self.strings.push(s.clone());
+        self.interned.insert(s, i);
+        i
+    }
+
+    fn fold(&mut self, e: Entry, si: u32) {
+        // gcb_core's parser takes only an id of 64 lower-case hex.
+        let Some(id) = parse_id(&e.id) else { return };
+        let Some(&found) = self.by_id.get(&id) else {
+            let hash_seg = if e.sha256.is_some() { si as i32 } else { -1 };
+            let hash_at = e.at_ms;
+            let slot = self.slot_of(id, e, si, hash_seg, hash_at);
+            self.by_id.insert(id, self.slots.len() as u32);
+            self.slots.push(slot);
+            return;
+        };
+        let f = found as usize;
+        let best_rebuilt = self.slots[f].flags & REBUILT != 0;
+        // A full entry always beats a rebuilt one; between the same kind the later `at` wins and the first listed of equal ones stays.
+        let better = if best_rebuilt != e.rebuilt { best_rebuilt } else { e.at_ms > self.slots[f].at };
+        let has_hash = e.sha256.is_some();
+        let at = e.at_ms;
+        if better {
+            let (hash_seg, hash_at) = (self.slots[f].hash_seg, self.slots[f].hash_at);
+            self.slots[f] = self.slot_of(id, e, si, hash_seg, hash_at);
+        }
+        let s = &mut self.slots[f];
+        if has_hash && (s.hash_seg < 0 || at > s.hash_at) {
+            s.hash_seg = si as i32;
+            s.hash_at = at;
+        }
+    }
+
+    fn slot_of(&mut self, id: [u8; ID], e: Entry, si: u32, hash_seg: i32, hash_at: i64) -> Slot {
+        let flags = (if e.private_folder { PRIVATE } else { 0 }) | (if e.thumbnail { THUMB } else { 0 }) | (if e.rebuilt { REBUILT } else { 0 });
+        Slot {
+            id,
+            taken: e.taken_ms,
+            size: e.size,
+            modified: e.modified_ms,
+            at: e.at_ms,
+            width: u32::try_from(e.width).unwrap_or(0),
+            height: u32::try_from(e.height).unwrap_or(0),
+            mime: self.intern(e.mime),
+            folder: self.intern(e.folder),
+            name: self.intern(e.name),
+            flags,
+            seg: si,
+            hash_seg,
+            hash_at,
+        }
+    }
+
+    /// `a` is the copy to show of its file rather than `b`: the newest `mod`, then the later `at`, then the smaller id.
+    fn newer(&self, a: usize, b: usize) -> bool {
+        let (x, y) = (&self.slots[a], &self.slots[b]);
+        if x.modified != y.modified {
+            return x.modified > y.modified;
+        }
+        if x.at != y.at {
+            return x.at > y.at;
+        }
+        x.id < y.id
+    }
+
+    /// Newest date taken first, no date (0) last, the smaller id first inside a date.
+    fn before(&self, a: usize, b: usize) -> core::cmp::Ordering {
+        let (x, y) = (&self.slots[a], &self.slots[b]);
+        let (none_x, none_y) = (x.taken == 0, y.taken == 0);
+        if none_x != none_y {
+            return none_x.cmp(&none_y);
+        }
+        y.taken.cmp(&x.taken).then_with(|| x.id.cmp(&y.id))
+    }
+
+    fn finish(self, names: &[String], stats: IndexStats, lost_ids: &HashSet<String>, marks: Marks) -> Built {
+        let n = self.slots.len();
+        // One copy of each file (the same folder and name) is a row, the others are its older copies.
+        let group = |s: usize| (self.slots[s].folder, self.slots[s].name);
+        let mut leader_of: HashMap<(u32, u32), usize> = HashMap::new();
+        for s in 0..n {
+            let cur = leader_of.get(&group(s)).copied();
+            if cur.is_none_or(|c| self.newer(s, c)) {
+                leader_of.insert(group(s), s);
+            }
+        }
+        let mut leaders: Vec<usize> = leader_of.values().copied().collect();
+        leaders.sort_by(|a, b| self.before(*a, *b));
+        let mut row_of_slot = vec![-1i64; n];
+        for (row, s) in leaders.iter().enumerate() {
+            row_of_slot[*s] = row as i64;
+        }
+        let owner = |s: usize| row_of_slot[leader_of[&group(s)]] as u32;
+        let mut older_count = vec![0u32; leaders.len()];
+        let mut older_slots = Vec::new();
+        for s in 0..n {
+            if row_of_slot[s] < 0 {
+                older_count[owner(s) as usize] += 1;
+                older_slots.push(s);
+            }
+        }
+
+        let mut mimes = Vec::new();
+        let mut mime_index: HashMap<u32, u32> = HashMap::new();
+        // The rows' folders only (the shared strings hold every name too): a dense table, and a number a row.
+        let mut folders = Vec::new();
+        let mut folder_index: HashMap<u32, u32> = HashMap::new();
+        let mut rows = Vec::with_capacity(leaders.len());
+        let mut flags = Vec::with_capacity(leaders.len());
+        for (row, s) in leaders.iter().enumerate() {
+            let slot = &self.slots[*s];
+            let mime = *mime_index.entry(slot.mime).or_insert_with(|| {
+                mimes.push(self.strings[slot.mime as usize].clone());
+                mimes.len() as u32 - 1
+            });
+            let folder = *folder_index.entry(slot.folder).or_insert_with(|| {
+                folders.push(self.strings[slot.folder as usize].clone());
+                folders.len() as u32 - 1
+            });
+            // Only what the backup said (v1's `p`) is a flag: a folder's mark is asked when the row is drawn.
+            let video = if self.strings[slot.mime as usize].starts_with("video/") { VIDEO } else { 0 };
+            flags.push((slot.flags & (THUMB | PRIVATE)) | video);
+            rows.push(Row {
+                id: slot.id,
+                taken_ms: slot.taken,
+                size: slot.size,
+                width: slot.width,
+                height: slot.height,
+                mime,
+                folder,
+                older: older_count[row],
+                seg: slot.seg,
+                hash_seg: slot.hash_seg,
+            });
+        }
+        let mut by_id: Vec<u32> = (0..rows.len() as u32).collect();
+        by_id.sort_by(|a, b| rows[*a as usize].id.cmp(&rows[*b as usize].id));
+
+        older_slots.sort_by(|a, b| {
+            let (x, y) = (&self.slots[*a], &self.slots[*b]);
+            owner(*a).cmp(&owner(*b)).then_with(|| y.modified.cmp(&x.modified)).then_with(|| y.at.cmp(&x.at)).then_with(|| x.id.cmp(&y.id))
+        });
+        let older: Vec<Older> =
+            older_slots.iter().map(|s| Older { owner: owner(*s), id: self.slots[*s].id, seg: self.slots[*s].seg, hash_seg: self.slots[*s].hash_seg }).collect();
+
+        // What the last backup check found missing: marked on the row, counted for every copy.
+        let mut lost = 0;
+        for id in lost_ids {
+            let Some(slot) = parse_id(id).and_then(|raw| self.by_id.get(&raw)) else { continue };
+            lost += 1;
+            let row = row_of_slot[*slot as usize];
+            if row >= 0 {
+                flags[row as usize] |= LOST;
+            }
+        }
+        let entry_bytes = self.slots.iter().map(|s| s.size).fold(0u64, u64::saturating_add);
+        let cols = Columns {
+            rows,
+            entry_count: n as u32,
+            entry_bytes,
+            mimes,
+            by_id,
+            seg_names: names.to_vec(),
+            older,
+            marks: FolderMarks::new(folders, marks),
+        };
+        Built { rows: LibraryRows::new(cols, flags), stats, lost }
+    }
 }

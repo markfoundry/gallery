@@ -10,7 +10,7 @@ who owns which file.
 | Crate | What | Depends on |
 |---|---|---|
 | `gcb-core` (`rust/core`) | The format layer, sans-io: containers, keys, index lines, shares, SigV4, codes, hashes, strict JSON and base64. Unchanged by this work. | RustCrypto |
-| `gcb-engine` (`rust/engine`) | The engine: setup, backup, library, restore and share over host ports. std only, no async runtime, no network or file crate (`check-no-net.sh` covers it). | `gcb-core`, `zeroize` |
+| `gcb-engine` (`rust/engine`) | The engine: setup, backup, library, restore and share over host ports. std only, no async runtime, no network or file crate (`check-no-net.sh` covers it). | `gcb-core`, `zeroize`, `aes-gcm` (Kotlin `Gcm`: the journal's records and the share list, as S3 announced 02:38; already in Cargo.lock) |
 | `ffi` (`rust/ffi`) | The UniFFI layer: mirrors each engine port as a `with_foreign` trait and each facade as an exported object, adapting 1:1. Stays thin. | `gcb-core`, later `gcb-engine` |
 | `host`, `wasm`, `bindgen` | As before (interop binary, web reader, UniFFI generator). | `gcb-core` |
 
@@ -124,12 +124,12 @@ traits need: the `ffi` crate declares a mirror trait per port with `#[uniffi::ex
 | Port | Kotlin | Methods (all sync callbacks into the host) |
 |---|---|---|
 | `Places` | `Repository(host, destination: () -> Destination?)` | `destination()`, read each time. |
-| `ShareDoors` | ShareDoors | `open(host) -> Option<ShareDoor>`. |
+| `ShareDoors` | ShareDoors | `open(host) -> Option<Transport>`: the host's socket to the share service, one per operation (S5, 03:15: the engine's `ShareGateway` adds the consent, the four owner calls and the claim header, as `Door` does over `Transport`). |
 | `Door` | BucketDoor | `host`, `bucket`, `send(Call) -> Result<Response, NetError>`, `now_ms`, `adjust_clock`, `cancel`. Implemented by the engine's `bucket::gateway::Gateway` (shipped) and `testkit::MemDoor` (tests); a host never implements it. |
 | `Transport` | BucketTransport, JdkTransport | `send(HttpRequest)`, `cancel_all`. The only port that opens a socket: on Android the app's `net/` code. |
 | `Transports` | (CloudStores: a `JdkTransport` per gateway) | `open() -> Transport`, one per door, so `GatewayDoors` gives each client a transport of its own and a door's cancel ends only its calls (S1 added). |
 | `Consent` | BucketConsent | `allows(host, bucket)`, asked before every call. |
-| `ShareDoor` | ShareDoor | `host`, `send(method, path, body)`, `cancel`. |
+| `ShareDoor` | ShareDoor | `host`, `send(method, path, body)`, `cancel`. Implemented by the engine's `share::gateway::ShareGateway` (shipped) and fakes; a host never implements it. |
 | `Clock` | (System.currentTimeMillis, Thread.sleep) | `now_ms`, `sleep_ms(ms, Arc<Cancel>)`. Waiting is a port so a back-off costs a test nothing. |
 | `Rng` | SecureRandom | `bytes(len) -> Vec<u8>`. The engine's only source of randomness; tests use `SeqRng`. |
 | `Log` | CoreLog | `d`, `i`, `w` with a tag and a message: ids, counts and kinds, never a key, a path or a name. |
@@ -164,6 +164,12 @@ A stream that needs another variant adds it in its own commit with a line here. 
   a ranged read, `NoSuchUpload`) and `CloudError::TooLarge` (an answer past the call's limit, Kotlin code `TooLarge`).
   `bucket::errors::is_transient` is Kotlin `CloudErrors.isTransient`; `BadAnswer(bucket::errors::CHECKSUM_MISMATCH)` is a write
   whose ETag never matched.
+
+- S5: `RestoreStatus` has all eleven Kotlin values (the queue file names them); `PortError::NoLocationAccess` (Kotlin
+  `NoLocationAccess`, from `PhoneSide::hash`); `PhoneRow` gains `generation`, `taken_ms`, `video`, `untyped` (no `uri`, as
+  Kotlin); `BackupSource` gains `media_id` and `untyped`; `PhoneSide` reads return `Result`, `hash` returns a `Fingerprint`, and
+  the pending file is `open_pending`, `pending_length`, `cut`, `read_at`, `write_at`, `sync`, `close_pending` (a resume cuts to
+  what was synced and hashes the kept part again from the phone). The writing half has default bodies.
 
 ## 5. Threading model
 
