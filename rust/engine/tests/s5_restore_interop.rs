@@ -13,7 +13,7 @@ use gcb_engine::restore::bucket::session_of;
 use gcb_engine::restore::engine::RestoreEngine;
 use gcb_engine::restore::job::{RestoreSession, RestoreState};
 use gcb_engine::testkit::Fault;
-use gcb_engine::testkit::s4::LibRig;
+use gcb_engine::testkit::s4::{LibRig, TRIES};
 use std::collections::HashMap;
 
 const TAG: u64 = 16;
@@ -156,7 +156,8 @@ fn a_connection_dropped_mid_file_pauses_with_the_synced_part_kept_and_it_is_not_
     let a = t.put(1, plain(3 * C, 1));
     t.env.begin(&[&a], false);
     let (key, second) = (format!("o/{}", a.id), format!("bytes={}-", chunk_at(1)));
-    t.rig.bucket.inject(1, Fault::Drop, move |s| s.key == key && s.header("Range").is_some_and(|r| r.starts_with(&second)));
+    // Every try of the client (S1's, as a session makes it) meets the dropped connection.
+    t.rig.bucket.inject(TRIES, Fault::Drop, move |s| s.key == key && s.header("Range").is_some_and(|r| r.starts_with(&second)));
     let paused = t.run();
     assert_eq!(paused.status, RestoreStatus::PausedNetwork);
     assert!(paused.failed.is_empty());
