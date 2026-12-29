@@ -41,14 +41,12 @@ pub enum RepoCheck {
     Closed,
 }
 
-/// An original as its own authenticated block describes it: what `BucketReader::window` needs to open its chunks.
-/// `header` is the reader's own (the engine only reads `size`).
+/// An original as its own authenticated block describes it, as the engine needs it (the reader keeps the rest by id).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ChunkedObject {
     pub id: String,
     /// The content length, from the block (authenticated, and equal to the list's).
     pub size: u64,
-    pub header: Vec<u8>,
 }
 
 impl ChunkedObject {

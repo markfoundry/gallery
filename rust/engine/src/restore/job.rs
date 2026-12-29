@@ -13,7 +13,12 @@ use crate::library::rows::LibraryRows;
 use crate::library::visit::LibraryHost;
 use crate::ports::{BackupSource, Ledger, Log, PhoneSide, PortError, Store};
 use crate::repository::Repository;
-use crate::restore::engine::{BucketReader, LedgerOf, RestoreEngine, RestoreList, RestoreStops, RestoreWatch, Running, RESERVE_BYTES};
+use crate::library::index::LibraryIndex;
+use crate::library::reader::CloudReader;
+use crate::library::rows::{LibraryRestoreList, Marks};
+use crate::library::segments::SegmentCache;
+use crate::restore::bucket::session_of;
+use crate::restore::engine::{process_running, BucketReader, LedgerOf, RestoreEngine, RestoreList, RestoreStop, RestoreStops, RestoreWatch, Running, RESERVE_BYTES};
 use crate::restore::queue::{QueueError, RestoreQueueFile};
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -107,14 +112,12 @@ impl RestoreFacts {
         ids.iter()
             .filter(|id| seen.insert(id.as_str()))
             .filter_map(|id| {
-                let row = rows.and_then(|r| r.rows.iter().find(|row| &row.entry.id == id));
-                match row {
-                    Some(r) => Some(Chosen {
-                        id: id.clone(),
-                        size: r.entry.size,
-                        video: r.entry.mime.starts_with("video/"),
-                        on_phone: matches!(r.on_phone, crate::library::rows::PhonePlace::Here { .. }),
-                    }),
+                let at = rows.map_or(-1, |r| r.index_of(id));
+                match rows.filter(|_| at >= 0) {
+                    Some(r) => {
+                        let i = at as u32;
+                        Some(Chosen { id: id.clone(), size: r.size_bytes(i), video: r.is_video(i), on_phone: r.on_phone(i) })
+                    }
                     None => details(id).map(|e| Chosen { id: e.id.clone(), size: e.size, video: e.mime.starts_with("video/"), on_phone: false }),
                 }
             })
@@ -269,6 +272,32 @@ impl RestoreJob {
         .run()
     }
 
+    /// A read-only session of the destination for one run (Kotlin `open`): the reader stopped by this job's `Cancel`, the
+    /// bucket's list read once over it with the queue's own mobile data rule. `Err(None)`: the saved files could not be read
+    /// now; `Err(Some(why))`: a reason the screens word.
+    pub fn open(&self) -> Result<(RestoreSession, Arc<CloudReader>), Option<CloudWhy>> {
+        let reader = self.repo.reader(self.parts.link.clone(), self.cancel.clone()).map_err(Some)?;
+        let host = &self.repo.host;
+        let cache = Arc::new(SegmentCache::new(host.keep.clone(), &reader.stamp, host.log.clone()));
+        let index = LibraryIndex::new(reader.clone(), cache, Marks::None, host.clock.clone(), host.log.clone());
+        let metered = self.state().is_some_and(|s| s.allow_metered);
+        Ok((session_of(reader.clone(), Arc::new(LibraryRestoreList::new(index, metered))), reader))
+    }
+
+    /// The worker's one call (Kotlin `run`): a session of its own, closed (its keys wiped) before this returns, over the
+    /// process's backup flag. `stop` is asked before each item and window; this job's `Cancel` is Android's stop.
+    pub fn run(&self, stop: Arc<dyn RestoreStops>, watch: Option<Arc<dyn RestoreWatch>>) -> RestoreRun {
+        let stops: Arc<dyn RestoreStops> = Arc::new(CancelStops { cancel: self.cancel.clone(), inner: stop });
+        match self.open() {
+            Ok((session, reader)) => {
+                let run = self.run_over(Ok(session), process_running(), stops, watch);
+                reader.close();
+                run
+            }
+            Err(why) => self.run_over(Err(why), process_running(), stops, watch),
+        }
+    }
+
     /// One run over `session` (`None`: the destination cannot be read now, `why` says if it refused). When it cannot be
     /// read, a queue still going waits for Continue: refused with the reason, or paused by the system when there is none.
     pub fn run_over(&self, session: Result<RestoreSession, Option<CloudWhy>>, running: Arc<dyn Running>, stop: Arc<dyn RestoreStops>, watch: Option<Arc<dyn RestoreWatch>>) -> RestoreRun {
@@ -282,6 +311,18 @@ impl RestoreJob {
             Ok(s) if self.queue_of(&s).is_none() => RestoreRun::NoQueue,
             Ok(s) => RestoreRun::Ended(self.run_in(&s, running, stop, watch)),
         }
+    }
+}
+
+/// The host's stop, and Android's through the job's `Cancel` when the host names none.
+struct CancelStops {
+    cancel: Arc<Cancel>,
+    inner: Arc<dyn RestoreStops>,
+}
+
+impl RestoreStops for CancelStops {
+    fn stop(&self) -> Option<RestoreStop> {
+        self.inner.stop().or_else(|| self.cancel.is_cancelled().then_some(RestoreStop::System))
     }
 }
 
