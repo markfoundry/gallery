@@ -22,8 +22,8 @@ pub fn kotlin_repo() -> (MemBucket, Value) {
 /// The master key `k` of `vectors/repo` opens to with the recovery code of `expected.json`.
 pub fn kotlin_master(bucket: &MemBucket, expected: &Value) -> [u8; 32] {
     let Some(Value::Str(code)) = expected.get("code") else { panic!("no code in expected.json") };
-    let secret = gcb_core::code::parse(code).unwrap();
-    let key = gcb_core::container::open_key_object(&secret, &bucket.get("k").unwrap()).unwrap();
+    let raw = gcb_core::code::parse(code).unwrap();
+    let key = gcb_core::container::open_key_object(&raw, &bucket.get("k").unwrap()).unwrap();
     let mut m = [0u8; 32];
     m.copy_from_slice(&key[..]);
     m
