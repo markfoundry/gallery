@@ -26,7 +26,7 @@ pub fn check_repo_json(bytes: &[u8]) -> Result<(), CloudError> {
 /// What a folder holds (the reads of Kotlin `CloudSetup.probe`, its answers but `Failed`, which is the `Err`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Folder {
-    /// Nothing at all: a new repository can be made here.
+    /// No file at all: a new repository can be made here.
     Empty,
     /// `repo.json` with a check: that backup's recovery code is needed, and must match `check`.
     Existing { check: String },

@@ -602,3 +602,36 @@ fn a_clock_that_stays_skewed_after_one_correction_is_the_clock() {
     assert_eq!(rig.s3().get("o/x"), Err(CloudError::Unavailable(CloudWhy::Clock)));
     assert_eq!(rig.bucket.requests().len(), 2, "corrected once per call");
 }
+
+fn send_sync<T: Send + Sync>() {}
+
+#[test]
+fn one_client_is_shared_by_every_upload_thread_of_a_run() {
+    send_sync::<gcb_engine::bucket::client::S3Client>();
+    send_sync::<gcb_engine::bucket::gateway::Gateway>();
+    let rig = ClientRig::new("pre/");
+    let s3 = std::sync::Arc::new(rig.s3());
+    let threads: Vec<_> = (0..4)
+        .map(|n| {
+            let s3 = s3.clone();
+            std::thread::spawn(move || s3.put(&format!("o/{n}"), vec![n as u8; 100], &[]).map(|w| w.etag))
+        })
+        .collect();
+    for t in threads {
+        assert!(t.join().unwrap().unwrap().is_some());
+    }
+    assert_eq!(s3.list("o/").unwrap().len(), 4);
+}
+
+#[test]
+fn a_bucket_level_check_tells_a_wrong_key_from_a_missing_bucket() {
+    let rig = ClientRig::new("pre/");
+    rig.bucket.quirks(|q| q.refuses_key = true);
+    assert_eq!(rig.s3().check_bucket(), Err(CloudError::Unavailable(CloudWhy::WrongKey)));
+    rig.bucket.quirks(|q| {
+        q.refuses_key = false;
+        q.no_bucket = true;
+    });
+    assert_eq!(rig.s3().check_bucket(), Err(CloudError::Unavailable(CloudWhy::NoBucket)));
+    assert_eq!(rig.s3().list_page("o/", 1, None), Err(CloudError::Unavailable(CloudWhy::NoBucket)));
+}

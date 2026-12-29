@@ -1,5 +1,5 @@
 //! Kotlin `CloudErrors` and `S3Error`: what a bucket or the door said, turned into the `CloudError` the caller acts on. Pure,
-//! so every mapping is tested. Nothing the bucket wrote (its message) leaves this file but the words that decide a class.
+//! so every mapping is tested. The bucket's message never leaves this file: only the words that decide a class are read.
 
 use crate::error::{CloudError, CloudWhy};
 use crate::ports::{NetError, Response};

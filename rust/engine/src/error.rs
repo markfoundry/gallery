@@ -91,7 +91,7 @@ pub enum OpenWhy {
 }
 
 /// Why one restore item did not land (Kotlin `RestoreWhy`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum RestoreWhy {
     Damaged,
     Missing,
@@ -108,14 +108,21 @@ pub enum RestoreRefusal {
     RestoreRunning,
 }
 
-/// Where a restore queue stands (Kotlin `RestoreStatus`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// Where a restore queue stands (Kotlin `RestoreStatus`, every value, in its order: the queue file names them).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum RestoreStatus {
+    #[default]
     Idle,
     Going,
     PausedNetwork,
     PausedSystem,
     PausedBackup,
+    CannotTell,
+    NoRoom,
+    Stopped,
+    Refused,
+    BadAnswers,
+    Done,
 }
 
 /// Which network a restore may use (Kotlin `RestoreNetwork`).

@@ -466,7 +466,7 @@ impl S3Client {
         }
     }
 
-    /// One ranged read, `[from, to_inclusive]` (Kotlin `getRanged`): the status, the `Content-Range` and the bytes. Nothing is
+    /// One ranged read, `[from, to_inclusive]` (Kotlin `getRanged`): the status, the `Content-Range` and the bytes; no byte is
     /// read from an answer that is not a 206 (a server that ignores `Range` sends the whole object); a 404 is `Missing`, a
     /// 416 `Refused { status: 416 }`, a 206 longer than asked `TooLarge`.
     pub fn get_ranged(&self, key: &str, from: u64, to_inclusive: u64) -> Result<RangedAnswer, CloudError> {
@@ -542,7 +542,7 @@ impl S3Client {
 
     // ---------------------------------------------------------------------------------------------------------- the ETag
 
-    /// Nothing is known to make the provider check `x-amz-content-sha256`, so what came back is looked at too: an ETag that
+    /// No provider is known to check `x-amz-content-sha256`, so what came back is looked at too: an ETag that
     /// is a plain MD5 (32 hex characters) must be the MD5 of what was sent. Not compared when it cannot be one (a bucket that
     /// encrypts with a key of its own, any other form). The first ETag of 32 hex that is not the MD5 is an error, asked for
     /// again; only when the same bytes come back with the same ETag again and `stored` (asked on that second answer, never on
