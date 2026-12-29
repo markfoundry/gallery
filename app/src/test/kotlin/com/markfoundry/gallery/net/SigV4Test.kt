@@ -90,6 +90,21 @@ class SigV4Test {
         assertEquals(a, b)
     }
 
+    /** The shared vectors (`vectors/sigv4`): every port's signer must give these, so a change here is a change for all of them. */
+    @Test
+    fun everyHeaderRequestOfTheSharedVectorsSignsAsTheFileSays() {
+        val v = SigV4Vectors.read()
+        val cases = v.getJSONArray("header")
+        assertEquals(9, cases.length())
+        for (i in 0 until cases.length()) {
+            val c = cases.getJSONObject(i)
+            val headers = LinkedHashMap<String, String>().also { m -> SigV4Vectors.pairs(c, "headers").forEach { m[it.first] = it.second } }
+            val s = SigV4.sign(SigV4Vectors.signer(v, c), c.getString("region"), c.getString("method"), c.getString("path"), SigV4Vectors.pairs(c, "query"), headers, c.getString("payload"), c.getString("date"))
+            assertEquals(c.getString("name"), c.getString("signedHeaders"), s.signedHeaders)
+            assertEquals(c.getString("name"), c.getString("signature"), s.signature)
+        }
+    }
+
     @Test
     fun theCredentialsNeverPrintTheirSecret() {
         assertFalse(credentials.toString().contains("wJal"))

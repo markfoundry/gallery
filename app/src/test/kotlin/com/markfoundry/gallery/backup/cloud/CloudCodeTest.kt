@@ -1,6 +1,8 @@
 package com.markfoundry.gallery.backup.cloud
 
 import com.markfoundry.gallery.vault.RecoveryCode
+import java.io.File
+import org.json.JSONObject
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -80,6 +82,35 @@ class CloudCodeTest {
         assertTrue(code.matchesLastFour(" " + code.lastFour.chunked(2).joinToString("-")))
         assertFalse(code.matchesLastFour(code.groups.first()))
         assertFalse(code.matchesLastFour(""))
+    }
+
+    /** The shared vectors (`vectors/code`): every port writes these texts and gives these verdicts. */
+    @Test
+    fun theSharedCodeVectorsAreWrittenAndReadAsTheFileSays() {
+        val v = JSONObject(File("../vectors/code/codes.json").readText())
+        assertEquals(RecoveryCode.ALPHABET, v.getString("alphabet"))
+        val codes = v.getJSONArray("codes")
+        for (i in 0 until codes.length()) {
+            val c = codes.getJSONObject(i)
+            val raw = CloudKeys.fromHex(c.getString("raw"))!!
+            assertEquals(c.getString("text"), CloudCode::class.java.getDeclaredConstructor(ByteArray::class.java).also { it.isAccessible = true }.newInstance(raw).text)
+            assertEquals(CloudKeys.hex(raw), CloudKeys.hex(ok(c.getString("text")).secret))
+            assertEquals(CloudCode.Parsed.VaultCode, CloudCode.parse(c.getString("vault")))
+        }
+        val typed = v.getJSONArray("typed")
+        for (i in 0 until typed.length()) typed.getJSONObject(i).let { assertEquals(it.getString("text"), it.getString("raw"), CloudKeys.hex(ok(it.getString("text")).secret)) }
+        val refused = v.getJSONArray("refused")
+        for (i in 0 until refused.length()) {
+            val r = refused.getJSONObject(i)
+            val want = when (r.getString("why")) {
+                "checksum" -> CloudCode.Parsed.BadChecksum
+                "length" -> CloudCode.Parsed.WrongLength(r.getInt("count"))
+                "character" -> CloudCode.Parsed.BadCharacter(r.getString("char").single())
+                "vault" -> CloudCode.Parsed.VaultCode
+                else -> error(r.getString("why"))
+            }
+            assertEquals(r.getString("text"), want, CloudCode.parse(r.getString("text")))
+        }
     }
 
     @Test
