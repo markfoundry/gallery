@@ -58,10 +58,24 @@ enum Samples {
         return m
     }
 
-    /// The screen a `-screen <name>` launch argument names.
+    /// The screen a `-screen <name>` launch argument names; with `-bottom` it opens scrolled to its end, to see what is below the fold.
     static func screenFromLaunchArguments() -> AnyView? {
-        guard let i = CommandLine.arguments.firstIndex(of: "-screen"), i + 1 < CommandLine.arguments.count else { return nil }
-        return AnyView(NavigationStack { screen(CommandLine.arguments[i + 1]) })
+        let args = CommandLine.arguments
+        guard let i = args.firstIndex(of: "-screen"), i + 1 < args.count else { return nil }
+        return AnyView(NavigationStack { screen(args[i + 1]) }.task { if args.contains("-bottom") { await scrollToEnd() } })
+    }
+
+    /// A form is a UIKit list underneath, which no SwiftUI anchor moves: every scroll view in the window (a sheet's too) is moved to its end a few times,
+    /// since a list sizes its rows as they come into view.
+    private static func scrollToEnd() async {
+        func all(_ v: UIView) -> [UIScrollView] { (v as? UIScrollView).map { [$0] } ?? [] + v.subviews.flatMap(all) }
+        for _ in 0..<8 {
+            try? await Task.sleep(for: .milliseconds(350))
+            let windows = UIApplication.shared.connectedScenes.compactMap { ($0 as? UIWindowScene)?.keyWindow }
+            for s in windows.flatMap(all) {
+                s.setContentOffset(CGPoint(x: 0, y: max(-s.adjustedContentInset.top, s.contentSize.height - s.bounds.height + s.adjustedContentInset.bottom)), animated: false)
+            }
+        }
     }
 
     @ViewBuilder static func screen(_ name: String) -> some View {
