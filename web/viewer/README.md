@@ -54,6 +54,8 @@ origin (`docs/CLOUD_BACKUP.md`, the top of the file).
 | `library.js` | `openLibrary`: the owner's read path |
 | `link.js` | a share link's fragment (`#1.S.id.address`, `#2.S.id`), read exactly |
 | `presigned.js` | a Reader over presigned addresses: ranged reads, renewal near the end of an address |
+| `config.js` | `viewer-config.json` (`host`, `bucket`, `prefix`): the one bucket this viewer opens links for; fails closed |
+| `pin.js` | the pin: an address is used only when it is the pinned bucket's own address of the right object |
 
 ## Seams for later
 
