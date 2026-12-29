@@ -98,7 +98,7 @@ class ParseTest(unittest.TestCase):
 
 
 class TreeTest(unittest.TestCase):
-    """Known answers on this tree (split step 7e): the marker pass and what the app still calls."""
+    """Known answers on this tree (split step 7e, and 8a: a run's target comes from Repository): the marker pass and what the app still calls."""
 
     @classmethod
     def setUpClass(cls):
@@ -107,7 +107,7 @@ class TreeTest(unittest.TestCase):
         cls.held = {d.path for d in cls.decls if d.marked}
 
     def test_what_the_app_still_calls_is_on_the_host_list(self):
-        for path in ("CloudReader()", "CloudReader.withMaster", "CloudKeys.master", "HttpResponse.finalUrl", "UploadSlots.SMALL_BELOW", "BucketGateway()"):
+        for path in ("CloudReader()", "CloudReader.withMaster", "Repository()", "HttpResponse.finalUrl", "UploadSlots.SMALL_BELOW", "BucketGateway()"):
             self.assertIn(path, self.host)
 
     def test_the_marked_members_are_held_back_and_the_narrowed_ones_are_gone(self):
