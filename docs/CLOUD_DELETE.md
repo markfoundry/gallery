@@ -512,3 +512,7 @@ D12 unmetered only. D13 this new file now; CLOUD_BACKUP.md gets short pointers a
   item is already erased a purge has nothing to name; for two names the due item's `o/` and `t/` must still be in the bucket. Which is meant?
 - **Q17. Which `v` 2 line raises a `gcb` 1 marker.** This spec reads the design's "a `v` 2 line" as any line whose `v` is the integer 2: a tombstone, an unknown kind or a
   damaged one. To be confirmed.
+- **Q18. A lost put back.** A put back writes only an index line, so the object keeps its old last-modified time. If the segment that holds the put back is
+  lost and it was the highest-numbered one, no gap shows (CLOUD_BACKUP.md section 5, "What a gap cannot say"), the reconcile rebuilds nothing (older entries still
+  name the object, and a held or due id is never adopted), and the id reads as due again: every condition of section 6.1 holds, and the purge erases an item the
+  user put back. The phone that put it back then moves its ledger row to `removed` again without a word. What guards against this?
