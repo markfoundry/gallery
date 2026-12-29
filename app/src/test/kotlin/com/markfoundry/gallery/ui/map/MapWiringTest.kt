@@ -53,6 +53,16 @@ class MapWiringTest {
     }
 
     @Test
+    fun theMapRingsTheDotOfThePlaceItOpenedOn() {
+        // MAP.md: the dot of the cell that holds the photo's place is ringed at every zoom, with a dashed ring.
+        val canvas = SourceScan.calls(source("ui/map/MapEntry.kt"), "MapCanvas").single().second
+        assertTrue("the place it opened on: $canvas", canvas.contains("mark = focus"))
+        val draw = source("ui/map/MapCanvas.kt")
+        assertTrue("the same cell rule as the grouping", draw.contains("level?.indexAt(mark.lat, mark.lon)"))
+        assertTrue("dashed", Regex("""if \(i == marked\) \{[^}]*pathEffect = markDash""").containsMatchIn(draw))
+    }
+
+    @Test
     fun theRouteMatchesThePlacePathAndTheMapChoosesItsFirstViewThroughTheController() {
         val at = MapFocus.of(28.6139, 77.2090)!!
         assertEquals(at.path(), Route.MAP_AT.replace("{lat}", at.lat.toString()).replace("{lon}", at.lon.toString()))
