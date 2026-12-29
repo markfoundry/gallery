@@ -37,4 +37,24 @@ class DetailsWiringTest {
         assertTrue(title.contains("clickable(role = Role.Button"))
         assertFalse(title.contains("clip("))
     }
+
+    @Test
+    fun aDetailsRowIsWiredThroughRowTapAndNothingElse() {
+        val start = info.indexOf("private fun rowActions(")
+        assertTrue(start >= 0)
+        val body = info.substring(start, SourceScan.close(info, info.indexOf('{', start)))
+        assertTrue(body.contains("rowTap(onClick, clickLabel, onCopy)") || body.contains("rowTap(onClick,"))
+        val click = SourceScan.calls(body, "combinedClickable").single().second
+        assertEquals(
+            listOf(
+                "role = Role.Button",
+                "onClickLabel = tap.label",
+                "onLongClickLabel = tap.longLabel",
+                "onClick = tap.run",
+                "onLongClick = tap.long",
+                "hapticFeedbackEnabled = false",
+            ),
+            click,
+        )
+    }
 }

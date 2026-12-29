@@ -574,16 +574,16 @@ internal const val STACK_TRAILING_FROM_SCALE = 1.5f
 
 internal fun stacksTrailing(fontScale: Float): Boolean = fontScale >= STACK_TRAILING_FROM_SCALE
 
-/** Tap (show in folder, else copy) and long press (copy) on a details row, or nothing. */
+/** Tap (show in folder, else copy) and long press (copy, when the tap does something else) on a details row, or nothing. */
 @OptIn(ExperimentalFoundationApi::class)
 private fun rowActions(onClick: (() -> Unit)?, onCopy: (() -> Unit)?): Modifier {
     val tap = rowTap(onClick, "Show in folder", onCopy) ?: return Modifier
     return Modifier.combinedClickable(
         role = Role.Button,
         onClickLabel = tap.label,
-        onLongClickLabel = if (onCopy != null) COPY_LABEL else null,
+        onLongClickLabel = tap.longLabel,
         onClick = tap.run,
-        onLongClick = onCopy,
+        onLongClick = tap.long,
         // copy() ticks through LocalHaptics, so the Haptics setting rules.
         hapticFeedbackEnabled = false,
     )
