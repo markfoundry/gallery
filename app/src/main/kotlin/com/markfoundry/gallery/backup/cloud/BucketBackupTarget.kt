@@ -48,7 +48,7 @@ class BucketBackupTarget(
     private val flushEvery: Int = CloudIndex.FLUSH_EVERY,
     /** Objects no entry names that one check adopts at most; the check is not marked done while more are left. */
     private val adoptAtMost: Int = MAX_ADOPTED,
-    /** Files uploaded at once (13.11); the cloud destination's choice, read when the run starts. */
+    /** Files uploaded at once (13.11), given when the run starts ([DEFAULT_UPLOADS] for a phone's run). */
     uploads: Int = 1,
 ) : KeyedTarget {
     override val id: String = BackupTargetIds.cloud(destination.host, destination.bucket, destination.prefix)
