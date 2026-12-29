@@ -88,6 +88,23 @@ final class EngineDeleteTests: XCTestCase {
         XCTAssertEqual(try CloudState(store: store, stamp: stamp).lostIds, [])
     }
 
+    /// The check itself, whose findings it keeps in the state before the engine looks at them.
+    func testTheWeeklyCheckCallsNoDeletedIdLost() throws {
+        let a = source.add("iPhone/IMG_1.jpg#aa", size: 5000)
+        let b = source.add("iPhone/IMG_2.jpg#bb", size: 6000)
+        _ = try engine().run()
+        let at = clock.now + 1000
+        try putSegment(seq: 2, [tombstone(id(a), at: at, pa: at)])
+        bucket.objects["o/" + id(a)] = nil
+        bucket.objects["o/" + id(b)] = nil
+        let keys = CloudKeys(master: master)
+        let state = try CloudState(store: store, stamp: stamp)
+        let index = try IndexWriter(bucket: bucket, keys: keys, journal: CloudJournal(store: store, keys: keys, stamp: stamp), state: state)
+        let found = try WeeklyCheck(bucket: bucket, keys: keys, index: index, state: state, clock: clock).run()
+        XCTAssertEqual(found.lost, [id(b)], "the live one is lost, the due one is not")
+        XCTAssertEqual(try CloudState(store: store, stamp: stamp).lostIds, [id(b)])
+    }
+
     func testALossTheLastCheckFoundIsNoLossOnceATombstoneDecidesIt() throws {
         let a = source.add("iPhone/IMG_1.jpg#aa", size: 5000)
         _ = try engine().run()
