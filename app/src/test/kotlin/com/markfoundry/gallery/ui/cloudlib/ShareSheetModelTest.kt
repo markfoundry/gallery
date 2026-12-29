@@ -228,6 +228,25 @@ class ShareSheetModelTest {
     }
 
     @Test
+    fun theFallBacksRegistrarOutlivesItsRunAStopAndTheSheetClosing() {
+        val maker = Maker(entries(1))
+        val failedId = ShareId.random { ByteArray(it) { 9 } }
+        lateinit var m: ShareSheetModel
+        maker.answer = { r, _ ->
+            if (r.tier == ShareTier.SERVICE) throw ShareRegistrationFailed(failedId, ServiceFailed(ServiceWhy.UNREACHABLE))
+            m.stop()
+            made(r)
+        }
+        m = model(maker, SiteNow(viewer, serviceReady = true))
+        m.create()
+        m.fallBack()
+        m.close()
+        // The creator cancels the failed id on a thread of its own that may outlast the call: the registrar it was given still sends that cancel.
+        (maker.asked[1].service as ServiceRegistrar).cancel(failedId)
+        assertTrue(failedId.hex in service.revoked)
+    }
+
+    @Test
     fun mobileDataIsAskedAndTheSameLinkIsMadeAgainWithTheTap() {
         val maker = Maker(entries(2))
         maker.answer = { r, _ -> if (!r.allowMetered) throw ShareFailed(OpenWhy.NEEDS_METERED) else made(r) }

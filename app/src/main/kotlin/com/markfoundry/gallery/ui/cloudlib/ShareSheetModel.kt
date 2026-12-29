@@ -110,7 +110,7 @@ class ShareSheetModel(
     @Volatile private var running: Run? = null
     private var job: Job? = null
 
-    /** One "Create link" (or its fallback): its Stop, and the registrar it holds so Stop also ends a request that is waiting. */
+    /** One "Create link" (or its fallback): its Stop, and the tier 2 registrar it holds so Stop also ends a registration that is waiting. */
     private class Run(val stopped: AtomicBoolean = AtomicBoolean(false)) {
         @Volatile var registrar: ServiceRegistrar? = null
 
@@ -207,7 +207,8 @@ class ShareSheetModel(
                 withContext(io) {
                     // A registrar for tier 2, and for the fallback's best-effort cancel of the failed id.
                     val service = if (request.tier == ShareTier.SERVICE || failed != null) parts.registrar() else null
-                    run.registrar = service
+                    // Stop ends a registration that waits; the fallback's cancel runs on the creator's own thread past this run, so its registrar is never stopped.
+                    if (request.tier == ShareTier.SERVICE) run.registrar = service
                     if (request.tier == ShareTier.SERVICE && service == null) {
                         // The site changed under the sheet (no token now): nothing was asked of the service, and a tier 1 link is offered.
                         failedRegistration = null
