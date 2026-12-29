@@ -57,6 +57,8 @@ origin (`docs/CLOUD_BACKUP.md`, the top of the file).
 | `config.js` | `viewer-config.json` (`host`, `bucket`, `prefix`): the one bucket this viewer opens links for; fails closed |
 | `pin.js` | the pin: an address is used only when it is the pinned bucket's own address of the right object |
 | `manifest.js` | a share manifest (kind 5): opened with `S`, strict, the type allow-list |
+| `service.js` | the share service's public calls (tier 2): the manifest's address and the items' addresses |
+| `share.js` | `openShare`: a link to thumbnails and originals, with no key leaving the module |
 
 ## Seams for later
 
