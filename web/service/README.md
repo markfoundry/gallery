@@ -78,7 +78,7 @@ I expect **about nothing a month without abuse**. The stack uses pay-as-you-go C
 
 The optional budget (set an email at deploy) emails you at 80 percent of USD 5 a month **for the whole AWS account**, not only for this stack. It warns and stops nothing. **Set a daily download cap on your Backblaze account** (Caps and Alerts): a leaked link's downloads are otherwise limited only by the provider. A cap that is hit also stops your own cloud library until the next day.
 
-**A plan for the account.** From the AWS free-tier page (not checked by me): a new AWS account on the **Free plan** ends after about six months, and then the account is closed unless it is upgraded. Choose the **Paid plan** when you create the account (you still get the free allowances that never end). Unverified.
+**A plan for the account.** From the AWS free-tier page (not checked by me): a new AWS account on the **Free plan** ends after about six months. Choose the **Paid plan** when you create the account. What happens to the account and the stack when the Free plan ends I do not know. Unverified.
 
 **What one link costs when it is abused.** A share holding 1001 keys is a row of about 66 KB, which is about 17 read units for each strongly consistent read, and each public request reads twice (the share and the settings row), so someone who has the link and floods that one share costs about 18 times a request for a random id. This stays inside "a flood is billed", but it is the figure to use if you put numbers on it.
 
