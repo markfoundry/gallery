@@ -1807,7 +1807,10 @@ through. All eighteen are caught; the size and time compare only once the test o
 what was removed or never built: a hash kept across runs and trusted on size and time (the first build's rule), run against each of the four
 tests of a file read again (after a loss, after a failed upload and a rewrite, a key another file takes over, the weekly loss), fails each one
 alone; and this run's uploads looked up by the hash asked about rather than the one sent (the review's other F2 refactor) fails the test of the
-uploading twin written over. Checks that could
+uploading twin written over. After the second review, on the merged build, twenty-eight in one sweep, all caught: the twenty-three above and
+five for guards that had no test before: an id this run writes taken on the list's word (the reviewer's probe, kept as a test), a listing's length
+taken as presence, a failed `HEAD` of the holder taken as a match, the Vault hold ignored during a hash, and this run's map filled before the
+commit's length check. The guard that puts a waiter back when its twin ended first is still not mutated (no test can set the order). Checks that could
 never change an outcome were removed: the hasher's originals check and the engine's (the same bytes are hashed either way now), a lost object
 among this run's uploads (whole by their commit's `HEAD`), and a plan check before the read (the one after it decides).
 
