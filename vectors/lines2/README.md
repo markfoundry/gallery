@@ -1,7 +1,7 @@
 # Format 2 (plaintext)
 
-Known answers for the rules of format 2 (docs/CLOUD_DELETE.md sections 3, 4 and 6.1): tombstone lines, the live, held and due ids an index gives at a clock, what a
-writer writes, what a marker says, and what a purge erases. Plaintext only: no sealing and no keys. **Written by hand from the spec**, not made by any implementation.
+Known answers for the rules of format 2 (docs/CLOUD_DELETE.md sections 3, 4, 5.2 and 6.1): tombstone lines, the live, held and due ids an index gives at a clock, what a
+writer writes, what a marker says, what a put back does with its checks, and what a purge erases. Plaintext only: no sealing and no keys. **Written by hand from the spec**, not made by any implementation.
 
 - `lines.json` (81): `cases`, each `{name, line, verdict, ...}`. `line` is one content line of a segment after its first line. `verdict` is `tombstone` (with `id`, `at`
   and `pa`), `entry` (with `id`), `newer` (skipped, not damage) or `damage` (with `tombstone: true` for a damaged tombstone, section 3.2 rule 7).
@@ -16,19 +16,24 @@ writer writes, what a marker says, and what a purge erases. Plaintext only: no s
     purge (section 6.1, conditions 2 and 3), before the marker and the listing.
   - `raisesMarker` says whether a line read has a `v` that is an integer of 2 or more (section 4: a repair then writes 2).
   - `holders` gives, for each hash, the live ids whose merged `h256` it is, smallest first (as `ContentIds` answers): a held or due id is never a holder.
-- `writes.json` (36): `cases`, each `{name, action, id, segments, phone, bucket, expect}` and, by action, `hold` (days), `seen` or `wrote` (a tombstone's `{at, pa}`)
-  and `kept` (this phone's purge kept the due id). `action` is `delete`, `eraseNow`, `putBack` or `upload` (an entry written for an id, as after "Back up again"). The
+- `writes.json` (40): `cases`, each `{name, action, id, segments, phone, bucket, expect}` and, by action, `hold` (days), `seen` or `wrote` (a tombstone's `{at, pa}`)
+  and `kept` (this phone's purge kept the due id, for that tombstone). `action` is `delete`, `eraseNow`, `putBack` or `upload` (an entry written for an id, as after "Back up again"). The
   writer clock is `bucket`; `phone` only matters for an upload of an id with no tombstone. `expect` is `{write: {...}}`, the fields of the line written (compare fields,
   not text: writers order keys differently), or `{skip: reason}`: `atMax`, `alreadyDeleted`, `written`, `putBackElsewhere`, `changed`, `alreadyDue`, `notHeld`,
-  `alreadyLive` or `noEntry` (section 3.7).
+  `alreadyLive` or `noEntry` (section 3.7). A due id is put back while `bucket - pa` is under a day (the day the purge waits), and after that only when `kept`;
+  Erase now of a due id needs `kept`.
 - `markers.json` (26 + 7): `cases`, each `{name, text, verdict, ...}`: `accepted` (with `version`, and `r`, the raise time, null when it is missing or not an integer of 0 or
   more), `newer` (refused, never written over) or `damaged` (with `says`: 1, 2 or null). `repairs`, each `{name, says, saved, raises, write}`: the version a repair writes.
-- `purge.json` (29): `cases`, each `{name, phone, bucket, marker, segments, versions, expect}` and sometimes `recheck` or `relist`. The purge clock is the earlier of `phone` and
+- `purge.json` (32): `cases`, each `{name, phone, bucket, marker, segments, versions, expect}` and sometimes `recheck` or `relist`. The purge clock is the earlier of `phone` and
   `bucket`. `segments` are `{modified, lines}` (the provider's last-modified time of the `x/` object) or null; `versions` maps `o/<id>` and `t/<id>` to their listed versions
-  `{id, modified, marker}` (`id` null on a bucket without versions, `marker` true for a delete marker); `recheck` is `t/<id>` listed again (a `HEAD` on a bucket without versions) just before its erase: condition 4 is applied to it too, and when it is given
-  its versions are the ones erased; `relist` is `t/<id>` listed again after its versions were erased.
+  `{id, modified, marker}` (`id` null on a bucket without versions, and the text `"null"` is read the same; `marker` true for a delete marker); `recheck` is `t/<id>` listed again (a `HEAD` on a bucket without versions) just before its erase: condition 4 is applied to it too, and when it is given
+  its versions are the ones erased; `relist` is `t/<id>` listed again after its versions were erased (data versions only count). Times are compared in whole
+  seconds, equal kept.
   `expect` is `erase` (`{name, version}` in the order sent), `kept` (ids kept by condition 4, by the check before the erase or by the listing after it), `gone` (ids with no data version of the original
   left) and `paused` (`marker`, `index` or null). Section 6.1.
+- `putback.json` (15): `cases`, each `{name, when, o, t, left, expect}`: what a put back does with its `HEAD` of `o/<id>` and `t/<id>`, `when` `before` it writes
+  or `after` its entry is written (and at the next run). `o` and `t` are `"200"`, `"404"`, another status or `"timeout"`; `left` says a data version of `o/<id>` is left.
+  `expect.check` is `go`, `done`, `emptyThumb`, `copyBack`, `erased`, `hide` or `retry` (section 5.2, step 4).
 - `repo-format2.json`: `vectors/repo` read by format 2 rules. That bucket stays byte for byte as version 1 made it; a format 2 reader takes the values named here
   (`stats.badLines` 4) in place of those of `vectors/repo/expected.json`, and every other value from that file. `why` names the one line that reads differently.
 - Every expected integer, and `now`, `phone` and `bucket`, is a decimal string: a JSON reader that makes doubles loses digits past 2^53, and some cases are at the largest
@@ -39,7 +44,7 @@ writer writes, what a marker says, and what a purge erases. Plaintext only: no s
 - The shared cases are shared content (two ids with one hash, DEDUP.md). Chunks are never shared between objects.
 
 **Who runs what** (section 15): read-only readers (the viewer, Rust) run `lines.json`, `merge.json`, the `cases` of `markers.json` and `repo-format2.json`; writers
-(Kotlin, Swift) also run `writes.json` and the `repairs` of `markers.json`; the purge (Kotlin; Swift when it gets one) also runs `purge.json`.
+(Kotlin, Swift) also run `writes.json`, `putback.json` and the `repairs` of `markers.json`; the purge (Kotlin; Swift when it gets one) also runs `purge.json`.
 
 **Check:** `node tools/vectors/lines2.mjs` (Node only, no packages) is a reference of the format 2 rules: it reads every file here, checks every case, opens `vectors/repo`
 with its recovery code for `repo-format2.json`, and exits 1 on any failure. It takes strict JSON, strict UTF-8 and line splitting from the viewer's version 1 readers
