@@ -355,3 +355,213 @@ impl PhoneCopies {
         Some(s.uri)
     }
 }
+
+// ------------------------------------------------------------------------------------------------------ SessionPhone
+
+/// How old a look is before it is read again: a restore that finished since is seen this long after, at most.
+pub const FRESH_MS: i64 = 20_000;
+const SESSION_TAG: &str = "SessionPhone";
+
+/// Where a look that aged is read again (Kotlin `background`): the shipped one is `on_low_thread`; tests run the work
+/// when they choose.
+pub type Background = Arc<dyn Fn(Box<dyn FnOnce() + Send>) + Send + Sync>;
+
+/// A read again on a thread of its own (Kotlin `onLowThread`; std has no thread priority, so the host's worker pool
+/// priority applies).
+pub fn on_low_thread() -> Background {
+    Arc::new(|work| {
+        let _ = std::thread::Builder::new().name("cloud-phone-look".to_owned()).spawn(work);
+    })
+}
+
+/// `port` with the library as one look read it (Kotlin's `PhoneSide by port` with `library()` overridden).
+struct FixedLibrary {
+    port: Arc<dyn PhoneSide>,
+    sources: Vec<BackupSource>,
+}
+
+impl PhoneSide for FixedLibrary {
+    fn sees_everything(&self) -> bool {
+        self.port.sees_everything()
+    }
+    fn reads_originals(&self) -> bool {
+        self.port.reads_originals()
+    }
+    fn library(&self) -> Result<Vec<BackupSource>, PortError> {
+        Ok(self.sources.clone())
+    }
+    fn same_size(&self, size_bytes: u64) -> Result<Vec<PhoneRow>, PortError> {
+        self.port.same_size(size_bytes)
+    }
+    fn row(&self, row: PhoneRow) -> Result<Option<PhoneRow>, PortError> {
+        self.port.row(row)
+    }
+    fn hash(&self, row: PhoneRow, view: View) -> Result<Fingerprint, PortError> {
+        self.port.hash(row, view)
+    }
+}
+
+/// The library and the ledger as one look read them, with every file's id and every map made.
+struct Look {
+    copies: PhoneCopies,
+    matcher: Arc<Mutex<LocalMatch>>,
+}
+
+#[derive(Default)]
+struct Ages {
+    /// When the look in use was asked for, or a read again last started.
+    asked_at: i64,
+    /// A read again is going on.
+    reading: bool,
+}
+
+/// One look at the phone, shared in a session by what asks "is it on this phone" (Kotlin `SessionPhone`): the
+/// thumbnails and originals (`uri_of`) and the library's marks and Info (`matcher`). Only the very first look is waited
+/// for, and a first look that failed is not asked again for `FRESH_MS`. Once a look is `FRESH_MS` old, the next question
+/// still answers from it at once and starts one read again on `background`, which replaces it when done; a read again
+/// that fails keeps the look in use. `matcher` prefers the phone as it is now: a due look is read again on the asking
+/// thread, unless a read is going on already. The id of each library file is made once a session.
+pub struct SessionPhone {
+    port: Arc<dyn PhoneSide>,
+    records: Arc<dyn Fn() -> HashMap<String, BackupRecord> + Send + Sync>,
+    id_once: IdOf,
+    /// Milliseconds that only go forward (never the wall clock, which can be set back).
+    clock: Arc<dyn Fn() -> i64 + Send + Sync>,
+    background: Background,
+    log: Arc<dyn crate::ports::Log>,
+    look: Mutex<Option<Arc<Look>>>,
+    ages: Mutex<Ages>,
+    /// When the first look last failed (none in use yet). Held through the first read, so the tiles wait for one read.
+    first: Mutex<Option<i64>>,
+}
+
+fn held<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Lets go of the read-again claim on every way out (Kotlin's `finally`), a panic too.
+struct Reading<'a>(&'a Mutex<Ages>);
+
+impl Drop for Reading<'_> {
+    fn drop(&mut self) {
+        held(self.0).reading = false;
+    }
+}
+
+impl SessionPhone {
+    pub fn new(
+        port: Arc<dyn PhoneSide>,
+        records: Arc<dyn Fn() -> HashMap<String, BackupRecord> + Send + Sync>,
+        id_of: IdOf,
+        clock: Arc<dyn Fn() -> i64 + Send + Sync>,
+        background: Background,
+        log: Arc<dyn crate::ports::Log>,
+    ) -> Arc<SessionPhone> {
+        let ids: Arc<Mutex<HashMap<(String, u64, i64), String>>> = Arc::default();
+        let id_once: IdOf = Arc::new(move |s: &BackupSource| {
+            let k = (s.key.clone(), s.size_bytes, s.modified_ms);
+            if let Some(id) = held(&ids).get(&k) {
+                return id.clone();
+            }
+            let id = id_of(s);
+            held(&ids).insert(k, id.clone());
+            id
+        });
+        Arc::new(SessionPhone { port, records, id_once, clock, background, log, look: Mutex::new(None), ages: Mutex::default(), first: Mutex::new(None) })
+    }
+
+    /// A look made now: the ledger, then the library, every id and map. `None` when the phone could not be read.
+    fn read(&self) -> Option<Arc<Look>> {
+        let ledger = (self.records)();
+        let sources = self.port.library().ok()?;
+        let side: Arc<dyn PhoneSide> = Arc::new(FixedLibrary { port: self.port.clone(), sources });
+        let ledger_now = ledger.clone();
+        let copies = PhoneCopies::new(side.clone(), Arc::new(move || ledger_now.clone()), self.id_once.clone());
+        let mut matcher = LocalMatch::new(side, ledger, self.id_once.clone());
+        // Every id and map made here, on the reading thread: no question this look answers later makes one.
+        matcher.is_here_cheaply("");
+        copies.source_of("");
+        Some(Arc::new(Look { copies, matcher: Arc::new(Mutex::new(matcher)) }))
+    }
+
+    fn in_use(&self) -> Option<Arc<Look>> {
+        held(&self.look).clone()
+    }
+
+    /// The look in use. The very first is read here (the one wait); one that is due starts a read again on `background`.
+    fn current(self: &Arc<Self>) -> Option<Arc<Look>> {
+        if let Some(l) = self.in_use() {
+            if self.claim() {
+                self.start_read_again();
+            }
+            return Some(l);
+        }
+        let mut first = held(&self.first);
+        if let Some(l) = self.in_use() {
+            return Some(l);
+        }
+        let t = (self.clock)();
+        // A first look that failed a moment ago: not asked again yet, so the tiles waiting here do not each read the phone.
+        if first.is_some_and(|f| t - f < FRESH_MS) {
+            return None;
+        }
+        let Some(made) = self.read() else {
+            *first = Some(t);
+            return None;
+        };
+        *first = None;
+        held(&self.ages).asked_at = t;
+        *held(&self.look) = Some(made.clone());
+        Some(made)
+    }
+
+    /// True when the look in use is `FRESH_MS` old and no read again is going on: the caller then makes the one read again.
+    fn claim(&self) -> bool {
+        let mut a = held(&self.ages);
+        let t = (self.clock)();
+        if a.reading || t - a.asked_at < FRESH_MS {
+            return false;
+        }
+        a.reading = true;
+        a.asked_at = t;
+        true
+    }
+
+    fn start_read_again(self: &Arc<Self>) {
+        let me = self.clone();
+        (self.background)(Box::new(move || {
+            me.read_again();
+        }));
+    }
+
+    /// The read again the caller claimed: the look it made, or the one in use when it failed (tried again once due).
+    fn read_again(&self) -> Option<Arc<Look>> {
+        let _reading = Reading(&self.ages);
+        match self.read() {
+            Some(l) => {
+                *held(&self.look) = Some(l.clone());
+                Some(l)
+            }
+            None => {
+                self.log.w(SESSION_TAG.into(), "readAgain: the look in use stays".into());
+                self.in_use()
+            }
+        }
+    }
+
+    /// The phone's own file of an object, for the thumbnails and the originals; `None` when it is not there or the phone
+    /// cannot tell now.
+    pub fn uri_of(self: &Arc<Self>, id: &str) -> Option<String> {
+        self.current()?.copies.uri_of(id)
+    }
+
+    /// A `LocalMatch` for the marks and Info over the same look: one that is due is read again here first, unless a read
+    /// again is going on (the look in use answers then); `None` when there is none and the phone cannot be read now.
+    pub fn matcher(self: &Arc<Self>) -> Option<Arc<Mutex<LocalMatch>>> {
+        let Some(l) = self.in_use() else { return self.current().map(|l| l.matcher.clone()) };
+        if self.claim() {
+            return self.read_again().map(|l| l.matcher.clone());
+        }
+        Some(self.in_use().unwrap_or(l).matcher.clone())
+    }
+}

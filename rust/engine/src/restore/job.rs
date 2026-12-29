@@ -11,7 +11,7 @@ use crate::entry::CloudEntry;
 use crate::error::{CloudWhy, RestoreRefusal, RestoreStatus, RestoreWhy};
 use crate::library::rows::LibraryRows;
 use crate::library::visit::LibraryHost;
-use crate::ports::{BackupSource, Ledger, Log, PhoneSide, PortError};
+use crate::ports::{BackupSource, Ledger, Log, PhoneSide, PortError, Store};
 use crate::repository::Repository;
 use crate::restore::engine::{BucketReader, LedgerOf, RestoreEngine, RestoreList, RestoreStops, RestoreWatch, Running, RESERVE_BYTES};
 use crate::restore::queue::{QueueError, RestoreQueueFile};
@@ -214,7 +214,7 @@ impl RestoreJob {
     /// Forgets the queue: every hidden row it names first (the phone deletes only a hidden row of this app), then the file.
     /// Call with no run going.
     pub fn clear(&self) -> Result<(), PortError> {
-        forget_queue(&self.keyless(), self.parts.phone.as_ref())
+        forget_queue(self.repo.host.keep.clone(), self.parts.phone.as_ref())
     }
 
     /// The queue of `session`'s stamp, or `None`: none, or one another destination left.
@@ -285,9 +285,11 @@ impl RestoreJob {
     }
 }
 
-/// The queue forgotten, whatever its stamp: first every hidden row it names, then the file. Clear, a new queue of another
-/// destination and Stop using share it.
-pub fn forget_queue(queue: &RestoreQueueFile, phone: &dyn PhoneSide) -> Result<(), PortError> {
+/// The queue in `keep` forgotten, whatever its stamp: first every hidden row it names (the phone deletes only a hidden row
+/// of this app, so a published file stays), then the file. `Err` only when the file stays. Clear, a new queue of another
+/// destination and Stop using (`Repository::forget_local`) share it.
+pub fn forget_queue(keep: Arc<dyn Store>, phone: &dyn PhoneSide) -> Result<(), PortError> {
+    let queue = RestoreQueueFile::new(keep, None);
     for uri in queue.uris() {
         // Not a hidden row of this app any more (published, gone, another app's): it is not touched.
         let _ = phone.delete(uri);
