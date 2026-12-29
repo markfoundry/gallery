@@ -33,6 +33,15 @@ class AlbumUndoRemapTest {
     }
 
     @Test
+    fun aMergeUndoneAfterAConversionAndAnAddTakesTheHeicOutOfTheTargetAndKeepsTheAdd() {
+        val (merged, change) = two().merge(goa, trips, t0 + 100)
+        val later = AlbumRemap.apply(merged, listOf(heic)).add(trips, listOf(item(5)), t0 + 200).first
+        val undone = later.unmerge(AlbumRemap.apply(change!!, listOf(heic)))
+        assertEquals(listOf(3L, 5L), undone.byKey(trips)!!.members.map { it.id })
+        assertEquals(listOf(99L, 2L), undone.byKey(goa)!!.members.map { it.id })
+    }
+
+    @Test
     fun aDeleteUndoneAfterAConversionBringsTheHeicBack() {
         val (deleted, gone) = two().delete(goa)
         val back = AlbumRemap.apply(deleted, listOf(heic)).restore(AlbumRemap.apply(gone!!, listOf(heic)))
