@@ -125,6 +125,8 @@ pub struct LibraryIndex {
     current: Mutex<Option<Arc<Snapshot>>>,
     /// Segments opened and parsed for a name since this index was made (tests).
     segments_parsed: AtomicU32,
+    /// Bumped by `stop_read`: a visit that started before it ends at its next look (Kotlin's `cancelAndJoin`).
+    stops: AtomicU64,
 }
 
 impl LibraryIndex {
@@ -133,7 +135,7 @@ impl LibraryIndex {
     }
 
     pub fn with_memory(reader: Arc<CloudReader>, cache: Arc<SegmentCache>, marks: Marks, clock: Arc<dyn Clock>, log: Arc<dyn Log>, in_memory_max: u64) -> LibraryIndex {
-        LibraryIndex { reader, cache, marks, clock, in_memory_max, log, current: Mutex::new(None), segments_parsed: AtomicU32::new(0) }
+        LibraryIndex { reader, cache, marks, clock, in_memory_max, log, current: Mutex::new(None), segments_parsed: AtomicU32::new(0), stops: AtomicU64::new(0) }
     }
 
     pub fn reader(&self) -> &Arc<CloudReader> {
@@ -153,6 +155,8 @@ impl LibraryIndex {
     /// `partial` gets the rows of what has arrived so far at growing intervals. Both are called on a lane's thread. A close
     /// of the reader stops it before the next request; the segments already fetched stay saved.
     pub fn visit(&self, allow_metered: bool, progress: &(dyn Fn(u32, u32) + Sync), partial: Option<&(dyn Fn(LibraryRows) + Sync)>) -> Visit {
+        let started = self.stops.load(Ordering::SeqCst);
+        let halted = || self.reader.closed() || self.stops.load(Ordering::SeqCst) != started;
         if let Some(why) = self.reader.gate(allow_metered) {
             return self.stopped(why);
         }
@@ -205,7 +209,7 @@ impl LibraryIndex {
                 scope.spawn(|| {
                     while lock(&halt).is_none() {
                         let Some((name, size)) = lock(&queue).pop_front() else { break };
-                        if self.reader.closed() {
+                        if halted() {
                             return stop(Halt::Closed);
                         }
                         if let Some(why) = self.reader.gate(allow_metered) {
@@ -225,7 +229,7 @@ impl LibraryIndex {
                                 .filter(|(n, s)| memory.read().unwrap_or_else(PoisonError::into_inner).contains_key(n) || saved.get(n) == Some(s))
                                 .map(|(n, _)| n.clone())
                                 .collect();
-                            let built = self.build(&have, &memory, &sizes, 0);
+                            let built = self.build(&have, &memory, &sizes, 0, &halted);
                             building.store(false, Ordering::SeqCst);
                             let Ok(built) = built else { return stop(Halt::Closed) };
                             *lock(&self.current) = Some(Snapshot::new(built.rows.clone(), memory.clone()));
@@ -243,8 +247,8 @@ impl LibraryIndex {
             None => {}
         }
         let all: Vec<String> = names.iter().map(|(n, _)| n.clone()).collect();
-        let Ok(built) = self.build(&all, &memory, &sizes, strays) else { return Visit::Closed };
-        if self.reader.closed() {
+        let Ok(built) = self.build(&all, &memory, &sizes, strays, &halted) else { return Visit::Closed };
+        if halted() {
             return Visit::Closed;
         }
         let saved_at = self.clock.now_ms();
@@ -335,9 +339,14 @@ impl LibraryIndex {
         Ok(())
     }
 
-    fn build(&self, names: &[String], memory: &RwLock<HashMap<String, Vec<u8>>>, sizes: &HashMap<String, u64>, strays: u32) -> Result<Built, merge::Stopped> {
+    fn build(&self, names: &[String], memory: &RwLock<HashMap<String, Vec<u8>>>, sizes: &HashMap<String, u64>, strays: u32, halted: &dyn Fn() -> bool) -> Result<Built, merge::Stopped> {
         let plain = |n: &str| self.plain_of(n, memory, sizes.get(n).copied()).ok().flatten();
-        merge::build(names, &plain, strays, &self.reader.lost_ids, self.marks.clone(), &|| !self.reader.closed())
+        merge::build(names, &plain, strays, &self.reader.lost_ids, self.marks.clone(), &|| !halted())
+    }
+
+    /// Ends the visit in flight at its next look (a new read or Clear replaces it); what it saved stays. Later visits run.
+    pub fn stop_read(&self) {
+        self.stops.fetch_add(1, Ordering::SeqCst);
     }
 
     /// The plaintext of a segment from memory or from the saved copy (one of `size` bytes when the size is known), opened
@@ -361,7 +370,7 @@ impl LibraryIndex {
         let sizes: HashMap<String, u64> = m.names.iter().cloned().collect();
         let names: Vec<String> = m.names.iter().map(|(n, _)| n.clone()).collect();
         let memory = Arc::default();
-        let built = self.build(&names, &memory, &sizes, m.strays).ok()?;
+        let built = self.build(&names, &memory, &sizes, m.strays, &|| self.reader.closed()).ok()?;
         // A close during a segment's open made it "unreadable": that list is short, not the saved one.
         if self.reader.closed() {
             return None;

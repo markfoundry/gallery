@@ -566,3 +566,21 @@ fn a_first_look_that_panics_does_not_end_the_session_or_leave_anyone_waiting() {
     assert!(!parts.seen.readers.lock().unwrap()[0].closed(), "still open");
     assert!(library.details(&id(1)).is_some());
 }
+
+/// Review L7: Clear saved copies during a long first read stops it rather than waiting it out.
+#[test]
+fn clear_saved_copies_during_a_long_read_does_not_wait_for_it() {
+    let t = T::new();
+    t.rig.fill(40, 3, 1);
+    t.rig.bucket.inject(40, Fault::Slow { ms: 300 }, |s| s.method == Method::Get && s.key.starts_with("x/"));
+    let library = t.visit(&t.plain_parts());
+    library.refresh(false);
+    let end = Instant::now() + Duration::from_secs(10);
+    while t.rig.segment_gets() == 0 {
+        assert!(Instant::now() < end, "no segment was asked for");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let at = Instant::now();
+    library.clear_saved();
+    assert!(at.elapsed() < Duration::from_millis(1500), "Clear waited {:?}", at.elapsed());
+}

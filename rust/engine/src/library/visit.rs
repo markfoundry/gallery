@@ -402,6 +402,8 @@ impl LibraryVisit {
             i.generation += 1;
             i.generation
         };
+        // The read before this one ends at its next look (Kotlin `cancelAndJoin`): its updates would be dropped anyway.
+        self.stop_reading();
         let Some(me) = self.me.upgrade() else { return };
         let mut reading = lock(&self.reading);
         let before = reading.take();
@@ -411,6 +413,14 @@ impl LibraryVisit {
             }
             me.visit(round);
         }));
+    }
+
+    /// Ends the session's read in flight at its next look; what it saved stays.
+    fn stop_reading(&self) {
+        let session = lock(&self.inner).session.clone();
+        if let Some(s) = session {
+            s.index.stop_read();
+        }
     }
 
     /// Waits for the read in flight (tests; a host never needs it).
@@ -563,6 +573,8 @@ impl LibraryVisit {
     /// bucket is not touched. Waits for the read in flight, whose answers are not shown.
     pub fn clear_saved(&self) {
         lock(&self.inner).generation += 1;
+        // The read in flight is stopped, not waited out: Clear never holds its caller for a whole first read.
+        self.stop_reading();
         self.settle();
         match self.session() {
             Some(s) => {
