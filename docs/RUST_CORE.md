@@ -282,7 +282,8 @@ watches). Every facade call that runs long takes one or owns one (`SetupAttempt:
 `RestoreJob::cancel`, `Repository::back_up(.., cancel)`); the ffi crate exports `Cancel` as an object, so the host keeps it and
 calls `cancel()` from any thread (the Stop button, Back, the system's time limit). `Cancel::cancel` cancels every door it watches,
 which ends a call in flight (`Gateway` calls `Transport::cancel_all`). Host callbacks that wait (`Clock::sleep_ms`) get the
-`Cancel` back so they return early. No host callback is ever asked to cancel the engine.
+`Cancel` back so they return early. No host callback is ever asked to cancel the engine. `Cancel::chain(other)` (S5, 04:05)
+cancels another `Cancel` with this one, so a run's stop also ends a client that has a `Cancel` of its own (`CloudReader::new_reads`).
 
 ## 4. Errors (`error.rs`, shared, owned by the skeleton)
 

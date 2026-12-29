@@ -51,6 +51,13 @@ fn usable(master: &[u8; 32]) -> bool {
 }
 
 impl LinkFiles {
+    /// The share files of `repo`'s device: in `Host.keep`, the site sealed by `Host.wrap`, the list by AES-GCM.
+    pub fn of(repo: &Repository) -> LinkFiles {
+        let h = &repo.host;
+        let sites = Arc::new(ShareSiteStore { keep: h.keep.clone(), wrap: h.wrap.clone() });
+        LinkFiles { keep: h.keep.clone(), sites, rng: h.rng.clone(), log: h.log.clone(), seal: Arc::new(list::Gcm) }
+    }
+
     /// The site saved for `target_id`, or `None`: none, another destination's, or the device key cannot open it.
     pub fn site(&self, target_id: &str) -> Option<ShareSite> {
         self.sites.load(target_id)
@@ -113,9 +120,7 @@ pub struct ShareLinks {
 
 impl ShareLinks {
     fn files(&self) -> LinkFiles {
-        let h = &self.repo.host;
-        let sites = Arc::new(ShareSiteStore { keep: h.keep.clone(), wrap: h.wrap.clone() });
-        LinkFiles { keep: h.keep.clone(), sites, rng: h.rng.clone(), log: h.log.clone(), seal: Arc::new(list::Gcm) }
+        LinkFiles::of(&self.repo)
     }
 
     fn target_id(&self) -> Option<String> {

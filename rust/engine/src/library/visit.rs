@@ -22,6 +22,10 @@ use crate::library::segments::SegmentCache;
 use crate::library::thumbs::{ThumbResult, ThumbStore};
 use crate::ports::{Clock, Ledger, LinkSource, Log, PhoneSide};
 use crate::repository::Repository;
+use crate::cancel::Cancel;
+use crate::share::creator::{CreateError, ShareFailed, ShareRegistrationFailed, ShareRequest};
+use crate::share::registrar::ShareRegistrar;
+use crate::share::session::MadeLink;
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex, PoisonError, Weak};
@@ -106,6 +110,11 @@ pub trait LibraryParts: Send + Sync {
     fn forget_saved(&self);
     /// "Clear saved copies", the copies of what was opened, with or without a session.
     fn clear_saved_copies(&self);
+    /// A share link over the session `reader` (S5's `share::session::make`); parts that make none say the session is closed.
+    #[allow(clippy::too_many_arguments)]
+    fn make(&self, _reader: &Arc<CloudReader>, _request: &ShareRequest, _service: Option<Arc<dyn ShareRegistrar>>, _failed: Option<&ShareRegistrationFailed>, _progress: &(dyn Fn(u32, u32) + Sync), _cancel: &Arc<Cancel>) -> Result<MadeLink, CreateError> {
+        Err(CreateError::Failed(ShareFailed { why: OpenWhy::Closed, refused: None, missing: Vec::new(), damaged: Vec::new() }))
+    }
 }
 
 /// A value one thread sets and others wait for (Kotlin's `Deferred`).
@@ -301,6 +310,16 @@ impl LibraryVisit {
                 Some(s)
             }
         }
+    }
+
+    /// A share link of `request` over the visit's session (Kotlin `make`): `failed` is a tier 2 registration that failed, for
+    /// its tier 1 fallback; `service` the share service for tier 2. No session: why there is none.
+    pub fn make(&self, request: &ShareRequest, service: Option<Arc<dyn ShareRegistrar>>, failed: Option<&ShareRegistrationFailed>, progress: &(dyn Fn(u32, u32) + Sync), cancel: &Arc<Cancel>) -> Result<MadeLink, CreateError> {
+        let Some(s) = self.session() else {
+            let (why, refused) = self.why_not();
+            return Err(CreateError::Failed(ShareFailed { why, refused, missing: Vec::new(), damaged: Vec::new() }));
+        };
+        self.parts.make(&s.reader, request, service, failed, progress, cancel)
     }
 
     /// Why nothing can be had now: the visit is over or no screen is on (closed), or the bucket refuses (the reason beside it).
@@ -635,5 +654,9 @@ impl LibraryParts for RepoParts {
 
     fn clear_saved_copies(&self) {
         self.repo.clear_saved_copies();
+    }
+
+    fn make(&self, reader: &Arc<CloudReader>, request: &ShareRequest, service: Option<Arc<dyn ShareRegistrar>>, failed: Option<&ShareRegistrationFailed>, progress: &(dyn Fn(u32, u32) + Sync), cancel: &Arc<Cancel>) -> Result<MadeLink, CreateError> {
+        crate::share::session::make(&self.repo, reader, request, service, failed, progress, cancel)
     }
 }
