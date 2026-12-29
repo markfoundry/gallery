@@ -2,11 +2,12 @@ package com.markfoundry.gallery.backup.cloud.share
 
 import com.markfoundry.gallery.backup.cloud.CloudCryptoException
 import com.markfoundry.gallery.backup.cloud.CloudFormat
-import com.markfoundry.gallery.backup.cloud.CloudSeal
+import com.markfoundry.gallery.backup.cloud.rust.RustShare
 
 /**
  * Kind 5, the share manifest (docs/WEB_SHARING.md section 3): the container of a segment (chunks of 64 KiB, a fresh salt every write), named by its
- * [ShareId], and sealed with a link's own 32 random bytes `S`, **never with the master key**: `K_s = HKDF(S, salt, "gcb1/obj" || 0x05 || id32)`.
+ * [ShareId], and sealed with a link's own 32 random bytes `S`, **never with the master key**: `K_s = HKDF(S, salt, "gcb1/obj" || 0x05 || id32)`. Sealed
+ * and opened by the Rust core ([RustShare]); the limits are checked here first.
  */
 internal object ShareSeal {
     /** The most a manifest's plaintext may be. */
@@ -18,7 +19,7 @@ internal object ShareSeal {
 
     fun seal(s: ByteArray, id: ShareId, plain: ByteArray): ByteArray {
         require(s.size == S_BYTES && plain.size <= MAX_PLAIN)
-        return CloudSeal.seal(s, CloudFormat.KIND_SHARE, id.id32(), plain)
+        return RustShare.seal(s, id.id32(), plain)
     }
 
     /** [manifest] sealed for [id] with [s]; its keys and its text (which holds them) are wiped once sealed, or once that failed. */
@@ -40,6 +41,6 @@ internal object ShareSeal {
     fun open(s: ByteArray, id: ShareId, bytes: ByteArray): ByteArray {
         if (s.size != S_BYTES) throw CloudCryptoException("not a link's key")
         if (bytes.size > MAX_OBJECT) throw CloudCryptoException("longer than a share manifest can be")
-        return CloudSeal.open(s, CloudFormat.KIND_SHARE, id.id32(), bytes)
+        return RustShare.open(s, id.id32(), bytes) ?: throw CloudCryptoException("not this manifest")
     }
 }
