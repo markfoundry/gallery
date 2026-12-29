@@ -1,0 +1,195 @@
+package com.markfoundry.gallery.backup.cloud
+
+import com.markfoundry.gallery.backup.BackupControl
+import com.markfoundry.gallery.backup.BackupEnd
+import com.markfoundry.gallery.backup.BackupEngine
+import com.markfoundry.gallery.backup.BackupLedger
+import com.markfoundry.gallery.backup.KeyedTarget
+import com.markfoundry.gallery.backup.MemoryLedger
+import com.markfoundry.gallery.backup.MemoryPhone
+import com.markfoundry.gallery.backup.cloud.library.Link
+import com.markfoundry.gallery.domain.BackupArrangement
+import com.markfoundry.gallery.domain.BackupSource
+import com.markfoundry.gallery.net.BucketConsent
+import com.markfoundry.gallery.net.BucketDoor
+import com.markfoundry.gallery.net.BucketGateway
+import com.markfoundry.gallery.net.LoopbackNet
+import java.io.File
+import java.time.ZoneId
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNotSame
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+
+/** A run's target made from what a destination keeps on the device, against a bucket that checks every signature: the reasons, the keys, the doors. */
+class RepositoryTest {
+    @get:Rule val tmp = TemporaryFolder()
+
+    private val rig by lazy { CloudRig(tmp.newFolder()).also { it.writeRepo() } }
+    private val keep by lazy { tmp.newFolder() }
+    private val wrap = FakeDeviceWrap()
+    private val phone = MemoryPhone()
+    private val loads = ArrayList<Pair<ByteArray, CloudCode>>()
+    @Volatile private var allowed = true
+    private val consent = BucketConsent { _, _ -> allowed }
+    private val place by lazy { Destination("127.0.0.1", rig.server.bucket, rig.prefix, rig.server.region) }
+    private val parts = BackupParts(ThumbnailMaker { byteArrayOf(1, 2, 3, 4, 5) }, { false }, { Link.UNMETERED })
+
+    /** Every door the host was asked for, in order, and what it gave (null: none). */
+    private val opened = CopyOnWriteArrayList<BucketDoor?>()
+
+    @After
+    fun stop() = rig.close()
+
+    /** As the app's: a new gateway with a transport of its own for each client, asking the host's consent before every request. */
+    private fun doors(reachable: Boolean = true) = BucketDoors { to, access ->
+        val door = if (reachable) BucketGateway(LoopbackNet.bucketPolicy(to.host, to.bucket, rig.server.port), LoopbackNet.transport(), consent, access, to.region) else null
+        door.also { opened += it }
+    }
+
+    private fun repository(destination: () -> Destination? = { place }, doors: BucketDoors = doors()) =
+        CoreKit.watchedRepository(Host(keep, tmp.newFolder(), wrap, doors, consent), destination, loads)
+
+    private fun save(targetId: String = place.targetId, master: ByteArray = rig.master) {
+        val access = rig.server.credentials
+        CloudSecrets(File(keep, "cloud-secrets.bin"), wrap).save(access.keyId, access.secret, rig.code, master, targetId)
+    }
+
+    private fun engine(target: KeyedTarget, ledger: BackupLedger = MemoryLedger()) = BackupEngine(target, ledger, phone, BackupArrangement.BY_DATE, ZoneId.of("UTC"))
+
+    private fun ready(made: Repository.Target): KeyedTarget = (made as Repository.Target.Ready).target
+
+    private fun why(made: Repository.Target): CloudWhy? = (made as? Repository.Target.Cannot)?.why
+
+    private fun twin(id: Long, of: BackupSource) = phone.add(id, name = "copy_$id.jpg", path = "Download/", size = of.sizeBytes.toInt()).also { phone.put(id, phone.content(of.mediaId)) }
+
+    private fun assertWiped(what: String) {
+        assertTrue("$what: something was loaded", loads.isNotEmpty())
+        for ((master, code) in loads) {
+            assertTrue("$what: the master key", master.all { it == 0.toByte() })
+            assertTrue("$what: the code", CoreKit.codeBytes(code).all { it == 0.toByte() })
+        }
+    }
+
+    private class Row(val name: String, val to: Destination?, val consent: Boolean, val saved: (() -> Unit)?, val reachable: Boolean, val run: CloudWhy?, val check: CloudWhy?)
+
+    @Test
+    fun eachReasonComesInTheSavedOrderAndNothingItLoadedOutlivesIt() {
+        val clash = place.copy(prefix = "o/")
+        val elsewhere = { save(targetId = "cloud:s3.example.com/b/") }
+        val zeros = { save(master = ByteArray(32)) }
+        // Each reason with every later fault too, one row for each way the secrets can be unusable: the first reason named is the one said.
+        val faults = listOf("no secrets" to null, "secrets of another place" to elsewhere, "a master key of zeros" to zeros)
+        val rows = faults.flatMap { (fault, saved) ->
+            listOf(
+                Row("no destination, $fault", null, false, saved, false, CloudWhy.WRONG_ENDPOINT, CloudWhy.WRONG_ENDPOINT),
+                Row("no consent, $fault", clash, false, saved, false, CloudWhy.NOT_ALLOWED, CloudWhy.NOT_ALLOWED),
+                Row("a folder with one of the backup's own names, $fault", clash, true, saved, false, CloudWhy.BAD_FOLDER, CloudWhy.BAD_FOLDER),
+                Row("$fault, and no door either", place, true, saved, false, CloudWhy.NO_SECRETS, CloudWhy.NO_SECRETS),
+            )
+        } + listOf(
+            Row("no door to that place", place, true, { save() }, false, CloudWhy.WRONG_ENDPOINT, null),
+            Row("nothing wrong", place, true, { save() }, true, null, null),
+        )
+        assertEquals(14, rows.size)
+        for (row in rows) {
+            File(keep, "cloud-secrets.bin").delete()
+            row.saved?.invoke()
+            allowed = row.consent
+            loads.clear()
+            opened.clear()
+            val repository = repository({ row.to }, doors(row.reachable))
+            assertEquals(row.name, row.check, repository.cannotStart())
+            assertTrue("${row.name}: the check asks for no door", opened.isEmpty())
+            val made = repository.backupTarget(parts, BackupOptions(skipDuplicates = false)) { false }
+            assertEquals(row.name, row.run, why(made))
+            if (made is Repository.Target.Ready) made.target.release()
+            if (row.saved == null) assertTrue(loads.isEmpty()) else assertWiped(row.name)
+            assertEquals("${row.name}: a door is asked for only once nothing saved is in the way", if (row.check == null) 1 else 0, opened.size)
+        }
+    }
+
+    @Test
+    fun aRunHoldsNoLoadedKeyAndItsCodeGoesWithTheTargetAfterAStopToo() {
+        save()
+        val made = ready(repository().backupTarget(parts) { false })
+        val (master, code) = loads.single()
+        assertTrue("the run's keys hold their own copy of the master key", master.all { it == 0.toByte() })
+        assertTrue("the code is in use", CoreKit.codeBytes(code).any { it != 0.toByte() })
+        assertEquals(BackupEnd.Complete, engine(made).run(listOf(phone.add(1))).end)
+        made.release()
+        assertWiped("a run that ended")
+        loads.clear()
+        val stopped = AtomicBoolean(false)
+        val again = ready(repository().backupTarget(parts) { stopped.get() })
+        rig.server.onRequest = { stopped.set(true) }
+        assertEquals(BackupEnd.Stopped, engine(again).run(listOf(phone.add(2)), BackupControl(stop = { stopped.get() })).end)
+        again.release()
+        assertWiped("a stopped run")
+    }
+
+    @Test
+    fun skipDuplicatesOnReadsTheListOverADoorOfItsOwnAndOffReadsNoList() {
+        save()
+        val a = phone.add(1, size = 2500)
+        val first = ready(repository().backupTarget(parts) { false })
+        assertEquals("the run's client and the list's", 2, opened.size)
+        assertNotSame(opened[0], opened[1])
+        // The list is read and its session closed (its door cancelled) before the uploads: the run's own door still answers.
+        assertEquals(BackupEnd.Complete, engine(first).run(listOf(a)).end)
+        first.release()
+        opened.clear()
+        val on = ready(repository().backupTarget(parts) { false })
+        assertEquals("a twin of what the bucket holds is not uploaded again", 1, engine(on).run(listOf(twin(2, a))).duplicates)
+        on.release()
+        opened.clear()
+        val off = ready(repository().backupTarget(parts, BackupOptions(skipDuplicates = false)) { false })
+        assertEquals("no list, so no client for it", 1, opened.size)
+        assertEquals("off: every file is uploaded", 0, engine(off).run(listOf(twin(3, a))).duplicates)
+        off.release()
+        assertEquals(1, opened.size)
+    }
+
+    @Test
+    fun twoRunsOfOneRepositoryHaveDoorsOfTheirOwnSoCancellingOneLeavesTheOtherAnswering() {
+        save()
+        val repository = repository()
+        val one = ready(repository.backupTarget(parts, BackupOptions(skipDuplicates = false)) { false })
+        val two = ready(repository.backupTarget(parts, BackupOptions(skipDuplicates = false)) { false })
+        assertEquals(2, opened.size)
+        assertNotSame(opened[0], opened[1])
+        checkNotNull(opened[0]).cancel()
+        assertEquals(BackupEnd.Complete, engine(two).run(listOf(phone.add(1))).end)
+        assertNotEquals("the cancelled one is done with", BackupEnd.Complete, engine(one).run(listOf(phone.add(2))).end)
+        one.release()
+        two.release()
+    }
+
+    @Test
+    fun theConsentIsReadAtEachCallAndBeforeEveryRequestSoWithdrawingItMidRunStopsTheNextOne() {
+        save()
+        val repository = repository()
+        allowed = false
+        assertEquals(CloudWhy.NOT_ALLOWED, repository.cannotStart())
+        assertEquals(CloudWhy.NOT_ALLOWED, why(repository.backupTarget(parts) { false }))
+        assertTrue("no door without the consent", opened.isEmpty())
+        allowed = true
+        assertNull(repository.cannotStart())
+        val target = ready(repository.backupTarget(parts, BackupOptions(uploads = 1, skipDuplicates = false)) { false })
+        val at = AtomicInteger(-1)
+        rig.server.onRequest = { if (it.method == "PUT" && at.compareAndSet(-1, rig.server.requests.size)) allowed = false }
+        val end = engine(target).run(listOf(phone.add(1), phone.add(2), phone.add(3))).end
+        target.release()
+        assertEquals(BackupEnd.Cloud(CloudWhy.NOT_ALLOWED), end)
+        assertTrue(at.get() > 0)
+        assertEquals("nothing was sent once the consent was withdrawn", at.get(), rig.server.requests.size)
+    }
+}

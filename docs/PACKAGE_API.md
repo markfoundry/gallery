@@ -11,7 +11,7 @@ designed from facts. It is not that design.
   override is listed where it is the package's). A constructor row is one a host can call; a property row of a class with a
   constructor list is one of its `val`/`var` parameters, and a property row shows its type only. A string in a signature reads `"..."`.
 
-1483 declarations a host may call (1456 in `cloudcore`, 27 in `cloudcore-jdk`); 22 held back.
+1505 declarations a host may call (1478 in `cloudcore`, 27 in `cloudcore-jdk`); 22 held back.
 
 ## What a host may call
 
@@ -480,6 +480,28 @@ designed from facts. It is not that design.
 | `cloudcore/com/markfoundry/gallery/backup/cloud/Host.kt` | `Host.doors` | val | `BucketDoors` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/Host.kt` | `Host.consent` | val | `BucketConsent` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/Host.kt` | `Host.log` | val | `CoreLog` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/Repository.kt` | `BackupParts` | class | `class BackupParts(...)` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/Repository.kt` | `BackupParts()` | constructor | `BackupParts(val thumbnails: ThumbnailMaker, val isPrivate: (BackupSource) -> Boolean, val link: () -> Link)` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/Repository.kt` | `BackupParts.thumbnails` | val | `ThumbnailMaker` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/Repository.kt` | `BackupParts.isPrivate` | val | `(BackupSource) -> Boolean` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/Repository.kt` | `BackupParts.link` | val | `() -> Link` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/Repository.kt` | `BackupOptions` | class | `class BackupOptions(...)` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/Repository.kt` | `BackupOptions()` | constructor | `BackupOptions(val uploads: Int = BucketBackupTarget.DEFAULT_UPLOADS, val skipDuplicates: Boolean = true)` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/Repository.kt` | `BackupOptions.uploads` | val | `Int` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/Repository.kt` | `BackupOptions.skipDuplicates` | val | `Boolean` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/Repository.kt` | `Repository` | class | `class Repository internal constructor(...)` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/Repository.kt` | `Repository()` | constructor | `Repository(host: Host, destination: () -> Destination?)` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/Repository.kt` | `Repository.Target` | sealed interface | `interface Target` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/Repository.kt` | `Repository.Target.Ready` | class | `class Ready(...) : Target` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/Repository.kt` | `Repository.Target.Ready()` | constructor | `Ready(val target: KeyedTarget)` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/Repository.kt` | `Repository.Target.Ready.target` | val | `KeyedTarget` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/Repository.kt` | `Repository.Target.Cannot` | class | `class Cannot(...) : Target` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/Repository.kt` | `Repository.Target.Cannot()` | constructor | `Cannot(val why: CloudWhy)` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/Repository.kt` | `Repository.Target.Cannot.why` | val | `CloudWhy` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/Repository.kt` | `Repository.cannotStart` | fun | `fun cannotStart(): CloudWhy?` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/Repository.kt` | `Repository.stamp` | fun | `fun stamp(): String?` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/Repository.kt` | `Repository.backupTarget` | fun | `fun backupTarget(parts: BackupParts, options: BackupOptions = BackupOptions(), stop: () -> Boolean): Target` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/Repository.kt` | `Repository.whyNot` | fun | `fun whyNot(to: Destination?, consent: BucketConsent, saved: CloudSecrets.Saved?): CloudWhy?` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/S3Client.kt` | `S3Error` | class | `class S3Error(...) : IOException("...")` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/S3Client.kt` | `S3Error()` | constructor | `S3Error(val status: Int, val code: String?, val detail: String = "", val serverDateMs: Long? = null)` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/S3Client.kt` | `S3Error.status` | val | `Int` |

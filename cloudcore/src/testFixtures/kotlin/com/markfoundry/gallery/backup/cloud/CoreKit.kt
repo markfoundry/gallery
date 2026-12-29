@@ -9,12 +9,21 @@ import org.json.JSONObject
 /**
  * What tests outside this module read of the format that stays internal: the raw bytes of a code (to see them wiped), a header made
  * from a fixed salt, the keys of one object, the strict readers of an index line, a segment header and the marker, two counters of
- * the bucket target, the library index's caps and parse count, and what a video's source holds. Test fixtures, so a release never
- * holds them.
+ * the bucket target, the library index's caps and parse count, what a video's source holds, and what a repository loaded. Test fixtures,
+ * so a release never holds them.
  */
 object CoreKit {
     /** The raw bytes behind [code]: tests check they are in use during a run and zeroed after it. */
     fun codeBytes(code: CloudCode): ByteArray = code.secret
+
+    /**
+     * A [Repository] that keeps what each of its loads of the saved file read (the master key and the code), so a test sees them wiped after every
+     * result; the file is the one the public constructor reads.
+     */
+    fun watchedRepository(host: Host, destination: () -> Destination?, loads: MutableList<Pair<ByteArray, CloudCode>>): Repository {
+        val file = CloudSecrets(java.io.File(host.keep, RepoFiles.SECRETS), host.wrap)
+        return Repository(host, destination) { file.load()?.also { loads += it.master to it.code } }
+    }
 
     /** [CloudFormat.withSalt]: a header and its key from a salt the test chooses. */
     fun withSalt(ikm: ByteArray, kind: Int, id: ByteArray, salt: ByteArray): CloudFormat.Fresh = CloudFormat.withSalt(ikm, kind, id, salt)
