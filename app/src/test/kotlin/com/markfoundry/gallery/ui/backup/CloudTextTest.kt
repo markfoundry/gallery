@@ -122,10 +122,21 @@ class CloudTextTest {
     }
 
     @Test
+    fun theDuplicatesSwitchSaysOnlyIdenticalFilesAreSkippedInOneLine() {
+        assertEquals("Skip files already backed up", CloudText.DUPLICATES_TITLE)
+        val line = CloudText.DUPLICATES_SUMMARY
+        assertTrue(line, "Only identical files are skipped" in line)
+        assertFalse("one line", '\n' in line)
+        assertFalse("no em dash", '\u2014' in line)
+        assertFalse("no promise of a saving", Regex("""(?i)\b(save|saves|saving|faster|GB)\b""").containsMatchIn(line))
+    }
+
+    @Test
     fun noWordIsAboutRecognisingPeople() {
         val all = listOf(
             CloudText.FORM_INTRO, CloudText.B2_HELP, CloudText.R2_HELP, CloudText.S3_HELP, CloudText.OTHER_HELP, CloudText.CODE_INTRO, CloudText.CODE_ALSO, CloudText.EXISTING_INTRO,
             CloudText.consentBody("h.example.com", "bkt"), CloudText.forgetDialog("x"), CloudText.FORGET_SUMMARY, CloudText.CHARGING_SUMMARY,
+            CloudText.DUPLICATES_TITLE, CloudText.DUPLICATES_SUMMARY,
         )
         // The pattern is a raw string: "\\\\b" in a normal string is a backslash and a b, which matched nothing and let this test pass for any text.
         val about = Regex("""(?i)\b(face|faces|recogni[sz]e|recogni[sz]ing|people|person)\b""")

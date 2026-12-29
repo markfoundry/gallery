@@ -12,7 +12,11 @@ import com.markfoundry.gallery.backup.LedgerFull
 import com.markfoundry.gallery.backup.MediaStoreReader
 import com.markfoundry.gallery.backup.cloud.library.CloudCaches
 import com.markfoundry.gallery.backup.cloud.library.CloudReader
+import com.markfoundry.gallery.backup.cloud.library.DeviceLink
+import com.markfoundry.gallery.backup.cloud.library.LibraryContents
+import com.markfoundry.gallery.backup.cloud.library.LibraryIndex
 import com.markfoundry.gallery.backup.cloud.library.Link
+import com.markfoundry.gallery.backup.cloud.library.SegmentCache
 import com.markfoundry.gallery.backup.cloud.restore.AndroidRestorePhone
 import com.markfoundry.gallery.backup.cloud.restore.RestoreScheduler
 import com.markfoundry.gallery.data.JsonFileState
@@ -59,14 +63,14 @@ object CloudStores {
     /**
      * What goes with the secrets once a setup is kept: the bucket's settings, the backup's destination, the old destination's retry and drive permission. It runs **inside the
      * setup's commit** (on its thread, off the main thread), so it is done whatever the page does meanwhile: a page cancelled by a change of language or font size cannot leave
-     * new secrets under the old destination. "Only while charging" and the saved copies' cap are the user's rules for this phone: setting up another bucket
-     * (Change) does not reset them.
+     * new secrets under the old destination. "Only while charging", the saved copies' cap and "Skip files already backed up" are the user's rules for this phone:
+     * setting up another bucket (Change) does not reset them.
      */
     fun keepNewDestination(context: Context, done: CloudConfig) {
         val app = context.applicationContext
         val backup = BackupStores.config(app)
         val old = backup.flow.value.treeUri
-        config(app).update { done.copy(chargingOnly = it.chargingOnly, savedCapBytes = it.savedCapBytes) }
+        config(app).update { done.copy(chargingOnly = it.chargingOnly, savedCapBytes = it.savedCapBytes, skipDuplicates = it.skipDuplicates) }
         backup.update { it.withCloud(BackupTargetIds.cloud(done.host, done.bucket, done.prefix), done.displayName) }
         // A retry the old destination's run asked for in its last moments: cancelled now that the choice is made (and refused if it comes later: it is bound to its destination).
         BackupScheduler.cancelRetries(app)
@@ -245,8 +249,29 @@ object CloudSession {
             s3, keys, secrets.code, CloudIndex(s3, keys, CloudStores.journal(app), state, stamp = stamp), state,
             AndroidThumbnails(app), { source -> privateFolders.flow.value.isMarked(source.relativePath) }, CloudDestination(config.host, config.bucket, config.prefix),
             uploads = BucketBackupTarget.DEFAULT_UPLOADS,
+            contents = if (config.skipDuplicates) contentsFor(app, config, secrets, keys, stamp, consent, stop) else null,
         )
         return Made.Ready(target)
+    }
+
+    /**
+     * What a run reads to skip files the bucket holds ("Skip files already backed up", docs/CLOUD_BACKUP.md 13.14): the cloud library's index, with its saved list
+     * (`no_backup/cloud-library`, shared with the screens), over a read-only session of the run's own. The session has copies of the keys and the code (it wipes
+     * its own once it has read), and its requests stop with the run's.
+     */
+    private fun contentsFor(app: Context, config: CloudConfig, secrets: CloudSecrets.Saved, keys: CloudKeys, stamp: String, consent: BucketConsent, stop: () -> Boolean): LibraryContents {
+        val credentials = BucketCredentials(secrets.keyId, secrets.secret)
+        val master = keys.master()
+        val own = try {
+            CloudKeys(master)
+        } finally {
+            master.fill(0)
+        }
+        val reader = CloudReader(
+            makeClient = { s, tries -> checkNotNull(client(config, { credentials }, consent, { s() || stop() }, maxTries = tries)) },
+            keys = own, code = secrets.code.copy(), stamp = stamp, targetId = BackupTargetIds.cloud(config.host, config.bucket, config.prefix), link = { DeviceLink.now(app) },
+        )
+        return LibraryContents(reader, LibraryIndex(reader, SegmentCache(File(app.noBackupFilesDir, SegmentCache.ROOT), stamp) { app.noBackupFilesDir.usableSpace }))
     }
 
     sealed interface ReaderMade {

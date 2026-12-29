@@ -139,6 +139,10 @@ object CloudText {
 
     const val CHARGING_TITLE = "Only while charging"
     const val CHARGING_SUMMARY = "Cloud backups wait for an unmetered network (usually Wi-Fi) and for the charger. Turn this off to back up on battery as well."
+
+    /** docs/DEDUP.md section 5: on by default, and only exact copies are skipped. */
+    const val DUPLICATES_TITLE = "Skip files already backed up"
+    const val DUPLICATES_SUMMARY = "Only identical files are skipped: one whose exact bytes are in the bucket already is not sent again."
     const val SHOW_CODE_ROW = "Show the recovery code"
     const val SHOW_CODE_SUMMARY = "Asks for your screen lock first"
     const val FORGET_TITLE = "Stop using this bucket"
