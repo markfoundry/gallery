@@ -244,6 +244,12 @@ object AlbumText {
     /** The album was deleted while the confirm was up: nothing was done. */
     fun mergeGone(name: String): String = "$name is no longer here. Nothing changed."
 
+    /** A folder merge asked while a backup runs: nothing moves. */
+    const val MERGE_BACKUP_RUNNING = "A backup is running. Try again when it has finished."
+
+    /** A folder merge whose system dialog was declined. */
+    const val NOTHING_MOVED = "Nothing moved"
+
     /** A name for a new album: the photos' month or span ("December 2026"), made unique among the user's albums. */
     fun suggestName(items: List<MediaItem>, albums: VirtualAlbums, zone: ZoneId = ZoneId.systemDefault(), locale: Locale = Locale.getDefault()): String {
         val base = Albums.spanLabel(Albums.dateSpan(items), zone, locale)?.takeIf { it.length <= VirtualAlbums.MAX_NAME } ?: "New album"
