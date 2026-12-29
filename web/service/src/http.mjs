@@ -23,18 +23,16 @@ export function createApp({ routes, originSecret, prepare, now, log }) {
     // Without the origin secret nothing exists: the request did not come through CloudFront.
     if (!sameSecret(headers['x-origin-secret'], originSecret)) return reply(404, { error: 'not_found' });
     const path = typeof req.path === 'string' ? req.path : '';
-    let pathMatched = false;
     for (const route of routes) {
       const m = route.re.exec(path);
       if (!m) continue;
-      pathMatched = true;
-      if (route.method !== req.method) continue;
+      if (route.method !== req.method) continue; // a wrong method is the same 404 as an unknown path
       ctx.route = route.name;
       const secrets = await prepare();
       if (route.auth && !route.auth(headers, secrets)) return reply(401, { error: 'unauthorized' });
       return route.run({ id: m[1], body: req.body, nowMs: now(), secrets });
     }
-    return pathMatched ? reply(405, { error: 'method' }) : reply(404, { error: 'not_found' });
+    return reply(404, { error: 'not_found' });
   }
 
   return async function handle(req) {

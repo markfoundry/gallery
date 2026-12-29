@@ -51,7 +51,7 @@ test('without the origin secret nothing exists, not even for the owner, and noth
   assert.equal((await h.pub('GET', `/api/shares/${id}`)).status, 200);
 });
 
-test('anything else is a plain 404 or 405 that never echoes the input', async () => {
+test('anything else is the same plain 404 that never echoes the input', async () => {
   const h = harness();
   const marker = 'zq9marker7x';
   const id = await h.create({ n: 0xabc });
@@ -70,16 +70,17 @@ test('anything else is a plain 404 or 405 that never echoes the input', async ()
   const ownerOdd = [['GET', '/api/owner'], ['GET', '/api/owner/'], ['GET', '/api/owner/ping/'], ['PUT', '/api/owner/shares'], ['GET', `/api/owner/shares/${marker}`], ['PUT', `/api/owner/shares/${id.toUpperCase()}`]];
   for (const [method, path] of ownerOdd) {
     const res = await h.own(method, path, { body: marker });
-    assert.ok([404, 405].includes(res.status), `${method} ${path} ${res.status}`);
+    assert.equal(res.status, 404, `${method} ${path}`);
+    assert.deepEqual(h.json(res), { error: 'not_found' });
   }
   const wrongPublic = [['PUT', `/api/shares/${id}`], ['POST', `/api/shares/${id}`], ['GET', `/api/shares/${id}/urls`], ['HEAD', `/api/shares/${id}`], ['OPTIONS', `/api/shares/${id}`], ['PATCH', `/api/shares/${id}`]];
   for (const [method, path] of wrongPublic) {
     const res = await h.pub(method, path);
-    assert.equal(res.status, 405, `${method} ${path}`);
-    assert.deepEqual(h.json(res), { error: 'method' });
+    assert.equal(res.status, 404, `${method} ${path}`);
+    assert.deepEqual(h.json(res), { error: 'not_found' });
   }
   const wrongOwner = [['POST', '/api/owner/ping'], ['HEAD', '/api/owner/ping'], ['GET', `/api/owner/shares/${id}`], ['POST', `/api/owner/shares/${id}`], ['GET', '/api/owner/shares'], ['POST', '/api/owner/shares']];
-  for (const [method, path] of wrongOwner) assert.equal((await h.own(method, path, { auth: null })).status, 405, `${method} ${path}`);
+  for (const [method, path] of wrongOwner) assert.equal((await h.own(method, path, { auth: null })).status, 404, `${method} ${path}`);
   for (const r of h.seen) assert.ok(!r.body.includes(marker));
 });
 
