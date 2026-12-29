@@ -140,17 +140,23 @@ use std::sync::Mutex;
 
 impl Cloud {
     pub fn new() -> Cloud {
+        let c = Cloud::with_keys(master_of(3), code_of(5));
+        c.write_repo();
+        c
+    }
+
+    /// A rig over an empty bucket with these keys, writing nothing to it (a bucket another port wrote is loaded next).
+    pub fn with_keys(master: [u8; 32], code: [u8; 16]) -> Cloud {
         let bucket = MemBucket::new(HOST, BUCKET);
-        let master = master_of(3);
         let keys = Arc::new(RunKeys::new(&master));
         let target_id = gcb_engine::backup::target::target_id(HOST, BUCKET, "");
         let stamp = keys.cloud.stamp(&target_id);
         let clock = Arc::new(ManualClock::new(bucket.now_ms()));
-        let c = Cloud {
+        Cloud {
             bucket,
             keep: Arc::new(MemStore::new()),
             master,
-            code: code_of(5),
+            code,
             keys,
             clock,
             rng: Arc::new(SeqRng::default()),
@@ -160,9 +166,7 @@ impl Cloud {
             cancel: Mutex::new(Cancel::new()),
             target_id,
             stamp,
-        };
-        c.write_repo();
-        c
+        }
     }
 
     /// What setup writes: `repo.json` and the key object.
