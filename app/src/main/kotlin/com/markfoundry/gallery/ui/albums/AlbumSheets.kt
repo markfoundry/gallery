@@ -60,6 +60,7 @@ import com.markfoundry.gallery.ui.components.dot.ModalBottomSheet
 import com.markfoundry.gallery.ui.components.dot.dotCase
 import com.markfoundry.gallery.ui.components.dot.monoIfDot
 import com.markfoundry.gallery.ui.components.segmentShape
+import com.markfoundry.gallery.ui.privacy.PrivateBlur
 import com.markfoundry.gallery.ui.theme.GalleryShape
 import com.markfoundry.gallery.ui.theme.LocalUiStyle
 import com.markfoundry.gallery.ui.theme.Spacing
@@ -68,7 +69,8 @@ import com.markfoundry.gallery.ui.theme.isDot
 /**
  * The sheets and dialogs of [AlbumHub] (design 5.6, 5.7, 5.10, 5.18): the "Add to album" picker (most recently used
  * albums first, "New album" on top), the new album name, the folder picker for Move and Copy (pick a folder or make
- * one), and the Move to Vault confirm. Placed once, by the shell.
+ * one), the Move to Vault confirm, and the picker and confirm of "Merge into another album" (b46). Placed once, by the
+ * shell.
  */
 @Composable
 fun AlbumHubSheets(hub: AlbumHub, vm: LibraryViewModel) {
@@ -146,12 +148,44 @@ fun AlbumHubSheets(hub: AlbumHub, vm: LibraryViewModel) {
             },
             dismissButton = { TextButton(onClick = { hub.ask = null }) { Text(dotCase("Cancel")) } },
         )
+        is AlbumAsk.MergePick -> {
+            // The user's albums most recently used first, as "Add to album" lists them; folders as the Library has them.
+            val all = remember(folders, hub.mine, albums) {
+                val shown = hub.mine.orEmpty().associateBy { it.key }
+                folders + albums.recentFirst().mapNotNull { shown[it.key] }
+            }
+            val source = all.firstOrNull { it.key == ask.source }
+            if (source == null) {
+                LaunchedEffect(ask) { hub.ask = null }
+                return
+            }
+            MergePickSheet(
+                source = source,
+                choices = remember(source, all) { MergeTargets.choices(source, all) },
+                prefs = prefs,
+                onPick = { target -> hub.ask = AlbumAsk.MergeConfirm(source, target) },
+                onDismiss = { hub.ask = null },
+            )
+        }
+        is AlbumAsk.MergeConfirm -> {
+            val trashed by vm.trashed.collectAsStateWithLifecycle()
+            val facts = MergeFacts.of(ask.source, ask.target, prefs, PrivateBlur.current, trashed)
+            MergeConfirmDialog(
+                title = AlbumText.mergeTitle(ask.source.items, facts.from, facts.into),
+                lines = AlbumText.mergeLines(facts),
+                onDismiss = { hub.ask = null },
+                onConfirm = {
+                    hub.ask = null
+                    hub.confirmMerge(ask.source, ask.target, folders)
+                },
+            )
+        }
     }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun PickerSheet(onDismiss: () -> Unit, tall: Boolean, content: androidx.compose.foundation.lazy.LazyListScope.() -> Unit) {
+internal fun PickerSheet(onDismiss: () -> Unit, tall: Boolean, content: androidx.compose.foundation.lazy.LazyListScope.() -> Unit) {
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = !tall),
@@ -168,7 +202,7 @@ private fun PickerSheet(onDismiss: () -> Unit, tall: Boolean, content: androidx.
 }
 
 @Composable
-private fun SheetTitle(title: String, count: Int) {
+internal fun SheetTitle(title: String, count: Int) {
     Column(Modifier.padding(start = Spacing.xs, end = Spacing.xs, bottom = Spacing.sm)) {
         if (LocalUiStyle.current.isDot) {
             DotHeading(title)
@@ -180,7 +214,7 @@ private fun SheetTitle(title: String, count: Int) {
 }
 
 /** Rows a sheet shows before it opens tall. */
-private const val SHORT_LIST = 5
+internal const val SHORT_LIST = 5
 
 @Composable
 private fun AddToAlbumSheet(rows: List<PickerRow>, count: Int, onNew: () -> Unit, onPick: (PickerRow) -> Unit, onDismiss: () -> Unit) {

@@ -28,8 +28,10 @@ import com.markfoundry.gallery.data.OrganizeStores
 import com.markfoundry.gallery.domain.Album
 import com.markfoundry.gallery.domain.AlbumAdd
 import com.markfoundry.gallery.domain.AlbumMember
+import com.markfoundry.gallery.domain.AlbumMerge
 import com.markfoundry.gallery.domain.AlbumPrefs
 import com.markfoundry.gallery.domain.RecentlyDeleted
+import com.markfoundry.gallery.log.Log
 import com.markfoundry.gallery.domain.VirtualAlbum
 import com.markfoundry.gallery.domain.VirtualAlbums
 import java.util.UUID
@@ -50,19 +52,28 @@ internal sealed interface AlbumAsk {
     data class Folder(val items: List<MediaItem>, val move: Boolean, val onDone: () -> Unit) : AlbumAsk
     data class NewFolder(val items: List<MediaItem>, val move: Boolean, val onDone: () -> Unit) : AlbumAsk
     data class Vault(val items: List<MediaItem>, val from: String?, val virtual: Boolean) : AlbumAsk
+
+    /** "Merge into another album" (b46): the picker for the album with key [source]. */
+    data class MergePick(val source: String) : AlbumAsk
+
+    /** The confirm of merging [source] into [target], as they were when picked. */
+    data class MergeConfirm(val source: Album, val target: Album) : AlbumAsk
 }
 
 /** A deleted album of the user's own and what Undo needs to put it back as it was. */
 data class DeletedAlbum(val album: VirtualAlbum, val index: Int, val prefsBefore: AlbumPrefs)
+
+/** A merge of two albums of the user's own and what Undo needs to put both back as they were. */
+data class MergedAlbums(val change: AlbumMerge, val prefsBefore: AlbumPrefs)
 
 /**
  * The albums the user makes, for every screen (one per shell, read through [LocalAlbumHub]):
  * - [mine]: those albums as the Library shows them (members in the library, newest first), kept up to date off the
  *   main thread whenever the library or the albums change;
  * - the changes screens make to them (create, add, remove, rename, cover, delete), each with what its Undo needs;
- * - "Add to album", "Move to folder", "Copy to folder" and the album-level "Move to Vault": their sheets and
- *   dialogs ([AlbumHubSheets]), the writes (through [MediaActions]) and the snackbars (the shell's host, so they show
- *   over any screen).
+ * - "Add to album", "Move to folder", "Copy to folder" and the album-level "Move to Vault" and "Merge into another
+ *   album": their sheets and dialogs ([AlbumHubSheets]), the writes (through [MediaActions]) and the snackbars (the
+ *   shell's host, so they show over any screen).
  * Deleting an album or taking a photo out of one never touches a file.
  */
 @Stable
@@ -140,6 +151,59 @@ class AlbumHub internal constructor(
         prefs.update { it.unforget(deleted.album.key, deleted.prefsBefore) }
     }
 
+    /** "Merge into another album" from [source]'s options: the picker, then the confirm (b46). */
+    fun mergeAlbum(source: Album) {
+        ask = AlbumAsk.MergePick(source.key)
+    }
+
+    /**
+     * Merges the album [from] into [into] ([VirtualAlbums.merge]) and drops the source's pin, row card, hiding and view;
+     * the target keeps its own. Null when either is gone: nothing changed.
+     */
+    fun merge(from: String, into: String): MergedAlbums? {
+        val before = prefs.flow.value
+        val change = change { it.merge(from, into, now()) } ?: return null
+        prefs.update { it.forget(from) }
+        return MergedAlbums(change, before)
+    }
+
+    fun unmerge(merged: MergedAlbums) {
+        store.update { it.unmerge(merged.change) }
+        prefs.update { it.unforget(merged.change.source.key, merged.prefsBefore) }
+    }
+
+    /**
+     * The confirmed merge of [source] into [target] (b46). Albums of the user's own merge in their store, with Undo. A
+     * folder's files move through [transfer] as "Move to folder" moves them (its system dialog, progress, Cancel and
+     * words; a move has no Undo), taken from [folders] (the device folders now). An album gone since the picker changes
+     * nothing and says so.
+     */
+    internal fun confirmMerge(source: Album, target: Album, folders: List<Album>) {
+        val names = prefs.flow.value
+        val from = names.nameOf(source)
+        val into = names.nameOf(target)
+        if (source.virtual) {
+            val merged = merge(source.key, target.key)
+            if (merged == null) {
+                Log.i(TAG, "merge: refused, an album of the user's own is gone")
+                notify(AlbumText.mergeGone(if (store.flow.value.byKey(target.key) == null) into else from))
+            } else {
+                Log.i(TAG, "merge: ${merged.change.source.members.size} members, ${merged.change.added.size} new to the target")
+                notify(AlbumText.merged(from, into), UNDO) { unmerge(merged) }
+            }
+            return
+        }
+        val now = folders.firstOrNull { it.key == source.key }
+        val there = folders.firstOrNull { it.key == target.key }
+        if (now == null || there == null) {
+            Log.i(TAG, "merge: refused, a folder is gone")
+            notify(AlbumText.mergeGone(if (there == null) into else from))
+            return
+        }
+        Log.i(TAG, "merge: ${now.items.size} files to move")
+        transfer(now.items, there.path, into, move = true)
+    }
+
     /** Runs [op] on the store inside its lock and hands back what it said. */
     private fun <R> change(op: (VirtualAlbums) -> Pair<VirtualAlbums, R>): R {
         var out: Any? = null
@@ -215,6 +279,7 @@ class AlbumHub internal constructor(
     }
 
     internal companion object {
+        private const val TAG = "AlbumHub"
         const val UNDO = ActionStatus.UNDO
         const val CANCEL = ActionStatus.CANCEL
 
