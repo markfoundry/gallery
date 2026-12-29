@@ -5,7 +5,9 @@ import com.markfoundry.gallery.data.DateKey
 import com.markfoundry.gallery.data.DateOverrides
 import com.markfoundry.gallery.data.SameFile
 import com.markfoundry.gallery.domain.AlbumMember
+import com.markfoundry.gallery.domain.AlbumMerge
 import com.markfoundry.gallery.domain.MemoryPrefs
+import com.markfoundry.gallery.domain.VirtualAlbum
 import com.markfoundry.gallery.domain.VirtualAlbums
 
 /**
@@ -128,6 +130,18 @@ object AlbumRemap {
             album.copy(members = members, coverId = album.coverId?.let { id -> byOld[id]?.newId ?: id })
         }
         return if (changed) VirtualAlbums(albums) else a
+    }
+
+    /** One album an Undo holds (a deleted one), moved the same way. */
+    fun apply(album: VirtualAlbum, changes: List<IdChange>): VirtualAlbum = apply(VirtualAlbums(listOf(album)), changes).albums.single()
+
+    /** What a merge's Undo holds, moved the same way, so it matches the albums as they are now ([VirtualAlbums.unmerge]). */
+    fun apply(merge: AlbumMerge, changes: List<IdChange>): AlbumMerge {
+        if (changes.isEmpty()) return merge
+        val before = apply(merge.before, changes)
+        val after = apply(merge.after, changes)
+        val had = before.members.mapTo(HashSet()) { it.id }
+        return merge.copy(source = apply(merge.source, changes), before = before, after = after, added = after.members.map { it.id }.filterNot { it in had })
     }
 }
 

@@ -32,7 +32,8 @@ internal object BuiltInRemaps {
             if (registered) return
             val app = context.applicationContext
             MediaIdRemap.register(store("dates") { ch -> DateOverrideStore.get(app).remap { DateRemap.apply(it, ch) } })
-            MediaIdRemap.register(store("albums") { ch -> OrganizeStores.virtualAlbums(app).onChange { AlbumRemap.apply(it, ch) } })
+            // Recorded with the write, so an album Undo held meanwhile (a merge's, a delete's) follows the photo too.
+            MediaIdRemap.register(store("albums") { ch -> AlbumIdJournal.shared.recording(ch) { OrganizeStores.virtualAlbums(app).onChange { AlbumRemap.apply(it, ch) } } })
             MediaIdRemap.register(store("memory covers") { ch -> MemoriesHub.prefs(app).onChange { MemoryCoverRemap.apply(it, ch) } })
             MediaIdRemap.register(PeopleRemap(app, HeicLibrary(app)::versionOf))
             MediaIdRemap.register(TagsRemap(app))
