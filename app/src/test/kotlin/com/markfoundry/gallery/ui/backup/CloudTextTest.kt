@@ -132,11 +132,21 @@ class CloudTextTest {
     }
 
     @Test
+    fun withoutPhotoLocationsTheSwitchSaysOnceThatCopiesFromAnotherPhoneAreNotRecognised() {
+        assertEquals("with the permission, the one line", CloudText.DUPLICATES_SUMMARY, CloudText.duplicatesSummary(on = true, placesHidden = false))
+        assertEquals("off, nothing more", CloudText.DUPLICATES_SUMMARY, CloudText.duplicatesSummary(on = false, placesHidden = true))
+        val missing = CloudText.duplicatesSummary(on = true, placesHidden = true)
+        assertEquals(listOf(CloudText.DUPLICATES_SUMMARY, CloudText.DUPLICATES_NO_LOCATIONS), missing.lines())
+        assertEquals("Copies from your other phone will not be recognised until you allow Photo locations in the app's settings.", CloudText.DUPLICATES_NO_LOCATIONS)
+        assertFalse("no em dash", '\u2014' in missing)
+    }
+
+    @Test
     fun noWordIsAboutRecognisingPeople() {
         val all = listOf(
             CloudText.FORM_INTRO, CloudText.B2_HELP, CloudText.R2_HELP, CloudText.S3_HELP, CloudText.OTHER_HELP, CloudText.CODE_INTRO, CloudText.CODE_ALSO, CloudText.EXISTING_INTRO,
             CloudText.consentBody("h.example.com", "bkt"), CloudText.forgetDialog("x"), CloudText.FORGET_SUMMARY, CloudText.CHARGING_SUMMARY,
-            CloudText.DUPLICATES_TITLE, CloudText.DUPLICATES_SUMMARY,
+            CloudText.DUPLICATES_TITLE, CloudText.DUPLICATES_SUMMARY, CloudText.DUPLICATES_NO_LOCATIONS,
         )
         // The pattern is a raw string: "\\\\b" in a normal string is a backslash and a b, which matched nothing and let this test pass for any text.
         val about = Regex("""(?i)\b(face|faces|recogni[sz]e|recogni[sz]ing|people|person)\b""")

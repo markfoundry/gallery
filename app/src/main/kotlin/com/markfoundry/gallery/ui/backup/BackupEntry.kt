@@ -476,7 +476,7 @@ private fun BackupPage(
                             role = Role.Switch,
                             semantics = { toggleableState = ToggleableState(cloud.skipDuplicates) },
                         ) {
-                            RowContent(title = CloudText.DUPLICATES_TITLE, supporting = CloudText.DUPLICATES_SUMMARY) { SettingSwitch(cloud.skipDuplicates, enabled = true, onChange = null) }
+                            RowContent(title = CloudText.DUPLICATES_TITLE, supporting = CloudText.duplicatesSummary(cloud.skipDuplicates, placesHidden)) { SettingSwitch(cloud.skipDuplicates, enabled = true, onChange = null) }
                         }
                     }
                     item(key = "cloud-code") {
