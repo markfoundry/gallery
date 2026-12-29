@@ -573,9 +573,10 @@ they need through `HarnessKit`). What has no user outside `cloudcore/` is plain 
 `BucketConsent`, `ShareConsent`, `SourceReader`, `BackupLedger`, `SecretWrap`, `CoreLog`, `PhoneSide`, `ThumbnailMaker`); the engine a run
 drives itself (`BackupEngine`, `BackupControl`, `KeyedTarget`); and the data types that cross (design 2.7: setup results and `CloudWhy`,
 the backup's records and ends, the library's state, rows, thumbnails and originals, the restore's state and checks, the share list's records
-and the site). The consent rule is one per facade: a setup's attempt asks `Host.consent` before every request itself; everything a
-`Repository` makes reads it when it is made and leaves every request to the door, which must ask it again (`BucketGateway` and
-`ShareGateway` do). Still public for the app or its debug harnesses, and held back in a later step: `CloudSecrets` (the Back up page reads
+and the site). The consent rule is one per facade: a setup's attempt asks `Host.consent` before every request itself; a run and every
+session a `Repository` opens read `Host.consent` when made (`cannotStart`, `stamp` and `savedCopies` too), and every bucket request is
+left to the door, which must ask it again (`BucketGateway` does). The share service has a consent of its own, the share site's:
+`ShareLinks` hands it to the `ShareDoors`, and `ShareGateway` asks it before every request. Still public for the app or its debug harnesses, and held back in a later step: `CloudSecrets` (the Back up page reads
 the recovery code and the key's presence), `CloudState` (the backup status's lost ids), `ShareManifest`'s limits, `ShareSiteStore.FILE`, `UploadSlots.SMALL_BELOW`,
 and what the restore harness builds its own engine from (`BucketReader`, `RestoreEngine`, `RestoreQueueFile` and its data, `LedgerOf`,
 `ChunkedObject`, `CloudChunks`). The package keeps its rules in its
