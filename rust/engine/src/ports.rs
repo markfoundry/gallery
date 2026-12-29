@@ -173,6 +173,12 @@ pub trait Transport: Send + Sync {
     fn cancel_all(&self);
 }
 
+/// A new `Transport` for each door (Kotlin: each gateway gets a `JdkTransport` of its own), so a door's cancel closes only
+/// its own client's connections and never another run's.
+pub trait Transports: Send + Sync {
+    fn open(&self) -> Arc<dyn Transport>;
+}
+
 /// Whether the user allowed this host and bucket. Asked before every request, so withdrawing consent stops the next one.
 pub trait Consent: Send + Sync {
     fn allows(&self, host: String, bucket: String) -> bool;

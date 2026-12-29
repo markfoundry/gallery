@@ -14,6 +14,8 @@ who owns which file.
 | `ffi` (`rust/ffi`) | The UniFFI layer: mirrors each engine port as a `with_foreign` trait and each facade as an exported object, adapting 1:1. Stays thin. | `gcb-core`, later `gcb-engine` |
 | `host`, `wasm`, `bindgen` | As before (interop binary, web reader, UniFFI generator). | `gcb-core` |
 
+Engine dependency note (S3): `gcb-engine` also takes `aes-gcm` (workspace version, already in the lock through `gcb-core`) for the phone-only journal records, which are Kotlin `Gcm` (`nonce || ciphertext || tag`) and not a container `gcb-core` exports.
+
 Why a second crate: `gcb-core` stays the small, audited format layer the wasm reader ships, with no threads and no ports; the
 engine has threads, state and ports. The engine's test fixtures live in `gcb-engine` behind the `testkit` feature (the crate's own
 dev-dependency turns it on, as `gcb-core` does with `fixed-salt`), so unit tests and integration tests see one copy of `Door`.
@@ -125,6 +127,7 @@ traits need: the `ffi` crate declares a mirror trait per port with `#[uniffi::ex
 | `ShareDoors` | ShareDoors | `open(host) -> Option<Transport>`: the host's socket to the share service, one per operation (S5, 03:15: the engine's `ShareGateway` adds the consent, the four owner calls and the claim header, as `Door` does over `Transport`). |
 | `Door` | BucketDoor | `host`, `bucket`, `send(Call) -> Result<Response, NetError>`, `now_ms`, `adjust_clock`, `cancel`. Implemented by the engine's `bucket::gateway::Gateway` (shipped) and `testkit::MemDoor` (tests); a host never implements it. |
 | `Transport` | BucketTransport, JdkTransport | `send(HttpRequest)`, `cancel_all`. The only port that opens a socket: on Android the app's `net/` code. |
+| `Transports` | (CloudStores: a `JdkTransport` per gateway) | `open() -> Transport`, one per door, so `GatewayDoors` gives each client a transport of its own and a door's cancel ends only its calls (S1 added). |
 | `Consent` | BucketConsent | `allows(host, bucket)`, asked before every call. |
 | `ShareDoor` | ShareDoor | `host`, `send(method, path, body)`, `cancel`. Implemented by the engine's `share::gateway::ShareGateway` (shipped) and fakes; a host never implements it. |
 | `Clock` | (System.currentTimeMillis, Thread.sleep) | `now_ms`, `sleep_ms(ms, Arc<Cancel>)`. Waiting is a port so a back-off costs a test nothing. |
@@ -155,7 +158,12 @@ which ends a call in flight (`Gateway` calls `Transport::cancel_all`). Host call
 `CloudWhy` (13 variants, Kotlin `CloudWhy`), `CloudError` (what a bucket call ends in: `Unavailable(CloudWhy)`, `Transient`,
 `Missing`, `BadAnswer`, `Stopped`, `Format(gcb_core::Error)`), `BackupEnd` (with `Cloud(CloudWhy)` and `Refused { needed, free }`),
 `OpenWhy`, `RestoreWhy`, `RestoreRefusal`, `RestoreStatus`, `RestoreNetwork`, plus `ports::NetError` and `ports::PortError`.
-A stream that needs another variant adds it in its own commit with a line here.
+A stream that needs another variant adds it in its own commit with a line here. S3 added `BackupEnd::NoLibraryAccess` (Kotlin has it; a saved ending of it must read back).
+
+- S1 added `CloudError::Refused { status, code }` (a 4xx or 501 that ends neither the run nor the page: `refused()`, the 416 of
+  a ranged read, `NoSuchUpload`) and `CloudError::TooLarge` (an answer past the call's limit, Kotlin code `TooLarge`).
+  `bucket::errors::is_transient` is Kotlin `CloudErrors.isTransient`; `BadAnswer(bucket::errors::CHECKSUM_MISMATCH)` is a write
+  whose ETag never matched.
 
 - S5: `RestoreStatus` has all eleven Kotlin values (the queue file names them); `PortError::NoLocationAccess` (Kotlin
   `NoLocationAccess`, from `PhoneSide::hash`); `PhoneRow` gains `generation`, `taken_ms`, `video`, `untyped` (no `uri`, as
@@ -191,7 +199,10 @@ All plain objects handed out as `Arc`, `Send + Sync`, with interior mutability, 
   `BackupParts`.
 - `destination::Destination` (with `target_id`) and the typed-input checks (`endpoint_host`, `bucket_name`, `folder_prefix`,
   `region`).
-- `setup::bucket_setup::{BucketSetup, SetupAttempt, SetupKeys, Held, Found, Opened}`.
+- `setup::bucket_setup::{BucketSetup, SetupAttempt, SetupKeys, Held, Opened}` with Kotlin's steps (S2): `attempt(to, access) -> Option`,
+  `probe -> cloud_setup::Probe`, `new_keys`, `create(keys, live)`, `open(&CloudCode)` (the host parses the typed code first with
+  `setup::code::CloudCode::parse`, so a Vault code is told apart), `write_marker(keys, live)`, `held_before(keys)`, `keep(keys)`. The
+  skeleton's `look`/`make`/`save` are gone: `make` would have written before the code was confirmed (CLOUD_BACKUP.md section 6).
 - `library::visit::{LibraryVisit, LibraryHost}`, `library::rows::{LibraryState, LibraryRows, LibraryRow, PhonePlace,
   LibraryHealth}`, `ThumbResult`, `OpenResult`, `ChunkSource`.
 - `restore::job::{RestoreJob, RestoreState, RestoreRun}`.
