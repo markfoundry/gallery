@@ -1,0 +1,956 @@
+{
+  "about": "Format 2 index views at a clock (docs/CLOUD_DELETE.md sections 3.3 to 3.5). segments: in listing order, each the lines of one segment's plaintext (joined with one \\n) or null for a segment that does not open. live, held and due are sorted by id; purgeable is the due ids when no damage is counted, else empty; holders gives the live ids whose merged h256 is each hash. Integers are decimal strings. Written by hand.",
+  "cases": [
+    {
+      "name": "no tombstone: a version 1 index reads as before",
+      "now": "1000",
+      "segments": [
+        [
+          "{\"seg\":1,\"seq\":1,\"replaces\":[]}",
+          "{\"v\":1,\"id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"n\":\"a.jpg\",\"s\":10,\"at\":100,\"h256\":\"1111111111111111111111111111111111111111111111111111111111111111\"}",
+          "{\"v\":1,\"id\":\"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\",\"n\":\"b.jpg\",\"s\":10,\"at\":100}"
+        ]
+      ],
+      "live": [
+        {"id":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","at":"100","n":"a.jpg","h256":"1111111111111111111111111111111111111111111111111111111111111111"},
+        {"id":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","at":"100","n":"b.jpg","h256":null}
+      ],
+      "held": [],
+      "due": [],
+      "damage": {"unreadable":0,"gaps":0,"badLines":0},
+      "purgeable": [],
+      "holders": {"1111111111111111111111111111111111111111111111111111111111111111":["aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"]}
+    },
+    {
+      "name": "a tombstone later than the entry, before its purge time: held",
+      "now": "1000",
+      "segments": [
+        [
+          "{\"seg\":1,\"seq\":1,\"replaces\":[]}",
+          "{\"v\":1,\"id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"n\":\"a.jpg\",\"s\":10,\"at\":100,\"h256\":\"1111111111111111111111111111111111111111111111111111111111111111\"}"
+        ],
+        [
+          "{\"seg\":1,\"seq\":2,\"replaces\":[]}",
+          "{\"v\":2,\"k\":\"del\",\"id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"at\":200,\"pa\":5000}"
+        ]
+      ],
+      "live": [],
+      "held": [
+        {"id":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","at":"200","pa":"5000"}
+      ],
+      "due": [],
+      "damage": {"unreadable":0,"gaps":0,"badLines":0},
+      "purgeable": [],
+      "holders": {"1111111111111111111111111111111111111111111111111111111111111111":[]}
+    },
+    {
+      "name": "the same index after its purge time: due",
+      "now": "6000",
+      "segments": [
+        [
+          "{\"seg\":1,\"seq\":1,\"replaces\":[]}",
+          "{\"v\":1,\"id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"n\":\"a.jpg\",\"s\":10,\"at\":100,\"h256\":\"1111111111111111111111111111111111111111111111111111111111111111\"}"
+        ],
+        [
+          "{\"seg\":1,\"seq\":2,\"replaces\":[]}",
+          "{\"v\":2,\"k\":\"del\",\"id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"at\":200,\"pa\":5000}"
+        ]
+      ],
+      "live": [],
+      "held": [],
+      "due": [
+        {"id":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","at":"200","pa":"5000"}
+      ],
+      "damage": {"unreadable":0,"gaps":0,"badLines":0},
+      "purgeable": ["aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"]
+    },
+    {
+      "name": "a purge time equal to now is due",
+      "now": "5000",
+      "segments": [
+        [
+          "{\"seg\":1,\"seq\":1,\"replaces\":[]}",
+          "{\"v\":1,\"id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"n\":\"a.jpg\",\"s\":10,\"at\":100,\"h256\":\"1111111111111111111111111111111111111111111111111111111111111111\"}"
+        ],
+        [
+          "{\"seg\":1,\"seq\":2,\"replaces\":[]}",
+          "{\"v\":2,\"k\":\"del\",\"id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"at\":200,\"pa\":5000}"
+        ]
+      ],
+      "live": [],
+      "held": [],
+      "due": [
+        {"id":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","at":"200","pa":"5000"}
+      ],
+      "damage": {"unreadable":0,"gaps":0,"badLines":0},
+      "purgeable": ["aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"]
+    },
+    {
+      "name": "a purge time one after now is held",
+      "now": "4999",
+      "segments": [
+        [
+          "{\"seg\":1,\"seq\":1,\"replaces\":[]}",
+          "{\"v\":1,\"id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"n\":\"a.jpg\",\"s\":10,\"at\":100,\"h256\":\"1111111111111111111111111111111111111111111111111111111111111111\"}"
+        ],
+        [
+          "{\"seg\":1,\"seq\":2,\"replaces\":[]}",
+          "{\"v\":2,\"k\":\"del\",\"id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"at\":200,\"pa\":5000}"
+        ]
+      ],
+      "live": [],
+      "held": [
+        {"id":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","at":"200","pa":"5000"}
+      ],
+      "due": [],
+      "damage": {"unreadable":0,"gaps":0,"badLines":0},
+      "purgeable": []
+    },
+    {
+      "name": "put back: a later entry beats the tombstone",
+      "now": "6000",
+      "segments": [
+        [
+          "{\"seg\":1,\"seq\":1,\"replaces\":[]}",
+          "{\"v\":1,\"id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"n\":\"a.jpg\",\"s\":10,\"at\":100,\"h256\":\"1111111111111111111111111111111111111111111111111111111111111111\"}"
+        ],
+        [
+          "{\"seg\":1,\"seq\":2,\"replaces\":[]}",
+          "{\"v\":2,\"k\":\"del\",\"id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"at\":200,\"pa\":5000}"
+        ],
+        [
+          "{\"seg\":1,\"seq\":3,\"replaces\":[]}",
+          "{\"v\":1,\"id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"n\":\"a.jpg\",\"s\":10,\"at\":201,\"h256\":\"1111111111111111111111111111111111111111111111111111111111111111\"}"
+        ]
+      ],
+      "live": [
+        {"id":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","at":"201","n":"a.jpg","h256":"1111111111111111111111111111111111111111111111111111111111111111"}
+      ],
+      "held": [],
+      "due": [],
+      "damage": {"unreadable":0,"gaps":0,"badLines":0},
+      "purgeable": [],
+      "holders": {"1111111111111111111111111111111111111111111111111111111111111111":["aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"]}
+    },
+    {
+      "name": "a tie between an entry and a tombstone goes to the entry",
+      "now": "6000",
+      "segments": [
+        [
+          "{\"seg\":1,\"seq\":1,\"replaces\":[]}",
+          "{\"v\":1,\"id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"n\":\"a.jpg\",\"s\":10,\"at\":200,\"h256\":\"1111111111111111111111111111111111111111111111111111111111111111\"}"
+        ],
+        [
+          "{\"seg\":1,\"seq\":2,\"replaces\":[]}",
+          "{\"v\":2,\"k\":\"del\",\"id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"at\":200,\"pa\":5000}"
+        ]
+      ],
+      "live": [
+        {"id":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","at":"200","n":"a.jpg","h256":"1111111111111111111111111111111111111111111111111111111111111111"}
+      ],
+      "held": [],
+      "due": [],
+      "damage": {"unreadable":0,"gaps":0,"badLines":0},
+      "purgeable": []
+    },
+    {
+      "name": "the same tie with the tombstone listed first",
+      "now": "6000",
+      "segments": [
+        [
+          "{\"seg\":1,\"seq\":1,\"replaces\":[]}",
+          "{\"v\":2,\"k\":\"del\",\"id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"at\":200,\"pa\":5000}"
+        ],
+        [
+          "{\"seg\":1,\"seq\":2,\"replaces\":[]}",
+          "{\"v\":1,\"id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"n\":\"a.jpg\",\"s\":10,\"at\":200,\"h256\":\"1111111111111111111111111111111111111111111111111111111111111111\"}"
+        ]
+      ],
+      "live": [
+        {"id":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","at":"200","n":"a.jpg","h256":"1111111111111111111111111111111111111111111111111111111111111111"}
+      ],
+      "held": [],
+      "due": [],
+      "damage": {"unreadable":0,"gaps":0,"badLines":0},
+      "purgeable": []
+    },
+    {
+      "name": "the same tie inside one segment, the tombstone first",
+      "now": "6000",
+      "segments": [
+        [
+          "{\"seg\":1,\"seq\":1,\"replaces\":[]}",
+          "{\"v\":2,\"k\":\"del\",\"id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"at\":200,\"pa\":5000}",
+          "{\"v\":1,\"id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"n\":\"a.jpg\",\"s\":10,\"at\":200}"
+        ]
+      ],
+      "live": [
+        {"id":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","at":"200","n":"a.jpg","h256":null}
+      ],
+      "held": [],
+      "due": [],
+      "damage": {"unreadable":0,"gaps":0,"badLines":0},
+      "purgeable": []
+    },
+    {
+      "name": "a tombstone earlier than the entry deletes nothing (a clock behind)",
+      "now": "6000",
+      "segments": [
+        [
+          "{\"seg\":1,\"seq\":1,\"replaces\":[]}",
+          "{\"v\":1,\"id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"n\":\"a.jpg\",\"s\":10,\"at\":300}"
+        ],
+        [
+          "{\"seg\":1,\"seq\":2,\"replaces\":[]}",
+          "{\"v\":2,\"k\":\"del\",\"id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"at\":200,\"pa\":250}"
+        ]
+      ],
+      "live": [
+        {"id":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","at":"300","n":"a.jpg","h256":null}
+      ],
+      "held": [],
+      "due": [],
+      "damage": {"unreadable":0,"gaps":0,"badLines":0},
+      "purgeable": []
+    },
+    {
+      "name": "Erase now: a later tombstone wins even with an earlier purge time",
+      "now": "1000",
+      "segments": [
+        [
+          "{\"seg\":1,\"seq\":1,\"replaces\":[]}",
+          "{\"v\":1,\"id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"n\":\"a.jpg\",\"s\":10,\"at\":100}"
+        ],
+        [
+          "{\"seg\":1,\"seq\":2,\"replaces\":[]}",
+          "{\"v\":2,\"k\":\"del\",\"id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"at\":200,\"pa\":5000}"
+        ],
+        [
+          "{\"seg\":1,\"seq\":3,\"replaces\":[]}",
+          "{\"v\":2,\"k\":\"del\",\"id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"at\":300,\"pa\":300}"
+        ]
+      ],
+      "live": [],
+      "held": [],
+      "due": [
+        {"id":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","at":"300","pa":"300"}
+      ],
+      "damage": {"unreadable":0,"gaps":0,"badLines":0},
+      "purgeable": ["aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"]
+    },
+    {
+      "name": "two tombstones: the later one wins when it holds longer",
+      "now": "1000",
+      "segments": [
+        [
+          "{\"seg\":1,\"seq\":1,\"replaces\":[]}",
+          "{\"v\":1,\"id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"n\":\"a.jpg\",\"s\":10,\"at\":100}"
+        ],
+        [
+          "{\"seg\":1,\"seq\":2,\"replaces\":[]}",
+          "{\"v\":2,\"k\":\"del\",\"id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"at\":200,\"pa\":300}"
+        ],
+        [
+          "{\"seg\":1,\"seq\":3,\"replaces\":[]}",
+          "{\"v\":2,\"k\":\"del\",\"id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"at\":300,\"pa\":5000}"
+        ]
+      ],
+      "live": [],
+      "held": [
+        {"id":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","at":"300","pa":"5000"}
+      ],
+      "due": [],
+      "damage": {"unreadable":0,"gaps":0,"badLines":0},
+      "purgeable": []
+    },
+    {
+      "name": "two tombstones with one time: the larger purge time wins",
+      "now": "1000",
+      "segments": [
+        [
+          "{\"seg\":1,\"seq\":1,\"replaces\":[]}",
+          "{\"v\":1,\"id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"n\":\"a.jpg\",\"s\":10,\"at\":100}"
+        ],
+        [
+          "{\"seg\":1,\"seq\":2,\"replaces\":[]}",
+          "{\"v\":2,\"k\":\"del\",\"id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"at\":200,\"pa\":5000}"
+        ],
+        [
+          "{\"seg\":1,\"seq\":3,\"replaces\":[]}",
+          "{\"v\":2,\"k\":\"del\",\"id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"at\":200,\"pa\":300}"
+        ]
+      ],
+      "live": [],
+      "held": [
+        {"id":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","at":"200","pa":"5000"}
+      ],
+      "due": [],
+      "damage": {"unreadable":0,"gaps":0,"badLines":0},
+      "purgeable": []
+    },
+    {
+      "name": "the same tie of two tombstones listed the other way",
+      "now": "1000",
+      "segments": [
+        [
+          "{\"seg\":1,\"seq\":1,\"replaces\":[]}",
+          "{\"v\":1,\"id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"n\":\"a.jpg\",\"s\":10,\"at\":100}"
+        ],
+        [
+          "{\"seg\":1,\"seq\":2,\"replaces\":[]}",
+          "{\"v\":2,\"k\":\"del\",\"id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"at\":200,\"pa\":300}"
+        ],
+        [
+          "{\"seg\":1,\"seq\":3,\"replaces\":[]}",
+          "{\"v\":2,\"k\":\"del\",\"id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"at\":200,\"pa\":5000}"
+        ]
+      ],
+      "live": [],
+      "held": [
+        {"id":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","at":"200","pa":"5000"}
+      ],
+      "due": [],
+      "damage": {"unreadable":0,"gaps":0,"badLines":0},
+      "purgeable": []
+    },
+    {
+      "name": "put back after Erase now",
+      "now": "1000",
+      "segments": [
+        [
+          "{\"seg\":1,\"seq\":1,\"replaces\":[]}",
+          "{\"v\":1,\"id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"n\":\"a.jpg\",\"s\":10,\"at\":100,\"h256\":\"1111111111111111111111111111111111111111111111111111111111111111\"}"
+        ],
+        [
+          "{\"seg\":1,\"seq\":2,\"replaces\":[]}",
+          "{\"v\":2,\"k\":\"del\",\"id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"at\":200,\"pa\":5000}"
+        ],
+        [
+          "{\"seg\":1,\"seq\":3,\"replaces\":[]}",
+          "{\"v\":2,\"k\":\"del\",\"id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"at\":300,\"pa\":300}"
+        ],
+        [
+          "{\"seg\":1,\"seq\":4,\"replaces\":[]}",
+          "{\"v\":1,\"id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"n\":\"a.jpg\",\"s\":10,\"at\":301,\"h256\":\"1111111111111111111111111111111111111111111111111111111111111111\"}"
+        ]
+      ],
+      "live": [
+        {"id":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","at":"301","n":"a.jpg","h256":"1111111111111111111111111111111111111111111111111111111111111111"}
+      ],
+      "held": [],
+      "due": [],
+      "damage": {"unreadable":0,"gaps":0,"badLines":0},
+      "purgeable": [],
+      "holders": {"1111111111111111111111111111111111111111111111111111111111111111":["aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"]}
+    },
+    {
+      "name": "a tombstone beats a rebuilt entry by its time alone",
+      "now": "1000",
+      "segments": [
+        [
+          "{\"seg\":1,\"seq\":1,\"replaces\":[]}",
+          "{\"v\":1,\"id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"n\":\"a.jpg\",\"s\":10,\"at\":100,\"rb\":true}"
+        ],
+        [
+          "{\"seg\":1,\"seq\":2,\"replaces\":[]}",
+          "{\"v\":2,\"k\":\"del\",\"id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"at\":200,\"pa\":5000}"
+        ]
+      ],
+      "live": [],
+      "held": [
+        {"id":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","at":"200","pa":"5000"}
+      ],
+      "due": [],
+      "damage": {"unreadable":0,"gaps":0,"badLines":0},
+      "purgeable": []
+    },
+    {
+      "name": "a rebuilt entry later than the tombstone keeps the item",
+      "now": "1000",
+      "segments": [
+        [
+          "{\"seg\":1,\"seq\":1,\"replaces\":[]}",
+          "{\"v\":2,\"k\":\"del\",\"id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"at\":200,\"pa\":300}"
+        ],
+        [
+          "{\"seg\":1,\"seq\":2,\"replaces\":[]}",
+          "{\"v\":1,\"id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"n\":\"a\",\"s\":10,\"at\":400,\"rb\":true}"
+        ]
+      ],
+      "live": [
+        {"id":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","at":"400","n":"a","h256":null}
+      ],
+      "held": [],
+      "due": [],
+      "damage": {"unreadable":0,"gaps":0,"badLines":0},
+      "purgeable": []
+    },
+    {
+      "name": "the greatest time of every entry decides; the rebuilt rule picks the entry shown",
+      "now": "1000",
+      "segments": [
+        [
+          "{\"seg\":1,\"seq\":1,\"replaces\":[]}",
+          "{\"v\":1,\"id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"n\":\"a long name.jpg\",\"s\":10,\"at\":100,\"h256\":\"1111111111111111111111111111111111111111111111111111111111111111\"}"
+        ],
+        [
+          "{\"seg\":1,\"seq\":2,\"replaces\":[]}",
+          "{\"v\":2,\"k\":\"del\",\"id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"at\":200,\"pa\":5000}"
+        ],
+        [
+          "{\"seg\":1,\"seq\":3,\"replaces\":[]}",
+          "{\"v\":1,\"id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"n\":\"a long\",\"s\":10,\"at\":300,\"rb\":true}"
+        ]
+      ],
+      "live": [
+        {"id":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","at":"100","n":"a long name.jpg","h256":"1111111111111111111111111111111111111111111111111111111111111111"}
+      ],
+      "held": [],
+      "due": [],
+      "damage": {"unreadable":0,"gaps":0,"badLines":0},
+      "purgeable": [],
+      "holders": {"1111111111111111111111111111111111111111111111111111111111111111":["aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"]}
+    },
+    {
+      "name": "a rebuilt entry tied with the tombstone keeps the item",
+      "now": "1000",
+      "segments": [
+        [
+          "{\"seg\":1,\"seq\":1,\"replaces\":[]}",
+          "{\"v\":1,\"id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"n\":\"a long name.jpg\",\"s\":10,\"at\":100,\"h256\":\"1111111111111111111111111111111111111111111111111111111111111111\"}"
+        ],
+        [
+          "{\"seg\":1,\"seq\":2,\"replaces\":[]}",
+          "{\"v\":1,\"id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"n\":\"a long\",\"s\":10,\"at\":200,\"rb\":true}"
+        ],
+        [
+          "{\"seg\":1,\"seq\":3,\"replaces\":[]}",
+          "{\"v\":2,\"k\":\"del\",\"id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"at\":200,\"pa\":5000}"
+        ]
+      ],
+      "live": [
+        {"id":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","at":"100","n":"a long name.jpg","h256":"1111111111111111111111111111111111111111111111111111111111111111"}
+      ],
+      "held": [],
+      "due": [],
+      "damage": {"unreadable":0,"gaps":0,"badLines":0},
+      "purgeable": []
+    },
+    {
+      "name": "a tombstone for an id no entry names",
+      "now": "1000",
+      "segments": [
+        [
+          "{\"seg\":1,\"seq\":1,\"replaces\":[]}",
+          "{\"v\":1,\"id\":\"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\",\"n\":\"b.jpg\",\"s\":10,\"at\":100}"
+        ],
+        [
+          "{\"seg\":1,\"seq\":2,\"replaces\":[]}",
+          "{\"v\":2,\"k\":\"del\",\"id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"at\":200,\"pa\":300}"
+        ]
+      ],
+      "live": [
+        {"id":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","at":"100","n":"b.jpg","h256":null}
+      ],
+      "held": [],
+      "due": [
+        {"id":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","at":"200","pa":"300"}
+      ],
+      "damage": {"unreadable":0,"gaps":0,"badLines":0},
+      "purgeable": ["aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"]
+    },
+    {
+      "name": "a damaged tombstone deletes nothing and counts one bad line",
+      "now": "6000",
+      "segments": [
+        [
+          "{\"seg\":1,\"seq\":1,\"replaces\":[]}",
+          "{\"v\":1,\"id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"n\":\"a.jpg\",\"s\":10,\"at\":100,\"h256\":\"1111111111111111111111111111111111111111111111111111111111111111\"}"
+        ],
+        [
+          "{\"seg\":1,\"seq\":2,\"replaces\":[]}",
+          "{\"v\":2,\"k\":\"del\",\"id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"at\":200}"
+        ]
+      ],
+      "live": [
+        {"id":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","at":"100","n":"a.jpg","h256":"1111111111111111111111111111111111111111111111111111111111111111"}
+      ],
+      "held": [],
+      "due": [],
+      "damage": {"unreadable":0,"gaps":0,"badLines":1},
+      "purgeable": [],
+      "holders": {"1111111111111111111111111111111111111111111111111111111111111111":["aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"]}
+    },
+    {
+      "name": "a damaged tombstone next to a good one: the good one counts, the damage stops the purge",
+      "now": "1000",
+      "segments": [
+        [
+          "{\"seg\":1,\"seq\":1,\"replaces\":[]}",
+          "{\"v\":1,\"id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"n\":\"a.jpg\",\"s\":10,\"at\":100}",
+          "{\"v\":1,\"id\":\"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\",\"n\":\"b.jpg\",\"s\":10,\"at\":100}"
+        ],
+        [
+          "{\"seg\":1,\"seq\":2,\"replaces\":[]}",
+          "{\"v\":2,\"k\":\"del\",\"id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"at\":200,\"pa\":300}",
+          "{\"v\":2,\"k\":\"del\",\"id\":\"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\",\"at\":\"200\",\"pa\":300}"
+        ]
+      ],
+      "live": [
+        {"id":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","at":"100","n":"b.jpg","h256":null}
+      ],
+      "held": [],
+      "due": [
+        {"id":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","at":"200","pa":"300"}
+      ],
+      "damage": {"unreadable":0,"gaps":0,"badLines":1},
+      "purgeable": []
+    },
+    {
+      "name": "a damaged entry anywhere stops the purge",
+      "now": "1000",
+      "segments": [
+        [
+          "{\"seg\":1,\"seq\":1,\"replaces\":[]}",
+          "{\"v\":1,\"id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"n\":\"a.jpg\",\"s\":10,\"at\":100}",
+          "not json"
+        ],
+        [
+          "{\"seg\":1,\"seq\":2,\"replaces\":[]}",
+          "{\"v\":2,\"k\":\"del\",\"id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"at\":200,\"pa\":300}"
+        ]
+      ],
+      "live": [],
+      "held": [],
+      "due": [
+        {"id":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","at":"200","pa":"300"}
+      ],
+      "damage": {"unreadable":0,"gaps":0,"badLines":1},
+      "purgeable": []
+    },
+    {
+      "name": "a gap stops the purge",
+      "now": "1000",
+      "segments": [
+        [
+          "{\"seg\":1,\"seq\":1,\"replaces\":[]}",
+          "{\"v\":1,\"id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"n\":\"a.jpg\",\"s\":10,\"at\":100}"
+        ],
+        [
+          "{\"seg\":1,\"seq\":3,\"replaces\":[]}",
+          "{\"v\":2,\"k\":\"del\",\"id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"at\":200,\"pa\":300}"
+        ]
+      ],
+      "live": [],
+      "held": [],
+      "due": [
+        {"id":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","at":"200","pa":"300"}
+      ],
+      "damage": {"unreadable":0,"gaps":1,"badLines":0},
+      "purgeable": []
+    },
+    {
+      "name": "a segment that does not open stops the purge",
+      "now": "1000",
+      "segments": [
+        [
+          "{\"seg\":1,\"seq\":1,\"replaces\":[]}",
+          "{\"v\":1,\"id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"n\":\"a.jpg\",\"s\":10,\"at\":100}"
+        ],
+        [
+          "{\"seg\":1,\"seq\":2,\"replaces\":[]}",
+          "{\"v\":2,\"k\":\"del\",\"id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"at\":200,\"pa\":300}"
+        ],
+        null
+      ],
+      "live": [],
+      "held": [],
+      "due": [
+        {"id":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","at":"200","pa":"300"}
+      ],
+      "damage": {"unreadable":1,"gaps":0,"badLines":0},
+      "purgeable": []
+    },
+    {
+      "name": "a segment without a valid first line is unreadable and its tombstone is not read",
+      "now": "1000",
+      "segments": [
+        [
+          "{\"seg\":1,\"seq\":1,\"replaces\":[]}",
+          "{\"v\":1,\"id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"n\":\"a.jpg\",\"s\":10,\"at\":100}",
+          "{\"v\":1,\"id\":\"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\",\"n\":\"b.jpg\",\"s\":10,\"at\":100}"
+        ],
+        [
+          "{\"seg\":1,\"seq\":2,\"replaces\":[]}",
+          "{\"v\":2,\"k\":\"del\",\"id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"at\":200,\"pa\":300}"
+        ],
+        [
+          "{\"v\":2,\"k\":\"del\",\"id\":\"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\",\"at\":200,\"pa\":300}"
+        ]
+      ],
+      "live": [
+        {"id":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","at":"100","n":"b.jpg","h256":null}
+      ],
+      "held": [],
+      "due": [
+        {"id":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","at":"200","pa":"300"}
+      ],
+      "damage": {"unreadable":1,"gaps":0,"badLines":0},
+      "purgeable": []
+    },
+    {
+      "name": "a tombstone in a segment another replaces is not read, nor its damage counted",
+      "now": "1000",
+      "segments": [
+        [
+          "{\"seg\":1,\"seq\":1,\"replaces\":[]}",
+          "{\"v\":2,\"k\":\"del\",\"id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"at\":200,\"pa\":300}",
+          "not json"
+        ],
+        [
+          "{\"seg\":1,\"seq\":2,\"replaces\":[1]}",
+          "{\"v\":1,\"id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"n\":\"a.jpg\",\"s\":10,\"at\":100,\"h256\":\"1111111111111111111111111111111111111111111111111111111111111111\"}"
+        ]
+      ],
+      "live": [
+        {"id":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","at":"100","n":"a.jpg","h256":"1111111111111111111111111111111111111111111111111111111111111111"}
+      ],
+      "held": [],
+      "due": [],
+      "damage": {"unreadable":0,"gaps":0,"badLines":0},
+      "purgeable": [],
+      "holders": {"1111111111111111111111111111111111111111111111111111111111111111":["aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"]}
+    },
+    {
+      "name": "a tombstone in the segment that replaces is read",
+      "now": "1000",
+      "segments": [
+        [
+          "{\"seg\":1,\"seq\":1,\"replaces\":[]}",
+          "{\"v\":1,\"id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"n\":\"a.jpg\",\"s\":10,\"at\":100}"
+        ],
+        [
+          "{\"seg\":1,\"seq\":2,\"replaces\":[1]}",
+          "{\"v\":1,\"id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"n\":\"a.jpg\",\"s\":10,\"at\":100}",
+          "{\"v\":2,\"k\":\"del\",\"id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"at\":200,\"pa\":300}"
+        ]
+      ],
+      "live": [],
+      "held": [],
+      "due": [
+        {"id":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","at":"200","pa":"300"}
+      ],
+      "damage": {"unreadable":0,"gaps":0,"badLines":0},
+      "purgeable": ["aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"]
+    },
+    {
+      "name": "a line of an unknown kind deletes nothing and is not damage",
+      "now": "1000",
+      "segments": [
+        [
+          "{\"seg\":1,\"seq\":1,\"replaces\":[]}",
+          "{\"v\":1,\"id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"n\":\"a.jpg\",\"s\":10,\"at\":100,\"h256\":\"1111111111111111111111111111111111111111111111111111111111111111\"}"
+        ],
+        [
+          "{\"seg\":1,\"seq\":2,\"replaces\":[]}",
+          "{\"v\":2,\"k\":\"undel\",\"id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"at\":200,\"pa\":300}"
+        ]
+      ],
+      "live": [
+        {"id":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","at":"100","n":"a.jpg","h256":"1111111111111111111111111111111111111111111111111111111111111111"}
+      ],
+      "held": [],
+      "due": [],
+      "damage": {"unreadable":0,"gaps":0,"badLines":0},
+      "purgeable": []
+    },
+    {
+      "name": "a line of version 3 deletes nothing, is not damage and does not stop a purge",
+      "now": "1000",
+      "segments": [
+        [
+          "{\"seg\":1,\"seq\":1,\"replaces\":[]}",
+          "{\"v\":1,\"id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"n\":\"a.jpg\",\"s\":10,\"at\":100}",
+          "{\"v\":1,\"id\":\"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\",\"n\":\"b.jpg\",\"s\":10,\"at\":100}"
+        ],
+        [
+          "{\"seg\":1,\"seq\":2,\"replaces\":[]}",
+          "{\"v\":2,\"k\":\"del\",\"id\":\"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\",\"at\":200,\"pa\":300}",
+          "{\"v\":3,\"k\":\"del\",\"id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"at\":200,\"pa\":300}"
+        ]
+      ],
+      "live": [
+        {"id":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","at":"100","n":"a.jpg","h256":null}
+      ],
+      "held": [],
+      "due": [
+        {"id":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","at":"200","pa":"300"}
+      ],
+      "damage": {"unreadable":0,"gaps":0,"badLines":0},
+      "purgeable": ["bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"]
+    },
+    {
+      "name": "a version 1 line with k del is an entry",
+      "now": "1000",
+      "segments": [
+        [
+          "{\"seg\":1,\"seq\":1,\"replaces\":[]}",
+          "{\"v\":1,\"id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"n\":\"a.jpg\",\"s\":10,\"at\":100}"
+        ],
+        [
+          "{\"seg\":1,\"seq\":2,\"replaces\":[]}",
+          "{\"v\":1,\"k\":\"del\",\"id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"n\":\"x.jpg\",\"s\":10,\"at\":200,\"pa\":300}"
+        ]
+      ],
+      "live": [
+        {"id":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","at":"200","n":"x.jpg","h256":null}
+      ],
+      "held": [],
+      "due": [],
+      "damage": {"unreadable":0,"gaps":0,"badLines":0},
+      "purgeable": []
+    },
+    {
+      "name": "the hash of a deleted id is not a holder; its twin is",
+      "now": "1000",
+      "segments": [
+        [
+          "{\"seg\":1,\"seq\":1,\"replaces\":[]}",
+          "{\"v\":1,\"id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"n\":\"a.jpg\",\"s\":10,\"at\":100,\"h256\":\"1111111111111111111111111111111111111111111111111111111111111111\"}",
+          "{\"v\":1,\"id\":\"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\",\"n\":\"b.jpg\",\"s\":10,\"at\":150,\"h256\":\"1111111111111111111111111111111111111111111111111111111111111111\"}"
+        ],
+        [
+          "{\"seg\":1,\"seq\":2,\"replaces\":[]}",
+          "{\"v\":2,\"k\":\"del\",\"id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"at\":200,\"pa\":5000}"
+        ]
+      ],
+      "live": [
+        {"id":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","at":"150","n":"b.jpg","h256":"1111111111111111111111111111111111111111111111111111111111111111"}
+      ],
+      "held": [
+        {"id":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","at":"200","pa":"5000"}
+      ],
+      "due": [],
+      "damage": {"unreadable":0,"gaps":0,"badLines":0},
+      "purgeable": [],
+      "holders": {"1111111111111111111111111111111111111111111111111111111111111111":["bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"]}
+    },
+    {
+      "name": "both twins deleted: no holder",
+      "now": "1000",
+      "segments": [
+        [
+          "{\"seg\":1,\"seq\":1,\"replaces\":[]}",
+          "{\"v\":1,\"id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"n\":\"a.jpg\",\"s\":10,\"at\":100,\"h256\":\"1111111111111111111111111111111111111111111111111111111111111111\"}",
+          "{\"v\":1,\"id\":\"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\",\"n\":\"b.jpg\",\"s\":10,\"at\":150,\"h256\":\"1111111111111111111111111111111111111111111111111111111111111111\"}"
+        ],
+        [
+          "{\"seg\":1,\"seq\":2,\"replaces\":[]}",
+          "{\"v\":2,\"k\":\"del\",\"id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"at\":200,\"pa\":5000}",
+          "{\"v\":2,\"k\":\"del\",\"id\":\"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\",\"at\":200,\"pa\":300}"
+        ]
+      ],
+      "live": [],
+      "held": [
+        {"id":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","at":"200","pa":"5000"}
+      ],
+      "due": [
+        {"id":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","at":"200","pa":"300"}
+      ],
+      "damage": {"unreadable":0,"gaps":0,"badLines":0},
+      "purgeable": ["bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"],
+      "holders": {"1111111111111111111111111111111111111111111111111111111111111111":[]}
+    },
+    {
+      "name": "a twin put back is a holder again",
+      "now": "1000",
+      "segments": [
+        [
+          "{\"seg\":1,\"seq\":1,\"replaces\":[]}",
+          "{\"v\":1,\"id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"n\":\"a.jpg\",\"s\":10,\"at\":100,\"h256\":\"1111111111111111111111111111111111111111111111111111111111111111\"}",
+          "{\"v\":1,\"id\":\"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\",\"n\":\"b.jpg\",\"s\":10,\"at\":150,\"h256\":\"1111111111111111111111111111111111111111111111111111111111111111\"}"
+        ],
+        [
+          "{\"seg\":1,\"seq\":2,\"replaces\":[]}",
+          "{\"v\":2,\"k\":\"del\",\"id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"at\":200,\"pa\":5000}"
+        ],
+        [
+          "{\"seg\":1,\"seq\":3,\"replaces\":[]}",
+          "{\"v\":1,\"id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"n\":\"a.jpg\",\"s\":10,\"at\":201,\"h256\":\"1111111111111111111111111111111111111111111111111111111111111111\"}"
+        ]
+      ],
+      "live": [
+        {"id":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","at":"201","n":"a.jpg","h256":"1111111111111111111111111111111111111111111111111111111111111111"},
+        {"id":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","at":"150","n":"b.jpg","h256":"1111111111111111111111111111111111111111111111111111111111111111"}
+      ],
+      "held": [],
+      "due": [],
+      "damage": {"unreadable":0,"gaps":0,"badLines":0},
+      "purgeable": [],
+      "holders": {"1111111111111111111111111111111111111111111111111111111111111111":["aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"]}
+    },
+    {
+      "name": "the hash rule among entries is unchanged across a tombstone",
+      "now": "1000",
+      "segments": [
+        [
+          "{\"seg\":1,\"seq\":1,\"replaces\":[]}",
+          "{\"v\":1,\"id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"n\":\"a.jpg\",\"s\":10,\"at\":100,\"h256\":\"1111111111111111111111111111111111111111111111111111111111111111\"}"
+        ],
+        [
+          "{\"seg\":1,\"seq\":2,\"replaces\":[]}",
+          "{\"v\":2,\"k\":\"del\",\"id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"at\":200,\"pa\":5000}"
+        ],
+        [
+          "{\"seg\":1,\"seq\":3,\"replaces\":[]}",
+          "{\"v\":1,\"id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"n\":\"a.jpg\",\"s\":10,\"at\":300}"
+        ]
+      ],
+      "live": [
+        {"id":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","at":"300","n":"a.jpg","h256":"1111111111111111111111111111111111111111111111111111111111111111"}
+      ],
+      "held": [],
+      "due": [],
+      "damage": {"unreadable":0,"gaps":0,"badLines":0},
+      "purgeable": [],
+      "holders": {"1111111111111111111111111111111111111111111111111111111111111111":["aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"]}
+    },
+    {
+      "name": "two entries with one time: the first listed is shown, as in version 1",
+      "now": "1000",
+      "segments": [
+        [
+          "{\"seg\":1,\"seq\":1,\"replaces\":[]}",
+          "{\"v\":1,\"id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"n\":\"first.jpg\",\"s\":10,\"at\":100}"
+        ],
+        [
+          "{\"seg\":1,\"seq\":2,\"replaces\":[]}",
+          "{\"v\":1,\"id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"n\":\"second.jpg\",\"s\":10,\"at\":100}"
+        ]
+      ],
+      "live": [
+        {"id":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","at":"100","n":"first.jpg","h256":null}
+      ],
+      "held": [],
+      "due": [],
+      "damage": {"unreadable":0,"gaps":0,"badLines":0},
+      "purgeable": []
+    },
+    {
+      "name": "blank lines and a Windows line end around a tombstone",
+      "now": "1000",
+      "segments": [
+        [
+          "{\"seg\":1,\"seq\":1,\"replaces\":[]}",
+          "",
+          " \t",
+          "{\"v\":2,\"k\":\"del\",\"id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"at\":200,\"pa\":300}\r",
+          " \r",
+          "{\"v\":1,\"id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"n\":\"a.jpg\",\"s\":10,\"at\":100}"
+        ]
+      ],
+      "live": [],
+      "held": [],
+      "due": [
+        {"id":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","at":"200","pa":"300"}
+      ],
+      "damage": {"unreadable":0,"gaps":0,"badLines":0},
+      "purgeable": ["aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"]
+    },
+    {
+      "name": "two tombstones joined by a bare carriage return are one damaged line",
+      "now": "1000",
+      "segments": [
+        [
+          "{\"seg\":1,\"seq\":1,\"replaces\":[]}",
+          "{\"v\":1,\"id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"n\":\"a.jpg\",\"s\":10,\"at\":100}",
+          "{\"v\":2,\"k\":\"del\",\"id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"at\":200,\"pa\":300}\r{\"v\":2,\"k\":\"del\",\"id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"at\":200,\"pa\":300}"
+        ]
+      ],
+      "live": [
+        {"id":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","at":"100","n":"a.jpg","h256":null}
+      ],
+      "held": [],
+      "due": [],
+      "damage": {"unreadable":0,"gaps":0,"badLines":1},
+      "purgeable": []
+    },
+    {
+      "name": "two segments with one number are a warning, not damage",
+      "now": "1000",
+      "segments": [
+        [
+          "{\"seg\":1,\"seq\":1,\"replaces\":[]}",
+          "{\"v\":1,\"id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"n\":\"a.jpg\",\"s\":10,\"at\":100}"
+        ],
+        [
+          "{\"seg\":1,\"seq\":1,\"replaces\":[]}",
+          "{\"v\":2,\"k\":\"del\",\"id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"at\":200,\"pa\":300}"
+        ]
+      ],
+      "live": [],
+      "held": [],
+      "due": [
+        {"id":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","at":"200","pa":"300"}
+      ],
+      "damage": {"unreadable":0,"gaps":0,"badLines":0},
+      "purgeable": ["aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"]
+    },
+    {
+      "name": "a library at a clock: one live, one held, one due",
+      "now": "1767050000000",
+      "segments": [
+        [
+          "{\"seg\":1,\"seq\":1,\"replaces\":[]}",
+          "{\"v\":1,\"id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"n\":\"IMG_1.jpg\",\"s\":10,\"at\":1766000000000,\"h256\":\"1111111111111111111111111111111111111111111111111111111111111111\"}",
+          "{\"v\":1,\"id\":\"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\",\"n\":\"IMG_2.jpg\",\"s\":10,\"at\":1766000000000,\"h256\":\"2222222222222222222222222222222222222222222222222222222222222222\"}",
+          "{\"v\":1,\"id\":\"cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc\",\"n\":\"IMG_3.jpg\",\"s\":10,\"at\":1766000000000,\"h256\":\"3333333333333333333333333333333333333333333333333333333333333333\"}"
+        ],
+        [
+          "{\"seg\":1,\"seq\":2,\"replaces\":[]}",
+          "{\"v\":2,\"k\":\"del\",\"id\":\"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\",\"at\":1767000000000,\"pa\":1769592000000}",
+          "{\"v\":2,\"k\":\"del\",\"id\":\"cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc\",\"at\":1767000000000,\"pa\":1767000000000}"
+        ]
+      ],
+      "live": [
+        {"id":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","at":"1766000000000","n":"IMG_1.jpg","h256":"1111111111111111111111111111111111111111111111111111111111111111"}
+      ],
+      "held": [
+        {"id":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","at":"1767000000000","pa":"1769592000000"}
+      ],
+      "due": [
+        {"id":"cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc","at":"1767000000000","pa":"1767000000000"}
+      ],
+      "damage": {"unreadable":0,"gaps":0,"badLines":0},
+      "purgeable": ["cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"],
+      "holders": {"1111111111111111111111111111111111111111111111111111111111111111":["aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"],"2222222222222222222222222222222222222222222222222222222222222222":[],"3333333333333333333333333333333333333333333333333333333333333333":[]}
+    },
+    {
+      "name": "the same library 30 days after the delete: both due",
+      "now": "1769592000000",
+      "segments": [
+        [
+          "{\"seg\":1,\"seq\":1,\"replaces\":[]}",
+          "{\"v\":1,\"id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"n\":\"IMG_1.jpg\",\"s\":10,\"at\":1766000000000,\"h256\":\"1111111111111111111111111111111111111111111111111111111111111111\"}",
+          "{\"v\":1,\"id\":\"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\",\"n\":\"IMG_2.jpg\",\"s\":10,\"at\":1766000000000,\"h256\":\"2222222222222222222222222222222222222222222222222222222222222222\"}",
+          "{\"v\":1,\"id\":\"cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc\",\"n\":\"IMG_3.jpg\",\"s\":10,\"at\":1766000000000,\"h256\":\"3333333333333333333333333333333333333333333333333333333333333333\"}"
+        ],
+        [
+          "{\"seg\":1,\"seq\":2,\"replaces\":[]}",
+          "{\"v\":2,\"k\":\"del\",\"id\":\"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\",\"at\":1767000000000,\"pa\":1769592000000}",
+          "{\"v\":2,\"k\":\"del\",\"id\":\"cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc\",\"at\":1767000000000,\"pa\":1767000000000}"
+        ]
+      ],
+      "live": [
+        {"id":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","at":"1766000000000","n":"IMG_1.jpg","h256":"1111111111111111111111111111111111111111111111111111111111111111"}
+      ],
+      "held": [],
+      "due": [
+        {"id":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","at":"1767000000000","pa":"1769592000000"},
+        {"id":"cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc","at":"1767000000000","pa":"1767000000000"}
+      ],
+      "damage": {"unreadable":0,"gaps":0,"badLines":0},
+      "purgeable": ["bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"]
+    }
+  ]
+}
