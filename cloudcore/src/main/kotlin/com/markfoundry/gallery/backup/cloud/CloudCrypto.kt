@@ -58,7 +58,7 @@ fun hkdfSha256(ikm: ByteArray, salt: ByteArray, info: ByteArray, length: Int): B
     return out
 }
 
-object Rng {
+internal object Rng {
     val secure: SecureRandom by lazy { SecureRandom() }
 
     fun bytes(n: Int): ByteArray = ByteArray(n).also(secure::nextBytes)

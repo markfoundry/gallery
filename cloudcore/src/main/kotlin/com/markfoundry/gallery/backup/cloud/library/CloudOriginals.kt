@@ -396,7 +396,7 @@ class CloudOriginals(
         private const val MAX_FETCHES = 4
 
         /** A failure of an open, as the screens word it: [ChunkRefused] says its own. */
-        fun reasonOf(e: Throwable, closed: Boolean): Pair<OpenWhy, CloudWhy?> = when {
+        internal fun reasonOf(e: Throwable, closed: Boolean): Pair<OpenWhy, CloudWhy?> = when {
             closed -> OpenWhy.CLOSED to null
             e is ChunkRefused -> e.why to e.refused
             else -> CloudReader.reasonOf(e, false)
