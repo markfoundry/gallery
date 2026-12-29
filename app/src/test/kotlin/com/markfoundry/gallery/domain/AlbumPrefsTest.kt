@@ -5,6 +5,7 @@ import com.markfoundry.gallery.settings.Look
 import com.markfoundry.gallery.settings.SortKey
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -92,7 +93,7 @@ class AlbumPrefsTest {
 
     @Test
     fun perAlbumViewsAreStoredOnlyWhenTheyDifferFromTheApp() {
-        val v = AlbumView(sortKey = SortKey.NAME, descending = false, grouping = Granularity.MONTH, look = Look.MAGAZINE)
+        val v = AlbumView(sortKey = SortKey.NAME, descending = false, grouping = Granularity.MONTH, look = Look.MINIMAL)
         val p = AlbumPrefs().withView("k", v)
         assertEquals(v, p.viewOf("k"))
         assertEquals(AlbumView(), p.viewOf("other"))
@@ -114,5 +115,16 @@ class AlbumPrefsTest {
         assertEquals(listOf("c"), junk.inRow)
         assertEquals(mapOf("c" to "Cee"), junk.names)
         assertEquals(emptyMap<String, AlbumView>(), junk.views)
+    }
+
+    @Test
+    fun anAlbumLookThatNoLongerExistsReadsAsTheAppsOwn() {
+        // Magazine (removed in schema 6) and an unknown name both read as no look of its own, and the album keeps its other choices.
+        val p = AlbumPrefs.fromJson("""{"views":{"a":{"look":"MAGAZINE","sortKey":"NAME"},"b":{"look":"HOLOGRAM","grouping":"YEAR"},"c":{"look":"MAGAZINE"}}}""")
+        assertEquals(AlbumView(sortKey = SortKey.NAME), p.viewOf("a"))
+        assertEquals(AlbumView(grouping = Granularity.YEAR), p.viewOf("b"))
+        assertNull(p.viewOf("c").look)
+        // An album that had only that look has nothing left to remember.
+        assertEquals(setOf("a", "b"), p.views.keys)
     }
 }

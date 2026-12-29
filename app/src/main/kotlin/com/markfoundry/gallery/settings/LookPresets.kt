@@ -71,13 +71,6 @@ object LookPresets {
             ),
         ),
         preset(
-            Look.MAGAZINE, "Magazine", "Large serif headers, a lead photo",
-            Row(
-                3, 5, 6, 20, 12, TileShape.TALL, Granularity.MONTH, HeaderStyle.LARGE, true, false, true,
-                true, true, BadgeStyle.PILL, UiDensity.COMFORTABLE, NavBarStyle.FLOATING, NavLabels.SELECTED, false, true,
-            ),
-        ),
-        preset(
             Look.MINIMAL, "Minimal", "Almost no chrome",
             Row(
                 4, 7, 2, 2, 0, TileShape.SQUARE, Granularity.DAY, HeaderStyle.OVERLINE, false, false, false,

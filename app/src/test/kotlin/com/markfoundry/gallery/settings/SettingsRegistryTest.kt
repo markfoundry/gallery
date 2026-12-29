@@ -209,8 +209,9 @@ class SettingsRegistryTest {
         assertEquals("previewStrip", keys("filmstrip").first())
         // The legacy switches are never found.
         assertTrue(keys("autoplay").none { it in SettingsRegistry.legacyKeys })
-        // Option names count: "magazine" finds the look picker.
-        assertTrue("look" in keys("magazine"))
+        // Option names count: "minimal" finds the look picker, and "magazine" (removed) does not.
+        assertTrue("look" in keys("minimal"))
+        assertFalse("look" in keys("magazine"))
         // Cards are searchable too.
         assertTrue("internetUse" in keys("internet"))
         assertTrue("internetUse" in keys("offline"))

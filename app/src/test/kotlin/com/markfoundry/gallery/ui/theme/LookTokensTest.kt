@@ -52,9 +52,9 @@ class LookTokensTest {
     @Test
     fun albumColumnsAndCornersMatchTheLookTable() {
         val compact = UiDensity.COMPACT
-        assertEquals(listOf(2, 3, 2, 2, 2), Look.entries.filter { it != Look.CUSTOM }.map { look(it).toLookTokens(false, WidthClass.COMPACT).albumColumns })
-        // The table: Classic 20, Compact 0, Magazine 28, Minimal 12; Dot's square tiles give square covers (DESIGN-DOT 2.5).
-        assertEquals(listOf(20.dp, 0.dp, 28.dp, 12.dp, 0.dp), Look.entries.filter { it != Look.CUSTOM }.map { look(it).toLookTokens(false, WidthClass.COMPACT).albumCorner })
+        assertEquals(listOf(2, 3, 2, 2), Look.entries.filter { it != Look.CUSTOM }.map { look(it).toLookTokens(false, WidthClass.COMPACT).albumColumns })
+        // The table: Classic 20, Compact 0, Minimal 12; Dot's square tiles give square covers (DESIGN-DOT 2.5).
+        assertEquals(listOf(20.dp, 0.dp, 12.dp, 0.dp), Look.entries.filter { it != Look.CUSTOM }.map { look(it).toLookTokens(false, WidthClass.COMPACT).albumCorner })
         assertEquals(4, AppSettings().toLookTokens(false, WidthClass.MEDIUM).albumColumns)
         assertEquals(5, AppSettings(density = compact).toLookTokens(false, WidthClass.EXPANDED).albumColumns)
         assertEquals(28, albumCorner(24))
@@ -64,10 +64,9 @@ class LookTokensTest {
     fun compactDensityAndShapesReachTheTokens() {
         val compact = look(Look.COMPACT).toLookTokens(false, WidthClass.COMPACT)
         assertEquals(listOf(56.dp, 56.dp, 28.dp), listOf(compact.listItemMinHeight, compact.topBarHeight, compact.chipHeight))
-        val magazine = look(Look.MAGAZINE).toLookTokens(false, WidthClass.COMPACT)
-        assertEquals(0.75f, magazine.tileAspect)
-        assertTrue(magazine.headerSerif)
-        assertTrue(magazine.sectionLead)
+        val tallSerif = AppSettings(tileShape = com.markfoundry.gallery.settings.TileShape.TALL, headerSerif = true).toLookTokens(false, WidthClass.COMPACT)
+        assertEquals(0.75f, tallSerif.tileAspect)
+        assertTrue(tallSerif.headerSerif)
         assertTrue(AppSettings(tileShape = com.markfoundry.gallery.settings.TileShape.ORIGINAL).toLookTokens(false, WidthClass.COMPACT).tileFit)
     }
 

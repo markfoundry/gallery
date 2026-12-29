@@ -123,9 +123,9 @@ class SettingsIndexTest {
         assertEquals(Look.CUSTOM, columns.look)
         assertEquals(Look.CLASSIC, columns.lookBase)
         assertEquals("Custom (based on Classic)", SettingsIndex.lookName(columns))
-        val gap = apply(LookPresets.apply(defaults, Look.MAGAZINE), SettingsIndex.change(r.spacing, 0))
+        val gap = apply(LookPresets.apply(defaults, Look.COMPACT), SettingsIndex.change(r.spacing, 0))
         assertEquals(Look.CUSTOM, gap.look)
-        assertEquals(Look.MAGAZINE, gap.lookBase)
+        assertEquals(Look.COMPACT, gap.lookBase)
         // Back to the preset's value: the look is named again.
         assertEquals(Look.CLASSIC, apply(columns, SettingsIndex.change(r.columnsPortrait, 4)).look)
         // Settings outside the look never touch it.
@@ -138,11 +138,11 @@ class SettingsIndexTest {
     @Test
     fun resetToDefaultFollowsTheSameRule() {
         val r = SettingsRegistry
-        val magazine = LookPresets.apply(defaults, Look.MAGAZINE)
-        val reset = apply(magazine, SettingsIndex.resetChange(r.tileCorner))
+        val compact = LookPresets.apply(defaults, Look.COMPACT)
+        val reset = apply(compact, SettingsIndex.resetChange(r.tileCorner))
         assertEquals(12, reset.tileCornerDp)
         assertEquals(Look.CUSTOM, reset.look)
-        val look = apply(magazine, SettingsIndex.resetChange(r.look))
+        val look = apply(compact, SettingsIndex.resetChange(r.look))
         assertEquals(Look.CLASSIC, look.look)
         assertEquals(defaults.columnsPortrait, look.columnsPortrait)
     }

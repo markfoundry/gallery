@@ -283,7 +283,7 @@ object SettingsRegistry {
     )
     val headerSerif = ToggleSetting(
         "headerSerif", "Serif headers", "Large titles and headers in a serif font", Page.LOOK, false,
-        listOf("serif", "font", "typeface", "headers", "magazine"),
+        listOf("serif", "font", "typeface", "headers"),
         { it.headerSerif }, { s, v -> s.copy(headerSerif = v) },
     )
     val stickyHeaders = ToggleSetting(

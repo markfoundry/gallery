@@ -24,7 +24,7 @@ class AppSettingsTest {
     @Test
     fun theSetupFlagsAreAdditiveAndDefaultToNotYetDone() {
         // 26 Dec (setupdl): a file from before the keys reads "not asked, not offered, not seen", without a schema bump.
-        assertEquals(5, AppSettings.SCHEMA_VERSION)
+        assertEquals(6, AppSettings.SCHEMA_VERSION)
         val d = AppSettings()
         assertEquals(false, d.smartFeaturesAsked)
         assertEquals(false, d.tourOfferDismissed)
@@ -46,7 +46,7 @@ class AppSettingsTest {
     @Test
     fun theAppIconIsAdditiveAndDefaultsToTheDarkIconThatShips() {
         // 26 Dec: a file from before the key reads Dark (nothing is ever switched for it); an unknown value reads Dark too.
-        assertEquals(5, AppSettings.SCHEMA_VERSION)
+        assertEquals(6, AppSettings.SCHEMA_VERSION)
         assertEquals(AppIconChoice.DARK, AppSettings().appIcon)
         val before = JSONObject(AppSettings(themeMode = ThemeMode.DARK).toJson()).apply { remove("appIcon") }.toString()
         assertEquals(AppSettings(themeMode = ThemeMode.DARK), AppSettings.fromJson(before))
@@ -59,7 +59,7 @@ class AppSettingsTest {
     @Test
     fun smartSearchKeysAreAdditiveWithoutASchemaBump() {
         // Owner request 12-25: off by default, waits for the charger, keeps up once on. A file from before reads those.
-        assertEquals(5, AppSettings.SCHEMA_VERSION)
+        assertEquals(6, AppSettings.SCHEMA_VERSION)
         val d = AppSettings()
         assertEquals(false, d.smartSearchEnabled)
         assertEquals(true, d.smartSearchCharging)
@@ -75,7 +75,7 @@ class AppSettingsTest {
     @Test
     fun theSaveChoiceIsAdditiveWithoutASchemaBump() {
         // Owner request 12-25: a schema-4 file from before the key reads "Ask every time"; nothing else moves.
-        assertEquals(5, AppSettings.SCHEMA_VERSION)
+        assertEquals(6, AppSettings.SCHEMA_VERSION)
         val before = JSONObject(AppSettings(themeMode = ThemeMode.DARK).toJson()).apply { remove("saveEditMode") }.toString()
         assertEquals(AppSettings(themeMode = ThemeMode.DARK), AppSettings.fromJson(before))
         assertEquals(SaveEditMode.ASK, AppSettings().saveEditMode)
@@ -88,7 +88,7 @@ class AppSettingsTest {
     fun theScrollDirectionIsAdditiveWithoutASchemaBump() {
         // A schema-3 file from before the field reads the default; nothing else moves. (Schema 4 is the Dot style's
         // uiStyle, DotSettingsTest; the direction itself never needed a bump.)
-        assertEquals(5, AppSettings.SCHEMA_VERSION)
+        assertEquals(6, AppSettings.SCHEMA_VERSION)
         val before = JSONObject(AppSettings(themeMode = ThemeMode.DARK).toJson()).apply { remove("gridDirection") }.toString()
         assertEquals(AppSettings(themeMode = ThemeMode.DARK), AppSettings.fromJson(before))
         assertEquals(GridDirection.TOP_DOWN, AppSettings.fromJson("""{"gridDirection":"SIDEWAYS"}""").gridDirection)
@@ -121,7 +121,7 @@ class AppSettingsTest {
         assertEquals(VideoAutoplay.OFF, load(v2("videoAutoplay" to false)).videoAutoplayMode)
         assertEquals(VideoAutoplay.MUTED, load(v2("videoMute" to false)).videoAutoplayMode)
         // No schema bump, like gridDirection: a file without the strip key reads it on.
-        assertEquals(5, AppSettings.SCHEMA_VERSION)
+        assertEquals(6, AppSettings.SCHEMA_VERSION)
         assertEquals(true, AppSettings.fromJson(JSONObject(AppSettings(previewStrip = false).toJson()).apply { remove("previewStrip") }.toString()).previewStrip)
     }
 
@@ -202,7 +202,9 @@ class AppSettingsTest {
             "look" to "MAGAZINE", "columnsPortrait" to 2, "columnsLandscape" to 4, "spacingDp" to 8, "tileCornerDp" to 20,
             "tileShape" to "ORIGINAL", "grouping" to "DAY",
         )
-        assertEquals(LookPresets.apply(AppSettings(), Look.MAGAZINE), load(oldMagazine))
+        // Magazine is gone (schema 6): its v2 layout reads as the default look.
+        assertEquals(AppSettings(), load(oldMagazine))
+        assertEquals(Look.CLASSIC, load(oldMagazine).look)
         val oldMinimal = v2(
             "look" to "MINIMAL", "columnsPortrait" to 3, "columnsLandscape" to 5, "spacingDp" to 6, "tileCornerDp" to 16,
             "grouping" to "YEAR", "showVideoBadge" to false, "showFavoriteBadge" to false,
@@ -250,7 +252,7 @@ class AppSettingsTest {
 
     @Test
     fun wallpaperColoursAreOffByDefaultAndAMissingKeyReadsOff() {
-        assertEquals(5, AppSettings.SCHEMA_VERSION)
+        assertEquals(6, AppSettings.SCHEMA_VERSION)
         assertEquals(false, AppSettings().dynamicColor)
         assertEquals(AppSettings.DEFAULT_ACCENT, AppSettings().accent)
         assertEquals(false, JSONObject(AppSettings().toJson()).getBoolean("dynamicColor"))
@@ -293,7 +295,7 @@ class AppSettingsTest {
     @Test
     fun aV5FileKeepsAWallpaperColoursChoiceAndANewerFileIsNotTouched() {
         val on = AppSettings(dynamicColor = true)
-        assertEquals(5, JSONObject(on.toJson()).getInt("schemaVersion"))
+        assertEquals(6, JSONObject(on.toJson()).getInt("schemaVersion"))
         assertEquals(on, AppSettings.fromJson(on.toJson()))
         assertEquals(true, AppSettings.fromJson("""{"schemaVersion":5,"dynamicColor":true}""").dynamicColor)
         assertEquals(true, AppSettings.fromJson("""{"schemaVersion":9,"dynamicColor":true}""").dynamicColor)
@@ -320,9 +322,77 @@ class AppSettingsTest {
         assertEquals(0, AppSettings.fromJson(future).accent)
     }
 
+    // Schema 6 (owner request 12-29): the Magazine look is gone. Anyone who had it gets Classic, nothing else moves.
+
+    /** The Magazine row exactly as schema 5 wrote it (a frozen copy: the look no longer exists). */
+    private val magazineRow = mapOf(
+        "columnsPortrait" to 3, "columnsLandscape" to 5, "spacingDp" to 6, "tileCornerDp" to 20, "gridEdgeDp" to 12,
+        "tileShape" to "TALL", "grouping" to "MONTH", "headerStyle" to "LARGE", "headerSerif" to true, "stickyHeaders" to false,
+        "sectionLead" to true, "showVideoBadge" to true, "showFavoriteBadge" to true, "badgeStyle" to "PILL",
+        "density" to "COMFORTABLE", "navBarStyle" to "FLOATING", "navLabels" to "SELECTED", "hideBarsOnScroll" to false,
+        "showMemoriesStrip" to true, "uiStyle" to "STANDARD",
+    )
+
+    /** The choices of someone who picked Magazine, outside the look. */
+    private val mineOutsideTheLook = AppSettings(themeMode = ThemeMode.DARK, amoled = true, accent = 3, videoLoop = true, trashRetentionDays = 14, hideScreenshots = true)
+
+    /** What that person had saved: schema 5 unless [changes] say otherwise. */
+    private fun v5Magazine(vararg changes: Pair<String, Any>): String {
+        val o = JSONObject(mineOutsideTheLook.toJson()).put("schemaVersion", 5).put("look", "MAGAZINE").put("lookBase", "MAGAZINE")
+        for ((k, v) in magazineRow) o.put(k, v)
+        for ((k, v) in changes) o.put(k, v)
+        return o.toString()
+    }
+
+    @Test
+    fun aV5MagazineFileGetsClassicAndKeepsEveryChoiceOutsideTheLook() {
+        val s = load(v5Magazine())
+        assertEquals(Look.CLASSIC, s.look)
+        assertEquals(Look.CLASSIC, s.lookBase)
+        // Classic's whole layout, none of Magazine's, and the rest as it was saved.
+        assertEquals(mineOutsideTheLook, s)
+        assertEquals(listOf(4, 7, 3, 12, 4, TileShape.SQUARE, Granularity.DAY), listOf(s.columnsPortrait, s.columnsLandscape, s.spacingDp, s.tileCornerDp, s.gridEdgeDp, s.tileShape, s.grouping))
+        assertEquals(listOf(HeaderStyle.STANDARD, false, true), listOf(s.headerStyle, s.headerSerif, s.stickyHeaders))
+    }
+
+    @Test
+    fun aV4OrV3MagazineFileGetsClassicToo() {
+        // v4 with wallpaper colours on: both steps run, so it is also moved to wallpaper colours off.
+        assertEquals(mineOutsideTheLook, load(v5Magazine("schemaVersion" to 4, "dynamicColor" to true)))
+        assertEquals(mineOutsideTheLook, load(JSONObject(v5Magazine("schemaVersion" to 3)).apply { remove("uiStyle") }.toString()))
+    }
+
+    @Test
+    fun aMagazineFileThatHadBecomeCustomKeepsItsOwnValuesAndReadsBasedOnClassic() {
+        val s = load(v5Magazine("look" to "CUSTOM", "columnsPortrait" to 5, "tileCornerDp" to 8))
+        assertEquals(Look.CUSTOM, s.look)
+        assertEquals(Look.CLASSIC, s.lookBase)
+        assertEquals(listOf(5, 8, TileShape.TALL, HeaderStyle.LARGE, true), listOf(s.columnsPortrait, s.tileCornerDp, s.tileShape, s.headerStyle, s.headerSerif))
+        assertEquals(mineOutsideTheLook.themeMode, s.themeMode)
+    }
+
+    @Test
+    fun aLookNameThatDoesNotExistReadsAsClassicAndNeverThrows() {
+        for (name in listOf("MAGAZINE", "HOLOGRAM", "", "magazine", "classic")) {
+            for (version in listOf(6, 7)) {
+                val text = JSONObject(AppSettings().toJson()).put("schemaVersion", version).put("look", name).put("lookBase", name).toString()
+                val s = AppSettings.fromJson(text)
+                assertEquals("$name v$version", listOf(Look.CLASSIC, Look.CLASSIC), listOf(s.look, s.lookBase))
+            }
+        }
+        // A file with no version is the current one: the name is unknown there, the values are what it stores, and the look is named for them.
+        val unversioned = JSONObject(v5Magazine()).apply { remove("schemaVersion") }.toString()
+        val s = AppSettings.fromJson(unversioned)
+        assertEquals(listOf(Look.CLASSIC, 3, TileShape.TALL), listOf(s.look, s.columnsPortrait, s.tileShape))
+        assertEquals(Look.CUSTOM, LookPresets.normalize(s).look)
+        assertEquals(Look.CLASSIC, LookPresets.normalize(s).lookBase)
+        // A look that is not even text.
+        assertEquals(Look.CLASSIC, AppSettings.fromJson("""{"schemaVersion":6,"look":7,"lookBase":null}""").look)
+    }
+
     @Test
     fun migrationIsStableOnceSaved() {
-        for (file in listOf(v2Defaults, v2("columnsPortrait" to 5, "look" to "CUSTOM"), v2("accent" to 7, "dynamicColor" to false))) {
+        for (file in listOf(v2Defaults, v2("columnsPortrait" to 5, "look" to "CUSTOM"), v2("accent" to 7, "dynamicColor" to false), v5Magazine())) {
             val once = load(file)
             assertEquals(once, load(once.toJson()))
         }

@@ -16,8 +16,11 @@ enum class StartTab { PHOTOS, ALBUMS, SEARCH }
 
 enum class ViewerBackground { BLACK, THEME }
 
-/** Stored by name, so DOT before CUSTOM is safe for old files. */
-enum class Look { CLASSIC, COMPACT, MAGAZINE, MINIMAL, DOT, CUSTOM }
+/**
+ * Stored by name, so DOT before CUSTOM is safe for old files. A name that is not here (Magazine, removed in schema 6,
+ * or anything unknown) reads as the default look, Classic.
+ */
+enum class Look { CLASSIC, COMPACT, MINIMAL, DOT, CUSTOM }
 
 /** Section header styles of design section 3; DOT is the dot-matrix date of the Dot look (DESIGN-DOT 4). */
 enum class HeaderStyle { STANDARD, COMPACT, LARGE, OVERLINE, DOT }
@@ -266,7 +269,7 @@ data class AppSettings(
         .toString()
 
     companion object {
-        const val SCHEMA_VERSION = 5
+        const val SCHEMA_VERSION = 6
         const val MIN_COLUMNS = 2
         /** Portrait columns go up to here; landscape and wide windows to [MAX_COLUMNS_LANDSCAPE]. */
         const val MAX_COLUMNS = 8
@@ -298,7 +301,10 @@ data class AppSettings(
             // the value every v3 look pins, so its look stays what it was.
             val v3 = if (version < 3) SettingsMigration.toV3(read, o) else read
             // v5 turned wallpaper colours off by default; a file written before it is moved once ([SettingsMigration.toV5]).
-            return if (version < 5) SettingsMigration.toV5(v3) else v3
+            val v5 = if (version < 5) SettingsMigration.toV5(v3) else v3
+            // v6 removed the Magazine look: a v3 to v5 file that names it gets Classic ([SettingsMigration.toV6]). Older
+            // files are read by their layout in toV3, which already maps the v2 Magazine layout to Classic.
+            return if (version in 3..5) SettingsMigration.toV6(v5, o) else v5
         }
 
         private fun read(o: JSONObject, d: AppSettings) = AppSettings(

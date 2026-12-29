@@ -103,7 +103,7 @@ class AlbumHubMergeTest {
         hub.create("Trips", tripFiles)
         prefs.update {
             it.pin(trips).showInRow(trips).hide(goa)
-                .withView(goa, AlbumView(look = Look.MAGAZINE)).withView(trips, AlbumView(look = Look.COMPACT))
+                .withView(goa, AlbumView(look = Look.MINIMAL)).withView(trips, AlbumView(look = Look.COMPACT))
         }
     }
 
