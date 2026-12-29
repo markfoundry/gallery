@@ -405,3 +405,133 @@ fn random_etags_differ_for_the_same_bytes() {
     assert_ne!(one, md5::etag(b"abc"));
     assert_eq!(b.get("k").unwrap(), b"abc");
 }
+
+#[test]
+fn a_flipped_bit_moves_each_time_so_a_second_write_answers_another_etag() {
+    let b = bucket();
+    let d = b.door();
+    b.quirks(|q| q.flips_bit = 2);
+    let first = d.send(put("a", &[7; 50])).unwrap().header("etag").map(str::to_owned);
+    let second = d.send(put("a", &[7; 50])).unwrap().header("etag").map(str::to_owned);
+    assert_ne!(first, second);
+    assert_eq!(b.get("a").unwrap().len(), 50, "the length is kept");
+}
+
+#[test]
+fn a_listing_of_empty_pages_never_ends_and_each_has_a_new_token() {
+    let b = bucket();
+    b.put("o/a", b"1");
+    b.quirks(|q| q.list_empty_forever = true);
+    let d = b.door();
+    let (keys, t1) = keys_of(&d.send(list("o/", 10, None)).unwrap().body);
+    assert_eq!((keys.len(), t1.as_deref()), (0, Some("page-1")));
+    let (_, t2) = keys_of(&d.send(list("o/", 10, t1.as_deref())).unwrap().body);
+    assert_eq!(t2.as_deref(), Some("page-2"));
+}
+
+#[test]
+fn a_padded_token_is_sent_back_and_still_continues_where_it_left() {
+    let b = bucket();
+    for k in ["o/a", "o/b", "o/c"] {
+        b.put(k, b"1");
+    }
+    b.quirks(|q| q.list_token_padding = 3000);
+    let d = b.door();
+    let (keys, token) = keys_of(&d.send(list("o/", 2, None)).unwrap().body);
+    assert_eq!(keys, ["o/a", "o/b"]);
+    let token = token.unwrap();
+    assert!(token.len() > 3000 && token.ends_with("ttt"));
+    let (keys, next) = keys_of(&d.send(list("o/", 2, Some(&token))).unwrap().body);
+    assert_eq!((keys, next), (vec!["o/c".to_owned()], None));
+}
+
+#[test]
+fn a_listing_can_name_another_size_than_the_object_has() {
+    let b = bucket();
+    b.put("o/a", b"abc");
+    b.quirks(|q| {
+        q.listed_sizes.insert("o/a".to_owned(), 99);
+    });
+    let body = String::from_utf8(b.door().send(list("o/", 10, None)).unwrap().body).unwrap();
+    assert!(body.contains("<Size>99</Size>"), "{body}");
+    assert_eq!(b.get("o/a").unwrap(), b"abc");
+}
+
+#[test]
+fn a_ranged_answer_can_say_a_total_no_number_holds() {
+    let b = bucket();
+    b.put("o/a", &[1; 100]);
+    b.quirks(|q| {
+        q.content_range_totals.insert("o/a".to_owned(), "99999999999999999999999".to_owned());
+    });
+    let r = b.door().send(ranged("o/a", "bytes=0-9")).unwrap();
+    assert_eq!(r.header("content-range"), Some("bytes 0-9/99999999999999999999999"));
+}
+
+#[test]
+fn a_listing_of_parts_honours_its_marker_and_max_unless_told_to_start_from_the_first() {
+    let b = bucket();
+    let d = b.door();
+    let xml = d.send(param_call(Method::Post, "big", &[("uploads", "")], None)).unwrap().body;
+    let id = field(&xml, "UploadId");
+    for n in 1..=3u8 {
+        let n_text = n.to_string();
+        d.send(param_call(Method::Put, "big", &[("partNumber", &n_text), ("uploadId", &id)], Some(vec![n; 10]))).unwrap();
+    }
+    let parts = |q: &[(&str, &str)]| {
+        let mut all = vec![("uploadId", id.as_str())];
+        all.extend_from_slice(q);
+        let body = String::from_utf8(d.send(param_call(Method::Get, "big", &all, None)).unwrap().body).unwrap();
+        body.split("<PartNumber>").skip(1).map(|p| p.split('<').next().unwrap().to_owned()).collect::<Vec<_>>()
+    };
+    assert_eq!(parts(&[("part-number-marker", "1"), ("max-parts", "1")]), ["2"]);
+    assert_eq!(parts(&[]), ["1", "2", "3"]);
+    b.quirks(|q| q.list_parts_from_start = true);
+    assert_eq!(parts(&[("part-number-marker", "1"), ("max-parts", "1")]), ["1"]);
+}
+
+#[test]
+fn a_listing_of_parts_names_the_etag_of_what_is_held_not_the_one_answered() {
+    let b = bucket();
+    let d = b.door();
+    let id = field(&d.send(param_call(Method::Post, "big", &[("uploads", "")], None)).unwrap().body, "UploadId");
+    b.quirks(|q| q.wrong_etags = 1);
+    let answered = d.send(param_call(Method::Put, "big", &[("partNumber", "1"), ("uploadId", &id)], Some(vec![5; 10]))).unwrap();
+    let listed = d.send(param_call(Method::Get, "big", &[("uploadId", &id)], None)).unwrap().body;
+    assert_eq!(field(&listed, "ETag").replace("&quot;", "\""), md5::etag(&[5; 10]));
+    assert_ne!(answered.header("etag"), Some(md5::etag(&[5; 10]).as_str()));
+}
+
+#[test]
+fn a_hook_runs_in_the_middle_of_a_call_with_no_lock_held_and_is_counted() {
+    let b = bucket();
+    let inner = b.clone();
+    b.on_request(move |seen| {
+        if seen.method == Method::Get {
+            // The bucket can be used from inside: an object appears while the call is under way.
+            inner.put("o/late", b"x");
+            assert!(!inner.requests().is_empty());
+        }
+    });
+    let d = b.door();
+    assert_eq!(d.send(get("o/late")).unwrap().body, b"x");
+    b.clear_on_request();
+    b.remove("o/late");
+    assert_eq!(d.send(get("o/late")).unwrap().status, 404);
+}
+
+#[test]
+fn a_hook_that_holds_a_call_counts_it_as_being_answered() {
+    let b = bucket();
+    let gate = Arc::new(std::sync::Barrier::new(2));
+    let g = gate.clone();
+    b.on_request(move |_| {
+        g.wait();
+    });
+    let d1 = b.door();
+    let d2 = b.door();
+    let t = std::thread::spawn(move || d1.send(get("a")).map(|r| r.status));
+    assert_eq!(d2.send(get("b")).unwrap().status, 404);
+    assert_eq!(t.join().unwrap(), Ok(404));
+    assert_eq!(b.most_at_once(), 2);
+}
