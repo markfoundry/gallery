@@ -35,7 +35,6 @@ import com.markfoundry.gallery.backup.cloud.library.Link
 import com.markfoundry.gallery.backup.cloud.library.RestoreNetwork
 import com.markfoundry.gallery.backup.cloud.library.RestoreState
 import com.markfoundry.gallery.backup.cloud.library.RestoreStatus
-import com.markfoundry.gallery.domain.BackupSource
 import com.markfoundry.gallery.log.AppLog
 import com.markfoundry.gallery.log.Log
 import com.markfoundry.gallery.perf.Perf
@@ -269,24 +268,6 @@ internal object RestoreGate {
     fun constraints(allowMetered: Boolean): Constraints = Constraints.Builder()
         .setRequiredNetworkType(if (allowMetered) NetworkType.CONNECTED else NetworkType.UNMETERED)
         .build()
-}
-
-/** What one run reads from, closed with the scope it was opened in: the bucket, its list and the id a backup gives a library file, under the destination's stamp. */
-class RestoreSession(
-    val stamp: String,
-    val targetId: String,
-    val bucket: BucketReader,
-    list: () -> RestoreList,
-    val idOf: (BackupSource) -> String,
-) {
-    val list: RestoreList by lazy(list)
-}
-
-sealed interface RestoreOpen {
-    class Ready(val session: RestoreSession) : RestoreOpen
-
-    /** [why] null: the saved files could not be read now (a pause, not a refusal). */
-    class Cannot(val why: CloudWhy?) : RestoreOpen
 }
 
 /** How a run opens its session. The list is wired by the cloud library (its index); the debug harness puts a local bucket here. */
