@@ -36,7 +36,6 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextRange
@@ -50,6 +49,7 @@ import com.markfoundry.gallery.data.LibraryViewModel
 import com.markfoundry.gallery.data.MediaItem
 import com.markfoundry.gallery.domain.Album
 import com.markfoundry.gallery.domain.AlbumAdd
+import com.markfoundry.gallery.domain.BackupConfig
 import com.markfoundry.gallery.domain.Holds
 import com.markfoundry.gallery.domain.PickerRow
 import com.markfoundry.gallery.domain.SizeFormat
@@ -62,6 +62,8 @@ import com.markfoundry.gallery.ui.components.dot.ModalBottomSheet
 import com.markfoundry.gallery.ui.components.dot.dotCase
 import com.markfoundry.gallery.ui.components.dot.monoIfDot
 import com.markfoundry.gallery.ui.components.segmentShape
+import com.markfoundry.gallery.ui.drives.rememberOpenedStore
+import com.markfoundry.gallery.ui.drives.valueOr
 import com.markfoundry.gallery.ui.privacy.PrivateBlur
 import com.markfoundry.gallery.ui.theme.GalleryShape
 import com.markfoundry.gallery.ui.theme.LocalUiStyle
@@ -171,8 +173,7 @@ fun AlbumHubSheets(hub: AlbumHub, vm: LibraryViewModel) {
         }
         is AlbumAsk.MergeConfirm -> {
             val trashed by vm.trashed.collectAsStateWithLifecycle()
-            val context = LocalContext.current
-            val backup by remember(context) { BackupStores.config(context).flow }.collectAsStateWithLifecycle()
+            val backup = rememberOpenedStore(BackupStores::config).valueOr(BackupConfig())
             // Counted as they are now (a photo taken while the confirm is up moves too); as picked once one has gone.
             val now = folders + hub.mine.orEmpty()
             val source = now.firstOrNull { it.key == ask.source.key } ?: ask.source
