@@ -1,0 +1,573 @@
+package com.markfoundry.gallery.backup.cloud
+
+import com.markfoundry.gallery.backup.BackupControl
+import com.markfoundry.gallery.backup.BackupEnd
+import com.markfoundry.gallery.backup.BackupEngine
+import com.markfoundry.gallery.backup.BackupLedger
+import com.markfoundry.gallery.backup.BackupMessages
+import com.markfoundry.gallery.backup.BackupNotices
+import com.markfoundry.gallery.backup.BackupProgress
+import com.markfoundry.gallery.backup.BackupResult
+import com.markfoundry.gallery.backup.KeyedTarget
+import com.markfoundry.gallery.backup.MemoryLedger
+import com.markfoundry.gallery.backup.Phone
+import com.markfoundry.gallery.backup.SimulatedKill
+import com.markfoundry.gallery.backup.SourceReader
+import com.markfoundry.gallery.backup.UploadSlots
+import com.markfoundry.gallery.domain.BackupArrangement
+import com.markfoundry.gallery.domain.BackupRecord
+import com.markfoundry.gallery.net.BucketGateway
+import com.markfoundry.gallery.net.BucketPolicy
+import com.markfoundry.gallery.net.BucketRequest
+import com.markfoundry.gallery.net.BucketTransport
+import com.markfoundry.gallery.net.FakeS3Server.Fault
+import com.markfoundry.gallery.net.HttpResponse
+import com.markfoundry.gallery.net.JdkTransport
+import com.markfoundry.gallery.net.NetError
+import java.io.IOException
+import java.io.InputStream
+import java.security.MessageDigest
+import java.time.ZoneId
+import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.CyclicBarrier
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
+import kotlin.concurrent.thread
+import org.junit.After
+import org.junit.Assert.assertArrayEquals
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+
+/**
+ * Several files at once to one bucket (docs/CLOUD_BACKUP.md 13.11): the real engine, target and client against the signature-checking fake. The
+ * waits that order the uploads are latches the fake holds a request on, never sleeps; a client's own waits only count time.
+ */
+class ParallelUploadsTest {
+    @get:Rule val tmp = TemporaryFolder()
+
+    private val rig by lazy { CloudRig(tmp.newFolder()).also { it.writeRepo() } }
+    private val phone = Phone()
+
+    /** The phone's files, opened from the uploads' threads ([Phone] counts its opens in a plain list). */
+    private val reader = SourceReader { s -> synchronized(phone) { phone.open(s) } }
+    private val ledger = MemoryLedger()
+    private var clock = 1_800_000_000_000L
+    private val mib = 1024 * 1024
+
+    @After
+    fun stop() = rig.close()
+
+    private fun engine(target: KeyedTarget, ledger: BackupLedger = this.ledger, reader: SourceReader = this.reader) =
+        BackupEngine(target, ledger, reader, BackupArrangement.BY_DATE, ZoneId.of("UTC")) { clock++ }
+
+    private fun video(id: Long, size: Int = 9 * mib) = phone.add(id, name = "VID_$id.mp4", size = size)
+
+    private fun uploadThreads() = Thread.getAllStackTraces().keys.count { it.name == "backup-upload" && it.isAlive }
+
+    private fun await(latch: CountDownLatch) = latch.await(10, TimeUnit.SECONDS)
+
+    private fun sha(bytes: ByteArray) = CloudKeys.hex(MessageDigest.getInstance("SHA-256").digest(bytes))
+
+    /** A client of [rig] over [transport], whose waits only count time: each thread's clock moves by its own waits, as it would if it slept. */
+    private fun client(transport: BucketTransport, sleep: (Long) -> Unit = {}): S3Client {
+        val slept = ThreadLocal.withInitial { 0L }
+        val gateway = BucketGateway(BucketPolicy.forLocalTests("127.0.0.1", rig.server.bucket, rig.server.port), transport, { _, _ -> true }, { rig.server.credentials }, rig.server.region)
+        return S3Client(gateway, "", stop = { rig.stopped }, sleep = { ms -> slept.set(slept.get() + ms); sleep(ms) }, now = { System.currentTimeMillis() + slept.get() })
+    }
+
+    private fun live() = JdkTransport(allowCleartext = true)
+
+    /** A stream that stops at byte [at] until the other files of [meeting] got there too: two files that are read at once, or the test fails. */
+    private class MeetAt(private val input: InputStream, private val at: Int, private val meeting: CyclicBarrier) : InputStream() {
+        private var read = 0
+
+        override fun read(): Int = throw UnsupportedOperationException()
+
+        override fun read(b: ByteArray, off: Int, len: Int): Int {
+            if (read == at) {
+                try {
+                    meeting.await(10, TimeUnit.SECONDS)
+                } catch (e: Exception) {
+                    throw IOException("the other file never came", e)
+                }
+            }
+            val n = input.read(b, off, if (read < at) minOf(len, at - read) else len)
+            if (n > 0) read += n
+            return n
+        }
+    }
+
+    /** [size] bytes made as they are read (a long video the phone need not hold). */
+    private class Made(private val size: Long, private val seed: Long) : InputStream() {
+        private var at = 0L
+
+        override fun read(): Int = throw UnsupportedOperationException()
+
+        override fun read(b: ByteArray, off: Int, len: Int): Int {
+            if (at >= size) return -1
+            val n = minOf(len.toLong(), size - at).toInt()
+            for (i in 0 until n) b[off + i] = ((at + i) * 31 + seed).toByte()
+            at += n
+            return n
+        }
+    }
+
+    // ------------------------------------------------------------------------------------------------------ what goes up
+
+    @Test
+    fun filesOfMixedSizesGoUpAtOnceAndEachComesOutWholeUnderASaltOfItsOwn() {
+        val big = listOf(video(1, 9 * mib + 77), video(2, 17 * mib + 5))
+        val small = (3L..14L).map { phone.add(it, size = if (it == 3L) 0 else 17_000 * it.toInt()) }
+        // The two videos meet half way through their first parts: their parts are filled at the same time (one at a time, neither gets there).
+        val halfway = CyclicBarrier(2)
+        val meeting = SourceReader { s -> reader.open(s)?.let { if (s.mediaId <= 2) MeetAt(it, 4 * mib, halfway) else it } }
+        val r = engine(rig.target(uploads = 3), reader = meeting).run(big + small)
+        assertEquals(BackupEnd.Complete, r.end)
+        assertEquals(14, r.copied)
+        assertEquals(0, r.failed)
+        for (s in big + small) assertArrayEquals("content of ${s.name}", phone.content(s.mediaId), rig.openOriginal(rig.idOf(s)))
+        val entries = rig.indexEntries().associateBy { it.id }
+        assertEquals((big + small).map(rig::idOf).toSet(), entries.keys)
+        for (s in big + small) assertEquals(sha(phone.content(s.mediaId)), entries.getValue(rig.idOf(s)).sha256)
+        assertEquals(14, ledger.records(rig.targetId).size)
+        assertTrue("no upload is left open", rig.server.uploads.isEmpty() && rig.state().all().isEmpty())
+        assertTrue("the journal was emptied into the bucket", rig.journalEntries().isEmpty())
+        // Invariant 3: every object, thumbnail and segment has a salt (and so a key) of its own.
+        val salts = rig.server.objects.filterKeys { it.startsWith("o/") || it.startsWith("t/") || it.startsWith("x/") }.values.map { it.bytes.copyOfRange(8, 24).toList() }
+        assertEquals(14 * 2 + rig.segments().size, salts.size)
+        assertEquals(salts.size, salts.toSet().size)
+        assertTrue(rig.server.mostAtOnce.get() >= 2)
+        assertEquals(0, uploadThreads())
+    }
+
+    @Test
+    fun theBucketIsNeverAskedMoreThanTheSettingAtOnceAndIsAskedThatMany() {
+        for (n in 1..UploadSlots.MAX) {
+            CloudRig(tmp.newFolder()).use { rig ->
+                rig.writeRepo()
+                val sources = (1L..10L).map { phone.add(it, size = 500 + it.toInt()) }
+                val thumbs = AtomicInteger()
+                val together = CountDownLatch(n)
+                val met = AtomicBoolean(true)
+                // Each upload's first request is its thumbnail: the first n are held until n are at the bucket together.
+                rig.server.onRequest = { s ->
+                    if (s.method == "PUT" && s.key.startsWith("t/") && thumbs.incrementAndGet() <= n) {
+                        together.countDown()
+                        if (!await(together)) met.set(false)
+                    }
+                }
+                val r = BackupEngine(rig.target(uploads = n), MemoryLedger(), reader, BackupArrangement.BY_DATE, ZoneId.of("UTC")) { clock++ }.run(sources)
+                assertEquals(BackupEnd.Complete, r.end)
+                assertEquals(10, r.copied)
+                assertTrue("$n uploads at once", met.get())
+                assertEquals("never more than $n requests at once, and $n", n, rig.server.mostAtOnce.get())
+            }
+        }
+    }
+
+    @Test
+    fun moreThanFourAtOnceIsNeverAskedForWhateverTheSettingSays() {
+        val sources = (1L..12L).map { phone.add(it, size = 400) }
+        val r = engine(rig.target(uploads = 9)).run(sources)
+        assertEquals(12, r.copied)
+        assertEquals(UploadSlots.MAX, rig.target(uploads = 9).uploadsAtOnce)
+        assertTrue(rig.server.mostAtOnce.get() <= UploadSlots.MAX)
+    }
+
+    @Test
+    fun longVideosLeaveTheLastSlotToThePhotosBehindThem() {
+        val videos = (1L..3L).map { video(it, 1).copy(sizeBytes = UploadSlots.SMALL_BELOW + 1) }
+        val photos = (4L..9L).map { phone.add(it, size = 2000 + it.toInt()) }
+        val made = SourceReader { s -> if (s.mediaId <= 3) Made(s.sizeBytes, s.mediaId) else reader.open(s) }
+        val release = CountDownLatch(1)
+        val twoVideosUp = CountDownLatch(2)
+        val photosIn = CountDownLatch(photos.size)
+        val photoObjects = photos.map { "o/" + rig.idOf(it) }.toSet()
+        val photoThumbs = photos.map { "t/" + rig.idOf(it) }.toSet()
+        val videosWhilePhotos = CopyOnWriteArrayList<Int>()
+        // Every video's first part is held at the bucket until each photo is in: three videos in three slots would hold the photos for as long. The
+        // photos go only once two videos are uploading, and each one that is in counts the videos begun by then.
+        rig.server.onRequest = { s ->
+            if (s.method == "POST" && s.has("uploads")) twoVideosUp.countDown()
+            if (s.method == "PUT" && s.has("uploadId")) await(release)
+            if (s.method == "PUT" && s.key in photoThumbs) await(twoVideosUp)
+            if (s.method == "HEAD" && s.key in photoObjects) {
+                videosWhilePhotos += rig.server.requests("POST").count { it.has("uploads") }
+                photosIn.countDown()
+            }
+        }
+        val result = AtomicReference<BackupResult>()
+        val run = thread { result.set(engine(rig.target(uploads = 3), reader = made).run(videos + photos, BackupControl(stop = { rig.stopped }))) }
+        val allIn = await(photosIn)
+        rig.stopped = true
+        release.countDown()
+        run.join(30_000)
+        assertTrue("every photo was copied while the videos were held", allIn)
+        assertEquals("two videos upload at once, the third waits for a slot that is not the photos'", List(photos.size) { 2 }, videosWhilePhotos)
+        val r = result.get()
+        assertEquals(BackupEnd.Stopped, r.end)
+        assertEquals(6, r.copied)
+        for (p in photos) assertArrayEquals(phone.content(p.mediaId), rig.openOriginal(rig.idOf(p)))
+        assertEquals(0, uploadThreads())
+    }
+
+    // --------------------------------------------------------------------------------------------- the order of a commit
+
+    @Test
+    fun noEntryAndNoLedgerRowComesBeforeItsObjectIsCompleteAndItsLengthChecked() {
+        val sources = listOf(video(1), video(2, 10 * mib)) + (3L..12L).map { phone.add(it, size = 3000 + it.toInt()) }
+        val bySourceId = sources.associateBy { rig.idOf(it) }
+        val early = CopyOnWriteArrayList<String>()
+        // At the object's own write and at the check of its length, the journal holds nothing of the file yet.
+        rig.server.onRequest = { s ->
+            val id = s.key.removePrefix("o/").takeIf { s.key.startsWith("o/") && it in bySourceId }
+            val commitStep = s.method == "HEAD" || s.method == "PUT" && !s.has("uploadId") || s.method == "POST" && s.has("uploadId")
+            if (id != null && commitStep && rig.journalEntries().any { it.id == id }) early += "${s.method} $id"
+        }
+        val checked = object : BackupLedger by ledger {
+            override fun record(target: String, record: BackupRecord) {
+                val id = record.destPath.removePrefix("o/")
+                val stored = rig.server.objects["o/$id"]?.bytes?.size?.toLong()
+                if (stored != CloudFormat.objectLength(CloudFormat.KIND_ORIGINAL, record.sizeBytes)) early += "ledger row before its object $id"
+                if (rig.journalEntries().none { it.id == id }) early += "ledger row before its entry $id"
+                ledger.record(target, record)
+            }
+        }
+        val r = engine(rig.target(uploads = 3), checked).run(sources)
+        assertEquals(BackupEnd.Complete, r.end)
+        assertEquals(12, r.copied)
+        assertEquals(emptyList<String>(), early)
+    }
+
+    @Test
+    fun theIndexIsWrittenByOneWriterAtATimeEveryFewFilesAndAtTheEnd() {
+        val sources = (1L..41L).map { phone.add(it, size = 300 + it.toInt()) }
+        val sizes = CopyOnWriteArrayList<Int>()
+        val emptiedEarly = AtomicBoolean(false)
+        // A segment goes up while the journal still holds every entry in it: the journal is emptied after the upload, never before.
+        rig.server.onRequest = { s ->
+            if (s.method == "PUT" && s.key.startsWith("x/")) {
+                val id = CloudIndex.segmentId(s.key.removePrefix("x/"))!!
+                val ids = CloudEntry.parseSegment(CloudSeal.open(rig.master, CloudFormat.KIND_INDEX, id, s.body))!!.entries.map { it.id }
+                if (!rig.journalEntries().map { it.id }.containsAll(ids)) emptiedEarly.set(true)
+                sizes += ids.size
+            }
+        }
+        val r = engine(rig.target(uploads = 4, flushEvery = 5)).run(sources)
+        assertEquals(41, r.copied)
+        assertFalse("the journal was emptied before its segment was stored", emptiedEarly.get())
+        assertTrue("a segment is asked for at 5 entries and takes those that came meanwhile: $sizes", sizes.all { it in 1..5 + 3 })
+        assertTrue("$sizes", sizes.size >= 41 / 8)
+        val written = rig.segmentEntries().map { it.id }
+        assertEquals("no entry lost and none twice", sources.map(rig::idOf).sorted(), written.sorted())
+        assertTrue(rig.journalEntries().isEmpty())
+    }
+
+    // ----------------------------------------------------------------------------------------------- the bucket asks for less
+
+    @Test
+    fun aThrottleAnswerToOneUploadHoldsBackEveryOther() {
+        val sources = (1L..3L).map { phone.add(it, size = 700 + it.toInt()) }
+        val byThread = ConcurrentHashMap<Long, Long>()
+        val throttled = CountDownLatch(1)
+        // The uploads' own waits (the run's thread waits too, for its last segment, but it is not an upload).
+        val s3 = client(live()) { ms ->
+            if (Thread.currentThread().name == "backup-upload") byThread.merge(Thread.currentThread().id, ms, Long::plus)
+            throttled.countDown()
+        }
+        val thumbs = CountDownLatch(3)
+        val firstObject = AtomicBoolean(true)
+        val met = AtomicBoolean(true)
+        rig.server.onRequest = { s ->
+            if (s.method == "PUT" && s.key.startsWith("t/")) {
+                thumbs.countDown()
+                if (!await(thumbs)) met.set(false)
+            }
+            // The other two objects are answered once the told upload waits: their next requests (the HEADs) come after the throttle answer.
+            if (s.method == "PUT" && s.key.startsWith("o/") && !firstObject.getAndSet(false) && !await(throttled)) met.set(false)
+        }
+        rig.server.inject(fault = Fault.Status(503, "SlowDown", headers = mapOf("Retry-After" to "10"))) { it.method == "PUT" && it.key.startsWith("o/") }
+        val r = engine(rig.target(s3 = s3, uploads = 3)).run(sources)
+        assertTrue(met.get())
+        assertEquals(BackupEnd.Complete, r.end)
+        assertEquals(3, r.copied)
+        assertEquals("the told upload and both others waited out the ten seconds: $byThread", 3, byThread.values.count { it >= 5_000 })
+        for (s in sources) assertArrayEquals(phone.content(s.mediaId), rig.openOriginal(rig.idOf(s)))
+    }
+
+    // ------------------------------------------------------------------------------------------------------------- ends
+
+    @Test
+    fun aStopEndsEveryUploadInFlightAndLeavesNothingHalfCommitted() {
+        // The Stop of the page, the notification's Stop, the system's time limit (onTimeout) and a cancelled worker all reach the run as its stop test.
+        val sources = (1L..3L).map { video(it) } + (4L..6L).map { phone.add(it, size = 900) }
+        val parts = AtomicInteger()
+        val together = CountDownLatch(3)
+        val met = AtomicBoolean(true)
+        rig.server.onRequest = { s ->
+            if (s.method == "PUT" && s.has("uploadId") && parts.incrementAndGet() <= 3) {
+                together.countDown()
+                if (!await(together)) met.set(false)
+                rig.stopped = true
+            }
+        }
+        val r = engine(rig.target(uploads = 3)).run(sources, BackupControl(stop = { rig.stopped }))
+        rig.stopped = false
+        assertTrue("three videos were uploading together", met.get())
+        assertEquals(BackupEnd.Stopped, r.end)
+        assertEquals(0, r.copied)
+        assertEquals(0, r.failed)
+        assertEquals(6, r.remaining)
+        assertEquals("no part after the stop", 3, rig.server.requests("PUT").count { it.has("uploadId") })
+        assertEquals(3, rig.server.requests("POST").count { it.has("uploads") })
+        assertTrue("each was aborted", rig.server.uploads.isEmpty() && rig.state().all().isEmpty())
+        assertTrue(rig.objectKeys().isEmpty())
+        assertTrue(rig.journalEntries().isEmpty() && rig.indexEntries().isEmpty())
+        assertTrue(ledger.records(rig.targetId).isEmpty())
+        assertEquals("nothing of the run outlives it (one run per destination stays one)", 0, uploadThreads())
+    }
+
+    @Test
+    fun aLostNetworkEndsEveryUploadInFlightAndTheNextRunTidiesUp() {
+        val sources = (1L..3L).map { video(it) } + (4L..8L).map { phone.add(it, size = 900) }
+        val down = AtomicBoolean(false)
+        val inner = live()
+        val wifi = object : BucketTransport {
+            override fun send(request: BucketRequest): HttpResponse = if (down.get()) throw NetError.Unreachable(IOException("offline")) else inner.send(request)
+        }
+        val parts = AtomicInteger()
+        val together = CountDownLatch(3)
+        // The Wi-Fi goes once the first part of each video is at the bucket.
+        rig.server.onRequest = { s ->
+            if (s.method == "PUT" && s.has("uploadId") && parts.incrementAndGet() <= 3) {
+                together.countDown()
+                await(together)
+                down.set(true)
+            }
+        }
+        val r = engine(rig.target(s3 = client(wifi), uploads = 3)).run(sources)
+        assertEquals(BackupEnd.Cloud(CloudWhy.NO_CONNECTION), r.end)
+        assertEquals(0, r.copied)
+        assertTrue(rig.objectKeys().isEmpty())
+        assertTrue(rig.journalEntries().isEmpty() && rig.indexEntries().isEmpty())
+        assertEquals("the uploads that could not be aborted are kept for the next run", 3, rig.state().all().size)
+        assertEquals(0, uploadThreads())
+        down.set(false)
+        rig.server.onRequest = null
+        val again = engine(rig.target(uploads = 3)).run(sources)
+        assertEquals(BackupEnd.Complete, again.end)
+        assertEquals(8, again.copied)
+        assertTrue("the next run aborted them first", rig.server.uploads.isEmpty() && rig.state().all().isEmpty())
+        for (s in sources) assertArrayEquals(phone.content(s.mediaId), rig.openOriginal(rig.idOf(s)))
+    }
+
+    @Test
+    fun anEndTheRunDecidesHaltsTheRequestsInFlightAndIsLiftedForTheLastSegment() {
+        val photo = phone.add(1, size = 800)
+        val clip = video(2)
+        val halts = CopyOnWriteArrayList<Boolean>()
+        val halted = CountDownLatch(1)
+        // The clip's first part gets an error the client tries again; its wait lasts until the run has decided to end.
+        val inner = rig.target(s3 = client(live()) { await(halted) }, uploads = 2)
+        val watched = object : KeyedTarget by inner {
+            override fun halt(on: Boolean) {
+                inner.halt(on)
+                halts += on
+                if (on) halted.countDown()
+            }
+        }
+        rig.server.inject(times = 10, fault = Fault.Status(500, "InternalError")) { it.method == "PUT" && it.has("uploadId") }
+        val clipPart = CountDownLatch(1)
+        rig.server.onRequest = { s ->
+            if (s.method == "PUT" && s.has("uploadId")) clipPart.countDown()
+            // The photo is done only once the clip's part has been asked for.
+            if (s.method == "HEAD" && s.key == "o/" + rig.idOf(photo)) await(clipPart)
+        }
+        // The pacer says the phone is to be left alone after the photo.
+        val r = engine(watched).run(listOf(photo, clip), BackupControl(between = { false }))
+        assertEquals(BackupEnd.Stopped, r.end)
+        assertEquals(1, r.copied)
+        assertEquals(0, r.failed)
+        assertEquals("the halt ended the clip's retry: its part was asked for once", 1, rig.server.requests("PUT").count { it.has("uploadId") })
+        assertEquals("halted, then lifted once every upload had ended", listOf(true, false), halts)
+        assertTrue("the clip's upload was aborted", rig.server.uploads.isEmpty())
+        assertEquals("the photo's entry reached the bucket at the end of the run", listOf(rig.idOf(photo)), rig.indexEntries().map { it.id })
+        assertEquals(0, uploadThreads())
+    }
+
+    @Test
+    fun aVaultImportThatStartsMidRunEndsItAsSuchAndEveryUploadEnds() {
+        val sources = (1L..8L).map { phone.add(it, size = 600 + it.toInt()) }
+        val importing = AtomicBoolean(false)
+        val control = BackupControl(progress = { p -> if (p.done == 2) importing.set(true) }, hold = { importing.get() })
+        val r = engine(rig.target(uploads = 3)).run(sources, control)
+        assertEquals(BackupEnd.VaultImportOpen, r.end)
+        assertTrue("the files in flight when it began may finish, nothing new starts: ${r.copied}", r.copied in 2..4)
+        assertEquals(r.copied, ledger.records(rig.targetId).size)
+        assertEquals(r.copied, rig.indexEntries().size)
+        assertEquals(0, uploadThreads())
+    }
+
+    // ----------------------------------------------------------------------------------------------------------- kills
+
+    /** A ledger that dies with the process ([dead]) at its [dieAt]th write. */
+    private class DyingLedger(val inner: MemoryLedger, private val dead: AtomicBoolean, private val dieAt: Int?) : BackupLedger by inner {
+        private var writes = 0
+
+        override fun record(target: String, record: BackupRecord) {
+            if (dead.get() || dieAt == ++writes) {
+                dead.set(true)
+                throw SimulatedKill()
+            }
+            inner.record(target, record)
+        }
+    }
+
+    @Test
+    fun aKillAtAnyPointLeavesNoEntryWithoutItsObjectAndTheNextRunFinishesTheJob() {
+        val sources = listOf(video(1), video(2, 12 * mib)) + (3L..12L).map { phone.add(it, size = 1500 * it.toInt()) }
+        val total = CloudRig(tmp.newFolder()).use { clean ->
+            clean.writeRepo()
+            BackupEngine(clean.target(uploads = 3), MemoryLedger(), reader, BackupArrangement.BY_DATE, ZoneId.of("UTC")) { clock++ }.run(sources)
+            clean.server.requests.size
+        }
+        for (seed in 1L..10L) {
+            CloudRig(tmp.newFolder()).use { rig ->
+                rig.writeRepo()
+                val rnd = java.util.Random(seed)
+                // The process dies at one request (any thread's) or at one ledger write; after it, nothing of it reaches the bucket or the ledger.
+                val dead = AtomicBoolean(false)
+                val killAt = 1 + rnd.nextInt(total)
+                val sent = AtomicInteger()
+                val inner = live()
+                val dying = object : BucketTransport {
+                    override fun send(request: BucketRequest): HttpResponse {
+                        if (dead.get() || sent.incrementAndGet() >= killAt) {
+                            dead.set(true)
+                            throw SimulatedKill()
+                        }
+                        return inner.send(request)
+                    }
+                }
+                val ledger = DyingLedger(MemoryLedger(), dead, if (rnd.nextInt(3) == 0) 1 + rnd.nextInt(sources.size) else null)
+                val gateway = BucketGateway(BucketPolicy.forLocalTests("127.0.0.1", rig.server.bucket, rig.server.port), dying, { _, _ -> true }, { rig.server.credentials }, rig.server.region)
+                val s3 = S3Client(gateway, "", sleep = {})
+                val state = rig.state()
+                val target = BucketBackupTarget(s3, rig.keys, rig.code.copy(), CloudIndex(s3, rig.keys, rig.journal, state), state, { byteArrayOf(7, 7) }, { false },
+                    CloudDestination("127.0.0.1", rig.server.bucket, ""), { rig.nowMs }, uploads = 3)
+                try {
+                    BackupEngine(target, ledger, reader, BackupArrangement.BY_DATE, ZoneId.of("UTC")) { clock++ }.run(sources)
+                } catch (_: SimulatedKill) {
+                }
+                assertEquals("seed $seed: nothing of the dead run goes on", 0, uploadThreads())
+                val bySourceId = sources.associateBy { rig.idOf(it) }
+                // Every entry it left, in the journal or in a segment, names an object of its file's length that opens to the file.
+                for (e in rig.journalEntries() + rig.segmentEntries()) {
+                    val s = bySourceId.getValue(e.id)
+                    assertArrayEquals("seed $seed, ${s.name}", phone.content(s.mediaId), rig.openOriginal(e.id))
+                }
+                for (row in ledger.inner.records(rig.targetId).values) {
+                    val s = sources.single { it.key == row.key }
+                    assertArrayEquals("seed $seed, the row of ${s.name}", phone.content(s.mediaId), rig.openOriginal(rig.idOf(s)))
+                }
+                // The next run (a new process) finishes the job, and no file gets a second full entry.
+                val r = BackupEngine(rig.target(uploads = 3), ledger.inner, reader, BackupArrangement.BY_DATE, ZoneId.of("UTC")) { clock++ }.run(sources)
+                assertEquals("seed $seed", BackupEnd.Complete, r.end)
+                assertEquals(sources.map { it.key }.toSet(), ledger.inner.records(rig.targetId).keys)
+                for (s in sources) assertArrayEquals("seed $seed, ${s.name}", phone.content(s.mediaId), rig.openOriginal(rig.idOf(s)))
+                val full = rig.segmentEntries().filterNot { it.rebuilt }.map { it.id }
+                assertEquals("seed $seed: one full entry per file", sources.map(rig::idOf).sorted(), full.sorted())
+                assertTrue("seed $seed", rig.server.uploads.isEmpty())
+            }
+        }
+    }
+
+    // ------------------------------------------------------------------------------------------------------ counts and words
+
+    @Test
+    fun aFileThatFailsFailsAloneAndTheRunEndsInTheWordsOfOneAtATime() {
+        fun scenario(n: Int): Pair<BackupResult, Any?> = CloudRig(tmp.newFolder()).use { rig ->
+            rig.writeRepo()
+            val phone = Phone()
+            val sources = (1L..9L).map { phone.add(it, size = 600 + it.toInt()) } + phone.add(10, size = 100).copy(sizeBytes = 600L * 1024 * 1024 * 1024)
+            // The library cannot open one file now, and the bucket stores another at a length it was not sent: its HEAD says so every time.
+            phone.unreadable = setOf(4L)
+            rig.server.inject(times = 100, fault = Fault.Status(200, declaredLength = 7)) { it.method == "HEAD" && it.key == "o/" + rig.idOf(sources[6]) }
+            val r = BackupEngine(rig.target(uploads = n), MemoryLedger(), { s -> synchronized(phone) { phone.open(s) } }, BackupArrangement.BY_DATE, ZoneId.of("UTC")) { clock++ }.run(sources)
+            r to BackupMessages.finish(r, "photos-test on 127.0.0.1", Locale.UK, cloud = true)
+        }
+        val (one, oneWords) = scenario(1)
+        assertEquals(BackupEnd.Complete, one.end)
+        assertEquals(7, one.copied)
+        assertEquals(2, one.failed)
+        assertEquals(1, one.skipped)
+        for (n in 2..UploadSlots.MAX) {
+            val (many, words) = scenario(n)
+            assertEquals("$n at once", one, many)
+            assertEquals("$n at once", oneWords, words)
+        }
+    }
+
+    @Test
+    fun countsAndProgressAreExactAndComeFromTheRunsOwnThread() {
+        val sources = listOf(video(1), video(2, 10 * mib)) + (3L..20L).map { phone.add(it, size = 2000 + 37 * it.toInt()) }
+        phone.unreadable = setOf(5L, 11L)
+        val runThread = Thread.currentThread()
+        val seen = ArrayList<BackupProgress>()
+        val elsewhere = AtomicInteger()
+        val inside = AtomicInteger()
+        val overlap = AtomicBoolean(false)
+        val control = BackupControl(progress = { p ->
+            if (Thread.currentThread() !== runThread) elsewhere.incrementAndGet()
+            if (inside.incrementAndGet() > 1) overlap.set(true)
+            seen += p
+            inside.decrementAndGet()
+        })
+        val r = engine(rig.target(uploads = 4)).run(sources, control)
+        assertEquals(0, elsewhere.get())
+        assertFalse(overlap.get())
+        assertEquals(BackupEnd.Complete, r.end)
+        assertEquals(18, r.copied)
+        assertEquals(2, r.failed)
+        val copiedBytes = sources.filterNot { it.mediaId in phone.unreadable }.sumOf { it.sizeBytes }
+        assertEquals(copiedBytes, r.bytes)
+        // Files done go up one by one to all of them, and the bytes never pass the total.
+        val dones = seen.map { it.done }
+        assertEquals((1..20).toList(), dones.distinct())
+        assertTrue(dones.zipWithNext().all { (a, b) -> b >= a })
+        val total = sources.sumOf { it.sizeBytes }
+        assertTrue(seen.all { it.total == 20 && it.bytesTotal == total && it.bytesDone <= total })
+        assertEquals(copiedBytes, seen.last().bytesDone)
+        // The notification is counts only: no name of a file.
+        val notice = BackupNotices.of(seen.last(), Locale.UK)
+        for (s in sources) assertFalse(s.name in notice.title + notice.text)
+    }
+
+    @Test
+    fun aProvidersEtagOfAnotherFormIsLearntOnceWithThreeFirstPartsAtTheBucketTogether() {
+        rig.server.wrongEtags = true
+        val videos = (1L..3L).map { video(it) }
+        val firstParts = CountDownLatch(3)
+        val parts = AtomicInteger()
+        rig.server.onRequest = { s ->
+            if (s.method == "PUT" && s.has("uploadId") && parts.incrementAndGet() <= 3) {
+                firstParts.countDown()
+                await(firstParts)
+            }
+        }
+        val r = engine(rig.target(uploads = 3)).run(videos)
+        assertEquals(BackupEnd.Complete, r.end)
+        assertEquals(3, r.copied)
+        assertEquals(0, r.failed)
+        for (v in videos) assertArrayEquals(phone.content(v.mediaId), rig.openOriginal(rig.idOf(v)))
+    }
+}

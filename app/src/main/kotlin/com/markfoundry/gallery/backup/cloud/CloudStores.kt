@@ -244,6 +244,7 @@ object CloudSession {
         val target = BucketBackupTarget(
             s3, keys, secrets.code, CloudIndex(s3, keys, CloudStores.journal(app), state, stamp = stamp), state,
             AndroidThumbnails(app), { source -> privateFolders.flow.value.isMarked(source.relativePath) }, CloudDestination(config.host, config.bucket, config.prefix),
+            uploads = BucketBackupTarget.DEFAULT_UPLOADS,
         )
         return Made.Ready(target)
     }
