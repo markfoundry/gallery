@@ -1,0 +1,246 @@
+//! The first part of the engine's facade for a host (docs/RUST_WIRING.md section 6, W1(a)): a repository made of the host's
+//! ports, its state calls, the setup steps and the backup run. The library visit, the restore and the share links follow in
+//! W2 and W3. Every object adapts the engine's 1:1 through the `Foreign*` adapters of [`crate::engine_ports`].
+//!
+//! A host builds one [`EngineRepository`] per destination it keeps, from its folders, device key, network, consent, clock,
+//! randomness and log. The engine's own gateway (`GatewayDoors`) signs and checks every request over the host's transports.
+
+use crate::engine_ports as m;
+use gcb_engine::bucket::gateway::{AccessKeys, GatewayDoors};
+use gcb_engine::ports as p;
+use gcb_engine::repository::{BackupOptions, BackupParts, Host, Repository};
+use gcb_engine::setup::bucket_setup::{BucketSetup, SetupAttempt, SetupKeys};
+use gcb_engine::setup::cloud_setup::{Created, Probe};
+use std::sync::Arc;
+use zeroize::Zeroizing;
+
+/// What a setup's first look found in the folder (the engine's `Probe`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "uniffi", derive(uniffi::Enum))]
+pub enum SetupProbe {
+    /// Nothing: a new repository can be made here.
+    New,
+    /// A backup is there: its code is needed (`check` is what it must match).
+    Existing { check: String },
+    /// A key object and no usable marker: its own code finishes it.
+    Partial,
+    /// Files that are not a backup: nothing is made here.
+    NotEmpty,
+    Failed { why: Option<m::CloudWhy> },
+}
+
+impl From<Probe> for SetupProbe {
+    fn from(v: Probe) -> SetupProbe {
+        match v {
+            Probe::New => SetupProbe::New,
+            Probe::Existing { check } => SetupProbe::Existing { check },
+            Probe::Partial => SetupProbe::Partial,
+            Probe::NotEmpty => SetupProbe::NotEmpty,
+            Probe::Failed(why) => SetupProbe::Failed { why: why.map(Into::into) },
+        }
+    }
+}
+
+/// What a write step of the setup made (the engine's `Created`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(feature = "uniffi", derive(uniffi::Enum))]
+pub enum SetupCreated {
+    Done,
+    Failed { why: Option<m::CloudWhy> },
+    /// Something is there already: nothing was written.
+    Occupied,
+    /// The attempt was stopped while it ran: nothing is written after that.
+    Cancelled,
+    /// The key is 32 zero bytes: nothing is read or written with it.
+    EmptyKey,
+}
+
+impl From<Created> for SetupCreated {
+    fn from(v: Created) -> SetupCreated {
+        match v {
+            Created::Done => SetupCreated::Done,
+            Created::Failed(why) => SetupCreated::Failed { why: why.map(Into::into) },
+            Created::Occupied => SetupCreated::Occupied,
+            Created::Cancelled => SetupCreated::Cancelled,
+            Created::EmptyKey => SetupCreated::EmptyKey,
+        }
+    }
+}
+
+/// The kept state of one destination on this device, over the host's ports (the engine's `Repository`). Holds no key.
+#[cfg_attr(feature = "uniffi", derive(uniffi::Object))]
+pub struct EngineRepository(Arc<Repository>);
+
+impl core::fmt::Debug for EngineRepository {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.write_str("EngineRepository")
+    }
+}
+
+#[cfg_attr(feature = "uniffi", uniffi::export)]
+impl EngineRepository {
+    /// `keep`: not in a device backup (secrets, journal, state, saved list, restore queue, share files); `cache`: may be
+    /// cleared by the system. `places` is read at each call; `consent` before every request.
+    #[cfg_attr(feature = "uniffi", uniffi::constructor)]
+    #[allow(clippy::too_many_arguments)]
+    pub fn new(
+        keep: Arc<dyn m::StorePort>,
+        cache: Arc<dyn m::StorePort>,
+        wrap: Arc<dyn m::SecretWrapPort>,
+        transports: Arc<dyn m::TransportsPort>,
+        consent: Arc<dyn m::ConsentPort>,
+        clock: Arc<dyn m::ClockPort>,
+        rng: Arc<dyn m::RngPort>,
+        log: Arc<dyn m::LogPort>,
+        places: Arc<dyn m::PlacesPort>,
+    ) -> Arc<Self> {
+        let clock: Arc<dyn p::Clock> = Arc::new(m::ForeignClock(clock));
+        let consent: Arc<dyn p::Consent> = Arc::new(m::ForeignConsent(consent));
+        let doors = Arc::new(GatewayDoors { transports: Arc::new(m::ForeignTransports(transports)), consent: consent.clone(), clock: clock.clone() });
+        let host = Arc::new(Host {
+            keep: Arc::new(m::ForeignStore(keep)),
+            cache: Arc::new(m::ForeignStore(cache)),
+            wrap: Arc::new(m::ForeignSecretWrap(wrap)),
+            doors,
+            consent,
+            clock,
+            rng: Arc::new(m::ForeignRng(rng)),
+            log: Arc::new(m::ForeignLog(log)),
+        });
+        Arc::new(EngineRepository(Repository::new(host, Arc::new(m::ForeignPlaces(places)))))
+    }
+
+    /// Why nothing can start from what is saved, or `None`. No request is made.
+    pub fn cannot_start(&self) -> Option<m::CloudWhy> {
+        self.0.cannot_start().map(Into::into)
+    }
+
+    /// The stamp the device's records of this key and place carry, or `None` when nothing could start.
+    pub fn stamp(&self) -> Option<String> {
+        self.0.stamp()
+    }
+
+    /// The setup of a destination: attempts, each with its own doors and stop.
+    pub fn setup(&self) -> Arc<EngineSetup> {
+        Arc::new(EngineSetup(self.0.setup()))
+    }
+
+    /// One whole backup run (the worker's single call): `None` when a run is going in this process, with nothing sent or
+    /// saved. `uploads` files at once (kept from 1 to 4); `skip_duplicates`: bytes the bucket holds are not sent again.
+    #[allow(clippy::too_many_arguments)]
+    pub fn back_up(
+        &self,
+        thumbnails: Arc<dyn m::ThumbnailMakerPort>,
+        ledger: Arc<dyn m::LedgerPort>,
+        reader: Arc<dyn m::SourceReaderPort>,
+        sources: Vec<m::BackupSource>,
+        private_folders: Vec<String>,
+        link: Arc<dyn m::LinkSourcePort>,
+        control: Arc<dyn m::BackupControlPort>,
+        notes: Arc<dyn m::RunNotesPort>,
+        uploads: i32,
+        skip_duplicates: bool,
+        cancel: Arc<m::Cancel>,
+    ) -> Option<m::BackupResult> {
+        let parts = BackupParts {
+            thumbnails: Arc::new(m::ForeignThumbnailMaker(thumbnails)),
+            ledger: Arc::new(m::ForeignLedger(ledger)),
+            reader: Arc::new(m::ForeignSourceReader(reader)),
+            sources: sources.into_iter().map(Into::into).collect(),
+            private_folders,
+            link: Arc::new(m::ForeignLinkSource(link)),
+            control: Arc::new(m::ForeignControl(control)),
+            notes: Arc::new(m::ForeignRunNotes(notes)),
+        };
+        let options = BackupOptions { uploads: u32::try_from(uploads).unwrap_or(0), skip_duplicates };
+        self.0.back_up(parts, options, cancel.engine()).map(Into::into)
+    }
+
+    /// The process's one run flag for a run of the host's own (an album's move, a drive run): `None` while a backup, a
+    /// restore or another such run is inside. Never around `back_up`, which takes the flag itself.
+    pub fn try_enter_run(&self) -> Option<Arc<m::RunGuard>> {
+        self.0.try_enter_run().map(m::RunGuard::of)
+    }
+}
+
+/// The setup of a destination (the engine's `BucketSetup`).
+#[cfg_attr(feature = "uniffi", derive(uniffi::Object))]
+pub struct EngineSetup(Arc<BucketSetup>);
+
+impl core::fmt::Debug for EngineSetup {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.write_str("EngineSetup")
+    }
+}
+
+#[cfg_attr(feature = "uniffi", uniffi::export)]
+impl EngineSetup {
+    /// One attempt at `to` with the typed access keys; `None` when the host may not reach `to`. The keys are held wiped.
+    pub fn attempt(&self, to: m::Destination, key_id: String, application_key: String) -> Option<Arc<EngineSetupAttempt>> {
+        let access = AccessKeys { key_id, sk: Zeroizing::new(application_key) };
+        self.0.attempt(to.into(), access).map(|a| Arc::new(EngineSetupAttempt(a)))
+    }
+}
+
+/// One attempt of the setup page (the engine's `SetupAttempt`), stopped by `cancel` from any thread.
+#[cfg_attr(feature = "uniffi", derive(uniffi::Object))]
+pub struct EngineSetupAttempt(Arc<SetupAttempt>);
+
+impl core::fmt::Debug for EngineSetupAttempt {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.write_str("EngineSetupAttempt")
+    }
+}
+
+#[cfg_attr(feature = "uniffi", uniffi::export)]
+impl EngineSetupAttempt {
+    pub fn cancel(&self) {
+        self.0.cancel();
+    }
+
+    pub fn probe(&self) -> SetupProbe {
+        self.0.probe().into()
+    }
+
+    /// A new recovery code and master key, drawn from the host's randomness.
+    pub fn new_keys(&self) -> Result<Arc<EngineSetupKeys>, m::HostError> {
+        self.0.new_keys().map(|k| Arc::new(EngineSetupKeys(k))).map_err(Into::into)
+    }
+
+    /// Writes the key object and the marker of a new backup (only into an empty folder).
+    pub fn create(&self, keys: Arc<EngineSetupKeys>) -> SetupCreated {
+        self.0.create(&keys.0, &|| true).into()
+    }
+
+    /// Keeps the keys on this device (the secrets file, sealed by the device key).
+    pub fn keep(&self, keys: Arc<EngineSetupKeys>) -> Result<(), m::HostError> {
+        self.0.keep(&keys.0).map_err(Into::into)
+    }
+}
+
+/// A recovery code and its master key for one setup (the engine's `SetupKeys`). The master key never leaves the engine.
+#[cfg_attr(feature = "uniffi", derive(uniffi::Object))]
+pub struct EngineSetupKeys(Arc<SetupKeys>);
+
+impl core::fmt::Debug for EngineSetupKeys {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.write_str("EngineSetupKeys(hidden)")
+    }
+}
+
+#[cfg_attr(feature = "uniffi", uniffi::export)]
+impl EngineSetupKeys {
+    /// The recovery code as the page shows it.
+    pub fn code_text(&self) -> String {
+        self.0.code_text()
+    }
+
+    pub fn usable(&self) -> bool {
+        self.0.usable()
+    }
+
+    /// Zeroes the code and the key; the keys are unusable after it.
+    pub fn discard(&self) {
+        self.0.discard();
+    }
+}
