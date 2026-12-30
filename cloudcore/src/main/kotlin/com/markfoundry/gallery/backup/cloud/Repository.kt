@@ -222,7 +222,27 @@ class Repository internal constructor(
      * outlives a reason or a throw. Reads the saved files: off the main thread.
      */
     @SealedBucketInternal
-    fun reader(scope: CoroutineScope, link: () -> Link): Reader {
+    fun reader(scope: CoroutineScope, link: () -> Link): Reader = session(scope, link, Reader::Cannot) { reader, to, access ->
+        // A link's one write (the manifest) goes through a client of its own that ends with the session. Its addresses are signed for
+        // to.host, the Host header a door sends ([BucketDoors]; the app's destinations have no port, BucketEndpoint).
+        val share = ShareTools(
+            writer = { name, bytes -> checkNotNull(client(to, { access }, { reader.closed }, maxTries = CloudReader.INTERACTIVE_TRIES)).put(name, bytes) },
+            signing = ShareSigning(access, to.region, to.host, to.bucket, to.prefix),
+        )
+        Reader.Ready(reader, share)
+    }
+
+    /** Free up space's session ([com.markfoundry.gallery.backup.cloud.library.CopyCheck]): a [reader] with nothing that can write (no [ShareTools]). */
+    internal sealed interface CheckReader {
+        class Ready(val reader: CloudReader) : CheckReader
+        class Cannot(val why: CloudWhy) : CheckReader
+    }
+
+    /** The same session as [reader], and only its [CloudReader], whose reads cannot put, hide or delete anything. */
+    internal fun checkReader(scope: CoroutineScope, link: () -> Link): CheckReader = session(scope, link, CheckReader::Cannot) { reader, _, _ -> CheckReader.Ready(reader) }
+
+    /** The body of [reader] and [checkReader]: [cannot] for a reason, [ready] with the session (which a throw in it closes). */
+    private fun <T> session(scope: CoroutineScope, link: () -> Link, cannot: (CloudWhy) -> T, ready: (CloudReader, Destination, BucketCredentials) -> T): T {
         val job = requireNotNull(scope.coroutineContext[Job]) { "a reader is closed with its scope, which needs a Job" }
         val to = destination()
         val saved = load()
@@ -233,14 +253,14 @@ class Repository internal constructor(
         try {
             why(to, saved)?.let {
                 saved?.wipe()
-                return Reader.Cannot(it)
+                return cannot(it)
             }
             checkNotNull(to)
             checkNotNull(saved)
             val access = BucketCredentials(saved.keyId, saved.secret)
             first.set(host.doors.open(to) { access } ?: run {
                 saved.wipe()
-                return Reader.Cannot(CloudWhy.WRONG_ENDPOINT)
+                return cannot(CloudWhy.WRONG_ENDPOINT)
             })
             keys = CloudKeys(saved.master)
             saved.master.fill(0) // CloudKeys holds its own copy
@@ -253,13 +273,7 @@ class Repository internal constructor(
             )
             made = reader
             reader.closeWith(job)
-            // A link's one write (the manifest) goes through a client of its own that ends with the session. Its addresses are signed for
-            // to.host, the Host header a door sends ([BucketDoors]; the app's destinations have no port, BucketEndpoint).
-            val share = ShareTools(
-                writer = { name, bytes -> checkNotNull(client(to, { access }, { reader.closed }, maxTries = CloudReader.INTERACTIVE_TRIES)).put(name, bytes) },
-                signing = ShareSigning(access, to.region, to.host, to.bucket, to.prefix),
-            )
-            return Reader.Ready(reader, share)
+            return ready(reader, to, access)
         } catch (t: Throwable) {
             // The session's close ends its clients and wipes its keys and code; before there is one, each piece is given up here.
             if (made != null) {

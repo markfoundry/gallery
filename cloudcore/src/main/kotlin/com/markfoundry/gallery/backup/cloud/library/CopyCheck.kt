@@ -354,6 +354,48 @@ class CopyCheck internal constructor(
         return if (head.length == CloudFormat.objectLength(CloudFormat.KIND_ORIGINAL, want.size)) BucketLook.THERE else if (head.length < 0) BucketLook.NOT_CHECKED else BucketLook.OTHER_SIZE
     }
 
+    /**
+     * The look after a move (guard 6), which is never silent: a `HEAD` of every object **whatever the state of the list**, because a definite
+     * answer needs no list. No object is [BucketLook.MISSING], another length [BucketLook.OTHER_SIZE]. [BucketLook.THERE] only when the new
+     * segments read whole too and the entry is still live with [expected]'s size and hash (as [look] has it). [BucketLook.NOT_CHECKED] only
+     * when no `HEAD` could be made (the network, a closed check) or when the list cannot vouch for an object of the right length. Blocking.
+     */
+    fun lookAfter(expected: Map<String, BucketCopy.Whole>): Map<String, BucketLook> {
+        if (reader.closed) return expected.mapValues { BucketLook.NOT_CHECKED }
+        val listed = !spoiled && try {
+            gate()
+            val again = readIndex(first = false)
+            if (again.damaged) {
+                spoiled = true
+                log.i(TAG, "lookAfter: the list changed, unreadable ${again.unreadable}, gaps ${again.gaps}, bad lines ${again.badLines}, newer ${again.newerLines}")
+            }
+            !again.damaged
+        } catch (f: Fault) {
+            log.i(TAG, "lookAfter: ${f.why}")
+            false
+        }
+        val out = HashMap<String, BucketLook>()
+        for ((path, want) in expected) out[path] = afterAt(path, want, listed)
+        return out
+    }
+
+    private fun afterAt(path: String, want: BucketCopy.Whole, listed: Boolean): BucketLook {
+        val id = idOf(path) ?: return BucketLook.MISSING
+        if (reader.gate(allowMetered = false) != null) return BucketLook.NOT_CHECKED
+        val head = try {
+            reader.reads.head(path)
+        } catch (e: IOException) {
+            return BucketLook.NOT_CHECKED
+        } ?: return BucketLook.MISSING
+        if (head.length < 0) return BucketLook.NOT_CHECKED
+        if (head.length != CloudFormat.objectLength(CloudFormat.KIND_ORIGINAL, want.size)) return BucketLook.OTHER_SIZE
+        // The object is there with the right length: only a list read whole now says it is still this file's.
+        if (!listed || (wanted != null && path !in wanted)) return BucketLook.NOT_CHECKED
+        if (id in reader.lostIds) return BucketLook.MISSING
+        val entry = entryOf(id) ?: return BucketLook.MISSING
+        return if (entry.size != want.size || entry.rebuilt || entry.sha256 != want.sha256) BucketLook.OTHER_SIZE else BucketLook.THERE
+    }
+
     /** Ends every request of this check at once and for good, and wipes its keys. */
     fun close() = reader.close()
 
@@ -365,14 +407,14 @@ class CopyCheck internal constructor(
         private const val TOO_LARGE = "TooLarge"
 
         /**
-         * A [CopyCheck] of [repository] now (docs/CLOUD_DELETE.md section 11), over a read-only session of it ([Repository.reader]) that is
-         * **closed when [scope] ends** (or by [CopyCheck.close]). Unmetered only. Reads `repo.json`, `k` and every index segment: blocking, off
-         * the main thread. [wanted]: the object paths the caller will ask about (null: all).
+         * A [CopyCheck] of [repository] now (docs/CLOUD_DELETE.md section 11), over a read-only session of it ([Repository.checkReader], which
+         * has no way to write) that is **closed when [scope] ends** (or by [CopyCheck.close]). Unmetered only. Reads `repo.json`, `k` and every
+         * index segment: blocking, off the main thread. [wanted]: the object paths the caller will ask about (null: all).
          */
         fun of(repository: Repository, scope: CoroutineScope, link: () -> Link, wanted: Collection<String>? = null, log: CoreLog = CoreLog.None): Open =
-            when (val made = repository.reader(scope, link)) {
-                is Repository.Reader.Cannot -> Open.Cannot(CopyCheckWhy.REFUSED, made.why)
-                is Repository.Reader.Ready -> {
+            when (val made = repository.checkReader(scope, link)) {
+                is Repository.CheckReader.Cannot -> Open.Cannot(CopyCheckWhy.REFUSED, made.why)
+                is Repository.CheckReader.Ready -> {
                     val check = CopyCheck(made.reader, wanted?.toHashSet(), log)
                     val cannot = try {
                         check.open()
@@ -389,9 +431,9 @@ class CopyCheck internal constructor(
          * up space asks before it starts. Null when they are this phone's backup and the network is unmetered. Blocking, off the main thread.
          */
         fun refusalOf(repository: Repository, scope: CoroutineScope, link: () -> Link, log: CoreLog = CoreLog.None): Open.Cannot? =
-            when (val made = repository.reader(scope, link)) {
-                is Repository.Reader.Cannot -> Open.Cannot(CopyCheckWhy.REFUSED, made.why)
-                is Repository.Reader.Ready -> {
+            when (val made = repository.checkReader(scope, link)) {
+                is Repository.CheckReader.Cannot -> Open.Cannot(CopyCheckWhy.REFUSED, made.why)
+                is Repository.CheckReader.Ready -> {
                     val check = CopyCheck(made.reader, emptySet(), log)
                     try {
                         check.probe()

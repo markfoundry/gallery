@@ -401,6 +401,8 @@ class CopyCheckTest {
         check.verify(path(1), a.size.toLong())
         segment(2, original(2).second)
         check.look(mapOf(path(1) to whole(a)))
+        check.lookAfter(mapOf(path(1) to whole(a)))
+        CopyCheck.refusalOf(repository(), scope(), { link })
         check.close()
         assertFalse(rig.server.requests.isEmpty())
         assertEquals(emptyList<String>(), rig.server.requests.filter { it.method != "GET" && it.method != "HEAD" }.map { it.toString() })
@@ -414,6 +416,59 @@ class CopyCheckTest {
         check.close()
         assertEquals(BucketCopy.NotChecked, check.verify(path(1), a.size.toLong()))
         assertEquals(mapOf(path(1) to BucketLook.NOT_CHECKED), check.look(mapOf(path(1) to whole(a))))
+    }
+
+    // ---- The look after a move: never silent ----
+
+    @Test
+    fun theLookAfterAMoveHeadsEveryObjectEvenWhenTheListChangedAndSaysWhatTheHeadsProve() {
+        val (a, ea) = original(1)
+        val (b, eb) = original(2)
+        val (c, ec) = original(3)
+        segment(1, ea, eb, ec)
+        val check = ready()
+        // While the dialog was up: a deletion of another format in the list, one object erased, one of another length.
+        segment(2, listOf("""{"v":2,"k":"del","id":"${id(9)}","at":1,"pa":2}"""))
+        rig.server.objects.remove(path(2))
+        rig.server.objects[path(3)] = Stored(rig.server.objects.getValue(path(3)).bytes + byteArrayOf(0), emptyMap())
+        val expected = mapOf(path(1) to whole(a), path(2) to whole(b), path(3) to whole(c))
+        // The look before a batch says nothing then; the look after says what each HEAD proves, and only the list can vouch for the first.
+        val after = mapOf(path(1) to BucketLook.NOT_CHECKED, path(2) to BucketLook.MISSING, path(3) to BucketLook.OTHER_SIZE)
+        assertEquals(after, check.lookAfter(expected))
+        assertEquals(3, rig.server.requests.count { it.method == "HEAD" })
+        assertEquals(expected.mapValues { BucketLook.NOT_CHECKED }, check.look(expected))
+        // Spoiled for the rest of the check, and still every object is asked.
+        assertEquals(after, check.lookAfter(expected))
+        assertEquals(6, rig.server.requests.count { it.method == "HEAD" })
+    }
+
+    @Test
+    fun aLookAfterWithTheListWholeIsTheLook() {
+        val (a, ea) = original(1)
+        val (b, eb) = original(2)
+        segment(1, ea, eb)
+        val check = ready(wanted = listOf(path(1), path(2)))
+        rig.server.objects.remove(path(2))
+        assertEquals(mapOf(path(1) to BucketLook.THERE, path(2) to BucketLook.MISSING), check.lookAfter(mapOf(path(1) to whole(a), path(2) to whole(b))))
+        // An object the check did not keep the entry of: a HEAD can still prove it gone, never that it is there.
+        val (x, _) = original(7)
+        assertEquals(mapOf(path(7) to BucketLook.NOT_CHECKED), check.lookAfter(mapOf(path(7) to whole(x))))
+        rig.server.objects.remove(path(7))
+        assertEquals(mapOf(path(7) to BucketLook.MISSING), check.lookAfter(mapOf(path(7) to whole(x))))
+    }
+
+    @Test
+    fun aLookAfterThatCannotBeMadeAsksNothingAndSaysNotChecked() {
+        val (a, ea) = original(1)
+        segment(1, ea)
+        val check = ready()
+        val heads = rig.server.requests.count { it.method == "HEAD" }
+        link = Link.METERED
+        assertEquals(mapOf(path(1) to BucketLook.NOT_CHECKED), check.lookAfter(mapOf(path(1) to whole(a))))
+        link = Link.UNMETERED
+        check.close()
+        assertEquals(mapOf(path(1) to BucketLook.NOT_CHECKED), check.lookAfter(mapOf(path(1) to whole(a))))
+        assertEquals(heads, rig.server.requests.count { it.method == "HEAD" })
     }
 
     // ---- The probe before a check starts: the marker and the key object, no index ----

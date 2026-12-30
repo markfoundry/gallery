@@ -11,7 +11,7 @@ designed from facts. It is not that design.
   override is listed where it is the package's). A constructor row is one a host can call; a property row of a class with a
   constructor list is one of its `val`/`var` parameters, and a property row shows its type only. A string in a signature reads `"..."`.
 
-1289 declarations a host may call (1262 in `cloudcore`, 27 in `cloudcore-jdk`); 394 held back.
+1290 declarations a host may call (1263 in `cloudcore`, 27 in `cloudcore-jdk`); 394 held back.
 
 ## What a host may call
 
@@ -720,6 +720,7 @@ designed from facts. It is not that design.
 | `cloudcore/com/markfoundry/gallery/backup/cloud/library/CopyCheck.kt` | `CopyCheck.stamp` | val | `String` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/library/CopyCheck.kt` | `CopyCheck.verify` | fun | `fun verify(objectPath: String, size: Long): BucketCopy` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/library/CopyCheck.kt` | `CopyCheck.look` | fun | `fun look(expected: Map<String, BucketCopy.Whole>): Map<String, BucketLook>` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/library/CopyCheck.kt` | `CopyCheck.lookAfter` | fun | `fun lookAfter(expected: Map<String, BucketCopy.Whole>): Map<String, BucketLook>` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/library/CopyCheck.kt` | `CopyCheck.close` | fun | `fun close()` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/library/CopyCheck.kt` | `CopyCheck.of` | fun | `fun of(repository: Repository, scope: CoroutineScope, link: () -> Link, wanted: Collection<String>? = null, log: CoreLog = CoreLog.None): Open` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/library/CopyCheck.kt` | `CopyCheck.refusalOf` | fun | `fun refusalOf(repository: Repository, scope: CoroutineScope, link: () -> Link, log: CoreLog = CoreLog.None): Open.Cannot?` |
