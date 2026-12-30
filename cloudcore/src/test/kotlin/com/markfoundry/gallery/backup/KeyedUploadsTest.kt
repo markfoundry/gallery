@@ -235,6 +235,47 @@ class KeyedUploadsTest {
         assertEquals(listOf(true, false), target.halts)
     }
 
+    /** Runs nine files that each take a moment, with [allowed] as the host's limit; counts the most that were in flight while [wide] said the limit was lifted. */
+    private fun peaks(target: Scripted, allowed: () -> Int, wide: () -> Boolean): Pair<Int, Int> {
+        val running = AtomicInteger()
+        val narrowPeak = AtomicInteger()
+        val widePeak = AtomicInteger()
+        val end = uploads(target, BackupControl(uploadsAllowed = allowed)) { _, _ ->
+            val now = running.incrementAndGet()
+            (if (wide()) widePeak else narrowPeak).accumulateAndGet(now) { a, b -> maxOf(a, b) }
+            Thread.sleep(40)
+            running.decrementAndGet()
+            Attempt.Copied(1)
+        }.run((1L..9L).map { phone.add(it) })
+        assertEquals(BackupEnd.Complete, end)
+        assertEquals("every file was copied", (1L..9L).toList(), recorded.sorted())
+        return narrowPeak.get() to widePeak.get()
+    }
+
+    @Test
+    fun theHostCanNarrowTheUploadsAtOnceAndLetThemGoBackUpWhenItEnds() {
+        // The target allows three; the host says one until three files are done, then lifts it.
+        val (narrow, wide) = peaks(Scripted(3), allowed = { if (recorded.size >= 3) 3 else 1 }, wide = { recorded.size >= 3 })
+        assertEquals("one at a time while the host narrows it", 1, narrow)
+        assertEquals("the full three again once it does not", 3, wide)
+    }
+
+    @Test
+    fun theHostNeverRaisesTheTargetsOwnCount() {
+        assertEquals("a limit over the target's own changes nothing", 2, peaks(Scripted(2), allowed = { 99 }, wide = { true }).second)
+    }
+
+    @Test
+    fun aLimitOfNoneSlowsTheRunToOneAtATimeAndDoesNotEndItWithFilesUntouched() {
+        // peaks() checks that the run was Complete and every file was copied.
+        assertEquals(1, peaks(Scripted(3), allowed = { 0 }, wide = { false }).first)
+    }
+
+    @Test
+    fun aNegativeLimitIsOneToo() {
+        assertEquals(1, peaks(Scripted(3), allowed = { -4 }, wide = { false }).first)
+    }
+
     @Test
     fun thePacerIsAskedAfterEveryFileButTheLast() {
         var asked = 0

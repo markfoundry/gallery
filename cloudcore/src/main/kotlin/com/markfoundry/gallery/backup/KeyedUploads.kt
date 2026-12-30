@@ -33,7 +33,8 @@ internal sealed interface Attempt {
 }
 
 /**
- * The files of a run to a [KeyedTarget], up to [KeyedTarget.uploadsAtOnce] at once, in the order [UploadSlots] gives (docs/CLOUD_BACKUP.md 13.11).
+ * The files of a run to a [KeyedTarget], up to [KeyedTarget.uploadsAtOnce] at once (fewer while [BackupControl.uploadsAllowed] says so), in the order
+ * [UploadSlots] gives (docs/CLOUD_BACKUP.md 13.11).
  * Each upload runs on a thread of its own and only reads the phone and talks to the target ([KeyedTarget.alreadyHas], then [copy]). The run's own
  * thread, the one that calls [run], alone writes the ledger ([record], [leaveAlone]), counts into [tally], reports and asks the pacer
  * ([BackupControl.between]) after each file. The first end decides the run's ending and halts the uploads still in flight; [run] returns (or throws
@@ -231,7 +232,7 @@ internal class KeyedUploads(
                 if (control.hold()) return endWith(BackupEnd.Held)
                 if (control.stop()) return endWith(BackupEnd.Stopped)
                 if (paused) return
-                val index = slots.take() ?: return
+                val index = slots.take(control.uploadsAllowed()) ?: return
                 val slot = free.removeFirst()
                 val s = sources[index]
                 startedAt[index] = clock()

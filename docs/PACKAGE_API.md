@@ -11,7 +11,7 @@ designed from facts. It is not that design.
   override is listed where it is the package's). A constructor row is one a host can call; a property row of a class with a
   constructor list is one of its `val`/`var` parameters, and a property row shows its type only. A string in a signature reads `"..."`.
 
-1259 declarations a host may call (1232 in `cloudcore`, 27 in `cloudcore-jdk`); 393 held back.
+1260 declarations a host may call (1233 in `cloudcore`, 27 in `cloudcore-jdk`); 393 held back.
 
 ## What a host may call
 
@@ -32,6 +32,7 @@ designed from facts. It is not that design.
 | `cloudcore/com/markfoundry/gallery/backup/BackupEngine.kt` | `BackupControl.between` | val | `() -> Boolean` |
 | `cloudcore/com/markfoundry/gallery/backup/BackupEngine.kt` | `BackupControl.pausedFor` | val | `() -> PauseKind?` |
 | `cloudcore/com/markfoundry/gallery/backup/BackupEngine.kt` | `BackupControl.notes` | val | `BackupRunNotes` |
+| `cloudcore/com/markfoundry/gallery/backup/BackupEngine.kt` | `BackupControl.uploadsAllowed` | val | `() -> Int` |
 | `cloudcore/com/markfoundry/gallery/backup/BackupEngine.kt` | `BackupEnd` | sealed interface | `interface BackupEnd` |
 | `cloudcore/com/markfoundry/gallery/backup/BackupEngine.kt` | `BackupEnd.Complete` | data object | `object Complete : BackupEnd` |
 | `cloudcore/com/markfoundry/gallery/backup/BackupEngine.kt` | `BackupEnd.Stopped` | data object | `object Stopped : BackupEnd` |
@@ -190,7 +191,7 @@ designed from facts. It is not that design.
 | `cloudcore/com/markfoundry/gallery/backup/UploadSlots.kt` | `UploadSlots` | class | `class UploadSlots internal constructor(...)` |
 | `cloudcore/com/markfoundry/gallery/backup/UploadSlots.kt` | `UploadSlots.add` | fun | `fun add(index: Int, size: Long, memory: Long)` |
 | `cloudcore/com/markfoundry/gallery/backup/UploadSlots.kt` | `UploadSlots.putBack` | fun | `fun putBack(index: Int, size: Long, memory: Long)` |
-| `cloudcore/com/markfoundry/gallery/backup/UploadSlots.kt` | `UploadSlots.take` | fun | `fun take(): Int?` |
+| `cloudcore/com/markfoundry/gallery/backup/UploadSlots.kt` | `UploadSlots.take` | fun | `fun take(limit: Int = slots): Int?` |
 | `cloudcore/com/markfoundry/gallery/backup/UploadSlots.kt` | `UploadSlots.ended` | fun | `fun ended(index: Int)` |
 | `cloudcore/com/markfoundry/gallery/backup/UploadSlots.kt` | `UploadSlots.MAX` | const val | `(inferred)` |
 | `cloudcore/com/markfoundry/gallery/backup/UploadSlots.kt` | `UploadSlots.SMALL_BELOW` | const val | `(inferred)` |

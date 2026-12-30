@@ -4,7 +4,8 @@ package com.markfoundry.gallery.backup
  * Which waiting file may start uploading now (docs/CLOUD_BACKUP.md 13.11). Pure: [KeyedUploads] adds every file in the plan's order, asks
  * [take] whenever a slot may be free, and says when a file [ended].
  *
- * - At most [slots] files at once.
+ * - At most [slots] files at once, or fewer when [take] is given a limit (the host narrows the uploads while the phone asks for it: a limit
+ *   under one is one, and one over [slots] changes nothing). The lane rule below counts the narrowed slots.
  * - A file under [smallBelow] is small. With two slots or more and a small file waiting, big files hold at most `slots - 1`: the last slot
  *   is the small files' lane, so long videos never hold up the photos behind them. Each kind keeps the plan's order, and of the two the
  *   earlier goes first.
@@ -37,13 +38,14 @@ class UploadSlots internal constructor(private val slots: Int, private val memor
         if (at < 0) lane.addLast(w) else lane.add(at, w)
     }
 
-    /** The plan position of the file to start now (counted as running from now), or null when none may start. */
-    fun take(): Int? {
-        if (running.size >= slots) return null
+    /** The plan position of the file to start now (counted as running from now), or null when none may start. [limit]: at most this many at once, now. */
+    fun take(limit: Int = slots): Int? {
+        val open = limit.coerceIn(1, slots)
+        if (running.size >= open) return null
         val s = small.firstOrNull()
         val b = big.firstOrNull()
         val order = if (s != null && b != null && b.index < s.index) listOf(b, s) else listOfNotNull(s, b)
-        val w = order.firstOrNull(::fits) ?: return null
+        val w = order.firstOrNull { fits(it, open) } ?: return null
         (if (w.small) small else big).removeFirst()
         running[w.index] = w
         held += w.memory
@@ -51,11 +53,11 @@ class UploadSlots internal constructor(private val slots: Int, private val memor
         return w.index
     }
 
-    private fun fits(w: Waiting): Boolean {
+    private fun fits(w: Waiting, open: Int): Boolean {
         if (running.isEmpty()) return true
         val withinBudget = held + w.memory <= memoryBudget
         if (w.small) return withinBudget || smallRunning == 0
-        val bigSlots = if (slots >= 2 && small.isNotEmpty()) slots - 1 else slots
+        val bigSlots = if (open >= 2 && small.isNotEmpty()) open - 1 else open
         return running.size - smallRunning < bigSlots && withinBudget
     }
 

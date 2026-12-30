@@ -26,7 +26,9 @@ data class BackupProgress(val done: Int, val total: Int, val bytesDone: Long, va
  * so far in the ledger and none counted as failed, or as [BackupEnd.Held] when it was the hold that stopped it.
  * [pausedFor] says why the last [between] said false when nobody stopped the run (on the phone, the pacer's reason). With uploads at once
  * (docs/CLOUD_BACKUP.md 13.11) the files in flight finish first when it is [PauseKind.LET_UPLOADS_FINISH]; any other pause, a stop or the
- * hold ends them.
+ * hold ends them. [uploadsAllowed] is asked before each file starts: how many may be in flight now. The host narrows it while the phone asks for
+ * fewer uploads (on the phone: swap nearly full, nothing short), and lifts it when that ends; files in flight above it finish, none starts
+ * until fewer run. It never raises the target's own count, and under one is one.
  */
 class BackupControl(
     val stop: () -> Boolean = { false },
@@ -36,6 +38,7 @@ class BackupControl(
     val pausedFor: () -> PauseKind? = { null },
     /** What the run says in the log besides its progress (the plan, a heartbeat, a file that took long, a pause); nothing by default. */
     val notes: BackupRunNotes = BackupRunNotes.None,
+    val uploadsAllowed: () -> Int = { UploadSlots.MAX },
 )
 
 /** Why a run ended. */
