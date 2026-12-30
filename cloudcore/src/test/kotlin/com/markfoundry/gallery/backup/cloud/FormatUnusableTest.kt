@@ -1,5 +1,6 @@
 package com.markfoundry.gallery.backup.cloud
 
+import com.markfoundry.gallery.backup.cloud.restore.RestoreQueueFile
 import com.markfoundry.gallery.backup.cloud.rust.FormatRefusal
 import com.markfoundry.gallery.backup.cloud.rust.FormatUnavailable
 import com.markfoundry.gallery.backup.cloud.rust.GateForTests
@@ -120,6 +121,17 @@ class FormatUnusableTest {
         assertNull(repository.cannotStart())
         assertTrue(repository.forgetKeys())
         assertFalse(secrets.isFile)
+    }
+
+    @Test
+    fun aRestoreQueueNeverSavesTheReasonAnOlderBuildCannotRead() {
+        val file = File(tmp.newFolder("queue"), "cloud-restore.json")
+        val queue = RestoreQueueFile(file, "s".repeat(32))
+        val data = checkNotNull(queue.begin(listOf("%064x".format(1) to 10L), allowMetered = false))
+        queue.save(data.copy(refused = CloudWhy.FORMAT_UNAVAILABLE))
+        assertFalse(file.readText(), file.readText().contains("refused"))
+        queue.save(data.copy(refused = CloudWhy.NO_CONNECTION))
+        assertTrue(file.readText().contains("NO_CONNECTION"))
     }
 
     private fun <T : Throwable> assertThrowsType(type: Class<T>, what: String, block: () -> Unit): T {
