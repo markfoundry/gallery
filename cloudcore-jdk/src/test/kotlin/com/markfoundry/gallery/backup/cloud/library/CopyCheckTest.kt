@@ -415,4 +415,18 @@ class CopyCheckTest {
         assertEquals(BucketCopy.NotChecked, check.verify(path(1), a.size.toLong()))
         assertEquals(mapOf(path(1) to BucketLook.NOT_CHECKED), check.look(mapOf(path(1) to whole(a))))
     }
+
+    // ---- The probe before a check starts: the marker and the key object, no index ----
+
+    @Test
+    fun theProbeReadsNoSegmentAndSaysWhatTheCheckWould() {
+        segment(1, original(1).second)
+        assertEquals(null, repository().copyCheckRefusal(scope(), { link }))
+        assertTrue("no segment fetched", rig.server.requests.none { it.key.startsWith("x/") })
+        rig.server.objects.remove("k")
+        assertEquals(CopyCheckWhy.REPOSITORY_DAMAGED, repository().copyCheckRefusal(scope(), { link })?.why)
+        link = Link.METERED
+        assertEquals(CopyCheckWhy.METERED, repository().copyCheckRefusal(scope(), { link })?.why)
+        assertEquals(emptyList<String>(), rig.server.requests.filter { it.method != "GET" && it.method != "HEAD" }.map { it.toString() })
+    }
 }

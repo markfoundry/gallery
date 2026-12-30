@@ -11,7 +11,7 @@ designed from facts. It is not that design.
   override is listed where it is the package's). A constructor row is one a host can call; a property row of a class with a
   constructor list is one of its `val`/`var` parameters, and a property row shows its type only. A string in a signature reads `"..."`.
 
-1288 declarations a host may call (1261 in `cloudcore`, 27 in `cloudcore-jdk`); 394 held back.
+1289 declarations a host may call (1262 in `cloudcore`, 27 in `cloudcore-jdk`); 394 held back.
 
 ## What a host may call
 
@@ -722,6 +722,7 @@ designed from facts. It is not that design.
 | `cloudcore/com/markfoundry/gallery/backup/cloud/library/CopyCheck.kt` | `CopyCheck.look` | fun | `fun look(expected: Map<String, BucketCopy.Whole>): Map<String, BucketLook>` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/library/CopyCheck.kt` | `CopyCheck.close` | fun | `fun close()` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/library/CopyCheck.kt` | `Repository.copyCheck` | fun | `fun Repository.copyCheck(scope: CoroutineScope, link: () -> Link, wanted: Collection<String>? = null, log: CoreLog = CoreLog.None): CopyCheck.Open` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/library/CopyCheck.kt` | `Repository.copyCheckRefusal` | fun | `fun Repository.copyCheckRefusal(scope: CoroutineScope, link: () -> Link, log: CoreLog = CoreLog.None): CopyCheck.Open.Cannot?` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/library/LibraryVisit.kt` | `MarksPending` | class | `class MarksPending(...) : LibraryRows` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/library/LibraryVisit.kt` | `MarksPending()` | constructor | `MarksPending(private val rows: LibraryRows)` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/library/LibraryVisit.kt` | `LibraryVisit` | class | `class LibraryVisit @SealedBucketInternal constructor(...) : CloudLibrary, ShareMaker` |

@@ -130,6 +130,16 @@ class CopyCheck internal constructor(
         Open.Cannot(f.why, f.refused)
     }
 
+    /** The marker and the key object only, the refusals asked before a check starts: null when they are this phone's backup. Blocking. */
+    internal fun probe(): Open.Cannot? = try {
+        gate()
+        repository()
+        null
+    } catch (f: Fault) {
+        log.i(TAG, "probe: ${f.why}")
+        Open.Cannot(f.why, f.refused)
+    }
+
     private fun gate() {
         when (reader.gate(allowMetered = false)) {
             null -> Unit
@@ -373,5 +383,22 @@ fun Repository.copyCheck(scope: CoroutineScope, link: () -> Link, wanted: Collec
                 throw t
             }
             if (cannot == null) CopyCheck.Open.Ready(check) else cannot.also { check.close() }
+        }
+    }
+
+/**
+ * Why a [CopyCheck] of the destination could not be made now, from `repo.json` and the key object alone (no index is read): what Free up
+ * space asks before it starts. Null when they are this phone's backup and the network is unmetered. Blocking, off the main thread.
+ */
+fun Repository.copyCheckRefusal(scope: CoroutineScope, link: () -> Link, log: CoreLog = CoreLog.None): CopyCheck.Open.Cannot? =
+    when (val made = reader(scope, link)) {
+        is Repository.Reader.Cannot -> CopyCheck.Open.Cannot(CopyCheckWhy.REFUSED, made.why)
+        is Repository.Reader.Ready -> {
+            val check = CopyCheck(made.reader, emptySet(), log)
+            try {
+                check.probe()
+            } finally {
+                check.close()
+            }
         }
     }
