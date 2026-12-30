@@ -409,7 +409,8 @@ data class MoveResult(
  * Only items whose row in Trash is still the one Free up space put there count (same size, modified time and expiry date).
  * [changed]: items Free up space moved there that had changed since their check and are still in Trash: they have no checked
  * copy, and a confirm always asks for them. [unknown]: MediaStore did not answer, so which of them are still the photos it moved
- * cannot be told: nothing is counted, and the confirm asks and says so.
+ * cannot be told: nothing is counted, and the confirm asks and says so. [bucket]: they were all freed against a bucket, which this confirm
+ * never looks at (docs/CLOUD_DELETE.md section 11): the note says when they were verified there, never that it was looked at or not connected.
  */
 data class FreeUpTrashNote(
     val count: Int,
@@ -421,6 +422,7 @@ data class FreeUpTrashNote(
     val notListed: Int = 0,
     val changed: Int = 0,
     val unknown: Boolean = false,
+    val bucket: Boolean = false,
 )
 
 /**

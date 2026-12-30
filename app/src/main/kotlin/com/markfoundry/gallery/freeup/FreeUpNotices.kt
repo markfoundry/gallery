@@ -91,6 +91,11 @@ object FreeUpTrashText {
             one -> "1 of these was freed up."
             else -> "${nf.format(note.count)} of these were freed up."
         }
+        // A bucket is never looked at for a confirm: when they were verified there, and that it is not looked at now (never "not connected").
+        if (note.bucket) {
+            val verified = if (one) "It was verified against its copy in your bucket$`when`." else "They were verified against their copies in your bucket$`when`."
+            return listOf(freed, verified, BUCKET_NOT_LOOKED)
+        }
         val checked = if (one) "It was checked against its copy on $drive$`when`." else "They were checked against their copies on $drive$`when`."
         val its = if (one) "its copy was" else "the copies were"
         val now = when {
@@ -106,6 +111,9 @@ object FreeUpTrashText {
         }
         return listOf(freed, checked) + now
     }
+
+    /** The bucket's line in place of a look: a confirm never reads the bucket (docs/CLOUD_DELETE.md section 11). */
+    const val BUCKET_NOT_LOOKED = "Your bucket is not looked at for this."
 
     /** When Free up space could not tell (its list or the Trash could not be read): the confirm asks and says so, rather than say nothing. */
     const val UNKNOWN = "Free up space could not tell whether any of these were freed up."
@@ -146,8 +154,11 @@ data class DeleteNote(val note: FreeUpTrashNote?, val unknown: Boolean = false, 
         /** The confirm asks: Free up space moved some of them there (or cannot tell), or the user asked to be asked. */
         fun ask(note: DeleteNote, setting: Boolean): Boolean = note.note != null || note.unknown || setting
 
-        /** Whether the drive is worth a look for this confirm: some of them were freed up (a changed one has no copy to look at). */
-        fun looks(note: DeleteNote): Boolean = (note.note?.count ?: 0) > 0
+        /**
+         * Whether the drive is worth a look for this confirm: some of them were freed up (a changed one has no copy to look at), against a
+         * drive (a bucket is never looked at here, so the confirm never says "Looking at" it).
+         */
+        fun looks(note: DeleteNote): Boolean = note.note?.let { it.count > 0 && !it.bucket } ?: false
 
         /** What the confirm shows once the look ended: the looked note, or the quick one (not looked) when the look failed. */
         fun after(quick: DeleteNote, looked: DeleteNote): DeleteNote = if (looked.note != null) looked else quick.copy(looking = false)

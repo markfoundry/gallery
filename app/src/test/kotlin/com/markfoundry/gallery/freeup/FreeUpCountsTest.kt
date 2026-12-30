@@ -116,6 +116,35 @@ class FreeUpCountsTest {
     }
 
     @Test
+    fun aBucketsTrashNoteSaysWhenItsCopiesWereVerifiedAndNeverThatItWasLookedAtOrNotConnected() {
+        val bucket = FakeBucketSession.DEST
+        val records = listOf(rec(1, FreeUpState.IN_TRASH, target = bucket.target), rec(2, FreeUpState.IN_TRASH, target = bucket.target))
+        val rows: Map<Long, LocalRow?> = records.associate { it.mediaId to trashedRow(it) }
+        // Whatever a look says, and whatever the backup goes to now: a bucket's copies are not looked at here.
+        for (current in listOf(bucket, dest, null)) {
+            val note = FreeUpCounts.trashNote(records, listOf(1L, 2L), current, mapOf("p1" to CopyLook.THERE, "p2" to CopyLook.MISSING), rows)!!
+            assertTrue(note.bucket)
+            assertFalse(note.looked)
+            assertEquals(0, note.notFound + note.notListed)
+        }
+        val note = FreeUpCounts.trashNote(records, listOf(1L, 2L), bucket, rows = rows)!!
+        assertFalse("no \"Looking at\" the bucket", DeleteNote.looks(DeleteNote(note)))
+        val utc = TimeZone.getTimeZone("UTC")
+        assertEquals(
+            "2 of these were freed up. They were verified against their copies in your bucket on 27 Dec 2026. Your bucket is not looked at for this.",
+            FreeUpTrashText.confirmLine(note, Locale.UK, utc, looking = true),
+        )
+        val one = FreeUpCounts.trashNote(records, listOf(1L), bucket, rows = rows)!!
+        assertEquals(
+            "Free up space moved this here. It was verified against its copy in your bucket on 27 Dec 2026. Your bucket is not looked at for this.",
+            FreeUpTrashText.confirmLine(one, Locale.UK, utc, ofOne = true),
+        )
+        // A drive's note is still worth a look.
+        val drive = rec(3, FreeUpState.IN_TRASH)
+        assertTrue(DeleteNote.looks(DeleteNote(FreeUpCounts.trashNote(listOf(drive), listOf(3L), dest, rows = mapOf(3L to trashedRow(drive))))))
+    }
+
+    @Test
     fun theFreedListIsNewestFirstAndShowThemIsThisDestinationsOnly() {
         val records = listOf(rec(1, FreeUpState.FREED, freedAt = 5), rec(2, FreeUpState.FREED, freedAt = 9), rec(3, FreeUpState.NO_MATCH, FreeUpWhy.COPY_MISSING), rec(4, FreeUpState.NO_MATCH, FreeUpWhy.COPY_MISSING, target = "saf:old"), rec(5, FreeUpState.NO_MATCH, FreeUpWhy.COPY_MISSING).copy(stamp = "vol:formatted"))
         assertEquals(listOf(2L, 1L), FreeUpCounts.freed(records).map { it.mediaId })
