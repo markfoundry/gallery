@@ -6,9 +6,10 @@
 #
 #   web/build.sh [out]     out defaults to web/dist (ignored by git)
 #
-# A build holds an empty .viewer-build, and an existing out is replaced only when it holds one (or is empty): any other folder is
-# left as it is. Refused: web/viewer and any folder inside it or inside lib's target, and inside this repository any folder that git
-# does not ignore or tracks a file in.
+# A build holds an empty .viewer-build. An existing out is replaced only when it is empty, or when it holds that marker, nothing a
+# build does not write at its top (a copy of a build into a site with its own files keeps the marker) and no .git anywhere. Refused:
+# web/viewer and any folder inside it or inside lib's target; a folder that is or holds the repository, the viewer or lib's target;
+# and in any git checkout (this one or another) its root, and any folder git does not ignore or tracks a file in.
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd -P)"
 repo="$(cd "$here/.." && pwd -P)"
@@ -23,27 +24,42 @@ common="$repo/sealed-bucket/service/common.sh"
 files="$(viewer_files "$viewer")"
 lib="$(cd "$viewer/lib" && pwd -P)"
 
+# A trailing slash would make the link check follow a link: cut it off (a lone / stays).
+while [ "${#out}" -gt 1 ] && [ "${out%/}" != "$out" ]; do out="${out%/}"; done
 [ ! -L "$out" ] || fail "$out is a link: name the folder itself"
 [ ! -e "$out" ] || [ -d "$out" ] || fail "$out is not a folder"
 parent="$(cd "$(dirname "$out")" 2> /dev/null && pwd -P)" || fail "there is no folder $(dirname "$out")"
 dest="$parent/$(basename "$out")"
+[ ! -L "$dest" ] || fail "$out is a link: name the folder itself"
 case "$dest/" in
   "$viewer/"* | "$lib/"*) fail "$out is the viewer or inside it, or inside lib's target ($lib): build somewhere else" ;;
 esac
-if [ "$dest" = "$repo" ]; then fail "$out is the repository"; fi
-in_git=0
-if git -C "$repo" rev-parse --is-inside-work-tree > /dev/null 2>&1; then in_git=1; fi
-case "$in_git $dest/" in
-  "1 $repo/"*)
-    rel="${dest#"$repo"/}"
-    # Ignored by the patterns alone (--no-index), and nothing tracked in it: each rule on its own. A path inside a submodule is
-    # refused too (check-ignore stops there with 128).
-    git -C "$repo" check-ignore -q --no-index -- "$rel/" 2> /dev/null || fail "$out is a folder git does not ignore: build into web/dist, or outside the repository"
-    [ -z "$(git -C "$repo" ls-files --recurse-submodules -- ":(literal)$rel")" ] || fail "git tracks files in $out: not removing it"
-    ;;
-esac
-if [ -d "$dest" ] && [ -n "$(ls -A "$dest")" ] && { [ ! -f "$dest/$marker" ] || [ -L "$dest/$marker" ]; }; then
-  fail "$out is not an earlier build of the viewer (no $marker): not removing it"
+holds() { case "$1/" in "$dest/"*) fail "$out is or holds $2 ($1): build somewhere else" ;; esac; }
+holds "$repo" "the repository"
+holds "$viewer" "the viewer"
+holds "$lib" "lib's target"
+# Inside any git checkout: never its root, only a folder its patterns ignore (--no-index) and nothing tracked in it, each rule on its
+# own. A path inside a submodule is refused too (check-ignore stops there with 128).
+# The checkout is looked up from out itself when it exists, so a folder that is a checkout of its own is found as one.
+base="$parent"
+if [ -d "$dest" ]; then base="$dest"; fi
+if top="$(git -C "$base" rev-parse --show-toplevel 2> /dev/null)" && top="$(cd "$top" && pwd -P)"; then
+  [ "$dest" != "$top" ] || fail "$out is the root of the git checkout $top"
+  rel="${dest#"$top"/}"
+  git -C "$top" check-ignore -q --no-index -- "$rel/" 2> /dev/null || fail "$out is a folder git does not ignore (in $top): build into web/dist, or into a folder git ignores"
+  [ -z "$(git -C "$top" ls-files --recurse-submodules -- ":(literal)$rel")" ] || fail "git tracks files in $out: not removing it"
+fi
+if [ -d "$dest" ] && [ -n "$(ls -A "$dest")" ]; then
+  { [ -f "$dest/$marker" ] && [ ! -L "$dest/$marker" ]; } || fail "$out is not an earlier build of the viewer (no $marker): not removing it"
+  [ -z "$(find "$dest" -name .git -print -prune)" ] || fail "$out holds a git repository (.git): not removing it"
+  extra=""
+  while IFS= read -r entry; do
+    case $entry in
+      "$marker" | viewer-config.json | index.html | library.html | sw.js | favicon.ico | favicon.svg | favicon.png | apple-touch-icon.png | app | lib | assets) ;;
+      *) extra="$extra $entry" ;;
+    esac
+  done <<< "$(ls -A "$dest")"
+  [ -z "$extra" ] || fail "$out holds what a build does not write:$extra (not removing it)"
 fi
 
 rm -rf "$dest"

@@ -87,9 +87,9 @@ test('an existing folder is replaced only when an earlier build made it (or it i
     mkdirSync(outs);
     const one = join(outs, 'one');
     assert.equal(r.build(one).status, 0);
-    writeFileSync(join(one, 'stale.js'), 'from an older viewer');
+    writeFileSync(join(one, 'app/stale.js'), 'from an older viewer');
     assert.equal(r.build(one).status, 0);
-    assert.ok(!existsSync(join(one, 'stale.js')), 'the second build replaced the first');
+    assert.ok(!existsSync(join(one, 'app/stale.js')), 'the second build replaced the first');
     // An index.html is not a build (what the old check went by): the folder is left as it is.
     const site = join(outs, 'site');
     mkdirSync(site);
@@ -127,8 +127,8 @@ test('web/viewer, a folder inside it or inside lib\'s target, and in the reposit
       [join(r.repo, 'sealed-bucket/js/lib/out'), /is the viewer or inside it, or inside lib's target/],
       [join(r.repo, 'site'), /git does not ignore/],
       [join(r.repo, 'web/new'), /git does not ignore/], // new, inside a tracked folder
-      [join(r.repo, 'web'), /git does not ignore/],
-      [r.repo, /is the repository/],
+      [join(r.repo, 'web'), /is or holds the viewer/],
+      [r.repo, /is or holds the repository/],
     ]) {
       const run = r.build(out);
       assert.equal(run.status, 1, out);
@@ -142,6 +142,95 @@ test('web/viewer, a folder inside it or inside lib\'s target, and in the reposit
     assert.equal(tracked.status, 1);
     assert.match(tracked.stderr, /git tracks files in/);
     assert.equal(readFileSync(join(r.repo, 'site/page.html'), 'utf8'), 'a tracked page');
+  } finally { r.done(); }
+});
+
+test('a folder that is or holds the repository, the viewer or lib\'s target is refused even with a marker in it', () => {
+  const r = rig();
+  try {
+    // A stray marker in a folder above the clone (or in the home folder) must never let the build remove the clone.
+    writeFileSync(join(r.root, MARKER), '');
+    const above = r.build(r.root);
+    assert.equal(above.status, 1);
+    assert.match(above.stderr, /is or holds the repository/);
+    assert.ok(existsSync(join(r.repo, '.git')) && existsSync(join(r.viewer, 'index.html')), 'the clone is all there');
+    // lib's target outside the repository: the folder that holds it is refused too.
+    const elsewhere = join(r.root, 'elsewhere');
+    mkdirSync(elsewhere);
+    renameSync(join(r.repo, 'sealed-bucket/js'), join(elsewhere, 'js'));
+    rmSync(join(r.viewer, 'lib'));
+    symlinkSync('../../../elsewhere/js/lib', join(r.viewer, 'lib'));
+    writeFileSync(join(elsewhere, MARKER), '');
+    const holdsLib = r.build(elsewhere);
+    assert.equal(holdsLib.status, 1);
+    assert.match(holdsLib.stderr, /is or holds lib's target/);
+    assert.ok(existsSync(join(elsewhere, 'js/lib/stream.js')));
+  } finally { r.done(); }
+});
+
+test('in another git checkout (a Pages site) the build refuses its root and any folder its git does not ignore', () => {
+  const r = rig();
+  try {
+    const pages = join(r.root, 'pages');
+    mkdirSync(pages);
+    writeFileSync(join(pages, 'index.html'), 'the site');
+    writeFileSync(join(pages, '.gitignore'), 'dist/\n');
+    for (const args of [['init', '-q', pages], ['-C', pages, 'add', '.']]) assert.equal(spawnSync('git', args).status, 0, args.join(' '));
+    writeFileSync(join(pages, MARKER), '');
+    const root = r.build(pages);
+    assert.equal(root.status, 1);
+    assert.match(root.stderr, /is the root of the git checkout/);
+    const notIgnored = r.build(join(pages, 'viewer'));
+    assert.equal(notIgnored.status, 1);
+    assert.match(notIgnored.stderr, /git does not ignore \(in .*pages\)/);
+    assert.ok(!existsSync(join(pages, 'viewer')));
+    assert.equal(r.build(join(pages, 'dist')).status, 0, 'a folder the site ignores is fine');
+    assert.equal(readFileSync(join(pages, 'index.html'), 'utf8'), 'the site');
+  } finally { r.done(); }
+});
+
+test('a marker that travelled with a copy does not make a folder a build: anything a build does not write, or a .git anywhere, is refused', () => {
+  const r = rig();
+  try {
+    const outs = join(r.root, 'outs');
+    mkdirSync(outs);
+    const one = join(outs, 'one');
+    assert.equal(r.build(one).status, 0);
+    // The build copied into a site of its own (cp -R web/dist/. site/): the marker came along with it.
+    const site = join(outs, 'site');
+    mkdirSync(site);
+    assert.equal(spawnSync('/bin/cp', ['-R', `${one}/.`, site]).status, 0);
+    writeFileSync(join(site, 'CNAME'), 'photos.example.org');
+    writeFileSync(join(site, 'notes.txt'), 'mine');
+    const extra = r.build(site);
+    assert.equal(extra.status, 1);
+    assert.match(extra.stderr, /holds what a build does not write: CNAME notes\.txt/);
+    assert.equal(readFileSync(join(site, 'CNAME'), 'utf8'), 'photos.example.org');
+    const nested = join(outs, 'nested');
+    mkdirSync(nested);
+    assert.equal(spawnSync('/bin/cp', ['-R', `${one}/.`, nested]).status, 0);
+    mkdirSync(join(nested, 'app/.git'));
+    const withGit = r.build(nested);
+    assert.equal(withGit.status, 1);
+    assert.match(withGit.stderr, /holds a git repository/);
+    assert.ok(existsSync(join(nested, 'app/.git')));
+  } finally { r.done(); }
+});
+
+test('a link named with a trailing slash is still a link, and refused', () => {
+  const r = rig();
+  try {
+    const outs = join(r.root, 'outs');
+    mkdirSync(outs);
+    const one = join(outs, 'one');
+    assert.equal(r.build(one).status, 0);
+    symlinkSync('one', join(outs, 'link'));
+    for (const name of ['link/', 'link//']) {
+      const run = r.build(join(outs, name));
+      assert.equal(run.status, 1, name);
+      assert.match(run.stderr, /is a link/, name);
+    }
+    assert.ok(existsSync(join(one, 'index.html')), 'the build behind the link is kept');
   } finally { r.done(); }
 });
 
