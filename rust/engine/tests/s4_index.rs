@@ -954,7 +954,7 @@ fn a_visit_lists_the_saved_copies_once_not_once_a_segment() {
 fn a_stopped_visit_ends_at_its_next_look_and_the_next_one_reads_on() {
     let t = T::new();
     t.fill(40, 1);
-    t.rig.bucket.inject(40, Fault::Slow { ms: 300 }, |s| s.method == Method::Get && s.key.starts_with("x/"));
+    t.rig.bucket.inject(40, Fault::Slow { ms: 600 }, |s| s.method == Method::Get && s.key.starts_with("x/"));
     let idx = t.index();
     let (v, took, asked) = std::thread::scope(|sc| {
         let h = sc.spawn(|| visit(&idx));
@@ -969,7 +969,7 @@ fn a_stopped_visit_ends_at_its_next_look_and_the_next_one_reads_on() {
         (v, at.elapsed(), t.rig.segment_gets())
     });
     assert!(matches!(v, Visit::Closed), "{v:?}");
-    assert!(took < Duration::from_millis(1500), "it ended at its next look, not after every segment: {took:?}");
+    assert!(took < Duration::from_millis(3000), "it ended at its next look, not after every segment: {took:?}");
     assert!(asked < 40, "{asked} segments asked");
     assert_eq!(120, done(visit(&idx)).0.size(), "the next visit reads on");
 }

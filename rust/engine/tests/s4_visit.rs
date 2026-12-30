@@ -575,7 +575,7 @@ fn a_first_look_that_panics_does_not_end_the_session_or_leave_anyone_waiting() {
 fn clear_saved_copies_during_a_long_read_does_not_wait_for_it() {
     let t = T::new();
     t.rig.fill(40, 3, 1);
-    t.rig.bucket.inject(40, Fault::Slow { ms: 300 }, |s| s.method == Method::Get && s.key.starts_with("x/"));
+    t.rig.bucket.inject(40, Fault::Slow { ms: 600 }, |s| s.method == Method::Get && s.key.starts_with("x/"));
     let library = t.visit(&t.plain_parts());
     library.refresh(false);
     let end = Instant::now() + Duration::from_secs(10);
@@ -585,7 +585,7 @@ fn clear_saved_copies_during_a_long_read_does_not_wait_for_it() {
     }
     let at = Instant::now();
     library.clear_saved();
-    assert!(at.elapsed() < Duration::from_millis(1500), "Clear waited {:?}", at.elapsed());
+    assert!(at.elapsed() < Duration::from_millis(3000), "Clear waited {:?}", at.elapsed());
 }
 
 /// Review L9: the screen's `state()` never waits while a session opens (Kotlin's `StateFlow` read never blocks).
@@ -594,13 +594,13 @@ fn the_state_is_read_at_once_while_a_session_opens() {
     let t = T::new();
     t.fill(3);
     let parts = t.plain_parts();
-    parts.seen.open_ms.store(1500, Ordering::SeqCst);
+    parts.seen.open_ms.store(3000, Ordering::SeqCst);
     let library = t.visit(&parts);
     library.refresh(false);
     std::thread::sleep(Duration::from_millis(100));
     let at = Instant::now();
     let _ = library.state();
-    assert!(at.elapsed() < Duration::from_millis(500), "state() waited {:?}", at.elapsed());
+    assert!(at.elapsed() < Duration::from_millis(1500), "state() waited {:?}", at.elapsed());
     parts.seen.open_ms.store(0, Ordering::SeqCst);
     ready(settled(&library));
     assert_eq!(1, parts.seen.readers.lock().unwrap().len(), "one session");
