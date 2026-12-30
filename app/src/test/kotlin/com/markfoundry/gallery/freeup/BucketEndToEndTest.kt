@@ -20,10 +20,12 @@ import com.markfoundry.gallery.backup.cloud.library.OriginalKit
 import com.markfoundry.gallery.domain.BackupConfig
 import com.markfoundry.gallery.net.BucketConsent
 import com.markfoundry.gallery.net.BucketGateway
+import com.markfoundry.gallery.net.FakeS3Server
 import com.markfoundry.gallery.net.FakeS3Server.Stored
 import com.markfoundry.gallery.net.LoopbackNet
 import java.io.File
 import java.security.MessageDigest
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.yield
@@ -83,9 +85,12 @@ class BucketEndToEndTest {
         return candidate(item, destPath = "o/" + id(n)) to entry
     }
 
-    private fun segment(seq: Int, entries: List<CloudEntry>) {
+    private fun segment(seq: Int, entries: List<CloudEntry>) = segmentOf(seq, entries.map { it.toJson() })
+
+    /** Segment [seq] with [lines] as they are (the header first), sealed as a backup seals it. */
+    private fun segmentOf(seq: Int, lines: List<String>) {
         val name = "%032x".format(seq)
-        val plain = (listOf("""{"seg":1,"seq":$seq,"replaces":[]}""") + entries.map { it.toJson() }).joinToString("\n").toByteArray()
+        val plain = (listOf("""{"seg":1,"seq":$seq,"replaces":[]}""") + lines).joinToString("\n").toByteArray()
         rig.server.objects["x/$name"] = Stored(CloudSeal.seal(rig.master, CloudFormat.KIND_INDEX, CloudIndex.segmentId(name)!!, plain), emptyMap())
     }
 
@@ -165,6 +170,42 @@ class BucketEndToEndTest {
         } finally {
             move.close()
         }
+        assertTrue("nothing is asked for", requests.trashCalls.isEmpty())
+        assertTrue(lib.trashed(1) != true && lib.trashed(2) != true)
+    }
+
+    @Test
+    fun guard4_aReadOfTheListThatFailsDuringOneBatchLetsNoLaterBatchMoveAgainstTheOldList() {
+        val (a, ea) = photo(1)
+        val (b, eb) = photo(2)
+        segment(1, listOf(ea, eb))
+        val check = session(listOf(a, b).map { it.record.destPath })
+        try {
+            FreeUpChecker(store, lib, check, FreeUpRunning(), clock::now).check(listOf(a, b), CheckControl())
+        } finally {
+            check.close()
+        }
+        assertEquals(listOf(FreeUpState.VERIFIED, FreeUpState.VERIFIED), (1L..2L).map(::stateOf))
+        val move = session(store.of(dest.target).map { it.destPath })
+        // After the move's session read the list: another device deletes both (lines of a newer format), and every read of that
+        // segment fails during the first batch; from the second batch on the bucket answers again.
+        segmentOf(2, (1L..2L).map { """{"v":2,"k":"del","id":"${id(it)}","at":1,"pa":2}""" })
+        val failing = AtomicBoolean(true)
+        rig.server.inject(times = 1000, fault = FakeS3Server.Fault.Status(500, "InternalError")) { failing.get() && it.method == "GET" && it.key == "x/" + "%032x".format(2) }
+        var batches = 0
+        try {
+            runBlocking {
+                withTimeout(60_000) {
+                    FreeUpMover(store, lib, move, FreeUpRunning(), clock::now, pause = { clock.t += it; yield() }, batchSize = 1, current = {
+                        if (++batches >= 2) failing.set(false)
+                        dest to null
+                    }).move(requests, { false }) {}
+                }
+            }
+        } finally {
+            move.close()
+        }
+        assertEquals("both batches ran", 2, batches)
         assertTrue("nothing is asked for", requests.trashCalls.isEmpty())
         assertTrue(lib.trashed(1) != true && lib.trashed(2) != true)
     }
