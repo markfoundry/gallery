@@ -17,7 +17,7 @@ const SHIMMED = ['openssl', 'grep', 'sed', 'awk', 'tr', 'find', 'sort', 'mktemp'
 /** What a viewer folder looks like in a developer's tree: what ships, and what must never be uploaded. */
 const VIEWER_FILES = {
   ships: ['index.html', 'library.html', 'sw.js', 'app/main.js', 'lib/a.mjs', 'lib/b.js', 'assets/viewer.css', 'assets/logo.png'],
-  stays: ['viewer-config.json', 'dev/serve.mjs', 'dev/seed.mjs', 'test/viewer.test.mjs', 'lib/a.test.mjs', 'app/.hidden.js', 'README.md', 'lib/README.md', 'notes.txt', 'style.css', 'new-tool.mjs'],
+  stays: ['viewer-config.json', 'dev/serve.mjs', 'dev/seed.mjs', 'test/viewer.test.mjs', 'lib/a.test.mjs', 'app/.hidden.js', 'app/.cache/leak.js', 'README.md', 'lib/README.md', 'notes.txt', 'style.css', 'new-tool.mjs'],
 };
 /** The pages and the worker name what they load, as the real ones do (and what deploy.sh must not skip): an address with a scheme,
  * a fragment or a query is fine, every other one must ship. */
@@ -265,7 +265,7 @@ test('the viewer upload is an allow-list: dev, tests, notes, a README and anythi
     for (const f of VIEWER_FILES.stays.filter((x) => x !== 'viewer-config.json')) assert.ok(!copies.includes(`${r.viewer}/${f}`), `${f} was copied`);
     assert.equal(copies.split('\n').length, sent.length);
     assert.ok(!/max-age|immutable/.test(r.read('calls.log')), 'no long cache anywhere');
-    assert.match(out.out, /Not uploaded[\s\S]*dev\/serve\.mjs[\s\S]*notes\.txt/);
+    assert.match(out.out, /Not uploaded[\s\S]*app\/\.cache\/leak\.js[\s\S]*dev\/serve\.mjs[\s\S]*notes\.txt/, 'a file in a hidden folder stays too');
     // What the generated config says, not the committed placeholder.
     assert.equal(r.read('viewer-config.uploaded'), '{"host":"s3.us-west-004.backblazeb2.com","bucket":"my-bucket","prefix":"photos/"}\n');
     // The bucket holds the list and nothing else: the strays that were already there are removed, the pages and the config stay.

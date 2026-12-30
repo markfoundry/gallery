@@ -61,8 +61,8 @@ sha256_hex() { openssl dgst -sha256 | awk '{print $NF}'; }
 new_secret() { openssl rand -base64 32 | tr -d '\n' | tr '+/' '-_' | tr -d '='; }
 
 # The files of the viewer folder $1 that ship, one per line, in upload order: the folders assets, lib and app (modules and styles)
-# first, then the top-level files, the pages last, so that nobody gets a new page with old modules. Files that are hidden, tests or
-# notes never ship, even inside these folders, and nothing not named here does (dev/, a README, anything new). A folder that is a
+# first, then the top-level files, the pages last, so that nobody gets a new page with old modules. Files that are hidden or in a
+# hidden folder, tests or notes never ship, even inside these folders, and nothing not named here does (dev/, a README, anything new). A folder that is a
 # link is followed (in the gallery app lib is a link to the package's js/lib); a link below one is never published.
 # Step 5 of deploy.sh removes every key the list lacks, so a viewer that would not work stops here, before any AWS call: assets,
 # lib and app must be folders with a file that ships in each and no link below them, index.html, library.html and sw.js must be
@@ -80,7 +80,7 @@ viewer_files() {
     [ -f "$1/$_page" ] || die "$1 has no $_page: the viewer needs index.html, library.html and sw.js"
   done
   _files=$(cd "$1" && for _dir in assets lib app; do
-      find -H "$_dir" -type f ! -name '.*' ! -name '*.md' ! -name '*.test.*' | LC_ALL=C sort || exit 1
+      find -H "$_dir" -type f ! -path '*/.*' ! -name '*.md' ! -name '*.test.*' | LC_ALL=C sort || exit 1
     done
     for _file in favicon.ico favicon.svg favicon.png apple-touch-icon.png sw.js library.html index.html; do
       if [ -f "$_file" ]; then printf '%s\n' "$_file"; fi
