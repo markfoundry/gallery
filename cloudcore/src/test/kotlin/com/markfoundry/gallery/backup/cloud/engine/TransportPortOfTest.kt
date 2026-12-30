@@ -102,6 +102,24 @@ class TransportPortOfTest {
     }
 
     @Test
+    fun anAnswerWithNoCapIsReadToTheCeilingAndNoFurtherAndOneTooLargeForMemoryIsNotTriedAgain() {
+        var read = 0L
+        val endless = object : InputStream() {
+            override fun read(): Int = 1.also { read++ }
+
+            override fun read(b: ByteArray, off: Int, len: Int): Int = len.also { b.fill(1, off, off + len); read += len }
+        }
+        val long = runCatching { TransportPortOf(Recording { HttpResponse(200, emptyMap(), endless) }).send(get()) }.exceptionOrNull()
+        assertTrue("$long", long is NetworkException.BadAnswer)
+        assertTrue("read $read", read in TransportPortOf.CEILING..TransportPortOf.CEILING + 64 * 1024)
+        val full = object : InputStream() {
+            override fun read(): Int = throw OutOfMemoryError("test")
+        }
+        val oom = runCatching { TransportPortOf(Recording { HttpResponse(200, emptyMap(), full) }).send(get(maxBody = 64L shl 20)) }.exceptionOrNull()
+        assertTrue("$oom", oom is NetworkException.BadAnswer)
+    }
+
+    @Test
     fun eachClientGetsATransportOfItsOwnAndAStopReachesIt() {
         val made = mutableListOf<Recording>()
         val ports = TransportsPortOf { Recording { HttpResponse(200, emptyMap(), null) }.also { made += it } }

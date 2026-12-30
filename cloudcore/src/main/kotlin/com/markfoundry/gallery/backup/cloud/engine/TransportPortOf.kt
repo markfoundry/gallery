@@ -18,7 +18,9 @@ import com.markfoundry.sealedbucket.ffi.BucketRequest as EngineRequest
  * The host's network for the engine: one request over a [BucketTransport] (on the phone `JdkTransport`), already signed by the engine's own
  * gateway, so nothing here signs, checks a host or follows a redirect (a 3xx is answered as it came). A capped read ([EngineRequest.maxBody])
  * reads at most that many body bytes and closes the connection, never failing on length: the engine needs the byte past to see a body
- * that is too long. A stop ([RequestStopped]) is [NetworkException.Stopped], never a broken connection.
+ * that is too long. A read with no cap stops at [CEILING] (Kotlin's `S3Client` reads an XML answer to the same 8 MiB): past it, and for a
+ * body this process cannot hold, the answer is [NetworkException.BadAnswer], not tried again. A stop ([RequestStopped]) is
+ * [NetworkException.Stopped], never a broken connection.
  */
 internal class TransportPortOf(private val transport: BucketTransport) : TransportPort {
     override fun send(request: EngineRequest): BucketAnswer {
@@ -33,10 +35,14 @@ internal class TransportPortOf(private val transport: BucketTransport) : Transpo
         }
         return answer.use { r ->
             val read = try {
-                r.body?.let { readAtMost(it, request.maxBody) } ?: ByteArray(0)
+                r.body?.let { readAtMost(it, request.maxBody ?: (CEILING + 1)) } ?: ByteArray(0)
             } catch (e: IOException) {
                 throw engineError(e)
+            } catch (_: OutOfMemoryError) {
+                // Not a connection that broke: trying again would fail the same way.
+                throw NetworkException.BadAnswer("an answer too large to hold")
             }
+            if (request.maxBody == null && read.size > CEILING) throw NetworkException.BadAnswer("an answer longer than the host reads")
             BucketAnswer(r.code.toUShort(), r.fields().map { (n, v) -> Field(n, v) }, if (r.code in 200..299) read else ByteArray(0), r.errorBody)
         }
     }
@@ -50,8 +56,8 @@ internal class TransportPortOf(private val transport: BucketTransport) : Transpo
         }
     }
 
-    private fun readAtMost(input: InputStream, max: Long?): ByteArray {
-        val cap = max?.coerceIn(0, Int.MAX_VALUE.toLong())?.toInt() ?: Int.MAX_VALUE
+    private fun readAtMost(input: InputStream, max: Long): ByteArray {
+        val cap = max.coerceIn(0, Int.MAX_VALUE.toLong()).toInt()
         val out = java.io.ByteArrayOutputStream()
         val buf = ByteArray(BUFFER)
         while (out.size() < cap) {
@@ -62,10 +68,12 @@ internal class TransportPortOf(private val transport: BucketTransport) : Transpo
         return out.toByteArray()
     }
 
-    private companion object {
-        const val BUFFER = 64 * 1024
+    internal companion object {
+        /** The most of an answer read for a request that set no cap. */
+        const val CEILING: Long = 8L * 1024 * 1024
+        private const val BUFFER = 64 * 1024
 
-        fun engineError(e: IOException): NetworkException = when (e) {
+        private fun engineError(e: IOException): NetworkException = when (e) {
             is RequestStopped -> NetworkException.Stopped()
             is NetError.ConsentRequired -> NetworkException.ConsentRequired()
             is NetError.BadUrl -> NetworkException.BadUrl()
