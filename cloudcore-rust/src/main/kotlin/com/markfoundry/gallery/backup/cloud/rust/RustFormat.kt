@@ -80,14 +80,32 @@ object RustFormat {
     }
 
     /**
-     * Why the library cannot be used in this process, as the kind of failure only (`NoClassDefFoundError`, `UnsatisfiedLinkError`, ...), or null
-     * when it can. Never throws; the first call loads the library and runs the self-test, so off the main thread.
+     * Why the library cannot be used in this process, as the kind of failure only ([kindOf]), or null when it can. Never throws; the first call
+     * loads the library and runs the self-test, so off the main thread.
      */
     fun unusable(): String? = try {
         gate.pass()
         null
     } catch (e: FormatUnavailable) {
-        (e.cause ?: e).javaClass.simpleName
+        kindOf(e)
+    }
+
+    /**
+     * The first cause under the [FormatUnavailable] wrappers, as a word a log line may carry (never a name or a message): `NoClassDefFoundError`
+     * (no JNA), `UnsatisfiedLinkError` (no library), `ExceptionInInitializerError`, `panic`, `self-test mismatch` (the only check the gate
+     * runs), or `other`.
+     */
+    internal fun kindOf(e: Throwable): String {
+        var cause = e
+        while (cause is FormatUnavailable) cause = cause.cause ?: return "other"
+        return when (cause) {
+            is NoClassDefFoundError -> "NoClassDefFoundError"
+            is UnsatisfiedLinkError -> "UnsatisfiedLinkError"
+            is ExceptionInInitializerError -> "ExceptionInInitializerError"
+            is InternalException -> "panic"
+            is IllegalStateException -> "self-test mismatch"
+            else -> "other"
+        }
     }
 
     fun usable(): Boolean = unusable() == null
@@ -96,7 +114,8 @@ object RustFormat {
     @GateForTests
     fun <T> failingWith(cause: Throwable, block: () -> T): T {
         val real = gate
-        gate = Gate { throw cause }
+        // Through [mapped], as the real gate's self-test is: the same chain of causes production has.
+        gate = Gate { mapped { throw cause } }
         try {
             return block()
         } finally {
