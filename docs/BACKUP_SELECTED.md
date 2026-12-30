@@ -6,14 +6,14 @@ Until now a backup only took whole folders (`BackupSelection.sources`). The fold
 
 ## Where it is
 
-- The selection bar of the Photos grid and of an album: More, then **Back up**.
+- The selection bar, wherever items can be selected (the Photos grid, an album, Search, Map, Tags, Memories, Stats, Collections): More, then **Back up**.
 - The viewer: the More menu of the item on screen, **Back up**. Not on a page that is still blurred, not for an item in the Trash, not for a file another app handed over.
 - Back up photos: a card, **Your selection**, while something of a selection waits or has failed.
 
 ## Rules
 
 1. **Exactly the chosen items.** No other file of their folders is read or copied. Each file gets the ledger key the folders' backup gives it (`BackupSelection.explicit`), so a file backed up from a selection is backed up for the folders' backup too and is never copied twice.
-2. **One code path for copying.** The backup worker runs the set through the same engine, target, checks and ledger as every run (`SelectedWork`, `SelectedRun`): a file is recorded only after it is verified at the destination, and it leaves the set at that ledger write, never before.
+2. **One code path for copying.** The backup worker runs the set through the same engine, target, checks and ledger as every run (`SelectedWork`, `SelectedRun`): a file is recorded only after it is verified at the destination. To a drive it leaves the set at that ledger write, never before; to a bucket it stays in the set, marked as sent, until the bucket's index lists it (rule 14).
 3. **Already backed up is skipped and said.** An item the ledger has, unchanged since (same size and modified time), is not copied again: "2 were already backed up." For a bucket, a copy its last check found missing counts as not backed up. A drive is not woken to look: its ledger is believed at the tap, and the folders' backup or Check copies finds a copy that was deleted there.
 4. **No confirmation.** Backing up deletes nothing, so nothing is asked, except once for mobile data (rule 6). One line in the snackbar says what happens, with **View** to open Back up photos.
 5. **One run at a time.** While a backup runs, the selection is queued behind it and the snackbar says so. Two runs never go together: the selection's work enters the same latch as every run (`BackupRunning`), and when it finds a run going WorkManager tries it again after its back-off (30 seconds for a bucket, 2 minutes for a drive, longer with each try). A second selection is appended after the first.
@@ -22,16 +22,19 @@ Until now a backup only took whole folders (`BackupSelection.sources`). The fold
 8. **Left out, with words.** An item in a blurred folder that is not shown now is not taken: show it, then back it up. Items in the Trash, a file another app handed over (it is not in the library) and copies in the backup's own folder are not taken either. The Vault's files are not in the library and cannot be chosen; while an import into the Vault is unfinished nothing is backed up, as for every run.
 9. **Not during a restore.** While a restore from the bucket goes, "Back up" says "Restoring from the bucket. Back up when it ends." and queues nothing.
 10. **It survives the process.** The set is one small file (`no_backup/backup-selected.log`): a request is written and forced to disk before its work is queued, each change is one appended line, and a line cut short by a kill is passed over. After a kill WorkManager runs the work again and it goes on from the set; a file whose ledger row was written just before the kill leaves the set without a second copy.
-11. **A failed item stays, with its reason.** After a run that went through every file, each file it could not record stays in the set as failed: could not be copied, too big for this destination, or no longer on this phone. **Retry** makes them wait again and queues the work. A run that was stopped or lost the destination fails nothing: the rest waits.
-12. **Stop.** "Stop" (the page's or the notification's) stops the selection's work with every other backup work. What was copied stays; the set is marked stopped, so nothing starts it again by itself, and the card offers **Back up** (go on) and **Remove from list** (forget what is not backed up; nothing is deleted anywhere). A new selection or Retry also lets it go on.
+11. **A failed item stays, with its reason.** After a run that went through every file, each file it could not record stays in the set as failed: could not be copied, too big for this destination, or no longer on this phone. **Retry** makes them wait again and queues the work. A run that was stopped or lost the destination fails nothing it was still to copy: the rest waits. Two reasons are known before the first copy and are set then, also when that run is stopped afterwards: a file that is no longer on this phone, and one the destination already refused for its size and that has not changed.
+12. **Stop.** "Stop" (the page's or the notification's) stops the selection's work with every other backup work. What was copied stays; the set is marked stopped, written down before Stop returns, so nothing starts it again by itself (not even after the app is closed right then), and the card offers **Back up** (go on) and **Remove from list** (forget what is not backed up; nothing is deleted anywhere). A new selection or Retry also lets it go on.
 13. **A changed destination.** A set that was made for another destination cannot run any more and is dropped the next time a selection is asked for or its work runs.
 
 14. **A file sent to a bucket is done only when the bucket's index lists it.** An uploaded object whose index entry is still only in this phone's journal cannot be found by a restore or another phone. So a file recorded in a run to a bucket stays in the set as "uploaded, not listed"; after the run has put its index down the worker asks the destination (`KeyedTarget.listed`, which looks at the bucket and tries once more to store the journal) and only a yes makes those files done. A no is loud: the request ends with `flushFailed`, each such file answers `NotListed`, the log says how many, and the card says "sent, but the bucket's list of files could not be updated" with **Retry**. The next run for the selection (Retry, the next selection, or the app coming to the front) copies nothing again and asks the index again. A drive has no index: its file is done at the ledger write.
-15. **A request never waits without work.** If the process is killed after a request was written and before its work was queued, or the work was cancelled with the rest when the bucket's rules changed, the app queues it again when it comes to the front, unless the user stopped it (rule 12).
+15. **A request never waits without work.** If the process is killed after a request was written and before its work was queued, the app queues it again when it comes to the front, unless the user stopped it (rule 12). A set that only waits for the bucket's index (rule 14) is started this way at most every 15 minutes, so an index that cannot be stored does not start a run, with its notification, at every return to the app.
+16. **Changed rules.** When "Only while charging" is changed for the bucket, each kind of work is started again under the new rule only if that kind was active: a selection's work is queued again as a selection's work, and a run over the folders is started only if one was queued or running. A selection never turns into a backup of the folders.
+17. **"Stop using" forgets the selections of that destination**, with the ledger's rows: what waited, what failed and what the finished requests kept. The file is written again at once without them, as it is for "Remove from list" and for a set dropped by rule 13. A place that is set up again later starts with an empty list.
+18. **A selection's run leaves the folders' backup alone.** Its ending does not cancel a retry the folders' backup has waiting, and its own retries are work for the selection again. A library that cannot be read is tried three times by the selection's own count: the waits behind a running backup (rule 5) are not counted.
 
 ## How it runs
 
-- `SelectedBackups.ask` sorts the chosen items (`SelectedAsk`), writes the request (`FileSelectedStore`) and queues the work (`BackupScheduler.startSelected`): unique work `photo-backup-selected-wifi` or `-mobile`, policy APPEND_OR_REPLACE, with the tag every backup work has, so Stop and the page follow it.
+- `SelectedBackups.ask` sorts the chosen items (`SelectedAsk`), writes the request (`FileSelectedStore`) and hands the work to WorkManager (`BackupScheduler.startSelected`, through `SelectedQueue`, which holds the rules of when work is queued): unique work `photo-backup-selected-wifi` or `-mobile`, policy APPEND_OR_REPLACE, with the tag every backup work has, so Stop and the page follow it.
 - `BackupWorker` with the input `selected` asks `SelectedWork` for its files in place of the folders' files, hands the engine a ledger that tells the set of each row (`SelectedRun.ledger`), and tells the set how the run ended (`SelectedRun.ended`). Everything else is the worker's own: the destination checks, the foreground notification ("N of M files"), the pacing, the ending saved for the page, the retry after a lost connection (a retry of its own kind, `retrySelectedIn`, never a run over the folders).
 - Work that finds nothing waiting ends at once and leaves no ending and no notification.
 
@@ -41,7 +44,7 @@ Until now a backup only took whole folders (`BackupSelection.sources`). The fold
 // Off the main thread. covered: the grid's rule is PrivateBlur.current::isBlurred.
 val answer = SelectedBackups.ask(context, chosen, library, covered, mobileData = null)
 when (val plan = answer.plan) {
-    is AskPlan.Go -> answer.requestId            // in the set, its work queued
+    is AskPlan.Go -> answer.requestId            // in the set (on disk); its work is handed to WorkManager, which queues it on its own thread
     is AskPlan.MobileData -> ...                 // ask, then call ask again with mobileData = true or false
     is AskPlan.NothingToDo -> plan.sorted        // already backed up, or left out
     else -> ...                                  // NoDestination, Restoring, VaultFirst, PhoneFull: nothing was queued
@@ -51,26 +54,41 @@ when (val plan = answer.plan) {
 SelectedBackups.progress(context, requestId)     // Flow<SelectedProgress?>: total, done, pending, failed, notListed; null once forgotten
 val end = SelectedBackups.await(context, requestId) // returns when no file of it waits to be copied
 end?.flushFailed                                 // true: files were uploaded and the bucket's index does not list them
-end?.outcomeOf(mediaId)                          // Done, Pending, NotListed or Failed(reason), for a file that was put into this request
+end?.outcomeOf(mediaId)                          // Done(copy), Pending, NotListed, Failed(reason) or NotInRequest
 ```
 
-Only `Done` is "uploaded and listed". `NotListed` is "uploaded, the index flush is pending or failed": never check or remove a phone copy for it. It becomes `Done` in a later run; follow `progress` to see it.
+`outcomeOf(mediaId)`, for the request it is asked of:
 
-A finished request stays known until eight newer ones have finished. The items of `sorted.already` were not copied by this request: a caller that is about to remove the phone's copy must check each copy itself, for those too.
+| Answer | Meaning |
+|---|---|
+| `NotInRequest` | The id was not put into this request's set: left out at the tap (blurred, in the Trash, too big, not in the library, a copy in the backup's folder, already backed up), part of another request, or unknown. **The request says nothing about it. Never done.** |
+| `Pending` | In the set, waiting to be copied. |
+| `NotListed` | Uploaded, and the bucket's index does not list it (the flush is pending or failed). Never check or remove a phone copy for it. It becomes `Done` in a later run; follow `progress`. |
+| `Failed(reason)` | Not backed up: `NOT_COPIED`, `TOO_BIG` or `GONE`. |
+| `Done(copy)` | A member of the request that is backed up: copied and verified by its runs, or found by them in the ledger with the size and modified time it has now and present at the destination; for a bucket also listed by the index. `copy` is the ledger row of that copy (`BackupRecord`: key, size, modified time, the drive's path or the bucket's object `o/<id>`, when), or null when it was not kept (a request written by an older build): then the ledger is asked. |
+
+The members are kept with the request (`SelectedRequest.members`), on disk too, so the answer is the same after a restart and after the file was rewritten. `Done` is answered only for a member that neither waits, nor failed, nor is unlisted.
+
+**`Done` is not a licence to remove the phone's copy.** It says the file, as it was when it was copied, is at the destination. The file can be edited afterwards, and the copy can be lost afterwards. A caller that is about to remove the phone's copy must check every item again itself, the `Done` ones as well as those of `sorted.already` (which this request did not copy): compare `copy` (size, modified time, and the content hash the bucket keeps for the object) with the file as it is now, and check that the copy is still there and listed.
+
+A finished request stays known until eight newer ones have finished, or until "Remove from list", "Stop using" or another destination forgets it: `progress` and `await` then answer null, which is not done either.
 
 ## Not done, and limits
 
 - A selection queued behind a long run starts up to the back-off after that run ends, not at once (rule 5).
 - The card counts; it does not list the failed items or open them.
-- The selection is cleared when "Back up" is tapped, also when the answer is that some items were left out.
+- The selection is cleared when "Back up" is tapped, whatever the answer: also when some or all items were left out, when no destination is chosen, during a restore, when the phone is full, while a Vault import is unfinished, and when the question about mobile data is dismissed.
+- "Already backed up" is judged against the library as the screen has it at the tap, which can be the list kept from the last look: a file edited a moment ago can still be counted as backed up on its old size and time. The run itself reads the library again and copies a file as it is then.
+- The ending of a selection's run is saved like any run's, so it replaces "Last backup" on the page (with the selection's counts) until the next run.
+- The names of the files of a selection, their destination and where each copy is stay in `backup-selected.log` after they are backed up, until eight newer selections have finished and the file is next rewritten (at least every 200 changes), or until "Remove from list", "Stop using" or another destination, which rewrite it at once.
 - Nothing here removes anything from the phone, the drive or the bucket.
 - "Already backed up" at the tap is the ledger's word; it does not say the bucket's index lists that older file. "Move to cloud" must check those copies itself.
-- The package gained one function, `KeyedTarget.listed()` (default true; the bucket target answers from its journal after trying to store it).
+- The package gained one function, `KeyedTarget.listed()` (default true; the bucket target answers from its journal after trying to store it), and one fix: `CloudIndex` no longer takes a journal it could not read for an empty one (it asks again at every question, so `listed()` answers false and no rewrite drops the entries it did not read).
 
 ## For the owner to confirm
 
 1. **A private folder that is shown is backed up.** Only an item that is blurred and not shown now is left out ("show them first"). Once the blur is lifted, or the viewer shows the page, the item is backed up like any other, as the folders' backup already takes a private folder that is chosen. To a bucket it keeps its private mark; to a drive the copy is a plain file. The other choice is to refuse every item of a private folder.
-2. **The selection is cleared when "Back up" is tapped**, also when the answer is that some items were left out or that mobile data is asked about. The other choice is to keep the selection until the backup is accepted.
+2. **The selection is cleared when "Back up" is tapped**, also when the answer is that some items were left out, that mobile data is asked about (and the question is then dismissed), that no destination is chosen, that a restore or a Vault import is going, or that the phone is full. The other choice is to keep the selection until the backup is accepted.
 
 ## Words for owner sign-off
 
