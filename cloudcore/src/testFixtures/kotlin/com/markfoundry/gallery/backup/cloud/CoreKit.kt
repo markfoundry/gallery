@@ -8,7 +8,7 @@ import org.json.JSONObject
 
 /**
  * What tests outside this module read of the format that stays internal: the raw bytes of a code (to see them wiped), a header made
- * from a fixed salt, the keys of one object, the strict readers of an index line, a segment header and the marker, two counters of
+ * from a fixed salt, the keys of one object, the strict reader of the marker (an index line and a segment are read in Rust), two counters of
  * the bucket target, the library index's caps and parse count, what a video's source holds, what a repository loaded, and a setup's keys. Test fixtures,
  * so a release never holds them.
  */
@@ -62,12 +62,6 @@ object CoreKit {
     /** [CloudRanged.read]: bytes [start] to [endInclusive] of an original, read through [fetch]. */
     fun readRanged(keys: CloudKeys, id: ByteArray, headAndMeta: ByteArray, start: Long, endInclusive: Long, fetch: (Long, Long) -> RangedAnswer): ByteArray =
         CloudRanged.read(keys, id, headAndMeta, start, endInclusive, fetch)
-
-    /** [CloudEntry.entryOf]: one index line read strictly. */
-    fun entryOf(o: JSONObject): CloudEntry.Companion.Line = CloudEntry.entryOf(o)
-
-    /** [CloudEntry.header]: a segment's number and the numbers it replaces, from its parsed first line. */
-    fun segmentHeader(head: JSONObject): Pair<Int, List<Int>>? = CloudEntry.header(head)
 
     /** [CloudRepo.repoOf]: `repo.json` read strictly. */
     fun repoOf(o: JSONObject): CloudRepo.Repo? = CloudRepo.repoOf(o)

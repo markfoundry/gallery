@@ -2,6 +2,7 @@ package com.markfoundry.gallery.backup.cloud
 
 import java.io.ByteArrayOutputStream
 import javax.crypto.Cipher
+import com.markfoundry.gallery.oracle.diff.OldReaders
 import org.json.JSONObject
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
@@ -58,7 +59,9 @@ class CloudStrictnessTest {
 
     /**
      * Android's parser stores a number as an `Int`, a `Long` or a `Double`; the JVM library the tests parse with also makes a `BigDecimal` or a `BigInteger`, so a
-     * test that parses text never sees the `Double` the app sees. These objects **hold** the types, so what the type checks do with each is what they do on the phone.
+     * test that parses text never sees the `Double` the app sees. These objects **hold** the types, so what the type checks do with each is what they did on the phone.
+     * Since stage 1b the package reads the text in Rust and has no such step: the objects are read by the oracle's copy of the Kotlin reader ([OldReaders]), and
+     * [aNumberWrittenAsAnythingButAWholeNumberIsDamageInTheReader] holds the package to the same rules on the texts that make these types.
      */
     @Test
     fun aNumberThatIsNotAnIntOrALongIsDamageWhateverTypeAParserStoresItAs() {
@@ -66,16 +69,40 @@ class CloudStrictnessTest {
         for (key in listOf("s", "mod", "t", "w", "h", "at", "v")) {
             for (value in notWhole) {
                 val o = base().put(key, value)
-                assertTrue("$key = $value (${value.javaClass.simpleName})", CoreKit.entryOf(o) === malformed)
+                assertEquals("$key = $value (${value.javaClass.simpleName})", "D", OldReaders.entryOf(o))
             }
-            if (key != "v") for (value in listOf<Any>(5, 5L)) assertTrue("$key = $value", CoreKit.entryOf(base().put(key, value)) is CloudEntry.Companion.Line.Entry)
+            if (key != "v") for (value in listOf<Any>(5, 5L)) assertEquals("$key = $value", "E", OldReaders.entryOf(base().put(key, value)))
         }
         for (key in listOf("p", "th", "rb")) {
-            for (value in listOf<Any>(1, 0L, 1.0, "true", java.math.BigDecimal.ONE)) assertTrue("$key = $value", CoreKit.entryOf(base().put(key, value)) === malformed)
-            assertTrue(CoreKit.entryOf(base().put(key, true)) is CloudEntry.Companion.Line.Entry)
+            for (value in listOf<Any>(1, 0L, 1.0, "true", java.math.BigDecimal.ONE)) assertEquals("$key = $value", "D", OldReaders.entryOf(base().put(key, value)))
+            assertEquals("E", OldReaders.entryOf(base().put(key, true)))
         }
         // The fields that are text: a number, a null or a flag is damage.
-        for (key in listOf("id", "n", "d", "m")) for (value in listOf<Any>(5, 5.5, true, JSONObject.NULL)) assertTrue("$key = $value", CoreKit.entryOf(base().put(key, value)) === malformed)
+        for (key in listOf("id", "n", "d", "m")) for (value in listOf<Any>(5, 5.5, true, JSONObject.NULL)) assertEquals("$key = $value", "D", OldReaders.entryOf(base().put(key, value)))
+    }
+
+    /**
+     * The texts a parser makes those types from (a fraction, an exponent, a number past a `Long`, a string, a flag, a null), in every field: the package's reader
+     * (Rust since stage 1b) reads each as damage, and a whole number or a flag where one belongs as an entry.
+     */
+    @Test
+    fun aNumberWrittenAsAnythingButAWholeNumberIsDamageInTheReader() {
+        fun read(key: String, text: String): CloudEntry.Companion.Line {
+            val fields = linkedMapOf("id" to "\"$hexId\"", "n" to "\"a\"", "s" to "3").also { it[key] = text }
+            return CloudEntry.parseLine(fields.entries.joinToString(",", "{", "}") { "\"${it.key}\":${it.value}" })
+        }
+        val notWhole = listOf("5.5", "5.0", "5e0", "5E0", "50e-1", "1e20", "1.0E20", "99999999999999999999", "-0.0", "\"5\"", "true", "null")
+        for (key in listOf("s", "mod", "t", "w", "h", "at", "v")) {
+            for (text in notWhole) assertTrue("$key = $text", read(key, text) === malformed)
+            // -0 is 0, as Android's org.json read it (the JVM's stored a Double: class C2 of the parsers differential).
+            if (key != "v") for (text in listOf("5", "0", "-0")) assertTrue("$key = $text", read(key, text) is CloudEntry.Companion.Line.Entry)
+        }
+        for (key in listOf("p", "th", "rb")) {
+            for (text in listOf("1", "0", "1.0", "1e0", "\"true\"", "null")) assertTrue("$key = $text", read(key, text) === malformed)
+            assertTrue(read(key, "true") is CloudEntry.Companion.Line.Entry)
+        }
+        for (key in listOf("id", "n", "d", "m")) for (text in listOf("5", "5.5", "true", "null")) assertTrue("$key = $text", read(key, text) === malformed)
+        for (n in listOf("2147483648", "-2147483649", "1e3")) assertTrue("w = $n", read("w", n) === malformed)
     }
 
     @Test
@@ -94,12 +121,21 @@ class CloudStrictnessTest {
 
     @Test
     fun aSegmentHeaderAndAMarkerWithNumbersThatAreNotWholeAreNotRead() {
-        assertEquals(2 to emptyList<Int>(), CoreKit.segmentHeader(JSONObject().put("seg", 1).put("seq", 2)))
-        assertEquals(2 to listOf(1), CoreKit.segmentHeader(JSONObject().put("seg", 1L).put("seq", 2L).put("replaces", org.json.JSONArray(listOf(1)))))
-        for (bad in listOf<Any>(2.0, 2.5, java.math.BigDecimal("2"), "2", 0, -1, 2_147_483_648L)) assertNull("seq $bad", CoreKit.segmentHeader(JSONObject().put("seg", 1).put("seq", bad)))
-        for (bad in listOf<Any>(1.0, 2, "1", true)) assertNull("seg $bad", CoreKit.segmentHeader(JSONObject().put("seg", bad).put("seq", 2)))
-        for (bad in listOf<Any>(1.5, java.math.BigDecimal.ONE, "1", 0)) assertNull("replaces $bad", CoreKit.segmentHeader(JSONObject().put("seg", 1).put("seq", 2).put("replaces", org.json.JSONArray(listOf(bad)))))
-        assertNull(CoreKit.segmentHeader(JSONObject().put("seg", 1).put("seq", 2).put("replaces", 5)))
+        // The JSONObject step of the Kotlin reader, in the oracle's copy (see aNumberThatIsNotAnIntOrALongIsDamageWhateverTypeAParserStoresItAs).
+        assertEquals(2 to emptyList<Int>(), OldReaders.segmentHeader(JSONObject().put("seg", 1).put("seq", 2)))
+        assertEquals(2 to listOf(1), OldReaders.segmentHeader(JSONObject().put("seg", 1L).put("seq", 2L).put("replaces", org.json.JSONArray(listOf(1)))))
+        for (bad in listOf<Any>(2.0, 2.5, java.math.BigDecimal("2"), "2", 0, -1, 2_147_483_648L)) assertNull("seq $bad", OldReaders.segmentHeader(JSONObject().put("seg", 1).put("seq", bad)))
+        for (bad in listOf<Any>(1.0, 2, "1", true)) assertNull("seg $bad", OldReaders.segmentHeader(JSONObject().put("seg", bad).put("seq", 2)))
+        for (bad in listOf<Any>(1.5, java.math.BigDecimal.ONE, "1", 0)) assertNull("replaces $bad", OldReaders.segmentHeader(JSONObject().put("seg", 1).put("seq", 2).put("replaces", org.json.JSONArray(listOf(bad)))))
+        assertNull(OldReaders.segmentHeader(JSONObject().put("seg", 1).put("seq", 2).put("replaces", 5)))
+        // The same as text, through the package's reader (Rust since stage 1b).
+        fun seg(head: String) = CloudEntry.parseSegment(head.toByteArray())
+        assertEquals(2, seg("""{"seg":1,"seq":2}""")?.seq)
+        assertEquals(listOf(1), seg("""{"seg":1,"seq":2,"replaces":[1]}""")?.replaces)
+        for (bad in listOf("2.0", "2.5", "2e0", "\"2\"", "0", "-1", "2147483648")) assertNull("seq $bad", seg("""{"seg":1,"seq":$bad}"""))
+        for (bad in listOf("1.0", "2", "\"1\"", "true", "1e0")) assertNull("seg $bad", seg("""{"seg":$bad,"seq":2}"""))
+        for (bad in listOf("1.5", "1e0", "\"1\"", "0")) assertNull("replaces $bad", seg("""{"seg":1,"seq":2,"replaces":[$bad]}"""))
+        assertNull(seg("""{"seg":1,"seq":2,"replaces":5}"""))
         assertEquals(CloudRepo.Repo(1, "x"), CoreKit.repoOf(JSONObject().put("gcb", 1).put("check", "x")))
         for (bad in listOf<Any>(1.0, 1.5, java.math.BigDecimal.ONE, "1", true)) assertNull("gcb $bad", CoreKit.repoOf(JSONObject().put("gcb", bad).put("check", "x")))
         assertNull("a check that is not text is no check", CoreKit.repoOf(JSONObject().put("gcb", 1).put("check", 5))?.check)
