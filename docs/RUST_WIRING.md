@@ -58,18 +58,29 @@ port, so the app's own classes do not change.
   thread, the caller's thread for a restore. Every Kotlin port must be thread safe. JNA attaches each Rust thread to the JVM on its
   first callback; the cost per callback on ART is UNVERIFIED (measure on the emulator in W1).
 - A port method never calls back into the facade (no `Repository`, visit or job call from inside a callback).
-- A port method without a `Result` must never throw: `LedgerPort` (all but `record`), `LogPort`, `ConsentPort`, `ClockPort`,
-  `ThumbnailMakerPort`, `StorePort.freeBytes`/`locate`, `PhoneSidePort`'s plain methods, `TransportPort.cancelAll`. A throw there
-  becomes UniFFI's `InternalException` for the whole facade call (the library is built with `panic = "unwind"`). Adapters catch
-  and answer the safe value (no thumbnail, `true` for `hasRoom`, nothing logged).
-- One exception, on purpose: the ledger's reads (`records`, `skipped`, `lastRun`, `lastFinish`) let a failure through, so the
-  call ends instead of reading an empty ledger (with duplicates not skipped, that would upload everything again). It relies on the
-  unwind path, which no test drives yet; a panic while a `Mutex` is held poisons it (the run flag, the queue-lock map), and whether
-  the engine recovers from that is UNVERIFIED for a held lock. One case is tested on the host library (`EngineRoundtripTest`: a
-  ledger read that throws ends `backUp` with `InternalException`, the run flag is free after it and the next run goes); the
-  Android `.so` is not exercised. The better fix is a `Result` on those reads in `ports.rs`.
-- Declared errors cross typed (`HostException.Full/Gone/Failed/NoLocationAccess`, `NetworkException.*`); any other exception in a
-  `Result` method becomes `Failed` or `Unreachable`. Nothing in an error carries a key, a name or a path.
+- A port method without a `Result` must never throw. They are: `TransportPort.cancelAll`, `TransportsPort.openTransport`,
+  `ShareDoorsPort.openDoor`, `PlacesPort.destination`, `ConsentPort.allows`, `ClockPort.nowMs`/`sleepMs`, `LogPort.d/i/w`,
+  `StorePort.freeBytes`/`locate`, `SourceReaderPort.stat`, `ThumbnailMakerPort.thumbnail`, every `LedgerPort` method but `record`,
+  every `PhoneSidePort` method, `LinkSourcePort.link`, every `BackupControlPort` and `RunNotesPort` method, and
+  `PrivateFolderPort.isPrivate`. A throw there becomes UniFFI's `InternalException` for the whole facade call (the library is built
+  with `panic = "unwind"`), and **its message is the throw's whole `stackTraceToString()`**: the generated callback code
+  (`uniffiTraitInterfaceCall`) sends it across as the panic's text, which Rust's default panic hook also writes to stderr. So each adapter either
+  answers its safe value (consent `false`, no destination, `OFFLINE`, a lost log line, `0` free bytes, no path, a ledger with room,
+  a dropped ledger write) or throws `PortFailed`: a fixed text, no stack, no cause (`PortGuard.kt`). The run's own ports, written
+  by the app, go through `EngineHost.reader/thumbnails/control/notes`, which guard each such method the same way. `PhoneSidePort`,
+  `PrivateFolderPort` and `ShareDoorsPort` have no Kotlin adapter yet (no exported call takes them): theirs must use `guarded` too.
+  `EngineRoundtripTest` checks it through the real library: a ledger read and a file `stat` that throw with a path and a key in
+  their text end `backUp` with an `InternalException` whose message has neither, nor the exception's class.
+- One exception, on purpose: the ledger's reads (`records`, `skipped`, `lastRun`, `lastFinish`) fail rather than read empty, so
+  the call ends instead of reading an empty ledger (with duplicates not skipped, that would upload everything again). It relies on
+  the unwind path: on the host library, a ledger read that throws ends `backUp` with `InternalException`, the run flag is free after
+  it and the next run goes (`EngineRoundtripTest`). A panic while a `Mutex` is held poisons it (the run flag, the queue-lock map),
+  and whether the engine recovers from that is UNVERIFIED for a held lock; the Android `.so` is covered by the emulator check
+  (section 7). The better fix is a `Result` on those reads in `ports.rs`.
+- Declared errors cross typed (`HostException.Full/Gone/Failed/NoLocationAccess`, `NetworkException.*`). Any other throw in a
+  `Result` method becomes `Failed` or `Unreachable` and its text is dropped (the `From<UnexpectedUniFFICallbackError>` impls ignore
+  it); the transport turns a body too large to hold into `BadAnswer`, never a retried `Unreachable`. The typed errors carry no key,
+  name or path; the adapters' `Failed` texts are fixed or a class's simple name.
 - `Cancel` is an engine object the host keeps and presses from any thread; it ends the doors it watches at once.
 
 ## 4. The facade swap: same Kotlin classes, Rust bodies
