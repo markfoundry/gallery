@@ -30,7 +30,7 @@ import kotlinx.coroutines.flow.map
 
 /**
  * Runs one Live Text indexing pass through [LiveTextRuntime.runScan]: WorkManager, its one foreground service with the
- * dataSync type already in the manifest, and the shared progress notification on Live Text's own quiet channel. "Scan now"
+ * foreground type already in the manifest, and the shared progress notification on Live Text's own quiet channel. "Scan now"
  * runs in the foreground with the notification; automatic passes never show one. Every pass is resumable.
  *
  * A pass takes the one-heavy-scan-at-a-time gate and is paced ([TextPass], docs/EFFICIENCY.md). A pass that stops early (the
@@ -75,7 +75,7 @@ class LiveTextScanWorker(context: Context, params: WorkerParameters) : Coroutine
 
     private fun info(p: TextProgress) = ScanNotifications.progress(applicationContext, id, CHANNEL, TextNotices.notice(p))
 
-    /** Android may refuse (the work began in the background, or today's dataSync time is used up): it then runs as plain work. */
+    /** Android may refuse (the work began in the background, or today's foreground time is used up): it then runs as plain work. */
     private suspend fun goForeground(): Boolean = try {
         setForeground(info(TextProgress(TextPhase.RUNNING, manual = true)))
         true

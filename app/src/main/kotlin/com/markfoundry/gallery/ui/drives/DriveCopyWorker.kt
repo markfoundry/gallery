@@ -2,7 +2,7 @@ package com.markfoundry.gallery.ui.drives
 
 import android.app.PendingIntent
 import android.content.Context
-import android.content.pm.ServiceInfo
+import com.markfoundry.gallery.ForegroundTypes
 import com.markfoundry.gallery.log.Log
 import androidx.core.app.NotificationChannelCompat
 import androidx.core.app.NotificationCompat
@@ -127,7 +127,7 @@ internal class DriveCopyNotifier(private val context: Context, workId: UUID) {
             .setContentIntent(open)
             .addAction(0, DriveCopyNotices.STOP, stop)
             .build()
-        return ForegroundInfo(DriveCopyNotices.NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
+        return ForegroundInfo(DriveCopyNotices.NOTIFICATION_ID, notification, ForegroundTypes.TRANSFER)
     }
 }
 

@@ -2,7 +2,7 @@ package com.markfoundry.gallery.ml
 
 import android.app.PendingIntent
 import android.content.Context
-import android.content.pm.ServiceInfo
+import com.markfoundry.gallery.ForegroundTypes
 import com.markfoundry.gallery.log.Log
 import androidx.core.app.NotificationChannelCompat
 import androidx.core.app.NotificationCompat
@@ -38,7 +38,7 @@ import kotlinx.coroutines.withContext
  * checkpoint, and a stopped worker (charger unplugged, the system's time limit) picks up where it left off.
  *
  * "Scan now" runs as a foreground service with a progress notification (owner decision 10; the manifest
- * declares the dataSync type). Background passes never show a notification.
+ * declares its type). Background passes never show a notification.
  */
 class ScanWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
     override suspend fun doWork(): Result {
@@ -88,7 +88,7 @@ class ScanWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
 
     /**
      * Android refuses a foreground start when the job began while the app was in the background (the scan waited
-     * for the battery), or when today's dataSync time is used up (Android 15). The scan then carries on as plain
+     * for the battery), or when today's foreground time is used up (Android 15). The scan then carries on as plain
      * background work, which the system may stop sooner; the next run resumes from the checkpoint.
      */
     private suspend fun goForeground(): Boolean = try {
@@ -113,7 +113,7 @@ class ScanWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
 
 /**
  * A quiet progress channel for work the user started: People's scan, and Smart search indexing (`ml/smart`), which
- * share the builder below, WorkManager's one foreground service and its dataSync type.
+ * share the builder below, WorkManager's one foreground service and its type (`ForegroundTypes.media`).
  */
 internal data class NoticeChannel(val id: String, val name: String, val description: String, val notificationId: Int, val icon: Int)
 
@@ -142,7 +142,7 @@ internal object ScanNotifications {
             .setContentIntent(openApp(context))
             .addAction(0, ScanNotices.PAUSE, WorkManager.getInstance(context).createCancelPendingIntent(workId))
             .build()
-        return ForegroundInfo(channel.notificationId, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
+        return ForegroundInfo(channel.notificationId, notification, ForegroundTypes.media())
     }
 
     private fun ensureChannel(context: Context, spec: NoticeChannel) {

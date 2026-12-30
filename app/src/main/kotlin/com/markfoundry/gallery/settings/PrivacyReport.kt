@@ -42,7 +42,7 @@ object PrivacyReport {
         put(P + "POST_NOTIFICATIONS", Known(Kind.NOTIFICATIONS, "Notifications", "To show the progress of a scan, a conversion or a compress, a backup, a restore from a cloud backup, a Free up space check, a copy from a drive or a model download"))
         // The ten foreground uses (docs/play/PERMISSIONS.md section 5): the three Scan now, a conversion in Cleanup, Convert or Compress of a selection, a model
         // download, a backup, Copy to phone, the Free up space check and a restore from the cloud backup. A foreground service with a notification, and the wake lock WorkManager holds while it runs.
-        for (p in listOf("FOREGROUND_SERVICE", "FOREGROUND_SERVICE_DATA_SYNC", "FOREGROUND_SERVICE_SPECIAL_USE", "WAKE_LOCK")) {
+        for (p in listOf("FOREGROUND_SERVICE", "FOREGROUND_SERVICE_DATA_SYNC", "FOREGROUND_SERVICE_MEDIA_PROCESSING", "FOREGROUND_SERVICE_SPECIAL_USE", "WAKE_LOCK")) {
             put(P + p, Known(Kind.BACKGROUND, "Work in the background", "To keep a scan, a conversion or a compress, a backup, a restore from a cloud backup, a Free up space check, a copy from a drive or a model download going after you leave the app, with a notification while it runs in the foreground"))
         }
         // Model downloads (owner decision 12-25): the connection, and WorkManager's wait for Wi-Fi. One row, one reason.

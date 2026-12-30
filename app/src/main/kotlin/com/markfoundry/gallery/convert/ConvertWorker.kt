@@ -4,8 +4,8 @@ import android.Manifest
 import android.app.PendingIntent
 import android.content.Context
 import android.content.pm.PackageManager
-import android.content.pm.ServiceInfo
 import android.os.Build
+import com.markfoundry.gallery.ForegroundTypes
 import com.markfoundry.gallery.log.Log
 import androidx.core.app.NotificationChannelCompat
 import androidx.core.app.NotificationCompat
@@ -116,7 +116,7 @@ internal object ConvertNotifications {
             .setContentIntent(openApp(context))
             .addAction(0, PAUSE, WorkManager.getInstance(context).createCancelPendingIntent(workId))
             .build()
-        return ForegroundInfo(PROGRESS_ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
+        return ForegroundInfo(PROGRESS_ID, n, ForegroundTypes.media())
     }
 
     /** The run ended, or stopped for lack of space: one line, a tap opens the app. Nothing when notifications are off. */

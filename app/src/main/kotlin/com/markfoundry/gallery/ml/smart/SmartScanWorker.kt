@@ -30,7 +30,7 @@ import kotlinx.coroutines.flow.map
 
 /**
  * Runs one Smart search pass through [SmartRuntime.runScan]. The same machinery as People's scan: WorkManager, its
- * one foreground service with the dataSync type already in the manifest, and the shared progress notification
+ * one foreground service with its type already in the manifest, and the shared progress notification
  * ([ScanNotifications.progress]) on Smart search's own quiet channel. "Scan now" runs in the foreground with the
  * notification; automatic passes never show one. Every pass is resumable: each group of photos is a checkpoint.
  */
@@ -72,7 +72,7 @@ class SmartScanWorker(context: Context, params: WorkerParameters) : CoroutineWor
 
     private fun info(p: SmartProgress) = ScanNotifications.progress(applicationContext, id, CHANNEL, SmartNotices.notice(p))
 
-    /** Android may refuse (the work began in the background, or today's dataSync time is used up): it then runs as plain work. */
+    /** Android may refuse (the work began in the background, or today's foreground time is used up): it then runs as plain work. */
     private suspend fun goForeground(): Boolean = try {
         setForeground(info(SmartProgress(SmartPhase.RUNNING, manual = true)))
         true

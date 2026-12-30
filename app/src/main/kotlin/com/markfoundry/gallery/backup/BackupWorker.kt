@@ -2,8 +2,8 @@ package com.markfoundry.gallery.backup
 
 import android.app.PendingIntent
 import android.content.Context
-import android.content.pm.ServiceInfo
 import android.os.Build
+import com.markfoundry.gallery.ForegroundTypes
 import com.markfoundry.gallery.log.Log
 import androidx.core.app.NotificationChannelCompat
 import androidx.core.app.NotificationCompat
@@ -446,7 +446,7 @@ internal class BackupNotifier(private val context: Context) {
             .setContentIntent(open)
             .addAction(0, BackupNotices.STOP, stop)
             .build()
-        return ForegroundInfo(BackupNotices.NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
+        return ForegroundInfo(BackupNotices.NOTIFICATION_ID, notification, ForegroundTypes.TRANSFER)
     }
 
     private fun openApp(context: Context): PendingIntent =

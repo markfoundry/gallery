@@ -2,7 +2,7 @@ package com.markfoundry.gallery.ml
 
 import android.app.PendingIntent
 import android.content.Context
-import android.content.pm.ServiceInfo
+import com.markfoundry.gallery.ForegroundTypes
 import com.markfoundry.gallery.log.Log
 import androidx.core.app.NotificationChannelCompat
 import androidx.core.app.NotificationCompat
@@ -114,7 +114,7 @@ class ModelDownloadWorker(context: Context, params: WorkerParameters) : Coroutin
             // The system's own cancel: the part is kept, so tapping Download later carries on from there.
             .addAction(0, ModelNotices.PAUSE, WorkManager.getInstance(context).createCancelPendingIntent(id))
             .build()
-        return ForegroundInfo(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
+        return ForegroundInfo(NOTIFICATION_ID, notification, ForegroundTypes.TRANSFER)
     }
 
     /** The notification's bar counts in Ints: bytes, or per mille for a total that does not fit. */

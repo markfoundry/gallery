@@ -5,7 +5,6 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.pm.PackageManager
-import android.content.pm.ServiceInfo
 import android.os.Build
 import androidx.core.app.NotificationChannelCompat
 import androidx.core.app.NotificationCompat
@@ -23,6 +22,7 @@ import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import androidx.work.workDataOf
 import com.markfoundry.gallery.AppLaunch
+import com.markfoundry.gallery.ForegroundTypes
 import com.markfoundry.gallery.R
 import com.markfoundry.gallery.backup.BackupStores
 import com.markfoundry.gallery.backup.BackupThrottle
@@ -598,7 +598,7 @@ internal class RestoreNotifier(private val context: Context) {
             .setContentIntent(open)
             .addAction(0, RestoreNotices.STOP, stop)
             .build()
-        return ForegroundInfo(RestoreNotices.NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
+        return ForegroundInfo(RestoreNotices.NOTIFICATION_ID, notification, ForegroundTypes.TRANSFER)
     }
 
     companion object {

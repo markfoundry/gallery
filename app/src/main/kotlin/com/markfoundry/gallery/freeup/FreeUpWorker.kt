@@ -4,7 +4,6 @@ import android.Manifest
 import android.app.PendingIntent
 import android.content.Context
 import android.content.pm.PackageManager
-import android.content.pm.ServiceInfo
 import android.os.Build
 import androidx.core.app.NotificationChannelCompat
 import androidx.core.app.NotificationCompat
@@ -21,6 +20,7 @@ import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import androidx.work.workDataOf
 import com.markfoundry.gallery.AppLaunch
+import com.markfoundry.gallery.ForegroundTypes
 import com.markfoundry.gallery.R
 import com.markfoundry.gallery.backup.BackupPass
 import com.markfoundry.gallery.backup.BackupStores
@@ -190,7 +190,7 @@ internal class FreeUpNotifier(private val context: Context, workId: UUID) {
             .setContentIntent(open)
             .addAction(0, FreeUpNotices.STOP, stop)
             .build()
-        return ForegroundInfo(FreeUpNotices.NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
+        return ForegroundInfo(FreeUpNotices.NOTIFICATION_ID, notification, ForegroundTypes.TRANSFER)
     }
 
     /** The line a check that ended leaves; nothing when notifications are off. */
