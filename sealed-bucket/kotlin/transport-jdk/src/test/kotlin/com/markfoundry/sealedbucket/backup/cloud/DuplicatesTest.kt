@@ -568,7 +568,7 @@ class DuplicatesTest {
     }
 
     @Test
-    fun anEntryWithoutAHashNeverMatches() {
+    fun anEntryWithoutAHashMatchesOnlyOnceItsObjectWasReadBackAndHoldsTheSameBytes() {
         val a = phone.add(1, size = 1800)
         engine(skipping(), MemoryLedger()).run(listOf(a))
         // The bucket's list names the object without its hash (an entry rebuilt from its own block, or written for a file found again).
@@ -580,10 +580,14 @@ class DuplicatesTest {
         }
         assertNull(rig.indexEntries().single().sha256)
         val b = twin(2, a)
+        rig.server.requests.clear()
         val r = engine(skipping()).run(listOf(b))
-        assertEquals(1, r.copied)
-        assertEquals(0, r.duplicates)
-        assertEquals("o/" + rig.idOf(b), pathOf(b))
+        // The list alone says nothing of the object's bytes: it is read back whole, every chunk checked, before the file is called a copy of it.
+        assertEquals(1, rig.server.requests("GET", "o/" + rig.idOf(a)).count { it.headers["range"]?.startsWith("bytes=0-") == false })
+        assertEquals(0, r.copied)
+        assertEquals(1, r.duplicates)
+        assertEquals("o/" + rig.idOf(a), pathOf(b))
+        assertEquals("and the list has its hash from now on", 1, rig.indexEntries().count { it.id == rig.idOf(a) && it.sha256 != null })
     }
 
     @Test

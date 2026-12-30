@@ -38,14 +38,16 @@ class IndexMergeTest {
     }
 
     @Test
-    fun theSameFolderAndNameIsOneRowWithTheNewestCopyShownAndTheOthersOlder() {
-        // Four edits of IMG_A in DCIM/; one of the same name in another folder, and another name in the same folder, are other files.
-        val a1 = e(1, name = "A.jpg", mod = 5, at = 9)
-        val a2 = e(2, name = "A.jpg", mod = 30, at = 1) // the newest `mod`
-        val a3 = e(3, name = "A.jpg", mod = 30, at = 2) // the same `mod`, the later `at`: this one shows
-        val a4 = e(4, name = "A.jpg", mod = 30, at = 2) // the same `mod` and `at`: the smaller id shows
-        val other = e(5, name = "A.jpg", folder = "Pictures/")
-        val same = e(6, name = "B.jpg")
+    fun theSameFolderNameAndBytesAreOneRowWithTheNewestCopyShownAndTheOthersOlder() {
+        // Four writes of the same bytes as A.jpg in DCIM/ (its time changed and it was sent again); the same name in another folder, and another name
+        // in the same folder, are other files even with those bytes.
+        val bytes = LibraryKit.sha("the same bytes")
+        val a1 = e(1, name = "A.jpg", mod = 5, at = 9, sha = bytes).copy(size = 777)
+        val a2 = e(2, name = "A.jpg", mod = 30, at = 1, sha = bytes).copy(size = 777) // the newest `mod`
+        val a3 = e(3, name = "A.jpg", mod = 30, at = 2, sha = bytes).copy(size = 777) // the same `mod`, the later `at`: this one shows
+        val a4 = e(4, name = "A.jpg", mod = 30, at = 2, sha = bytes).copy(size = 777) // the same `mod` and `at`: the smaller id shows
+        val other = e(5, name = "A.jpg", folder = "Pictures/", sha = bytes).copy(size = 777)
+        val same = e(6, name = "B.jpg", sha = bytes).copy(size = 777)
         val b = bucket(seg(1, a1, a2, a3), seg(2, a4, other, same))
         val built = b.merge()
         val rows = built.rows
@@ -61,6 +63,36 @@ class IndexMergeTest {
         // Newest `mod`, then the later `at`, then the smaller id: a2 (mod 30, at 1) comes after the shown one's twin, and a1 (mod 5) last.
         assertEquals(listOf(listOf(a3, a4).maxByOrNull { it.id }!!.id, a2.id, a1.id), where.map { it.id })
         assertEquals(listOf(a1, a2, a3, a4, other, same).sumOf { it.size }, rows.entryBytes)
+    }
+
+    @Test
+    fun twoDifferentPhotosWithOneFolderAndNameAreTwoRowsAndNeverOneBehindTheOther() {
+        // IMG_0001.jpg twice in DCIM/Camera/, uploaded at different times (two phones, or a counter that started again): other bytes, so other photos.
+        val first = e(1, name = "IMG_0001.jpg", folder = "DCIM/Camera/", taken = 1_000, mod = 1_000, at = 5)
+        val second = e(2, name = "IMG_0001.jpg", folder = "DCIM/Camera/", taken = 9_000, mod = 9_000, at = 50)
+        val rows = bucket(seg(1, first), seg(2, second)).merge().rows
+        assertEquals("each photo is a row of its own", listOf(second.id, first.id), ids(rows))
+        assertEquals(listOf(0, 0), listOf(rows.olderCount(0), rows.olderCount(1)))
+        // Exactly the same size too (two shots of one scene): the size says nothing, only the bytes do.
+        val sameSize = bucket(seg(1, first.copy(size = 4_000), second.copy(size = 4_000))).merge().rows
+        assertEquals("the same folder, name and size and other bytes: two photos", 2, sameSize.size)
+        // The same bytes at another size cannot be (a hash names one length), and is never folded on the hash alone.
+        val odd = bucket(seg(1, first, second.copy(sha256 = first.sha256))).merge().rows
+        assertEquals(2, odd.size)
+    }
+
+    @Test
+    fun anEntryWithNoHashIsNeverTakenForACopyOfAnother() {
+        // Nothing says what its bytes are (rebuilt from the object's block, or found again after a lost ledger): the same folder, name and size prove nothing.
+        val full = e(1, name = "A.jpg", mod = 30).copy(size = 500)
+        val rebuilt = e(2, name = "A.jpg", mod = 20, sha = null, rebuilt = true).copy(size = 500)
+        val found = e(3, name = "A.jpg", mod = 10, sha = null).copy(size = 500)
+        val rows = bucket(seg(1, full, rebuilt, found)).merge().rows
+        assertEquals(3, rows.size)
+        assertEquals(setOf(full.id, rebuilt.id, found.id), ids(rows).toSet())
+        // A hash that is no hash (not 64 lower-case hex) is none.
+        val bad = bucket(seg(1, full.copy(sha256 = "zz"), e(4, name = "A.jpg", sha = "zz").copy(size = 500))).merge().rows
+        assertEquals(2, bad.size)
     }
 
     @Test
@@ -202,7 +234,7 @@ class IndexMergeTest {
     @Test
     fun lostObjectsAreMarkedOnTheirRowAndCountedForEveryCopy() {
         val newest = e(1, name = "A.jpg", mod = 9)
-        val older = e(2, name = "A.jpg", mod = 1)
+        val older = e(2, name = "A.jpg", mod = 1, sha = newest.sha256).copy(size = newest.size)
         val b = bucket(seg(1, newest, older, e(3)))
         val built = b.merge(lost = setOf(newest.id, older.id, LibraryKit.id(99), "not an id", LibraryKit.id(3).uppercase()))
         assertEquals("the two that are in the list", 2, built.lost)

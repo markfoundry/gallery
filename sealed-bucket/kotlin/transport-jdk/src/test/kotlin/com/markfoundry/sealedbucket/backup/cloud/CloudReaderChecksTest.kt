@@ -48,6 +48,8 @@ class CloudReaderChecksTest {
     @Test
     fun everyDamagedLineOfASegmentThatOpensIsCountedAndTheLinesOfAReplacedSegmentAreNot() {
         putSegment(1, CloudEntry.segment(1, listOf(entry(1))) + "\nnot json\n{\"id\":5}\n\u00A0".toByteArray())
+        // An object nothing names and that does not open (it may be the file of a damaged line): while there is one, the damage is said.
+        rig.server.objects["o/" + "%064x".format(77)] = Stored(ByteArray(5000) { 3 }, emptyMap())
         val target = check()
         assertEquals("three lines are no entries (a no-break space is content, not blank)", 3, target.damagedCount())
         assertEquals("what the next run's words say is what the check wrote down", 3, rig.state().damagedSegments())

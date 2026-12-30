@@ -37,10 +37,18 @@ class CloudLibraryApiTest {
     }
 
     @Test
-    fun aListIsCompleteOnlyWithoutUnreadablePartsGapsOrBadLines() {
-        assertTrue(LibraryHealth(lost = 3, keyObjectMissing = true).complete)
-        assertFalse(LibraryHealth(unreadable = 1).complete)
-        assertFalse(LibraryHealth(gaps = 1).complete)
-        assertFalse(LibraryHealth(badLines = 1).complete)
+    fun aListIsCompleteOnlyOnceTheBucketsObjectsWereAllComparedAndNoneIsLeftOut() {
+        val checked = LibraryHealth(objects = ObjectsCheck.CHECKED)
+        assertTrue(checked.copy(lost = 3, keyObjectMissing = true, unlisted = 5).complete)
+        // Never before the look, while it goes on, or when it could not be finished.
+        for (o in listOf(ObjectsCheck.NOT_CHECKED, ObjectsCheck.CHECKING, ObjectsCheck.PARTIAL)) assertFalse("$o", LibraryHealth(objects = o).complete)
+        assertFalse("the default is a list nobody compared", LibraryHealth().complete)
+        assertFalse("a file that is not shown", checked.copy(hidden = 1).complete)
+        // A damaged part is damage, and takes nothing away once every object is named all the same.
+        for (h in listOf(checked.copy(unreadable = 1), checked.copy(gaps = 1), checked.copy(badLines = 1))) {
+            assertTrue(h.damaged)
+            assertTrue(h.complete)
+        }
+        assertFalse(checked.damaged)
     }
 }

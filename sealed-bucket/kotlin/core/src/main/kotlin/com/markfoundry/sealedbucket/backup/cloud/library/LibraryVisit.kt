@@ -87,7 +87,8 @@ interface LibraryParts {
  * originals ([CloudOriginals]).
  *
  * - **State** (the index builder's mapping): the list saved on this phone at once, then the bucket's parts as they come ([LibraryState.Reading]);
- *   a visit that ended is Ready; no network, Offline with what is saved; mobile data not allowed, NeedsMeteredOk; a bucket that did not answer,
+ *   a visit that ended is Ready, first with [ObjectsCheck.CHECKING] while the bucket's own objects are compared with the list, then with what
+ *   that look found ([LibraryIndex.checkObjects]); no network, Offline with what is saved; mobile data not allowed, NeedsMeteredOk; a bucket that did not answer,
  *   Refused(NO_CONNECTION) with what is saved; a refusal, Refused(why) with nothing.
  * - **Mobile data** (owner decision 1): nothing is fetched on it until "Use mobile data this time"; the tap then holds for the list and the
  *   thumbnails until the library is left (a trip to the viewer does not ask again). An original asks for its own tap every time; this never
@@ -218,7 +219,9 @@ class LibraryVisit @SealedBucketInternal constructor(
         synchronized(lock) {
             val s = _state.value
             // A list checked against the bucket a moment ago in this visit is not listed again because a screen came back on (the viewer closed, a turn).
-            if (!allowMetered && s is LibraryState.Ready && s.fresh && now() - freshAtMs < RECHECK_MS) return
+            // One whose look at the bucket's objects could not be finished is: its Try again must ask again.
+            val settled = s is LibraryState.Ready && s.fresh && (s.health.complete || s.health.objects == ObjectsCheck.CHECKING)
+            if (!allowMetered && settled && now() - freshAtMs < RECHECK_MS) return
             gen = ++generation
             before = reading
         }
@@ -281,7 +284,8 @@ class LibraryVisit @SealedBucketInternal constructor(
         val end: LibraryState? = when (v) {
             is LibraryIndex.Visit.Done -> {
                 freshAtMs = now()
-                LibraryState.Ready(marked(v.rows, match.await()), v.health, v.savedAtMs, fresh = true)
+                // The list is shown at once; the look at the bucket's own objects goes on behind it ("Checking your library").
+                LibraryState.Ready(marked(v.rows, match.await()), v.health.copy(objects = ObjectsCheck.CHECKING), v.savedAtMs, fresh = true)
             }
             is LibraryIndex.Visit.Offline -> LibraryState.Offline(savedRows, saved?.savedAtMs ?: 0)
             is LibraryIndex.Visit.NeedsMetered -> LibraryState.NeedsMeteredOk(v.estimateBytes, savedRows, saved?.savedAtMs ?: 0)
@@ -293,6 +297,11 @@ class LibraryVisit @SealedBucketInternal constructor(
             LibraryIndex.Visit.Closed -> null
         }
         if (end != null) emit(gen, end)
+        if (v is LibraryIndex.Visit.Done) {
+            // Files the list does not name yet are added from their own records; a look that could not be finished says so, and the list is not called complete.
+            val checked = s.index.checkObjects(allow)
+            if (checked != null) emit(gen, LibraryState.Ready(marked(checked.rows, match.await()), checked.health, checked.savedAtMs, fresh = true))
+        }
         match.cancel()
         log.i(TAG, "visit: ${v.javaClass.simpleName}, rows ${end?.rows?.size ?: 0}")
     }

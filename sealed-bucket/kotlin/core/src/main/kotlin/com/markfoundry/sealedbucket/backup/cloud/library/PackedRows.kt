@@ -11,7 +11,8 @@ import com.markfoundry.sealedbucket.backup.cloud.SealedBucketInternal
  * 100,000 rows are about 8.5 MB ([memoryBytes]).
  *
  * Sorted by date taken, newest first, rows without a date (0) last, and by id inside a date, so the order does not depend on the order segments were read in.
- * One row is one file: the entries that share a folder and a name are folded under the newest ([olderCount]).
+ * One row is one file: the entries that share a folder, a name, a size and a plaintext hash are folded under the newest ([olderCount]); entries
+ * whose bytes differ, or cannot be compared (no hash), are rows of their own, so no photo is hidden behind another that only shares its name.
  */
 @SealedBucketInternal
 class PackedRows internal constructor(
@@ -37,6 +38,8 @@ class PackedRows internal constructor(
     private val olderIds: ByteArray,
     private val olderSegs: IntArray,
     private val olderHashSegs: IntArray,
+    /** The older copies in the order of their ids, for [holds]. */
+    private val olderById: IntArray,
     /** Each row's folder: a number into [marks]' folders. */
     private val folderOf: IntArray,
     private val marks: FolderMarks,
@@ -60,19 +63,7 @@ class PackedRows internal constructor(
 
     private fun has(i: Int, bit: Int) = flags[i].toInt() and bit != 0
 
-    override fun indexOf(id: String): Int {
-        val raw = parseId(id) ?: return -1
-        var lo = 0
-        var hi = size - 1
-        while (lo <= hi) {
-            val mid = (lo + hi) ushr 1
-            val row = byId[mid]
-            val c = compare(ids, row * ID, raw, 0)
-            if (c == 0) return row
-            if (c < 0) lo = mid + 1 else hi = mid - 1
-        }
-        return -1
-    }
+    override fun indexOf(id: String): Int = parseId(id)?.let { find(ids, byId, it) } ?: -1
 
     /** These rows with exactly the files of [onPhone] (ids) marked as on this phone: a copy that shares every column but the flags. */
     fun withOnPhone(onPhone: Collection<String>): PackedRows {
@@ -82,7 +73,7 @@ class PackedRows internal constructor(
             val row = indexOf(id)
             if (row >= 0) next[row] = (next[row].toInt() or PHONE).toByte()
         }
-        return PackedRows(size, entryCount, entryBytes, ids, taken, bytes, widths, heights, mimeOf, mimes, next, olders, segs, hashSegs, byId, segNames, olderOwner, olderIds, olderSegs, olderHashSegs, folderOf, marks)
+        return PackedRows(size, entryCount, entryBytes, ids, taken, bytes, widths, heights, mimeOf, mimes, next, olders, segs, hashSegs, byId, segNames, olderOwner, olderIds, olderSegs, olderHashSegs, olderById, folderOf, marks)
     }
 
     /** Where the entry of [id] can be read (a row, or an older copy), or null when this list does not hold it. */
@@ -93,6 +84,24 @@ class PackedRows internal constructor(
         for (k in olderOwner.indices) if (compare(olderIds, k * ID, raw, 0) == 0) return Where(id, olderSegs[k], olderHashSegs[k])
         return null
     }
+
+    /** Whether the list names the id whose 32 bytes are [raw], as a row or as an older copy. */
+    internal fun holds(raw: ByteArray): Boolean = find(ids, byId, raw) >= 0 || find(olderIds, olderById, raw) >= 0
+
+    private fun find(packed: ByteArray, order: IntArray, raw: ByteArray): Int {
+        var lo = 0
+        var hi = order.size - 1
+        while (lo <= hi) {
+            val mid = (lo + hi) ushr 1
+            val c = compare(packed, order[mid] * ID, raw, 0)
+            if (c == 0) return order[mid]
+            if (c < 0) lo = mid + 1 else hi = mid - 1
+        }
+        return -1
+    }
+
+    /** The ids the list has no plaintext hash for, each with its size (such an entry is always a row of its own). */
+    internal fun unhashed(): List<Pair<String, Long>> = (0 until size).filter { hashSegs[it] < 0 }.map { id(it) to bytes[it] }
 
     /** Where the entry of every id of these rows can be read: each row's, then each older copy's. */
     internal fun everyWhere(): List<Where> =
@@ -118,7 +127,7 @@ class PackedRows internal constructor(
     /** What the columns weigh (arrays and the few shared strings), so a test can hold it to its budget. */
     val memoryBytes: Long
         get() = ids.size + olderIds.size + flags.size + 8L * (taken.size + bytes.size) +
-            4L * (widths.size + heights.size + mimeOf.size + olders.size + segs.size + hashSegs.size + byId.size + olderOwner.size + olderSegs.size + olderHashSegs.size + folderOf.size) +
+            4L * (widths.size + heights.size + mimeOf.size + olders.size + segs.size + hashSegs.size + byId.size + olderOwner.size + olderSegs.size + olderHashSegs.size + olderById.size + folderOf.size) +
             (mimes.sumOf { 40L + 2 * it.length } + segNames.sumOf { 40L + 2 * it.length }) + marks.memoryBytes
 
     internal companion object {

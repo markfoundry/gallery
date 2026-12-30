@@ -11,7 +11,7 @@ designed from facts. It is not that design.
   override is listed where it is the package's). A constructor row is one a host can call; a property row of a class with a
   constructor list is one of its `val`/`var` parameters, and a property row shows its type only. A string in a signature reads `"..."`.
 
-1262 declarations a host may call (1235 in `kotlin/core`, 27 in `kotlin/transport-jdk`); 393 held back.
+1267 declarations a host may call (1240 in `kotlin/core`, 27 in `kotlin/transport-jdk`); 408 held back.
 
 ## What a host may call
 
@@ -550,13 +550,18 @@ designed from facts. It is not that design.
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/library/CloudLibraryApi.kt` | `PhonePlace.InTrash` | data object | `object InTrash : PhonePlace` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/library/CloudLibraryApi.kt` | `PhonePlace.NotFound` | data object | `object NotFound : PhonePlace` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/library/CloudLibraryApi.kt` | `PhonePlace.NotChecked` | data object | `object NotChecked : PhonePlace` |
+| `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/library/CloudLibraryApi.kt` | `ObjectsCheck` | enum class | `class ObjectsCheck` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/library/CloudLibraryApi.kt` | `LibraryHealth` | data class | `class LibraryHealth(...)` |
-| `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/library/CloudLibraryApi.kt` | `LibraryHealth()` | constructor | `LibraryHealth(val unreadable: Int = 0, val gaps: Int = 0, val badLines: Int = 0, val lost: Int = 0, val keyObjectMissing: Boolean = false)` |
+| `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/library/CloudLibraryApi.kt` | `LibraryHealth()` | constructor | `LibraryHealth(val unreadable: Int = 0, val gaps: Int = 0, val badLines: Int = 0, val lost: Int = 0, val keyObjectMissing: Boolean = false, val objects: Objec...` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/library/CloudLibraryApi.kt` | `LibraryHealth.unreadable` | val | `Int` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/library/CloudLibraryApi.kt` | `LibraryHealth.gaps` | val | `Int` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/library/CloudLibraryApi.kt` | `LibraryHealth.badLines` | val | `Int` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/library/CloudLibraryApi.kt` | `LibraryHealth.lost` | val | `Int` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/library/CloudLibraryApi.kt` | `LibraryHealth.keyObjectMissing` | val | `Boolean` |
+| `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/library/CloudLibraryApi.kt` | `LibraryHealth.objects` | val | `ObjectsCheck` |
+| `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/library/CloudLibraryApi.kt` | `LibraryHealth.unlisted` | val | `Int` |
+| `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/library/CloudLibraryApi.kt` | `LibraryHealth.hidden` | val | `Int` |
+| `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/library/CloudLibraryApi.kt` | `LibraryHealth.damaged` | val | `Boolean` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/library/CloudLibraryApi.kt` | `LibraryHealth.complete` | val | `Boolean` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/library/CloudLibraryApi.kt` | `LibraryRows` | interface | `interface LibraryRows` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/library/CloudLibraryApi.kt` | `LibraryRows.size` | val | `Int` |
@@ -1301,6 +1306,7 @@ designed from facts. It is not that design.
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/BucketBackupTarget.kt` | `BucketBackupTarget.MAX_PARTS` | const val | `(inferred)` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/BucketBackupTarget.kt` | `BucketBackupTarget.MAX_PART` | const val | `(inferred)` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/BucketBackupTarget.kt` | `BucketBackupTarget.RECONCILE_EVERY_MS` | const val | `(inferred)` |
+| `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/BucketBackupTarget.kt` | `BucketBackupTarget.READ_BACK_MAX` | const val | `(inferred)` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/BucketBackupTarget.kt` | `BucketBackupTarget.partSize` | fun | `fun partSize(objectLength: Long): Int` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/CloudCode.kt` | `CloudCode.generate` | fun | `fun generate(): CloudCode` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/CloudCrypto.kt` | `Gcm` | object | `object Gcm` |
@@ -1389,9 +1395,11 @@ designed from facts. It is not that design.
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/CloudSetup.kt` | `CloudSetup.open` | fun | `fun open(s3: S3Client, code: CloudCode): Opened` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/ContentIds.kt` | `ContentIds` | class | `class ContentIds private constructor(...)` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/ContentIds.kt` | `ContentIds.size` | val | `Int` |
+| `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/ContentIds.kt` | `ContentIds.unhashed` | fun | `fun unhashed(size: Long): List<String>` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/ContentIds.kt` | `ContentIds.holders` | fun | `fun holders(sha256: String): List<Pair<String, Long>>` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/ContentIds.kt` | `ContentIds.Builder` | class | `class Builder` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/ContentIds.kt` | `ContentIds.Builder()` | constructor | `Builder()` |
+| `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/ContentIds.kt` | `ContentIds.Builder.addUnhashed` | fun | `fun addUnhashed(id: String, size: Long)` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/ContentIds.kt` | `ContentIds.Builder.add` | fun | `fun add(sha256: String, id: String, size: Long)` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/ContentIds.kt` | `ContentIds.Builder.build` | fun | `fun build(): ContentIds` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/ContentSource.kt` | `ContentSource` | interface | `interface ContentSource : AutoCloseable` |
@@ -1529,12 +1537,19 @@ designed from facts. It is not that design.
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/library/LibraryIndex.kt` | `LibraryIndex.Visit.Closed` | data object | `object Closed : Visit` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/library/LibraryIndex.kt` | `LibraryIndex.saved` | fun | `fun saved(): Saved?` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/library/LibraryIndex.kt` | `LibraryIndex.visit` | fun | `fun visit(allowMetered: Boolean, progress: (done: Int, total: Int) -> Unit = { _, _ -> }, partial: ((PackedRows) -> Unit)? = null): Visit` |
+| `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/library/LibraryIndex.kt` | `LibraryIndex.Checked` | class | `class Checked(...)` |
+| `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/library/LibraryIndex.kt` | `LibraryIndex.Checked()` | constructor | `Checked(val rows: PackedRows, val health: LibraryHealth, val savedAtMs: Long)` |
+| `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/library/LibraryIndex.kt` | `LibraryIndex.Checked.rows` | val | `PackedRows` |
+| `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/library/LibraryIndex.kt` | `LibraryIndex.Checked.health` | val | `LibraryHealth` |
+| `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/library/LibraryIndex.kt` | `LibraryIndex.Checked.savedAtMs` | val | `Long` |
+| `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/library/LibraryIndex.kt` | `LibraryIndex.checkObjects` | fun | `fun checkObjects(allowMetered: Boolean, progress: (done: Int, total: Int) -> Unit = { _, _ -> }): Checked?` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/library/LibraryIndex.kt` | `LibraryIndex.entry` | fun | `fun entry(id: String): CloudEntry?` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/library/LibraryIndex.kt` | `LibraryIndex.entryOrThrow` | fun | `fun entryOrThrow(id: String): CloudEntry?` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/library/LibraryIndex.kt` | `LibraryIndex.olderCopies` | fun | `fun olderCopies(id: String): List<CloudEntry>` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/library/LibraryIndex.kt` | `LibraryIndex.contents` | fun | `fun contents(): ContentIds?` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/library/LibraryIndex.kt` | `LibraryIndex.clear` | fun | `fun clear()` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/library/LibraryIndex.kt` | `LibraryIndex.LANES` | const val | `(inferred)` |
+| `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/library/LibraryIndex.kt` | `LibraryIndex.MAX_HEADS` | const val | `(inferred)` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/library/LibraryIndex.kt` | `LibraryIndex.IN_MEMORY_MAX` | const val | `(inferred)` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/library/LibraryRestoreList.kt` | `LibraryRestoreList` | class | `class LibraryRestoreList(...) : RestoreList` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/library/LibraryRestoreList.kt` | `LibraryRestoreList()` | constructor | `LibraryRestoreList(private val index: LibraryIndex, private val allowMetered: Boolean)` |
@@ -1598,12 +1613,13 @@ designed from facts. It is not that design.
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/library/SegmentCache.kt` | `SegmentCache` | class | `class SegmentCache(...)` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/library/SegmentCache.kt` | `SegmentCache()` | constructor | `SegmentCache(private val root: File, private val stamp: String, private val log: CoreLog = CoreLog.None, private val freeBytes: () -> Long)` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/library/SegmentCache.kt` | `SegmentCache.Manifest` | class | `class Manifest(...)` |
-| `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/library/SegmentCache.kt` | `SegmentCache.Manifest()` | constructor | `Manifest(val names: List<Pair<String, Long>>, val strays: Int, val savedAtMs: Long, val cut: Boolean = false, val tooBig: Map<String, Long> = emptyMap())` |
+| `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/library/SegmentCache.kt` | `SegmentCache.Manifest()` | constructor | `Manifest(val names: List<Pair<String, Long>>, val strays: Int, val savedAtMs: Long, val cut: Boolean = false, val tooBig: Map<String, Long> = emptyMap(), val...` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/library/SegmentCache.kt` | `SegmentCache.Manifest.names` | val | `List<Pair<String` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/library/SegmentCache.kt` | `SegmentCache.Manifest.strays` | val | `Int` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/library/SegmentCache.kt` | `SegmentCache.Manifest.savedAtMs` | val | `Long` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/library/SegmentCache.kt` | `SegmentCache.Manifest.cut` | val | `Boolean` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/library/SegmentCache.kt` | `SegmentCache.Manifest.tooBig` | val | `Map<String` |
+| `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/library/SegmentCache.kt` | `SegmentCache.Manifest.unlistedAtMs` | val | `Long` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/library/SegmentCache.kt` | `SegmentCache.read` | fun | `fun read(name: String): ByteArray?` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/library/SegmentCache.kt` | `SegmentCache.has` | fun | `fun has(name: String, size: Long): Boolean` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/library/SegmentCache.kt` | `SegmentCache.save` | fun | `fun save(name: String, bytes: ByteArray): Boolean` |
@@ -1611,6 +1627,10 @@ designed from facts. It is not that design.
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/library/SegmentCache.kt` | `SegmentCache.bytes` | fun | `fun bytes(): Long` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/library/SegmentCache.kt` | `SegmentCache.retain` | fun | `fun retain(listed: Map<String, Long>)` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/library/SegmentCache.kt` | `SegmentCache.drop` | fun | `fun drop(name: String)` |
+| `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/library/SegmentCache.kt` | `SegmentCache.head` | fun | `fun head(id: String): ByteArray?` |
+| `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/library/SegmentCache.kt` | `SegmentCache.saveHead` | fun | `fun saveHead(id: String, bytes: ByteArray): Boolean` |
+| `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/library/SegmentCache.kt` | `SegmentCache.retainHeads` | fun | `fun retainHeads(ids: Set<String>)` |
+| `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/library/SegmentCache.kt` | `SegmentCache.noteUnlisted` | fun | `fun noteUnlisted(atMs: Long): Boolean` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/library/SegmentCache.kt` | `SegmentCache.manifest` | fun | `fun manifest(): Manifest?` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/library/SegmentCache.kt` | `SegmentCache.remember` | fun | `fun remember(manifest: Manifest): Boolean` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/library/SegmentCache.kt` | `SegmentCache.clear` | fun | `fun clear()` |

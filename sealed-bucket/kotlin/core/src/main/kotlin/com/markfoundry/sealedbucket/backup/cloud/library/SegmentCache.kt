@@ -19,7 +19,8 @@ import org.json.JSONObject
  * them, and an offline merge counts the ones it could not get), and when the list was last complete. It and the small `stamp` file hold the [stamp] of the
  * destination: a stamp that differs (another key or place) drops everything at first use, so one key's copies are never read with another's; a `list.json`
  * that cannot be read (damage) under the same stamp keeps the copies, and the next visit lists the bucket again and fetches only what is not saved. Nothing
- * here is a secret or a name of a photo. Writes go beside under a name of their own (two caches of one process, the screen's and a restore's, share the
+ * here is a secret or a name of a photo. `h/<id>` holds the first 2,088 bytes (the header and the sealed metadata block) of each object that
+ * no segment names yet ([head]), as the bucket sent them, so a later visit shows those files without asking again. Writes go beside under a name of their own (two caches of one process, the screen's and a restore's, share the
  * folder), are made durable, then renamed in place: a kill leaves the old file or the new one.
  */
 @SealedBucketInternal
@@ -33,6 +34,7 @@ class SegmentCache(
     private val freeBytes: () -> Long,
 ) {
     private val dir = File(root, DIR)
+    private val heads = File(root, HEADS)
     private val manifestFile = File(root, MANIFEST)
     private val stampFile = File(root, STAMP)
     @Volatile private var prepared = false
@@ -48,6 +50,11 @@ class SegmentCache(
         val savedAtMs: Long,
         val cut: Boolean = false,
         val tooBig: Map<String, Long> = emptyMap(),
+        /**
+         * When the last look at the bucket's own objects found files that no segment names (0: none were found, or no look was made). A backup run
+         * reads it: its check of the list against the bucket, which writes their entries, is due at once when this is later than its last one.
+         */
+        val unlistedAtMs: Long = 0,
     )
 
     /** Called by everything below: the first use drops what another stamp (or a damaged file) left, and sweeps what a kill cut short. */
@@ -67,6 +74,7 @@ class SegmentCache(
         } else {
             // What a kill cut short; a write of another cache of this process may be going on right now, and is left alone.
             sweep(dir)
+            sweep(heads)
             sweep(root)
             if (readStamp() != stamp) writeStamp()
             // A list file that cannot be read under this stamp: the copies stay (no list is shown until the next visit, which fetches only what is missing).
@@ -144,6 +152,47 @@ class SegmentCache(
         File(dir, name).delete()
     }
 
+    // ------------------------------------------------------------------------------------------------------------ heads of unlisted objects
+
+    /** The head saved for the object [id] (64 lower-case hex), exactly as the bucket sent it, or null when none is. */
+    fun head(id: String): ByteArray? {
+        if (!validId(id)) return null
+        prepare()
+        val file = File(heads, id)
+        return try {
+            if (file.isFile && file.length() <= MAX_HEAD) file.readBytes() else null
+        } catch (_: IOException) {
+            null
+        }
+    }
+
+    /** Saves [bytes] as the head of [id]. False when it was not kept (the phone is low on room, [MAX_HEADS] are kept already, or the write failed): it is then read again next time. */
+    fun saveHead(id: String, bytes: ByteArray): Boolean {
+        if (!validId(id) || bytes.size > MAX_HEAD) return false
+        prepare()
+        if (freeBytes() < MIN_FREE_BYTES || (heads.list()?.size ?: 0) >= MAX_HEADS) return false
+        return writeBeside(File(heads, id), bytes)
+    }
+
+    /** Keeps only the heads of [ids] (the objects a whole listing still finds unnamed); a head of an object the list names now, or that is gone, is removed. */
+    fun retainHeads(ids: Set<String>) {
+        prepare()
+        heads.listFiles()?.forEach { f ->
+            if (f.name.endsWith(TMP)) {
+                if (!ours(f)) f.delete()
+            } else if (f.name !in ids) {
+                f.delete()
+            }
+        }
+    }
+
+    /** Remembers when a look at the bucket's objects found files no segment names ([Manifest.unlistedAtMs]; 0: it found none), keeping the rest of what the last listing said. */
+    fun noteUnlisted(atMs: Long): Boolean {
+        prepare()
+        val m = readManifest()?.second ?: return false
+        return m.unlistedAtMs == atMs || writeManifest(Manifest(m.names, m.strays, m.savedAtMs, m.cut, m.tooBig, atMs))
+    }
+
     /** What the last listing said, or null when there is none (nothing was listed yet on this phone, for this destination). */
     fun manifest(): Manifest? {
         prepare()
@@ -174,7 +223,7 @@ class SegmentCache(
                 (0 until a.length()).map { i -> a.getJSONArray(i).let { it.getString(0) to it.getLong(1) } }
             }
             val tooBig = o.optJSONArray("big")?.let { a -> (0 until a.length()).associate { i -> a.getJSONArray(i).let { it.getString(0) to it.getLong(1) } } }.orEmpty()
-            if (names.any { !valid(it.first) } || tooBig.keys.any { !valid(it) }) null else o.getString("stamp") to Manifest(names, o.getInt("strays"), o.getLong("at"), o.optBoolean("cut"), tooBig)
+            if (names.any { !valid(it.first) } || tooBig.keys.any { !valid(it) }) null else o.getString("stamp") to Manifest(names, o.getInt("strays"), o.getLong("at"), o.optBoolean("cut"), tooBig, o.optLong("unlisted"))
         }
     } catch (_: JSONException) {
         null
@@ -187,6 +236,7 @@ class SegmentCache(
         for ((n, s) in m.names) names.put(JSONArray().put(n).put(s))
         val o = JSONObject().put("v", 1).put("stamp", stamp).put("at", m.savedAtMs).put("strays", m.strays).put("names", names)
         if (m.cut) o.put("cut", true)
+        if (m.unlistedAtMs != 0L) o.put("unlisted", m.unlistedAtMs)
         if (m.tooBig.isNotEmpty()) o.put("big", JSONArray().also { a -> for ((n, s) in m.tooBig) a.put(JSONArray().put(n).put(s)) })
         return writeBeside(manifestFile, o.toString().toByteArray())
     }
@@ -229,6 +279,13 @@ class SegmentCache(
         /** The folder under the app's `no_backup` that holds the saved list. */
         const val ROOT = "cloud-library"
         private const val DIR = "x"
+        private const val HEADS = "h"
+
+        /** A head is the 24-byte header and the 2,064-byte sealed block; a file over this is not one. */
+        private const val MAX_HEAD = 4096L
+
+        /** Heads kept at most (about 8.5 MB): more unnamed objects than this are read again at each visit, up to the visit's own limit. */
+        internal const val MAX_HEADS = 4096
         private const val MANIFEST = "list.json"
         private const val STAMP = "stamp"
         private const val TMP = ".tmp"
@@ -255,6 +312,8 @@ class SegmentCache(
 
         /** A segment's name is 32 lower-case hex characters, and nothing else is ever used as a file name here. */
         internal fun valid(name: String) = name.length == 32 && name.all { it in '0'..'9' || it in 'a'..'f' }
+
+        private fun validId(id: String) = id.length == 64 && id.all { it in '0'..'9' || it in 'a'..'f' }
 
         /** Stop using: the saved list goes. */
         fun forget(root: File) {

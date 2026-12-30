@@ -137,7 +137,7 @@ class LibraryIndexTest {
         val first = done(visit(idx))
         assertEquals(9, first.rows.size)
         assertEquals(LibraryHealth(unreadable = 1, gaps = 1), first.health)
-        assertFalse(first.health.complete)
+        assertTrue(first.health.damaged)
         assertArrayEquals("kept exactly as it came", damaged, File(root, "x/" + LibraryKit.name(2)).readBytes())
         rig.server.requests.clear()
         val second = done(visit(index()))
@@ -202,13 +202,13 @@ class LibraryIndexTest {
         rig.server.requests.clear()
         val v = done(visit(index()))
         assertEquals("cut at the token it gave before", 2, lists().size)
-        assertFalse("not whole", v.health.complete)
+        assertTrue("not whole", v.health.damaged)
         assertEquals(9, v.rows.size)
         assertTrue("a listing cut short drops no saved copy", File(root, "x/" + LibraryKit.name(4)).exists())
         // Offline, the saved list says the same.
         link = Link.NONE
         val saved = (visit(index()) as LibraryIndex.Visit.Offline).saved!!
-        assertFalse(saved.health.complete)
+        assertTrue(saved.health.damaged)
     }
 
     @Test
@@ -228,7 +228,7 @@ class LibraryIndexTest {
         for (n in 1..CoreKit.MAX_LISTED + 1) rig.server.objects["x/stray%06d".format(n)] = Stored(ByteArray(1), emptyMap())
         val v = done(visit(index()))
         assertEquals(CoreKit.MAX_LISTED / 1000, lists().size)
-        assertFalse("not whole", v.health.complete)
+        assertTrue("not whole", v.health.damaged)
         assertEquals(6, v.rows.size)
     }
 
@@ -240,7 +240,7 @@ class LibraryIndexTest {
         rig.server.listPageSize = 5_000
         val v = done(visit(index()))
         assertEquals(1, lists().size)
-        assertFalse("what was past the 1,000 asked for was not read: not whole", v.health.complete)
+        assertTrue("what was past the 1,000 asked for was not read: not whole", v.health.damaged)
         assertEquals("strays are only counted, and only the ones read", 998, v.stats.strays)
         assertEquals(6, v.rows.size)
     }
@@ -263,7 +263,7 @@ class LibraryIndexTest {
         rig.server.listTokenPadding = 2 * CoreKit.MAX_TOKEN
         val v = done(visit(index()))
         assertEquals("not sent back", 1, lists().size)
-        assertFalse(v.health.complete)
+        assertTrue(v.health.damaged)
         assertEquals(6, v.rows.size)
     }
 
@@ -272,7 +272,7 @@ class LibraryIndexTest {
         rig.server.listEmptyForever = true
         val v = done(visit(index()))
         assertEquals(CoreKit.MAX_LIST_PAGES, lists().size)
-        assertFalse(v.health.complete)
+        assertTrue(v.health.damaged)
         assertEquals(0, v.rows.size)
     }
 
@@ -618,9 +618,11 @@ class LibraryIndexTest {
 
     @Test
     fun namesAndFoldersAreReadOnDemandAndTheOlderCopiesAreListedNewestFirst() {
-        val a1 = LibraryKit.entry(1, name = "A.jpg", mod = 5, at = 1, sha = null)
-        val a2 = LibraryKit.entry(2, name = "A.jpg", mod = 9, at = 2)
-        val a3 = LibraryKit.entry(3, name = "A.jpg", mod = 7, at = 3)
+        // The same bytes written three times (the file's time changed and it was sent again): one file, two older copies.
+        val bytes = LibraryKit.sha("A")
+        val a1 = LibraryKit.entry(1, name = "A.jpg", mod = 5, at = 1, sha = bytes, size = 700)
+        val a2 = LibraryKit.entry(2, name = "A.jpg", mod = 9, at = 2, sha = bytes, size = 700)
+        val a3 = LibraryKit.entry(3, name = "A.jpg", mod = 7, at = 3, sha = bytes, size = 700)
         val b = LibraryKit.entry(4, name = "B.jpg", folder = "Pictures/", taken = 0)
         LibraryBucket.put(rig, LibraryKit.name(1), 1, listOf(a1, b))
         LibraryBucket.put(rig, LibraryKit.name(2), 2, listOf(a2, a3))
@@ -642,7 +644,7 @@ class LibraryIndexTest {
 
     @Test
     fun theMarksTheListCarriesAreTheBackupChecksLostIdsTheMissingKeyObjectAndThePrivateFolders() {
-        LibraryBucket.put(rig, LibraryKit.name(1), 1, listOf(LibraryKit.entry(1, folder = "Secret/"), LibraryKit.entry(2), LibraryKit.entry(3, name = "IMG_2.jpg", mod = 1)))
+        LibraryBucket.put(rig, LibraryKit.name(1), 1, listOf(LibraryKit.entry(1, folder = "Secret/"), LibraryKit.entry(2), LibraryKit.entry(3, name = "IMG_2.jpg", mod = 1, sha = LibraryKit.sha("h2"), size = 1002)))
         rig.server.objects.remove("k")
         val lostIds = setOf(LibraryKit.id(2), LibraryKit.id(3), LibraryKit.id(50))
         val marked = rig.reader(lostIds = lostIds)
@@ -656,7 +658,7 @@ class LibraryIndexTest {
             assertFalse(rows.lost(rows.indexOf(LibraryKit.id(1))))
             assertEquals("two of the three ids are in the list (one is an older copy)", 2, v.health.lost)
             assertTrue("the next backup writes k again", v.health.keyObjectMissing)
-            assertTrue(v.health.complete)
+            assertFalse(v.health.damaged)
         } finally {
             marked.close()
         }

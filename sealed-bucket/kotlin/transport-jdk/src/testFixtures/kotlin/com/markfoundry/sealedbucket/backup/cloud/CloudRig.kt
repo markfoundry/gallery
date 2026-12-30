@@ -76,9 +76,27 @@ class CloudRig(val dir: File, val server: FakeS3Server = FakeS3Server(), val pre
         uploads: Int = BucketBackupTarget.DEFAULT_UPLOADS,
         /** What the run reads to skip files the bucket holds (13.14), on as a phone has it; null: "Skip files already backed up" off. */
         contents: ContentSource? = contents(),
+        /** When the cloud library last saw files no segment names, as the phone reads it from the library's saved list (`Repository.backupTarget`). */
+        unlistedAt: () -> Long = { 0L },
     ): BucketBackupTarget {
         val state = state()
-        return BucketBackupTarget(s3, keys, code, index(s3, state), state, thumbnails, isPrivate, CloudDestination("127.0.0.1", server.bucket, prefix), { nowMs }, flushEvery, adoptAtMost, uploads, contents)
+        return BucketBackupTarget(
+            s3, keys, code, index(s3, state), state, thumbnails, isPrivate, CloudDestination("127.0.0.1", server.bucket, prefix), { nowMs }, flushEvery, adoptAtMost, uploads, contents,
+            unlistedAt = unlistedAt,
+        )
+    }
+
+    /**
+     * Puts an original of [size] bytes straight into the bucket as `o/<id>` (not a request), sealed as a run seals it with [entry] in its own block,
+     * and no index entry: what a killed run or a lost segment leaves. Returns the id.
+     */
+    fun putObject(entry: CloudEntry): String {
+        val out = java.io.ByteArrayOutputStream()
+        val sealing = SealingOutputStream.fresh(out, master, CloudFormat.KIND_ORIGINAL, CloudKeys.fromHex(entry.id)!!, entry.blockJson(), entry.size)
+        sealing.write(ByteArray(entry.size.toInt()) { (it + entry.size).toByte() })
+        sealing.finishStream()
+        server.objects[prefix + "o/" + entry.id] = FakeS3Server.Stored(out.toByteArray(), emptyMap())
+        return entry.id
     }
 
     /** The library's saved list of this rig's destination, as the phone keeps it in `no_backup/cloud-library`. */

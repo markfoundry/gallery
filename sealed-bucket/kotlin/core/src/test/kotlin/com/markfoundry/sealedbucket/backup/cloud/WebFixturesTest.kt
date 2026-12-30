@@ -149,11 +149,15 @@ class WebFixturesTest {
             val parsed = segments.map { (name, plain) -> name to CloudEntry.parseSegment(plain)!! }
             val built = IndexMerge.build(segments.map { it.first }, { n -> segments.first { it.first == n }.second }, 0, emptySet(), { false })
             val merged = CloudEntry.merge(parsed.flatMap { it.second.entries }).associateBy { it.id }
-            val rows = built.rows
+            // The rows the vectors pin are **version 1's**: one per folder and name, the newest shown and the rest its older copies, which is what the
+            // other ports read them as. The app's own library folds only entries with the same bytes (IndexMerge: two photos that share a name are two
+            // rows), so here the fold of version 1 is made from the merged entries, and the app's rows are checked to hold exactly those entries.
+            val newestFirst = compareByDescending<CloudEntry> { it.modifiedMs }.thenByDescending { it.atMs }.thenBy { it.id }
+            val files = merged.values.groupBy { it.folder to it.name }.values.map { it.sortedWith(newestFirst) }
+                .sortedWith(compareBy<List<CloudEntry>> { it[0].takenMs == 0L }.thenByDescending { it[0].takenMs }.thenBy { it[0].id })
             val entries = JSONArray()
-            for (i in 0 until rows.size) {
-                entries.put(json(merged.getValue(rows.id(i))).put("older", JSONArray(rows.olderWhere(i).map { json(merged.getValue(it.id)) })))
-            }
+            for (file in files) entries.put(json(file[0]).put("older", JSONArray(file.drop(1).map(::json))))
+            check(built.rows.everyWhere().map { it.id }.toSet() == merged.keys) { "the app's rows and their copies are the merged entries" }
             val s = built.stats
             val block = CloudEntry.fromJson(Utf8.strict(CloudFormat.openMeta(master, originalId, original))!!)!!
             val ranges = JSONArray()
