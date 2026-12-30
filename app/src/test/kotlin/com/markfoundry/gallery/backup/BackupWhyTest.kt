@@ -5,6 +5,7 @@ import com.markfoundry.gallery.perf.Reason
 import com.markfoundry.sealedbucket.backup.BackupEnd
 import com.markfoundry.sealedbucket.backup.cloud.CloudWhy
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -53,7 +54,7 @@ class BackupWhyTest {
         // ... and over what WorkManager says (the phone was already saying leave it alone), which is over a Stop.
         assertEquals("battery", why(BackupEnd.Stopped, pause = Reason.LOW_BATTERY, stopCode = WorkInfo.STOP_REASON_TIMEOUT))
         assertEquals("heat", why(BackupEnd.Stopped, pause = Reason.THERMAL, stopCode = WorkInfo.STOP_REASON_CONSTRAINT_CONNECTIVITY, byUser = true))
-        assertEquals("other", why(BackupEnd.Stopped, stopCode = WorkInfo.STOP_REASON_TIMEOUT, byUser = true))
+        assertEquals("time_limit", why(BackupEnd.Stopped, stopCode = WorkInfo.STOP_REASON_TIMEOUT, byUser = true))
         assertEquals("network_lost", why(BackupEnd.Stopped, stopCode = WorkInfo.STOP_REASON_CONSTRAINT_CONNECTIVITY, byUser = true))
         assertEquals("memory", why(BackupEnd.Stopped, pause = Reason.LOW_MEMORY))
         // No pacer reason: what WorkManager says, then the user, then "other".
@@ -62,7 +63,8 @@ class BackupWhyTest {
         assertEquals("network_lost", why(BackupEnd.Stopped, stopCode = WorkInfo.STOP_REASON_CONSTRAINT_CONNECTIVITY))
         assertEquals("battery", why(BackupEnd.Stopped, stopCode = WorkInfo.STOP_REASON_CONSTRAINT_CHARGING))
         assertEquals("battery", why(BackupEnd.Stopped, stopCode = WorkInfo.STOP_REASON_CONSTRAINT_BATTERY_NOT_LOW))
-        assertEquals("other", why(BackupEnd.Stopped, stopCode = WorkInfo.STOP_REASON_TIMEOUT))
+        assertEquals("time_limit", why(BackupEnd.Stopped, stopCode = WorkInfo.STOP_REASON_TIMEOUT))
+        assertEquals("time_limit", why(BackupEnd.Stopped, stopCode = WorkInfo.STOP_REASON_FOREGROUND_SERVICE_TIMEOUT))
         assertEquals("stop", why(BackupEnd.Stopped, byUser = true))
         assertEquals("other", why(BackupEnd.Stopped))
         // Ends that are not a stop at all are "other"; the line's own `end=` says which.
@@ -77,8 +79,28 @@ class BackupWhyTest {
         assertEquals("connectivity", BackupWhy.stopReasonName(WorkInfo.STOP_REASON_CONSTRAINT_CONNECTIVITY))
         assertEquals("charging", BackupWhy.stopReasonName(WorkInfo.STOP_REASON_CONSTRAINT_CHARGING))
         assertEquals("quota", BackupWhy.stopReasonName(WorkInfo.STOP_REASON_QUOTA))
+        assertEquals("foreground_timeout", BackupWhy.stopReasonName(WorkInfo.STOP_REASON_FOREGROUND_SERVICE_TIMEOUT))
         assertEquals("unknown", BackupWhy.stopReasonName(12345))
         // Every word is one token: it goes into a line of key=value pairs.
         for (code in -600..40) assertTrue("$code", Regex("[a-z_]+").matches(BackupWhy.stopReasonName(code)))
+    }
+
+    @Test
+    fun androidsTimeLimitsHaveANameAndTheSixHourOneIsToldApart() {
+        // The six hours a day Android gives a dataSync foreground service (Android 15), and the ten minutes it gives plain work: both are "time_limit",
+        // and `systemStop=` says which.
+        assertEquals("time_limit", BackupWhy.ofStop(WorkInfo.STOP_REASON_FOREGROUND_SERVICE_TIMEOUT))
+        assertEquals("time_limit", BackupWhy.ofStop(WorkInfo.STOP_REASON_TIMEOUT))
+        assertEquals("why=time_limit systemStop=foreground_timeout", BackupWhy.pauseText(null, held = false, systemStop = WorkInfo.STOP_REASON_FOREGROUND_SERVICE_TIMEOUT) { null })
+        assertEquals("why=time_limit systemStop=timeout", BackupWhy.pauseText(null, held = false, systemStop = WorkInfo.STOP_REASON_TIMEOUT) { null })
+        assertTrue(BackupWhy.isTimeLimit(WorkInfo.STOP_REASON_TIMEOUT))
+        assertTrue(BackupWhy.isTimeLimit(WorkInfo.STOP_REASON_FOREGROUND_SERVICE_TIMEOUT))
+        assertTrue(BackupWhy.isForegroundLimit(WorkInfo.STOP_REASON_FOREGROUND_SERVICE_TIMEOUT))
+        // Only the six-hour one is the day's limit: the ten minutes of plain work end every slice and are told to nobody.
+        assertFalse(BackupWhy.isForegroundLimit(WorkInfo.STOP_REASON_TIMEOUT))
+        for (code in listOf(null, WorkInfo.STOP_REASON_CANCELLED_BY_APP, WorkInfo.STOP_REASON_USER, WorkInfo.STOP_REASON_CONSTRAINT_CONNECTIVITY, WorkInfo.STOP_REASON_CONSTRAINT_CHARGING, WorkInfo.STOP_REASON_QUOTA)) {
+            assertFalse("$code", BackupWhy.isTimeLimit(code))
+            assertFalse("$code", BackupWhy.isForegroundLimit(code))
+        }
     }
 }

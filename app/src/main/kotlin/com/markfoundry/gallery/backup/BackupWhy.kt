@@ -8,8 +8,9 @@ import java.util.Locale
 
 /**
  * The words the log uses for why a run paused or ended (docs/CLOUD_BACKUP.md 13.15): `battery`, `heat`, `memory`, `stop` (the user, or a
- * change of destination), `vault_hold`, `network_lost`, and `other` for what none of them says (the system's time limit, a full drive, ...),
- * where the line's other fields and [stopReasonName] say more. Pure, so each word is a unit test.
+ * change of destination), `vault_hold`, `network_lost`, `time_limit` (Android ended the work for its time: the ten minutes of plain work, or the
+ * six hours a day of a foreground transfer), and `other` for what none of them says (a full drive, ...), where the line's other fields and
+ * [stopReasonName] say more. Pure, so each word is a unit test.
  */
 internal object BackupWhy {
     const val DONE = "none"
@@ -19,6 +20,7 @@ internal object BackupWhy {
     const val STOP = "stop"
     const val VAULT_HOLD = "vault_hold"
     const val NETWORK_LOST = "network_lost"
+    const val TIME_LIMIT = "time_limit"
     const val OTHER = "other"
 
     /** The phone said to leave it alone ([Reason]). */
@@ -68,12 +70,23 @@ internal object BackupWhy {
         WorkInfo.STOP_REASON_CANCELLED_BY_APP, WorkInfo.STOP_REASON_USER -> STOP
         WorkInfo.STOP_REASON_CONSTRAINT_CONNECTIVITY -> NETWORK_LOST
         WorkInfo.STOP_REASON_CONSTRAINT_CHARGING, WorkInfo.STOP_REASON_CONSTRAINT_BATTERY_NOT_LOW -> BATTERY
+        WorkInfo.STOP_REASON_TIMEOUT, WorkInfo.STOP_REASON_FOREGROUND_SERVICE_TIMEOUT -> TIME_LIMIT
         else -> OTHER
     }
 
-    /** WorkManager's stop reason in words, for the closing line (`timeout` is Android's time limit for the work). */
+    /** Android ended the work for its time ([code]: the stop reason, null when nothing stopped it): the run goes on in a new piece of work. */
+    fun isTimeLimit(code: Int?): Boolean = code != null && ofStop(code) == TIME_LIMIT
+
+    /**
+     * The day's limit for a foreground transfer was reached (Android 15 and later: six hours in twenty-four for the dataSync type). WorkManager's
+     * foreground service gets `onTimeout` and stops the work with this reason; the run goes on as plain work, and this is worth telling the user once.
+     */
+    fun isForegroundLimit(code: Int?): Boolean = code == WorkInfo.STOP_REASON_FOREGROUND_SERVICE_TIMEOUT
+
+    /** WorkManager's stop reason in words, for the closing line (`timeout` is Android's time limit for plain work, `foreground_timeout` its daily limit for a foreground transfer). */
     fun stopReasonName(code: Int): String = when (code) {
         WorkInfo.STOP_REASON_NOT_STOPPED -> "not_stopped"
+        WorkInfo.STOP_REASON_FOREGROUND_SERVICE_TIMEOUT -> "foreground_timeout"
         WorkInfo.STOP_REASON_CANCELLED_BY_APP -> "cancelled_by_app"
         WorkInfo.STOP_REASON_PREEMPT -> "preempt"
         WorkInfo.STOP_REASON_TIMEOUT -> "timeout"

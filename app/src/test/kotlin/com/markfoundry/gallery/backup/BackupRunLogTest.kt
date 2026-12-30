@@ -282,7 +282,7 @@ class BackupRunLogTest {
         run(systemStop = null).paused(null, held = false)
         assertEquals(
             listOf(
-                "pause: why=other systemStop=timeout",
+                "pause: why=time_limit systemStop=timeout",
                 "pause: why=network_lost systemStop=connectivity",
                 "pause: why=vault_hold",
                 "pause: why=heat detail=thermal",
