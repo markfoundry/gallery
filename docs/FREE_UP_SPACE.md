@@ -1860,15 +1860,22 @@ The review round of 31 Dec (each fix with a test that fails without it; plants i
 | 2 | Look again's answer vouches with none found | `BucketPagesTest.lookAgainSaysWhatItFound...` |
 | 2 | Freed up says "They are in your bucket" with some not looked at | `BucketPagesTest.freedUpSaysTheyAreInTheBucket...` |
 | 2 | the mixed Trash confirm leaves out the not-looked line | `FreeUpCountsTest.aBucketsTrashNoteSaysWhenItsCopiesWereVerified...` |
+| 2 | Put them back keeps Look again's line, or Look again runs during a check | `FreeUpControllerTest.putThemBackAfterLookAgainDropsTheLookLine...` |
 
 **Seen on the emulator** (stax_test, Android 15, debug build, no network): the harness screens (`bucket-*` scenarios) in 13.2's words; and
 the real engine over the integration harness's bucket (`CloudIntegHarnessActivity --es probe seed --ez freeup true`, which puts 11 photos on
 the phone, their copies in the harness bucket and the ledger rows, with the clock moved 33 days on so they are old enough): Cleanup's card
-"About 198 KB is in your bucket", Choose "9 items, 198 KB can be checked", the check (6 verified; kept: not the same file, no checksum, not
-backed up yet; changed since it was backed up and not backed up yet at Choose), Move 6 through Android's own Trash dialog, Put them back
-through its Restore dialog; then a second move with every object erased while the dialog was up: "6 of these are no longer in your bucket",
-still offered after Done and opening the screen again, and put back. That walk found "Back up again" in a bucket's kept list and the Trash
-note inviting a delete while copies were gone; both are fixed. Not seen: a real bucket, a real phone, TalkBack speaking.
+"About 198 KB is in your bucket", Choose "9 items, 198 KB can be checked", the check (6 verified; kept: "Not found in your bucket", not the
+same file, no checksum), Move 6 through Android's own Trash dialog, Put them back through its Restore dialog; then a second move with every
+object erased while the dialog was up: "6 of these are no longer in your bucket", still offered after Done and opening the screen again, and
+put back. That walk found "Back up again" in a bucket's kept list and the Trash note inviting a delete while copies were gone; both are
+fixed. The review round's walks (31 Dec): with every object erased during the dialog, Trash's permanent delete confirm for one of them read
+"1 of these has no copy in your bucket: it was not found there after Free up space moved it here. Deleting it is permanent, and nothing can
+bring it back."; with the harness bucket made unreachable during the dialog, the Done page said the 6 could not be looked at, with no
+invitation to delete, and Trash's confirm said "Its copy could not be looked at in your bucket after the move."; Look again with the bucket
+still unreachable said "Your bucket could not be looked at now. Look again later, on Wi-Fi.", and with it back "Their copies are in your
+bucket." (the note went), then Put them back brought the 6 back. That walk found Look again's line left on the page after Put them back;
+fixed. Not seen: a real bucket, a real phone, TalkBack speaking.
 
 **Not verified.** Against a real provider (B2, R2, S3): the `HEAD` lengths, ranged reads and listing as each answers them. A large library
 (the whole index is read for every check and every move). The check on a metered network that turns unmetered mid-run. The photos' locks are
