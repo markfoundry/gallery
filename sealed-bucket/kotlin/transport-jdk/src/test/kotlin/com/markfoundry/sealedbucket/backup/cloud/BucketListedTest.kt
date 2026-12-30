@@ -12,6 +12,7 @@ import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
+import org.junit.Assume.assumeFalse
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
@@ -60,6 +61,30 @@ class BucketListedTest {
         assertEquals(3, rig.segmentEntries().size)
         assertTrue(rig.journalEntries().isEmpty())
         assertEquals(originals, rig.server.objects.keys.count { it.startsWith("o/") })
+    }
+
+    @Test
+    fun aJournalThatCannotBeReadIsNotListedAndIsStoredWholeOnceItCanBe() {
+        var refusing = true
+        rig.server.inject(times = 10_000, fault = Fault.Status(500, "InternalError")) { refusing && it.method == "PUT" && it.key.startsWith("x/") }
+        run(rig.target(), 1L..3L)
+        refusing = false
+        assertEquals(3, rig.journalEntries().size)
+        assertTrue(rig.journal.setReadable(false))
+        assumeFalse(rig.journal.canRead())
+        // After a restart the journal cannot be read: its three entries are not known, and that is not "nothing waits".
+        val later = rig.target()
+        try {
+            assertFalse("an unread journal is not an empty one", later.listed())
+            assertFalse(later.listed())
+            assertTrue("nothing was stored from a journal that was not read", rig.segments().isEmpty())
+        } finally {
+            assertTrue(rig.journal.setReadable(true))
+        }
+        assertEquals("no entry was dropped meanwhile", 3, rig.journalEntries().size)
+        assertTrue(later.listed())
+        assertEquals(3, rig.segmentEntries().size)
+        assertTrue(rig.journalEntries().isEmpty())
     }
 
     @Test

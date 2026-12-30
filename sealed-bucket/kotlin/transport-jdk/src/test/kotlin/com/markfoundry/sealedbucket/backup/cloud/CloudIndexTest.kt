@@ -1,11 +1,13 @@
 package com.markfoundry.sealedbucket.backup.cloud
 
 import java.io.File
+import java.io.IOException
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
+import org.junit.Assume.assumeFalse
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
@@ -29,6 +31,35 @@ class CloudIndexTest {
         again.flush()
         assertEquals(0L, rig.journal.length().coerceAtLeast(0))
         assertEquals(3, rig.indexEntries().size)
+    }
+
+    @Test
+    fun aJournalThatCannotBeReadIsNeverTakenForAnEmptyOneAndItsEntriesAreStoredOnceItCanBe() {
+        rig.index().apply { for (n in 1..3) add(entry(n)) }
+        assertTrue(rig.journal.setReadable(false))
+        // Where the file can be read whatever its mode says (a build that runs as root) there is nothing to see here.
+        assumeFalse(rig.journal.canRead())
+        val index = rig.index()
+        try {
+            for (ask in 1..2) {
+                try {
+                    val n = index.pendingCount()
+                    fail("ask $ask: an unread journal answered $n entries waiting")
+                } catch (_: IOException) {
+                }
+            }
+            try {
+                index.flush()
+                fail("a flush went on over a journal that was not read")
+            } catch (_: IOException) {
+            }
+        } finally {
+            assertTrue(rig.journal.setReadable(true))
+        }
+        assertEquals("the same index, once the file can be read", 3, index.pendingCount())
+        index.flush()
+        assertEquals(setOf(entry(1).id, entry(2).id, entry(3).id), rig.indexEntries().map { it.id }.toSet())
+        assertEquals(0, rig.index().pendingCount())
     }
 
     @Test

@@ -58,9 +58,14 @@ class CloudIndex(
      */
     private fun load() {
         if (loaded) return
-        loaded = true
-        if (journal == null || !journal.isFile) return
+        if (journal == null || !journal.isFile) {
+            loaded = true
+            return
+        }
+        // Read before it is called loaded: a journal that cannot be read now throws here at every question, and is never taken for an empty one
+        // (whose next rewrite would drop the entries it did not read).
         val bytes = journal.readBytes()
+        loaded = true
         val key = keys.journal()
         try {
             var at = 0
