@@ -49,9 +49,15 @@ nothing about it. A Samsung with RAM Plus sits at 90 to 99% swap all day, and wi
 backup for hours (the S24's log: `pause: why=memory ... availMb=1482 thresholdMb=390 lineMb=780 swapUsedPct=94 systemLow=no`, and the
 same numbers deferring every start). For Backup only the system's own signals stop it: its flag, available memory under the line,
 a trim of RUNNING_LOW or worse; the swap clauses are left out of both rows above, and the doubled recovery line is gone (it goes on
-at 1.5 times the line twice in a row, whatever the swap). Swap that would have counted for a scan (over 85% with available under
-three times the line, `MemoryPolicy.swapSqueezed`) only narrows the uploads to one at a time (`PacerPause.uploadsAllowed`, asked
-before each file starts through `BackupControl.uploadsAllowed`). The narrowing is made at once and lifted only where the pacer was asked: at the end of
+at 1.5 times the line twice in a row, whatever the swap). Swap that would have paused a scan (over 90% with available under
+twice the line, `MemoryPolicy.swapSqueezed`: 1,560 MB on the S24, whose line is 780 MB) only narrows the uploads to one at a time
+(`PacerPause.uploadsAllowed`, asked before each file starts through `BackupControl.uploadsAllowed`). The scan rule's wider band (over 85%
+with under three times the line) narrowed them too until 30 Dec. That day's log on the S24: swap at 90 to 99% from 01:38 to 20:53; in the
+evening's run it moved around the 85% line (83 to 89% with 1.5 to 2.0 GB available where the limit flipped between 3 and 1, and 96% with
+1,307 MB at 23:41); the limit was 1 for about 80% of that run by its limit lines (120 of 150 minutes; 70% of its heartbeats); one upload
+made 1.35 MB/s by the heartbeats' byte counts against 2.0 to 2.2 MB/s for two or three; nothing was stopped or killed for memory. Between
+85 and 90% swap, and at any swap with two lines or more available, the uploads now keep the usual count. A reading like 96% with 1,307 MB
+still narrows them: that is under two lines, where swap pauses a scan. The narrowing is made at once and lifted only where the pacer was asked: at the end of
 the next file that finished with the pacer saying to go on, so a lifted limit starts a file only after a pause check (heat, battery, memory), except a twin's give-back (a file that waited for the twin with its hash frees its slot with no file end and no check). The approval at the start of a run is the deferral check taken before the library was read, not a check at the moment of the first start.
 A memory that cannot be read (an exception, or `/proc/meminfo` unreadable) keeps the narrowing it had. A real shortage is acted on at the next look of
 the run (about a second, `BackupControl.urgentPause`, `PacerPause.memoryShort`), not at the next file's end: no file starts and the uploads in flight end. The scanners (Smart search,
@@ -210,7 +216,8 @@ which fits. Not proven (no heap dump was taken) and not fixed: there is no safe 
 - Every threshold: 0.4 / 0.6 / 0.8 core, 20% battery, thermal LIGHT / MODERATE, thermal headroom 0.9 (slow) and 0.85 (a
   charging pass on MODERATE), memory lines (twice the kill line or a tenth of the RAM, 1.5 times that to resume), swap 85% and
   90%, 2.5 s of "using the app", 5 s to 60 s backoff, 45 s (in practice 75 s) model idle, 60 s minimum open, 2 min retry.
-  None was tuned on a phone.
+  None was tuned on a phone, except the band that narrows the uploads (swap over 90% with under two lines, section 1): it was
+  set from the S24's log of 30 Dec.
 - What the S24 does with the memory rules: with 1.7 GB free and swap 93% a scan should say "low memory" and pause (unit test with
   those numbers); with 3 GB free and the same swap it should run. Look at the line in Settings during a pass. A cloud backup is light:
   at 1.5 GB free and swap 94% it should keep uploading, one file at a time (`inflight=1` in the heartbeat), and not pause or defer
