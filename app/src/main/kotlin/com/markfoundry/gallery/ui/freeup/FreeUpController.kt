@@ -556,6 +556,22 @@ class FreeUpController(
         }
     }
 
+    /** "Look again": the photos in Trash whose copy could not be looked at after their move, looked at now; the journal says what came of it. */
+    fun lookAgain() {
+        val s = state.value
+        if (s.summary.notLookedAfter <= 0 || s.busy || s.move != null) return
+        change { it.copy(busy = true, notice = null) }
+        launchSafely("lookAgain") {
+            try {
+                val looked = engine.lookAfterMoves()
+                loadQuietly()
+                change { it.copy(notice = BucketText.lookedAgain(looked)) }
+            } finally {
+                change { it.copy(busy = false) }
+            }
+        }
+    }
+
     /**
      * The answer of Android's permission dialog for photo locations (asked from "Allow photo locations"). Granted: ask the engine again,
      * and let go of a result that ended because the access was gone, unless it holds photos in Trash (then it stays, with Put them back,
@@ -625,6 +641,7 @@ class FreeUpController(
             FreeUpAction.STOP_MOVE -> requestStop()
             FreeUpAction.PUT_BACK -> putBack()
             FreeUpAction.PUT_BACK_GONE -> putBackGone()
+            FreeUpAction.LOOK_AGAIN -> lookAgain()
             FreeUpAction.BACK_UP_AGAIN -> backUpAgain()
             FreeUpAction.CHOOSE_AGAIN -> chooseAgain()
             FreeUpAction.SEE_CHECKED -> seeChecked()

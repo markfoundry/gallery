@@ -167,10 +167,18 @@ class BucketPagesTest {
         val note = done.blocks.filterIsInstance<FreeUpBlock.Note>().single { it.text.startsWith("3 photos in Trash could not be looked at") }
         assertEquals(
             "3 photos in Trash could not be looked at in your bucket after their move, so whether their copies are still there is not known. " +
-                "Keep them in Trash for now: the next check with your bucket looks at them.",
+                "Keep them in Trash for now, and look again on Wi-Fi.",
             note.text,
         )
         assertEquals(com.markfoundry.gallery.ui.freeup.NoteTone.WARNING, note.tone)
+        // Its own way to look, which needs nothing left to check (Choose has no Check button then).
+        val look = note.actions.single()
+        assertEquals(FreeUpAction.LOOK_AGAIN, look.action)
+        assertEquals("Look again", look.label)
+        assertEquals("freeup-look-again-btn", look.action.tag)
+        val nothingLeft = page(ui(summary = s, offer = anOffer(count = 0, bytes = 0).copy(destination = bucket)))
+        assertTrue(nothingLeft.actions().none { it.action == FreeUpAction.CHECK })
+        assertTrue(nothingLeft.actions().any { it.action == FreeUpAction.LOOK_AGAIN })
         assertTrue(done.everyText().none { it.contains("delete them in Trash") || it.contains("delete those photos in Trash") })
         assertTrue(done.actions().any { it.action == FreeUpAction.PUT_BACK })
         // After Done and after a restart, until a check has looked.
@@ -241,8 +249,26 @@ class BucketPagesTest {
     }
 
     @Test
+    fun lookAgainSaysWhatItFoundAndNeverVouchesForOneItCouldNotLookAt() {
+        fun said(r: com.markfoundry.gallery.freeup.AfterLookCount?) = BucketText.lookedAgain(r, US)
+        assertEquals("Your bucket could not be looked at now. Look again later, on Wi-Fi.", said(null))
+        assertEquals("Their copies are in your bucket.", said(com.markfoundry.gallery.freeup.AfterLookCount(there = 2)))
+        assertEquals("Its copy is in your bucket.", said(com.markfoundry.gallery.freeup.AfterLookCount(there = 1)))
+        assertEquals(
+            "1 is no longer in your bucket. 2 are in your bucket. 3 could still not be looked at. Look again later, on Wi-Fi. " +
+                "1 was backed up to a bucket your backup no longer goes to, so it cannot be looked at.",
+            said(com.markfoundry.gallery.freeup.AfterLookCount(gone = 1, there = 2, pending = 3, elsewhere = 1)),
+        )
+        assertEquals(
+            "2 were backed up to a bucket your backup no longer goes to, so they cannot be looked at.",
+            said(com.markfoundry.gallery.freeup.AfterLookCount(elsewhere = 2)),
+        )
+        assertEquals("Nothing is left to look at.", said(com.markfoundry.gallery.freeup.AfterLookCount()))
+    }
+
+    @Test
     fun freedUpSaysTheyAreInTheBucketAndHowToGetOneBackWithNoDriveToOpen() {
-        val records = (1L..3L).map { record(it, target = bucket.target, stamp = bucket.stamp, verifiedAt = 1_799_000_000_000L) }
+        val records = (1L..3L).map { record(it, target = bucket.target, stamp = bucket.stamp, verifiedAt = 1_799_000_000_000L).copy(lookedAfter = true) }
         val p = FreedList.page(records, bucket, bucket.name, UTC, US)
         val s = p.sections.single()
         assertEquals("In your bucket", s.title)
@@ -267,6 +293,11 @@ class BucketPagesTest {
         assertEquals(gone.map { it.name }.toSet(), lost.months.flatMap { it.rows }.map { it.name }.toSet())
         assertFalse(lost.onlyCopy.contains("are in your bucket") || lost.howToGetBack.contains("Cloud library"))
         assertEquals(3, both.sections.single { it.title == "In your bucket" }.months.sumOf { it.rows.size })
+        // One whose copy could not be looked at after its move: a past check, never "they are in your bucket".
+        val unlooked = FreedList.page(records + record(6, target = bucket.target, stamp = bucket.stamp, verifiedAt = 1_799_000_000_000L), bucket, bucket.name, UTC, US)
+        val line = unlooked.sections.single().onlyCopy
+        assertTrue(line, line.startsWith("They were verified in your bucket on ") && line.contains("The copy of 1 of them could not be looked at after its move."))
+        assertFalse(line.contains("They are in your bucket"))
     }
 
     @Test

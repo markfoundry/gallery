@@ -117,6 +117,47 @@ class BucketControllerTest {
     }
 
     @Test
+    fun lookAgainLooksAtThePhotosNotLookedAtAfterTheirMoveAndSaysWhatCameOfIt() {
+        engine.summaryAnswer = aSummary(inTrash = 2, inTrashBytes = 2).copy(destination = bucket, notLookedAfter = 2)
+        c.open()
+        waitFor("the first read") { c.ui.value.loaded }
+        // Off Wi-Fi still: no look could be made, and it says so.
+        assertTrue(c.perform(FreeUpAction.LOOK_AGAIN))
+        waitFor("the look") { c.ui.value.notice != null && !c.ui.value.busy }
+        assertEquals("Your bucket could not be looked at now. Look again later, on Wi-Fi.", c.ui.value.notice)
+        // On Wi-Fi: both are there, and the journal no longer counts them.
+        engine.lookAnswer = com.markfoundry.gallery.freeup.AfterLookCount(there = 2)
+        engine.onLook = { engine.summaryAnswer = aSummary(inTrash = 2, inTrashBytes = 2).copy(destination = bucket) }
+        c.perform(FreeUpAction.LOOK_AGAIN)
+        waitFor("the second look") { c.ui.value.notice == "Their copies are in your bucket." && !c.ui.value.busy }
+        assertEquals(0, c.ui.value.summary.notLookedAfter)
+        assertEquals(2, engine.calls.count { it == "lookAfterMoves" })
+        // Nothing left to look at: a tap does nothing.
+        c.lookAgain()
+        Thread.sleep(50)
+        assertEquals(2, engine.calls.count { it == "lookAfterMoves" })
+    }
+
+    @Test
+    fun putThemBackForTheGoneWorksWithNoDestinationOrADriveNow() {
+        val drive = FreeUpDestination(target = "saf:tree", stamp = "vol:1", treeUri = "tree", name = "Stick", volumeId = "1")
+        for ((dest, refusal) in listOf(null to FreeUpRefusal.NO_DESTINATION, drive to null)) {
+            val e = FakeFreeUpEngine().apply {
+                offerAnswer = if (dest == null) null else anOffer().copy(destination = dest)
+                refusalAnswer = refusal
+                summaryAnswer = aSummary(inTrash = 2, inTrashBytes = 2).copy(destination = dest, copyGone = 2, goneBatches = listOf("m1/gone", "m2/gone"))
+                putBackAnswer = 1
+            }
+            val r = controller(e)
+            r.open()
+            waitFor("the first read") { r.ui.value.loaded }
+            assertTrue("$dest", r.perform(FreeUpAction.PUT_BACK_GONE))
+            waitFor("the put back") { r.ui.value.notice != null && !r.ui.value.busy }
+            assertEquals("$dest", listOf("putBack:m1/gone", "putBack:m2/gone"), e.calls.filter { it.startsWith("putBack") })
+        }
+    }
+
+    @Test
     fun theGonePutBackSaysWhatIsStillInTrash() {
         assertEquals("1 put back. 1 is still in Trash: tap again, or Restore it in Trash.", BucketText.goneBack(1, 1, false, US))
         assertEquals("Free up space is busy. Try again in a moment.", BucketText.goneBack(0, 0, true, US))

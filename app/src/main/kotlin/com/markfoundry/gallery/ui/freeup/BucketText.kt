@@ -3,6 +3,7 @@ package com.markfoundry.gallery.ui.freeup
 import com.markfoundry.gallery.AppInfo
 import com.markfoundry.gallery.domain.SizeFormat
 import com.markfoundry.gallery.domain.Trash
+import com.markfoundry.gallery.freeup.AfterLookCount
 import com.markfoundry.gallery.freeup.BucketCopies
 import com.markfoundry.gallery.freeup.CheckEnd
 import com.markfoundry.gallery.freeup.FreeUpOptions
@@ -182,10 +183,10 @@ object BucketText {
     fun notLookedAfter(count: Int, locale: Locale = Locale.getDefault()): String =
         if (count == 1) {
             "1 photo in Trash could not be looked at in your bucket after its move, so whether its copy is still there is not known. " +
-                "Keep it in Trash for now: the next check with your bucket looks at it."
+                "Keep it in Trash for now, and look again on Wi-Fi."
         } else {
             "${n(count, locale)} photos in Trash could not be looked at in your bucket after their move, so whether their copies are still there is not known. " +
-                "Keep them in Trash for now: the next check with your bucket looks at them."
+                "Keep them in Trash for now, and look again on Wi-Fi."
         }
 
     // ---- The list of what was kept ("Show them") ----
@@ -215,6 +216,24 @@ object BucketText {
         else -> FreeUpText.cardStatus(null, checkedBytes, inTrashBytes, 0L, "", locale)
     }
 
+    /** What "Look again" found, a sentence for each part; null: no look could be made. Never vouches for one not looked at. */
+    fun lookedAgain(r: AfterLookCount?, locale: Locale = Locale.getDefault()): String {
+        if (r == null) return "Your bucket could not be looked at now. Look again later, on Wi-Fi."
+        fun are(count: Int) = if (count == 1) "is" else "are"
+        val only = r.gone == 0 && r.pending == 0 && r.elsewhere == 0
+        return listOfNotNull(
+            "${n(r.gone, locale)} ${are(r.gone)} no longer in your bucket.".takeIf { r.gone > 0 },
+            when {
+                r.there == 0 -> null
+                only -> if (r.there == 1) "Its copy is in your bucket." else "Their copies are in your bucket."
+                else -> "${n(r.there, locale)} ${are(r.there)} in your bucket."
+            },
+            "${n(r.pending, locale)} could still not be looked at. Look again later, on Wi-Fi.".takeIf { r.pending > 0 },
+            "${n(r.elsewhere, locale)} ${if (r.elsewhere == 1) "was" else "were"} backed up to a bucket your backup no longer goes to, so ${if (r.elsewhere == 1) "it" else "they"} cannot be looked at."
+                .takeIf { r.elsewhere > 0 },
+        ).joinToString(" ").ifEmpty { "Nothing is left to look at." }
+    }
+
     /**
      * The card's line for photos in Trash a bucket's look after their move found gone ([copyGone]) or could not make ([notLookedAfter]),
      * whatever the backup goes to now; null when there are none.
@@ -232,15 +251,20 @@ object BucketText {
     const val FREED_SECTION = "In your bucket"
 
     /** Where the photos freed against a bucket are: in it, as last verified, and what a new phone needs. */
-    fun freedOnlyCopy(checked: LongRange?, zone: ZoneId = ZoneId.systemDefault(), locale: Locale = Locale.getDefault()): String {
+    fun freedOnlyCopy(checked: LongRange?, zone: ZoneId = ZoneId.systemDefault(), locale: Locale = Locale.getDefault(), notLookedAfter: Int = 0): String {
         val first = checked?.let { FreeUpText.dayYear(it.first / 1000, zone, locale) }
         val last = checked?.let { FreeUpText.dayYear(it.last / 1000, zone, locale) }
         val on = when {
             first == null -> ""
-            first == last -> ", verified on $first"
-            else -> ", verified between $first and $last"
+            first == last -> " on $first"
+            else -> " between $first and $last"
         }
-        return "They are in your bucket$on. $RECOVERY_CODE"
+        // Some whose copy could not be looked at after their move: a past check is all that is said, never "they are in your bucket".
+        if (notLookedAfter > 0) {
+            val since = if (notLookedAfter == 1) "The copy of 1 of them could not be looked at after its move." else "The copies of ${n(notLookedAfter, locale)} of them could not be looked at after their move."
+            return "They were verified in your bucket$on. $since $RECOVERY_CODE"
+        }
+        return "They are in your bucket${if (on.isEmpty()) "" else ", verified$on"}. $RECOVERY_CODE"
     }
 
     const val FREED_GONE_SECTION = "Not in your bucket"

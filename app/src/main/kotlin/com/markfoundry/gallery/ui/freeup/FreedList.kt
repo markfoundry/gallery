@@ -103,7 +103,7 @@ object FreedList {
         current = current,
         title = BucketText.FREED_SECTION,
         line = FreeUpText.monthLine(items.size, items.sumOf { it.sizeBytes }, locale),
-        onlyCopy = BucketText.freedOnlyCopy(checked(items), zone, locale),
+        onlyCopy = BucketText.freedOnlyCopy(checked(items), zone, locale, notLookedAfter = items.count { !it.lookedAfter }),
         howToGetBack = BucketText.FREED_HOW_TO_GET_BACK,
         months = months(items, zone, locale).map { m -> m.copy(rows = m.rows.map { it.copy(copy = "", open = null) }) },
     )

@@ -195,6 +195,16 @@ internal class FakeFreeUpEngine : FreeUpEngine {
     /** Runs inside every put back, as the engine's own requests would (a request shown, answered or not, moves the shell's counts). */
     var onPutBack: () -> Unit = {}
 
+    /** What "Look again" answers, and what the journal says afterwards. */
+    var lookAnswer: com.markfoundry.gallery.freeup.AfterLookCount? = null
+    var onLook: () -> Unit = {}
+
+    override suspend fun lookAfterMoves(): com.markfoundry.gallery.freeup.AfterLookCount? {
+        calls += "lookAfterMoves"
+        onLook()
+        return lookAnswer
+    }
+
     override suspend fun putBack(requests: TrashRequests, batch: String): PutBackResult {
         calls += "putBack:$batch"
         boom("putBack")

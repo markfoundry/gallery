@@ -26,6 +26,7 @@ enum class FreeUpAction(val tag: String) {
     STOP_MOVE("freeup-move-stop-btn"),
     PUT_BACK("freeup-put-back-btn"),
     PUT_BACK_GONE("freeup-put-back-gone-btn"),
+    LOOK_AGAIN("freeup-look-again-btn"),
     OPEN_TRASH("freeup-trash-open-btn"),
     BACK_UP_AGAIN("freeup-backup-again-btn"),
     SHOW_THEM("freeup-no-match-show-btn"),
@@ -233,7 +234,9 @@ object FreeUpPages {
         }
         // And those whose copy could not be looked at after their move: not known, so not a delete either.
         val unlooked = ui.summary.notLookedAfter
-        if (unlooked > 0) add(FreeUpBlock.Note(BucketText.notLookedAfter(unlooked, locale), NoteTone.WARNING))
+        if (unlooked > 0) {
+            add(FreeUpBlock.Note(BucketText.notLookedAfter(unlooked, locale), NoteTone.WARNING, listOf(act(FreeUpAction.LOOK_AGAIN, unlooked, locale, enabled = !ui.busy && ui.move == null))))
+        }
     }
 
     /** A refusal's words: a bucket's own where it has them. */
