@@ -2,7 +2,8 @@
 //! later Swift) implements them: one `XPort` trait a port, records and enums that mirror the engine's field for field (with
 //! `From` both ways), and the adapter `ForeignX(Arc<dyn XPort>)` that is the engine's `X`. The engine's outcome enums
 //! (`CloudError`, `CloudWhy`, `BackupEnd`, ...) are mirrored for the facade calls that return them, and the run's `Cancel`
-//! is an object the host keeps and presses from any thread.
+//! is an object the host keeps and presses from any thread. So are the parts a backup run takes besides the ports (its control
+//! and notes) and the process's one run flag (`RunGuard`, `run_idle`).
 //!
 //! Not mirrored, as a host never implements them: `Door` and `BucketDoors` (the engine's gateway over `TransportsPort`) and
 //! `ShareDoor` (the engine's share gateway over the `TransportPort` that `ShareDoorsPort` opens).
@@ -20,6 +21,7 @@ use std::sync::Arc;
 
 /// The engine's types under one name, for the conversion macros.
 mod engine {
+    pub use gcb_engine::backup::engine::Progress;
     pub use gcb_engine::destination::Destination;
     pub use gcb_engine::entry::{CloudEntry, Fingerprint};
     pub use gcb_engine::ports::*;
@@ -1083,6 +1085,174 @@ impl p::LinkSource for ForeignLinkSource {
     fn link(&self) -> p::Link {
         self.0.link().into()
     }
+}
+
+// --------------------------------------------------------------------------------------------------------- the backup run
+
+/// What a backup run did (the engine's `BackupResult`): what `Repository::back_up` answers when it ran.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
+pub struct BackupResult {
+    pub end: BackupEnd,
+    pub copied: i32,
+    /// Files that were at the destination already (a lost ledger, or a kill before the ledger was written).
+    pub already_there: i32,
+    pub failed: i32,
+    pub bytes: i64,
+    /// Files not looked at when the run ended early.
+    pub remaining: i32,
+    /// Files the destination refuses for their size: left alone until they change.
+    pub skipped: i32,
+    /// Files the index lists that the bucket no longer holds.
+    pub lost: i32,
+    /// Index segments that cannot be read, or numbers no segment carries.
+    pub damaged: i32,
+    /// Files whose bytes the bucket held already, recorded and not uploaded, and their size.
+    pub duplicates: i32,
+    pub duplicate_bytes: i64,
+}
+
+impl From<gcb_engine::backup::engine::BackupResult> for BackupResult {
+    fn from(r: gcb_engine::backup::engine::BackupResult) -> BackupResult {
+        BackupResult {
+            end: r.end.into(),
+            copied: int(r.copied),
+            already_there: int(r.already_there),
+            failed: int(r.failed),
+            bytes: long(r.bytes),
+            remaining: int(r.remaining),
+            skipped: int(r.skipped),
+            lost: int(r.lost),
+            damaged: int(r.damaged),
+            duplicates: int(r.duplicates),
+            duplicate_bytes: long(r.duplicate_bytes),
+        }
+    }
+}
+
+mirror!(
+    /// Why the host paused a run (Kotlin `PauseKind`): no file starts after it. `LetUploadsFinish`: the ones in flight
+    /// finish; `EndUploads`: they are ended as a stop ends them.
+    PauseKind ~ gcb_engine::backup::engine::PauseKind { LetUploadsFinish, EndUploads }
+);
+
+record!(
+    /// How far a run has got (Kotlin `BackupProgress`). `current` is the name of the file it is on, for the page only.
+    BackupProgress ~ Progress {
+        done: i32 = count / int,
+        total: i32 = count / int,
+        bytes_done: i64 = size / long,
+        bytes_total: i64 = size / long,
+        current: String = same / same,
+    }
+);
+
+/// What the host does to a run (Kotlin `BackupControl`), asked from the run's thread and its uploads'. A host with nothing
+/// to say answers false, false, true and `None`, and drops the progress.
+#[cfg_attr(feature = "uniffi", uniffi::export(with_foreign))]
+pub trait BackupControlPort: Send + Sync {
+    /// A stop besides the run's `Cancel`.
+    fn stop(&self) -> bool;
+    /// Something else needs the photos left alone (an unfinished Vault import): the run ends as `BackupEnd::Held`.
+    fn hold(&self) -> bool;
+    /// Asked after every file but the last (the pacer): false ends the run at that file boundary.
+    fn between(&self) -> bool;
+    /// Why the last `between` said false when nobody stopped the run.
+    fn paused_for(&self) -> Option<PauseKind>;
+    fn progress(&self, progress: BackupProgress);
+}
+
+pub struct ForeignControl(pub Arc<dyn BackupControlPort>);
+
+impl gcb_engine::backup::engine::Control for ForeignControl {
+    fn stop(&self) -> bool {
+        self.0.stop()
+    }
+
+    fn hold(&self) -> bool {
+        self.0.hold()
+    }
+
+    fn between(&self) -> bool {
+        self.0.between()
+    }
+
+    fn paused_for(&self) -> Option<gcb_engine::backup::engine::PauseKind> {
+        self.0.paused_for().map(Into::into)
+    }
+
+    fn progress(&self, p: engine::Progress) {
+        self.0.progress(p.into());
+    }
+}
+
+/// What the run says in the log besides its progress (Kotlin `BackupRunNotes`), from the run's own thread: ids, counts and
+/// kinds only. A file is named by its library row's id (`BackupSource::media_id`), never by its name.
+#[cfg_attr(feature = "uniffi", uniffi::export(with_foreign))]
+pub trait RunNotesPort: Send + Sync {
+    fn planned(&self, files: i32, bytes: i64, uploads: i32);
+    fn heartbeat(&self, done: i32, total: i32, bytes_done: i64, in_flight: i32);
+    fn paused(&self, kind: Option<PauseKind>, held: bool);
+    /// `outcome` is one fixed word of the engine's.
+    fn file_ended(&self, media_id: i64, size_bytes: i64, seconds: i64, outcome: String);
+}
+
+pub struct ForeignRunNotes(pub Arc<dyn RunNotesPort>);
+
+impl gcb_engine::backup::engine::RunNotes for ForeignRunNotes {
+    fn planned(&self, files: u32, bytes: u64, uploads: u32) {
+        self.0.planned(int(files), long(bytes), int(uploads));
+    }
+
+    fn heartbeat(&self, done: u32, total: u32, bytes_done: u64, in_flight: u32) {
+        self.0.heartbeat(int(done), int(total), long(bytes_done), int(in_flight));
+    }
+
+    fn paused(&self, kind: Option<gcb_engine::backup::engine::PauseKind>, held: bool) {
+        self.0.paused(kind.map(Into::into), held);
+    }
+
+    fn file_ended(&self, media_id: u64, size_bytes: u64, seconds: u64, outcome: &str) {
+        self.0.file_ended(long(media_id), long(size_bytes), long(seconds), outcome.to_owned());
+    }
+}
+
+// --------------------------------------------------------------------------------------------------------- the run flag
+
+/// A run of the host's own inside the process's one run flag (the engine's `RunGuard`, from `Repository::try_enter_run`):
+/// an album's move or a drive run, never the worker's cloud backup (`back_up` takes the flag itself, so a held guard makes
+/// it answer that a run is going). Call `leave` in a `finally`: a Kotlin handle is dropped only at GC. A second `leave`
+/// does nothing, so it never lets another run's entry go.
+#[cfg_attr(feature = "uniffi", derive(uniffi::Object))]
+pub struct RunGuard(Arc<gcb_engine::repository::RunGuard>);
+
+impl core::fmt::Debug for RunGuard {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.write_str("RunGuard")
+    }
+}
+
+#[cfg_attr(feature = "uniffi", uniffi::export)]
+impl RunGuard {
+    /// The run is over.
+    pub fn leave(&self) {
+        self.0.leave();
+    }
+}
+
+impl RunGuard {
+    /// The engine's guard, handed to the host.
+    pub fn of(guard: Arc<gcb_engine::repository::RunGuard>) -> Arc<RunGuard> {
+        Arc::new(RunGuard(guard))
+    }
+}
+
+/// True once no run (a backup, a restore, a guarded run of the host's) is inside the process's flag, false when `timeout_ms`
+/// passes first (the engine's `Repository::run_idle`): Free up space and the worker's stop ask it, since Kotlin's own flag
+/// never sees an engine run. A negative wait is no wait.
+#[cfg_attr(feature = "uniffi", uniffi::export)]
+pub fn run_idle(timeout_ms: i64) -> bool {
+    gcb_engine::restore::engine::process_running().await_idle(size(timeout_ms))
 }
 
 #[cfg(test)]

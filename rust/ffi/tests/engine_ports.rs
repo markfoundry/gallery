@@ -1,17 +1,16 @@
 //! The engine's ports through their UniFFI mirror (src/engine_ports.rs). Each test implements the foreign traits in Rust
 //! the way the Kotlin app will (over the engine's own fakes, converting every record both ways), hands them to the engine
 //! through the `Foreign*` adapters and drives a real engine path: the bucket client through the gateway, the repository,
-//! the secrets file, the code, the share service, a whole backup, a restore run and a library session. Keys and claims are
-//! made at run time.
+//! the secrets file, the code, the share service, a whole backup with the host's control and notes, the process's run flag,
+//! a restore run and a library session. Keys and claims are made at run time.
 
 use gcb_core::hash::sha256_hex;
-use gcb_engine::backup::engine::{BackupResult, NoControl, NoNotes};
 use gcb_engine::bucket::client::S3Client;
 use gcb_engine::bucket::gateway::{AccessKeys, Gateway, GatewayDoors};
 use gcb_engine::cancel::Cancel as EngineCancel;
 use gcb_engine::destination::Destination;
 use gcb_engine::entry::repo;
-use gcb_engine::error::{BackupEnd, CloudError, CloudWhy, OpenWhy, RestoreStatus};
+use gcb_engine::error::{CloudError, CloudWhy, OpenWhy, RestoreStatus};
 use gcb_engine::library::reader::{CloudReader, ReaderParts, RepoCheck};
 use gcb_engine::ports::{self as p, Clock, Ledger, Log, PhoneSide, PortError, Rng, SecretWrap, SourceReader, Store, Transport};
 use gcb_engine::repository::{BackupOptions, BackupParts, BucketDoors, Repository};
@@ -434,6 +433,106 @@ impl m::LinkSourcePort for HostLink {
     }
 }
 
+/// The worker's control and the run's notes, as the host keeps them.
+#[derive(Default)]
+struct HostRun {
+    hold: AtomicBool,
+    /// Set: the pacer says no after the first file, for this reason.
+    pause: Mutex<Option<m::PauseKind>>,
+    progress: Mutex<Vec<(i32, i32, i64, i64)>>,
+    planned: Mutex<Vec<(i32, i64)>>,
+    ended: Mutex<Vec<(i64, i64, String)>>,
+    paused: Mutex<Vec<(Option<m::PauseKind>, bool)>>,
+}
+
+impl m::BackupControlPort for HostRun {
+    fn stop(&self) -> bool {
+        false
+    }
+
+    fn hold(&self) -> bool {
+        self.hold.load(SeqCst)
+    }
+
+    fn between(&self) -> bool {
+        self.pause.lock().unwrap().is_none()
+    }
+
+    fn paused_for(&self) -> Option<m::PauseKind> {
+        *self.pause.lock().unwrap()
+    }
+
+    fn progress(&self, p: m::BackupProgress) {
+        self.progress.lock().unwrap().push((p.done, p.total, p.bytes_done, p.bytes_total));
+    }
+}
+
+impl m::RunNotesPort for HostRun {
+    fn planned(&self, files: i32, bytes: i64, _uploads: i32) {
+        self.planned.lock().unwrap().push((files, bytes));
+    }
+
+    fn heartbeat(&self, _done: i32, _total: i32, _bytes_done: i64, _in_flight: i32) {}
+
+    fn paused(&self, kind: Option<m::PauseKind>, held: bool) {
+        self.paused.lock().unwrap().push((kind, held));
+    }
+
+    fn file_ended(&self, media_id: i64, size_bytes: i64, _seconds: i64, outcome: String) {
+        self.ended.lock().unwrap().push((media_id, size_bytes, outcome));
+    }
+}
+
+/// The process has one run flag: a test that backs up or takes it runs alone.
+static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
+
+fn alone() -> std::sync::MutexGuard<'static, ()> {
+    ONE_AT_A_TIME.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+/// This phone's backup set up in a bucket, the repository over it, and a phone of two files (media ids 1 and 2).
+struct BackupWorld {
+    rig: Rig,
+    repo: Arc<Repository>,
+    target: String,
+    phone: Arc<MemoryPhone>,
+    sources: Vec<p::BackupSource>,
+    ledger: Arc<MemoryLedger>,
+    thumbs: Arc<HostThumbs>,
+}
+
+impl BackupWorld {
+    fn new() -> BackupWorld {
+        let rig = Rig::new(&MemBucket::new(HOST, BUCKET));
+        rig.bucket.put("repo.json", &repo::repo_json(&code_raw()));
+        rig.bucket.put("k", &repo::wrap_master(&code_raw(), &master()).unwrap());
+        let repo = Repository::new(rig.host.clone(), rig.spot.clone());
+        let target = repo.destination().unwrap().target_id();
+        repo.secrets().save(&access(), &CloudCode::of_secret(&code_raw()), &master(), &target).unwrap();
+        let phone = Arc::new(MemoryPhone::new());
+        let sources = vec![phone.add(1, 3_000), phone.add(2, 70_000)];
+        BackupWorld { rig, repo, target, phone, sources, ledger: Arc::new(MemoryLedger::new()), thumbs: Arc::default() }
+    }
+
+    /// Every part through the host's ports, the run's control and notes included.
+    fn parts(&self, run: &Arc<HostRun>) -> BackupParts {
+        BackupParts {
+            thumbnails: Arc::new(m::ForeignThumbnailMaker(self.thumbs.clone())),
+            ledger: Arc::new(m::ForeignLedger(Arc::new(HostLedger(self.ledger.clone())))),
+            reader: Arc::new(m::ForeignSourceReader(Arc::new(HostFiles(self.phone.clone())))),
+            sources: self.sources.clone(),
+            private_folders: Vec::new(),
+            link: Arc::new(m::ForeignLinkSource(HostLink::new(m::Link::Unmetered))),
+            control: Arc::new(m::ForeignControl(run.clone())),
+            notes: Arc::new(m::ForeignRunNotes(run.clone())),
+        }
+    }
+
+    fn back_up(&self, run: &Arc<HostRun>) -> Option<m::BackupResult> {
+        self.repo.back_up(self.parts(run), BackupOptions::default(), EngineCancel::new()).map(Into::into)
+    }
+}
+
 // --------------------------------------------------------------------------------------------------------------- tests
 
 #[test]
@@ -568,40 +667,78 @@ fn the_share_service_goes_through_the_hosts_socket_with_the_claim_the_engine_add
 
 #[test]
 fn a_whole_backup_reads_the_hosts_files_and_thumbnails_and_keeps_the_hosts_ledger() {
-    let bucket = MemBucket::new(HOST, BUCKET);
-    let rig = Rig::new(&bucket);
-    bucket.put("repo.json", &repo::repo_json(&code_raw()));
-    bucket.put("k", &repo::wrap_master(&code_raw(), &master()).unwrap());
-    let repo = Repository::new(rig.host.clone(), rig.spot.clone());
-    let target = repo.destination().unwrap().target_id();
-    repo.secrets().save(&access(), &CloudCode::of_secret(&code_raw()), &master(), &target).unwrap();
-    let phone = Arc::new(MemoryPhone::new());
-    let sources = vec![phone.add(1, 3_000), phone.add(2, 70_000)];
-    let ledger = Arc::new(MemoryLedger::new());
-    let thumbs = Arc::new(HostThumbs::default());
-    let parts = BackupParts {
-        thumbnails: Arc::new(m::ForeignThumbnailMaker(thumbs.clone())),
-        ledger: Arc::new(m::ForeignLedger(Arc::new(HostLedger(ledger.clone())))),
-        reader: Arc::new(m::ForeignSourceReader(Arc::new(HostFiles(phone.clone())))),
-        sources: sources.clone(),
-        private_folders: Vec::new(),
-        link: Arc::new(m::ForeignLinkSource(HostLink::new(m::Link::Unmetered))),
-        control: Arc::new(NoControl),
-        notes: Arc::new(NoNotes),
-    };
-    let result: BackupResult = repo.back_up(parts, BackupOptions::default(), EngineCancel::new()).expect("no other run is going");
-    assert_eq!((result.end, result.copied, result.failed), (BackupEnd::Complete, 2, 0), "{result:?}");
-    assert_eq!(m::BackupEnd::from(result.end), m::BackupEnd::Complete);
-    assert_eq!(result.bytes, 73_000);
-    let mut made = thumbs.0.lock().unwrap().clone();
+    let _alone = alone();
+    let w = BackupWorld::new();
+    let run = Arc::new(HostRun::default());
+    let result = w.back_up(&run).expect("no other run is going");
+    assert_eq!((result.end, result.copied, result.failed, result.bytes), (m::BackupEnd::Complete, 2, 0, 73_000), "{result:?}");
+    let mut made = w.thumbs.0.lock().unwrap().clone();
     made.sort();
     assert_eq!(made, vec![1, 2], "a thumbnail of each file, asked of the host");
-    for s in &sources {
-        let row = ledger.row(&target, &s.key).expect("the host's ledger has the file");
+    for s in &w.sources {
+        let row = w.ledger.row(&w.target, &s.key).expect("the host's ledger has the file");
         assert_eq!((row.size_bytes, row.modified_ms), (s.size_bytes, s.modified_ms));
-        assert!(bucket.get(&row.dest_path).is_some(), "{}", row.dest_path);
+        assert!(w.rig.bucket.get(&row.dest_path).is_some(), "{}", row.dest_path);
     }
-    assert!(ledger.last_finish(target).is_some(), "the run's finish kept by the host as the engine encoded it");
+    assert!(w.ledger.last_finish(w.target.clone()).is_some(), "the run's finish kept by the host as the engine encoded it");
+}
+
+#[test]
+fn the_run_tells_the_hosts_notes_each_file_by_its_media_id_and_the_hosts_control_sees_its_progress() {
+    let _alone = alone();
+    let w = BackupWorld::new();
+    let run = Arc::new(HostRun::default());
+    assert_eq!(w.back_up(&run).map(|r| r.end), Some(m::BackupEnd::Complete));
+    assert_eq!(run.planned.lock().unwrap().clone(), vec![(2, 73_000)]);
+    let mut ended = run.ended.lock().unwrap().clone();
+    ended.sort();
+    assert_eq!(ended, vec![(1, 3_000, "copied".to_owned()), (2, 70_000, "copied".to_owned())], "named by the row's media id");
+    let progress = run.progress.lock().unwrap().clone();
+    assert_eq!(progress.last(), Some(&(2, 2, 73_000, 73_000)), "{progress:?}");
+}
+
+#[test]
+fn a_hold_from_the_hosts_control_ends_the_run_held_with_nothing_sent() {
+    let _alone = alone();
+    let w = BackupWorld::new();
+    let run = Arc::new(HostRun::default());
+    run.hold.store(true, SeqCst);
+    let result = w.back_up(&run).expect("no other run is going");
+    assert_eq!((result.end, result.copied), (m::BackupEnd::Held, 0), "{result:?}");
+    assert!(w.ledger.row(&w.target, &w.sources[0].key).is_none());
+    assert!(w.thumbs.0.lock().unwrap().is_empty());
+}
+
+#[test]
+fn the_hosts_pacer_ends_the_run_at_a_file_boundary_and_the_notes_are_told_why() {
+    let _alone = alone();
+    let w = BackupWorld::new();
+    let run = Arc::new(HostRun::default());
+    *run.pause.lock().unwrap() = Some(m::PauseKind::EndUploads);
+    let result = w.back_up(&run).expect("no other run is going");
+    assert_eq!(result.end, m::BackupEnd::Stopped, "{result:?}");
+    assert_eq!(run.paused.lock().unwrap().clone(), vec![(Some(m::PauseKind::EndUploads), false)]);
+}
+
+#[test]
+fn a_host_run_inside_the_flag_keeps_backups_out_until_it_leaves_once() {
+    let _alone = alone();
+    let w = BackupWorld::new();
+    let run = Arc::new(HostRun::default());
+    assert!(m::run_idle(0));
+    let album = m::RunGuard::of(w.repo.try_enter_run().expect("the flag is free"));
+    assert!(w.repo.try_enter_run().is_none(), "one run at a time");
+    assert!(!m::run_idle(20), "Free up space waits for the host's run");
+    assert_eq!(w.back_up(&run), None, "a backup has nothing to do while a run is going");
+    assert!(run.planned.lock().unwrap().is_empty() && w.thumbs.0.lock().unwrap().is_empty(), "and did nothing");
+    album.leave();
+    assert!(m::run_idle(0));
+    let drive = m::RunGuard::of(w.repo.try_enter_run().expect("free again"));
+    album.leave();
+    assert!(!m::run_idle(0), "a second leave did not let the drive run's entry go");
+    drive.leave();
+    assert_eq!(w.back_up(&run).map(|r| r.end), Some(m::BackupEnd::Complete));
+    assert!(m::run_idle(0), "the backup left the flag");
 }
 
 #[test]
@@ -725,5 +862,10 @@ fn every_record_crosses_both_ways_unchanged() {
     let request = p::HttpRequest { method: p::Method::Get, url: "https://h/k".into(), headers: vec![p::Header::new("Range", "bytes=0-1")], body: Some(vec![1]), max_body: Some(3) };
     assert_eq!(m::BucketRequest::from(request.clone()).max_body, Some(3));
     assert_eq!(p::HttpRequest::from(m::BucketRequest::from(request.clone())), request);
+    let progress = gcb_engine::backup::engine::Progress { done: 1, total: 2, bytes_done: 3, bytes_total: 4, current: "c".into() };
+    assert_eq!(gcb_engine::backup::engine::Progress::from(m::BackupProgress::from(progress.clone())), progress);
+    for kind in [gcb_engine::backup::engine::PauseKind::LetUploadsFinish, gcb_engine::backup::engine::PauseKind::EndUploads] {
+        assert_eq!(gcb_engine::backup::engine::PauseKind::from(m::PauseKind::from(kind)), kind);
+    }
     assert_eq!(p::View::from(m::PhoneView::from(p::View::Redacted)), p::View::Redacted);
 }
