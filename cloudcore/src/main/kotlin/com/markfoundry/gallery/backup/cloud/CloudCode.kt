@@ -2,19 +2,21 @@ package com.markfoundry.gallery.backup.cloud
 
 import com.markfoundry.gallery.backup.cloud.rust.RustCode
 import com.markfoundry.gallery.vault.RecoveryCode
+import java.security.MessageDigest
 
 /**
  * The recovery code of a cloud backup: the same shape as the Vault's ([RecoveryCode]: 128 random bits and a 32-bit checksum, 32
  * Crockford base32 characters in 8 groups of 4, the same alphabet and the same forgiving typing) but **its own checksum label**,
  * so a Vault code typed here is told apart ([Parsed.VaultCode]: "that is your Vault code") instead of being taken for a mistyped
  * one, and the reverse. The code is never stored by the format; the app keeps it sealed on the phone for "show the code again". The
- * spelling, the checksums and the fresh secret are the Rust core's ([RustCode]); the typing rules ([normalize]) stay here.
+ * verdict on a typed code and the fresh secret are the Rust core's ([RustCode]); the code as shown ([text], [groups]) and the typing
+ * rules ([normalize]) stay here, so a page that shows a code never loads the native library on the main thread.
  */
 class CloudCode private constructor(internal val secret: ByteArray) {
-    val groups: List<String> get() = text.split('-')
+    val groups: List<String> get() = encode(secret + checksum(secret)).chunked(RecoveryCode.GROUP_SIZE)
 
     /** The code with dashes, for display. */
-    val text: String get() = RustCode.format(secret)
+    val text: String get() = groups.joinToString("-")
 
     /** The 4 characters the user types to confirm they saved the code. */
     val lastFour: String get() = groups.last()
@@ -49,7 +51,9 @@ class CloudCode private constructor(internal val secret: ByteArray) {
 
     companion object {
         const val SECRET_BYTES = 16
+        private const val CHECK_BYTES = 4
         private const val LENGTH = 32
+        private val LABEL = "gcb1/recovery-check".toByteArray()
 
         /** A new code. A host gets one only with its master key, through `SetupAttempt.newKeys`. */
         @SealedBucketInternal
@@ -94,5 +98,22 @@ class CloudCode private constructor(internal val secret: ByteArray) {
 
         /** What was typed in the last-four box, as the code spells it (upper case, look-alikes mapped, no dashes). */
         fun normalizeTyped(input: String): String = normalize(input)
+
+        private fun checksum(secret: ByteArray): ByteArray =
+            MessageDigest.getInstance("SHA-256").apply { update(LABEL); update(secret) }.digest().copyOf(CHECK_BYTES)
+
+        private fun encode(bytes: ByteArray): String = buildString {
+            var buffer = 0
+            var bits = 0
+            for (b in bytes) {
+                buffer = (buffer shl 8) or (b.toInt() and 0xFF)
+                bits += 8
+                while (bits >= 5) {
+                    append(RecoveryCode.ALPHABET[(buffer shr (bits - 5)) and 31])
+                    bits -= 5
+                }
+            }
+            check(bits == 0)
+        }
     }
 }

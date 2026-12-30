@@ -9,13 +9,25 @@ import org.junit.Test
  * The first call of `BackupStores.config`, `DriveStores.grants` or `BackupStores.ledger` reads a file (the ledger opens a
  * database). A screen asks for them through `rememberOpenedStore(Stores::name)` or inside a block that runs on
  * `Dispatchers.IO`, never while it draws. The check looks at each call's own enclosing blocks, not at the lines near it.
+ * The same holds for a call that crosses into the Rust layer: its first one loads the native library and runs its self-test.
  */
 class StoresOffMainTest {
     private val call = Regex("""(BackupStores\.(config|ledger)|DriveStores\.grants)\(""")
     private val reference = Regex("""(BackupStores|DriveStores)::\w+""")
 
-    /** The calls in [text] that are not inside a block whose header names a background dispatcher: "line: call". */
-    private fun onMain(text: String): List<String> = call.findAll(text).filterNot { m -> enclosingHeaders(text, m.range.first).any { "Dispatchers.IO" in it || "Dispatchers.Default" in it } }
+    /** What reaches the Rust layer from a screen. `CloudCode.text`, `groups` and the typing helpers are Kotlin and may be read while drawing. */
+    private val rust = Regex(
+        """CloudCode\.(parse|generate)\(|CloudKeys\(|Cloud(Seal|Repo)\.|SigV4\.|ShareSeal\.|Rust(Format|Code|Signer|Share)\.|\.newKeys\(|secrets\([^)]*\)\.load\(|flow\.(look|newCode|finishNew|finishExisting)\(""",
+    )
+
+    /**
+     * The one crossing a screen makes on the main thread: the new code's secret, drawn right after `CloudSetupFlow.look`'s probe, whose signed
+     * requests passed the gate on `Dispatchers.IO`. It is never the first call, so it neither loads the library nor meets a failed self-test.
+     */
+    private val afterTheGate = setOf("ui/backup/CloudSetupPage.kt" to "flow.newCode(")
+
+    /** The calls of [call] in [text] that are not inside a block whose header names a background dispatcher: "line: call". */
+    private fun onMain(text: String, call: Regex = this.call): List<String> = call.findAll(text).filterNot { m -> enclosingHeaders(text, m.range.first).any { "Dispatchers.IO" in it || "Dispatchers.Default" in it } }
         .map { "${text.substring(0, it.range.first).count { c -> c == '\n' } + 1}: ${it.value}" }.toList()
 
     /** The statement before each `{` that is still open at [at], outermost first: what opens the block. */
@@ -34,6 +46,14 @@ class StoresOffMainTest {
     fun noScreenReadsAStoreFileOnTheMainThread() {
         val bad = SourceScan.files().filter { it.first.startsWith("ui/") }.flatMap { (rel, f) -> onMain(SourceScan.code(f)).map { "$rel:$it" } }
         assertTrue("these read a store on the main thread: $bad", bad.isEmpty())
+    }
+
+    @Test
+    fun noScreenCallsTheRustLayerOnTheMainThread() {
+        val bad = SourceScan.files().filter { it.first.startsWith("ui/") }.flatMap { (rel, f) ->
+            onMain(SourceScan.code(f), rust).filterNot { hit -> afterTheGate.any { (file, what) -> rel == file && hit.endsWith(what) } }.map { "$rel:$it" }
+        }
+        assertTrue("these call the Rust layer on the main thread: $bad", bad.isEmpty())
     }
 
     @Test
@@ -66,5 +86,7 @@ class StoresOffMainTest {
         assertEquals(1, onMain(near).size)
         val nested = "suspend fun c() = withContext(Dispatchers.IO) { if (x) { DriveStores.grants(context).update { it } } }"
         assertTrue(onMain(nested).isEmpty())
+        val code = "fun d() { Text(code.text); val p = CloudCode.parse(typed); scope.launch { withContext(Dispatchers.IO) { flow.finishExisting(look, typed) } } }"
+        assertEquals(listOf("1: CloudCode.parse("), onMain(code, rust))
     }
 }
