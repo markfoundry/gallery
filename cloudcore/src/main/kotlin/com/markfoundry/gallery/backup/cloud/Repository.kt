@@ -18,6 +18,7 @@ import com.markfoundry.gallery.backup.cloud.restore.RestoreList
 import com.markfoundry.gallery.backup.cloud.restore.RestoreOpen
 import com.markfoundry.gallery.backup.cloud.restore.RestoreQueueFile
 import com.markfoundry.gallery.backup.cloud.restore.RestoreSession
+import com.markfoundry.gallery.backup.cloud.rust.RustFormat
 import com.markfoundry.gallery.backup.cloud.share.ShareSigning
 import com.markfoundry.gallery.backup.cloud.share.ShareTools
 import com.markfoundry.gallery.domain.BackupSource
@@ -52,12 +53,23 @@ class Repository internal constructor(
         class Cannot(val why: CloudWhy) : Target
     }
 
+    /** [whyNot], and one log line, the kind of failure only, when the format layer cannot be used. */
+    private fun why(to: Destination?, saved: CloudSecrets.Saved?): CloudWhy? = whyNot(to, host.consent, saved).also {
+        if (it == CloudWhy.FORMAT_UNAVAILABLE) host.log.w(TAG, "why: the format layer cannot be used, ${RustFormat.unusable()}")
+    }
+
+    /** Whether the format layer can be used in this process. Its first call loads the library and runs the self-test: off the main thread. */
+    fun formatUsable(): Boolean = RustFormat.usable()
+
+    /** Whether [forgetKeys] may delete the saved key now: there is none, or the format layer can read it (an unusable one would make it look lost). */
+    fun canForgetKeys(): Boolean = !secretsFile().isFile || RustFormat.usable()
+
     /** Why nothing can start from what is saved, or null ([whyNot]). No request is made. */
     fun cannotStart(): CloudWhy? {
         val to = destination()
         val saved = load()
         return try {
-            whyNot(to, host.consent, saved)
+            why(to, saved)
         } finally {
             saved?.wipe()
         }
@@ -72,7 +84,7 @@ class Repository internal constructor(
         val to = destination()
         val saved = load() ?: return null
         return try {
-            if (whyNot(to, host.consent, saved) != null) {
+            if (why(to, saved) != null) {
                 null
             } else {
                 val keys = CloudKeys(saved.master)
@@ -125,7 +137,7 @@ class Repository internal constructor(
         var keys: CloudKeys? = null
         var contents: LibraryContents? = null
         try {
-            whyNot(to, host.consent, saved)?.let {
+            why(to, saved)?.let {
                 saved?.wipe()
                 return Target.Cannot(it)
             }
@@ -219,7 +231,7 @@ class Repository internal constructor(
         var keys: CloudKeys? = null
         var made: CloudReader? = null
         try {
-            whyNot(to, host.consent, saved)?.let {
+            why(to, saved)?.let {
                 saved?.wipe()
                 return Reader.Cannot(it)
             }
@@ -298,8 +310,17 @@ class Repository internal constructor(
 
     // Forget: Stop using, a new destination (the host stops its restore first and clears its own ledger rows).
 
-    /** The key, the code and the master key this device keeps for the destination go ([RepoFiles.SECRETS]); the device key behind [Host.wrap] stays. */
-    fun forgetKeys() = CloudSecrets(File(host.keep, RepoFiles.SECRETS), host.wrap).clear()
+    /**
+     * The key, the code and the master key this device keeps for the destination go ([RepoFiles.SECRETS]); the device key behind [Host.wrap] stays.
+     * False, with nothing deleted, while the format layer cannot be used ([canForgetKeys]).
+     */
+    fun forgetKeys(): Boolean {
+        if (!canForgetKeys()) return false
+        CloudSecrets(secretsFile(), host.wrap).clear()
+        return true
+    }
+
+    private fun secretsFile() = File(host.keep, RepoFiles.SECRETS)
 
     /**
      * What the device keeps for the destination besides its keys, in this order: the library's saved list; the restore's queue, first the hidden rows
@@ -336,6 +357,8 @@ class Repository internal constructor(
             !consent.allows(to.host, to.bucket) -> CloudWhy.NOT_ALLOWED
             // A folder name an older build let through (the form refuses it now): checked again on load, before anything is sent.
             CloudFormat.prefixClashes(to.prefix) -> CloudWhy.BAD_FOLDER
+            // A library that cannot be used reads no saved key: that is not a lost key, and it must never lead to setting up again.
+            saved == null && !RustFormat.usable() -> CloudWhy.FORMAT_UNAVAILABLE
             saved == null -> CloudWhy.NO_SECRETS
             // The secrets are for another destination than the one saved (a process death between keeping them and writing the choices, or an older file): never used for this one.
             saved.targetId != to.targetId -> CloudWhy.NO_SECRETS
