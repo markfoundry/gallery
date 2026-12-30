@@ -370,6 +370,19 @@ test('the link check on the path the build works on holds on its own: a link rea
   } finally { r.done(); }
 });
 
+test('a leading // (which pwd -P keeps) on the script or on out does not get past the viewer check', () => {
+  const r = rig();
+  try {
+    const script = join(r.repo, 'web/build.sh');
+    for (const [argv, label] of [[[`/${script}`, r.viewer], 'the script named with //'], [[script, `/${r.viewer}`], 'out named with //']]) {
+      const run = spawnSync('/bin/bash', argv, { encoding: 'utf8' });
+      assert.equal(run.status, 1, label);
+      assert.match(run.stderr, /is the viewer or inside it/, `${label}: ${run.stderr}`);
+    }
+    assert.ok(existsSync(join(r.viewer, 'index.html')));
+  } finally { r.done(); }
+});
+
 test('a lib that does not resolve, or a package that is not there, stops the build before an earlier build is removed', () => {
   const r = rig();
   try {

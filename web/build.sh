@@ -12,6 +12,8 @@
 # and in any git checkout (this one or another) its root, and any folder git does not ignore or tracks a file in.
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd -P)"
+# pwd -P keeps a leading // (POSIX leaves it to the system), which would get past every string check below.
+case $here in //*) here="${here#/}" ;; esac
 repo="$(cd "$here/.." && pwd -P)"
 viewer="$here/viewer"
 out="${1:-$here/dist}"
@@ -37,6 +39,7 @@ while [ "${#out}" -gt 1 ] && [ "${out%/}" != "$out" ]; do out="${out%/}"; done
 [ ! -L "$out" ] || fail "$out is a link: name the folder itself"
 [ ! -e "$out" ] || [ -d "$out" ] || fail "$out is not a folder"
 parent="$(cd -- "$(dirname -- "$out")" 2> /dev/null && pwd -P)" || fail "there is no folder $(dirname -- "$out")"
+case $parent in //*) parent="${parent#/}" ;; esac
 # The last part names the folder: . or .. would name another one (and is never resolved here, so link/. stays a link's name).
 name="$(basename -- "$out")"
 case $name in . | .. | /) fail "$out ends in . or .. or is /: name the folder itself" ;; esac
