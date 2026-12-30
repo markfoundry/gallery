@@ -108,6 +108,12 @@ real reader above a transport that refuses every write), "Remove location when s
   removed every one and their folders.
 - **The process killed mid-send**: the one whole copy made so far was still under `cache/cloud-send` and `cache/share` was empty; the next
   start removed the folder.
+- **Leaving the app** (the review round, the same harness with its reads slowed): Home during "Getting 1 of 2" of two bucket photos, then 14
+  seconds away: nothing under `cache/cloud-send` or `cache/share`; back in the app the sheet said "The app left the screen before this was
+  ready. Nothing was sent." and no share sheet opened. The same with the first item copied from the phone (its copy was under
+  `cache/cloud-send` before Home, gone right after). A send of the phone's own file alone was ready at once, its share sheet opened, and Home
+  then left its copy in `cache/share` (handed over). Not seen: Home in the instant a phone copy is being written (too quick to hit by hand:
+  JVM test), and a covered page's own case (the same code path).
 - **Not seen**: the mobile data question (the emulator is unmetered: JVM tests only), TalkBack itself (its words were read from the
   accessibility tree, and the progress line's spoken words were shortened after this walk: JVM test only), Dot and dark looks, large font, a video longer than one window, a real receiving app such as a messenger.
 
