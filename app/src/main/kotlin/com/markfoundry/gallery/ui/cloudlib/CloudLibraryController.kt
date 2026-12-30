@@ -102,9 +102,6 @@ object CloudLibraryPage {
     }
 
     private fun ready(s: LibraryState.Ready, zone: ZoneId, locale: Locale): LibraryPage {
-        if (s.rows.size == 0) {
-            return LibraryPage(PageKind.MESSAGE, LibraryRows.EMPTY, message = PageMessage(CloudLibraryText.EMPTY_TITLE, CloudLibraryText.EMPTY_BODY, null))
-        }
         val h = s.health
         val banner = when {
             h.objects == ObjectsCheck.CHECKING -> PageBanner(CloudLibraryText.CHECKING_LIBRARY, BannerTone.INFO, live = true)
@@ -122,6 +119,21 @@ object CloudLibraryPage {
             h.lost > 0 -> PageBanner(CloudLibraryText.lost(h.lost, locale), BannerTone.WARNING)
             h.keyObjectMissing -> PageBanner(CloudLibraryText.KEY_OBJECT_MISSING, BannerTone.INFO)
             else -> null
+        }
+        if (s.rows.size == 0) {
+            // "Nothing in the bucket yet" is a claim about the bucket: made only when its own files were compared, none is left out and no part of the list is unread.
+            if (h.objects == ObjectsCheck.CHECKED && h.hidden == 0 && !h.damaged) {
+                return LibraryPage(PageKind.MESSAGE, LibraryRows.EMPTY, message = PageMessage(CloudLibraryText.EMPTY_TITLE, CloudLibraryText.EMPTY_BODY, null))
+            }
+            if (h.objects == ObjectsCheck.CHECKING) return working(CloudLibraryText.CHECKING_LIBRARY, null)
+            // No row and no such claim: the same words the banner would say over a grid, with its Try again.
+            val said = banner?.takeIf { it.tone == BannerTone.WARNING || it.action != null }
+            // Try again is always there, but where another visit would read the same files again.
+            val forNow = h.objects == ObjectsCheck.CHECKED && h.hidden > 0 && !h.moreToRead
+            return LibraryPage(
+                PageKind.MESSAGE, LibraryRows.EMPTY,
+                message = PageMessage(CloudLibraryText.NOT_READ_TITLE, said?.text ?: if (h.damaged) CloudLibraryText.INCOMPLETE_LIST else CloudLibraryText.COULD_NOT_CHECK, if (forNow) null else PageAction.TRY_AGAIN),
+            )
         }
         // A total is claimed only for a list that holds everything (or one saved earlier, which says its own time).
         val soFar = h.objects == ObjectsCheck.CHECKING || h.objects == ObjectsCheck.PARTIAL || h.hidden > 0

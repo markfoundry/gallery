@@ -75,13 +75,45 @@ class CloudLibraryPageTest {
 
     @Test
     fun anEmptyBucketShowsTheEmptyState() {
-        val p = page(LibraryState.Ready(LibraryRows.EMPTY, LibraryHealth(), saved, fresh = true))
+        val p = page(LibraryState.Ready(LibraryRows.EMPTY, LibraryHealth(objects = ObjectsCheck.CHECKED), saved, fresh = true))
         assertEquals(PageKind.MESSAGE, p.kind)
         assertEquals("Nothing in the bucket yet", p.message?.title)
         assertEquals("Photos show here after a backup.", p.message?.body)
         assertNull(p.message?.action)
         assertFalse(p.selectEnabled)
         assertFalse(p.showChips)
+    }
+
+    @Test
+    fun noRowsIsCalledAnEmptyBucketOnlyWhenTheBucketsOwnFilesWereComparedAndNoneIsLeftOut() {
+        fun empty(h: LibraryHealth, fresh: Boolean = true) = page(LibraryState.Ready(LibraryRows.EMPTY, h, saved, fresh = fresh))
+        // A first backup killed before its list was stored, and the records could not be read: three files are there and none is a row.
+        val hidden = empty(LibraryHealth(objects = ObjectsCheck.PARTIAL, hidden = 3, moreToRead = true))
+        assertEquals(PageKind.MESSAGE, hidden.kind)
+        assertEquals("No items to show yet", hidden.message?.title)
+        assertEquals("3 items in your bucket are not shown here yet. They are not gone. Try again to read more.", hidden.message?.body)
+        assertEquals(PageAction.TRY_AGAIN, hidden.message?.action)
+        val cases = listOf(
+            LibraryHealth(objects = ObjectsCheck.PARTIAL), LibraryHealth(), LibraryHealth(objects = ObjectsCheck.CHECKED, hidden = 2, moreToRead = true),
+            LibraryHealth(objects = ObjectsCheck.CHECKED, unreadable = 1), LibraryHealth(objects = ObjectsCheck.CHECKED, gaps = 1), LibraryHealth(objects = ObjectsCheck.PARTIAL, badLines = 1),
+        )
+        for (h in cases) {
+            val p = empty(h)
+            assertFalse("$h", p.message?.title == "Nothing in the bucket yet")
+            assertEquals("$h", PageAction.TRY_AGAIN, p.message?.action)
+            assertFalse(p.selectEnabled)
+        }
+        assertEquals("Could not check everything in your bucket. Some items may be missing here; they are not gone.", empty(LibraryHealth(objects = ObjectsCheck.PARTIAL)).message?.body)
+        // Past what a visit reads there is no Try again, and still no claim that the bucket is empty.
+        val forNow = empty(LibraryHealth(objects = ObjectsCheck.CHECKED, hidden = 9))
+        assertEquals("No items to show yet", forNow.message?.title)
+        assertNull(forNow.message?.action)
+        // While the bucket's files are being compared nothing is said of what it holds.
+        val checking = empty(LibraryHealth(objects = ObjectsCheck.CHECKING))
+        assertEquals(PageKind.WORKING, checking.kind)
+        assertEquals("Checking your library", checking.message?.title)
+        // Compared, none left out, and only a note that is no doubt about the files: empty.
+        assertEquals("Nothing in the bucket yet", empty(LibraryHealth(objects = ObjectsCheck.CHECKED, keyObjectMissing = true)).message?.title)
     }
 
     @Test

@@ -74,6 +74,9 @@ object CloudLibraryText {
      */
     fun clearSavedOff(status: RestoreStatus): String? = if (status == RestoreStatus.IDLE) null else CLEAR_SAVED_WHILE_RESTORE
 
+    /** No item could be shown and the bucket is not known to be empty (items not shown, a comparison that did not finish, a part of the list unread): the reason is the body. */
+    const val NOT_READ_TITLE = "No items to show yet"
+
     const val EMPTY_TITLE = "Nothing in the bucket yet"
     const val EMPTY_BODY = "Photos show here after a backup."
 
