@@ -104,7 +104,8 @@ final class WebFixturesTests: XCTestCase {
             let seg = CloudEntry.parseSegment(plain)!
             XCTAssertEqual(Int(seg.seq), s["seq"] as? Int)
             XCTAssertEqual(seg.entries.count, s["entries"] as? Int)
-            XCTAssertEqual(seg.malformed, s["badLines"] as? Int)
+            // A format 2 reader counts the lines `lines2/repo-format2.json` names as damage too: `vectors/repo` stays byte for byte.
+            XCTAssertEqual(seg.malformed, (s["badLines"] as! Int) + (try formatTwo().why.filter { $0.segment == "x/" + name }.count))
             let fresh = CloudFormat.withSalt(master, kind: CloudFormat.kindIndex, id: id, salt: Fixtures.fixed("salt x/" + name, 16))
             XCTAssertEqual(try CloudSeal.sealWith(fresh, kind: CloudFormat.kindIndex, id: id, metaBlock: nil, plain: plain), sealed)
             // Moved to another name, it does not open.
@@ -127,7 +128,12 @@ final class WebFixturesTests: XCTestCase {
         XCTAssertEqual(Int(read.maxSeq), stats["maxSeq"] as? Int)
         XCTAssertEqual(read.duplicateSeqs, stats["duplicateSeqs"] as? Int)
         XCTAssertEqual(read.strays, stats["strays"] as? Int)
-        XCTAssertEqual(read.badLines, stats["badLines"] as? Int)
+        // docs/CLOUD_DELETE.md section 4.1: by format 2 rules the same bucket has the bad lines of `lines2/repo-format2.json`.
+        let two = try formatTwo()
+        XCTAssertEqual(read.badLines, two.badLines)
+        for w in two.why { XCTAssertEqual(CloudEntry.parseLine(w.line), .malformed, w.line) }
+        XCTAssertTrue(read.raisesMarker, "a line whose v is 2 is in it")
+        XCTAssertTrue(read.deleted.isEmpty)
 
         // Every merged entry, shown or older, is the one the Android merge chose.
         var want: [[String: Any]] = []
@@ -160,5 +166,12 @@ final class WebFixturesTests: XCTestCase {
         let android = CloudEntry.fromJson(Utf8.strict(try CloudFormat.openMeta(master, id: originalId, headerAndMeta: object[...]))!)!
         XCTAssertEqual(CloudEntry.fromJson(String(decoding: android.blockJson(), as: UTF8.self)), android)
         XCTAssertEqual(CloudEntry.fromJson(android.json()), android)
+    }
+
+    /// `vectors/lines2/repo-format2.json`: the values a format 2 reader takes in place of `vectors/repo/expected.json`'s.
+    private func formatTwo() throws -> (badLines: Int, why: [(segment: String, line: String)]) {
+        let f = try Fixtures.json("lines2/repo-format2.json")
+        let why = (f["why"] as! [[String: Any]]).map { (segment: $0["segment"] as! String, line: $0["line"] as! String) }
+        return ((f["stats"] as! [String: Any])["badLines"] as! Int, why)
     }
 }

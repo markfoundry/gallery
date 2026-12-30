@@ -1,6 +1,9 @@
 /// The byte layout of every object in the bucket (docs/CLOUD_BACKUP.md section 4, `CloudFormat.kt`). All integers are big-endian.
 public enum CloudFormat {
     public static let version: UInt8 = 1
+    /// The highest `gcb` of `repo.json` and the highest index line `v` this reader knows (docs/CLOUD_DELETE.md section 4). Everything else stays version 1.
+    public static let markerMax: Int32 = 2
+    public static let lineMax: Int64 = 2
     public static let kindOriginal: UInt8 = 1
     public static let kindThumb: UInt8 = 2
     public static let kindIndex: UInt8 = 3

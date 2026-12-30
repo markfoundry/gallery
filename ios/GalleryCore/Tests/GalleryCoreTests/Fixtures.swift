@@ -5,8 +5,8 @@ import XCTest
 
 /**
  * The Android app's own known answers, made by its format code with fixed keys, salts and ids (`WebFixturesTest.kt`, `WebShareFixturesTest.kt`).
- * `Fixtures/web` is a byte-for-byte copy of the repository's `vectors/repo` and `Fixtures/share` of `vectors/share`, bundled so the tests also run where
- * the source tree is not at hand; `FixtureCopyTests` holds the copy to `vectors/`.
+ * `Fixtures/web` is a byte-for-byte copy of the repository's `vectors/repo`, `Fixtures/share` of `vectors/share` and `Fixtures/lines2` of `vectors/lines2`,
+ * bundled so the tests also run where the source tree is not at hand; `FixtureCopyTests` holds the copy to `vectors/`.
  */
 enum Fixtures {
     static let root = Bundle.module.url(forResource: "Fixtures", withExtension: nil)!

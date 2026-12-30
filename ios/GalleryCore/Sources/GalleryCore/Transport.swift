@@ -91,6 +91,29 @@ enum HTTPDates {
         return ms(y, Int64(mo + 1), d, t[0], t[1], t[2])
     }
 
+    /**
+     * An HTTP-date of RFC 9110 (section 5.6.7), in any of its three forms: `Tue, 29 Dec 2026 10:30:00 GMT`, the obsolete RFC 850 `Tuesday, 29-Dec-26 10:30:00 GMT`
+     * (a two-digit year more than 50 years after [nowYear] is the century before) and asctime `Tue Dec 29 10:30:00 2026`.
+     */
+    static func httpDate(_ text: String, nowYear: Int64) -> Int64? {
+        if let ms = rfc1123(text) { return ms }
+        let p = text.split(separator: " ")
+        let clock = { (t: Substring) -> [Int64]? in
+            let n = t.split(separator: ":", omittingEmptySubsequences: false).map { $0.count == 2 ? Int64($0) : nil }
+            return n.count == 3 && !n.contains(nil) ? n.map { $0! } : nil
+        }
+        if p.count == 4, p[0].hasSuffix(","), p[3] == "GMT", let t = clock(p[2]) {
+            let dmy = p[1].split(separator: "-", omittingEmptySubsequences: false)
+            guard dmy.count == 3, dmy[2].count == 2, let d = Int64(dmy[0]), let mo = months.firstIndex(of: String(dmy[1])), let yy = Int64(dmy[2]) else { return nil }
+            let y = 2000 + yy > nowYear + 50 ? 1900 + yy : 2000 + yy
+            return ms(y, Int64(mo + 1), d, t[0], t[1], t[2])
+        }
+        if p.count == 5, !p[0].hasSuffix(","), let mo = months.firstIndex(of: String(p[1])), let d = Int64(p[2]), let t = clock(p[3]), p[4].count == 4, let y = Int64(p[4]) {
+            return ms(y, Int64(mo + 1), d, t[0], t[1], t[2])
+        }
+        return nil
+    }
+
     /// `2026-12-29T10:30:00.000Z` (the fraction is optional and not kept).
     static func iso8601(_ text: String) -> Int64? {
         let u = Array(text.utf8)

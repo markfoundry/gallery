@@ -30,15 +30,17 @@ enum OwnBlock {
 }
 
 /**
- * The weekly check (docs/CLOUD_BACKUP.md section 5, "Reconcile"; `BucketBackupTarget.reconcile`): the index is read and set beside the `o/` listing. An entry whose
- * object is missing or not the length it implies is **lost**; an object no entry names gets its entry **rebuilt** from its own block, at most [adoptAtMost] per
- * run, in the bucket's order after the last one an unfinished check looked at; strays are counted. Its findings are kept in the state.
+ * The weekly check (docs/CLOUD_BACKUP.md section 5, "Reconcile"; `BucketBackupTarget.reconcile`): the index is read and set beside the `o/` listing. A live entry
+ * whose object is missing or not the length it implies is **lost**; an object no entry names gets its entry **rebuilt** from its own block, at most
+ * [adoptAtMost] per run, in the bucket's order after the last one an unfinished check looked at; strays are counted. Its findings are kept in the state.
+ * **An id a tombstone decides** (held or due, docs/CLOUD_DELETE.md section 3.6) is neither lost, however its object is, nor ever adopted.
  */
 struct WeeklyCheck {
     static let adoptAtMost = 500
 
     struct Found {
         let objects: [String: Int64]
+        let read: IndexRead
         let lost: Set<String>
         let damaged: Int
         let adopted: Int
@@ -64,8 +66,8 @@ struct WeeklyCheck {
         if strays != Strays() || read.duplicateSeqs > 0 {
             Log.warn("WeeklyCheck.run: segments sharing a number=\(read.duplicateSeqs), strays under x/=\(strays.segments), o/=\(strays.objects), t/=\(strays.thumbnails)")
         }
-        let named = Set(read.entries.map(\.id))
-        let lost = Set(read.entries.filter { objects[$0.id] != CloudFormat.objectLength(CloudFormat.kindOriginal, $0.size) }.map(\.id))
+        let named = Set(read.entries.map(\.id)).union(read.deleted.keys)
+        let lost = Set(read.live.filter { objects[$0.id] != CloudFormat.objectLength(CloudFormat.kindOriginal, $0.size) }.map(\.id))
         // Only a full entry counts as indexed: a file found again this run writes its full entry over a rebuilt one.
         index.seed(read.entries.filter { !$0.rebuilt }.map(\.id))
         let from = state.adoptedUpTo
@@ -78,7 +80,7 @@ struct WeeklyCheck {
         // A segment that does not open also leaves a gap, so the larger of the two is the damage, not their sum.
         let damaged = max(read.unreadable, read.gaps.count) + read.badLines
         try state.setReconciled(clock.nowMs(), nextSeq: read.maxSeq + 1, lost: lost.sorted(), damaged: damaged, done: todo.count <= adoptAtMost, adoptedUpTo: batch.last ?? "")
-        return Found(objects: objects, lost: lost, damaged: damaged, adopted: adopted, strays: strays)
+        return Found(objects: objects, read: read, lost: lost, damaged: damaged, adopted: adopted, strays: strays)
     }
 
     /// An object no entry names: its block says what it is; one of someone else's, one that does not open, or one not the length its block says is left alone.

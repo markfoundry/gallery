@@ -80,8 +80,8 @@ final class CloudEntryTests: XCTestCase {
             CloudEntry(id: hexId, name: "a", folder: "", mime: "", size: 3, modifiedMs: 0, takenMs: 0, width: 0, height: 0, privateFolder: false, sha256: nil, thumbnail: false, atMs: 0)
         )
         // A line of a newer format is skipped whatever its fields look like.
-        XCTAssertEqual(CloudEntry.parseLine("{\"v\":2,\"id\":5,\"n\":null}"), .newer)
-        XCTAssertNil(CloudEntry.fromJson(line([("v", "2")])))
+        XCTAssertEqual(CloudEntry.parseLine("{\"v\":3,\"id\":5,\"n\":null}"), .newer)
+        XCTAssertNil(CloudEntry.fromJson(line([("v", "3")])))
     }
 
     func testATextThatIsNotStrictJsonIsDamageInALineAndAHeader() {
@@ -197,9 +197,26 @@ final class CloudEntryTests: XCTestCase {
     }
 
     func testTheGoodLinesOfASegmentWithDamagedLinesAreKeptAndTheDamageIsCounted() {
-        let seg = CloudEntry.parseSegment(segment("{\"seg\":1,\"seq\":2}", entry().json(), "not json", line([("n", "5")]), line([("id", q(String(repeating: "c", count: 64)))]), "{\"v\":2,\"x\":1}"))!
+        let seg = CloudEntry.parseSegment(segment("{\"seg\":1,\"seq\":2}", entry().json(), "not json", line([("n", "5")]), line([("id", q(String(repeating: "c", count: 64)))]), "{\"v\":3,\"x\":1}"))!
         XCTAssertEqual(seg.entries.count, 2)
         XCTAssertEqual(seg.malformed, 2, "a line of a newer format is skipped on purpose and is not damage")
+    }
+
+    /// docs/CLOUD_DELETE.md sections 3.2, 3.5 and 4: a tombstone, an unknown kind, a damaged tombstone and a `v` 3 line raise the marker; a `v` written 2.0 does not.
+    func testASegmentKeepsItsTombstonesAndCountsDamagedNewerAndMarkerRaisingLines() {
+        let a = String(repeating: "a", count: 64)
+        let tomb = "{\"v\":2,\"k\":\"del\",\"id\":\"\(a)\",\"at\":5,\"pa\":9}"
+        let seg = CloudEntry.parseSegment(segment(
+            "{\"seg\":1,\"seq\":2}", entry().json(), tomb, "{\"v\":2,\"k\":\"move\"}", "{\"v\":2,\"k\":\"del\",\"id\":\"\(a)\",\"at\":5}", "{\"v\":2.0,\"k\":\"del\"}", "{\"v\":3}"
+        ))!
+        XCTAssertEqual(seg.entries, [entry()])
+        XCTAssertEqual(seg.tombstones, [Tombstone(id: a, atMs: 5, purgeAfterMs: 9)])
+        XCTAssertEqual(seg.malformed, 2, "the damaged tombstone and the version written 2.0")
+        XCTAssertEqual(seg.damagedTombstones, 1)
+        XCTAssertEqual(seg.newer, 2)
+        XCTAssertEqual(seg.markerRaising, 4)
+        XCTAssertEqual(CloudEntry.parseLine(tomb), .tombstone(Tombstone(id: a, atMs: 5, purgeAfterMs: 9)))
+        XCTAssertNil(CloudEntry.fromJson(tomb), "a tombstone is not an entry")
     }
 
     func testALineIsBlankOnlyWhenItHoldsNothingButAsciiSpaceTabAndReturnAndLinesEndOnlyAtNewLine() {

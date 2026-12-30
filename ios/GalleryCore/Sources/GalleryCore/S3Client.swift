@@ -53,6 +53,8 @@ public final class S3Client {
     private let sleep: (Int64) -> Void
     private let maxTries: Int
     private var skewMs: Int64 = 0
+    /// The writer clock of format 2: this bucket's `Date`, kept from every response.
+    public let bucketClock: BucketClock
     private var putAt: [String: Int64] = [:]
     private var disputed: (md5: String, etag: String)?
 
@@ -63,8 +65,9 @@ public final class S3Client {
 
     public init(
         address: BucketAddress, access: @escaping () throws -> BucketCredentials, transport: Transport, clock: Clock, consent: @escaping () -> Bool, stop: StopSignal,
-        sleep: @escaping (Int64) -> Void = { Thread.sleep(forTimeInterval: Double($0) / 1000) }, maxTries: Int = 5
+        sleep: @escaping (Int64) -> Void = { Thread.sleep(forTimeInterval: Double($0) / 1000) }, maxTries: Int = 5, bucketClock: BucketClock = BucketClock()
     ) {
+        self.bucketClock = bucketClock
         self.address = address
         self.access = access
         self.transport = transport
@@ -101,6 +104,7 @@ public final class S3Client {
                                 payloadSha256: hash, amzDate: SigV4.amzDate(ms: signingNowMs))
         let r = try transport.send(HTTPRequest(method: call.method, url: url, headers: call.headers + signed.headers + [("User-Agent", Self.userAgent)], body: call.body,
                                                limit: max(call.limit, 4096)))
+        bucketClock.saw(date: r.header("Date"))
         if (300...399).contains(r.status) { throw NetError.redirect(r.status) }
         return r
     }

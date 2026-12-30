@@ -70,24 +70,54 @@ public struct CloudEntry: Equatable, Sendable {
 
     public enum Line: Equatable {
         case entry(CloudEntry)
-        /// A line of a newer format: skipped, never guessed at, and not damage.
+        /// A format 2 line that deletes an id from the backup (docs/CLOUD_DELETE.md section 3.1).
+        case tombstone(Tombstone)
+        /// A line of a newer format, or a `v` 2 line of a kind this reader does not know: skipped, never guessed at, and not damage.
         case newer
         /// Not JSON, without `id`, `n` or `s`, or a field of the wrong type: damage.
         case malformed
+        /// A `v` 2 line of kind `del` that fails rule 7 of docs/CLOUD_DELETE.md section 3.2: damage, counted also on its own, and it deletes nothing.
+        case damagedTombstone
+
+        public var isDamage: Bool { self == .malformed || self == .damagedTombstone }
     }
 
     private struct Damaged: Error {}
 
     public static func parseLine(_ line: String) -> Line {
         guard let o = StrictJson.object(line) else { return .malformed }
-        return entry(of: o)
+        return classify(o)
+    }
+
+    /**
+     * docs/CLOUD_DELETE.md section 3.2, the first rule that fits deciding: a `v` that is not a whole number of 64 bits is damage, one above 2 is newer, one of 1
+     * or less (or none) is a version 1 entry whatever its `k`, and a `v` 2 line is a tombstone when its `k` is exactly `del`, a newer kind for any other string,
+     * and damage without a string `k`.
+     */
+    static func classify(_ o: JSONObject) -> Line {
+        let v: Int64
+        switch o["v"] {
+        case nil: v = 1
+        case .integer(let n)?: v = n
+        default: return .malformed
+        }
+        if v > CloudFormat.lineMax { return .newer }
+        if v <= Int64(CloudFormat.version) { return entry(of: o) }
+        guard case .string(let k)? = o["k"] else { return .malformed }
+        // Compared as bytes: Swift's own equality would take a canonically equivalent spelling for the kind.
+        guard k.utf8.elementsEqual(Tombstone.kind.utf8) else { return .newer }
+        return Tombstone.of(o).map(Line.tombstone) ?? .damagedTombstone
+    }
+
+    /// docs/CLOUD_DELETE.md section 4: a line whose `v` is an integer of 2 or more, whatever its verdict, makes a repair write a marker of 2.
+    static func raisesMarker(_ o: JSONObject) -> Bool {
+        if case .integer(let v)? = o["v"] { return v >= 2 }
+        return false
     }
 
     /// Types are looked at, never coerced: a number with a fraction or an exponent, or past 64 bits, is not a whole number.
     static func entry(of o: JSONObject) -> Line {
         do {
-            let v = try whole(o, "v") ?? 1
-            if v > Int64(CloudFormat.version) { return .newer }
             guard let id = try text(o, "id"), isId(id), let name = try text(o, "n"), let size = try whole(o, "s"), size >= 0 else { throw Damaged() }
             let sha: String?
             if o["h256"] == nil || o["h256"] == .null {
@@ -142,7 +172,7 @@ public struct CloudEntry: Equatable, Sendable {
     /// 64 lower-case hex characters.
     static func isId(_ text: String) -> Bool { text.utf8.count == 64 && Bytes.fromHex(text) != nil }
 
-    /// The entry of [line], or nil for a newer line and a damaged one.
+    /// The entry of [line], or nil for a tombstone, a newer line and a damaged one.
     public static func fromJson(_ line: String) -> CloudEntry? {
         if case .entry(let e) = parseLine(line) { return e }
         return nil
@@ -173,12 +203,31 @@ public struct CloudEntry: Equatable, Sendable {
         return Bytes.utf8(head + "\n") + lines(entries)
     }
 
-    /// A segment as read: its number, the numbers it replaces, its entries, and how many of its lines were damage (the good ones are kept).
+    /// A segment as read: its number, the numbers it replaces, its entries and tombstones, and how many of its lines were damage (the good ones are kept),
+    /// damaged tombstones (part of [malformed]), newer, and of a `v` of 2 or more (docs/CLOUD_DELETE.md sections 3.5 and 4).
     public struct Segment: Equatable {
         public let seq: Int32
         public let replaces: [Int32]
         public let entries: [CloudEntry]
         public let malformed: Int
+        public let tombstones: [Tombstone]
+        public let damagedTombstones: Int
+        public let newer: Int
+        public let markerRaising: Int
+
+        public init(
+            seq: Int32, replaces: [Int32], entries: [CloudEntry], malformed: Int, tombstones: [Tombstone] = [], damagedTombstones: Int = 0, newer: Int = 0,
+            markerRaising: Int = 0
+        ) {
+            self.seq = seq
+            self.replaces = replaces
+            self.entries = entries
+            self.malformed = malformed
+            self.tombstones = tombstones
+            self.damagedTombstones = damagedTombstones
+            self.newer = newer
+            self.markerRaising = markerRaising
+        }
     }
 
     /// A segment's plaintext, or nil when it is **unreadable**: not valid UTF-8, or no first non-blank line that is the header.
@@ -186,10 +235,14 @@ public struct CloudEntry: Equatable, Sendable {
         guard Utf8.isValid(plain) else { return nil }
         let lines = nonBlankLines(plain)
         guard let first = lines.first, let head = StrictJson.object(first), let (seq, replaces) = header(head) else { return nil }
-        let parsed = lines.dropFirst().map(parseLine)
+        let objects = lines.dropFirst().map(StrictJson.object)
+        let parsed = objects.map { $0.map(classify) ?? .malformed }
         return Segment(
             seq: seq, replaces: replaces, entries: parsed.compactMap { if case .entry(let e) = $0 { return e } else { return nil } },
-            malformed: parsed.filter { $0 == .malformed }.count
+            malformed: parsed.filter(\.isDamage).count,
+            tombstones: parsed.compactMap { if case .tombstone(let t) = $0 { return t } else { return nil } },
+            damagedTombstones: parsed.filter { $0 == .damagedTombstone }.count, newer: parsed.filter { $0 == .newer }.count,
+            markerRaising: objects.filter { $0.map(raisesMarker) ?? false }.count
         )
     }
 
