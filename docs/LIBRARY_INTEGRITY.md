@@ -15,7 +15,9 @@ words that are new (for the owner to sign off), and what was decided. The recove
 4. When such files were found the banner says how many, and that the next backup adds them to the list. The next backup run does that
    in its own check, which that finding makes due at once instead of within a week.
 5. When the comparison could not be finished (no network, mobile data not allowed, the bucket stopped answering, more files than one visit
-   reads) the banner says so with Try again, and the screen never shows the list as whole.
+   reads) the banner says so with Try again, the footer says "listed so far" and no total. When another try would read the same files again
+   (more than 20,000 files in no part of the list, or no room on the phone to keep what was read) there is no Try again, and the banner
+   says the next backups add them.
 6. A part of the list that cannot be read is said only while a file may be missing with it. Once every file of the bucket is on the screen,
    the warning goes. The Back up page's "damaged" count follows the same rule after the next check.
 7. Two different photos that share a folder and a name are two tiles. Only the same photo sent twice (the same bytes) is one tile with
@@ -33,6 +35,8 @@ bucket any more" only when the bucket was listed to its end and does not hold it
 | The same, several | 23 items in your bucket are not in the list yet. They are shown here, and the next backup adds them to the list. |
 | Cloud library, banner with Try again, files that could not be shown this visit (one) | 1 item in your bucket is not shown here yet. It is not gone. Try again to read more. |
 | The same, several | 310 items in your bucket are not shown here yet. They are not gone. Try again to read more. |
+| Cloud library, banner with no Try again, files that another visit would not show either (one) | 1 item in your bucket is not shown here yet. It is not gone. The next backups add it to the list. |
+| The same, several | 310 items in your bucket are not shown here yet. They are not gone. The next backups add them to the list. |
 | Cloud library, banner with Try again, the comparison could not be finished | Could not check everything in your bucket. Some items may be missing here; they are not gone. |
 | Cloud library, footer while the list is not known to be whole | 31 items, 48.4 MB listed so far. |
 
@@ -43,7 +47,10 @@ Words that did not change and now show in fewer cases: "Part of the list cannot 
 | Decision | Taken | The other way |
 |---|---|---|
 | Who writes the found entries into the list | The backup, in its next run. The library only shows them, and stays read-only | The library writes a segment itself: one run sooner, and every screen becomes a writer |
-| A file with no hash in the list | Its object is read back and hashed when a file of exactly that size is about to be uploaded | Trust the phone's copy, or match on name, size and the first and last chunk: cheaper, and a wrong match loses a photo |
+| A file with no hash in the list | **Uploaded again** when its time changed (as before this branch), so it gets a full entry and "Free up space" can vouch for it. Reading its object back and hashing it is built and tested, and off | Turn read-back on: no second upload, but the file is then held only by an entry marked rebuilt, which the copy check of Free up space never accepts, so it could never be freed |
+| A lost middle part of the list and Free up space | Back up says no damage once every file has an entry; Free up space still refuses a list with a gap and stays paused (safe) | Write a replacing segment (format review), or let the copy check accept such a gap |
+| More files in no part of the list than one visit reads | The phone keeps up to 20,000 of their records (about 42 MB at most, only in that state), 2,000 more each visit | Keep fewer and read them again each visit |
+| A key store that does not answer at setup | Its own words (restart the phone), never "free up space". No new key is made under the old name, also when no cloud file is kept: the same key seals the Vault | Make a new key when nothing of the cloud backup is kept: would orphan the Vault's files |
 | Photos that share a folder and a name | Never one tile unless the bytes are the same | Also fold an edit under its newer version (same date taken and size in pixels): tidier, and a wrong guess hides a photo |
 | "Damaged" after a repair | Not said once every file of the bucket has an entry | Write a segment that replaces the lost numbers: needs a format review, since no version 1 writer ever wrote one |
 
@@ -73,7 +80,9 @@ Nothing is changed in the strings that already existed (Show the recovery code r
 | Field label | Last 4 characters or all of the code |
 | Buttons | Check, and Cancel (existing word) |
 | Wrong answer, under the field | That is not the recovery code. Look at your copy again. |
-| No code on the phone to compare with, under the field | The recovery code saved on this phone cannot be read, so it cannot be checked here. If you wrote it down, keep that copy safe. |
+| No code on the phone to compare with, under the field | The recovery code saved on this phone cannot be read, so it cannot be checked here. To check your copy, set up the backup again with Change and type the whole code. |
+| Setup, the phone's key store did not answer (`CloudSetupFlow.KEY_STORE_FAILED`), title | Could not keep the key on this phone |
+| The same, body | This phone's key store did not answer. Restart the phone and set up again. The recovery code you wrote down opens this backup. The backup that was running was stopped: Back up now starts it again. |
 
 On a phone with no screen lock the check opens straight at the dialog (no prompt). Showing the code there still says the existing "Set a screen lock on this phone to see the recovery code again."
 
@@ -129,4 +138,17 @@ Keep this sheet private. Anyone who has it and a key for the bucket can open the
 ## 5. Not seen
 
 No screen was looked at on a phone for this. The states have debug scenarios in `DemoCloudLibrary` (`ready-checking`, `ready-repairing`,
-`ready-not-shown`, `ready-could-not-check`, `ready-gaps-whole`).
+`ready-not-shown`, `ready-not-shown-for-now`, `ready-could-not-check`, `ready-gaps-whole`).
+
+## 6. Still open (for the owner)
+
+- **The other readers.** The browser viewer (`sealed-bucket/js`), the iPhone core (Swift) and the Rust core still fold entries by folder and
+  name, and none of them looks at `o/`: two different photos with one name are one tile there, and a file in no part of the list is not
+  shown. Only the Android app has the new rules.
+- **Read-back is off** (section 3): a second upload after a lost part of the list is back, by choice, until the copy check accepts it.
+- **Free up space after a lost middle part** stays paused (section 3). Its words are on its own branch and were not changed here.
+- **A key that is there and cannot be read** fails every setup, now with its own words. Stop using removes the file, never the key.
+- **The reminder card after the phone's key was lost** stays until the backup is set up again with the whole code (the words now say so).
+- **Save as a file after the app was killed behind the picker** leaves an empty file (it is removed when the place allows it): the
+  picker's result comes back to a dialog that is not rebuilt. Moving the picker to the page was not done.
+- **The mobile-data figure** counts the list and the listing pages, not the records of files the list does not name (at most about 4 MB a visit).

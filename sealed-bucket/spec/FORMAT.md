@@ -215,11 +215,11 @@ last byte, and for a file found again after a lost ledger, which is not read aga
 - A line whose `v` is more than 1 is **skipped** by a version 1 reader, never guessed at, whatever else is in it, and is not damage. **A line that is
   not JSON, has no `id`, `n` or `s`, or has a field of the wrong type, is damage**: counted the way an unreadable segment is (below), never skipped silently.
 - **`rb`** (`true`, written only when true) marks an entry that was **rebuilt from an object's own metadata block** because no segment named it: its `n` and `d`
-  may be cut and it has no `h256`. A reader that merges **prefers an entry without `rb`** of the same id whatever the times, and the phone writes a full entry
+  may be cut and, as version 1's phone writes it, it has no `h256` (a writer may add one after reading the object back: the note at the end of this point; a vector line with both is left for the format review, the vectors tree is unchanged). A reader that merges **prefers an entry without `rb`** of the same id whatever the times, and the phone writes a full entry
   over a rebuilt one when it finds the file again (**a rebuilt entry does not count as "indexed" for that file**: the phone's own set of ids it has settled leaves rebuilt entries
   out, in the journal and in the reader's seed, so the full entry of a file found again is still written). A reader that does not know `rb` merges by `at` alone, and a rebuilt entry carries the block's own `at`,
-  not the time it was rebuilt, so it does not win by being new. **A rebuilt entry may be written again with an `h256`** once a phone has read
-  the object back and hashed its content ([LIBRARY_CHECK.md](LIBRARY_CHECK.md) section 4): the hash is of the object's own bytes, and a reader keeps it as it
+  not the time it was rebuilt, so it does not win by being new. **A rebuilt entry may be written again with an `h256`** once a writer has read
+  the object back and hashed its content ([LIBRARY_CHECK.md](LIBRARY_CHECK.md) section 4; built in the Kotlin core and **off in the app**, for the format review to turn on): the hash is of the object's own bytes, and a reader keeps it as it
   keeps any non-null `h256` of that id.
 - **Cutting to fit.** If the metadata block's JSON is over 2046 bytes, `d` is emptied first and then `n` is shortened **8 Unicode code points at a time**
   (never half of a surrogate pair), until it fits. The index segment keeps the entry whole. **A reader checks only that the block's `n` is a prefix of the

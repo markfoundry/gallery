@@ -29,13 +29,28 @@ After a visit has read the list (`LibraryIndex.visit`: unchanged, the same reque
 2. A name that is not an id (a stray) and an object shorter than 2,088 bytes are passed over, as the backup's check passes them over.
 3. **Each object no entry names gets its entry from its own record**: the first 2,088 bytes (the header and the sealed metadata block), one
    ranged read, four at a time. The answer must be a `206` whose `Content-Range` says bytes 0 to 2,087 of the length the listing gave. The block
+   **An answer that is not that range (a `200`, another range, a total that is not a number, another byte count) is a read that failed**, as it
+   is for a chunk: the look ends partial. Only a `Content-Range` of another total is this object's own damage (it is another length than the
+   listing says), and that object is left alone. The block
    must open under this phone's key, name this id, and say the size that makes this length. The entry is marked rebuilt (`rb`) and has no
    hash, so a full entry of the same id always beats it. An object that does not open, or says another id or size, is **left alone** (not
    ours, or damaged) and does not keep the list incomplete: nothing could restore it either.
-4. The rows are merged again with those entries, by the same rules, as one more segment that exists only in memory.
+4. The rows are merged again with those entries, by the same rules, as one more segment that exists only in memory. The merge reads the
+   saved copies of the segments again. **When a segment the visit read cannot be read now** (its saved copy was removed by another reader's
+   listing, or the disk failed), its files are out of the rows while the look counted their objects as named: **the look is then partial**,
+   never complete, and the damage is said.
 5. **Bounds.** At most 2,000 records are read from the bucket in one look (about 4 MB); the names of at most 20,000 unnamed objects are kept.
    What is over is counted as "not shown". The records read are saved on the phone, still sealed, beside the saved segments
-   (`no_backup/cloud-library/h/<id>`, at most 4,096 of them), so the next look asks only for the ones it has not, and goes on.
+   (`no_backup/cloud-library/h/<id>`, at most 20,000 of them, about 42 MB, and only while that many objects are in no segment), so the next
+   look asks only for the ones it has not, and goes on: 20,000 unnamed objects are all shown after ten looks.
+6. **When another look would show no more** (objects past the 20,000 names, or a phone with no room to keep the records), the health says so
+   (`moreToRead` false) and the app offers no Try again: the backup's own check is what adds those, 500 a run.
+7. **The listing itself is bounded** as the listing of `x/` is: 1,000 pages, a token of at most 1,024 characters, and a token seen before
+   ends it. A listing cut that way, or one that failed, is a partial look. What it saw unnamed before it stopped still makes the backup's
+   check due.
+8. **What it costs on mobile data.** The figure the app shows before it asks ("about N MB") is what is saved of the list plus one listing
+   page (about 300 KB) for every 1,000 files of the saved list. The records of unnamed objects (about 2 KB each, at most about 4 MB a look)
+   are not known before the look and are not in the figure.
 
 **The library never writes to the bucket.** It holds only the read-only half of the session.
 
@@ -86,9 +101,12 @@ has the entry written for a file found again after a lost ledger.
 
 **The choice: the hash is computed from the object itself, when it is needed, and never from anything else.**
 
+**Off in the app (`readBackHolders` false), by a second decision below.** What is built and tested:
+
 - When a run with "skip duplicates" on has a file to upload, no hashed entry holds its bytes, and the list has an entry **with no hash of
   exactly the file's size**, the run **reads that object back**: its head, then every chunk, each opened under its own key and counter, and
-  hashes the content. That is a download of the size of the upload it may save. Equal hashes: the file is recorded as a duplicate and nothing
+  hashes the content. That is a download of the object's size (and of a second object of that size when the first is another file), for
+  an upload of that size it may save: it saves room in the bucket, not data. Equal hashes: the file is recorded as a duplicate and nothing
   is uploaded. Either way **the entry is written again with the hash** (`rb` kept, `h256` added), so no run reads the object again and the
   restore can check that file's hash too.
 - Bounds: files of 1 byte to 256 MiB; at most two objects are read back for one file; two chunks (2 MiB) are held at a time.
@@ -102,6 +120,13 @@ has the entry written for a file found again after a lost ledger.
 - *Match on name, size and the first and last chunk.* For a file of up to 2 MiB those two chunks are the whole file, so this is the same
   proof. Above that it is a guess, and a wrong guess skips an upload of a photo the owner may then free from the phone. Reading the whole
   object costs no more than the upload it replaces.
+
+**Why it is off: "Free up space" (feat/free-up-bucket).** Its check of a copy answers "no hash" for every entry marked rebuilt, whatever
+`h256` it carries, and keeps the photo. A file skipped against a read-back object is held only by such an entry, so it could **never be freed
+from the phone**. With read-back off, a file whose time changed after a lost segment is uploaded again under its own id, as before this
+branch: it costs the upload and the room, and the file gets a full entry with its hash and can be freed. **For the owner:** turn read-back
+on once the copy check accepts a rebuilt entry with a hash (the hash is of the object's own bytes, stronger than the uploader's word), or
+leave it off. Drill defect 3 (a second upload after a rebuild) is therefore **still there by choice**.
 
 **For the format review.** An entry with both `"rb":true` and `"h256"` is new for a writer. FORMAT.md's readers keep "any non-null `h256` of
 the same id", and prefer an entry without `rb` whatever the times, so the merged entry is the full one when there is one, with this hash.
@@ -138,17 +163,30 @@ bytes are different files and each is a row. An entry with no hash (or a hash th
 - the drill: two of three segments removed, the library shows 12 of 12, the next run inside the week writes one segment, uploads nothing and
   says no damage; the run after it asks nothing;
 - a hole in the list with an object that cannot be given an entry: still damage;
-- a rebuilt entry and a changed time: read back, 0 uploads, the list learns the hash, the next change reads nothing back;
+- as the app has it (read-back off): a rebuilt entry and a changed time is uploaded again and gets a full entry with its hash;
+- a segment's saved copy removed between the visit and the look: partial, damage said, never complete;
+- a record answered with a 200, a shifted range or a total that is no number: partial; another total: that object left alone;
+- a listing of objects that goes round, sends a token too long, or never ends: cut after 2, 1 and 1,000 pages, partial;
+- 20,150 unnamed objects: all counted as not shown, and no more to read;
+- with read-back on: a rebuilt entry and a changed time: read back, 0 uploads, the list learns the hash, the next change reads nothing back;
 - another file of the same size: uploaded, and the object read back gets its own hash; a damaged object: uploaded, no hash;
 - two different photos with one name: two rows; the same bytes twice: one row and an older copy.
 
-Each rule above was broken on purpose once and its test failed (the list is in the branch's `tmp/progress.md`).
+Most rules above were broken on purpose once and their tests failed (the list is in the branch's `tmp/progress.md`); it is not every
+line of the code. Known not to bite: "a record of another object is accepted" (the block is bound to its id by the cipher, so no test can
+reach the check).
 
 ## 7. Not done
 
 - The other readers (section 5) do not make the look. The iPhone app and the browser viewer still read `x/` only.
 - The look does not mark a row whose object is gone ("lost"): that is still the backup's check.
 - A backup run does not notice a lost segment by itself between its weekly checks; the library's visit is what makes the check due.
-- The 500-objects-a-run limit of the backup's check is unchanged: a bucket whose whole list is gone is shown by the library 2,000 files a
-  look and written back 500 files a run.
+- The 500-objects-a-run limit of the backup's check is unchanged: a bucket whose whole list is gone is shown by the library 2,000 more
+  files each look, up to 20,000 (past that only the backup's check adds them), and written back 500 files a run.
+- **A lost middle segment and "Free up space" (feat/free-up-bucket), for the owner.** After the check has given every object an entry, the
+  backup says no damage (section 3). The gap in the segment numbers stays for ever, because nothing writes a segment that replaces it, and
+  the copy check of "Free up space" refuses a list with any gap. So after such a loss Back up says all is well and Free up space stays
+  paused, and its Try again does not help. It fails safe (nothing is freed). The ways out: write a replacing segment (format review), or
+  let the copy check accept a gap once every object it vouches for has an entry it read itself. Neither is built here.
+- The look's listing failing leaves the backup's check to its week only when nothing unnamed was seen before it failed.
 - Not seen on a phone or against a real provider: fake bucket only.
