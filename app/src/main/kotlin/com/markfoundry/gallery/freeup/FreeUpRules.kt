@@ -48,6 +48,12 @@ data class StorageVolumeInfo(val uuid: String?, val primary: Boolean, val mounte
  */
 data class FreeUpCandidate(val item: MediaItem, val source: BackupSource, val record: BackupRecord, val group: String, val groupSize: Int = 1)
 
+/**
+ * What the phone says now of the bucket that is the backup's destination: the repository's [stamp] for this key and place, or why it
+ * cannot be used ([refusal]: no consent, or the saved key or settings cannot be used). Read through the cloud package, off the main thread.
+ */
+data class BucketPlace(val stamp: String?, val refusal: FreeUpRefusal?)
+
 /** [offer] of the rules: the candidates, and the count of each reason the others stay. */
 data class FreeUpChoice(val candidates: List<FreeUpCandidate>, val kept: Map<KeptReason, Int>, val backedUp: Int)
 
@@ -73,8 +79,8 @@ object FreeUpRules {
      * with the phone, and another app's provider says nothing about where its files are. Whether that volume is mounted now, and
      * not the phone's own, is [volumeRefusal]'s question.
      */
-    fun destinationOf(config: BackupConfig, name: String = config.destName): Pair<FreeUpDestination?, FreeUpRefusal?> {
-        if (isCloud(config.treeUri, config.hasDestination)) return null to FreeUpRefusal.CLOUD_DESTINATION
+    fun destinationOf(config: BackupConfig, name: String = config.destName, bucket: BucketPlace? = null): Pair<FreeUpDestination?, FreeUpRefusal?> {
+        if (isCloud(config.treeUri, config.hasDestination)) return bucketOf(config, name, bucket)
         val tree = config.treeUri ?: return null to FreeUpRefusal.NO_DESTINATION
         if (config.folderOnThisPhone != null || TreeIds.isPhoneStorage(tree)) return null to FreeUpRefusal.ON_THIS_PHONE
         if (TreeIds.authority(tree) != TreeIds.EXTERNAL_STORAGE) return null to FreeUpRefusal.UNKNOWN_STORAGE
@@ -82,6 +88,47 @@ object FreeUpRules {
         if (volume.lowercase(Locale.ROOT) in phoneRoots) return null to FreeUpRefusal.ON_THIS_PHONE
         if (inAndroidFolder(tree)) return null to FreeUpRefusal.IN_ANDROID_FOLDER
         return FreeUpDestination(target = BackupTargetIds.saf(tree), stamp = stampOf(volume), treeUri = tree, name = name, volumeId = volume) to null
+    }
+
+    /**
+     * The bucket of [config] as Free up space checks it (docs/CLOUD_DELETE.md section 11): the cloud target id and the repository's stamp
+     * ([BucketPlace.stamp], as "repo:<stamp>"), no tree and no volume. Without what the phone says of it ([bucket] null, or no stamp) it is
+     * [FreeUpRefusal.CLOUD_DESTINATION]: never a guess.
+     */
+    private fun bucketOf(config: BackupConfig, name: String, bucket: BucketPlace?): Pair<FreeUpDestination?, FreeUpRefusal?> {
+        val target = config.cloudTarget ?: return null to FreeUpRefusal.CLOUD_DESTINATION
+        if (bucket == null) return null to FreeUpRefusal.CLOUD_DESTINATION
+        bucket.refusal?.let { return null to it }
+        val stamp = bucket.stamp?.takeIf { it.isNotBlank() } ?: return null to FreeUpRefusal.CLOUD_DESTINATION
+        return FreeUpDestination(target = target, stamp = BUCKET_STAMP + stamp, treeUri = "", name = name, volumeId = "") to null
+    }
+
+    /** The start of a bucket destination's stamp (a drive's is "vol:"). */
+    const val BUCKET_STAMP = "repo:"
+
+    /**
+     * The order of [FreeUpEngine.refusal] for a bucket (docs/CLOUD_DELETE.md 13.2), each fact asked only when the ones before it passed:
+     * the destination (no consent comes from there), photo access, location access (without it the original bytes cannot be read), the
+     * Vault, a backup or a restore running, an unmetered network, and (when [probe] is given) the bucket's own answer about the key, the
+     * format and the backup it holds. Damage in its list is found when a check reads it ([FreeUpRefusal.BUCKET_LIST_DAMAGED]).
+     */
+    fun bucketRefusalOf(
+        destination: Pair<FreeUpDestination?, FreeUpRefusal?>,
+        photoAccess: () -> Boolean,
+        locationAccess: () -> Boolean,
+        vaultOpen: () -> Boolean,
+        busy: () -> Boolean,
+        unmetered: () -> Boolean,
+        probe: ((FreeUpDestination) -> FreeUpRefusal?)?,
+    ): FreeUpRefusal? {
+        val (dest, why) = destination
+        if (why != null || dest == null) return why ?: FreeUpRefusal.NO_DESTINATION
+        if (!photoAccess()) return FreeUpRefusal.NO_PHOTO_ACCESS
+        if (!locationAccess()) return FreeUpRefusal.LOCATION_ACCESS_OFF
+        if (vaultOpen()) return FreeUpRefusal.VAULT_IMPORT_OPEN
+        if (busy()) return FreeUpRefusal.BACKUP_RUNNING
+        if (!unmetered()) return FreeUpRefusal.BUCKET_OFFLINE
+        return probe?.invoke(dest)
     }
 
     /**
@@ -261,12 +308,13 @@ object FreeUpRules {
         var backedUp = 0
         for (s in sources) {
             val item = byId[s.mediaId] ?: continue
-            val row = ledger[s.key]?.takeIf { it.sizeBytes == s.sizeBytes && it.modifiedMs == s.modifiedMs && it.destPath.isNotBlank() }
+            val any = ledger[s.key]
+            val row = any?.takeIf { it.sizeBytes == s.sizeBytes && it.modifiedMs == s.modifiedMs && it.destPath.isNotBlank() }
             if (row != null) {
                 backedUp++
                 rows[item.id] = s to row
             }
-            reasonOf(item, row?.atMs, records[item.id], facts, options, folders, destination, ageMs, nowMs)?.let { reasons[item.id] = it }
+            reasonOf(item, row?.atMs, any != null, records[item.id], facts, options, folders, destination, ageMs, nowMs)?.let { reasons[item.id] = it }
         }
         // The backup keeps identical files of one name and date once: of the items that share a copy, one may go (the lowest id),
         // and none when the copy already freed another item.
@@ -298,6 +346,7 @@ object FreeUpRules {
     private fun reasonOf(
         item: MediaItem,
         copyAtMs: Long?,
+        hasRow: Boolean,
         record: FreeUpRecord?,
         facts: FreeUpFacts,
         options: FreeUpOptions,
@@ -319,16 +368,19 @@ object FreeUpRules {
             // Taken AND added long enough ago: an old photo received yesterday stays. A date that is not known is not old.
             dated <= 0 || addedMs <= 0 || nowMs - dated < ageMs || nowMs - addedMs < ageMs -> KeptReason.RECENT
             modifiedMs <= 0 || nowMs - modifiedMs < FreeUpLimits.CHANGED_WITHIN_MS -> KeptReason.CHANGED_TODAY
-            copyAtMs == null -> KeptReason.NOT_BACKED_UP_AS_NOW
-            // A copy read back soon after it was written may come from the phone's memory, not the drive (no public call drops it).
-            copyAtMs <= 0 || nowMs - copyAtMs < FreeUpLimits.COPY_SETTLE_MS || copyAtMs >= facts.copiesSettledBeforeMs -> KeptReason.COPY_JUST_WRITTEN
+            // A bucket's words tell a file that changed since its backup from one never backed up; a drive's say both at once.
+            copyAtMs == null -> if (destination.isBucket && hasRow) KeptReason.CHANGED_SINCE_BACKUP else KeptReason.NOT_BACKED_UP_AS_NOW
+            // A copy read back soon after it was written may come from the phone's memory, not the drive (no public call drops it). A
+            // bucket's copy is not read back at all: its entry and its head are read from the bucket now, so the rule is a drive's only.
+            !destination.isBucket && (copyAtMs <= 0 || nowMs - copyAtMs < FreeUpLimits.COPY_SETTLE_MS || copyAtMs >= facts.copiesSettledBeforeMs) -> KeptReason.COPY_JUST_WRITTEN
             item.favorite && !options.includeFavourites -> KeptReason.FAVOURITE
             (facts.privateUnknown || Albums.keyOf(item) in facts.privateFolders) && !options.includePrivate -> KeptReason.PRIVATE_FOLDER
             facts.idDataUnknown || item.id in facts.idData -> KeptReason.ID_DATA
             facts.inUseUnknown || item.id in facts.inUse -> KeptReason.IN_USE
             isRecoveryCopy(item.name) -> KeptReason.RECOVERY_COPY
             item.id in facts.vaultOffered -> KeptReason.VAULT
-            sameVolume(facts.volumes[item.id], destination.volumeId) -> KeptReason.SAME_VOLUME
+            // The volume rules are a drive's: a bucket is on no storage of this phone.
+            !destination.isBucket && sameVolume(facts.volumes[item.id], destination.volumeId) -> KeptReason.SAME_VOLUME
             record != null && record.state in busy -> KeptReason.IN_PROGRESS
             else -> null
         }

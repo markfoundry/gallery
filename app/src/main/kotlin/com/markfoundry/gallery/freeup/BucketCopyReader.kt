@@ -1,0 +1,80 @@
+package com.markfoundry.gallery.freeup
+
+import com.markfoundry.gallery.actions.Fingerprint
+import com.markfoundry.gallery.backup.TargetUnavailable
+
+/** What a bucket session found for one object ([BucketSession.verify]). Only [Whole] can make an item verified. */
+sealed interface BucketRead {
+    /** A live entry with this size and hash, not rebuilt, in an index read whole now, and the object's head read now. */
+    data class Whole(val print: Fingerprint) : BucketRead
+
+    /** No live entry names the object, it is not in the bucket, or the last backup check found it missing. */
+    data object Missing : BucketRead
+
+    /** The entry says another size. */
+    data class OtherSize(val size: Long) : BucketRead
+
+    /** The object's head is another file's: another length, a block that does not open under this key, or of another id. */
+    data object NotSame : BucketRead
+
+    /** The entry has no checksum (found again after a lost ledger). */
+    data object NoHash : BucketRead
+
+    /** Not known: the network, an answer that cannot be used. */
+    data object NotChecked : BucketRead
+}
+
+/**
+ * One read-only session of the bucket for a check or a move (docs/CLOUD_DELETE.md section 11), made by [BucketCopies] over the package's
+ * `CopyCheck`: the marker, the key object and the whole index were read when it was made. It never writes to the bucket.
+ */
+interface BucketSession {
+    /** The copy at [objectPath] (`o/<id>`) of a file of [size] bytes (guards 3, 5 and 6 of section 12.1). */
+    fun verify(objectPath: String, size: Long): BucketRead
+
+    /** The look before a move and after it: the new segments read, then a `HEAD` of each object with the exact length its size makes. */
+    fun look(expected: Map<String, Fingerprint>): Map<String, CopyLook>
+
+    /** The phone is still on an unmetered network (the check uses no other). */
+    fun unmetered(): Boolean
+
+    /** Ends every request of the session and wipes its keys. */
+    fun close()
+}
+
+/**
+ * The bucket's side of a check and a move ([CopyReader] for a bucket destination): [BucketRead.Whole] becomes [CopyRead.Read] with the
+ * entry's size and hash, so the checker's comparison with the phone's original decides, as it does for a drive's copy read in full.
+ * Every other answer keeps the photo: [BucketRead.NoHash] is [CopyRead.NoChecksum], [BucketRead.NotSame] is a copy of another size
+ * (-1: no length is known of it), the rest as named. Leaving an unmetered network ends the check ([TargetUnavailable]). It reads only.
+ */
+class BucketCopyReader(override val destination: FreeUpDestination, private val session: BucketSession) : CopyReader, HashedLook, AutoCloseable {
+    override fun prepare() {
+        if (!session.unmetered()) throw TargetUnavailable("not on an unmetered network")
+    }
+
+    override fun read(destPath: String, expectedSize: Long, stop: () -> Boolean): CopyRead {
+        if (stop()) return CopyRead.Stopped
+        if (!session.unmetered()) throw TargetUnavailable("not on an unmetered network")
+        return when (val r = session.verify(destPath, expectedSize)) {
+            // The name is the object's own (its id), so the record keeps `o/<id>` as its copy's path.
+            is BucketRead.Whole -> CopyRead.Read(r.print, destPath.substringAfterLast('/'))
+            BucketRead.Missing -> CopyRead.Missing
+            is BucketRead.OtherSize -> CopyRead.OtherSize(r.size)
+            BucketRead.NotSame -> CopyRead.OtherSize(-1)
+            BucketRead.NoHash -> CopyRead.NoChecksum
+            BucketRead.NotChecked -> CopyRead.NotChecked
+        }
+    }
+
+    /** Without the hashes nothing is proved: every copy is "not checked". The mover asks [lookHashed]. */
+    override fun look(copies: Map<String, Long>): Map<String, CopyLook> = copies.mapValues { CopyLook.NOT_CHECKED }
+
+    override fun lookHashed(copies: Map<String, Fingerprint>): Map<String, CopyLook> {
+        if (!session.unmetered()) throw TargetUnavailable("not on an unmetered network")
+        val looks = session.look(copies)
+        return copies.keys.associateWith { looks[it] ?: CopyLook.NOT_CHECKED }
+    }
+
+    override fun close() = session.close()
+}

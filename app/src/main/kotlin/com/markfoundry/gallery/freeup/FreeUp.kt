@@ -78,7 +78,14 @@ internal class FreeUpService(private val app: Context) : FreeUpEngine {
 
     private val now: Long get() = System.currentTimeMillis()
 
-    fun destination(): Pair<FreeUpDestination?, FreeUpRefusal?> = FreeUpRules.destinationOf(BackupStores.config(app).flow.value)
+    /** The backup's destination now: a drive's tree, or a bucket with its repository's stamp ([BucketCopies.place], no request). */
+    fun destination(): Pair<FreeUpDestination?, FreeUpRefusal?> {
+        val config = BackupStores.config(app).flow.value
+        return FreeUpRules.destinationOf(config, bucket = if (config.isCloud) BucketCopies.place(app) else null)
+    }
+
+    /** The backup goes to a bucket now. */
+    private fun toBucket(): Boolean = BackupStores.config(app).flow.value.isCloud
 
     /**
      * The storage volumes Android lists now (cards and USB drives included, mounted or not); null when it does not answer (no storage
@@ -107,7 +114,7 @@ internal class FreeUpService(private val app: Context) : FreeUpEngine {
      * [refusal], blocking. The destination's volume must be mounted now and not the phone's own ([FreeUpRules.volumeRefusal]); with
      * [askDrive] the drive's root is also asked once whether it answers; it is never listed.
      */
-    fun refusalNow(askDrive: Boolean = true): FreeUpRefusal? = FreeUpRules.refusalOf(
+    fun refusalNow(askDrive: Boolean = true): FreeUpRefusal? = if (toBucket()) bucketRefusalNow(askDrive) else FreeUpRules.refusalOf(
         destination(),
         volume = ::volumeNow,
         photoAccess = { MediaAccess.current(app) != Access.NONE },
@@ -117,6 +124,21 @@ internal class FreeUpService(private val app: Context) : FreeUpEngine {
         vaultOpen = { VaultImportHold.isOpen(app) || VaultInbox.shared.count.value > 0 },
         backupRunning = ::backupRunning,
         reachable = if (askDrive) ({ DriveSource.isReachable(app, it.treeUri) }) else null,
+    )
+
+    /**
+     * [refusalNow] for a bucket (docs/CLOUD_DELETE.md 13.2): no consent, photo access, location access, the Vault, a backup or a restore
+     * running, an unmetered network; with [askBucket] the bucket's own answer about the key, the format and the backup it holds (`repo.json`
+     * and `k`, no index). Damage in the list is found by the check itself.
+     */
+    private fun bucketRefusalNow(askBucket: Boolean): FreeUpRefusal? = FreeUpRules.bucketRefusalOf(
+        destination(),
+        photoAccess = { MediaAccess.current(app) != Access.NONE },
+        locationAccess = { local.canReadOriginals },
+        vaultOpen = { VaultImportHold.isOpen(app) || VaultInbox.shared.count.value > 0 },
+        busy = { backupRunning() || FreeUpScheduler.restoreWorkRunning(app) },
+        unmetered = { BucketCopies.unmetered(app) },
+        probe = if (askBucket) ({ BucketCopies.probe(app) }) else null,
     )
 
     /** [FreeUpRules.volumeRefusal] now, noting an unplug when Android's answer shows one ([FreeUpRules.unplugSeen]). */
@@ -140,6 +162,8 @@ internal class FreeUpService(private val app: Context) : FreeUpEngine {
     fun current(): Pair<FreeUpDestination?, FreeUpRefusal?> {
         val (dest, why) = destination()
         if (dest == null) return null to why
+        // A bucket has no volume: its stamp says whether it is still the same repository; the network is the session's to judge.
+        if (dest.isBucket) return dest to null
         val volume = volumeNow(dest)
         return if (volume == null) dest to null else null to volume
     }
@@ -166,7 +190,7 @@ internal class FreeUpService(private val app: Context) : FreeUpEngine {
 
     override suspend fun offer(options: FreeUpOptions): FreeUpOffer? = withContext(Dispatchers.IO) {
         // The numbers come from the ledger and the library: the drive is not woken for them.
-        if (refusalNow(askDrive = false).let { it != null && it != FreeUpRefusal.NOT_CONNECTED }) return@withContext null
+        if (refusalNow(askDrive = false).let { it != null && !it.offline }) return@withContext null
         val dest = destination().first ?: return@withContext null
         val choice = choice(options) ?: return@withContext null
         val t = now
@@ -207,8 +231,11 @@ internal class FreeUpService(private val app: Context) : FreeUpEngine {
 
     override suspend fun summary(): FreeUpSummary = withContext(Dispatchers.IO) { FreeUpCounts.summary(store.all(), destination().first, now) }
 
-    private fun mover(dest: FreeUpDestination, offered: Map<Long, Int>? = null) = FreeUpMover(
-        store, local, DriveCopies.reader(app, dest), FreeUpRunning.global,
+    /** The reader of [dest]'s copies when none is read: a drive's (it reads only when asked), or none for a bucket (its session is opened by [move]). */
+    private fun readerOf(dest: FreeUpDestination): CopyReader = if (dest.isBucket) NoCopies(dest) else DriveCopies.reader(app, dest)
+
+    private fun mover(dest: FreeUpDestination, offered: Map<Long, Int>? = null, copies: CopyReader = readerOf(dest)) = FreeUpMover(
+        store, local, copies, FreeUpRunning.global,
         elapsed = SystemClock::elapsedRealtime, sent = sent, current = ::current, offered = offered,
     )
 
@@ -228,18 +255,37 @@ internal class FreeUpService(private val app: Context) : FreeUpEngine {
             Log.w(TAG, "move: the library or the backup's list could not be read, nothing moves")
             return@withContext MoveResult(MoveEnd.NOTHING_TO_MOVE)
         }
-        mover(dest, choice.candidates.associate { it.item.id to it.groupSize }).move(requests, stop, progress).also {
-            store.compact()
-            Log.i(TAG, "move: ended ${it.end}, moved ${it.moved}, not moved ${it.notMoved}, changed ${it.changed}, in use ${it.inUse}, put back ${it.putBack}, waiting ${it.waiting}")
+        val offered = choice.candidates.associate { it.item.id to it.groupSize }
+        val bucket = if (dest.isBucket) {
+            // The bucket's session for this move: the whole index read now, for the copies of the checked records (guards 4 and 6).
+            when (val opened = BucketCopies.open(app, dest, store.of(dest.target).map { it.destPath }.toSet())) {
+                is BucketCopies.Opened.Refused -> {
+                    Log.i(TAG, "move: the bucket cannot be checked now, ${opened.refusal}")
+                    return@withContext MoveResult(endOf(opened.refusal))
+                }
+                is BucketCopies.Opened.Ready -> BucketCopyReader(dest, opened.session)
+            }
+        } else {
+            null
+        }
+        try {
+            mover(dest, offered, bucket ?: readerOf(dest)).move(requests, stop, progress).also {
+                store.compact()
+                Log.i(TAG, "move: ended ${it.end}, moved ${it.moved}, not moved ${it.notMoved}, changed ${it.changed}, in use ${it.inUse}, put back ${it.putBack}, waiting ${it.waiting}, copy gone ${it.copyGone}")
+            }
+        } finally {
+            bucket?.close()
         }
     }
 
     private fun endOf(refusal: FreeUpRefusal?): MoveEnd = when (refusal) {
         FreeUpRefusal.LOCATION_ACCESS_OFF, FreeUpRefusal.NO_PHOTO_ACCESS -> MoveEnd.LOCATION_ACCESS_LOST
-        FreeUpRefusal.NOT_CONNECTED, FreeUpRefusal.NO_GRANT -> MoveEnd.DESTINATION_GONE
+        FreeUpRefusal.NOT_CONNECTED, FreeUpRefusal.NO_GRANT, FreeUpRefusal.BUCKET_OFFLINE, FreeUpRefusal.BUCKET_UNREACHABLE -> MoveEnd.DESTINATION_GONE
         FreeUpRefusal.VAULT_IMPORT_OPEN, FreeUpRefusal.BACKUP_RUNNING -> MoveEnd.BUSY
         FreeUpRefusal.NO_DESTINATION, FreeUpRefusal.ON_THIS_PHONE, FreeUpRefusal.UNKNOWN_STORAGE, FreeUpRefusal.IN_ANDROID_FOLDER,
-        FreeUpRefusal.CLOUD_DESTINATION, null -> MoveEnd.DESTINATION_CHANGED
+        FreeUpRefusal.CLOUD_DESTINATION, FreeUpRefusal.BUCKET_NO_CONSENT, FreeUpRefusal.BUCKET_WRONG_KEY, FreeUpRefusal.BUCKET_NEWER_FORMAT,
+        FreeUpRefusal.BUCKET_OTHER_BACKUP, FreeUpRefusal.BUCKET_REPOSITORY_DAMAGED, FreeUpRefusal.BUCKET_LIST_DAMAGED, null,
+        -> MoveEnd.DESTINATION_CHANGED
     }
 
     private fun settle(dest: FreeUpDestination?): RecoveryOutcome {
@@ -305,6 +351,8 @@ internal class FreeUpService(private val app: Context) : FreeUpEngine {
 
     override suspend fun backUpAgain(): Int = withContext(Dispatchers.IO) {
         val dest = destination().first ?: return@withContext 0
+        // A bucket's copy of an unchanged file has the same name: a backup would find it there again, not make a new one beside it.
+        if (dest.isBucket) return@withContext 0
         val n = try {
             BackUpAgain.forget(BackupStores.ledger(app), store.all(), dest)
         } catch (e: LedgerFull) {
@@ -350,7 +398,8 @@ internal class FreeUpService(private val app: Context) : FreeUpEngine {
         val gone = notOurs.mapTo(HashSet()) { it.storeKey }
         val records = asked.filter { it.storeKey !in gone }
         val named = destination().first
-        val looks = if (!look) null else current().first?.let { dest ->
+        // A bucket's copies are looked at only by a check of its whole list: the confirm says they were not looked at now.
+        val looks = if (!look) null else current().first?.takeIf { !it.isBucket }?.let { dest ->
             FreeUpCounts.trashCopies(records, ids, dest, rows).takeIf { it.isNotEmpty() }?.let { lookAt(dest, it) }
         }
         return FreeUpCounts.trashNote(records, ids, named, looks, rows)

@@ -33,6 +33,14 @@ interface CopyReader {
     fun look(copies: Map<String, Long>): Map<String, CopyLook>
 }
 
+/**
+ * A [CopyReader] that knows each copy's hash without reading it (a bucket's index): the mover's looks give it what each copy was
+ * checked as (path to size and SHA-256), and it compares the hash too. Its plain [CopyReader.look] proves nothing.
+ */
+interface HashedLook {
+    fun lookHashed(copies: Map<String, Fingerprint>): Map<String, CopyLook>
+}
+
 /** What [CopyReader.read] found. Only [Read] can make an item verified, and only when [Read.print] equals the original's. */
 sealed interface CopyRead {
     /** The copy as read in full: its length and SHA-256, and the name the drive lists it under. */
@@ -47,12 +55,24 @@ sealed interface CopyRead {
     /** The folder could not be listed or the file could not be opened or read to its end. */
     data object NotChecked : CopyRead
 
+    /** A bucket only: the copy's index entry has no checksum to compare with (found again after a lost ledger). */
+    data object NoChecksum : CopyRead
+
     /** [CopyReader.read]'s stop said so mid-read. */
     data object Stopped : CopyRead
 }
 
 /** What [CopyReader.look] found for one copy. */
 enum class CopyLook { THERE, MISSING, OTHER_SIZE, NOT_CHECKED }
+
+/** [NoDrive] for a bucket destination: it keeps [destination] for the mover's records and reads nothing (Put them back reads no copy). */
+internal class NoCopies(override val destination: FreeUpDestination) : CopyReader {
+    override fun prepare() = throw TargetUnavailable("no session")
+
+    override fun read(destPath: String, expectedSize: Long, stop: () -> Boolean): CopyRead = CopyRead.NotChecked
+
+    override fun look(copies: Map<String, Long>): Map<String, CopyLook> = copies.mapValues { CopyLook.NOT_CHECKED }
+}
 
 /**
  * A reader with no drive behind it, for what needs no copy: Put them back and the restore of a photo that changed while it was

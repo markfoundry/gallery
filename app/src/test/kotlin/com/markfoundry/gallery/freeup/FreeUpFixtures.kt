@@ -301,6 +301,63 @@ class FakeCopies(override val destination: FreeUpDestination = DEST) : CopyReade
     }
 }
 
+/**
+ * A bucket session over a map of object paths (`o/<id>`) to the bytes the bucket's entry was made of ([BucketSession]): [verify]
+ * answers [BucketRead.Whole] with their size and hash, or what [answers] says for a path; [lookAnswers] the same for [look].
+ * [metered] is the phone off an unmetered network. Counts every verify and look; never writes anything anywhere.
+ */
+class FakeBucketSession : BucketSession {
+    val copies = HashMap<String, ByteArray>()
+    val answers = HashMap<String, BucketRead>()
+    val lookAnswers = HashMap<String, CopyLook>()
+    var metered = false
+    var meteredAfterVerifies: Int? = null
+    var closed = false
+    val verifies = mutableListOf<String>()
+    val looks = mutableListOf<Map<String, Fingerprint>>()
+
+    /** Runs once at the next look, before it answers: something that happens in the bucket meanwhile. */
+    var onLook: (() -> Unit)? = null
+
+    override fun verify(objectPath: String, size: Long): BucketRead {
+        verifies += objectPath
+        meteredAfterVerifies?.let { if (verifies.size >= it) metered = true }
+        answers[objectPath]?.let { return it }
+        val b = copies[objectPath] ?: return BucketRead.Missing
+        if (b.size.toLong() != size) return BucketRead.OtherSize(b.size.toLong())
+        return BucketRead.Whole(Fingerprint.of(ByteArrayInputStream(b)))
+    }
+
+    override fun look(expected: Map<String, Fingerprint>): Map<String, CopyLook> {
+        onLook?.let {
+            onLook = null
+            it()
+        }
+        looks += expected
+        return expected.mapValues { (p, want) ->
+            lookAnswers[p] ?: when {
+                copies[p] == null -> CopyLook.MISSING
+                Fingerprint.of(ByteArrayInputStream(copies.getValue(p))) != want -> CopyLook.OTHER_SIZE
+                else -> CopyLook.THERE
+            }
+        }
+    }
+
+    override fun unmetered(): Boolean = !metered && !closed
+
+    override fun close() {
+        closed = true
+    }
+
+    companion object {
+        /** A bucket destination: the cloud target id, the repository's stamp, no tree and no volume. */
+        val DEST = FreeUpDestination(target = "cloud:s3.example.invalid/photos/", stamp = "repo:" + "ab".repeat(32), treeUri = "", name = "Holiday bucket", volumeId = "")
+
+        /** The object path a backup to a bucket records for [item] (any 64 lower-case hex characters will do here). */
+        fun pathOf(id: Long): String = "o/" + "%064x".format(id)
+    }
+}
+
 /** The ledger row and source of [item] as the backup would have written them, with its copy at [destPath]. */
 fun backedUp(item: MediaItem, destPath: String = "2025/11/${item.name}"): Pair<BackupSource, BackupRecord> {
     val key = item.relativePath + item.name

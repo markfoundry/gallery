@@ -136,7 +136,8 @@ class FreeUpChecker(
             LocalRead.NotRead -> return noMatch(checking, FreeUpWhy.PHOTO_NOT_READ)
         }
         val seen = checking.copy(sizeBytes = row.sizeBytes, modifiedMs = row.modifiedSec * 1000, generation = row.generation, volume = row.volume)
-        if (FreeUpRules.sameVolume(row.volume, dest.volumeId)) return noMatch(seen, FreeUpWhy.SAME_VOLUME)
+        // A bucket has no volume on this phone: the volume rules are a drive's.
+        if (!dest.isBucket && FreeUpRules.sameVolume(row.volume, dest.volumeId)) return noMatch(seen, FreeUpWhy.SAME_VOLUME)
         // The ledger row describes the photo as it is now, or the copy is of something else.
         if (row.sizeBytes != c.record.sizeBytes || row.modifiedSec * 1000 != c.record.modifiedMs) return noMatch(seen, FreeUpWhy.NOT_BACKED_UP_AS_NOW)
         val copy = try {
@@ -149,6 +150,7 @@ class FreeUpChecker(
             CopyRead.Missing -> return noMatch(seen, FreeUpWhy.COPY_MISSING)
             is CopyRead.OtherSize -> return noMatch(seen, FreeUpWhy.COPY_DIFFERENT)
             CopyRead.NotChecked -> return noMatch(seen, FreeUpWhy.COPY_NOT_CHECKED)
+            CopyRead.NoChecksum -> return noMatch(seen, FreeUpWhy.NO_CHECKSUM)
             CopyRead.Stopped -> throw End(CheckEnd.STOPPED)
         }
         if (copied.size != print.size || copied.sha256 != print.sha256) return noMatch(seen, FreeUpWhy.COPY_DIFFERENT)

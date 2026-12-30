@@ -26,6 +26,7 @@ import com.markfoundry.gallery.backup.BackupPass
 import com.markfoundry.gallery.backup.BackupStores
 import com.markfoundry.gallery.backup.BackupThrottle
 import com.markfoundry.gallery.backup.VaultImportHold
+import com.markfoundry.gallery.backup.cloud.restore.RestoreScheduler
 import com.markfoundry.gallery.log.Log
 import com.markfoundry.gallery.perf.JobPriority
 import com.markfoundry.gallery.perf.Perf
@@ -92,22 +93,23 @@ class FreeUpWorker(context: Context, params: WorkerParameters) : CoroutineWorker
             }
         }
         val updates = BackupThrottle(UPDATE_EVERY_MS)
-        val checker = FreeUpChecker(service.store, service.local, DriveCopies.reader(app, dest), FreeUpRunning.global)
-        val result = BackupPass.run(Perf.runner, job, { stop() || hold() != null }) { pacing ->
-            checker.check(
-                choice.candidates,
-                CheckControl(
-                    stop = stop,
-                    hold = hold,
-                    between = { pacing.between() },
-                    progress = { p ->
-                        if (updates.due() || p.done == p.total) {
-                            setProgressAsync(workDataOf(KEY_DONE to p.done, KEY_TOTAL to p.total, KEY_BYTES to p.bytesDone, KEY_BYTES_TOTAL to p.bytesTotal))
-                            if (foreground) setForegroundAsync(notifier.info(FreeUpNotices.progress(p)))
-                        }
-                    },
-                ),
-            )
+        // A bucket's session reads its marker, its key object and its whole list now (docs/CLOUD_DELETE.md 12.1, guard 4): damage pauses the check.
+        val copies: CopyReader = if (!dest.isBucket) {
+            DriveCopies.reader(app, dest)
+        } else {
+            when (val opened = BucketCopies.open(app, dest, choice.candidates.map { it.record.destPath }.toSet())) {
+                is BucketCopies.Opened.Refused -> {
+                    Log.i(TAG, "doWork: the bucket cannot be checked, ${opened.refusal}")
+                    return@withContext Result.success(FreeUpScheduler.ended(CheckEnd.REFUSED, opened.refusal))
+                }
+                is BucketCopies.Opened.Ready -> BucketCopyReader(dest, opened.session)
+            }
+        }
+        val checker = FreeUpChecker(service.store, service.local, copies, FreeUpRunning.global)
+        val result = try {
+            check(checker, choice, job, stop, hold, updates, notifier, foreground)
+        } finally {
+            (copies as? AutoCloseable)?.close()
         }
         // Another Free up job held the engine (a move, a recovery): nothing was checked, so the check runs again later.
         if (result.busy) return@withContext Result.retry()
@@ -125,6 +127,32 @@ class FreeUpWorker(context: Context, params: WorkerParameters) : CoroutineWorker
             result.end == CheckEnd.PAUSED || result.end == CheckEnd.BACKUP_RUNNING || (result.end == CheckEnd.STOPPED && systemStop) -> Result.retry()
             else -> Result.success(FreeUpScheduler.ended(result.end, null))
         }
+    }
+
+    private suspend fun check(
+        checker: FreeUpChecker,
+        choice: FreeUpChoice,
+        job: ScanJob,
+        stop: () -> Boolean,
+        hold: () -> CheckEnd?,
+        updates: BackupThrottle,
+        notifier: FreeUpNotifier,
+        foreground: Boolean,
+    ): CheckResult = BackupPass.run(Perf.runner, job, { stop() || hold() != null }) { pacing ->
+        checker.check(
+            choice.candidates,
+            CheckControl(
+                stop = stop,
+                hold = hold,
+                between = { pacing.between() },
+                progress = { p ->
+                    if (updates.due() || p.done == p.total) {
+                        setProgressAsync(workDataOf(KEY_DONE to p.done, KEY_TOTAL to p.total, KEY_BYTES to p.bytesDone, KEY_BYTES_TOTAL to p.bytesTotal))
+                        if (foreground) setForegroundAsync(notifier.info(FreeUpNotices.progress(p)))
+                    }
+                },
+            ),
+        )
     }
 
     private fun cancelledByUser(): Boolean = try {
@@ -295,6 +323,14 @@ object FreeUpScheduler {
             .any { it.state == WorkInfo.State.RUNNING }
     } catch (e: Exception) {
         // Not known: the backup wins.
+        true
+    }
+
+    /** A restore from the bucket is running: it adds photos to the library while Free up space would read it. Not known is running. */
+    internal fun restoreWorkRunning(context: Context): Boolean = try {
+        WorkManager.getInstance(context.applicationContext).getWorkInfosByTag(RestoreScheduler.TAG).get()
+            .any { it.state == WorkInfo.State.RUNNING }
+    } catch (e: Exception) {
         true
     }
 

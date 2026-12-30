@@ -1,5 +1,6 @@
 package com.markfoundry.gallery.freeup
 
+import com.markfoundry.gallery.actions.Fingerprint
 import com.markfoundry.gallery.actions.PhotoWriteLocks
 import com.markfoundry.gallery.backup.TargetUnavailable
 import com.markfoundry.gallery.convert.TrashWait
@@ -25,6 +26,8 @@ internal fun FreeUpRecord.item(): MediaItem = MediaItem(
  * 4. settled from MediaStore, never from the answer: in Trash and the bytes there are the checked ones ([AfterMove]) is
  *    [FreeUpState.IN_TRASH]; changed is put back; still in the library after an answer is declined ([FreeUpState.VERIFIED] again);
  *    with no answer it stays [FreeUpState.MOVING] for recovery. A group with a member that did not land is put back whole.
+ * 5. a bucket only: the copies of what landed are looked at again; those gone or changed (an erase on another device in between) are
+ *    filed under the move's "gone" batch ([MoveResult.goneBatch]), so the screen offers to put exactly those back.
  * A batch that does not end [MoveEnd.DONE] ends the move. It never deletes anything.
  *
  * [elapsed] times every wait (never the wall clock, which can be set back); [sent] remembers when each request went out, for
@@ -60,9 +63,13 @@ class FreeUpMover(
         var waiting: Int = 0,
         var notOffered: Int = 0,
         var landedEarlier: Int = 0,
+        var copyGone: Int = 0,
+        val moveId: String = "",
     ) {
-        fun result(batch: String) =
-            MoveResult(end, moved, movedBytes, trashEndsSec, notMoved, changed, inUse, copyMissing, alreadyInTrash, putBack, waiting, batch, notOffered, landedEarlier)
+        fun result(batch: String) = MoveResult(
+            end, moved, movedBytes, trashEndsSec, notMoved, changed, inUse, copyMissing, alreadyInTrash, putBack, waiting, batch, notOffered, landedEarlier,
+            copyGone = copyGone, goneBatch = if (copyGone > 0) goneBatchOf(moveId) else "",
+        )
     }
 
     suspend fun move(requests: TrashRequests, stop: () -> Boolean, progress: (MoveProgress) -> Unit): MoveResult {
@@ -95,7 +102,7 @@ class FreeUpMover(
         }
         val total = batches.sumOf { it.size }
         val moveId = "m${now()}"
-        var tally = Tally(notOffered = notOffered)
+        var tally = Tally(notOffered = notOffered, moveId = moveId)
         for ((n, batch) in batches.withIndex()) {
             if (stop()) {
                 tally.end = MoveEnd.STOPPED
@@ -138,9 +145,9 @@ class FreeUpMover(
     }
 
     private suspend fun one(batch: List<FreeUpRecord>, batchId: String, requests: TrashRequests, tally: Tally): MoveEnd {
-        // 1. The copies are still there, with their sizes.
+        // 1. The copies are still there, with their sizes (and, for a bucket, the hashes they were checked with).
         val looks = try {
-            copies.look(batch.associate { it.destPath to it.sizeBytes })
+            lookAt(batch)
         } catch (e: TargetUnavailable) {
             tally.notMoved += batch.size
             return MoveEnd.DESTINATION_GONE
@@ -199,6 +206,8 @@ class FreeUpMover(
             // 4. What MediaStore says now.
             is Asked -> settle(asked, requests, tally)
         }
+        // 5. A bucket's copies are looked at again once the photos are in Trash.
+        if (asked is Asked && copies.destination.isBucket) lookAfter(batchId, tally)
         // A late Allow of an earlier request that trashed a photo changed since its check: out of Trash again, never left there.
         if (changedEarlier.isNotEmpty()) {
             val back = restore(changedEarlier, requests)
@@ -208,6 +217,29 @@ class FreeUpMover(
         }
         return end
     }
+
+    /**
+     * The look after a move (docs/CLOUD_DELETE.md 12.1, guard 6): the copies of this batch's photos now in Trash, looked at once more. One
+     * gone or changed (another device erased it while the dialog was up) is filed under the move's "gone" batch and counted, so "Put them
+     * back" can take exactly those out of Trash again. A look that cannot be made marks nothing: the photos stay in Trash for 30 days.
+     */
+    private fun lookAfter(batchId: String, tally: Tally) {
+        val landed = store.all().filter { it.state == FreeUpState.IN_TRASH && it.batch == batchId }
+        if (landed.isEmpty()) return
+        val looks = try {
+            lookAt(landed)
+        } catch (e: TargetUnavailable) {
+            return
+        }
+        val gone = landed.filter { looks[it.destPath] == CopyLook.MISSING || looks[it.destPath] == CopyLook.OTHER_SIZE }
+        if (gone.isEmpty()) return
+        if (putIfRoom(gone.map { it.copy(batch = goneBatchOf(tally.moveId)) })) tally.copyGone += gone.size
+    }
+
+    /** The copies of [records] looked at: with the hashes they were checked with when the reader knows them ([HashedLook]), else the sizes. */
+    private fun lookAt(records: List<FreeUpRecord>): Map<String, CopyLook> =
+        (copies as? HashedLook)?.lookHashed(records.associate { it.destPath to Fingerprint(it.sizeBytes, it.sha256) })
+            ?: copies.look(records.associate { it.destPath to it.sizeBytes })
 
     /** What the gate sent and what came of the wait. */
     private class Asked(val sent: List<FreeUpRecord>, val before: Map<Long, LocalRow>, val wait: TrashWait.End) : Gated
@@ -437,6 +469,9 @@ class FreeUpMover(
 
     companion object {
         const val POLL_MS = 500L
+
+        /** The batch the photos of move [moveId] whose copies were gone after it are filed under ([MoveResult.goneBatch]). */
+        fun goneBatchOf(moveId: String): String = "$moveId/gone"
     }
 }
 

@@ -124,6 +124,12 @@ enum class KeptReason {
      * the same copy: only one of them is freed, so every freed item has a copy of its own ("an identical photo is kept").
      */
     SHARES_A_COPY,
+
+    /**
+     * A bucket only: the ledger has a row for the file, of another size or modified time ("Changed since it was backed up"). For a
+     * drive this is counted under [NOT_BACKED_UP_AS_NOW], as before; for a bucket that reason is "Not backed up yet".
+     */
+    CHANGED_SINCE_BACKUP,
 }
 
 /** Why Free up space cannot start now (design 2.4). The screens own the words. */
@@ -161,8 +167,42 @@ enum class FreeUpRefusal {
      */
     IN_ANDROID_FOLDER,
 
-    /** The backup goes to the cloud: Free up space works with a drive backup for now (it reads copies back from a drive only). */
+    /**
+     * The backup goes to a bucket whose saved settings or key this phone cannot use now (no saved key, the format layer, a folder name,
+     * the endpoint, the clock): the Back up page says which. A bucket that can be used is checked ([FreeUpDestination.isBucket]).
+     */
     CLOUD_DESTINATION,
+
+    /** A bucket: the user has not allowed (or withdrew) this host and bucket. */
+    BUCKET_NO_CONSENT,
+
+    /** A bucket: no network, or only a metered one (the check uses an unmetered network only). */
+    BUCKET_OFFLINE,
+
+    /** A bucket: it refuses the key. */
+    BUCKET_WRONG_KEY,
+
+    /** A bucket: its backup was made by a newer version of the app. */
+    BUCKET_NEWER_FORMAT,
+
+    /** A bucket: it holds a different backup (its key object does not open to this phone's key). */
+    BUCKET_OTHER_BACKUP,
+
+    /** A bucket: it did not answer after the tries. */
+    BUCKET_UNREACHABLE,
+
+    /** A bucket: `repo.json` or the key object is missing or damaged, so the backup is not proved to be this phone's; a backup repairs it. */
+    BUCKET_REPOSITORY_DAMAGED,
+
+    /**
+     * A bucket: its list (the index) has an unreadable part, a gap, a damaged line or a line of a newer format (a deletion made by a
+     * later version), so a deletion or an entry may be in the part that cannot be read (docs/CLOUD_DELETE.md section 3.5).
+     */
+    BUCKET_LIST_DAMAGED,
+    ;
+
+    /** No network to the destination now: the Choose numbers (the ledger's) still show, with this note. */
+    val offline: Boolean get() = this == NOT_CONNECTED || this == BUCKET_OFFLINE
 }
 
 /**
@@ -326,7 +366,9 @@ data class MoveProgress(val moved: Int, val total: Int)
  * them: put in an album, tagged or given a date since, changed, deleted, out of view, already in Trash (a late Allow, settled by
  * recovery), or the choices of the check were others; they are not moved. [landedEarlier]: an earlier request of ours whose
  * Allow landed between the rules' read of the library and the gate, their bytes in Trash the checked ones (in Trash now, not in
- * [moved]); rare, as the rules leave out what is in Trash already.
+ * [moved]); rare, as the rules leave out what is in Trash already. [copyGone] (a bucket only): moved, and the look after the move
+ * found their copies gone or changed in the bucket (an erase on another device in between); they are in [moved] and in Trash, and
+ * "Put them back" with [goneBatch] takes exactly those out again.
  */
 data class MoveResult(
     val end: MoveEnd,
@@ -343,6 +385,8 @@ data class MoveResult(
     val batch: String = "",
     val notOffered: Int = 0,
     val landedEarlier: Int = 0,
+    val copyGone: Int = 0,
+    val goneBatch: String = "",
 )
 
 /**

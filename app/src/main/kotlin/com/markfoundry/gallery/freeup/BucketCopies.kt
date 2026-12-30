@@ -1,0 +1,169 @@
+package com.markfoundry.gallery.freeup
+
+import android.content.Context
+import com.markfoundry.gallery.actions.Fingerprint
+import com.markfoundry.gallery.backup.BackupEnd
+import com.markfoundry.gallery.backup.BackupMessages
+import com.markfoundry.gallery.backup.BackupResult
+import com.markfoundry.gallery.backup.BackupStores
+import com.markfoundry.gallery.backup.cloud.CloudSession
+import com.markfoundry.gallery.backup.cloud.CloudStores
+import com.markfoundry.gallery.backup.cloud.CloudWhy
+import com.markfoundry.gallery.backup.cloud.Repository
+import com.markfoundry.gallery.backup.cloud.library.BucketCopy
+import com.markfoundry.gallery.backup.cloud.library.BucketLook
+import com.markfoundry.gallery.backup.cloud.library.CopyCheck
+import com.markfoundry.gallery.backup.cloud.library.CopyCheckWhy
+import com.markfoundry.gallery.backup.cloud.library.DeviceLink
+import com.markfoundry.gallery.backup.cloud.library.Link
+import com.markfoundry.gallery.backup.cloud.library.copyCheck
+import com.markfoundry.gallery.backup.cloud.library.copyCheckRefusal
+import com.markfoundry.gallery.domain.CloudConfig
+import com.markfoundry.gallery.log.AppLog
+import java.io.File
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+
+/**
+ * Free up space for the bucket, on the phone (docs/CLOUD_DELETE.md section 11): the one place of Free up space that names the cloud
+ * package. It makes [BucketSession]s over the package's read-only `CopyCheck` and says what the phone knows of the bucket now. Nothing here
+ * writes to the bucket: the package's check holds only the read-only half of a session.
+ *
+ * [repository] is the phone's own repository; a debug harness gives one over a bucket of its own.
+ */
+object BucketCopies {
+    @Volatile var repository: (Context) -> Repository = { CloudSession.phoneRepository(it) }
+
+    /** The phone's network now: a bucket is checked on an unmetered one only (D12). */
+    fun unmetered(app: Context): Boolean = DeviceLink.now(app) == Link.UNMETERED
+
+    private fun link(app: Context): () -> Link = { DeviceLink.now(app) }
+
+    private class PlaceKey(val config: CloudConfig, val target: String?, val secretsLength: Long, val secretsModified: Long) {
+        override fun equals(other: Any?) = other is PlaceKey && other.config == config && other.target == target &&
+            other.secretsLength == secretsLength && other.secretsModified == secretsModified
+        override fun hashCode() = config.hashCode() * 31 + secretsLength.hashCode()
+    }
+
+    @Volatile private var placed: Pair<PlaceKey, BucketPlace>? = null
+
+    /**
+     * The repository's stamp for the bucket that is the destination now, or why it cannot be used: from the saved choices, the consent and
+     * the secrets, no request. The secrets are opened once for each change of the choices or of the secrets file (a check asks before each
+     * item). Blocking.
+     */
+    fun place(app: Context): BucketPlace {
+        val secrets = File(app.noBackupFilesDir, CloudStores.SECRETS_FILE)
+        val key = PlaceKey(CloudStores.config(app).flow.value, BackupStores.config(app).flow.value.cloudTarget, secrets.length(), secrets.lastModified())
+        placed?.let { (k, p) -> if (k == key) return p }
+        val repo = repository(app)
+        val place = repo.cannotStart()?.let { BucketPlace(null, refusalOf(it)) } ?: BucketPlace(repo.stamp(), null)
+        placed = key to place
+        return place
+    }
+
+    /** The bucket's own answer before a check starts (no consent, the key, a newer format, another backup, a damaged marker or key object). One or two small reads. */
+    fun probe(app: Context): FreeUpRefusal? {
+        val job = SupervisorJob()
+        return try {
+            repository(app).copyCheckRefusal(CoroutineScope(job + Dispatchers.IO), link(app), AppLog)?.let { refusalOf(it.why, it.refused) }
+        } finally {
+            job.cancel()
+        }
+    }
+
+    sealed interface Opened {
+        class Ready(val session: BucketSession) : Opened
+        class Refused(val refusal: FreeUpRefusal) : Opened
+    }
+
+    /**
+     * A session for [dest] (guards 1 and 4): the marker, the key object and the whole index read from the bucket now, for the object paths
+     * [wanted]. A bucket that is not [dest] now (another place, another key: another stamp) is not checked. Close it after use. Blocking.
+     */
+    fun open(app: Context, dest: FreeUpDestination, wanted: Collection<String>): Opened {
+        val job = SupervisorJob()
+        val made = try {
+            repository(app).copyCheck(CoroutineScope(job + Dispatchers.IO), link(app), wanted, AppLog)
+        } catch (t: Throwable) {
+            job.cancel()
+            throw t
+        }
+        return when (made) {
+            is CopyCheck.Open.Cannot -> {
+                job.cancel()
+                Opened.Refused(refusalOf(made.why, made.refused))
+            }
+            is CopyCheck.Open.Ready -> {
+                val check = made.check
+                if (check.targetId != dest.target || FreeUpRules.BUCKET_STAMP + check.stamp != dest.stamp) {
+                    check.close()
+                    job.cancel()
+                    Opened.Refused(FreeUpRefusal.CLOUD_DESTINATION)
+                } else {
+                    Opened.Ready(Session(check, job) { unmetered(app) })
+                }
+            }
+        }
+    }
+
+    private class Session(private val check: CopyCheck, private val job: Job, private val unmeteredNow: () -> Boolean) : BucketSession {
+        override fun verify(objectPath: String, size: Long): BucketRead = when (val c = check.verify(objectPath, size)) {
+            is BucketCopy.Whole -> BucketRead.Whole(Fingerprint(c.size, c.sha256))
+            BucketCopy.Missing -> BucketRead.Missing
+            is BucketCopy.OtherSize -> BucketRead.OtherSize(c.size)
+            BucketCopy.NotSame -> BucketRead.NotSame
+            BucketCopy.NoHash -> BucketRead.NoHash
+            BucketCopy.NotChecked -> BucketRead.NotChecked
+        }
+
+        override fun look(expected: Map<String, Fingerprint>): Map<String, CopyLook> =
+            check.look(expected.mapValues { (_, f) -> BucketCopy.Whole(f.size, f.sha256) }).mapValues { (_, l) ->
+                when (l) {
+                    BucketLook.THERE -> CopyLook.THERE
+                    BucketLook.MISSING -> CopyLook.MISSING
+                    BucketLook.OTHER_SIZE -> CopyLook.OTHER_SIZE
+                    BucketLook.NOT_CHECKED -> CopyLook.NOT_CHECKED
+                }
+            }
+
+        override fun unmetered(): Boolean = unmeteredNow()
+
+        override fun close() {
+            check.close()
+            job.cancel()
+        }
+    }
+
+    private fun refusalOf(why: CopyCheckWhy, refused: CloudWhy?): FreeUpRefusal = when (why) {
+        CopyCheckWhy.OFFLINE, CopyCheckWhy.METERED -> FreeUpRefusal.BUCKET_OFFLINE
+        CopyCheckWhy.UNREACHABLE, CopyCheckWhy.CLOSED -> FreeUpRefusal.BUCKET_UNREACHABLE
+        CopyCheckWhy.REPOSITORY_DAMAGED -> FreeUpRefusal.BUCKET_REPOSITORY_DAMAGED
+        CopyCheckWhy.LIST_DAMAGED -> FreeUpRefusal.BUCKET_LIST_DAMAGED
+        CopyCheckWhy.REFUSED -> refused?.let(::refusalOf) ?: FreeUpRefusal.CLOUD_DESTINATION
+    }
+
+    private fun refusalOf(why: CloudWhy): FreeUpRefusal = when (why) {
+        CloudWhy.NOT_ALLOWED -> FreeUpRefusal.BUCKET_NO_CONSENT
+        CloudWhy.WRONG_KEY -> FreeUpRefusal.BUCKET_WRONG_KEY
+        CloudWhy.NEWER_FORMAT -> FreeUpRefusal.BUCKET_NEWER_FORMAT
+        CloudWhy.WRONG_CODE -> FreeUpRefusal.BUCKET_OTHER_BACKUP
+        CloudWhy.NO_CONNECTION -> FreeUpRefusal.BUCKET_UNREACHABLE
+        else -> FreeUpRefusal.CLOUD_DESTINATION
+    }
+
+    /** The backup's own words for the refusals that are the bucket's (docs/CLOUD_DELETE.md 13.2: "the existing CloudWhy words"), or null. */
+    fun words(refusal: FreeUpRefusal): String? {
+        val why = when (refusal) {
+            FreeUpRefusal.BUCKET_NO_CONSENT -> CloudWhy.NOT_ALLOWED
+            FreeUpRefusal.BUCKET_WRONG_KEY -> CloudWhy.WRONG_KEY
+            FreeUpRefusal.BUCKET_NEWER_FORMAT -> CloudWhy.NEWER_FORMAT
+            FreeUpRefusal.BUCKET_OTHER_BACKUP -> CloudWhy.WRONG_CODE
+            else -> return null
+        }
+        val m = BackupMessages.cloud(why, BackupResult(BackupEnd.Stopped, 0, 0, 0, 0, 0))
+        return "${m.title}. ${m.body}"
+    }
+}

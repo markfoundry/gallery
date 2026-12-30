@@ -78,6 +78,9 @@ enum class FreeUpWhy {
 
     /** Restored from Trash by Undo, "Put them back" or the user. */
     TAKEN_BACK,
+
+    /** A bucket only: the copy's index entry has no checksum (found again after a lost ledger), so the hash cannot be compared. Kept. */
+    NO_CHECKSUM,
     ;
 
     /** "Back up again" drops the ledger row of such an item, so the next backup makes a new copy beside the old one. */
@@ -89,7 +92,18 @@ enum class FreeUpWhy {
  * volume the tree is on ("vol:1234-ABCD"); a record made against another target or stamp is never valid here. [name] is what the
  * Back up page calls it.
  */
-data class FreeUpDestination(val target: String, val stamp: String, val treeUri: String, val name: String, val volumeId: String)
+data class FreeUpDestination(val target: String, val stamp: String, val treeUri: String, val name: String, val volumeId: String) {
+    /**
+     * A bucket (docs/CLOUD_DELETE.md section 11): [target] is the cloud target id, [stamp] the repository's stamp for this key and place,
+     * no tree and no volume. The volume rules are skipped for it, and its copies are read by [BucketCopyReader].
+     */
+    val isBucket: Boolean get() = target.startsWith(BUCKET_PREFIX)
+
+    companion object {
+        /** The start of a cloud target id (`BackupTargetIds.cloud`). */
+        const val BUCKET_PREFIX = "cloud:"
+    }
+}
 
 /**
  * One item as the free-up store keeps it (design 3.1): names, folders, sizes, dates and a hash, no photo content, in `no_backup/`.

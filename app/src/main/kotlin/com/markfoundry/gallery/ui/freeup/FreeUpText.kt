@@ -118,6 +118,7 @@ object FreeUpText {
             KeptReason.RECENT -> "$c from the last ${lastDays(ageDays)}"
             KeptReason.CHANGED_TODAY -> "$c changed in the last day"
             KeptReason.NOT_BACKED_UP_AS_NOW -> if (count == 1) "1 not backed up as it is now" else "$c not backed up as they are now"
+            KeptReason.CHANGED_SINCE_BACKUP -> if (count == 1) "1 changed since it was backed up" else "$c changed since they were backed up"
             KeptReason.FAVOURITE -> plural(count, "1 favourite", "# favourites", locale)
             KeptReason.PRIVATE_FOLDER -> "$c in private folders"
             KeptReason.ID_DATA -> "$c in your albums, tagged or with a date you set"
@@ -196,7 +197,10 @@ object FreeUpText {
             FreeUpRefusal.VAULT_IMPORT_OPEN -> "Finish adding to the Vault first."
             FreeUpRefusal.BACKUP_RUNNING -> BACKUP_WAIT
             FreeUpRefusal.IN_ANDROID_FOLDER -> "This backup folder is inside Android/ on the drive, which Android empties with the app it belongs to. Choose another folder for the backup."
-            FreeUpRefusal.CLOUD_DESTINATION -> "Free up space works with a drive backup for now, not with the cloud. Back up to a USB drive or a memory card to use it."
+            FreeUpRefusal.CLOUD_DESTINATION -> BucketText.CANNOT_USE
+            FreeUpRefusal.BUCKET_NO_CONSENT, FreeUpRefusal.BUCKET_OFFLINE, FreeUpRefusal.BUCKET_WRONG_KEY, FreeUpRefusal.BUCKET_NEWER_FORMAT,
+            FreeUpRefusal.BUCKET_OTHER_BACKUP, FreeUpRefusal.BUCKET_UNREACHABLE, FreeUpRefusal.BUCKET_REPOSITORY_DAMAGED, FreeUpRefusal.BUCKET_LIST_DAMAGED,
+            -> BucketText.refusal(r) ?: BucketText.CANNOT_USE
         }
     }
 
@@ -208,8 +212,11 @@ object FreeUpText {
     fun refusalAction(r: FreeUpRefusal, locationAsked: Boolean = false): FreeUpAction? = when (r) {
         FreeUpRefusal.NO_DESTINATION, FreeUpRefusal.ON_THIS_PHONE, FreeUpRefusal.UNKNOWN_STORAGE, FreeUpRefusal.NO_GRANT,
         FreeUpRefusal.IN_ANDROID_FOLDER, FreeUpRefusal.CLOUD_DESTINATION,
+        FreeUpRefusal.BUCKET_NO_CONSENT, FreeUpRefusal.BUCKET_WRONG_KEY, FreeUpRefusal.BUCKET_NEWER_FORMAT, FreeUpRefusal.BUCKET_OTHER_BACKUP,
+        FreeUpRefusal.BUCKET_REPOSITORY_DAMAGED,
         -> FreeUpAction.BACK_UP_PHOTOS
-        FreeUpRefusal.NOT_CONNECTED -> FreeUpAction.TRY_AGAIN
+        // The list is read again with the next check: Try again goes back to Choose, and a check that finds it damaged again says so.
+        FreeUpRefusal.NOT_CONNECTED, FreeUpRefusal.BUCKET_OFFLINE, FreeUpRefusal.BUCKET_UNREACHABLE, FreeUpRefusal.BUCKET_LIST_DAMAGED -> FreeUpAction.TRY_AGAIN
         // Photo locations are asked for here, once; when Android is not asking any more, the phone's settings page is the way.
         FreeUpRefusal.LOCATION_ACCESS_OFF -> if (locationAsked) FreeUpAction.SETTINGS_PAGE else FreeUpAction.ALLOW_LOCATION
         FreeUpRefusal.NO_PHOTO_ACCESS -> FreeUpAction.SETTINGS_PAGE
@@ -642,6 +649,7 @@ object FreeUpText {
         FreeUpWhy.GONE -> "No longer on this phone"
         FreeUpWhy.CHANGED_WHILE_MOVED -> "Changed while it was moved"
         FreeUpWhy.TAKEN_BACK -> "Put back"
+        FreeUpWhy.NO_CHECKSUM -> BucketText.NO_CHECKSUM
     }
 
     // ---- Freed up (screen 6) ----
