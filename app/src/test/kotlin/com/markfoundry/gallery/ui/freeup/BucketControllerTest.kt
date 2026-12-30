@@ -126,7 +126,7 @@ class BucketControllerTest {
         waitFor("the look") { c.ui.value.notice != null && !c.ui.value.busy }
         assertEquals("Your bucket could not be looked at now. Look again later, on Wi-Fi.", c.ui.value.notice)
         // On Wi-Fi: both are there, and the journal no longer counts them.
-        engine.lookAnswer = com.markfoundry.gallery.freeup.AfterLookCount(there = 2)
+        engine.lookAnswer = com.markfoundry.gallery.freeup.LookAgain(com.markfoundry.gallery.freeup.AfterLookCount(there = 2))
         engine.onLook = { engine.summaryAnswer = aSummary(inTrash = 2, inTrashBytes = 2).copy(destination = bucket) }
         c.perform(FreeUpAction.LOOK_AGAIN)
         waitFor("the second look") { c.ui.value.notice == "Their copies are in your bucket." && !c.ui.value.busy }
@@ -136,6 +136,29 @@ class BucketControllerTest {
         c.lookAgain()
         Thread.sleep(50)
         assertEquals(2, engine.calls.count { it == "lookAfterMoves" })
+    }
+
+    @Test
+    fun lookAgainRefusedForGoodSaysWhyAndPutThemBackTakesTheNotLookedOutOfTrash() {
+        engine.summaryAnswer = aSummary(inTrash = 2, inTrashBytes = 2).copy(destination = bucket, notLookedAfter = 2)
+        c.open()
+        waitFor("the first read") { c.ui.value.loaded }
+        // Another device's deletion damaged the list: every look is refused, and the page says so and how out.
+        engine.lookAnswer = com.markfoundry.gallery.freeup.LookAgain(refusal = FreeUpRefusal.BUCKET_LIST_DAMAGED)
+        c.perform(FreeUpAction.LOOK_AGAIN)
+        waitFor("the look") { c.ui.value.notice != null && !c.ui.value.busy }
+        assertEquals(BucketText.lookedAgain(engine.lookAnswer), c.ui.value.notice)
+        assertTrue(c.ui.value.notice!!.startsWith(BucketText.LIST_DAMAGED))
+        engine.unlookedBack = PutBackResult(2, 2, 0)
+        engine.onPutBackUnlooked = { engine.summaryAnswer = aSummary().copy(destination = bucket) }
+        assertTrue(c.perform(FreeUpAction.PUT_BACK_UNLOOKED))
+        waitFor("the put back") { c.ui.value.notice == "2 are back on this phone." && !c.ui.value.busy }
+        assertEquals(1, engine.calls.count { it == "putBackNotLooked" })
+        assertEquals(0, c.ui.value.summary.notLookedAfter)
+        // Nothing left: a tap asks nothing.
+        c.putBackUnlooked()
+        Thread.sleep(50)
+        assertEquals(1, engine.calls.count { it == "putBackNotLooked" })
     }
 
     @Test

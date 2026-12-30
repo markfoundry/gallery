@@ -557,6 +557,22 @@ class FreeUpController(
         }
     }
 
+    /** "Put them back" for the photos in Trash whose copy has not been looked at since their move: exactly those leave Trash. */
+    fun putBackUnlooked() {
+        val s = state.value
+        if (s.summary.notLookedAfter <= 0 || s.busy || s.move != null) return
+        change { it.copy(busy = true, notice = null) }
+        launchSafely("putBackUnlooked") {
+            try {
+                val r = engine.putBackNotLooked(forwarding)
+                loadQuietly()
+                change { it.copy(notice = BucketText.goneBack(r.back, r.stillInTrash, r.busy)) }
+            } finally {
+                change { it.copy(busy = false) }
+            }
+        }
+    }
+
     /** "Look again": the photos in Trash whose copy could not be looked at after their move, looked at now; the journal says what came of it. */
     fun lookAgain() {
         val s = state.value
@@ -644,6 +660,7 @@ class FreeUpController(
             FreeUpAction.PUT_BACK -> putBack()
             FreeUpAction.PUT_BACK_GONE -> putBackGone()
             FreeUpAction.LOOK_AGAIN -> lookAgain()
+            FreeUpAction.PUT_BACK_UNLOOKED -> putBackUnlooked()
             FreeUpAction.BACK_UP_AGAIN -> backUpAgain()
             FreeUpAction.CHOOSE_AGAIN -> chooseAgain()
             FreeUpAction.SEE_CHECKED -> seeChecked()

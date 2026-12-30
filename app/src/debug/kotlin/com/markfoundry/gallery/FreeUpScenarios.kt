@@ -15,6 +15,7 @@ import com.markfoundry.gallery.freeup.FreeUpSummary
 import com.markfoundry.gallery.freeup.FreeUpTrashNote
 import com.markfoundry.gallery.freeup.FreeUpWhy
 import com.markfoundry.gallery.freeup.KeptReason
+import com.markfoundry.gallery.freeup.LookAgain
 import com.markfoundry.gallery.freeup.MoveEnd
 import com.markfoundry.gallery.freeup.MoveProgress
 import com.markfoundry.gallery.freeup.MoveResult
@@ -233,6 +234,11 @@ internal class ScenarioEngine(given: String) : FreeUpEngine {
             }
         }
     }
+
+    /** The screens' scenarios make no look: Look again says the bucket could not be looked at. */
+    override suspend fun lookAfterMoves(): LookAgain = LookAgain(refusal = FreeUpRefusal.BUCKET_OFFLINE)
+
+    override suspend fun putBackNotLooked(requests: TrashRequests): PutBackResult = PutBackResult(0, 0, 0)
 
     override suspend fun putBack(requests: TrashRequests, batch: String): PutBackResult {
         if (batch == "m1/gone") {

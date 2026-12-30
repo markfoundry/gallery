@@ -486,10 +486,15 @@ interface FreeUpEngine {
 
     /**
      * "Look again": a bucket's photos in Trash whose copy has not been looked at since their move ([AfterMoveLook]), looked at now over a
-     * session of their own (nothing else need be checked). Null when no look could be made (busy, no unmetered network, the bucket
-     * refused or is not the backup's now). Reads only.
+     * session of their own (nothing else need be checked), or why no look could be made ([LookAgain]). Reads only.
      */
-    suspend fun lookAfterMoves(): AfterLookCount? = null
+    suspend fun lookAfterMoves(): LookAgain
+
+    /**
+     * "Put them back" for a bucket's photos in Trash whose copy has not been looked at since their move ([AfterMoveLook.isPending]),
+     * whatever their batch: when no look can vouch for them (the list damaged, another key, the backup gone elsewhere), they leave Trash.
+     */
+    suspend fun putBackNotLooked(requests: TrashRequests): PutBackResult
 
     /**
      * Settles what a kill or a late answer left (design 3.3): from MediaStore and the bytes, never by sending a Trash request. With

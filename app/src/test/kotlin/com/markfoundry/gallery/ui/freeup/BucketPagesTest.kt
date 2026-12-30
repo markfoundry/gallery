@@ -167,12 +167,19 @@ class BucketPagesTest {
         val note = done.blocks.filterIsInstance<FreeUpBlock.Note>().single { it.text.startsWith("3 photos in Trash could not be looked at") }
         assertEquals(
             "3 photos in Trash could not be looked at in your bucket after their move, so whether their copies are still there is not known. " +
-                "Keep them in Trash for now, and look again on Wi-Fi.",
+                "Look again on Wi-Fi, or put them back on this phone.",
             note.text,
         )
         assertEquals(com.markfoundry.gallery.ui.freeup.NoteTone.WARNING, note.tone)
         // Its own way to look, which needs nothing left to check (Choose has no Check button then).
-        val look = note.actions.single()
+        val (look, back) = note.actions
+        assertEquals(2, note.actions.size)
+        // And the way out of Trash when no look can vouch for them (the list damaged, another key): on every page, after a restart too.
+        assertEquals(FreeUpAction.PUT_BACK_UNLOOKED, back.action)
+        assertEquals("Put them back", back.label)
+        assertEquals("freeup-put-back-unlooked-btn", back.action.tag)
+        assertTrue(back.enabled)
+        assertTrue(page(ui(summary = s)).actions().any { it.action == FreeUpAction.PUT_BACK_UNLOOKED })
         assertEquals(FreeUpAction.LOOK_AGAIN, look.action)
         assertEquals("Look again", look.label)
         assertEquals("freeup-look-again-btn", look.action.tag)
@@ -189,7 +196,7 @@ class BucketPagesTest {
         val choose = page(ui(summary = s))
         assertTrue(choose.everyText().any { it.startsWith("3 photos in Trash could not be looked at") })
         assertTrue(choose.everyText().none { it.contains("delete those photos in Trash") })
-        assertEquals("1 photo in Trash could not be looked at in your bucket after its move. Keep it in Trash for now.", BucketText.cardStatus(null, 0, 5, 0, US, notLookedAfter = 1))
+        assertEquals("1 photo in Trash could not be looked at in your bucket after its move. Open to look again or put it back.", BucketText.cardStatus(null, 0, 5, 0, US, notLookedAfter = 1))
         assertEquals(BucketText.trashCardLine(0, 2, US), BucketText.cardStatus(null, 0, 5, 9, US, notLookedAfter = 2))
         assertEquals(null, BucketText.trashCardLine(0, 0, US))
     }
@@ -254,20 +261,40 @@ class BucketPagesTest {
 
     @Test
     fun lookAgainSaysWhatItFoundAndNeverVouchesForOneItCouldNotLookAt() {
-        fun said(r: com.markfoundry.gallery.freeup.AfterLookCount?) = BucketText.lookedAgain(r, US)
-        assertEquals("Your bucket could not be looked at now. Look again later, on Wi-Fi.", said(null))
+        fun said(r: com.markfoundry.gallery.freeup.AfterLookCount) = BucketText.lookedAgain(com.markfoundry.gallery.freeup.LookAgain(r), US)
         assertEquals("Their copies are in your bucket.", said(com.markfoundry.gallery.freeup.AfterLookCount(there = 2)))
         assertEquals("Its copy is in your bucket.", said(com.markfoundry.gallery.freeup.AfterLookCount(there = 1)))
         assertEquals(
             "1 is no longer in your bucket. 2 are in your bucket. 3 could still not be looked at. Look again later, on Wi-Fi. " +
-                "1 was backed up to a bucket your backup no longer goes to, so it cannot be looked at.",
+                "1 was moved against a bucket or key your backup no longer uses, so it cannot be looked at. Put it back to keep it on this phone.",
             said(com.markfoundry.gallery.freeup.AfterLookCount(gone = 1, there = 2, pending = 3, elsewhere = 1)),
         )
         assertEquals(
-            "2 were backed up to a bucket your backup no longer goes to, so they cannot be looked at.",
+            "2 were moved against a bucket or key your backup no longer uses, so they cannot be looked at. Put them back to keep them on this phone.",
             said(com.markfoundry.gallery.freeup.AfterLookCount(elsewhere = 2)),
         )
         assertEquals("Nothing is left to look at.", said(com.markfoundry.gallery.freeup.AfterLookCount()))
+    }
+
+    @Test
+    fun lookAgainThatCouldNotLookSaysTheRealReasonAndPointsAtPutThemBackWhenNoLaterLookCanHelp() {
+        fun why(refusal: FreeUpRefusal? = null, busy: Boolean = false, noRoom: Boolean = false) =
+            BucketText.lookedAgain(com.markfoundry.gallery.freeup.LookAgain(refusal = refusal, busy = busy, noRoom = noRoom), US)
+        // Waiting helps: said as what it is, never as the Wi-Fi when it is not.
+        assertEquals("Free up space is busy with your bucket. Look again when it has finished.", why(busy = true))
+        assertEquals("This phone has no room to save what the look found. Free some space, then look again.", why(noRoom = true))
+        assertEquals("Your bucket could not be looked at now. Look again later, on Wi-Fi.", why(FreeUpRefusal.BUCKET_OFFLINE))
+        assertEquals("Could not reach your bucket. Look again in a moment.", why(FreeUpRefusal.BUCKET_UNREACHABLE))
+        // No later look can vouch for them: the bucket's own reason, and the way out.
+        val wayOut = " Whether their copies are still there cannot be told now: put them back to keep them on this phone."
+        assertEquals(BucketText.LIST_DAMAGED + wayOut, why(FreeUpRefusal.BUCKET_LIST_DAMAGED))
+        assertEquals(BucketText.REPOSITORY_DAMAGED + wayOut, why(FreeUpRefusal.BUCKET_REPOSITORY_DAMAGED))
+        assertEquals(BucketText.CANNOT_USE + wayOut, why(FreeUpRefusal.CLOUD_DESTINATION))
+        for (r in listOf(FreeUpRefusal.BUCKET_NEWER_FORMAT, FreeUpRefusal.BUCKET_NO_CONSENT, FreeUpRefusal.BUCKET_WRONG_KEY, FreeUpRefusal.BUCKET_OTHER_BACKUP)) {
+            val words = BucketText.refusal(r)!!
+            assertEquals("$r", words + wayOut, why(r))
+            assertFalse("$r", words.contains("Wi-Fi"))
+        }
     }
 
     @Test

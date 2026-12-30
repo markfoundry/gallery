@@ -196,13 +196,22 @@ internal class FakeFreeUpEngine : FreeUpEngine {
     var onPutBack: () -> Unit = {}
 
     /** What "Look again" answers, and what the journal says afterwards. */
-    var lookAnswer: com.markfoundry.gallery.freeup.AfterLookCount? = null
+    var lookAnswer = com.markfoundry.gallery.freeup.LookAgain(refusal = FreeUpRefusal.BUCKET_OFFLINE)
     var onLook: () -> Unit = {}
 
-    override suspend fun lookAfterMoves(): com.markfoundry.gallery.freeup.AfterLookCount? {
+    override suspend fun lookAfterMoves(): com.markfoundry.gallery.freeup.LookAgain {
         calls += "lookAfterMoves"
         onLook()
         return lookAnswer
+    }
+
+    var unlookedBack = PutBackResult(0, 0, 0)
+    var onPutBackUnlooked: () -> Unit = {}
+
+    override suspend fun putBackNotLooked(requests: TrashRequests): PutBackResult {
+        calls += "putBackNotLooked"
+        onPutBackUnlooked()
+        return unlookedBack
     }
 
     override suspend fun putBack(requests: TrashRequests, batch: String): PutBackResult {

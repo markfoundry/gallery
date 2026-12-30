@@ -232,7 +232,7 @@ object FreeUpText {
         FreeUpAction.CONFIRM_MOVE -> "Move to Trash"
         FreeUpAction.CANCEL_MOVE -> "Cancel"
         FreeUpAction.PUT_BACK -> "Put them back"
-        FreeUpAction.PUT_BACK_GONE -> if (count == 1) "Put it back" else "Put them back"
+        FreeUpAction.PUT_BACK_GONE, FreeUpAction.PUT_BACK_UNLOOKED -> if (count == 1) "Put it back" else "Put them back"
         FreeUpAction.LOOK_AGAIN -> "Look again"
         FreeUpAction.OPEN_TRASH -> "Open Trash"
         FreeUpAction.BACK_UP_AGAIN -> "Back up again"

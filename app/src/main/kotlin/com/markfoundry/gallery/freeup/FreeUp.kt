@@ -299,24 +299,26 @@ internal class FreeUpService(private val app: Context) : FreeUpEngine {
         }
     }
 
-    override suspend fun lookAfterMoves(): AfterLookCount? = withContext(Dispatchers.IO) {
-        val dest = destination().first
-        try {
-            AfterMoveLook.again(store, dest) { paths ->
-                if (dest == null || !BucketCopies.unmetered(app) || !FreeUpRunning.global.tryEnter()) return@again null
-                try {
+    override suspend fun lookAfterMoves(): LookAgain = withContext(Dispatchers.IO) {
+        AfterMoveLook.again(store, destination().first) { dest, paths ->
+            when {
+                !BucketCopies.unmetered(app) -> LookAgain(refusal = FreeUpRefusal.BUCKET_OFFLINE)
+                !FreeUpRunning.global.tryEnter() -> LookAgain(busy = true)
+                else -> try {
                     when (val opened = BucketCopies.open(app, dest, paths)) {
-                        is BucketCopies.Opened.Refused -> null.also { Log.i(TAG, "lookAfterMoves: the bucket cannot be looked at now, ${opened.refusal}") }
-                        is BucketCopies.Opened.Ready -> BucketCopyReader(dest, opened.session).use { AfterMoveLook.run(store, it) }
+                        is BucketCopies.Opened.Refused -> LookAgain(refusal = opened.refusal)
+                        is BucketCopies.Opened.Ready -> LookAgain(BucketCopyReader(dest, opened.session).use { AfterMoveLook.run(store, it) })
                     }
                 } finally {
                     FreeUpRunning.global.exit()
                 }
-            }.also { Log.i(TAG, "lookAfterMoves: ${it ?: "no look could be made"}") }
-        } catch (e: FreeUpStoreFull) {
-            Log.w(TAG, "lookAfterMoves: the free-up list could not be written")
-            null
-        }
+            }
+        }.also { Log.i(TAG, "lookAfterMoves: $it") }
+    }
+
+    override suspend fun putBackNotLooked(requests: TrashRequests): PutBackResult = withContext(Dispatchers.IO) {
+        settle(destination().first)
+        restorer().putBackNotLooked(requests).also { store.compact() }
     }
 
     override suspend fun putBack(requests: TrashRequests, batch: String): PutBackResult = withContext(Dispatchers.IO) {

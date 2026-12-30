@@ -420,8 +420,13 @@ class FreeUpMover(
      * back; one deleted from Trash is freed. How many came back of how many, from MediaStore; what is still in Trash is put back by
      * the next call. A MediaStore that does not answer puts back nothing.
      */
-    suspend fun putBack(requests: TrashRequests, batch: String): PutBackResult = locked {
-        fun inBatch(r: FreeUpRecord) = r.state == FreeUpState.IN_TRASH && (r.batch == batch || r.batch.startsWith("$batch/"))
+    suspend fun putBack(requests: TrashRequests, batch: String): PutBackResult = putBackOf(requests) { it.batch == batch || it.batch.startsWith("$batch/") }
+
+    /** "Put them back" for a bucket's photos in Trash with no look after their move ([AfterMoveLook.isPending]): exactly those. */
+    suspend fun putBackNotLooked(requests: TrashRequests): PutBackResult = putBackOf(requests, AfterMoveLook::isPending)
+
+    private suspend fun putBackOf(requests: TrashRequests, pick: (FreeUpRecord) -> Boolean): PutBackResult = locked {
+        fun inBatch(r: FreeUpRecord) = r.state == FreeUpState.IN_TRASH && pick(r)
         val items = store.all().filter(::inBatch)
         if (items.isEmpty()) return@locked PutBackResult(0, 0, 0)
         val rows = try {

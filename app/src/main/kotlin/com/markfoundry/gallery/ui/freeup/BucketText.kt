@@ -4,6 +4,7 @@ import com.markfoundry.gallery.AppInfo
 import com.markfoundry.gallery.domain.SizeFormat
 import com.markfoundry.gallery.domain.Trash
 import com.markfoundry.gallery.freeup.AfterLookCount
+import com.markfoundry.gallery.freeup.LookAgain
 import com.markfoundry.gallery.freeup.BucketCopies
 import com.markfoundry.gallery.freeup.CheckEnd
 import com.markfoundry.gallery.freeup.FreeUpOptions
@@ -178,15 +179,15 @@ object BucketText {
 
     /**
      * Photos in Trash whose copy could not be looked at in the bucket after their move (no Wi-Fi then, the bucket did not answer): said on
-     * every page that is not busy, with no invitation to delete, until a check or a move has looked.
+     * every page that is not busy, with no invitation to delete, until a look has been made; with Look again and Put them back.
      */
     fun notLookedAfter(count: Int, locale: Locale = Locale.getDefault()): String =
         if (count == 1) {
             "1 photo in Trash could not be looked at in your bucket after its move, so whether its copy is still there is not known. " +
-                "Keep it in Trash for now, and look again on Wi-Fi."
+                "Look again on Wi-Fi, or put it back on this phone."
         } else {
             "${n(count, locale)} photos in Trash could not be looked at in your bucket after their move, so whether their copies are still there is not known. " +
-                "Keep them in Trash for now, and look again on Wi-Fi."
+                "Look again on Wi-Fi, or put them back on this phone."
         }
 
     // ---- The list of what was kept ("Show them") ----
@@ -216,9 +217,21 @@ object BucketText {
         else -> FreeUpText.cardStatus(null, checkedBytes, inTrashBytes, 0L, "", locale)
     }
 
-    /** What "Look again" found, a sentence for each part; null: no look could be made. Never vouches for one not looked at. */
-    fun lookedAgain(r: AfterLookCount?, locale: Locale = Locale.getDefault()): String {
-        if (r == null) return "Your bucket could not be looked at now. Look again later, on Wi-Fi."
+    /**
+     * What "Look again" came to: what it found, or why it could not look, in its own words (busy, the network, the bucket's answer). An
+     * answer no later look can change (the list damaged, another key, consent off) says so and points at Put them back.
+     */
+    fun lookedAgain(r: LookAgain, locale: Locale = Locale.getDefault()): String = when {
+        r.count != null -> looked(r.count, locale)
+        r.busy -> "Free up space is busy with your bucket. Look again when it has finished."
+        r.noRoom -> "This phone has no room to save what the look found. Free some space, then look again."
+        r.refusal == null || r.refusal == FreeUpRefusal.BUCKET_OFFLINE -> "Your bucket could not be looked at now. Look again later, on Wi-Fi."
+        r.refusal == FreeUpRefusal.BUCKET_UNREACHABLE -> "Could not reach your bucket. Look again in a moment."
+        else -> "${refusal(r.refusal) ?: CANNOT_USE} Whether their copies are still there cannot be told now: put them back to keep them on this phone."
+    }
+
+    /** What a look found, a sentence for each part. Never vouches for one not looked at. */
+    private fun looked(r: AfterLookCount, locale: Locale): String {
         fun are(count: Int) = if (count == 1) "is" else "are"
         val only = r.gone == 0 && r.pending == 0 && r.elsewhere == 0
         return listOfNotNull(
@@ -229,7 +242,7 @@ object BucketText {
                 else -> "${n(r.there, locale)} ${are(r.there)} in your bucket."
             },
             "${n(r.pending, locale)} could still not be looked at. Look again later, on Wi-Fi.".takeIf { r.pending > 0 },
-            "${n(r.elsewhere, locale)} ${if (r.elsewhere == 1) "was" else "were"} backed up to a bucket your backup no longer goes to, so ${if (r.elsewhere == 1) "it" else "they"} cannot be looked at."
+            "${n(r.elsewhere, locale)} ${if (r.elsewhere == 1) "was" else "were"} moved against a bucket or key your backup no longer uses, so ${if (r.elsewhere == 1) "it" else "they"} cannot be looked at. Put ${if (r.elsewhere == 1) "it" else "them"} back to keep ${if (r.elsewhere == 1) "it" else "them"} on this phone."
                 .takeIf { r.elsewhere > 0 },
         ).joinToString(" ").ifEmpty { "Nothing is left to look at." }
     }
@@ -241,8 +254,8 @@ object BucketText {
     fun trashCardLine(copyGone: Int, notLookedAfter: Int, locale: Locale = Locale.getDefault()): String? = when {
         copyGone == 1 -> "1 photo in Trash is no longer in your bucket. Open to put it back."
         copyGone > 1 -> "${n(copyGone, locale)} photos in Trash are no longer in your bucket. Open to put them back."
-        notLookedAfter == 1 -> "1 photo in Trash could not be looked at in your bucket after its move. Keep it in Trash for now."
-        notLookedAfter > 1 -> "${n(notLookedAfter, locale)} photos in Trash could not be looked at in your bucket after their move. Keep them in Trash for now."
+        notLookedAfter == 1 -> "1 photo in Trash could not be looked at in your bucket after its move. Open to look again or put it back."
+        notLookedAfter > 1 -> "${n(notLookedAfter, locale)} photos in Trash could not be looked at in your bucket after their move. Open to look again or put them back."
         else -> null
     }
 

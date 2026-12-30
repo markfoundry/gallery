@@ -524,7 +524,7 @@ class FreeUpControllerTest {
         }
         c.askMove()
         c.confirmMove()
-        engine.lookAnswer = com.markfoundry.gallery.freeup.AfterLookCount(there = 2)
+        engine.lookAnswer = com.markfoundry.gallery.freeup.LookAgain(com.markfoundry.gallery.freeup.AfterLookCount(there = 2))
         engine.onLook = { engine.summaryAnswer = aSummary(inTrash = 2, inTrashBytes = 2, trashEndsSec = 1_800_000_000L) }
         // A check running: its session holds the bucket, so Look again asks nothing (and blames no network).
         engine.check.value = checking()

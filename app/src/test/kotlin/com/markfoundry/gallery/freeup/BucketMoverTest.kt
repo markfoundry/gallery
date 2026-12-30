@@ -155,20 +155,42 @@ class BucketMoverTest {
         store.put(listOf(store.get(dest.target, 3)!!.copy(stamp = "another-key")))
         session.copies.remove(path(1))
         val asked = mutableListOf<Set<String>>()
-        // No session could be opened: nothing is written, and nothing is said of them.
-        assertEquals(null, runBlocking { AfterMoveLook.again(store, dest) { asked += it; null } })
+        // No session could be opened, for whatever reason: nothing is written, and the reason is what is said, as it was given.
+        for (why in listOf(LookAgain(refusal = FreeUpRefusal.BUCKET_LIST_DAMAGED), LookAgain(refusal = FreeUpRefusal.BUCKET_WRONG_KEY), LookAgain(busy = true), LookAgain(refusal = FreeUpRefusal.BUCKET_OFFLINE))) {
+            assertEquals(why, runBlocking { AfterMoveLook.again(store, dest) { _, paths -> asked += paths; why } })
+        }
+        // A list it cannot write: no room, said as that, and nothing marked.
+        assertEquals(LookAgain(noRoom = true), runBlocking { AfterMoveLook.again(store, dest) { _, paths -> asked += paths; throw FreeUpStoreFull() } })
         assertEquals(3, FreeUpCounts.summary(store.all(), dest, clock.t).notLookedAfter)
-        val r = runBlocking { AfterMoveLook.again(store, dest) { asked += it; AfterMoveLook.run(store, BucketCopyReader(dest, session)) } }
-        assertEquals(AfterLookCount(gone = 1, there = 1, pending = 0, elsewhere = 1), r)
-        assertEquals(listOf(setOf(path(1), path(2)), setOf(path(1), path(2))), asked)
+        asked.clear()
+        val r = runBlocking { AfterMoveLook.again(store, dest) { _, paths -> asked += paths; LookAgain(AfterMoveLook.run(store, BucketCopyReader(dest, session))) } }
+        assertEquals(LookAgain(AfterLookCount(gone = 1, there = 1, pending = 0, elsewhere = 1)), r)
+        assertEquals(listOf(setOf(path(1), path(2))), asked)
         assertTrue(FreeUpMover.isGoneBatch(store.get(dest.target, 1)!!.batch))
         assertFalse(store.get(dest.target, 3)!!.lookedAfter)
         // The backup goes to a drive now: none can be looked at, and no session is asked for.
         asked.clear()
         val drive = FreeUpDestination(target = "saf:tree", stamp = "vol:1", treeUri = "tree", name = "Stick", volumeId = "1")
-        assertEquals(AfterLookCount(elsewhere = 1), runBlocking { AfterMoveLook.again(store, drive) { asked += it; AfterLookCount() } })
-        assertEquals(AfterLookCount(elsewhere = 1), runBlocking { AfterMoveLook.again(store, null) { asked += it; AfterLookCount() } })
+        assertEquals(LookAgain(AfterLookCount(elsewhere = 1)), runBlocking { AfterMoveLook.again(store, drive) { _, paths -> asked += paths; LookAgain(AfterLookCount()) } })
+        assertEquals(LookAgain(AfterLookCount(elsewhere = 1)), runBlocking { AfterMoveLook.again(store, null) { _, paths -> asked += paths; LookAgain(AfterLookCount()) } })
         assertTrue(asked.isEmpty())
+    }
+
+    @Test
+    fun putThemBackForTheNotLookedTakesExactlyThoseEvenFromAMixedBatch() {
+        checked(1L..2L)
+        // The look after the move: photo 1's HEAD answers, photo 2's does not (a mixed batch).
+        requests.onAsk = { session.lookAfterAnswers[path(2)] = CopyLook.NOT_CHECKED }
+        val r = move()
+        assertEquals(1, r.notLookedAfter)
+        assertTrue(store.get(dest.target, 1)!!.lookedAfter)
+        assertEquals(listOf(2L), AfterMoveLook.pending(store.all()).map { it.mediaId })
+        val back = runBlocking { mover().putBackNotLooked(requests) }
+        assertEquals(1, back.back)
+        assertEquals(listOf(listOf(2L)), requests.restoreCalls)
+        assertTrue(lib.trashed(1) == true)
+        assertFalse(lib.trashed(2) == true)
+        assertEquals(0, FreeUpCounts.summary(store.all(), dest, clock.t).notLookedAfter)
     }
 
     @Test

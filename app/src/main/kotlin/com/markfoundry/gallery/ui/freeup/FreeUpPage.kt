@@ -27,6 +27,7 @@ enum class FreeUpAction(val tag: String) {
     PUT_BACK("freeup-put-back-btn"),
     PUT_BACK_GONE("freeup-put-back-gone-btn"),
     LOOK_AGAIN("freeup-look-again-btn"),
+    PUT_BACK_UNLOOKED("freeup-put-back-unlooked-btn"),
     OPEN_TRASH("freeup-trash-open-btn"),
     BACK_UP_AGAIN("freeup-backup-again-btn"),
     SHOW_THEM("freeup-no-match-show-btn"),
@@ -235,7 +236,9 @@ object FreeUpPages {
         // And those whose copy could not be looked at after their move: not known, so not a delete either.
         val unlooked = ui.summary.notLookedAfter
         if (unlooked > 0) {
-            add(FreeUpBlock.Note(BucketText.notLookedAfter(unlooked, locale), NoteTone.WARNING, listOf(act(FreeUpAction.LOOK_AGAIN, unlooked, locale, enabled = !ui.busy && ui.move == null))))
+            val free = !ui.busy && ui.move == null
+            // Put them back too, on every page: when no look can vouch for them (the list damaged, another key), it is the way out of Trash.
+            add(FreeUpBlock.Note(BucketText.notLookedAfter(unlooked, locale), NoteTone.WARNING, listOf(act(FreeUpAction.LOOK_AGAIN, unlooked, locale, enabled = free), act(FreeUpAction.PUT_BACK_UNLOOKED, unlooked, locale, enabled = free))))
         }
     }
 
