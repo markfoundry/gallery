@@ -68,13 +68,15 @@ object FreeUpCounts {
         if (rows == null || asked.any { it.mediaId !in rows || it.state == FreeUpState.MOVING }) {
             return if (asked.isEmpty()) null else FreeUpTrashNote(0, "", unknown = true)
         }
-        val ours = inTrash(records, ids, rows)
+        val all = inTrash(records, ids, rows)
         val changed = changedInTrash(records, ids, rows)
-        if (ours.isEmpty() && changed.isEmpty()) return null
+        if (all.isEmpty() && changed.isEmpty()) return null
+        // Those whose bucket copy was not found after their move are never vouched for: counted apart, with a line of their own.
+        val (gone, ours) = all.partition { FreeUpMover.isGoneBatch(it.batch) }
         val current = destination?.takeIf { d -> ours.isNotEmpty() && ours.all { it.target == d.target } }
         val name = current?.name.orEmpty()
         // Freed against a bucket (whatever the backup goes to now): never looked at here, whatever a look says.
-        val inBucket = ours.count { it.target.startsWith(FreeUpDestination.BUCKET_PREFIX) }
+        val inBucket = ours.count { it.ofBucket }
         val bucket = ours.isNotEmpty() && inBucket == ours.size
         val seen = if (current != null && !bucket) looks else null
         val found = seen?.let { l -> ours.map { l[it.destPath] ?: CopyLook.NOT_CHECKED } }.orEmpty()
@@ -90,6 +92,8 @@ object FreeUpCounts {
             changed = changed.size,
             bucket = bucket,
             mixed = inBucket in 1 until ours.size,
+            gone = gone.size,
+            notLookedAfter = AfterMoveLook.pending(ours).size,
         )
     }
 

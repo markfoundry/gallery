@@ -3,6 +3,7 @@ package com.markfoundry.gallery.ui.freeup
 import com.markfoundry.gallery.AppInfo
 import com.markfoundry.gallery.freeup.CheckEnd
 import com.markfoundry.gallery.freeup.FreeUpDestination
+import com.markfoundry.gallery.freeup.FreeUpMover
 import com.markfoundry.gallery.freeup.FreeUpRefusal
 import com.markfoundry.gallery.freeup.FreeUpWhy
 import com.markfoundry.gallery.freeup.KeptReason
@@ -215,6 +216,16 @@ class BucketPagesTest {
         val mixed = FreedList.page(records + record(9), bucket, bucket.name, UTC, US)
         assertTrue(mixed.hasDrive)
         assertTrue(mixed.sections.any { it.title.startsWith("On ") })
+        // Emptied from Trash after their copy was not found in the bucket: a section of their own, never "in your bucket", no Restore.
+        val gone = (4L..5L).map { record(it, target = bucket.target, stamp = bucket.stamp, verifiedAt = 1_799_000_000_000L).copy(batch = FreeUpMover.goneBatchOf("m1")) }
+        val both = FreedList.page(records + gone, bucket, bucket.name, UTC, US)
+        assertEquals(2, both.sections.size)
+        val lost = both.sections.single { it.title == "Not in your bucket" }
+        assertEquals("Their copies were not found in your bucket after they were moved to Trash, and they were then emptied from Trash.", lost.onlyCopy)
+        assertEquals("They cannot be restored from your bucket or from this phone.", lost.howToGetBack)
+        assertEquals(gone.map { it.name }.toSet(), lost.months.flatMap { it.rows }.map { it.name }.toSet())
+        assertFalse(lost.onlyCopy.contains("are in your bucket") || lost.howToGetBack.contains("Cloud library"))
+        assertEquals(3, both.sections.single { it.title == "In your bucket" }.months.sumOf { it.rows.size })
     }
 
     @Test

@@ -210,6 +210,15 @@ object BucketText {
         return "They are in your bucket$on. $RECOVERY_CODE"
     }
 
+    const val FREED_GONE_SECTION = "Not in your bucket"
+
+    /** Freed up's line for photos emptied from Trash whose copy was not found in the bucket after their move. */
+    fun freedGone(count: Int): String =
+        if (count == 1) "Its copy was not found in your bucket after it was moved to Trash, and it was then emptied from Trash."
+        else "Their copies were not found in your bucket after they were moved to Trash, and they were then emptied from Trash."
+
+    const val FREED_GONE_HOW = "They cannot be restored from your bucket or from this phone."
+
     const val FREED_HOW_TO_GET_BACK =
         "A photo still in Trash comes back with Restore in Trash. A photo already emptied from Trash comes back from the Cloud library: pick it and use Restore."
 

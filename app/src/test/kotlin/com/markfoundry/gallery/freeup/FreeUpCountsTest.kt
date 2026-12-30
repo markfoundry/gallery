@@ -116,9 +116,48 @@ class FreeUpCountsTest {
     }
 
     @Test
+    fun aTrashNoteNeverVouchesForPhotosWhoseBucketCopyWasNotFoundAfterTheirMove() {
+        val bucket = FakeBucketSession.DEST
+        val records = listOf(
+            rec(1, FreeUpState.IN_TRASH, target = bucket.target).copy(batch = "m1/0", lookedAfter = true),
+            rec(2, FreeUpState.IN_TRASH, target = bucket.target).copy(batch = FreeUpMover.goneBatchOf("m1"), lookedAfter = true),
+            rec(3, FreeUpState.IN_TRASH, target = bucket.target).copy(batch = "m1/0"),
+        )
+        val rows: Map<Long, LocalRow?> = records.associate { it.mediaId to trashedRow(it) }
+        val utc = TimeZone.getTimeZone("UTC")
+        fun line(n: FreeUpTrashNote, one: Boolean = false) = FreeUpTrashText.confirmLine(n, Locale.UK, utc, ofOne = one)
+        // Only the gone one: the confirm still asks, says its copy was not found and that the delete is for good, and vouches for nothing.
+        val gone = FreeUpCounts.trashNote(records, listOf(2L), bucket, rows = rows)!!
+        assertEquals(0, gone.count)
+        assertEquals(1, gone.gone)
+        assertTrue(DeleteNote.ask(DeleteNote(gone), setting = false))
+        assertFalse(DeleteNote.looks(DeleteNote(gone)))
+        assertEquals(
+            "1 of these has no copy in your bucket: it was not found there after Free up space moved it here. Deleting it is permanent, and nothing can bring it back.",
+            line(gone),
+        )
+        assertEquals(
+            "Its copy was not found in your bucket after Free up space moved it here, so it has no copy there. Deleting it is permanent, and nothing can bring it back.",
+            line(gone, one = true),
+        )
+        // With one vouched for and one whose copy could not be looked at after its move.
+        val all = FreeUpCounts.trashNote(records, listOf(1L, 2L, 3L), bucket, rows = rows)!!
+        assertEquals(2, all.count)
+        assertEquals(1, all.gone)
+        assertEquals(1, all.notLookedAfter)
+        assertEquals(
+            "1 of these has no copy in your bucket: it was not found there after Free up space moved it here. Deleting it is permanent, and nothing can bring it back. " +
+                "2 of these were freed up. They were verified against their copies in your bucket on 27 Dec 2026. 1 of them could not be looked at in your bucket after the move. " +
+                "Your bucket is not looked at for this.",
+            line(all),
+        )
+    }
+
+    @Test
     fun aBucketsTrashNoteSaysWhenItsCopiesWereVerifiedAndNeverThatItWasLookedAtOrNotConnected() {
         val bucket = FakeBucketSession.DEST
-        val records = listOf(rec(1, FreeUpState.IN_TRASH, target = bucket.target), rec(2, FreeUpState.IN_TRASH, target = bucket.target))
+        // Looked at after their move, and there (the look that could not be made is aTrashNoteNeverVouches...'s).
+        val records = listOf(rec(1, FreeUpState.IN_TRASH, target = bucket.target), rec(2, FreeUpState.IN_TRASH, target = bucket.target)).map { it.copy(lookedAfter = true) }
         val rows: Map<Long, LocalRow?> = records.associate { it.mediaId to trashedRow(it) }
         // Whatever a look says, and whatever the backup goes to now: a bucket's copies are not looked at here.
         for (current in listOf(bucket, dest, null)) {

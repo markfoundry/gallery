@@ -1,6 +1,7 @@
 package com.markfoundry.gallery.ui.freeup
 
 import com.markfoundry.gallery.freeup.FreeUpDestination
+import com.markfoundry.gallery.freeup.FreeUpMover
 import com.markfoundry.gallery.freeup.FreeUpRecord
 import java.time.Instant
 import java.time.ZoneId
@@ -67,12 +68,13 @@ object FreedList {
         zone: ZoneId = ZoneId.systemDefault(),
         locale: Locale = Locale.getDefault(),
     ): FreedPage {
-        val groups = freed.groupBy { it.target to it.stamp }.values.sortedWith(
+        // A bucket's photos whose copy was not found after their move are a section of their own: never "in your bucket".
+        val groups = freed.groupBy { Triple(it.target, it.stamp, isBucket(it) && FreeUpMover.isGoneBatch(it.batch)) }.values.sortedWith(
             compareByDescending<List<FreeUpRecord>> { isCurrent(it.first(), destination) }.thenByDescending { g -> g.maxOf { it.freedAt } },
         )
         val sections = groups.map { items ->
             val current = isCurrent(items.first(), destination)
-            if (isBucket(items.first())) return@map bucketSection(items, current, zone, locale)
+            if (isBucket(items.first())) return@map if (FreeUpMover.isGoneBatch(items.first().batch)) goneSection(items, zone, locale) else bucketSection(items, current, zone, locale)
             // The drive's name as the backup showed it when these were checked (their own record); a record from before names none, and
             // then only the drive that is the backup drive now is named, by its name now, and any other is "the drive they were backed up to".
             val name = nameOf(items) ?: driveName.takeIf { current }
@@ -103,6 +105,19 @@ object FreedList {
         line = FreeUpText.monthLine(items.size, items.sumOf { it.sizeBytes }, locale),
         onlyCopy = BucketText.freedOnlyCopy(checked(items), zone, locale),
         howToGetBack = BucketText.FREED_HOW_TO_GET_BACK,
+        months = months(items, zone, locale).map { m -> m.copy(rows = m.rows.map { it.copy(copy = "", open = null) }) },
+    )
+
+    /**
+     * The bucket's photos emptied from Trash after the look after their move found their copy gone or changed (an erase on another
+     * device in between): not in the bucket, and no Restore brings them back. Never the current section: nothing vouches for them.
+     */
+    private fun goneSection(items: List<FreeUpRecord>, zone: ZoneId, locale: Locale): FreedSection = FreedSection(
+        current = false,
+        title = BucketText.FREED_GONE_SECTION,
+        line = FreeUpText.monthLine(items.size, items.sumOf { it.sizeBytes }, locale),
+        onlyCopy = BucketText.freedGone(items.size),
+        howToGetBack = BucketText.FREED_GONE_HOW,
         months = months(items, zone, locale).map { m -> m.copy(rows = m.rows.map { it.copy(copy = "", open = null) }) },
     )
 

@@ -420,7 +420,9 @@ data class MoveResult(
  * copy, and a confirm always asks for them. [unknown]: MediaStore did not answer, so which of them are still the photos it moved
  * cannot be told: nothing is counted, and the confirm asks and says so. [bucket]: they were all freed against a bucket, which this confirm
  * never looks at (docs/CLOUD_DELETE.md section 11): the note says when they were verified there, never that it was looked at or not connected.
- * [mixed]: some were freed against a drive and some against a bucket, so the note names neither.
+ * [mixed]: some were freed against a drive and some against a bucket, so the note names neither. [gone]: of a bucket, in Trash after
+ * the look after their move found their copy gone or changed: not in [count], never vouched for, and the note says a delete loses them
+ * for good. [notLookedAfter]: of [count], a bucket's whose copy could not be looked at after their move.
  */
 data class FreeUpTrashNote(
     val count: Int,
@@ -434,6 +436,8 @@ data class FreeUpTrashNote(
     val unknown: Boolean = false,
     val bucket: Boolean = false,
     val mixed: Boolean = false,
+    val gone: Int = 0,
+    val notLookedAfter: Int = 0,
 )
 
 /**
