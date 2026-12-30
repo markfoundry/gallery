@@ -6,7 +6,7 @@
 
 use crate::ports::{PortError, SecretWrap, Store};
 use crate::share::address;
-use crate::share::org_json::Obj;
+use crate::share::org_json::{Obj, Wiped};
 use gcb_core::json::{self, Value};
 use std::sync::Arc;
 use zeroize::Zeroizing;
@@ -97,7 +97,7 @@ impl ShareSiteStore {
     pub fn load(&self, target_id: &str) -> Option<ShareSite> {
         let sealed = self.keep.read(FILE.to_owned()).ok()??;
         let plain = Zeroizing::new(self.wrap.open(sealed, AD.to_vec()).ok()?);
-        let o = json::parse_bytes(&plain).ok()?;
+        let o = Wiped(json::parse_bytes(&plain).ok()?);
         let text = |k: &str| match o.get(k) {
             Some(Value::Str(s)) => Some(s.as_str()),
             _ => None,
@@ -109,7 +109,9 @@ impl ShareSiteStore {
     }
 
     pub fn save(&self, site: &ShareSite) -> Result<(), PortError> {
-        let mut o = Obj::new().int("v", 1).str("viewer", &site.viewer).str("consent", &site.consent_host).str("t", &site.target_id);
+        // Sized once (escaping at most sixfold) so a growing buffer leaves no copy of the claim.
+        let fields = site.viewer.len() + site.consent_host.len() + site.target_id.len() + site.claim.as_ref().map_or(0, |c| c.len());
+        let mut o = Obj::with_capacity(64 + 6 * fields).int("v", 1).str("viewer", &site.viewer).str("consent", &site.consent_host).str("t", &site.target_id);
         if let Some(c) = &site.claim {
             o = o.str("token", c);
         }

@@ -15,15 +15,24 @@
 use crate::entry::CloudEntry;
 use crate::error::{CloudWhy, OpenWhy};
 use crate::library::index::{LibraryIndex, Visit};
-use crate::library::originals::{CloudOriginals, OpenResult};
+use crate::library::chunks::{ChunkError, ChunkSource};
+use crate::library::originals::{CloudOriginals, OpenResult, VideoHandle, SCHEME};
 use crate::library::reader::CloudReader;
 use crate::library::rows::{LibraryRows, LibraryState, Marks, PhonePlace};
 use crate::library::segments::SegmentCache;
 use crate::library::thumbs::{ThumbResult, ThumbStore};
 use crate::ports::{Clock, Ledger, LinkSource, Log, PhoneSide};
+use crate::ports::BackupSource;
 use crate::repository::Repository;
+use crate::restore::bucket::ChunkBucket;
+use crate::restore::local_match::{on_low_thread, IdOf, LocalMatch, SessionPhone};
+use crate::setup::caches::LibraryCaches;
+use crate::cancel::Cancel;
+use crate::share::creator::{CreateError, ShareFailed, ShareRegistrationFailed, ShareRequest};
+use crate::share::registrar::ShareRegistrar;
+use crate::share::session::MadeLink;
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex, PoisonError, Weak};
 use std::thread::JoinHandle;
 
@@ -39,6 +48,9 @@ pub struct LibraryHost {
     pub phone: Arc<dyn PhoneSide>,
     pub ledger: Arc<dyn Ledger>,
     pub saved_cap: u64,
+    /// Whether a folder (`DCIM/Camera/`) is private now (Kotlin `privateFolder`): asked at each look, so a folder marked
+    /// private after its backup is blurred at the next draw. `Marks::None`: only the backup's own `p` flag counts.
+    pub private_folder: Marks,
 }
 
 /// A read-only session for one visit, or why there is none (Kotlin `LibraryOpen`).
@@ -58,6 +70,10 @@ pub trait PhoneMarks: Send + Sync {
 /// A thumbnail, decrypted into memory only (Kotlin `ThumbSource`).
 pub trait ThumbSource: Send + Sync {
     fn jpeg(&self, id: &str, allow_metered: bool) -> ThumbResult;
+    /// `jpeg` for a tile that can scroll away: nothing is asked once `cancel` fired.
+    fn jpeg_until(&self, id: &str, allow_metered: bool, cancel: &Cancel) -> ThumbResult {
+        if cancel.is_cancelled() { ThumbResult::Unavailable { why: OpenWhy::Closed, refused: None } } else { self.jpeg(id, allow_metered) }
+    }
     /// The address of the same file on this phone, checked now; asks nothing of the bucket.
     fn on_phone(&self, _id: &str) -> Option<String> {
         None
@@ -66,9 +82,18 @@ pub trait ThumbSource: Send + Sync {
     fn clear(&self) {}
 }
 
-/// Originals, opened by decrypting only the chunks needed (Kotlin `OriginalOpener`, the photo half).
+/// Originals, opened by decrypting only the chunks needed (Kotlin `OriginalOpener`).
 pub trait OriginalOpener: Send + Sync {
     fn photo(&self, id: &str, allow_metered: bool, progress: &mut dyn FnMut(u64, u64)) -> OpenResult;
+    /// `photo` that a dismissed viewer can stop between windows.
+    fn photo_until(&self, id: &str, allow_metered: bool, cancel: &Cancel, progress: &mut dyn FnMut(u64, u64)) -> OpenResult {
+        if cancel.is_cancelled() { OpenResult::Failed { why: OpenWhy::Closed, refused: None, need_bytes: 0 } } else { self.photo(id, allow_metered, progress) }
+    }
+    /// A video to play through its `ChunkSource` (ranged reads, one window ahead); nothing is fetched until the player
+    /// opens it. `None`: these parts play no video.
+    fn video(&self, _id: &str, _allow_metered: bool) -> Option<VideoHandle> {
+        None
+    }
     fn on_phone(&self, _id: &str) -> Option<String> {
         None
     }
@@ -79,6 +104,10 @@ impl ThumbSource for ThumbStore {
         ThumbStore::jpeg(self, id, allow_metered)
     }
 
+    fn jpeg_until(&self, id: &str, allow_metered: bool, cancel: &Cancel) -> ThumbResult {
+        ThumbStore::jpeg_until(self, id, allow_metered, cancel)
+    }
+
     fn clear(&self) {
         ThumbStore::clear(self);
     }
@@ -87,6 +116,14 @@ impl ThumbSource for ThumbStore {
 impl OriginalOpener for CloudOriginals {
     fn photo(&self, id: &str, allow_metered: bool, progress: &mut dyn FnMut(u64, u64)) -> OpenResult {
         CloudOriginals::photo(self, id, allow_metered, progress)
+    }
+
+    fn photo_until(&self, id: &str, allow_metered: bool, cancel: &Cancel, progress: &mut dyn FnMut(u64, u64)) -> OpenResult {
+        CloudOriginals::photo_until(self, id, allow_metered, cancel, progress)
+    }
+
+    fn video(&self, id: &str, allow_metered: bool) -> Option<VideoHandle> {
+        Some(CloudOriginals::video(self, id, allow_metered))
     }
 }
 
@@ -106,6 +143,11 @@ pub trait LibraryParts: Send + Sync {
     fn forget_saved(&self);
     /// "Clear saved copies", the copies of what was opened, with or without a session.
     fn clear_saved_copies(&self);
+    /// A share link over the session `reader` (S5's `share::session::make`); parts that make none say the session is closed.
+    #[allow(clippy::too_many_arguments)]
+    fn make(&self, _reader: &Arc<CloudReader>, _request: &ShareRequest, _service: Option<Arc<dyn ShareRegistrar>>, _failed: Option<&ShareRegistrationFailed>, _progress: &(dyn Fn(u32, u32) + Sync), _cancel: &Arc<Cancel>) -> Result<MadeLink, CreateError> {
+        Err(CreateError::Failed(ShareFailed { why: OpenWhy::Closed, refused: None, missing: Vec::new(), damaged: Vec::new() }))
+    }
 }
 
 /// A value one thread sets and others wait for (Kotlin's `Deferred`).
@@ -141,6 +183,29 @@ impl<T: Clone> Pending<T> {
 
 type Match = Option<Arc<dyn PhoneMarks>>;
 
+/// Answers `pending` with `fallback` when the thread that fills it ends without an answer, a panic in a host call
+/// included (Kotlin catches `Throwable` around the first look): a waiter is never left blocked.
+struct Answer<T: Clone> {
+    pending: Arc<Pending<T>>,
+    fallback: Option<T>,
+}
+
+impl<T: Clone> Answer<T> {
+    fn new(pending: &Arc<Pending<T>>, fallback: T) -> Answer<T> {
+        Answer { pending: pending.clone(), fallback: Some(fallback) }
+    }
+}
+
+impl<T: Clone> Drop for Answer<T> {
+    fn drop(&mut self) {
+        if let Some(v) = self.fallback.take()
+            && self.pending.now().is_none()
+        {
+            self.pending.set(v);
+        }
+    }
+}
+
 struct Session {
     reader: Arc<CloudReader>,
     index: LibraryIndex,
@@ -174,9 +239,18 @@ pub struct LibraryVisit {
     inner: Mutex<Inner>,
     metered_allowed: AtomicBool,
     reading: Mutex<Option<JoinHandle<()>>>,
+    /// Held while a session opens (outside `inner`).
+    opening: Mutex<()>,
     /// Sizes of entries the rows on screen do not name (a viewer that came back before the list did).
     sizes: Mutex<HashMap<String, u64>>,
     me: Weak<LibraryVisit>,
+}
+
+/// What `session` finds: the session in use, none and none may open, or none yet.
+enum Have {
+    Live(Arc<Session>),
+    No,
+    Open,
 }
 
 fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
@@ -188,7 +262,7 @@ impl LibraryVisit {
     pub fn new(repo: Arc<Repository>, host: LibraryHost) -> Arc<LibraryVisit> {
         let clock = repo.host.clock.clone();
         let log = repo.host.log.clone();
-        LibraryVisit::with_parts(Arc::new(RepoParts { repo, host }), clock, log)
+        LibraryVisit::with_parts(Arc::new(RepoParts { repo, host, phones: Mutex::new(Vec::new()) }), clock, log)
     }
 
     pub fn with_parts(parts: Arc<dyn LibraryParts>, clock: Arc<dyn Clock>, log: Arc<dyn Log>) -> Arc<LibraryVisit> {
@@ -199,6 +273,7 @@ impl LibraryVisit {
             inner: Mutex::default(),
             metered_allowed: AtomicBool::new(false),
             reading: Mutex::new(None),
+            opening: Mutex::new(()),
             sizes: Mutex::default(),
             me: me.clone(),
         })
@@ -257,17 +332,27 @@ impl LibraryVisit {
     /// The visit's session, opened when there is none. `None` when the bucket cannot be read now, the visit is over, or no
     /// screen of it is on: nothing opens a session behind a screen that went off.
     fn session(&self) -> Option<Arc<Session>> {
+        if let Have::Live(s) = self.have() {
+            return Some(s);
+        }
+        // One opener at a time, and the state's lock is not held while the session reads saved files: `state()` and the
+        // screens' calls never wait for an open.
+        let _opening = lock(&self.opening);
+        match self.have() {
+            Have::Live(s) => return Some(s),
+            Have::No => return None,
+            Have::Open => {}
+        }
+        let opened = self.parts.open();
         let mut i = lock(&self.inner);
-        if i.ended {
+        if i.ended || i.screens == 0 {
+            // The visit ended or its last screen went while it opened.
+            if let LibraryOpen::Ready(r) = opened {
+                r.close();
+            }
             return None;
         }
-        if let Some(s) = i.session.as_ref().filter(|s| !s.reader.closed()) {
-            return Some(s.clone());
-        }
-        if i.screens == 0 {
-            return None;
-        }
-        match self.parts.open() {
+        match opened {
             LibraryOpen::Cannot(why) => {
                 i.cannot = Some(why);
                 self.log.i(TAG.to_owned(), format!("session: cannot, why={why:?}"));
@@ -284,6 +369,7 @@ impl LibraryVisit {
                 // of its own, so no tile waits for it; the others wait for it.
                 let (t, l) = (thumbs.clone(), looked.clone());
                 std::thread::spawn(move || {
+                    let _answer = Answer::new(&l, ());
                     let _ = t.on_phone(WARM_ID);
                     l.set(());
                 });
@@ -301,6 +387,28 @@ impl LibraryVisit {
                 Some(s)
             }
         }
+    }
+
+    /// The session in use; else whether one may open now.
+    fn have(&self) -> Have {
+        let i = lock(&self.inner);
+        if i.ended {
+            return Have::No;
+        }
+        if let Some(s) = i.session.as_ref().filter(|s| !s.reader.closed()) {
+            return Have::Live(s.clone());
+        }
+        if i.screens == 0 { Have::No } else { Have::Open }
+    }
+
+    /// A share link of `request` over the visit's session (Kotlin `make`): `failed` is a tier 2 registration that failed, for
+    /// its tier 1 fallback; `service` the share service for tier 2. No session: why there is none.
+    pub fn make(&self, request: &ShareRequest, service: Option<Arc<dyn ShareRegistrar>>, failed: Option<&ShareRegistrationFailed>, progress: &(dyn Fn(u32, u32) + Sync), cancel: &Arc<Cancel>) -> Result<MadeLink, CreateError> {
+        let Some(s) = self.session() else {
+            let (why, refused) = self.why_not();
+            return Err(CreateError::Failed(ShareFailed { why, refused, missing: Vec::new(), damaged: Vec::new() }));
+        };
+        self.parts.make(&s.reader, request, service, failed, progress, cancel)
     }
 
     /// Why nothing can be had now: the visit is over or no screen is on (closed), or the bucket refuses (the reason beside it).
@@ -326,6 +434,8 @@ impl LibraryVisit {
             i.generation += 1;
             i.generation
         };
+        // The read before this one ends at its next look (Kotlin `cancelAndJoin`): its updates would be dropped anyway.
+        self.stop_reading();
         let Some(me) = self.me.upgrade() else { return };
         let mut reading = lock(&self.reading);
         let before = reading.take();
@@ -335,6 +445,14 @@ impl LibraryVisit {
             }
             me.visit(round);
         }));
+    }
+
+    /// Ends the session's read in flight at its next look; what it saved stays.
+    fn stop_reading(&self) {
+        let session = lock(&self.inner).session.clone();
+        if let Some(s) = session {
+            s.index.stop_read();
+        }
     }
 
     /// Waits for the read in flight (tests; a host never needs it).
@@ -362,6 +480,7 @@ impl LibraryVisit {
         {
             let (parts, reader, m, sess) = (self.parts.clone(), s.reader.clone(), matched.clone(), s.clone());
             std::thread::spawn(move || {
+                let _answer = Answer::new(&m, None);
                 let found = parts.phone_marks(&reader);
                 *lock(&sess.marks) = found.clone();
                 m.set(found);
@@ -486,6 +605,8 @@ impl LibraryVisit {
     /// bucket is not touched. Waits for the read in flight, whose answers are not shown.
     pub fn clear_saved(&self) {
         lock(&self.inner).generation += 1;
+        // The read in flight is stopped, not waited out: Clear never holds its caller for a whole first read.
+        self.stop_reading();
         self.settle();
         match self.session() {
             Some(s) => {
@@ -533,8 +654,13 @@ impl LibraryVisit {
 
     /// A thumbnail; the tap of this visit holds for every thumbnail of it.
     pub fn thumbnail(&self, id: &str, allow_metered: bool) -> ThumbResult {
+        self.thumbnail_until(id, allow_metered, &Cancel::new())
+    }
+
+    /// `thumbnail` for a tile that can scroll away: once `cancel` fired, a call still waiting for a lane asks for nothing.
+    pub fn thumbnail_until(&self, id: &str, allow_metered: bool, cancel: &Cancel) -> ThumbResult {
         match self.session() {
-            Some(s) => s.thumbs.jpeg(id, allow_metered || self.metered_allowed()),
+            Some(s) => s.thumbs.jpeg_until(id, allow_metered || self.metered_allowed(), cancel),
             None => {
                 let (why, refused) = self.why_not();
                 ThumbResult::Unavailable { why, refused }
@@ -551,18 +677,105 @@ impl LibraryVisit {
 
     /// The whole photo `id`; originals ask for their own tap on mobile data (the visit's is not passed on).
     pub fn photo(&self, id: &str, allow_metered: bool, progress: &mut dyn FnMut(u64, u64)) -> OpenResult {
+        self.photo_until(id, allow_metered, &Cancel::new(), progress)
+    }
+
+    /// `photo` that a dismissed viewer stops: once `cancel` fired no further window is asked for, and nothing is left.
+    pub fn photo_until(&self, id: &str, allow_metered: bool, cancel: &Cancel, progress: &mut dyn FnMut(u64, u64)) -> OpenResult {
         let Some(s) = self.session() else {
             let (why, refused) = self.why_not();
             return OpenResult::Failed { why, refused, need_bytes: 0 };
         };
         self.know_size(&s, id);
-        s.originals.photo(id, allow_metered, progress)
+        s.originals.photo_until(id, allow_metered, cancel, progress)
     }
 
     pub fn original_on_phone(&self, id: &str) -> Option<String> {
         let s = self.session()?;
         s.looked.wait();
         s.originals.on_phone(id)
+    }
+
+    /// A video of `id` for the player (Kotlin `LazyVideo`). Nothing is asked here: its session is had at the player's first
+    /// read, on the player's thread. On mobile data only `allow_metered` (this file's own tap) lets it fetch.
+    pub fn video(&self, id: &str, allow_metered: bool) -> Arc<LibraryVideo> {
+        let n = VIDEOS.fetch_add(1, Ordering::SeqCst);
+        Arc::new(LibraryVideo {
+            uri: format!("{SCHEME}://{n:016x}"),
+            visit: self.me.clone(),
+            id: id.to_owned(),
+            allow_metered,
+            ended: AtomicBool::new(false),
+            real: Mutex::new(None),
+        })
+    }
+}
+
+/// Numbers the visit's video addresses: a `cloudvid://` address says nothing of the object.
+static VIDEOS: AtomicU64 = AtomicU64::new(1);
+
+/// A video of the visit (Kotlin `LazyVideo`): the player reads it through `ChunkSource` under its own `uri`. A session
+/// that closed while the video stayed open (the app went to the background and came back) is replaced at the next read:
+/// the video goes on through the new one. `close` ends it for good.
+pub struct LibraryVideo {
+    pub uri: String,
+    visit: Weak<LibraryVisit>,
+    id: String,
+    allow_metered: bool,
+    ended: AtomicBool,
+    real: Mutex<Option<(Arc<dyn ChunkSource>, Arc<CloudReader>)>>,
+}
+
+impl LibraryVideo {
+    /// The video of the session in use, made when there is none or its session closed.
+    fn current(&self) -> Result<(Arc<dyn ChunkSource>, Arc<CloudReader>), ChunkError> {
+        let mut real = lock(&self.real);
+        if self.ended.load(Ordering::SeqCst) {
+            return Err(ChunkError::Closed);
+        }
+        if let Some((src, reader)) = real.as_ref().filter(|(_, r)| !r.closed()) {
+            return Ok((src.clone(), reader.clone()));
+        }
+        if let Some((old, _)) = real.take() {
+            old.close();
+        }
+        let visit = self.visit.upgrade().ok_or(ChunkError::Closed)?;
+        let Some(s) = visit.session() else {
+            let (why, refused) = visit.why_not();
+            return Err(ChunkError::of(why, refused));
+        };
+        visit.know_size(&s, &self.id);
+        let handle = s.originals.video(&self.id, self.allow_metered).ok_or(ChunkError::Closed)?;
+        let src: Arc<dyn ChunkSource> = handle.source;
+        *real = Some((src.clone(), s.reader.clone()));
+        Ok((src, s.reader.clone()))
+    }
+
+    fn reading<T>(&self, read: impl Fn(&dyn ChunkSource) -> Result<T, ChunkError>) -> Result<T, ChunkError> {
+        let (src, reader) = self.current()?;
+        match read(&*src) {
+            // Closed under it by the visit's session, not by the viewer: once more through a new session.
+            Err(ChunkError::Closed) if !self.ended.load(Ordering::SeqCst) && reader.closed() => read(&*self.current()?.0),
+            other => other,
+        }
+    }
+}
+
+impl ChunkSource for LibraryVideo {
+    fn open(&self) -> Result<u64, ChunkError> {
+        self.reading(|s| s.open())
+    }
+
+    fn read(&self, position: u64, len: u32) -> Result<Option<Vec<u8>>, ChunkError> {
+        self.reading(|s| s.read(position, len))
+    }
+
+    fn close(&self) {
+        self.ended.store(true, Ordering::SeqCst);
+        let real = lock(&self.real).take();
+        if let Some((src, _)) = real {
+            src.close();
+        }
     }
 }
 
@@ -577,17 +790,18 @@ fn saved_at_of(state: &LibraryState) -> i64 {
     }
 }
 
-/// `rows` marked when the look at the phone came back; until then no row says it is on this phone.
+/// `rows` marked when the look at the phone came back; until then the marks are pending (`marks_known` is false).
 fn marked_or_pending(rows: &LibraryRows, matched: &Pending<Match>) -> LibraryRows {
     match matched.now() {
         Some(m) => marked(rows, &m),
-        None => rows.with_on_phone(&[]),
+        None => rows.marks_pending(),
     }
 }
 
-/// `rows` with exactly the files the cheap tiers find on this phone marked; none when the look did not happen.
+/// `rows` with exactly the files the cheap tiers find on this phone marked; pending when the phone could not be asked
+/// (Kotlin `MarksPending`: nothing is marked either way).
 fn marked(rows: &LibraryRows, m: &Match) -> LibraryRows {
-    let Some(m) = m else { return rows.with_on_phone(&[]) };
+    let Some(m) = m else { return rows.marks_pending() };
     let here: Vec<String> = (0..rows.size()).map(|i| rows.id(i)).filter(|id| m.is_here_cheaply(id)).collect();
     rows.with_on_phone(&here)
 }
@@ -598,6 +812,90 @@ fn marked(rows: &LibraryRows, m: &Match) -> LibraryRows {
 struct RepoParts {
     repo: Arc<Repository>,
     host: LibraryHost,
+    /// One look at the phone a session (Kotlin's `phones`), made at its first question; it holds the session only weakly.
+    phones: Mutex<Vec<(Weak<CloudReader>, Arc<SessionPhone>)>>,
+}
+
+impl RepoParts {
+    /// The session's look at the phone (S5's `SessionPhone`): the marks, Info, and the phone's own copy of a tile or an original.
+    fn phone(&self, reader: &Arc<CloudReader>) -> Arc<SessionPhone> {
+        let mut phones = lock(&self.phones);
+        phones.retain(|(r, _)| r.strong_count() > 0);
+        if let Some((_, p)) = phones.iter().find(|(r, _)| r.upgrade().is_some_and(|r| Arc::ptr_eq(&r, reader))) {
+            return p.clone();
+        }
+        let (ledger, target) = (self.host.ledger.clone(), reader.target_id.clone());
+        let records = Arc::new(move || ledger.records(target.clone()).into_iter().map(|r| (r.key.clone(), r)).collect::<HashMap<_, _>>());
+        let weak = Arc::downgrade(reader);
+        // The id a backup gives a library file under this session's key; none once the session is over.
+        let id_of: IdOf = Arc::new(move |s: &BackupSource| weak.upgrade().map(|r| ChunkBucket::new(r).id_of(s)).unwrap_or_default());
+        let clock = self.repo.host.clock.clone();
+        let made = SessionPhone::new(self.host.phone.clone(), records, id_of, Arc::new(move || clock.now_ms()), on_low_thread(), self.repo.host.log.clone());
+        phones.push((Arc::downgrade(reader), made.clone()));
+        made
+    }
+}
+
+/// The marks and Info over S5's `LocalMatch` of the session's look.
+struct MatchMarks(Arc<Mutex<LocalMatch>>);
+
+impl PhoneMarks for MatchMarks {
+    fn is_here_cheaply(&self, id: &str) -> bool {
+        lock(&self.0).is_here_cheaply(id)
+    }
+
+    /// Info is asked for one file: the content tier too.
+    fn place(&self, entry: &CloudEntry) -> PhonePlace {
+        lock(&self.0).place(entry, true)
+    }
+}
+
+/// The session's thumbnails, with the phone's own file of each (Kotlin `ThumbStore(phone = ...)`).
+struct PhoneThumbs {
+    store: ThumbStore,
+    phone: Arc<SessionPhone>,
+}
+
+impl ThumbSource for PhoneThumbs {
+    fn jpeg(&self, id: &str, allow_metered: bool) -> ThumbResult {
+        self.store.jpeg(id, allow_metered)
+    }
+
+    fn jpeg_until(&self, id: &str, allow_metered: bool, cancel: &Cancel) -> ThumbResult {
+        self.store.jpeg_until(id, allow_metered, cancel)
+    }
+
+    fn on_phone(&self, id: &str) -> Option<String> {
+        self.phone.uri_of(id)
+    }
+
+    fn clear(&self) {
+        self.store.clear();
+    }
+}
+
+/// The session's originals, with the phone's own file of each (Kotlin `CloudOriginals(phone = ...)`).
+struct PhoneOriginals {
+    originals: CloudOriginals,
+    phone: Arc<SessionPhone>,
+}
+
+impl OriginalOpener for PhoneOriginals {
+    fn photo(&self, id: &str, allow_metered: bool, progress: &mut dyn FnMut(u64, u64)) -> OpenResult {
+        self.originals.photo(id, allow_metered, progress)
+    }
+
+    fn photo_until(&self, id: &str, allow_metered: bool, cancel: &Cancel, progress: &mut dyn FnMut(u64, u64)) -> OpenResult {
+        self.originals.photo_until(id, allow_metered, cancel, progress)
+    }
+
+    fn video(&self, id: &str, allow_metered: bool) -> Option<VideoHandle> {
+        Some(self.originals.video(id, allow_metered))
+    }
+
+    fn on_phone(&self, id: &str) -> Option<String> {
+        self.phone.uri_of(id)
+    }
 }
 
 impl LibraryParts for RepoParts {
@@ -611,29 +909,36 @@ impl LibraryParts for RepoParts {
     fn index(&self, reader: &Arc<CloudReader>) -> LibraryIndex {
         let h = &self.repo.host;
         let cache = Arc::new(SegmentCache::new(h.keep.clone(), &reader.stamp, h.log.clone()));
-        LibraryIndex::new(reader.clone(), cache, Marks::None, h.clock.clone(), h.log.clone())
+        LibraryIndex::new(reader.clone(), cache, self.host.private_folder.clone(), h.clock.clone(), h.log.clone())
     }
 
     fn thumbs(&self, reader: &Arc<CloudReader>, taken_of: TakenOf) -> Arc<dyn ThumbSource> {
         let h = &self.repo.host;
-        Arc::new(ThumbStore::new(reader.clone(), h.cache.clone(), h.clock.clone(), h.log.clone()).with_taken(taken_of))
+        let store = ThumbStore::new(reader.clone(), h.cache.clone(), h.clock.clone(), h.log.clone()).with_taken(taken_of);
+        Arc::new(PhoneThumbs { store, phone: self.phone(reader) })
     }
 
     fn originals(&self, reader: &Arc<CloudReader>, size_of: SizeOf) -> Arc<dyn OriginalOpener> {
         let h = &self.repo.host;
-        Arc::new(CloudOriginals::new(reader.clone(), h.cache.clone(), size_of, h.rng.clone()))
+        let originals = CloudOriginals::new(reader.clone(), h.cache.clone(), size_of, h.rng.clone());
+        Arc::new(PhoneOriginals { originals, phone: self.phone(reader) })
     }
 
-    /// S5's `LocalMatch` over `host.phone` and `host.ledger` once it lands; until then the phone is not asked.
-    fn phone_marks(&self, _reader: &Arc<CloudReader>) -> Option<Arc<dyn PhoneMarks>> {
-        None
+    /// The session's `LocalMatch` (read again once it is `FRESH_MS` old); `None` when the phone cannot be asked now.
+    fn phone_marks(&self, reader: &Arc<CloudReader>) -> Option<Arc<dyn PhoneMarks>> {
+        self.phone(reader).matcher().map(|m| Arc::new(MatchMarks(m)) as Arc<dyn PhoneMarks>)
     }
 
+    /// The saved list and the saved thumbnails (Kotlin `forgetSaved`).
     fn forget_saved(&self) {
-        SegmentCache::forget(&*self.repo.host.keep);
+        LibraryCaches::new(self.repo.host.clone()).forget_saved();
     }
 
     fn clear_saved_copies(&self) {
         self.repo.clear_saved_copies();
+    }
+
+    fn make(&self, reader: &Arc<CloudReader>, request: &ShareRequest, service: Option<Arc<dyn ShareRegistrar>>, failed: Option<&ShareRegistrationFailed>, progress: &(dyn Fn(u32, u32) + Sync), cancel: &Arc<Cancel>) -> Result<MadeLink, CreateError> {
+        crate::share::session::make(&self.repo, reader, request, service, failed, progress, cancel)
     }
 }

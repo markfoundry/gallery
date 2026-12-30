@@ -291,11 +291,15 @@ impl BucketBackupTarget {
         }
     }
 
-    /// An answer of the request's own (a 4xx that is not a rate limit or a timeout): the id is gone or not ours.
+    /// An answer of the request's own (a 4xx that is not a rate limit or a timeout): the id is gone or not ours, or this key
+    /// may not do it. Kotlin weighs the raw status before it classifies; the client here answers classified errors, so the
+    /// reasons that only a 4xx gives (a key, a clock, a bucket a 404 names) count as refused too: the key was already shown
+    /// to work by the requests before this one. A full bucket stays a reason to end (a 507 says it as well as a 403).
     fn refused(e: &CloudError) -> bool {
         match e {
             CloudError::Missing => true,
             CloudError::Refused { status, .. } => (400..=499).contains(status) && *status != 408 && *status != 429,
+            CloudError::Unavailable(CloudWhy::WrongKey | CloudWhy::Clock | CloudWhy::NoBucket) => true,
             _ => false,
         }
     }
@@ -366,7 +370,8 @@ impl BucketBackupTarget {
             }
         };
         let opened = repo::unwrap_master(&self.code, &obj).map_err(|_| Fail::Cloud(CloudWhy::WrongCode))?;
-        if opened[..] != master[..] {
+        // In constant time, as Kotlin's `MessageDigest.isEqual`.
+        if !crate::setup::cloud_setup::same(&opened[..], &master[..]) {
             return Err(Fail::Cloud(CloudWhy::WrongCode));
         }
         Ok(())
@@ -586,8 +591,9 @@ impl Upload<'_> {
             Some(u) => u.clone(),
             None => {
                 let u = t.guard(t.client.create_upload(&self.object, &self.meta))?;
-                t.state.add(&self.object, &u).map_err(|_| Fail::File)?;
+                // Kept before the state write (Kotlin sets uploadId first): a phone too full to save it still aborts it.
                 self.upload_id = Some(u.clone());
+                t.state.add(&self.object, &u).map_err(|_| Fail::File)?;
                 u
             }
         };

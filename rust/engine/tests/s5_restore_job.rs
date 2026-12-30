@@ -10,10 +10,16 @@ use gcb_engine::error::{CloudWhy, RestoreRefusal, RestoreStatus, RestoreWhy};
 use gcb_engine::library::visit::LibraryHost;
 use gcb_engine::ports::{Link, LinkSource, PhoneSide};
 use gcb_engine::repository::Repository;
-use gcb_engine::restore::engine::{BucketReader, RestoreList, RunFlag, RESERVE_BYTES};
-use gcb_engine::restore::job::{Chosen, RestoreJob, RestoreRun, RestoreSession};
+use gcb_engine::restore::engine::{process_running, BucketReader, RestoreList, RunFlag, RESERVE_BYTES};
+use gcb_engine::library::rows::LibraryState;
+use gcb_engine::ports::{BackupRecord, Ledger};
+use gcb_engine::restore::job::{Chosen, RestoreFacts, RestoreJob, RestoreRun, RestoreSession};
 use gcb_engine::restore::queue::{QueueData, QueuedItem, RestoreQueueFile, Step, FILE_NAME};
-use gcb_engine::testkit::s5::{FakePhone, MemLedger, StopSwitch};
+use gcb_engine::testkit::s5::{Add, FakePhone, MemLedger, StopSwitch};
+use gcb_engine::bucket::gateway::AccessKeys;
+use gcb_engine::setup::code::CloudCode;
+use gcb_engine::setup::secrets::CloudSecrets;
+use gcb_engine::testkit::s4::{self as kit, LibRig};
 use gcb_engine::testkit::{MemBucket, Rig};
 use std::sync::Arc;
 
@@ -35,7 +41,7 @@ fn world() -> World {
     let rig = Rig::new(&MemBucket::new("s3.example.test", "photos-test"));
     let phone = Arc::new(FakePhone::new());
     let repo = Repository::new(rig.host.clone(), rig.spot.clone());
-    let job = repo.restore(LibraryHost { link: Arc::new(Wifi), phone: phone.clone(), ledger: Arc::new(MemLedger::default()), saved_cap: 0 });
+    let job = repo.restore(LibraryHost { link: Arc::new(Wifi), phone: phone.clone(), ledger: Arc::new(MemLedger::default()), saved_cap: 0, private_folder: gcb_engine::library::rows::Marks::None });
     World { rig, phone, job }
 }
 
@@ -215,7 +221,7 @@ fn a_run_over_a_session_restores_its_stamps_queue_and_records_in_its_destination
     let mut env = Env::new();
     let ledger = env.ledger.clone();
     let repo = Repository::new(rig.host.clone(), rig.spot.clone());
-    let job = repo.restore(LibraryHost { link: Arc::new(Wifi), phone: env.phone.clone(), ledger, saved_cap: 0 });
+    let job = repo.restore(LibraryHost { link: Arc::new(Wifi), phone: env.phone.clone(), ledger, saved_cap: 0, private_folder: gcb_engine::library::rows::Marks::None });
     let a = env.put(1, plain(2 * common::s5::C + 3, 1));
     let s = session(OURS, &env);
     assert_eq!(job.run_over(Ok(session(OURS, &env)), env.running.clone(), env.stop.clone(), None), RestoreRun::NoQueue);
@@ -225,4 +231,127 @@ fn a_run_over_a_session_restores_its_stamps_queue_and_records_in_its_destination
     assert_eq!((end.status, end.restored), (RestoreStatus::Done, 1));
     assert_eq!(env.ledger.rows_of("cloud:h/b/").len(), 1, "the ledger row is the session's destination's");
     assert_eq!(env.phone.with(|p| p.copies_of(&env.plains[&a.id]).len()), 1);
+}
+
+/// The worker's run enters the process's one backup flag: the tests that make one go one at a time.
+static ONE_AT_A_TIME: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+/// A destination a run can open: its key and code saved on the phone, `repo.json` and `k` in the bucket, one segment that
+/// names `files`, and each file's original sealed as a backup writes it.
+fn ready_world(files: &[(u32, Vec<u8>)]) -> (World, Arc<MemLedger>, LibRig) {
+    let rig = Rig::new(&MemBucket::new("s3.example.test", "photos-test"));
+    let phone = Arc::new(FakePhone::new());
+    let ledger = Arc::new(MemLedger::default());
+    let repo = Repository::new(rig.host.clone(), rig.spot.clone());
+    let job = repo.restore(LibraryHost { link: Arc::new(Wifi), phone: phone.clone(), ledger: ledger.clone(), saved_cap: 0, private_folder: gcb_engine::library::rows::Marks::None });
+    let fresh = LibRig::new();
+    let lib = LibRig { bucket: rig.bucket.clone(), master: fresh.master, code: fresh.code, prefix: String::new(), link: fresh.link.clone(), log: fresh.log.clone() };
+    lib.write_repo();
+    let to = rig.spot.0.lock().unwrap().clone().unwrap();
+    let access = AccessKeys { key_id: "KEYID-0001".to_owned(), sk: "k".repeat(12).into() };
+    CloudSecrets::new(rig.keep.clone(), rig.wrap.clone()).save(&access, &CloudCode::of_secret(&lib.code), &lib.master, &to.target_id()).unwrap();
+    let entries: Vec<_> = files
+        .iter()
+        .map(|(n, bytes)| {
+            let mut e = kit::entry(*n);
+            e.id = lib.put_original(*n, bytes);
+            e.size = bytes.len() as u64;
+            e.sha256 = Some(common::s5::sha(bytes));
+            e
+        })
+        .collect();
+    lib.put_segment(&kit::name(1), &kit::plain(1, &entries, &[], &[]));
+    (World { rig, phone, job }, ledger, lib)
+}
+
+#[test]
+fn the_workers_own_run_opens_the_destination_reads_its_list_and_restores_the_sealed_originals() {
+    let _one = ONE_AT_A_TIME.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let files = vec![(1, plain(3000, 1)), (2, plain(2 * common::s5::C + 9, 2))];
+    let (w, ledger, lib) = ready_world(&files);
+    let (session, reader) = w.job.open().expect("a session");
+    let items: Vec<(String, u64)> = files.iter().map(|(n, b)| (kit::orig_id(*n), b.len() as u64)).collect();
+    w.job.begin_in(&session, &items, false).unwrap().expect("begun");
+    reader.close();
+    // The process's backup flag is S3's BackupRunning: a backup inside it holds the worker's run back.
+    let flag = process_running();
+    flag.enter();
+    let held = w.job.run(Arc::new(StopSwitch::default()), None);
+    flag.exit();
+    assert!(matches!(held, RestoreRun::Ended(ref s) if s.status == RestoreStatus::PausedBackup), "{held:?}");
+    w.job.continue_now().unwrap();
+    let run = w.job.run(Arc::new(StopSwitch::default()), None);
+    let RestoreRun::Ended(end) = run else { panic!("a run: {run:?}") };
+    assert_eq!((end.status, end.restored), (RestoreStatus::Done, 2), "every file found in the list and read whole");
+    for (_, bytes) in &files {
+        assert_eq!(w.phone.with(|p| p.copies_of(bytes).len()), 1);
+    }
+    assert_eq!(ledger.rows_of(&session.target_id).len(), 2, "the ledger rows are the destination's");
+    assert_eq!(lib.writes(), 0, "a restore writes nothing to the bucket");
+}
+
+#[test]
+fn the_workers_run_restores_the_original_a_kotlin_backup_wrote_byte_for_byte() {
+    let _one = ONE_AT_A_TIME.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let (bucket, expected) = common::s4::kotlin_repo();
+    let master = common::s4::kotlin_master(&bucket, &expected);
+    let Some(gcb_core::json::Value::Str(code)) = expected.get("code") else { panic!("no code") };
+    let raw = gcb_core::code::parse(code).unwrap();
+    let original = expected.get("original").unwrap();
+    let id = common::s4::text(original, "id");
+    let size = common::s4::int(original, "size") as u64;
+    let rig = Rig::new(&bucket);
+    let phone = Arc::new(FakePhone::new());
+    let ledger = Arc::new(MemLedger::default());
+    let repo = Repository::new(rig.host.clone(), rig.spot.clone());
+    let job = repo.restore(LibraryHost { link: Arc::new(Wifi), phone: phone.clone(), ledger: ledger.clone(), saved_cap: 0, private_folder: gcb_engine::library::rows::Marks::None });
+    let to = rig.spot.0.lock().unwrap().clone().unwrap();
+    let access = AccessKeys { key_id: "KEYID-0001".to_owned(), sk: "k".repeat(12).into() };
+    CloudSecrets::new(rig.keep.clone(), rig.wrap.clone()).save(&access, &CloudCode::of_secret(&raw), &master, &to.target_id()).unwrap();
+    let (session, reader) = job.open().expect("a session over the Kotlin bucket");
+    job.begin_in(&session, &[(id.clone(), size)], false).unwrap().expect("begun");
+    reader.close();
+    let run = job.run(Arc::new(StopSwitch::default()), None);
+    let RestoreRun::Ended(end) = run else { panic!("a run: {run:?}") };
+    assert_eq!((end.status, end.restored), (RestoreStatus::Done, 1), "{:?}", end.failed);
+    let block = original.get("block").unwrap();
+    let name = common::s4::text(block, "name");
+    let item = phone.with(|p| p.items.values().find(|i| i.row.name == name).map(|i| (i.row.relative_path.clone(), i.bytes.clone()))).expect("restored");
+    assert_eq!(item.0, common::s4::text(block, "folder"));
+    assert_eq!(item.1.len() as u64, size);
+    assert_eq!(common::s5::sha(&item.1), common::s4::text(original, "sha256"), "the bytes Kotlin sealed");
+    assert_eq!(ledger.rows_of(&session.target_id).len(), 1);
+}
+
+#[test]
+fn the_sheet_counts_a_file_already_on_this_phone_by_the_visits_marks_and_leaves_its_bytes_out() {
+    let files = vec![(1, plain(3000, 1)), (2, plain(5000, 2))];
+    let (w, ledger, _lib) = ready_world(&files);
+    // File 1 is on this phone: the ledger has its row (tier A), as the backup that sent it wrote.
+    let row = w.phone.add(Add::new("IMG_1.jpg", &files[0].1));
+    let source = w.phone.with(|p| p.sources()).into_iter().find(|s| s.media_id == row.media_id).unwrap();
+    let target = w.rig.spot.0.lock().unwrap().clone().unwrap().target_id();
+    let record = BackupRecord { key: source.key, size_bytes: source.size_bytes, modified_ms: source.modified_ms, dest_path: format!("o/{}", kit::orig_id(1)), at_ms: 1 };
+    ledger.record(target, record).unwrap();
+    let repo = Repository::new(w.rig.host.clone(), w.rig.spot.clone());
+    let visit = repo.library(LibraryHost { link: Arc::new(Wifi), phone: w.phone.clone(), ledger: ledger.clone(), saved_cap: 0, private_folder: gcb_engine::library::rows::Marks::None });
+    visit.screen_started();
+    visit.refresh(false);
+    let end = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    let rows = loop {
+        visit.settle();
+        if let LibraryState::Ready { rows, .. } = visit.state()
+            && rows.marks_known()
+        {
+            break rows;
+        }
+        assert!(std::time::Instant::now() < end, "the visit's marks never came: {:?}", visit.state());
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    };
+    let ids = [kit::orig_id(1), kit::orig_id(2)];
+    let chosen = RestoreFacts::chosen(&ids, Some(&rows), &|_| None);
+    assert_eq!(chosen.iter().map(|c| c.on_phone).collect::<Vec<_>>(), vec![true, false], "review B R2: never always false");
+    let check = w.job.check(&chosen, false, false);
+    assert_eq!((check.already_here, check.bytes), (1, files[1].1.len() as u64), "the file here is counted and its bytes left out");
+    visit.close();
 }

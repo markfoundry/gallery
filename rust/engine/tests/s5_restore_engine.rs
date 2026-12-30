@@ -889,3 +889,66 @@ fn orphans_a_failure_left_go_at_the_next_run_and_one_that_will_not_go_is_kept() 
     assert!(env.queue().load().unwrap().orphans.is_empty());
     assert!(!env.phone.with(|p| p.pending.contains_key(&row)));
 }
+
+#[test]
+fn a_resume_keeps_the_reserve_for_what_is_left_of_the_file_and_goes_on_once_there_is_room() {
+    let mut env = Env::new();
+    let a = env.put(1, plain(3 * C, 1));
+    env.begin(&[&a], false);
+    env.bucket.with(|b| {
+        b.fails = Some(ReadFailure { why: OpenWhy::Unreachable, refused: None });
+        b.windows_before = Some(1);
+    });
+    assert_eq!(env.run().status, RestoreStatus::PausedNetwork);
+    assert_eq!(env.phone.with(|p| p.pending.values().next().unwrap().synced) as u64, C, "one chunk kept");
+    env.bucket.with(|b| b.fails = None);
+    // What is left (two chunks) and the reserve, one byte short: the resume writes nothing more and keeps the hidden row.
+    env.phone.with(|p| p.free = 2 * C + RESERVE_BYTES - 1);
+    let writes = env.phone.with(|p| p.events.iter().filter(|e| *e == "write").count());
+    let no_room = env.again();
+    assert_eq!(no_room.status, RestoreStatus::NoRoom);
+    assert_eq!(no_room.need_bytes, 1);
+    assert!(no_room.failed.is_empty(), "not failed");
+    assert_eq!(env.phone.with(|p| p.events.iter().filter(|e| *e == "write").count()), writes, "nothing more was written");
+    assert_eq!(env.phone.with(|p| p.pending.values().next().unwrap().synced) as u64, C, "the kept part stays");
+    // Exactly what is left and the reserve is room enough: the file goes on from the kept part.
+    env.phone.with(|p| p.free = 2 * C + RESERVE_BYTES);
+    assert_eq!(env.again().status, RestoreStatus::Done);
+    assert_eq!(env.bucket.window_starts(&a.id).iter().filter(|f| **f == 0).count(), 1, "chunk 0 was not fetched again");
+    assert!(env.shown_only(&[&a]));
+}
+
+#[test]
+fn a_queue_the_kept_folder_cannot_read_now_pauses_the_run_and_is_not_taken_for_none() {
+    let mut env = Env::new();
+    let a = env.put(1, plain(500, 1));
+    env.begin(&[&a], false);
+    let flaky = common::s5::Flaky::new(env.keep.clone());
+    flaky.fail.store(true, Ordering::SeqCst);
+    let mut engine = env.engine();
+    engine.queue = RestoreQueueFile::new(flaky.clone(), Some(env.stamp.clone()));
+    let end = engine.run();
+    assert_eq!(end.status, RestoreStatus::PausedSystem, "paused, never Idle as if there were no queue (review B R7)");
+    assert!(env.phone.with(|p| p.events.is_empty()));
+    flaky.fail.store(false, Ordering::SeqCst);
+    assert_eq!(engine.run().status, RestoreStatus::Done, "the queue was there all along");
+}
+
+#[test]
+fn a_host_that_reads_back_more_than_asked_is_taken_for_the_asked_bytes_only_and_the_resume_ends_whole() {
+    let mut env = Env::new();
+    let a = env.put(1, plain(3 * C, 1));
+    env.begin(&[&a], false);
+    env.bucket.with(|b| {
+        b.fails = Some(ReadFailure { why: OpenWhy::Unreachable, refused: None });
+        b.windows_before = Some(1);
+    });
+    assert_eq!(env.run().status, RestoreStatus::PausedNetwork);
+    env.bucket.with(|b| b.fails = None);
+    // The resume hashes the kept part again as the phone reads it back; this host answers past what was asked.
+    env.phone.with(|p| p.reads_past = 7);
+    let end = env.again();
+    assert!(end.failed.is_empty(), "never Damaged by the host's extra bytes (review B R8): {:?}", end.failed);
+    assert_eq!((end.status, end.restored), (RestoreStatus::Done, 1));
+    assert_eq!(env.phone.with(|p| p.publishes.clone()), vec![env.plains[&a.id].clone()], "shown whole, byte for byte");
+}

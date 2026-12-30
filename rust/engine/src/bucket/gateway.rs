@@ -143,7 +143,7 @@ impl Gateway {
         let mut headers = call.headers.clone();
         headers.extend(signed.headers.iter().map(|(n, v)| Header::new(n, v)));
         headers.push(Header::new("User-Agent", USER_AGENT));
-        Ok(HttpRequest { method: call.method, url, headers, body: call.body })
+        Ok(HttpRequest { method: call.method, url, headers, body: call.body, max_body: call.max_body })
     }
 }
 
@@ -164,9 +164,14 @@ impl Door for Gateway {
             return Err(NetError::ConsentRequired);
         }
         let request = self.request(call)?;
+        let cap = request.max_body;
         let mut response = self.transport.send(request)?;
         if self.cancelled.load(Ordering::SeqCst) {
             return Err(NetError::Stopped);
+        }
+        // A host that read past the cap the request set: fail closed, never hand the caller more than it asked for.
+        if cap.is_some_and(|n| response.body.len() as u64 > n) {
+            return Err(NetError::BadAnswer { what: "a body longer than the request's cap".to_owned() });
         }
         if (300..400).contains(&response.status) {
             return Err(NetError::HttpStatus { code: response.status });

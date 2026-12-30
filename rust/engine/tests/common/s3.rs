@@ -140,17 +140,23 @@ use std::sync::Mutex;
 
 impl Cloud {
     pub fn new() -> Cloud {
+        let c = Cloud::with_keys(master_of(3), code_of(5));
+        c.write_repo();
+        c
+    }
+
+    /// A rig over an empty bucket with these keys, writing nothing to it (a bucket another port wrote is loaded next).
+    pub fn with_keys(master: [u8; 32], code: [u8; 16]) -> Cloud {
         let bucket = MemBucket::new(HOST, BUCKET);
-        let master = master_of(3);
         let keys = Arc::new(RunKeys::new(&master));
         let target_id = gcb_engine::backup::target::target_id(HOST, BUCKET, "");
         let stamp = keys.cloud.stamp(&target_id);
         let clock = Arc::new(ManualClock::new(bucket.now_ms()));
-        let c = Cloud {
+        Cloud {
             bucket,
             keep: Arc::new(MemStore::new()),
             master,
-            code: code_of(5),
+            code,
             keys,
             clock,
             rng: Arc::new(SeqRng::default()),
@@ -160,9 +166,7 @@ impl Cloud {
             cancel: Mutex::new(Cancel::new()),
             target_id,
             stamp,
-        };
-        c.write_repo();
-        c
+        }
     }
 
     /// What setup writes: `repo.json` and the key object.
@@ -347,16 +351,20 @@ impl Latch {
     }
 }
 
-/// A target that tells each halt (Kotlin's `object : KeyedTarget by inner`).
+/// What a test makes of each try at a file once the real one is done.
+pub type AfterCopy = Box<dyn Fn(Result<Attempt, Fail>) -> Result<Attempt, Fail> + Send + Sync>;
+
+/// A target that tells each halt (Kotlin's `object : KeyedTarget by inner`), and may change what a try came to.
 pub struct Watched<'a> {
     pub inner: &'a BucketBackupTarget,
     pub halts: Mutex<Vec<bool>>,
     pub halted: Latch,
+    pub after_copy: Option<AfterCopy>,
 }
 
 impl<'a> Watched<'a> {
     pub fn new(inner: &'a BucketBackupTarget) -> Watched<'a> {
-        Watched { inner, halts: Mutex::new(Vec::new()), halted: Latch::new(1) }
+        Watched { inner, halts: Mutex::new(Vec::new()), halted: Latch::new(1), after_copy: None }
     }
 }
 
@@ -420,6 +428,10 @@ impl KeyedTarget for Watched<'_> {
         self.inner.path_for(s)
     }
     fn copy(&self, s: &BackupSource, reader: &dyn SourceReader, halt: &dyn Halt, partial: &dyn Fn(u64)) -> Result<Attempt, Fail> {
-        self.inner.copy(s, reader, halt, partial)
+        let r = self.inner.copy(s, reader, halt, partial);
+        match &self.after_copy {
+            Some(f) => f(r),
+            None => r,
+        }
     }
 }

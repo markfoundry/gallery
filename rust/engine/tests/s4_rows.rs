@@ -1,15 +1,20 @@
-//! Kotlin `LibraryContentsTest` and `LibraryRestoreListTest`: the run-side readers of the library's index.
+//! Kotlin `LibraryContentsTest` and `LibraryRestoreListTest`: the run-side readers of the library's index; and the library half of
+//! `CloudLibraryApiTest`.
 
 use gcb_engine::backup::content_ids::ContentSource;
 use gcb_engine::error::{CloudWhy, OpenWhy};
 use gcb_engine::library::index::{EntryError, LibraryIndex};
 use gcb_engine::library::reader::CloudReader;
-use gcb_engine::library::rows::{LibraryContents, LibraryRestoreList, ListError, Marks};
+use gcb_engine::library::rows::{LibraryContents, LibraryHealth, LibraryRestoreList, LibraryRows, ListError, Marks};
 use gcb_engine::library::segments::SegmentCache;
 use gcb_engine::ports::{Link, Method, NoLog, Store};
-use gcb_engine::testkit::s4::{entry, id, name, plain, sha, LibRig};
+use gcb_engine::testkit::s4::{entry, id, name, plain, sha, LibRig, TRIES};
 use gcb_engine::testkit::{Fault, ManualClock, MemStore};
-use std::sync::Arc;
+use gcb_core::index::Entry;
+use gcb_engine::library::merge::build;
+use std::collections::{BTreeMap, HashSet};
+use std::sync::{Arc, Mutex};
+use std::time::Instant;
 
 struct T {
     rig: LibRig,
@@ -178,7 +183,7 @@ fn a_refusal_stops_with_its_reason_and_a_list_the_network_withholds_pauses_for_t
         assert_eq!(Err(ListError::Network(why)), LibraryRestoreList::new(t.index(), false).entry(&id(1)));
     }
     t.rig.link.set(Link::Unmetered);
-    t.rig.bucket.inject(1, Fault::status(503, "SlowDown"), |s| s.method == Method::Get && s.key.is_empty() && s.has("list-type"));
+    t.rig.bucket.inject(TRIES, Fault::status(503, "SlowDown"), |s| s.method == Method::Get && s.key.is_empty() && s.has("list-type"));
     assert_eq!(Err(ListError::Network(OpenWhy::Unreachable)), LibraryRestoreList::new(t.index(), false).entry(&id(1)));
     t.index().visit(false, &|_, _| {}, None);
     t.rig.link.set(Link::Offline);
@@ -265,4 +270,51 @@ fn a_selections_look_ups_open_each_segment_once() {
     index.visit(false, &|_, _| {}, None);
     index.entry(&id(1));
     assert_eq!(5, index.segments_parsed() - before, "a new list is a new snapshot");
+}
+
+#[test]
+fn a_list_is_complete_only_without_unreadable_parts_gaps_or_bad_lines() {
+    assert!(LibraryHealth { lost: 3, key_object_missing: true, ..LibraryHealth::default() }.complete());
+    assert!(!LibraryHealth { unreadable: 1, ..LibraryHealth::default() }.complete());
+    assert!(!LibraryHealth { gaps: 1, ..LibraryHealth::default() }.complete());
+    assert!(!LibraryHealth { bad_lines: 1, ..LibraryHealth::default() }.complete());
+    assert_eq!((0, 0, 0), (LibraryRows::empty().size(), LibraryRows::empty().entry_count(), LibraryRows::empty().entry_bytes()));
+}
+
+/// Kotlin `IndexMergeTest`'s speed case, here because nothing under `engine/src` reads a clock.
+#[test]
+fn a_million_looks_at_a_hundred_thousand_rows_in_five_thousand_folders_are_quick_and_small() {
+    let (n, folders) = (100_000u32, 5_000u32);
+    let segs: BTreeMap<String, Vec<u8>> = (0..n / 256 + 1)
+        .map(|s| {
+            let es: Vec<Entry> = (s * 256..n.min((s + 1) * 256))
+                .map(|i| {
+                    let mut x = entry(i + 1);
+                    (x.folder, x.taken_ms) = (format!("Folder {}/", i % folders), 1_000 + i64::from(i));
+                    x
+                })
+                .collect();
+            (name(s + 1), plain(s + 1, &es, &[], &[]))
+        })
+        .collect();
+    let names: Vec<String> = segs.keys().cloned().collect();
+    let current: Arc<Mutex<Arc<HashSet<String>>>> = Arc::new(Mutex::new(Arc::new(HashSet::from(["Folder 7/".to_owned()]))));
+    let cur = current.clone();
+    let marks = Marks::Set(Arc::new(move || cur.lock().unwrap().clone()));
+    let rows = build(&names, &|k| segs.get(k).cloned(), 0, &HashSet::new(), marks, &|| true).unwrap().rows;
+    assert_eq!(n, rows.size());
+    assert!(rows.memory_bytes() < 16 * 1024 * 1024, "the rows weigh {} bytes", rows.memory_bytes());
+    let started = Instant::now();
+    let mut private = 0;
+    for _ in 0..10 {
+        for i in 0..n {
+            if rows.is_private(i) {
+                private += 1;
+            }
+        }
+    }
+    assert_eq!(10 * n / folders, private);
+    assert!(started.elapsed().as_millis() < 4_000, "a million looks took {:?}", started.elapsed());
+    *current.lock().unwrap() = Arc::new(HashSet::from(["Folder 7/".to_owned(), "Folder 8/".to_owned()]));
+    assert_eq!(2 * n / folders, (0..n).filter(|i| rows.is_private(*i)).count() as u32);
 }

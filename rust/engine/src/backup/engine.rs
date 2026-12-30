@@ -87,12 +87,12 @@ pub struct NoControl;
 impl Control for NoControl {}
 
 /// What the run says in the log besides its progress (Kotlin `BackupRunNotes`), from the run's own thread. Ids, counts and
-/// kinds only: a file is named by its place in the plan.
+/// kinds only: a file is named by its media id (Kotlin passes `mediaId`), which the host can map back to its row.
 pub trait RunNotes: Send + Sync {
     fn planned(&self, _files: u32, _bytes: u64, _uploads: u32) {}
     fn heartbeat(&self, _done: u32, _total: u32, _bytes_done: u64, _in_flight: u32) {}
     fn paused(&self, _kind: Option<PauseKind>, _held: bool) {}
-    fn file_ended(&self, _index: u64, _size_bytes: u64, _seconds: u64, _outcome: &str) {}
+    fn file_ended(&self, _media_id: u64, _size_bytes: u64, _seconds: u64, _outcome: &str) {}
 }
 
 pub struct NoNotes;
@@ -325,6 +325,7 @@ pub fn open_target(
 /// stopped while it ended without the bucket is not one more that could not reach it.
 pub fn back_up(repo: &crate::repository::Repository, parts: crate::repository::BackupParts, options: crate::repository::BackupOptions, cancel: Arc<Cancel>) -> BackupResult {
     let (ledger, reader, sources) = (parts.ledger.clone(), parts.reader.clone(), parts.sources.clone());
+    let (control, notes) = (parts.control.clone(), parts.notes.clone());
     let clock = repo.host.clock.clone();
     let target = match open_target(repo, parts, options, cancel.clone()) {
         Ok(t) => t,
@@ -338,7 +339,7 @@ pub fn back_up(repo: &crate::repository::Repository, parts: crate::repository::B
         }
     };
     let engine = BackupEngine { ledger: ledger.clone(), reader, clock: clock.clone() };
-    let result = engine.run(&target, &sources, &NoControl, &NoNotes, &cancel);
+    let result = engine.run(&target, &sources, &*control, &*notes, &cancel);
     let counted = if cancel.is_cancelled() && result.end == BackupEnd::Cloud(crate::error::CloudWhy::NoConnection) {
         BackupResult { end: BackupEnd::Stopped, ..result.clone() }
     } else {

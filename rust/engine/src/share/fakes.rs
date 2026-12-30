@@ -31,10 +31,10 @@ fn tag(key: &[u8; 32], ad: &[u8], nonce: &[u8], ct: &[u8]) -> [u8; 16] {
 }
 
 impl ListSeal for HashSeal {
-    fn seal(&self, key: &[u8; 32], nonce: &[u8; 12], plain: &[u8], ad: &[u8]) -> Vec<u8> {
+    fn seal(&self, key: &[u8; 32], nonce: &[u8; 12], plain: &[u8], ad: &[u8]) -> Option<Vec<u8>> {
         let ks = stream(key, nonce, plain.len());
         let ct: Vec<u8> = plain.iter().zip(ks).map(|(p, k)| p ^ k).collect();
-        [&nonce[..], &ct, &tag(key, ad, nonce, &ct)].concat()
+        Some([&nonce[..], &ct, &tag(key, ad, nonce, &ct)].concat())
     }
 
     fn open(&self, key: &[u8; 32], sealed: &[u8], ad: &[u8]) -> Option<Zeroizing<Vec<u8>>> {

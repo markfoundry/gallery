@@ -15,7 +15,8 @@ use crate::error::{CloudError, CloudWhy};
 use crate::library::reader::{CloudReader, MakeReads, ObjectReads, Page, RangedAnswer, ReaderParts};
 use crate::library::visit::{LibraryHost, LibraryVisit};
 use crate::ports::{
-    BackupSource, Clock, Consent, Door, Ledger, LinkSource, Log, PhoneSide, Places, Rng, SecretWrap, ShareDoors, SourceReader, Store, ThumbnailMaker,
+    BackupSource, Call, Clock, Consent, Door, Ledger, LinkSource, Log, NetError, PhoneSide, Places, Response, Rng, SecretWrap, ShareDoors, SourceReader,
+    Store, ThumbnailMaker,
 };
 use crate::restore::job::RestoreJob;
 use crate::setup::caches::SavedCopies;
@@ -96,6 +97,10 @@ pub struct BackupParts {
     pub private_folders: Vec<String>,
     /// The network now, for the run's read of the list (Kotlin `link`).
     pub link: Arc<dyn LinkSource>,
+    /// The worker's hold, pacer and progress (`backup::engine::NoControl` when the host has none).
+    pub control: Arc<dyn crate::backup::engine::Control>,
+    /// The run's log notes (`backup::engine::NoNotes` when the host keeps none).
+    pub notes: Arc<dyn crate::backup::engine::RunNotes>,
 }
 
 pub struct Repository {
@@ -150,9 +155,29 @@ impl Repository {
         crate::backup::engine::open_target(self, parts, options, cancel)
     }
 
-    /// One whole run: plan, uploads, endings (the worker's single call).
-    pub fn back_up(&self, parts: BackupParts, options: BackupOptions, cancel: Arc<Cancel>) -> BackupResult {
-        crate::backup::engine::back_up(self, parts, options, cancel)
+    /// One whole run: plan, uploads, endings (the worker's single call). One run at a time in the process, a restore's and
+    /// the host's own included (Kotlin `BackupWorker.doWork` over `BackupRunning.global`): a call that finds one going has
+    /// nothing to do and answers `None`, having sent nothing and saved no ending (Kotlin returns with no outcome).
+    pub fn back_up(&self, parts: BackupParts, options: BackupOptions, cancel: Arc<Cancel>) -> Option<BackupResult> {
+        let Some(_inside) = self.try_enter_run() else {
+            self.host.log.i(TAG.to_owned(), "backUp: a run is going already, this one has nothing to do".to_owned());
+            return None;
+        };
+        Some(crate::backup::engine::back_up(self, parts, options, cancel))
+    }
+
+    /// The process's one run flag for a run the engine does not make itself (Kotlin `BackupRunning.global.tryEnter`: an
+    /// album's move, a drive run): `None` while a backup, a restore or another such run is inside. The run is inside until
+    /// `RunGuard::leave` (or the guard's drop). `back_up` and `RestoreJob::run` take the flag themselves.
+    pub fn try_enter_run(&self) -> Option<Arc<RunGuard>> {
+        let running = crate::restore::engine::process_running();
+        running.try_enter().then(|| Arc::new(RunGuard { running, left: std::sync::atomic::AtomicBool::new(false) }))
+    }
+
+    /// True once no run is inside the process's flag, false when `timeout_ms` passes first (Kotlin
+    /// `BackupRunning.global.awaitIdle`: Free up space, the worker's stop). Kotlin's own flag never sees an engine run.
+    pub fn run_idle(&self, timeout_ms: u64) -> bool {
+        crate::restore::engine::process_running().await_idle(timeout_ms)
     }
 
     /// A client of `to` over a new door of its own, so a cancel closes only its calls; `None` when the host may not reach
@@ -189,7 +214,7 @@ impl Repository {
             match door {
                 Some(door) => {
                     cancel.watch(door.clone());
-                    outer.watch(door.clone());
+                    outer.watch(Arc::new(WeakDoor(Arc::downgrade(&door))));
                     Arc::new(S3Client::new(door, &place.prefix, host.clock.clone(), host.log.clone(), cancel).with_tries(INTERACTIVE_TRIES))
                 }
                 None => Arc::new(NoReads),
@@ -240,9 +265,8 @@ impl Repository {
     pub fn forget_local(&self, phone: Arc<dyn PhoneSide>) {
         let keep = &*self.host.keep;
         delete_tree(keep, files::LIBRARY);
-        // The queue's hidden rows go first through `phone` once S5's forget_queue lands; until then only the file goes.
-        let _ = &phone;
-        if keep.delete(files::RESTORE_QUEUE.to_owned()).is_err() {
+        // The queue's hidden rows go first (through `phone`, which deletes only a hidden row of the host's own), then the file.
+        if crate::restore::job::forget_queue(self.host.keep.clone(), &*phone).is_err() {
             self.host.log.w(TAG.to_owned(), "forgetLocal: the restore queue could not be removed".to_owned());
         }
         crate::setup::caches::LibraryCaches::new(self.host.clone()).forget();
@@ -301,6 +325,68 @@ pub(crate) fn delete_tree(store: &dyn Store, dir: &str) {
 }
 
 /// The reads of a session whose later door the host would not give: every call is the place the host may not reach.
+/// A backup run inside the process's flag: it leaves however the run ends.
+/// A run inside the process's one flag (`Repository::try_enter_run`): it leaves once, at `leave` or at the drop.
+pub struct RunGuard {
+    running: Arc<crate::backup::engine::BackupRunning>,
+    left: std::sync::atomic::AtomicBool,
+}
+
+impl RunGuard {
+    /// The run is over. Asked again, nothing: a second leave never lets another run's entry go.
+    pub fn leave(&self) {
+        if !self.left.swap(true, std::sync::atomic::Ordering::SeqCst) {
+            self.running.exit();
+        }
+    }
+}
+
+impl Drop for RunGuard {
+    fn drop(&mut self) {
+        self.leave();
+    }
+}
+
+impl core::fmt::Debug for RunGuard {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.write_str("RunGuard")
+    }
+}
+
+/// What the caller's cancel watches for each door of a session: it ends the door's calls but does not keep it, so a client the
+/// session let go of (CloudReader drops a client cancelled alone) frees its door.
+struct WeakDoor(std::sync::Weak<dyn Door>);
+
+impl Door for WeakDoor {
+    fn host(&self) -> String {
+        self.0.upgrade().map(|d| d.host()).unwrap_or_default()
+    }
+
+    fn bucket(&self) -> String {
+        self.0.upgrade().map(|d| d.bucket()).unwrap_or_default()
+    }
+
+    fn send(&self, call: Call) -> Result<Response, NetError> {
+        self.0.upgrade().map_or(Err(NetError::Stopped), |d| d.send(call))
+    }
+
+    fn now_ms(&self) -> i64 {
+        self.0.upgrade().map_or(0, |d| d.now_ms())
+    }
+
+    fn adjust_clock(&self, server_ms: i64) {
+        if let Some(d) = self.0.upgrade() {
+            d.adjust_clock(server_ms);
+        }
+    }
+
+    fn cancel(&self) {
+        if let Some(d) = self.0.upgrade() {
+            d.cancel();
+        }
+    }
+}
+
 struct NoReads;
 
 impl ObjectReads for NoReads {

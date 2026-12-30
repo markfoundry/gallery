@@ -154,7 +154,12 @@ impl CloudReader {
         }
         let cancel = Cancel::new();
         let reads = (self.make)(cancel.clone());
-        self.extra.lock().unwrap_or_else(PoisonError::into_inner).push(cancel.clone());
+        {
+            let mut extra = self.extra.lock().unwrap_or_else(PoisonError::into_inner);
+            // A client cancelled alone is done with (Kotlin drops it from `extra` on cancel): it lets go of its door here.
+            extra.retain(|c| !c.is_cancelled());
+            extra.push(cancel.clone());
+        }
         // A close that ran between the look above and the push would miss it.
         if self.closed() {
             cancel.cancel();

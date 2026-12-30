@@ -316,6 +316,8 @@ fn kotlin_repo() -> (MemBucket, Value, zeroize::Zeroizing<[u8; 32]>) {
     assert_eq!(bucket_dir::load(&bucket, &vectors().join("bucket")).unwrap(), 6);
     let expected = json::parse_bytes(&std::fs::read(vectors().join("expected.json")).unwrap()).unwrap();
     let code = gcb_core::code::parse(&text(&expected, "code")).unwrap();
+    // The one bucket object S2 writes the same every time: Kotlin's repo.json, byte for byte.
+    assert_eq!(repo::repo_json(&code), bucket.get("repo.json").unwrap(), "repo.json as the Kotlin tests wrote it");
     let marker = repo::parse_repo(&bucket.get("repo.json").unwrap()).unwrap();
     assert!(marker.is_for(&code), "repo.json is the code's");
     assert_eq!(marker.check.as_deref(), Some(text(&expected, "check").as_str()));

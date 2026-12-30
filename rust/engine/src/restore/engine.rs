@@ -8,6 +8,7 @@
 //! resumes where it was: a resumed file is cut to what was synced and its kept part hashed again from the phone. Never
 //! while a backup runs (`Running`). Read-only on the bucket. Logs counts and enum names only.
 
+use crate::backup::engine::BackupRunning;
 use crate::entry::CloudEntry;
 use crate::error::{CloudWhy, OpenWhy, RestoreStatus, RestoreWhy};
 use crate::ports::{BackupRecord, BackupSource, Ledger, Log, PhoneSide, PortError, PublishedRow, RowState};
@@ -157,10 +158,21 @@ impl Running for RunFlag {
     }
 }
 
-/// The process's one backup flag (Kotlin `BackupRunning.global`): a restore run enters it, and the backup engine must enter
-/// the same one for the length of a run, so the two never go together (owner decision 8).
-pub fn process_running() -> Arc<RunFlag> {
-    static ONE: std::sync::OnceLock<Arc<RunFlag>> = std::sync::OnceLock::new();
+/// S3's flag is the one a restore asks.
+impl Running for BackupRunning {
+    fn try_enter(&self) -> bool {
+        BackupRunning::try_enter(self)
+    }
+
+    fn exit(&self) {
+        BackupRunning::exit(self)
+    }
+}
+
+/// The process's one backup flag (Kotlin `BackupRunning.global`): a restore run enters it, and a backup run must enter the
+/// same one for its length, so the two never go together (owner decision 8).
+pub fn process_running() -> Arc<BackupRunning> {
+    static ONE: std::sync::OnceLock<Arc<BackupRunning>> = std::sync::OnceLock::new();
     ONE.get_or_init(Default::default).clone()
 }
 
@@ -249,7 +261,15 @@ type Go = Result<(), Flow>;
 impl RestoreEngine {
     /// Runs the queue as far as it goes and answers the state it ended in. A queue that is not going is left as it is.
     pub fn run(&self) -> RestoreState {
-        let Some(data) = self.queue.load() else { return RestoreState::default() };
+        let data = match self.queue.read() {
+            Ok(Some(data)) => data,
+            Ok(None) => return RestoreState::default(),
+            // The kept folder could not be read now: the queue is still there, so the run pauses (unsaved), never ends.
+            Err(_) => {
+                self.log.w(TAG.into(), "run: the queue could not be read, paused".into());
+                return RestoreState { status: RestoreStatus::PausedSystem, ..RestoreState::default() };
+            }
+        };
         if data.status != RestoreStatus::Going {
             return data.state();
         }
@@ -514,11 +534,14 @@ impl Pass<'_> {
         phone.cut(uri.to_owned(), from).map_err(|e| Ok(on_phone(e)))?;
         let mut at = 0;
         while at < from {
-            let part = phone.read_at(uri.to_owned(), at, BUFFER.min(from - at)).map_err(|e| Ok(on_phone(e)))?;
+            let asked = BUFFER.min(from - at);
+            let mut part = phone.read_at(uri.to_owned(), at, asked).map_err(|e| Ok(on_phone(e)))?;
             if part.is_empty() {
                 // The kept part is shorter than it was.
                 return Err(Ok(Fail::NotWritten));
             }
+            // A host that answers more than was asked: only the asked bytes are the file's.
+            part.truncate(asked as usize);
             hasher.push(&part);
             at += part.len() as u64;
         }
