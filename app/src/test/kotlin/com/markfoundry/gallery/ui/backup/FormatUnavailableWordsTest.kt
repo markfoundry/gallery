@@ -26,7 +26,7 @@ class FormatUnavailableWordsTest {
         for (line in everyLine) {
             val advice = line.lowercase().replace("do not uninstall the app", "")
             assertFalse("install advice: $line", "install" in advice)
-            assertFalse("an em dash: $line", '—' in line)
+            assertFalse("an em dash: $line", '\u2014' in line)
         }
         for (line in listOf(CloudText.FORMAT_UNAVAILABLE_BODY, CloudText.FORGET_UNAVAILABLE, status.body)) {
             assertTrue(line, "Do not uninstall the app or clear its storage" in line)
