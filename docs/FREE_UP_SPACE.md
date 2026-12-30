@@ -1929,6 +1929,7 @@ Round 4 (31 Dec, the review of cbd8c4e2):
 | P2-2 | the Trash gone line or the mixed not-looked line says "your bucket" | `FreeUpCountsTest.aTrashNoteForPhotosOfABucketTheBackupNoLongerUses...`, `aTrashNoteNeverVouches...`, `aBucketsTrashNoteSaysWhen...` |
 | P2-2 | the card, the page notes or their counts say "your bucket", or "look again" when none can be | `BucketPagesTest.photosInTrashOfABucketTheBackupNoLongerUses...`, `oneGoneAfterTheMove...` |
 | classifier | another key of the backup's bucket counted as its own | `BucketMoverTest.guard6_lookAgainLooksAtThisBucketsOwn...`, `FreeUpCountsTest.aBucketsTrashNoteForABucketOrKey...`, `theSummaryCounts...` |
+| wiring | a call drops the refused bucket or the counts (the service's three and its one read, Freed up's two, the card's two) | `FreeUpGuardsTest.theServiceGivesTheBackupsBucket...`, `FreeUpUiGuardTest.freedUpAndTheCardAreGiven...` |
 | P3a | `lookAfter` as the first call does not spoil the check | `CopyCheckTest.aReadOfTheListThatFailedInTheLookAfterAMove...` |
 | P3b | Look again drops the bucket's refusal, or ignores another job's hold | `BucketEndToEndTest.lookAgainPassesTheBucketsRefusalOn...` |
 
@@ -1949,7 +1950,8 @@ copies are in your bucket." (the note went), then Put them back brought the 6 ba
 Put them back; fixed. After the merge onto the renamed package (31 Dec, cbd8c4e2): Look again with the harness bucket down was refused as
 `BUCKET_UNREACHABLE` in the log (its line on the screen was not captured), and with a junk segment in the list the page said the damaged
 list's words ("Free up space is paused: part of your backup's list cannot be read. ..."); Put them back said "6 are back on this phone.".
-Not seen: a real bucket, a real phone, TalkBack speaking, and the lines for the backup's bucket that cannot be used now (consent off, round 4).
+Not seen: a real bucket, a real phone, TalkBack speaking, and round 4's lines (the backup's bucket that cannot be used now, with consent off;
+the photos of a bucket the backup no longer uses on the card, the pages, the Trash gone line and the mixed confirm).
 
 **Not verified.** Against a real provider (B2, R2, S3): the `HEAD` lengths, ranged reads and listing as each answers them. A large library
 (the whole index is read for every check and every move). The check on a metered network that turns unmetered mid-run. The photos' locks are
@@ -1957,6 +1959,8 @@ held across the look right before the dialog (up to 200 `HEAD`s): its time again
 the backup no longer uses stay not looked at (Look again says so, and offers Put them back) until it goes there again.
 Look again's one look (`AfterMoveLook.lookOnce`: no unmetered network, busy, the bucket's refusal as it is, and a look over the session) is
 tested over a real session in `BucketEndToEndTest`; `FreeUpService.lookAfterMoves` only gives it the phone's network, the engine's hold and
-`BucketCopies.open`, and that wiring is seen on the emulator only (the two refusals above). The 24 hour re-check per batch is the
+`BucketCopies.open` (seen on the emulator: the two refusals above), and `FreeUpGuardsTest.theServiceGivesTheBackupsBucket...` holds that
+it, the summary and the Trash confirm are given the backup's bucket that cannot be used now (`FreeUpUiGuardTest` holds the same for Freed
+up and the card's counts). The 24 hour re-check per batch is the
 drive's too, so its expired line can show for a drive.
 

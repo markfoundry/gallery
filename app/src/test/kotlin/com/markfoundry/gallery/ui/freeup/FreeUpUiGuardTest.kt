@@ -19,6 +19,18 @@ class FreeUpUiGuardTest {
     private fun controller(): String = ui().single { it.first == "ui/freeup/FreeUpController.kt" }.second
 
     @Test
+    fun freedUpAndTheCardAreGivenTheBucketThatCannotBeUsedNowAndEveryCountOfAnotherOne() {
+        val freed = ui().single { it.first == "ui/freeup/FreedScreen.kt" }.second
+        assertTrue(freed.contains("remember(freed, ui.summary.destination, ui.summary.refusedBucket, ui.driveName)"))
+        assertTrue(freed.contains("FreedList.page(freed.orEmpty(), ui.summary.destination, ui.driveName, refused = ui.summary.refusedBucket)"))
+        val card = ui().single { it.first == "ui/freeup/FreeUpCard.kt" }.second
+        // A bucket's backup and a drive's: the card's Trash line has every count, the photos of another bucket among them.
+        assertTrue(card.contains("goneElsewhere = f.summary.goneElsewhere, notLookedElsewhere = f.summary.notLookedElsewhere,"))
+        assertTrue(card.contains("BucketText.trashCardLine(f.summary)"))
+        assertEquals(1, Regex("""trashCardLine\(""").findAll(card).count())
+    }
+
+    @Test
     fun theScanSeesTheScreens() {
         val names = ui().map { it.first.substringAfterLast('/') }
         assertTrue(names.containsAll(listOf("FreeUpController.kt", "FreeUpScreen.kt", "FreeUpChoices.kt", "FreedScreen.kt", "FreeUpCard.kt", "FreeUpHost.kt", "FreeUpText.kt", "FreeUpPage.kt")))

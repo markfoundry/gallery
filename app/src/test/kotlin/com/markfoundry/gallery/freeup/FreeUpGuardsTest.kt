@@ -161,6 +161,26 @@ class FreeUpGuardsTest {
     }
 
     @Test
+    fun theServiceGivesTheBackupsBucketThatCannotBeUsedNowToEveryOneThatSpeaksOfIt() {
+        val service = source("freeup/FreeUp.kt")
+        // One read of the choices gives the destination and the bucket that cannot be used now alike.
+        assertTrue(service.contains("return place.first to FreeUpRules.refusedOf(config, place)"))
+        // Look again, the summary (the card, the pages, Freed up) and the Trash confirm each take both, and pass the bucket on.
+        for ((fn, call) in listOf(
+            "override suspend fun lookAfterMoves()" to "AfterMoveLook.again(store, where, refused)",
+            "override suspend fun summary()" to "FreeUpCounts.summary(store.all(), dest, now, refused)",
+            "private fun note(" to "FreeUpCounts.trashNote(records, ids, named, looks, rows, refused)",
+        )) {
+            val at = service.indexOf(fn)
+            assertTrue(fn, at >= 0)
+            val open = service.indexOf('{', at)
+            val body = service.substring(open, SourceScan.close(service, open) + 1)
+            assertTrue(fn, body.contains("= placeNow()"))
+            assertTrue(fn, body.contains(call))
+        }
+    }
+
+    @Test
     fun theJournalsItLooksIntoAreTheOnesTheirOwnersWrite() {
         val single = source("convert/SingleEngine.kt")
         assertTrue(single.contains("""private const val JOURNAL = "${FreeUpFactsReader.SINGLE_JOURNAL}""""))
