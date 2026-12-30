@@ -28,8 +28,11 @@ lib="$(cd "$viewer/lib" && pwd -P)"
 while [ "${#out}" -gt 1 ] && [ "${out%/}" != "$out" ]; do out="${out%/}"; done
 [ ! -L "$out" ] || fail "$out is a link: name the folder itself"
 [ ! -e "$out" ] || [ -d "$out" ] || fail "$out is not a folder"
-parent="$(cd "$(dirname "$out")" 2> /dev/null && pwd -P)" || fail "there is no folder $(dirname "$out")"
-dest="$parent/$(basename "$out")"
+parent="$(cd -- "$(dirname -- "$out")" 2> /dev/null && pwd -P)" || fail "there is no folder $(dirname -- "$out")"
+# The last part names the folder: . or .. would name another one (and is never resolved here, so link/. stays a link's name).
+name="$(basename -- "$out")"
+case $name in . | .. | /) fail "$out ends in . or .. or is /: name the folder itself" ;; esac
+dest="${parent%/}/$name"
 [ ! -L "$dest" ] || fail "$out is a link: name the folder itself"
 case "$dest/" in
   "$viewer/"* | "$lib/"*) fail "$out is the viewer or inside it, or inside lib's target ($lib): build somewhere else" ;;
@@ -66,7 +69,7 @@ rm -rf "$dest"
 mkdir -p "$dest"
 : > "$dest/$marker"
 while IFS= read -r file; do
-  mkdir -p "$dest/$(dirname "$file")"
+  mkdir -p "$dest/$(dirname -- "$file")"
   cp "$viewer/$file" "$dest/$file"
 done <<< "$files"
 if [ -f "$viewer/viewer-config.json" ]; then cp "$viewer/viewer-config.json" "$dest/viewer-config.json"; fi

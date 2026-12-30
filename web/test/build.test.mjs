@@ -234,6 +234,38 @@ test('a link named with a trailing slash is still a link, and refused', () => {
   } finally { r.done(); }
 });
 
+test('an out whose last part is . or .., the root folder, or a top-level folder is refused for what it is', () => {
+  const r = rig();
+  try {
+    const outs = join(r.root, 'outs');
+    mkdirSync(outs);
+    const one = join(outs, 'one');
+    assert.equal(r.build(one).status, 0);
+    for (const name of [`${one}/.`, `${one}/./`, `${one}/..`, '/']) {
+      const run = r.build(name);
+      assert.equal(run.status, 1, name);
+      assert.match(run.stderr, /ends in \. or \.\. or is \/: name the folder itself/, name);
+    }
+    assert.ok(existsSync(join(one, 'index.html')), 'the build is kept');
+    // A folder at the top (here the one that holds the rig) is read as /name, not //name, so it is seen to hold the repository.
+    const top = `/${r.root.split('/')[1]}`;
+    const run = r.build(top);
+    assert.equal(run.status, 1);
+    assert.match(run.stderr, new RegExp(`^build\\.sh: ${top} is or holds the repository \\(`));
+  } finally { r.done(); }
+});
+
+test('an out that starts with a dash is a folder name, not an option', () => {
+  const r = rig();
+  try {
+    const outs = join(r.root, 'outs');
+    mkdirSync(outs);
+    const run = spawnSync('/bin/bash', [join(r.repo, 'web/build.sh'), '-h'], { encoding: 'utf8', cwd: outs });
+    assert.equal(run.status, 0, run.stderr);
+    assert.ok(existsSync(join(outs, '-h', MARKER)) && existsSync(join(outs, '-h/index.html')));
+  } finally { r.done(); }
+});
+
 test('a lib that does not resolve, or a package that is not there, stops the build before an earlier build is removed', () => {
   const r = rig();
   try {
