@@ -339,6 +339,9 @@ object FreeUpPages {
         add(FreeUpBlock.Text(FreeUpText.ALWAYS_KEPT, quiet = true))
         if (offer.count > 0) {
             add(FreeUpBlock.Buttons(PageAction(FreeUpAction.CHECK, BucketText.CHECK_BUTTON, enabled = !ui.busy)))
+            // Each copy is read back: what that downloads, and which are only spot-checked (guard 5).
+            if (offer.readBackBytes > 0) add(FreeUpBlock.Text(BucketText.download(offer.readBackBytes, locale), quiet = true))
+            if (offer.spotChecked > 0) add(FreeUpBlock.Text(BucketText.spotChecked(offer.spotChecked, locale), quiet = true))
             add(FreeUpBlock.Text(BucketText.CHECK_NOTE, quiet = true))
         }
     }

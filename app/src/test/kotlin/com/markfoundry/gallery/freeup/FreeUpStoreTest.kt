@@ -239,6 +239,20 @@ class FreeUpStoreTest {
     }
 
     @Test
+    fun checkVideosInFullComesBackAndChoicesSavedBeforeItAreOff() {
+        val store = storeIn(tmp.root)
+        val inFull = FreeUpOptions(checkVideosInFull = true)
+        assertTrue(store.saveOptions(inFull))
+        assertEquals(inFull, storeIn(tmp.root).options())
+        // Written before the switch was there: off, as the check was then.
+        File(store.dir, FreeUpStore.OPTIONS).writeText("""{"age": 90, "kinds": "PHOTOS", "favourites": false, "private": false}""")
+        assertEquals(FreeUpOptions(ageDays = 90, kinds = FreeUpKinds.PHOTOS), storeIn(tmp.root).options())
+        // And the worker is given it.
+        assertTrue(FreeUpScheduler.optionsOf(FreeUpScheduler.dataOf(inFull)).checkVideosInFull)
+        assertFalse(FreeUpScheduler.optionsOf(FreeUpScheduler.dataOf(FreeUpOptions())).checkVideosInFull)
+    }
+
+    @Test
     fun aFailedSaveLeavesNoEarlierChoicesBehind() {
         val store = storeIn(tmp.root)
         val withFavourites = FreeUpOptions(includeFavourites = true)

@@ -204,6 +204,10 @@ internal class FreeUpService(private val app: Context) : FreeUpEngine {
         val choice = choice(options) ?: return@withContext null
         val t = now
         val checked = choice.candidates.filter { c -> store.get(dest.target, c.item.id)?.let { FreeUpRules.isValid(it, dest, t) } == true }
+        // A bucket's copies are read back by the check (guard 5): what that downloads for those not checked yet, and how many are spot-checked.
+        val ids = checked.mapTo(HashSet()) { it.item.id }
+        val toRead = if (dest.isBucket) choice.candidates.filter { it.item.id !in ids }.map { it.item.sizeBytes } else emptyList()
+        val back = BucketCopies.readBack(options.checkVideosInFull)
         FreeUpOffer(
             destination = dest,
             count = choice.candidates.size,
@@ -212,6 +216,8 @@ internal class FreeUpService(private val app: Context) : FreeUpEngine {
             checkedBytes = checked.sumOf { it.item.sizeBytes },
             kept = choice.kept,
             backedUp = choice.backedUp,
+            readBackBytes = toRead.sumOf(back::bytesFor),
+            spotChecked = toRead.count(back::spotChecks),
         )
     }
 

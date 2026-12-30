@@ -36,6 +36,26 @@ object BucketText {
     const val CHECK_BUTTON = "Check with your bucket"
     const val CHECK_NOTE = "Uses an unmetered network. Nothing is removed in this step."
 
+    /** What the check downloads to read each copy back: "Checking copies in your bucket: about 1.2 GB will be downloaded." */
+    fun download(bytes: Long, locale: Locale = Locale.getDefault()): String =
+        "Checking copies in your bucket: about ${SizeFormat.bytes(bytes, locale)} will be downloaded."
+
+    /** The size over which a video is spot-checked, in the app's own size words. */
+    fun wholeUpTo(locale: Locale = Locale.getDefault()): String = SizeFormat.bytes(BucketCopies.readBack(inFull = false).wholeUpTo, locale)
+
+    /** Videos read back by their first and last parts only (Check videos in full is off). */
+    fun spotChecked(count: Int, locale: Locale = Locale.getDefault()): String =
+        if (count == 1) {
+            "1 video over ${wholeUpTo(locale)} is spot-checked: its first and last parts are read back. Turn on Check videos in full to read it whole."
+        } else {
+            "${n(count, locale)} videos over ${wholeUpTo(locale)} are spot-checked: their first and last parts are read back. Turn on Check videos in full to read them whole."
+        }
+
+    const val CHECK_VIDEOS_IN_FULL = "Check videos in full"
+
+    /** The switch's line: the size is the spot-check's. */
+    val CHECK_VIDEOS_IN_FULL_BODY: String get() = "Off: a video over ${wholeUpTo()} is spot-checked by its first and last parts. On: all of it is read back."
+
     /** The age choice: "Older than 30 days" (7, 30, 90 or 365 days; never under 7). */
     fun ageTitle(days: Int): String = "Older than ${FreeUpText.ageLabel(days)}"
 
@@ -138,7 +158,10 @@ object BucketText {
     fun moveBody(checkedWith: FreeUpOptions? = null): String = listOf(
         "They go to Trash for ${Trash.RETENTION_DAYS} days. Until Trash is emptied you can put them back.",
         "They stay in your backup. $RECOVERY_CODE",
-        listOfNotNull("Each one was verified in your bucket, and your bucket is looked at again just before and after each batch.", FreeUpText.includes(checkedWith)).joinToString(" "),
+        listOfNotNull(
+            "Each one was read back from your bucket and matched this phone's file (a large video by its first and last parts), and your bucket is looked at again just before and after each batch.",
+            FreeUpText.includes(checkedWith),
+        ).joinToString(" "),
     ).joinToString("\n\n")
 
     /** The counts of what a move left alone, as a drive's ([FreeUpText.leftLines]), with a bucket's words for a copy gone at the last look. */

@@ -103,6 +103,38 @@ class BucketEndToEndTest {
     private fun stateOf(n: Long) = store.get(dest.target, n)?.state
 
     @Test
+    fun aCopyWhoseBytesAreNotTheFilesIsFoundByTheReadBackAndNothingOfItGoesToTrash() {
+        val (a, ea) = photo(1)
+        val (b, eb) = photo(2)
+        segment(1, listOf(ea, eb))
+        // A bit flipped in photo 2's stored content, its head and its length as they were: only reading it back tells.
+        val key = "o/" + id(2)
+        val bytes = rig.server.objects.getValue(key).bytes.copyOf()
+        val at = CloudFormat.dataStart(CloudFormat.KIND_ORIGINAL) + 100
+        bytes[at] = (bytes[at].toInt() xor 1).toByte()
+        rig.server.objects[key] = Stored(bytes, emptyMap())
+        val check = session(listOf(a, b).map { it.record.destPath })
+        try {
+            assertEquals(CheckEnd.DONE, FreeUpChecker(store, lib, check, FreeUpRunning(), clock::now).check(listOf(a, b), CheckControl()).end)
+        } finally {
+            check.close()
+        }
+        assertEquals(FreeUpState.VERIFIED, stateOf(1))
+        assertEquals(FreeUpWhy.COPY_DIFFERENT, store.get(dest.target, 2)!!.why)
+        // The check read each copy to its last byte.
+        val length = CloudFormat.objectLength(CloudFormat.KIND_ORIGINAL, 3_000)
+        assertTrue(rig.server.requests.any { it.key == "o/" + id(1) && it.headers["range"]?.endsWith("-${length - 1}") == true })
+        val move = session(store.of(dest.target).map { it.destPath })
+        try {
+            runBlocking { withTimeout(20_000) { FreeUpMover(store, lib, move, FreeUpRunning(), clock::now, pause = { clock.t += it; yield() }, current = { dest to null }).move(requests, { false }) {} } }
+        } finally {
+            move.close()
+        }
+        assertEquals(listOf(listOf(1L)), requests.trashCalls)
+        assertTrue(lib.trashed(2) != true)
+    }
+
+    @Test
     fun aCheckVerifiesWhatTheBucketProvesAndTheMoveOffersBackACopyErasedMeanwhile() {
         val (a, ea) = photo(1)
         val (b, eb) = photo(2)

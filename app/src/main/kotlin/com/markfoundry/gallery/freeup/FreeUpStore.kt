@@ -203,7 +203,7 @@ class FreeUpStore(val dir: File) {
         const val VERSION = 1
 
         fun encodeOptions(o: FreeUpOptions): JSONObject = JSONObject().put("age", o.ageDays).put("kinds", o.kinds.name)
-            .put("favourites", o.includeFavourites).put("private", o.includePrivate)
+            .put("favourites", o.includeFavourites).put("private", o.includePrivate).put("videosInFull", o.checkVideosInFull)
             .apply { o.folders?.let { put("folders", JSONArray(it.sorted())) } }
 
         /** Null when anything is missing or unknown: no choice is guessed. A missing "folders" is every folder, as written. */
@@ -214,6 +214,8 @@ class FreeUpStore(val dir: File) {
                 folders = if (o.has("folders")) o.getJSONArray("folders").let { a -> (0 until a.length()).mapTo(HashSet()) { a.getString(it) } } else null,
                 includeFavourites = o.getBoolean("favourites"),
                 includePrivate = o.getBoolean("private"),
+                // Written since round 5 only: missing is off, as it was before.
+                checkVideosInFull = o.optBoolean("videosInFull", false),
             )
         } catch (e: Exception) {
             null

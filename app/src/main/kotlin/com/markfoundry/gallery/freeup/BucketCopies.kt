@@ -20,6 +20,7 @@ import com.markfoundry.sealedbucket.backup.cloud.library.BucketCopy
 import com.markfoundry.sealedbucket.backup.cloud.library.BucketLook
 import com.markfoundry.sealedbucket.backup.cloud.library.CopyCheck
 import com.markfoundry.sealedbucket.backup.cloud.library.CopyCheckWhy
+import com.markfoundry.sealedbucket.backup.cloud.library.CopyReadBack
 import com.markfoundry.sealedbucket.backup.cloud.library.Link
 import java.io.File
 import kotlinx.coroutines.CoroutineScope
@@ -84,13 +85,17 @@ object BucketCopies {
      * A session for [dest] (guards 1 and 4): the marker, the key object and the whole index read from the bucket now, for the object paths
      * [wanted]. A bucket that is not [dest] now (another place, another key: another stamp) is not checked. Close it after use. Blocking.
      */
-    fun open(app: Context, dest: FreeUpDestination, wanted: Collection<String>): Opened = open(repository(app), link(app), dest, wanted)
+    fun open(app: Context, dest: FreeUpDestination, wanted: Collection<String>, inFull: Boolean = false): Opened =
+        open(repository(app), link(app), dest, wanted, inFull)
 
-    /** [open] over [repo], with the network as [link] says it. */
-    internal fun open(repo: Repository, link: () -> Link, dest: FreeUpDestination, wanted: Collection<String>): Opened {
+    /**
+     * [open] over [repo], with the network as [link] says it. Each copy the session verifies is read back (guard 5): whole up to 32 MiB, a
+     * bigger one by its first and last chunk unless [inFull] ([CopyReadBack]).
+     */
+    internal fun open(repo: Repository, link: () -> Link, dest: FreeUpDestination, wanted: Collection<String>, inFull: Boolean = false): Opened {
         val job = SupervisorJob()
         val made = try {
-            CopyCheck.of(repo, CoroutineScope(job + Dispatchers.IO), link, wanted, AppLog)
+            CopyCheck.of(repo, CoroutineScope(job + Dispatchers.IO), link, wanted, AppLog, readBack(inFull))
         } catch (t: Throwable) {
             job.cancel()
             throw t
@@ -112,6 +117,9 @@ object BucketCopies {
             }
         }
     }
+
+    /** How much of each copy a check reads back ([CopyReadBack]): every photo whole, a video over 32 MiB spot-checked unless [inFull]. */
+    fun readBack(inFull: Boolean): CopyReadBack = CopyReadBack(inFull = inFull)
 
     /** A restore from the bucket is running: it adds photos to the library while Free up space would read it. Not known is running. */
     fun restoreRunning(context: Context): Boolean = try {

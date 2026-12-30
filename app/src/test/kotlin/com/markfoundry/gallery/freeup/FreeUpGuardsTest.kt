@@ -181,6 +181,20 @@ class FreeUpGuardsTest {
     }
 
     @Test
+    fun theChecksSessionReadsEveryCopyBackAsTheChoicesSay() {
+        // The worker opens the check's session with the switch, and the session gives it to the package's read-back.
+        assertTrue(source("freeup/FreeUpWorker.kt").contains("BucketCopies.open(app, dest, (choice.candidates.map { it.record.destPath } + inTrash).toSet(), inFull = options.checkVideosInFull)"))
+        val copies = source("freeup/BucketCopies.kt")
+        assertTrue(copies.contains("CopyCheck.of(repo, CoroutineScope(job + Dispatchers.IO), link, wanted, AppLog, readBack(inFull))"))
+        assertTrue(copies.contains("open(repository(app), link(app), dest, wanted, inFull)"))
+        // The offer says what that downloads, by the same rule.
+        val service = source("freeup/FreeUp.kt")
+        assertTrue(service.contains("val back = BucketCopies.readBack(options.checkVideosInFull)"))
+        assertTrue(service.contains("readBackBytes = toRead.sumOf(back::bytesFor),"))
+        assertTrue(service.contains("spotChecked = toRead.count(back::spotChecks),"))
+    }
+
+    @Test
     fun theJournalsItLooksIntoAreTheOnesTheirOwnersWrite() {
         val single = source("convert/SingleEngine.kt")
         assertTrue(single.contains("""private const val JOURNAL = "${FreeUpFactsReader.SINGLE_JOURNAL}""""))

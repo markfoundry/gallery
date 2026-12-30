@@ -289,6 +289,8 @@ class FreeUpController(
 
     fun setIncludePrivate(include: Boolean) = options { it.copy(includePrivate = include) }
 
+    fun setCheckVideosInFull(inFull: Boolean) = options { it.copy(checkVideosInFull = inFull) }
+
     fun setFolderList(folders: List<FolderChoice>) {
         if (state.value.folders != folders) change { it.copy(folders = folders) }
     }

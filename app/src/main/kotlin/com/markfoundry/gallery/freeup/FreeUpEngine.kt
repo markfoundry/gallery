@@ -64,6 +64,8 @@ data class FreeUpOptions(
     val folders: Set<String>? = null,
     val includeFavourites: Boolean = false,
     val includePrivate: Boolean = false,
+    /** A bucket only: a video over 32 MiB is read back whole too, not spot-checked by its first and last chunk (off: the default). */
+    val checkVideosInFull: Boolean = false,
 ) {
     /** The age the rules use: never under the floor. */
     val effectiveAgeDays: Int get() = ageDays.coerceAtLeast(FreeUpLimits.MIN_AGE_DAYS)
@@ -227,6 +229,9 @@ data class FreeUpOffer(
     val checkedBytes: Long,
     val kept: Map<KeptReason, Int>,
     val backedUp: Int,
+    /** A bucket only: what the check of those not checked yet downloads to read them back, and how many of them are spot-checked. */
+    val readBackBytes: Long = 0,
+    val spotChecked: Int = 0,
 )
 
 /** How the last check ended. */

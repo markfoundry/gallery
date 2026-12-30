@@ -76,10 +76,12 @@ private const val CHOICE_ROWS = 5
 internal fun ChoicesGroup(ui: FreeUpUi, controller: FreeUpController, onFolders: () -> Unit) {
     val o = ui.options
     val ages = FreeUpLimits.AGE_CHOICES
+    // A bucket has one more: whether a video is read back in full.
+    val rows = if (ui.bucket) CHOICE_ROWS + 1 else CHOICE_ROWS
     Column {
         GroupLabel(FreeUpText.CHOICES_HEADING)
         Column(verticalArrangement = Arrangement.spacedBy(Spacing.groupItemGap)) {
-            RowSurface(segmentShape(0, CHOICE_ROWS), Modifier.testTag("freeup-age-pick")) {
+            RowSurface(segmentShape(0, rows), Modifier.testTag("freeup-age-pick")) {
                 Column(Modifier.padding(horizontal = Spacing.listItemHorizontal, vertical = Spacing.listItemVertical)) {
                     val ageTitle = if (ui.bucket) BucketText.ageTitle(o.effectiveAgeDays) else FreeUpText.ageTitle(o.effectiveAgeDays)
                     Text(ageTitle, style = MaterialTheme.typography.bodyLarge)
@@ -92,7 +94,7 @@ internal fun ChoicesGroup(ui: FreeUpUi, controller: FreeUpController, onFolders:
                     )
                 }
             }
-            RowSurface(segmentShape(1, CHOICE_ROWS), Modifier.testTag("freeup-kinds-pick")) {
+            RowSurface(segmentShape(1, rows), Modifier.testTag("freeup-kinds-pick")) {
                 Column(Modifier.padding(horizontal = Spacing.listItemHorizontal, vertical = Spacing.listItemVertical)) {
                     Text(FreeUpText.KINDS_TITLE, style = MaterialTheme.typography.bodyLarge)
                     SegmentedChoice(
@@ -107,23 +109,26 @@ internal fun ChoicesGroup(ui: FreeUpUi, controller: FreeUpController, onFolders:
             NavRow(
                 title = FreeUpText.FOLDERS_TITLE,
                 summary = FreeUpText.foldersSummary(FolderPicks.count(ui.folders, o.folders), ui.folders.size),
-                shape = segmentShape(2, CHOICE_ROWS),
+                shape = segmentShape(2, rows),
                 onClick = onFolders,
                 modifier = Modifier.testTag("freeup-folders-open-btn"),
                 icon = Icons.Outlined.Folder,
             )
             if (ui.bucket) {
-                KeepRow(BucketText.INCLUDE_FAVOURITES, BucketText.INCLUDE_FAVOURITES_BODY, o.includeFavourites, segmentShape(3, CHOICE_ROWS), "freeup-include-favourites-switch") {
+                KeepRow(BucketText.INCLUDE_FAVOURITES, BucketText.INCLUDE_FAVOURITES_BODY, o.includeFavourites, segmentShape(3, rows), "freeup-include-favourites-switch") {
                     controller.setIncludeFavourites(it)
                 }
-                KeepRow(BucketText.INCLUDE_PRIVATE, BucketText.INCLUDE_PRIVATE_BODY, o.includePrivate, segmentShape(4, CHOICE_ROWS), "freeup-include-private-switch") {
+                KeepRow(BucketText.INCLUDE_PRIVATE, BucketText.INCLUDE_PRIVATE_BODY, o.includePrivate, segmentShape(4, rows), "freeup-include-private-switch") {
                     controller.setIncludePrivate(it)
                 }
+                KeepRow(BucketText.CHECK_VIDEOS_IN_FULL, BucketText.CHECK_VIDEOS_IN_FULL_BODY, o.checkVideosInFull, segmentShape(5, rows), "freeup-check-videos-in-full-switch") {
+                    controller.setCheckVideosInFull(it)
+                }
             } else {
-                KeepRow(FreeUpText.KEEP_FAVORITES, FreeUpText.KEEP_FAVORITES_BODY, !o.includeFavourites, segmentShape(3, CHOICE_ROWS), "freeup-keep-favorites-switch") {
+                KeepRow(FreeUpText.KEEP_FAVORITES, FreeUpText.KEEP_FAVORITES_BODY, !o.includeFavourites, segmentShape(3, rows), "freeup-keep-favorites-switch") {
                     controller.setIncludeFavourites(!it)
                 }
-                KeepRow(FreeUpText.KEEP_PRIVATE, FreeUpText.KEEP_PRIVATE_BODY, !o.includePrivate, segmentShape(4, CHOICE_ROWS), "freeup-keep-private-switch") {
+                KeepRow(FreeUpText.KEEP_PRIVATE, FreeUpText.KEEP_PRIVATE_BODY, !o.includePrivate, segmentShape(4, rows), "freeup-keep-private-switch") {
                     controller.setIncludePrivate(!it)
                 }
             }

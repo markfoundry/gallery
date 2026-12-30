@@ -426,6 +426,25 @@ class BucketPagesTest {
     }
 
     @Test
+    fun chooseSaysWhatTheCheckDownloadsAndWhichVideosAreOnlySpotChecked() {
+        val offer = anOffer(count = 4, bytes = 1_000_000_000L).copy(destination = bucket, readBackBytes = 1_200_000_000L, spotChecked = 2)
+        val texts = page(ui(offer = offer)).everyText()
+        assertTrue(texts.toString(), texts.contains("Checking copies in your bucket: about 1.2 GB will be downloaded."))
+        val limit = BucketText.wholeUpTo(US)
+        assertTrue(texts.toString(), texts.contains("2 videos over $limit are spot-checked: their first and last parts are read back. Turn on Check videos in full to read them whole."))
+        assertEquals("1 video over $limit is spot-checked: its first and last parts are read back. Turn on Check videos in full to read it whole.", BucketText.spotChecked(1, US))
+        // Videos checked in full: no spot-check line; nothing to read: no download line.
+        val none = page(ui(offer = offer.copy(readBackBytes = 0, spotChecked = 0))).everyText()
+        assertTrue(none.none { it.startsWith("Checking copies in your bucket") || it.contains("spot-checked") })
+        // The move's confirm says how they were verified.
+        assertTrue(BucketText.moveBody().contains("Each one was read back from your bucket and matched this phone's file (a large video by its first and last parts)"))
+        // The download is what the package's read-back asks for, and the switch is off unless turned on.
+        assertEquals(com.markfoundry.sealedbucket.backup.cloud.library.CopyReadBack(), com.markfoundry.gallery.freeup.BucketCopies.readBack(inFull = false))
+        assertTrue(com.markfoundry.gallery.freeup.BucketCopies.readBack(inFull = true).inFull)
+        assertFalse(com.markfoundry.gallery.freeup.FreeUpOptions().checkVideosInFull)
+    }
+
+    @Test
     fun theCardSaysWhatIsInTheBucket() {
         assertEquals("About 18.2 GB is in your bucket. Check it to free the space.", BucketText.cardStatus(null, 0, 0, 18_200_000_000L, US))
         assertEquals("Checking with your bucket: 212 of 1,240", BucketText.cardStatus(212 to 1_240, 0, 0, 0, US))

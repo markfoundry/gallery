@@ -98,7 +98,7 @@ class FreeUpWorker(context: Context, params: WorkerParameters) : CoroutineWorker
         } else {
             // Its photos in Trash with no look after their move are looked at by this session too (AfterMoveLook): their copies are wanted.
             val inTrash = AfterMoveLook.pending(service.store.of(dest.target)).map { it.destPath }
-            when (val opened = BucketCopies.open(app, dest, (choice.candidates.map { it.record.destPath } + inTrash).toSet())) {
+            when (val opened = BucketCopies.open(app, dest, (choice.candidates.map { it.record.destPath } + inTrash).toSet(), inFull = options.checkVideosInFull)) {
                 is BucketCopies.Opened.Refused -> {
                     Log.i(TAG, "doWork: the bucket cannot be checked, ${opened.refusal}")
                     return@withContext Result.success(FreeUpScheduler.ended(CheckEnd.REFUSED, opened.refusal))
@@ -268,6 +268,7 @@ object FreeUpScheduler {
     private const val KEY_FOLDERS = "folders"
     private const val KEY_FAVOURITES = "favourites"
     private const val KEY_PRIVATE = "private"
+    private const val KEY_VIDEOS_IN_FULL = "videos_in_full"
     private const val KEY_END = "end"
     private const val KEY_REFUSAL = "refusal"
 
@@ -281,6 +282,7 @@ object FreeUpScheduler {
         .putString(KEY_KINDS, o.kinds.name)
         .putBoolean(KEY_FAVOURITES, o.includeFavourites)
         .putBoolean(KEY_PRIVATE, o.includePrivate)
+        .putBoolean(KEY_VIDEOS_IN_FULL, o.checkVideosInFull)
         .apply { o.folders?.let { putStringArray(KEY_FOLDERS, it.toTypedArray()) } }
         .build()
 
@@ -294,6 +296,7 @@ object FreeUpScheduler {
         folders = d.getStringArray(KEY_FOLDERS)?.toSet(),
         includeFavourites = d.getBoolean(KEY_FAVOURITES, false),
         includePrivate = d.getBoolean(KEY_PRIVATE, false),
+        checkVideosInFull = d.getBoolean(KEY_VIDEOS_IN_FULL, false),
     )
 
     internal fun ended(end: CheckEnd, refusal: FreeUpRefusal?): Data =
