@@ -20,8 +20,8 @@ sealed-bucket	Add the Rust library for the JVM and Android	rust/ffi/** rust/bind
 sealed-bucket	Add the Rust checks, host binary and wasm reader	rust/checks/** rust/host/** rust/wasm/** rust/check-no-net.sh	rust/checks/** rust/host/** rust/wasm/** rust/check-no-net.sh	
 sealed-bucket	Add the Kotlin bridge to the Rust library	kotlin/rust-bridge/** kotlin/gradle/rust-tests.gradle.kts	cloudcore-rust/** gradle/rust-tests.gradle.kts	
 sealed-bucket	Add the format oracle the Rust layer is held to	kotlin/oracle/**	cloudcore-oracle/**	
-sealed-bucket	Add the Swift core	Package.swift swift/Sources/**	ios/GalleryCore/Package.swift ios/GalleryCore/Sources/**	
-sealed-bucket	Add the Swift core's tests	swift/Tests/**	ios/GalleryCore/Tests/**	
+sealed-bucket	Add the Swift core	Package.swift swift/Sources/**	ios/GalleryCore/Package.swift ios/GalleryCore/Sources/** !ios/GalleryCore/Sources/GalleryCore/AppInfo.swift !ios/GalleryCore/Sources/GalleryCore/SigningProfile.swift	
+sealed-bucket	Add the Swift core's tests	swift/Tests/**	ios/GalleryCore/Tests/** !ios/GalleryCore/Tests/GalleryCoreTests/AppInfoTests.swift !ios/GalleryCore/Tests/GalleryCoreTests/SigningProfileTests.swift	
 sealed-bucket	Add the format in JavaScript	js/lib/** js/README.md	web/viewer/lib/**	
 sealed-bucket	Add the JavaScript tests and their helpers	js/test/**	web/test/code.test.mjs web/test/codecs.test.mjs web/test/container.test.mjs web/test/entry.test.mjs web/test/fake-s3.mjs web/test/fixtures.test.mjs web/test/helpers.mjs web/test/hygiene.test.mjs web/test/json.test.mjs web/test/library.test.mjs web/test/lines2.test.mjs web/test/link.test.mjs web/test/manifest.test.mjs web/test/merge.test.mjs web/test/pin.test.mjs web/test/prefix.test.mjs web/test/presigned.test.mjs web/test/ranged.test.mjs web/test/repo.test.mjs web/test/s3.test.mjs web/test/seal.mjs web/test/service.test.mjs web/test/share-kit.mjs web/test/share-seal.test.mjs web/test/share.test.mjs web/test/sigv4.test.mjs web/test/stream.test.mjs web/test/xml.test.mjs	
 sealed-bucket	Add the share service	service/**	web/service/**	

@@ -825,3 +825,8 @@ gradle/rust-tests.gradle.kts	sealed-bucket/kotlin/gradle/rust-tests.gradle.kts
 # The spec split (after the move): the format part of docs/CLOUD_BACKUP.md (sections 1 to 7, 9, 11, 12) became the package spec;
 # the app keeps the rest of that page, so this line only dates the spec by the page it came from.
 docs/CLOUD_BACKUP.md	sealed-bucket/spec/FORMAT.md
+# AppInfo and SigningProfile leave the package for the iPhone app (after the move): the app name is the host's.
+sealed-bucket/swift/Sources/GalleryCore/AppInfo.swift	ios/App/Sources/AppInfo.swift
+sealed-bucket/swift/Sources/GalleryCore/SigningProfile.swift	ios/App/Sources/SigningProfile.swift
+sealed-bucket/swift/Tests/GalleryCoreTests/AppInfoTests.swift	ios/App/Tests/AppInfoTests.swift
+sealed-bucket/swift/Tests/GalleryCoreTests/SigningProfileTests.swift	ios/App/Tests/SigningProfileTests.swift
