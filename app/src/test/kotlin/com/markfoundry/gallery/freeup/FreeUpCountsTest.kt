@@ -154,6 +154,21 @@ class FreeUpCountsTest {
     }
 
     @Test
+    fun aGoneBucketPhotoAmongADrivesKeepsNoDriveFromTheConfirmsLook() {
+        val bucket = FakeBucketSession.DEST
+        val drivePhoto = rec(1, FreeUpState.IN_TRASH)
+        val gonePhoto = rec(2, FreeUpState.IN_TRASH, target = bucket.target).copy(stamp = bucket.stamp, batch = FreeUpMover.goneBatchOf("m1"), lookedAfter = true)
+        val records = listOf(drivePhoto, gonePhoto)
+        val rows: Map<Long, LocalRow?> = records.associate { it.mediaId to trashedRow(it) }
+        // The backup is the drive: its photo's copy is looked at, the gone one is said apart.
+        assertEquals(mapOf(drivePhoto.destPath to drivePhoto.sizeBytes), FreeUpCounts.trashCopies(records, listOf(1L, 2L), dest, rows))
+        val note = FreeUpCounts.trashNote(records, listOf(1L, 2L), dest, mapOf(drivePhoto.destPath to CopyLook.THERE), rows)!!
+        assertTrue(note.looked)
+        assertEquals(1, note.gone)
+        assertFalse(FreeUpTrashText.confirmLine(note, Locale.UK, TimeZone.getTimeZone("UTC")).contains("not connected"))
+    }
+
+    @Test
     fun aBucketsTrashNoteForABucketOrKeyTheBackupNoLongerUsesNeverCallsItYourBucket() {
         val bucket = FakeBucketSession.DEST
         val records = listOf(rec(1, FreeUpState.IN_TRASH, target = bucket.target), rec(2, FreeUpState.IN_TRASH, target = bucket.target)).map { it.copy(stamp = bucket.stamp, lookedAfter = true) }

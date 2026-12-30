@@ -102,7 +102,8 @@ object FreeUpCounts {
     /** The copies [trashNote] looks at: those of [ids] it counts as freed, when all were copied to [destination] (path to size). */
     fun trashCopies(records: List<FreeUpRecord>, ids: Collection<Long>, destination: FreeUpDestination, rows: Map<Long, LocalRow?>? = null): Map<String, Long> {
         if (rows == null) return emptyMap()
-        val ours = inTrash(records, ids, rows)
+        // As trashNote counts them: a bucket's photo whose copy was gone after its move is said apart, and keeps no drive from a look.
+        val ours = inTrash(records, ids, rows).filterNot { FreeUpMover.isGoneBatch(it.batch) }
         if (ours.isEmpty() || ours.any { it.target != destination.target }) return emptyMap()
         return ours.associate { it.destPath to it.sizeBytes }
     }
