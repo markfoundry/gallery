@@ -255,15 +255,29 @@ test('an out whose last part is . or .., the root folder, or a top-level folder 
   } finally { r.done(); }
 });
 
-test('an out that starts with a dash is a folder name, not an option', () => {
-  const r = rig();
-  try {
-    const outs = join(r.root, 'outs');
-    mkdirSync(outs);
-    const run = spawnSync('/bin/bash', [join(r.repo, 'web/build.sh'), '-h'], { encoding: 'utf8', cwd: outs });
-    assert.equal(run.status, 0, run.stderr);
-    assert.ok(existsSync(join(outs, '-h', MARKER)) && existsSync(join(outs, '-h/index.html')));
-  } finally { r.done(); }
+/** The shells build.sh is run with: macOS's bash 3.2, and a bash 5 where one is installed (cd reads - as OLDPWD in bash 5). */
+const SHELLS = ['/bin/bash', '/opt/homebrew/bin/bash', '/usr/local/bin/bash'].filter((s) => existsSync(s));
+
+test('an out that starts with a dash, or a folder named -, is a name under every bash, and CDPATH plays no part', () => {
+  for (const shell of SHELLS) {
+    const r = rig();
+    try {
+      const outs = join(r.root, 'outs');
+      for (const d of ['-d', '-', 'sub']) mkdirSync(join(outs, d), { recursive: true });
+      // Where cd would go if it read - as OLDPWD or looked the name up in CDPATH: nothing may land there.
+      const elsewhere = join(r.root, 'elsewhere');
+      mkdirSync(join(elsewhere, 'sub'), { recursive: true });
+      const env = { ...process.env, OLDPWD: elsewhere, CDPATH: elsewhere };
+      for (const name of ['-h', '-d/-h', '-/x', 'sub/x']) {
+        const run = spawnSync(shell, [join(r.repo, 'web/build.sh'), name], { encoding: 'utf8', cwd: outs, env });
+        assert.equal(run.status, 0, `${shell} ${name}: ${run.stderr}`);
+        assert.ok(existsSync(join(outs, name, MARKER)) && existsSync(join(outs, name, 'index.html')), `${shell} ${name} lands in outs/${name}`);
+      }
+      assert.deepEqual(readdirSync(elsewhere), ['sub'], shell);
+      assert.deepEqual(readdirSync(join(elsewhere, 'sub')), [], shell);
+    } finally { r.done(); }
+  }
+  assert.ok(SHELLS.length >= 1);
 });
 
 test('an unreadable folder is not taken for an empty one, and a stray marker never sets off a search below the folder\'s top', () => {

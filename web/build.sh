@@ -17,6 +17,8 @@ case $here in //*) here="${here#/}" ;; esac
 repo="$(cd "$here/.." && pwd -P)"
 viewer="$here/viewer"
 out="${1:-$here/dist}"
+# A relative out starts with ./, so cd never reads it as an option, - as OLDPWD, or looks it up in CDPATH.
+case $out in /*) ;; *) out="./$out" ;; esac
 marker=.viewer-build
 fail() { echo "build.sh: $*" >&2; exit 1; }
 
