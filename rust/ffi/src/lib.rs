@@ -5,6 +5,8 @@
 //! Rules at the boundary: a key that comes in is wrapped in a `zeroize` type at once; a key Rust keeps lives in [`Keys`] or a
 //! [`Sealer`]; sizes, counts and times cross as `i64` (Kotlin's `Long`) and are read bit for bit where the format hashes them;
 //! text that feeds a MAC crosses as the bytes the host encoded; an original crosses at most 1 MiB a call.
+//! The readers of what a bucket sends ([`parse_segment`], [`parse_header`], ...) answer with typed verdicts; a segment
+//! crosses whole, its rows in one answer.
 #![forbid(unsafe_code)]
 
 mod chunks;
@@ -13,6 +15,7 @@ mod keys;
 mod repo;
 mod sealer;
 mod sign;
+mod text;
 
 pub use chunks::{RangePlan, decrypt_range, open_chunk, plan_range};
 pub use code::{CodeRead, code_format, code_normalize, code_parse, code_random};
@@ -20,6 +23,7 @@ pub use keys::{ItemKeys, Keys};
 pub use repo::{open_key_object, repo_check, repo_check_matches, seal_key_object};
 pub use sealer::{MAX_PUSH, Sealer};
 pub use sign::{Presigned, Signed, presign_url, sign_request_at};
+pub use text::{HeaderRead, IndexEntry, IndexSegment, LineRead, content_range_is, content_range_starts, is_object_url, parse_header, parse_line, parse_segment};
 
 use gcb_core::container;
 use gcb_core::format::{ID, KIND_ORIGINAL};

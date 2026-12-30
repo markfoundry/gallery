@@ -769,6 +769,18 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_gcb_ffi_checksum_func_sign_request_at(
     ): Int
+    external fun uniffi_gcb_ffi_checksum_func_content_range_is(
+    ): Int
+    external fun uniffi_gcb_ffi_checksum_func_content_range_starts(
+    ): Int
+    external fun uniffi_gcb_ffi_checksum_func_is_object_url(
+    ): Int
+    external fun uniffi_gcb_ffi_checksum_func_parse_header(
+    ): Int
+    external fun uniffi_gcb_ffi_checksum_func_parse_line(
+    ): Int
+    external fun uniffi_gcb_ffi_checksum_func_parse_segment(
+    ): Int
     external fun uniffi_gcb_ffi_checksum_method_keys_id(
     ): Int
     external fun uniffi_gcb_ffi_checksum_method_keys_item_keys(
@@ -905,6 +917,18 @@ internal object UniffiLib {
     external fun uniffi_gcb_ffi_fn_func_presign_url(`keyId`: RustBuffer.ByValue,`applicationKey`: RustBuffer.ByValue,`region`: RustBuffer.ByValue,`host`: RustBuffer.ByValue,`path`: RustBuffer.ByValue,`amzDate`: RustBuffer.ByValue,`expiresS`: Long,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
     external fun uniffi_gcb_ffi_fn_func_sign_request_at(`keyId`: RustBuffer.ByValue,`applicationKey`: RustBuffer.ByValue,`region`: RustBuffer.ByValue,`request`: RustBuffer.ByValue,`amzDate`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_gcb_ffi_fn_func_content_range_is(`header`: RustBuffer.ByValue,`from`: Long,`to`: Long,`total`: Long,uniffi_out_err: Pointer, 
+    ): Byte
+    external fun uniffi_gcb_ffi_fn_func_content_range_starts(`header`: RustBuffer.ByValue,`count`: Long,`total`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): Byte
+    external fun uniffi_gcb_ffi_fn_func_is_object_url(`url`: RustBuffer.ByValue,`name`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): Byte
+    external fun uniffi_gcb_ffi_fn_func_parse_header(`header`: RustBuffer.ByValue,`expectedKind`: Byte,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_gcb_ffi_fn_func_parse_line(`line`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_gcb_ffi_fn_func_parse_segment(`plain`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
     external fun ffi_gcb_ffi_rustbuffer_alloc(`size`: Long,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
@@ -1077,6 +1101,24 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_gcb_ffi_checksum_func_sign_request_at() and 0xFFFF) != 51009) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_gcb_ffi_checksum_func_content_range_is() and 0xFFFF) != 40401) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_gcb_ffi_checksum_func_content_range_starts() and 0xFFFF) != 44850) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_gcb_ffi_checksum_func_is_object_url() and 0xFFFF) != 18208) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_gcb_ffi_checksum_func_parse_header() and 0xFFFF) != 56239) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_gcb_ffi_checksum_func_parse_line() and 0xFFFF) != 32649) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_gcb_ffi_checksum_func_parse_segment() and 0xFFFF) != 41931) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_gcb_ffi_checksum_method_keys_id() and 0xFFFF) != 58355) {
@@ -1337,6 +1379,29 @@ public object FfiConverterUInt: FfiConverter<UInt, Int> {
 
     override fun write(value: UInt, buf: ByteBuffer) {
         buf.putInt(value.toInt())
+    }
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterInt: FfiConverter<Int, Int> {
+    override fun lift(value: Int): Int {
+        return value
+    }
+
+    override fun read(buf: ByteBuffer): Int {
+        return buf.getInt()
+    }
+
+    override fun lower(value: Int): Int {
+        return value
+    }
+
+    override fun allocationSize(value: Int) = 4UL
+
+    override fun write(value: Int, buf: ByteBuffer) {
+        buf.putInt(value)
     }
 }
 
@@ -2483,6 +2548,159 @@ public object FfiConverterTypeHttpRequest: FfiConverterRustBuffer<HttpRequest> {
 
 
 /**
+ * One file's entry as a segment or the journal holds it (CLOUD_BACKUP.md section 5). Sizes and times as `i64`.
+ */
+data class IndexEntry (
+    var `id`: kotlin.String
+    , 
+    var `name`: kotlin.String
+    , 
+    var `folder`: kotlin.String
+    , 
+    var `mime`: kotlin.String
+    , 
+    var `size`: kotlin.Long
+    , 
+    var `modifiedMs`: kotlin.Long
+    , 
+    var `takenMs`: kotlin.Long
+    , 
+    var `width`: kotlin.Int
+    , 
+    var `height`: kotlin.Int
+    , 
+    var `privateFolder`: kotlin.Boolean
+    , 
+    var `sha256`: kotlin.String?
+    , 
+    var `thumbnail`: kotlin.Boolean
+    , 
+    var `atMs`: kotlin.Long
+    , 
+    var `rebuilt`: kotlin.Boolean
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeIndexEntry: FfiConverterRustBuffer<IndexEntry> {
+    override fun read(buf: ByteBuffer): IndexEntry {
+        return IndexEntry(
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterLong.read(buf),
+            FfiConverterLong.read(buf),
+            FfiConverterLong.read(buf),
+            FfiConverterInt.read(buf),
+            FfiConverterInt.read(buf),
+            FfiConverterBoolean.read(buf),
+            FfiConverterOptionalString.read(buf),
+            FfiConverterBoolean.read(buf),
+            FfiConverterLong.read(buf),
+            FfiConverterBoolean.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: IndexEntry) = (
+            FfiConverterString.allocationSize(value.`id`) +
+            FfiConverterString.allocationSize(value.`name`) +
+            FfiConverterString.allocationSize(value.`folder`) +
+            FfiConverterString.allocationSize(value.`mime`) +
+            FfiConverterLong.allocationSize(value.`size`) +
+            FfiConverterLong.allocationSize(value.`modifiedMs`) +
+            FfiConverterLong.allocationSize(value.`takenMs`) +
+            FfiConverterInt.allocationSize(value.`width`) +
+            FfiConverterInt.allocationSize(value.`height`) +
+            FfiConverterBoolean.allocationSize(value.`privateFolder`) +
+            FfiConverterOptionalString.allocationSize(value.`sha256`) +
+            FfiConverterBoolean.allocationSize(value.`thumbnail`) +
+            FfiConverterLong.allocationSize(value.`atMs`) +
+            FfiConverterBoolean.allocationSize(value.`rebuilt`)
+    )
+
+    override fun write(value: IndexEntry, buf: ByteBuffer) {
+            FfiConverterString.write(value.`id`, buf)
+            FfiConverterString.write(value.`name`, buf)
+            FfiConverterString.write(value.`folder`, buf)
+            FfiConverterString.write(value.`mime`, buf)
+            FfiConverterLong.write(value.`size`, buf)
+            FfiConverterLong.write(value.`modifiedMs`, buf)
+            FfiConverterLong.write(value.`takenMs`, buf)
+            FfiConverterInt.write(value.`width`, buf)
+            FfiConverterInt.write(value.`height`, buf)
+            FfiConverterBoolean.write(value.`privateFolder`, buf)
+            FfiConverterOptionalString.write(value.`sha256`, buf)
+            FfiConverterBoolean.write(value.`thumbnail`, buf)
+            FfiConverterLong.write(value.`atMs`, buf)
+            FfiConverterBoolean.write(value.`rebuilt`, buf)
+    }
+}
+
+
+
+/**
+ * A readable segment: its number, the numbers it replaces (each 1 to 2,147,483,647), its entries in order, and how many of
+ * its lines after the first were damaged (the good ones are kept; a newer format's line is neither).
+ */
+data class IndexSegment (
+    var `seq`: kotlin.Int
+    , 
+    var `replaces`: List<kotlin.Int>
+    , 
+    var `entries`: List<IndexEntry>
+    , 
+    var `damaged`: kotlin.Long
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeIndexSegment: FfiConverterRustBuffer<IndexSegment> {
+    override fun read(buf: ByteBuffer): IndexSegment {
+        return IndexSegment(
+            FfiConverterInt.read(buf),
+            FfiConverterSequenceInt.read(buf),
+            FfiConverterSequenceTypeIndexEntry.read(buf),
+            FfiConverterLong.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: IndexSegment) = (
+            FfiConverterInt.allocationSize(value.`seq`) +
+            FfiConverterSequenceInt.allocationSize(value.`replaces`) +
+            FfiConverterSequenceTypeIndexEntry.allocationSize(value.`entries`) +
+            FfiConverterLong.allocationSize(value.`damaged`)
+    )
+
+    override fun write(value: IndexSegment, buf: ByteBuffer) {
+            FfiConverterInt.write(value.`seq`, buf)
+            FfiConverterSequenceInt.write(value.`replaces`, buf)
+            FfiConverterSequenceTypeIndexEntry.write(value.`entries`, buf)
+            FfiConverterLong.write(value.`damaged`, buf)
+    }
+}
+
+
+
+/**
  * A share item's `K_o` and, with a thumbnail, `K_t`. Copies: the caller wipes them.
  */
 data class ItemKeys (
@@ -2894,6 +3112,218 @@ public object FfiConverterTypeFfiError : FfiConverterRustBuffer<FfiException> {
 
 
 
+/**
+ * What an object's first 24 bytes are, checked against the kind the caller expects.
+ */
+sealed class HeaderRead {
+    
+    /**
+     * One of ours of that kind: its 16-byte salt.
+     */
+    data class Ok(
+        val `salt`: kotlin.ByteArray) : HeaderRead()
+        
+    {
+        
+
+        companion object
+    }
+    
+    /**
+     * Shorter than a header, or not `GCB`.
+     */
+    object NotOurs : HeaderRead()
+    
+    
+    /**
+     * Another version of the format.
+     */
+    object OtherVersion : HeaderRead()
+    
+    
+    /**
+     * Another kind, another chunk exponent, a reserved byte set, or a kind the format does not have.
+     */
+    object OtherKind : HeaderRead()
+    
+    
+
+    
+
+    
+    
+
+
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeHeaderRead : FfiConverterRustBuffer<HeaderRead>{
+    override fun read(buf: ByteBuffer): HeaderRead {
+        return when(buf.getInt()) {
+            1 -> HeaderRead.Ok(
+                FfiConverterByteArray.read(buf),
+                )
+            2 -> HeaderRead.NotOurs
+            3 -> HeaderRead.OtherVersion
+            4 -> HeaderRead.OtherKind
+            else -> throw RuntimeException("invalid enum value, something is very wrong!!")
+        }
+    }
+
+    override fun allocationSize(value: HeaderRead): ULong = when(value) {
+        is HeaderRead.Ok -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterByteArray.allocationSize(value.`salt`)
+            )
+        }
+        is HeaderRead.NotOurs -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+            )
+        }
+        is HeaderRead.OtherVersion -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+            )
+        }
+        is HeaderRead.OtherKind -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+            )
+        }
+    }
+
+    override fun write(value: HeaderRead, buf: ByteBuffer) {
+        when(value) {
+            is HeaderRead.Ok -> {
+                buf.putInt(1)
+                FfiConverterByteArray.write(value.`salt`, buf)
+                Unit
+            }
+            is HeaderRead.NotOurs -> {
+                buf.putInt(2)
+                Unit
+            }
+            is HeaderRead.OtherVersion -> {
+                buf.putInt(3)
+                Unit
+            }
+            is HeaderRead.OtherKind -> {
+                buf.putInt(4)
+                Unit
+            }
+        }.let { /* this makes the `when` an expression, which ensures it is exhaustive */ }
+    }
+}
+
+
+
+
+
+/**
+ * What one line is.
+ */
+sealed class LineRead {
+    
+    data class Entry(
+        val `entry`: com.markfoundry.sealedbucket.ffi.IndexEntry) : LineRead()
+        
+    {
+        
+
+        companion object
+    }
+    
+    /**
+     * A `v` above 1: skipped, never guessed at, not damage.
+     */
+    object Newer : LineRead()
+    
+    
+    /**
+     * Not strict JSON, not UTF-8, a required field missing or a field of the wrong type.
+     */
+    object Damaged : LineRead()
+    
+    
+
+    
+
+    
+    
+
+
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeLineRead : FfiConverterRustBuffer<LineRead>{
+    override fun read(buf: ByteBuffer): LineRead {
+        return when(buf.getInt()) {
+            1 -> LineRead.Entry(
+                FfiConverterTypeIndexEntry.read(buf),
+                )
+            2 -> LineRead.Newer
+            3 -> LineRead.Damaged
+            else -> throw RuntimeException("invalid enum value, something is very wrong!!")
+        }
+    }
+
+    override fun allocationSize(value: LineRead): ULong = when(value) {
+        is LineRead.Entry -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterTypeIndexEntry.allocationSize(value.`entry`)
+            )
+        }
+        is LineRead.Newer -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+            )
+        }
+        is LineRead.Damaged -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+            )
+        }
+    }
+
+    override fun write(value: LineRead, buf: ByteBuffer) {
+        when(value) {
+            is LineRead.Entry -> {
+                buf.putInt(1)
+                FfiConverterTypeIndexEntry.write(value.`entry`, buf)
+                Unit
+            }
+            is LineRead.Newer -> {
+                buf.putInt(2)
+                Unit
+            }
+            is LineRead.Damaged -> {
+                buf.putInt(3)
+                Unit
+            }
+        }.let { /* this makes the `when` an expression, which ensures it is exhaustive */ }
+    }
+}
+
+
+
+
+
 
 /**
  * @suppress
@@ -2920,6 +3350,38 @@ public object FfiConverterOptionalLong: FfiConverterRustBuffer<kotlin.Long?> {
         } else {
             buf.put(1)
             FfiConverterLong.write(value, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterOptionalString: FfiConverterRustBuffer<kotlin.String?> {
+    override fun read(buf: ByteBuffer): kotlin.String? {
+        if (buf.get().toInt() == 0) {
+            return null
+        }
+        return FfiConverterString.read(buf)
+    }
+
+    override fun allocationSize(value: kotlin.String?): ULong {
+        if (value == null) {
+            return 1UL
+        } else {
+            return 1UL + FfiConverterString.allocationSize(value)
+        }
+    }
+
+    override fun write(value: kotlin.String?, buf: ByteBuffer) {
+        if (value == null) {
+            buf.put(0)
+        } else {
+            buf.put(1)
+            FfiConverterString.write(value, buf)
         }
     }
 }
@@ -2962,6 +3424,66 @@ public object FfiConverterOptionalByteArray: FfiConverterRustBuffer<kotlin.ByteA
 /**
  * @suppress
  */
+public object FfiConverterOptionalTypeIndexSegment: FfiConverterRustBuffer<IndexSegment?> {
+    override fun read(buf: ByteBuffer): IndexSegment? {
+        if (buf.get().toInt() == 0) {
+            return null
+        }
+        return FfiConverterTypeIndexSegment.read(buf)
+    }
+
+    override fun allocationSize(value: IndexSegment?): ULong {
+        if (value == null) {
+            return 1UL
+        } else {
+            return 1UL + FfiConverterTypeIndexSegment.allocationSize(value)
+        }
+    }
+
+    override fun write(value: IndexSegment?, buf: ByteBuffer) {
+        if (value == null) {
+            buf.put(0)
+        } else {
+            buf.put(1)
+            FfiConverterTypeIndexSegment.write(value, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterSequenceInt: FfiConverterRustBuffer<List<kotlin.Int>> {
+    override fun read(buf: ByteBuffer): List<kotlin.Int> {
+        val len = buf.getInt()
+        return List<kotlin.Int>(len) {
+            FfiConverterInt.read(buf)
+        }
+    }
+
+    override fun allocationSize(value: List<kotlin.Int>): ULong {
+        val sizeForLength = 4UL
+        val sizeForItems = value.map { FfiConverterInt.allocationSize(it) }.sum()
+        return sizeForLength + sizeForItems
+    }
+
+    override fun write(value: List<kotlin.Int>, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        value.iterator().forEach {
+            FfiConverterInt.write(it, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
 public object FfiConverterSequenceTypeField: FfiConverterRustBuffer<List<Field>> {
     override fun read(buf: ByteBuffer): List<Field> {
         val len = buf.getInt()
@@ -2980,6 +3502,34 @@ public object FfiConverterSequenceTypeField: FfiConverterRustBuffer<List<Field>>
         buf.putInt(value.size)
         value.iterator().forEach {
             FfiConverterTypeField.write(it, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterSequenceTypeIndexEntry: FfiConverterRustBuffer<List<IndexEntry>> {
+    override fun read(buf: ByteBuffer): List<IndexEntry> {
+        val len = buf.getInt()
+        return List<IndexEntry>(len) {
+            FfiConverterTypeIndexEntry.read(buf)
+        }
+    }
+
+    override fun allocationSize(value: List<IndexEntry>): ULong {
+        val sizeForLength = 4UL
+        val sizeForItems = value.map { FfiConverterTypeIndexEntry.allocationSize(it) }.sum()
+        return sizeForLength + sizeForItems
+    }
+
+    override fun write(value: List<IndexEntry>, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        value.iterator().forEach {
+            FfiConverterTypeIndexEntry.write(it, buf)
         }
     }
 }
@@ -3298,6 +3848,100 @@ public object FfiConverterSequenceTypeField: FfiConverterRustBuffer<List<Field>>
         FfiConverterString.lower(`region`),
         FfiConverterTypeHttpRequest.lower(`request`),
         FfiConverterString.lower(`amzDate`),_status)
+}
+    )
+    }
+    
+
+        /**
+         * Whether a `Content-Range` says exactly bytes `from` to `to` of `total` ([`container::content_range_is`]). A missing
+         * header or a negative number is never that range.
+         */ fun `contentRangeIs`(`header`: kotlin.String?, `from`: kotlin.Long, `to`: kotlin.Long, `total`: kotlin.Long): kotlin.Boolean {
+            return FfiConverterBoolean.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_gcb_ffi_fn_func_content_range_is(
+    
+        
+        FfiConverterOptionalString.lower(`header`),
+        FfiConverterLong.lower(`from`),
+        FfiConverterLong.lower(`to`),
+        FfiConverterLong.lower(`total`),_status)
+}
+    )
+    }
+    
+
+        /**
+         * Whether a `Content-Range` says bytes 0 to `count - 1` of `total`, or of any total when `total` is `None`
+         * ([`container::content_range_starts`]). A count of 0 or less, or a negative total, is never a start.
+         */ fun `contentRangeStarts`(`header`: kotlin.String?, `count`: kotlin.Long, `total`: kotlin.Long?): kotlin.Boolean {
+            return FfiConverterBoolean.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_gcb_ffi_fn_func_content_range_starts(
+    
+        
+        FfiConverterOptionalString.lower(`header`),
+        FfiConverterLong.lower(`count`),
+        FfiConverterOptionalLong.lower(`total`),_status)
+}
+    )
+    }
+    
+
+        /**
+         * Whether `url` is the https address of the object `name` (`o/<id>`, `t/<id>`, `s/<id>`): [`share::is_object_url`].
+         */ fun `isObjectUrl`(`url`: kotlin.String, `name`: kotlin.String): kotlin.Boolean {
+            return FfiConverterBoolean.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_gcb_ffi_fn_func_is_object_url(
+    
+        
+        FfiConverterString.lower(`url`),
+        FfiConverterString.lower(`name`),_status)
+}
+    )
+    }
+    
+
+        /**
+         * The salt of a header after [`format::parse_header`]'s checks, the refusal typed by which check failed. Only the first 24
+         * bytes are read.
+         */ fun `parseHeader`(`header`: kotlin.ByteArray, `expectedKind`: kotlin.UByte): HeaderRead {
+            return FfiConverterTypeHeaderRead.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_gcb_ffi_fn_func_parse_header(
+    
+        
+        FfiConverterByteArray.lower(`header`),
+        FfiConverterUByte.lower(`expectedKind`),_status)
+}
+    )
+    }
+    
+
+        /**
+         * One metadata line as the UTF-8 the host encoded (the journal decodes leniently first, as it always did).
+         */ fun `parseLine`(`line`: kotlin.ByteArray): LineRead {
+            return FfiConverterTypeLineRead.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_gcb_ffi_fn_func_parse_line(
+    
+        
+        FfiConverterByteArray.lower(`line`),_status)
+}
+    )
+    }
+    
+
+        /**
+         * A segment's plaintext, read whole in one call; `None` when it is unreadable (not UTF-8, or no segment header first).
+         */ fun `parseSegment`(`plain`: kotlin.ByteArray): IndexSegment? {
+            return FfiConverterOptionalTypeIndexSegment.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_gcb_ffi_fn_func_parse_segment(
+    
+        
+        FfiConverterByteArray.lower(`plain`),_status)
 }
     )
     }
