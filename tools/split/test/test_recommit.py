@@ -803,6 +803,19 @@ class Built(unittest.TestCase):
                 self.assertNotIn("--no-verify", node.value)
 
 
+class HookException(unittest.TestCase):
+    def test_a_future_time_means_the_hook_skips_its_scan(self):
+        f = write(FX.root / "exception-future", "2000\n")
+        self.assertTrue(rc.hook_exception_active(f, now=1999))
+        self.assertFalse(rc.hook_exception_active(f, now=2000))
+        self.assertFalse(rc.hook_exception_active(f, now=2001))
+
+    def test_no_file_or_a_bad_file_means_the_hook_is_on(self):
+        self.assertFalse(rc.hook_exception_active(FX.root / "exception-missing", now=1))
+        f = write(FX.root / "exception-bad", "soon\n")
+        self.assertFalse(rc.hook_exception_active(f, now=1))
+
+
 class BuildRefusals(unittest.TestCase):
     @classmethod
     def setUpClass(cls):

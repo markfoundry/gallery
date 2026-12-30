@@ -18,11 +18,13 @@ import stat
 import subprocess
 import sys
 import tempfile
+import time
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 
 HOOKS_DIR = "/usr/local/share/gitleaks/hooks"
 HOOK_CONFIG = "/usr/local/share/gitleaks/gitleaks.toml"
+HOOK_EXCEPTION = "/usr/local/share/gitleaks/exception_until"
 IDENTITY_REPO = "~/markLab/gallery"
 TMP_BASE = Path(__file__).resolve().parents[2] / "tmp" / "recommit"
 
@@ -524,6 +526,15 @@ def hook_file_names(blob, known):
     return names
 
 
+def hook_exception_active(path=HOOK_EXCEPTION, now=None):
+    """The machine's hook skips its scan while this file holds a time that has not come yet."""
+    try:
+        until = int(Path(path).read_text(encoding="utf-8").strip())
+    except (OSError, ValueError):
+        return False
+    return (time.time() if now is None else now) < until
+
+
 def hook_state(where):
     """Why the global pre-commit hook would not run for `where`, or None when it is on. Git leaves no
     trace of a hook run, so this is the evidence there is: the effective hooks folder is the hook's own,
@@ -573,6 +584,9 @@ def build(m, export, dest, identity_repo):
     set_identity(dest, name, email)
     if hook_state(dest):
         raise Fail(2, f"refused: the commit hook is not on for {dest}")
+    if hook_exception_active():
+        raise Fail(2, "refused: a timed hook exception is active, so the hook would skip its scan; "
+                      "build again when it has ended")
 
     for n, row in enumerate(rows, 1):
         env = base_env()
