@@ -249,7 +249,7 @@ As landed (feat/rust-s5):
   shown one, which stays (Android does; Clear passes restored files' addresses); `Store::replace` is whole, atomic and durable
   once it answers; `Store::delete` of a missing name is fine. `tests/s5_contracts.rs` holds the fakes to them.
 - `Header`'s `Debug` (05:25, review B S7, ports.rs) prints the name and the value's length, never the value.
-- Review B, fixed (05:45): share calls carry `share::gateway::USER_AGENT` (S1); a list that cannot be sealed is not written
+- Review B, fixed (05:30): share calls carry `share::gateway::USER_AGENT` (S1); a list that cannot be sealed is not written
   (`ListError::NotSealed`, S5) and a kept folder that cannot be read is an error, never an empty list written over (S6); the
   list's and site's JSON copies are wiped and sized once (`org_json::Wiped`, `Obj::with_capacity`, S7); a link's reads client
   and manifest writer let their doors go once it is made (S2); a queue the kept folder cannot read pauses the run, a save asks
@@ -276,7 +276,8 @@ Not ported (S5):
 - Open across streams:
   - The library's "already on this phone" marks are wired (review B L5/R2): S4's `RepoParts` keeps one
     `restore::local_match::SessionPhone` per session (Kotlin `LibraryCaches.Parts.match`), so `RestoreFacts::chosen` reads a
-    real `rows.on_phone` (`tests/s5_restore_job.rs`, the sheet's "already here"). S4 keeps `SessionPhone::new`,
+    real `rows.on_phone` (`tests/s5_restore_job.rs`, the sheet's "already here"; an id the rows do not hold falls back to
+    the details with `on_phone` false, as Kotlin's `PhoneRestoreQueue` does). S4 keeps `SessionPhone::new`,
     `ChunkBucket::new`/`id_of`, `LocalMatch::is_here_cheaply`/`place` and `SessionPhone::uri_of` as they are.
   - Done at integration (section 11): `Repository::back_up` enters `restore::engine::process_running()`; the repro of
     `tests/s5_restore_backup.rs` was the fixture (two `Rig`s draw the same `SeqRng` bytes) and runs, un-ignored.
