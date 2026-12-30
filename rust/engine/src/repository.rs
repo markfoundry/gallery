@@ -1,0 +1,404 @@
+//! Kotlin `Repository`, `Host`, `BucketDoors` and `RepoFiles`: the package's front door (docs/PACKAGE_API.md). One
+//! `Repository` per destination; it **holds no key**: each call that needs the keys loads the secrets, copies what it needs
+//! and the rest is wiped on drop. The destination is read at each call. It hands out the facade objects (setup, backup
+//! target, library visit, restore job, share links), each a plain `Arc` object, `Send + Sync`. Owned by S2: the backup
+//! methods only delegate to S3's `backup::engine`, the others construct S4's and S5's objects.
+
+use crate::backup::engine::BackupResult;
+use crate::backup::target::BucketBackupTarget;
+use crate::bucket::client::S3Client;
+use crate::bucket::gateway::AccessKeys;
+use crate::cancel::Cancel;
+use crate::destination::Destination;
+use crate::entry::repo;
+use crate::error::{CloudError, CloudWhy};
+use crate::library::reader::{CloudReader, MakeReads, ObjectReads, Page, RangedAnswer, ReaderParts};
+use crate::library::visit::{LibraryHost, LibraryVisit};
+use crate::ports::{
+    BackupSource, Call, Clock, Consent, Door, Ledger, LinkSource, Log, NetError, PhoneSide, Places, Response, Rng, SecretWrap, ShareDoors, SourceReader,
+    Store, ThumbnailMaker,
+};
+use crate::restore::job::RestoreJob;
+use crate::setup::caches::SavedCopies;
+use crate::setup::secrets::{CloudSecrets, Saved};
+use crate::share::links::ShareLinks;
+use std::sync::Arc;
+
+const TAG: &str = "Repository";
+
+/// The names of what one destination keeps on the device (Kotlin `RepoFiles`). A phone that holds them finds them again
+/// by name only: a renamed one is a key that is gone, a journal never uploaded or a queue lost. Pinned by tests.
+pub mod files {
+    // In Host.keep.
+    pub const SECRETS: &str = "cloud-secrets.bin";
+    pub const JOURNAL: &str = "cloud-index.journal";
+    pub const STATE: &str = "cloud-state.json";
+    pub const LIBRARY: &str = "cloud-library";
+    pub const RESTORE_QUEUE: &str = "cloud-restore.json";
+    pub const SHARES: &str = "cloud-shares.json";
+    pub const SHARE_SITE: &str = "share-site.bin";
+    // In Host.cache.
+    pub const THUMBS: &str = "cloud-thumbs";
+    pub const OPEN: &str = "cloud-open";
+    pub const MEDIA: &str = "cloud-media";
+    /// The alias of the phone's device key behind `Host.wrap`, which sealed `SECRETS` and `SHARE_SITE`.
+    pub const DEVICE_KEY: &str = "photos_cloud_device";
+}
+
+/// What the repository puts first in its folder (Kotlin `CloudFormat.TOP_NAMES`).
+const TOP_NAMES: [&str; 6] = ["o", "t", "x", "k", "s", "repo.json"];
+
+/// Tries per request of a screen's or a restore's session (Kotlin `CloudReader.INTERACTIVE_TRIES`).
+pub const INTERACTIVE_TRIES: u32 = 2;
+
+/// One new door per client, so a cancel closes only that client's calls; `None`: not a destination the host may reach.
+/// Engine side, as it returns a `Door`: `bucket::gateway::GatewayDoors` (over the host's `Transport`) ships, `testkit::MemDoors`
+/// tests. A host never implements it.
+pub trait BucketDoors: Send + Sync {
+    fn open(&self, to: Destination, access: AccessKeys) -> Option<Arc<dyn Door>>;
+}
+
+/// Everything the package needs from the device: stores and ports, never a platform type.
+pub struct Host {
+    /// Not in a device backup: secrets, journal, state, saved list, restore queue, share files.
+    pub keep: Arc<dyn Store>,
+    /// May be cleared by the system: thumbnails, open originals, saved copies.
+    pub cache: Arc<dyn Store>,
+    pub wrap: Arc<dyn SecretWrap>,
+    pub doors: Arc<dyn BucketDoors>,
+    /// Read when a run is made (`CloudWhy::NotAllowed`); a host's door asks it again before every request.
+    pub consent: Arc<dyn Consent>,
+    pub clock: Arc<dyn Clock>,
+    pub rng: Arc<dyn Rng>,
+    pub log: Arc<dyn Log>,
+}
+
+/// Kotlin `BackupOptions`: `uploads` files at once; `skip_duplicates`: a file whose bytes the bucket holds is not sent again.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct BackupOptions {
+    pub uploads: u32,
+    pub skip_duplicates: bool,
+}
+
+impl Default for BackupOptions {
+    fn default() -> BackupOptions {
+        BackupOptions { uploads: crate::backup::slots::DEFAULT_UPLOADS, skip_duplicates: true }
+    }
+}
+
+/// What a run needs of the device besides the bucket (Kotlin `BackupParts`, plus what the worker's one call reads).
+pub struct BackupParts {
+    pub thumbnails: Arc<dyn ThumbnailMaker>,
+    pub ledger: Arc<dyn Ledger>,
+    pub reader: Arc<dyn SourceReader>,
+    /// The phone's library for this run.
+    pub sources: Vec<BackupSource>,
+    /// Kotlin `isPrivate`: relative paths whose files are private.
+    pub private_folders: Vec<String>,
+    /// The network now, for the run's read of the list (Kotlin `link`).
+    pub link: Arc<dyn LinkSource>,
+    /// The worker's hold, pacer and progress (`backup::engine::NoControl` when the host has none).
+    pub control: Arc<dyn crate::backup::engine::Control>,
+    /// The run's log notes (`backup::engine::NoNotes` when the host keeps none).
+    pub notes: Arc<dyn crate::backup::engine::RunNotes>,
+}
+
+pub struct Repository {
+    pub host: Arc<Host>,
+    pub places: Arc<dyn Places>,
+}
+
+impl Repository {
+    pub fn new(host: Arc<Host>, places: Arc<dyn Places>) -> Arc<Repository> {
+        Arc::new(Repository { host, places })
+    }
+
+    /// Where the backup lives now (the host's choice, read each time).
+    pub fn destination(&self) -> Option<Destination> {
+        self.places.destination()
+    }
+
+    /// The secrets file of this host.
+    pub fn secrets(&self) -> CloudSecrets {
+        CloudSecrets::new(self.host.keep.clone(), self.host.wrap.clone())
+    }
+
+    /// Why nothing can start from what is saved, or `None` (`why_not`). No request is made.
+    pub fn cannot_start(&self) -> Option<CloudWhy> {
+        why_not(self.destination().as_ref(), &*self.host.consent, self.secrets().load().as_ref())
+    }
+
+    /// The stamp the device's records of this key and place carry, or `None` when nothing could start.
+    pub fn stamp(&self) -> Option<String> {
+        self.ready().ok().map(|r| r.stamp)
+    }
+
+    /// The destination, the secrets and the stamp when a session can start (Kotlin's shared head of `stamp`,
+    /// `backupTarget` and `reader`); the loaded keys are wiped on drop either way.
+    pub fn ready(&self) -> Result<Ready, CloudWhy> {
+        let to = self.destination();
+        let saved = self.secrets().load();
+        if let Some(why) = why_not(to.as_ref(), &*self.host.consent, saved.as_ref()) {
+            return Err(why);
+        }
+        let (Some(to), Some(saved)) = (to, saved) else { return Err(CloudWhy::NoSecrets) };
+        let stamp = gcb_core::keys::CloudKeys::new(&saved.master).stamp(&to.target_id());
+        Ok(Ready { to, saved, stamp })
+    }
+
+    pub fn setup(&self) -> Arc<crate::setup::bucket_setup::BucketSetup> {
+        crate::setup::bucket_setup::BucketSetup::new(self.host.clone())
+    }
+
+    /// A backup target for one run, stopped by `cancel`.
+    pub fn backup_target(&self, parts: BackupParts, options: BackupOptions, cancel: Arc<Cancel>) -> Result<BucketBackupTarget, CloudWhy> {
+        crate::backup::engine::open_target(self, parts, options, cancel)
+    }
+
+    /// One whole run: plan, uploads, endings (the worker's single call). One run at a time in the process, a restore's and
+    /// the host's own included (Kotlin `BackupWorker.doWork` over `BackupRunning.global`): a call that finds one going has
+    /// nothing to do and answers `None`, having sent nothing and saved no ending (Kotlin returns with no outcome).
+    pub fn back_up(&self, parts: BackupParts, options: BackupOptions, cancel: Arc<Cancel>) -> Option<BackupResult> {
+        let Some(_inside) = self.try_enter_run() else {
+            self.host.log.i(TAG.to_owned(), "backUp: a run is going already, this one has nothing to do".to_owned());
+            return None;
+        };
+        Some(crate::backup::engine::back_up(self, parts, options, cancel))
+    }
+
+    /// The process's one run flag for a run the engine does not make itself (Kotlin `BackupRunning.global.tryEnter`: an
+    /// album's move, a drive run): `None` while a backup, a restore or another such run is inside. The run is inside until
+    /// `RunGuard::leave` (or the guard's drop). `back_up` and `RestoreJob::run` take the flag themselves.
+    pub fn try_enter_run(&self) -> Option<Arc<RunGuard>> {
+        let running = crate::restore::engine::process_running();
+        running.try_enter().then(|| Arc::new(RunGuard { running, left: std::sync::atomic::AtomicBool::new(false) }))
+    }
+
+    /// True once no run is inside the process's flag, false when `timeout_ms` passes first (Kotlin
+    /// `BackupRunning.global.awaitIdle`: Free up space, the worker's stop). Kotlin's own flag never sees an engine run.
+    pub fn run_idle(&self, timeout_ms: u64) -> bool {
+        crate::restore::engine::process_running().await_idle(timeout_ms)
+    }
+
+    /// A client of `to` over a new door of its own, so a cancel closes only its calls; `None` when the host may not reach
+    /// `to`. The door is watched by `cancel`.
+    pub fn client(&self, to: &Destination, access: &AccessKeys, cancel: Arc<Cancel>, tries: u32) -> Option<S3Client> {
+        let door = self.host.doors.open(to.clone(), access.clone())?;
+        cancel.watch(door.clone());
+        Some(S3Client::new(door, &to.prefix, self.host.clock.clone(), self.host.log.clone(), cancel).with_tries(tries))
+    }
+
+    pub fn library(self: &Arc<Self>, parts: LibraryHost) -> Arc<LibraryVisit> {
+        LibraryVisit::new(self.clone(), parts)
+    }
+
+    pub fn restore(self: &Arc<Self>, parts: LibraryHost) -> Arc<RestoreJob> {
+        Arc::new(RestoreJob { repo: self.clone(), parts, cancel: Cancel::new() })
+    }
+
+    pub fn links(self: &Arc<Self>, doors: Arc<dyn ShareDoors>) -> Arc<ShareLinks> {
+        Arc::new(ShareLinks { repo: self.clone(), doors })
+    }
+
+    /// A read-only session of the destination for a screen or the restore (Kotlin `reader`): the reasons not to start of a
+    /// run, then no door to that place; its own clients with `INTERACTIVE_TRIES` tries, each over a new door. Closed with
+    /// `CloudReader::close` (every call ends, the keys are wiped); `cancel` (the caller's scope) also ends every call of
+    /// its clients at once.
+    pub fn reader(&self, link: Arc<dyn LinkSource>, cancel: Arc<Cancel>) -> Result<Arc<CloudReader>, CloudWhy> {
+        let Ready { to, saved, stamp } = self.ready()?;
+        // The session's first door is opened now, so a place the host may not reach is a reason and not a later failure.
+        let first = std::sync::Mutex::new(Some(self.host.doors.open(to.clone(), saved.access.clone()).ok_or(CloudWhy::WrongEndpoint)?));
+        let (host, place, access, outer) = (self.host.clone(), to.clone(), saved.access.clone(), cancel);
+        let make: MakeReads = Arc::new(move |cancel: Arc<Cancel>| -> Arc<dyn ObjectReads> {
+            let door = first.lock().unwrap_or_else(std::sync::PoisonError::into_inner).take().or_else(|| host.doors.open(place.clone(), access.clone()));
+            match door {
+                Some(door) => {
+                    cancel.watch(door.clone());
+                    outer.watch(Arc::new(WeakDoor(Arc::downgrade(&door))));
+                    Arc::new(S3Client::new(door, &place.prefix, host.clock.clone(), host.log.clone(), cancel).with_tries(INTERACTIVE_TRIES))
+                }
+                None => Arc::new(NoReads),
+            }
+        });
+        let lost_ids = crate::backup::state::CloudState::new(Some(self.host.keep.clone()), Some(stamp.clone())).lost_ids().into_iter().collect();
+        let Saved { code, master, .. } = saved;
+        Ok(CloudReader::new(ReaderParts {
+            make,
+            master,
+            code: zeroize::Zeroizing::new(*code.secret()),
+            stamp,
+            target_id: to.target_id(),
+            link,
+            lost_ids,
+            log: self.host.log.clone(),
+        }))
+    }
+
+    pub fn sweep_open(&self, cap: u64) {
+        crate::setup::caches::LibraryCaches::new(self.host.clone()).sweep_open(cap);
+    }
+
+    /// What the saved copies of the destination in use hold now; copies kept under another key or place go now.
+    pub fn saved_copies(&self, cap: u64) -> SavedCopies {
+        match self.stamp() {
+            Some(stamp) => crate::setup::caches::LibraryCaches::new(self.host.clone()).saved_of(&stamp, cap),
+            None => SavedCopies::default(),
+        }
+    }
+
+    pub fn sweep_saved(&self, cap: u64) {
+        crate::setup::caches::LibraryCaches::new(self.host.clone()).sweep_saved(cap);
+    }
+
+    pub fn clear_saved_copies(&self) {
+        crate::setup::caches::LibraryCaches::new(self.host.clone()).clear_saved();
+    }
+
+    /// The key, the code and the master key this device keeps go; the device key behind `Host.wrap` stays.
+    pub fn forget_keys(&self) {
+        self.secrets().clear();
+    }
+
+    /// What the device keeps for the destination besides its keys, in this order: the library's saved list; the restore's
+    /// queue (first the hidden rows it names, through `phone`, then the file); the caches; the links and the share site;
+    /// then the index journal and the state. No key is read. Call with no restore running.
+    pub fn forget_local(&self, phone: Arc<dyn PhoneSide>) {
+        let keep = &*self.host.keep;
+        delete_tree(keep, files::LIBRARY);
+        // The queue's hidden rows go first (through `phone`, which deletes only a hidden row of the host's own), then the file.
+        if crate::restore::job::forget_queue(self.host.keep.clone(), &*phone).is_err() {
+            self.host.log.w(TAG.to_owned(), "forgetLocal: the restore queue could not be removed".to_owned());
+        }
+        crate::setup::caches::LibraryCaches::new(self.host.clone()).forget();
+        for name in [files::SHARES, files::SHARE_SITE] {
+            let _ = keep.delete(name.to_owned());
+            let _ = keep.delete(format!("{name}.tmp"));
+        }
+        let _ = keep.delete(files::JOURNAL.to_owned());
+        let _ = keep.delete(files::STATE.to_owned());
+        let _ = keep.delete(format!("{}.tmp", files::STATE));
+    }
+}
+
+/// What a session starts from: the place, the loaded secrets (wiped on drop) and the stamp of this key and place.
+pub struct Ready {
+    pub to: Destination,
+    pub saved: Saved,
+    pub stamp: String,
+}
+
+/// Why nothing can start from `to`, `consent` and the loaded `saved`, or `None`, in this order: no destination, no
+/// consent, a folder with one of the backup's own names in it, then secrets that are missing, kept for another place or
+/// a master key of zeros. Secrets that do not open are their own reason: no request was made.
+pub fn why_not(to: Option<&Destination>, consent: &dyn Consent, saved: Option<&Saved>) -> Option<CloudWhy> {
+    let Some(to) = to else { return Some(CloudWhy::WrongEndpoint) };
+    if !consent.allows(to.host.clone(), to.bucket.clone()) {
+        return Some(CloudWhy::NotAllowed);
+    }
+    // A folder name an older build let through (the form refuses it now): checked again before anything is sent.
+    if prefix_clashes(&to.prefix) {
+        return Some(CloudWhy::BadFolder);
+    }
+    match saved {
+        None => Some(CloudWhy::NoSecrets),
+        // Kept for another destination (a process death between the keep and the choices, or an older file).
+        Some(s) if s.target_id != to.target_id() => Some(CloudWhy::NoSecrets),
+        // A master key of zeros (a setup an older build left half made) protects nothing.
+        Some(s) if !repo::usable(&s.master[..]) => Some(CloudWhy::NoSecrets),
+        Some(_) => None,
+    }
+}
+
+/// Kotlin `CloudFormat.prefixClashes`: a folder with one of the repository's own names as any of its parts.
+pub fn prefix_clashes(prefix: &str) -> bool {
+    prefix.split('/').any(|part| TOP_NAMES.contains(&part))
+}
+
+/// Every name under `dir` (`dir/...`) and `dir` itself (Kotlin `deleteRecursively` over a store).
+pub(crate) fn delete_tree(store: &dyn Store, dir: &str) {
+    if let Ok(names) = store.list(format!("{dir}/")) {
+        for n in names {
+            let _ = store.delete(n.name);
+        }
+    }
+    let _ = store.delete(dir.to_owned());
+}
+
+/// The reads of a session whose later door the host would not give: every call is the place the host may not reach.
+/// A backup run inside the process's flag: it leaves however the run ends.
+/// A run inside the process's one flag (`Repository::try_enter_run`): it leaves once, at `leave` or at the drop.
+pub struct RunGuard {
+    running: Arc<crate::backup::engine::BackupRunning>,
+    left: std::sync::atomic::AtomicBool,
+}
+
+impl RunGuard {
+    /// The run is over. Asked again, nothing: a second leave never lets another run's entry go.
+    pub fn leave(&self) {
+        if !self.left.swap(true, std::sync::atomic::Ordering::SeqCst) {
+            self.running.exit();
+        }
+    }
+}
+
+impl Drop for RunGuard {
+    fn drop(&mut self) {
+        self.leave();
+    }
+}
+
+impl core::fmt::Debug for RunGuard {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.write_str("RunGuard")
+    }
+}
+
+/// What the caller's cancel watches for each door of a session: it ends the door's calls but does not keep it, so a client the
+/// session let go of (CloudReader drops a client cancelled alone) frees its door.
+struct WeakDoor(std::sync::Weak<dyn Door>);
+
+impl Door for WeakDoor {
+    fn host(&self) -> String {
+        self.0.upgrade().map(|d| d.host()).unwrap_or_default()
+    }
+
+    fn bucket(&self) -> String {
+        self.0.upgrade().map(|d| d.bucket()).unwrap_or_default()
+    }
+
+    fn send(&self, call: Call) -> Result<Response, NetError> {
+        self.0.upgrade().map_or(Err(NetError::Stopped), |d| d.send(call))
+    }
+
+    fn now_ms(&self) -> i64 {
+        self.0.upgrade().map_or(0, |d| d.now_ms())
+    }
+
+    fn adjust_clock(&self, server_ms: i64) {
+        if let Some(d) = self.0.upgrade() {
+            d.adjust_clock(server_ms);
+        }
+    }
+
+    fn cancel(&self) {
+        if let Some(d) = self.0.upgrade() {
+            d.cancel();
+        }
+    }
+}
+
+struct NoReads;
+
+impl ObjectReads for NoReads {
+    fn list_page(&self, _prefix: &str, _max_keys: u32, _token: Option<&str>) -> Result<Page, CloudError> {
+        Err(CloudError::Unavailable(CloudWhy::WrongEndpoint))
+    }
+
+    fn get_limited(&self, _key: &str, _limit: u64) -> Result<Option<Vec<u8>>, CloudError> {
+        Err(CloudError::Unavailable(CloudWhy::WrongEndpoint))
+    }
+
+    fn get_ranged(&self, _key: &str, _from: u64, _to_inclusive: u64) -> Result<RangedAnswer, CloudError> {
+        Err(CloudError::Unavailable(CloudWhy::WrongEndpoint))
+    }
+}

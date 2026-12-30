@@ -19,7 +19,7 @@ sans-io: bytes in, bytes out, the time passed in. It has no sockets, files or cl
 - **Features:** `os-random` (default) draws salts, codes and keys from the OS; without it nothing seals (the wasm reader). `fixed-salt` is for known-answer tests and the interop host only.
 - **Secrets:** keys, code secrets, credentials and a manifest's text are `zeroize` types. Checksums and checks compare in constant time.
 - **Crypto:** RustCrypto `aes-gcm`, `hkdf`, `hmac`, `sha2` (pure Rust on every target, key schedules wiped on drop).
-- **Not here:** the engine (entry writer, journal, uploads), HTTP and files. Those stay in each host. Format 2 here is read-only:
+- **Not here:** the engine (entry writer, journal, uploads), HTTP and files. The engine is `gcb-engine` (`engine/`, docs/RUST_CORE.md): std only, over host ports, with an in-memory S3 bucket for tests (feature `testkit`); HTTP and files stay in each host. The app does not call the engine yet. Format 2 here is read-only:
   no tombstone writer, no marker repair, no purge.
 - **Two line readers:** the host binary answers with the format 2 counts (`parse_segment2`). The version 1 readers stay for the
   version 1 verdict: `vectors/repo/expected.json` counts 3 bad lines where format 2 counts 4 (`vectors/lines2/repo-format2.json`).
@@ -44,7 +44,7 @@ Checks, offline once the crates are fetched:
 
 - `cargo test --workspace`: the known answers from `../vectors/` (`lines2/` included: every case of `lines.json`, `merge.json`, `markers.json`
   and `repo-format2.json`; `writes.json` is the writers'); `GCB_VECTORS` points elsewhere.
-- `./check-no-net.sh`: no HTTP, socket, DNS, TLS or file crate in gcb-core's tree.
+- `./check-no-net.sh`: no HTTP, socket, DNS, TLS or file crate in gcb-core's or gcb-engine's tree or sources.
 - `checks/toolchain.sh`: Android, iOS and wasm release builds, the bindings run from Swift and Kotlin, and the speed on this Mac.
 - `checks/bindings.sh [--write]`: the checked-in Kotlin is what the library generates (twice, the same), and the shipped
   library has no `fixed-salt`.
