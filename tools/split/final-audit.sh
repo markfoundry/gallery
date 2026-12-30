@@ -142,7 +142,7 @@ else
 fi
 
 # 5. The node suites, as their READMEs run them (no npm, no dependency).
-for suite in web/test sealed-bucket/js/test sealed-bucket/service/test sealed-bucket/tools/b2-check/test; do
+for suite in web/test ios/tools/test sealed-bucket/js/test sealed-bucket/service/test sealed-bucket/tools/b2-check/test; do
   log="$logs/node-$(echo "$suite" | tr / -).log"
   node --test --test-reporter=tap "$suite/*.test.mjs" > "$log" 2>&1
   rc=$?

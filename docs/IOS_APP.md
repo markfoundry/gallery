@@ -394,7 +394,9 @@ section 11 assumes **one phone per prefix**. What two writers do to it (a findin
   developer account to have been added in Xcode's Accounts preference pane"), and installs with `xcrun devicectl device install app --device <udid> <Gallery.app>`.
   The JSON field names (`result.devices`, `hardwareProperties.udid`, `connectionProperties.transportType`) and the `devicectl` arguments are unconfirmed: devicectl
   was never run here; the check was run on a made-up listing (`--devices-json`). With no mode flag it prints its usage and does nothing; an option with no value
-  says so. The scheme's Run action builds Release too, so "press Run" installs the same build (no Debug sample screens, the byte loops optimised): an owner
+  says so. It finds the Swift core in the commit itself (`sealed-bucket/` as a folder or a submodule, or `ios/GalleryCore/` in a commit from before
+  the package moved) and stops before anything is built, in `--dry-run` as in `--run`, when there is none; `ios/tools/test/refresh.test.mjs` runs it on
+  each layout with a fake `xcodebuild` and `xcrun` (`node --test "ios/tools/test/*.test.mjs"`, also run by `tools/split/final-audit.sh`). The scheme's Run action builds Release too, so "press Run" installs the same build (no Debug sample screens, the byte loops optimised): an owner
   choice, since debugging from Xcode then needs the Debug configuration chosen by hand. **`ios/tools/com.markfoundry.gallery.refresh.plist`** is a `launchd`
   template that runs it daily at 21:00 while the Mac is awake (it does nothing when the iPhone is not reachable); its log is under `~/Library/Logs`, readable by
   the owner only (`Umask` 63), and gets only warnings and errors (`-quiet`). The owner fills in the script's path, the ref, the UDID and the log's path and loads
