@@ -19,6 +19,7 @@ import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.Stable
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -102,13 +103,6 @@ class BarHostState internal constructor(thresholdPx: Float) {
 
     internal val toolbar: Pair<Any, @Composable () -> Unit>? get() = requests.lastOrNull()
 
-    /**
-     * Bottom padding that lets content scroll clear of the slot: 104 dp + the system bar for anything floating, the
-     * docked bar's height + the system bar for a docked bar, the system bar alone when the slot is empty.
-     */
-    var clearance: Dp by mutableStateOf(0.dp)
-        internal set
-
     private val hide = ScrollHide(thresholdPx)
     internal var hideOnScroll = false
     internal var hiddenByScroll by mutableStateOf(false)
@@ -135,8 +129,15 @@ fun rememberBarHostState(): BarHostState {
     return remember { BarHostState(threshold) }
 }
 
-/** Provided by the shell: `LocalBarHost.current.setToolbar(key, content)` / `clear(key)`, and `clearance` for padding. */
+/** Provided by the shell: `LocalBarHost.current.setToolbar(key, content)` / `clear(key)`. */
 val LocalBarHost = staticCompositionLocalOf<BarHostState> { error("no BarHost: only screens inside AppRoot have a bottom slot") }
+
+/**
+ * Bottom padding that lets content scroll clear of the slot: 104 dp + the system bar for anything floating, the docked
+ * bar's height + the system bar for a docked bar, the system bar alone when the slot is empty. The shell provides it
+ * from [clearanceFor] for each screen's own route; 0 outside the shell.
+ */
+val LocalBarClearance = compositionLocalOf { 0.dp }
 
 /**
  * Shows [content] in the bottom slot while this is composed and [visible]; for example the selection toolbar while a
@@ -163,6 +164,18 @@ private object NavKey
 private val DOCKED_BAR_HEIGHT = BarSizes.docked
 
 /**
+ * [LocalBarClearance] for what the slot shows: a [toolbar] (always floating), else the [navBar] ([docked] or
+ * floating), else nothing. The shell provides it to each screen for that screen's own route, so a tab root leaving
+ * for a pushed screen, or coming back, keeps its padding (published once for the route on top, Photos at its far end
+ * scrolled back to fill the room as it left, and came back 104 dp short).
+ */
+internal fun clearanceFor(toolbar: Boolean, navBar: Boolean, docked: Boolean, inset: Dp): Dp = when {
+    toolbar || navBar && !docked -> Spacing.barClearance + inset
+    navBar -> DOCKED_BAR_HEIGHT + inset
+    else -> inset
+}
+
+/**
  * The bottom slot (design 6.2 and 7.7). Shows the newest toolbar request, else [navBar] (null on pushed screens),
  * else nothing. Changing between them is one container: size on the spatial spring, the outgoing content fading out in
  * 80 ms and the incoming fading in over 120 ms after 60 ms. Floating things sit 24 dp above the system bar; a
@@ -186,15 +199,7 @@ fun BarHost(
         navBar != null -> Shown(NavKey, navBar, floating = !docked)
         else -> Shown(null, null, floating = false)
     }
-    val clearance = when {
-        shown.floating -> Spacing.barClearance + inset
-        shown.content != null -> DOCKED_BAR_HEIGHT + inset
-        else -> inset
-    }
-    SideEffect {
-        state.hideOnScroll = hideOnScroll
-        state.clearance = clearance
-    }
+    SideEffect { state.hideOnScroll = hideOnScroll }
     LaunchedEffect(hideOnScroll) { if (!hideOnScroll) state.showBar() }
     val hidden = hideOnScroll && state.hiddenByScroll && shown.key === NavKey
     val drop by animateDpAsState(

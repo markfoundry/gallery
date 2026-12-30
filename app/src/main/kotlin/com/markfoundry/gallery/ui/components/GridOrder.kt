@@ -9,9 +9,10 @@ data class GridAnchor(val item: Int, val y: Int)
 /**
  * The scroll direction of a grid (`gridDirection`) as pure logic, shared by [MediaGrid] and its tests. A BOTTOM_UP grid
  * lays the caller's list out reversed in the same top-down grid: sections run oldest to newest, a section reads left to
- * right and top to bottom, and the start of the list (the newest, by default) is the last row, where the grid opens
- * and stays. Its fast scroller reads the row at the bottom edge instead of the top one and lands with a period's last
- * row at the bottom, so the thumb, which starts at the bottom, names the photos next to it.
+ * right and top to bottom, and the start of the list (the newest, by default) is at the bottom, where the grid opens
+ * and stays ([startScroll]); end content (the Photos tab's Albums) goes below it, as in iOS Photos. Its fast scroller
+ * reads the row at the bottom edge instead of the top one and lands with a period's last row at the bottom, so the
+ * thumb, which starts at the bottom, names the photos next to it.
  */
 object GridOrder {
     /** Within this many pixels of the end counts as at the end (layout rounding). */
@@ -36,9 +37,53 @@ object GridOrder {
     fun startRow(rowCount: Int, direction: GridDirection): Int =
         if (direction == GridDirection.BOTTOM_UP) (rowCount - 1).coerceAtLeast(0) else 0
 
-    /** True when scrolled to the start edge: the top, or for BOTTOM_UP the bottom end. */
-    fun isAtStart(geometry: GridGeometry, scrollPx: Int, viewport: Int, direction: GridDirection): Boolean =
-        if (direction == GridDirection.BOTTOM_UP) scrollPx >= geometry.maxScroll(viewport) - END_SLACK else scrollPx <= 0
+    /**
+     * Pixels scrolled at the start edge: the top, or for BOTTOM_UP the newest end, with the last line before the end
+     * content ([GridGeometry.bodyBottom]) at the bottom of the view; a grid without end content is then scrolled to its end.
+     */
+    fun startScroll(geometry: GridGeometry, viewport: Int, direction: GridDirection): Int =
+        if (direction == GridDirection.BOTTOM_UP) (geometry.bodyBottom - viewport).coerceIn(0, geometry.maxScroll(viewport)) else 0
+
+    /**
+     * Where a BOTTOM_UP grid with end content below its newest end goes for its start ([startScroll]), or null without
+     * end content: that grid goes to its last row, where the lazy grid stops on its own.
+     */
+    fun newestEnd(geometry: GridGeometry, viewport: Int): ScrollTarget? =
+        if (geometry.bodyBottom < geometry.contentHeight) geometry.targetAt(startScroll(geometry, viewport, GridDirection.BOTTOM_UP)) else null
+
+    /**
+     * The furthest a drag-select auto-scroll goes forward: the last line before the end content at the bottom of the
+     * view, in both directions (bottom-up that is the newest end), else the lazy grid's own end.
+     */
+    fun autoScrollEnd(geometry: GridGeometry, viewport: Int): Int = (geometry.bodyBottom - viewport).coerceIn(0, geometry.maxScroll(viewport))
+
+    /**
+     * True when a fast scroller let go at [fraction] stays where it is instead of landing on a month: at the end of the
+     * track of a TOP_DOWN grid with end content ([hasEnd]), which the user dragged there to reach. A BOTTOM_UP grid has
+     * its end content past its newest end, so a release at the bottom lands on the newest photos.
+     */
+    fun staysAtFarEnd(fraction: Float, direction: GridDirection, hasEnd: Boolean): Boolean =
+        hasEnd && direction == GridDirection.TOP_DOWN && fraction >= 1f
+
+    /**
+     * True when a grid that was at its start edge ([wasAtStart]) is sent back there after a change. Only a BOTTOM_UP
+     * grid: its start, the newest end at the bottom, moves when new photos or a taller banner change its geometry
+     * ([geometryChanged]) or its padding changes ([viewportChanged]). A padding that changes while [selecting] (the
+     * selection toolbar coming in) leaves it be, so nothing moves under a held finger. A TOP_DOWN grid is never moved:
+     * not at its far end, not when it fits on screen (review r20-delta P2-1, P2-2).
+     */
+    fun keepsStart(direction: GridDirection, wasAtStart: Boolean, geometryChanged: Boolean, viewportChanged: Boolean, selecting: Boolean): Boolean =
+        direction == GridDirection.BOTTOM_UP && wasAtStart && (geometryChanged || viewportChanged && !selecting)
+
+    /**
+     * True when scrolled to the start edge: the top, or for BOTTOM_UP the newest end ([startScroll]). Scrolled on into
+     * the end content below it is not at the start, so the albums are never pulled back to the photos.
+     */
+    fun isAtStart(geometry: GridGeometry, scrollPx: Int, viewport: Int, direction: GridDirection): Boolean {
+        if (direction != GridDirection.BOTTOM_UP) return scrollPx <= 0
+        val start = startScroll(geometry, viewport, direction)
+        return scrollPx >= start - END_SLACK && (scrollPx <= start + END_SLACK || geometry.bodyBottom == geometry.contentHeight)
+    }
 
     /** The photo in the middle of the view: the first tile of the middle line (after a header, the next tile). */
     fun anchorAt(geometry: GridGeometry, scrollPx: Int, viewport: Int): GridAnchor? {

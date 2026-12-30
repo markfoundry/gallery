@@ -63,7 +63,7 @@ import com.markfoundry.gallery.ui.components.BannerAction
 import com.markfoundry.gallery.ui.components.BarToolbar
 import com.markfoundry.gallery.ui.components.EmptyState
 import com.markfoundry.gallery.ui.components.EmptyTone
-import com.markfoundry.gallery.ui.components.LocalBarHost
+import com.markfoundry.gallery.ui.components.LocalBarClearance
 import com.markfoundry.gallery.ui.components.MediaGrid
 import com.markfoundry.gallery.ui.components.SelectionToolbar
 import com.markfoundry.gallery.ui.components.TileSource
@@ -179,7 +179,7 @@ fun CloudLibraryScreen(
         )
     }
     val gridSettings = remember(settings) { settings.copy(sortKey = SortKey.TAKEN) }
-    val bar = LocalBarHost.current
+    val clearance = LocalBarClearance.current
     val scroll = TopAppBarDefaults.pinnedScrollBehavior()
     val largeText = LocalDensity.current.fontScale >= LARGE_TEXT
 
@@ -343,7 +343,7 @@ fun CloudLibraryScreen(
                 }
             }
         }
-        Box(Modifier.fillMaxWidth().padding(bottom = bar.clearance)) {
+        Box(Modifier.fillMaxWidth().padding(bottom = clearance)) {
             val footer = page.footer
             if (footer != null) {
                 Text(

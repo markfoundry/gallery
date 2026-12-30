@@ -17,7 +17,7 @@ tags into the files (XMP) is an open choice for the owner, see section 9.
   it. Stars and label apply to all chosen photos. Each tap is saved at once; Done closes the sheet and ends the
   selection. Every edit in the sheet can be undone with "Undo" beside "Done" (one step per tap, newest first), also
   a star or label change on all chosen photos.
-- **Library > Tags:** every tag with its photo count, then a grid of that tag's photos (the normal `MediaGrid`).
+- **Utilities > Tags:** every tag with its photo count, then a grid of that tag's photos (the normal `MediaGrid`).
   The "Options" button on a row (and on the grid's top bar): rename, colour, merge into another tag, delete. Deleting a tag only removes the tag
   from photos. It never touches a photo. Delete and merge show Undo, also when the tag that was open is the one that
   was deleted or merged (the Undo belongs to the Tags entry, not to the screen that closes).
@@ -260,7 +260,7 @@ the screen that asked), `TagSearchTest` (parser, filters, suggestions, the `#1` 
 - **Release build, real Smart search model files:** installed the R8-shrunk release APK, installed the CLIP files with
   the folder picker, let the scan index part of the library, opened a photo's Info sheet. The vocabulary was embedded
   by the text model, the stored vector was read, and three chips appeared ("sunset" first for a drawn sunset). Then
-  Add tag, create two tags, rename dialog, colour dot, options sheet, Library > Tags card, Tags list, a tag's grid.
+  Add tag, create two tags, rename dialog, colour dot, options sheet, Utilities > Tags card, Tags list, a tag's grid.
   `adb logcat -b crash -d` held nothing for the app.
 - **Seen in Classic, light, font scale 1.0 only.** Dot, other Looks, dark and font scale 1.5 were NOT seen: the
   emulator's System UI stopped responding while the Smart search scan ran next to it, and the session was ended. They
@@ -268,7 +268,7 @@ the screen that asked), `TagSearchTest` (parser, filters, suggestions, the `#1` 
 - **Upgrade of files from the earlier builds (both layouts stamped version 1):** run on the JVM by `TagsUpgradeTest` through
   `TagsUpgrade` with the desktop `sqlite3` tool (see section 2 for what that fake cannot cover); NOT run through Android's
   `SQLiteOpenHelper.onUpgrade` on a device (nothing was run on the emulator in these rounds). The emulator's old `tags.db`
-  (made by the first builds, `media_id` layout) is the file to try it on: install this build over it and open Library > Tags;
+  (made by the first builds, `media_id` layout) is the file to try it on: install this build over it and open Utilities > Tags;
   the two tags made then should still be there. A phone that ran `bb96b37` to `d16dfb2` (`file_id` layout) is the other.
 - **Not exercised on a device:** the selection "Tag..." sheet with a mixed state, `#tag` and the filter groups in
   Search (all unit-tested), merge and delete with Undo.

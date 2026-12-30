@@ -16,6 +16,9 @@ import com.markfoundry.gallery.ui.library.TimelineMemo
  * shows (its own saved state, gone with the route), and the shell reopens it on that item in the order of the Photos grid,
  * or leaves for the grid without a word when the item is not in the library any more (deleted, in Trash, hidden).
  * "Open in" from the standalone viewer of another app's photo asks for the same thing by id ([request]).
+ * Only the first viewer shown after the kill comes back this way: the app keeps one viewer session, so once a viewer has been
+ * opened or restored, a viewer of a tab's saved stack shown later leaves for the grid instead of coming back on its photo
+ * (ViewerOwner).
  */
 internal object ViewerRestore {
     /** The route's saved-state key for the id of the item on screen. */
@@ -34,10 +37,18 @@ internal object ViewerRestore {
 
     /**
      * What the shell does now. [openedBefore] is true when this process has opened a viewer already: then an empty
-     * session means the user closed it (or its list ran out), never a restore. [library] is null while it is loading;
+     * session means the user closed it (or its list ran out, or a viewer opened over it took the session and was popped:
+     * ViewerOwner), never a restore. [library] is null while it is loading;
      * it may be the saved copy or a first build's first rows, so the item's absence from it is not an answer: only
      * [confirmed] (the library as MediaStore says it, null until then) says the item is gone.
      */
+    /**
+     * After the restore's sort off the main thread: open (or leave) only when the viewer it was for ([forEntry]) is still on top
+     * ([topNow]) and no viewer was opened meanwhile ([openedSince]). "Open in" pops it and opens another, and a Back, a tab or
+     * View can take it off the top first; a late open would hand its photos to whichever route is drawn next (ViewerOwner).
+     */
+    fun stillFor(forEntry: String?, topNow: String?, openedSince: Boolean): Boolean = forEntry != null && forEntry == topNow && !openedSince
+
     fun step(
         onViewer: Boolean,
         session: ViewerSession?,

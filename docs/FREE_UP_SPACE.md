@@ -1080,7 +1080,7 @@ screens do now:
 **Round 5 changes** (27 Dec, after the review of bb560ae1: 3 P1, 6 P2, P3s; merges of `main` at b49d0395 and of `feat/freeup` at 9e47a831):
 - *Merge of main (cloud backup).* `README.md` conflicted in two hunks (the bullet that Free up space is the one place photos leave the phone,
   and the bucket FAQ line): both kept, and the FAQ line now says "Neither backup deletes anything from the phone. Taking backed-up photos
-  off the phone is a separate step, Library > Cleanup > Free up space ...". `BackupEntry.kt` says the same in the cloud and drive privacy
+  off the phone is a separate step, Utilities > Cleanup > Free up space ...". `BackupEntry.kt` says the same in the cloud and drive privacy
   texts and the empty state, names the app only through `AppInfo.NAME`, and has a row "Free up space" ("Take photos that are backed up
   off this phone. They go to Trash first.", `FreeUpText.BACKUP_PAGE_ROW`) under a drive destination only, since Free up space works with a
   drive backup only; `AppRoot` passes `onOpenFreeUp`. `CloudText`'s "Nothing is deleted in the bucket or on this phone" (true of the

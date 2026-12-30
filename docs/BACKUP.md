@@ -13,8 +13,8 @@ and what was left alone, and the sections below describe the code as it is now.
 
 | Screen | Route | Where it is | What it does |
 |---|---|---|---|
-| Drives and folders | `drives` | Library tab, "Drives and folders" row | Lists the folders the user added, browses one, opens a photo in the viewer, copies a selection to the phone |
-| Back up photos | `backup` | Library tab, "Back up photos" row, and Settings > Back up photos | Chooses the destination and the folders, shows what is not backed up, runs the backup |
+| Drives and folders | `drives` | Utilities tab, Drives card | Lists the folders the user added, browses one, opens a photo in the viewer, copies a selection to the phone |
+| Back up photos | `backup` | Utilities tab, Back up card, and Settings > Back up photos | Chooses the destination and the folders, shows what is not backed up, runs the backup |
 
 Both start from `ACTION_OPEN_DOCUMENT_TREE`. The user picks a folder or the root of a drive; Android returns a tree
 Uri and a grant limited to it. The app keeps the grant with `takePersistableUriPermission` (read for a drive added to
@@ -107,7 +107,7 @@ library, in the clear, with the import journal (`vault/import.journal`) still on
 drive unencrypted. So a run, the count and the automatic start all wait while that journal file exists. The check is the
 file's existence alone (no key), so it works with the Vault locked and from a worker. A run that is going also watches the
 file (once a second, `BackupControl.hold`) and stops at the next chunk if an import starts under it. The page says "Finish
-adding to the Vault first", the Library card shows the same line, and "Back up now" is off until the import is finished
+adding to the Vault first", the Utilities card shows the same line, and "Back up now" is off until the import is finished
 or left alone in the Vault. (No list of the pending photos' ids is passed to the selection: the hold covers all of them,
 and the Vault's journal is encrypted, so ids would need the Vault open.) `BackupPreflightTest` makes the journal with the
 real Vault (a refused Trash request), checks the hold with the Vault open and locked, and that finishing or leaving the
@@ -129,7 +129,7 @@ compared, found already there, and nothing is copied.
 
 **The page's count looks at the drive too (`DrivePresence`).** The backup page, when the drive answers, counts a copy deleted
 on the drive as not backed up (one listing per folder, as a run does), so it does not say "Everything is backed up" over a
-gap. The Library card counts by the ledger alone, so it never wakes a drive.
+gap. The Utilities card counts by the ledger alone, so it never wakes a drive.
 
 **Where it goes (`BackupLayout`, `SafBackupTarget`):** inside a folder of its own, `Photos backup`, under the folder or drive
 the user picked. That folder holds an empty `.nomedia` file (made with `createDocument`, once): without it a memory card

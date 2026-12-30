@@ -35,8 +35,8 @@ Tools, all in `tools/perf/`, emulator only (they refuse any serial that is not `
 Flows (`measure.py`, 1080 x 2400 at 420 dpi, Classic look): `startup`, `fling` (8 fast flings down, 8 up), `slow`
 (drags), `scroller` (thumb drag down and up), `scroller_stops` (thumb dragged down in four legs, resting 400 ms after
 each), `pinch` (two-finger raw touch events: out, out, in, in), `viewer_open` (tap a tile, back, four times), `viewer`
-(open, six swipes, info sheet up and down, swipe down to close), `tabs` (Library, Search, Photos, three times),
-`library` (open Library and fling it), `settings` (gear, scroll, back, three times), `select` (long press and drag down,
+(open, six swipes, info sheet up and down, swipe down to close), `tabs` (Utilities, Search, Photos, three times),
+`library` (open Utilities and fling it), `settings` (gear, scroll, back, three times), `select` (long press and drag down,
 three taps, back), `observer` (scrolling while another app favourites and unfavourites a photo, so two real
 content-observer reloads land mid-scroll).
 

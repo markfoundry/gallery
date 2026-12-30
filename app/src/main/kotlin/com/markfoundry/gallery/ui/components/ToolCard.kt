@@ -45,14 +45,14 @@ import com.markfoundry.gallery.ui.tour.tourTarget
 
 /**
  * True where a tool card is one row of a list that opens a page (the cards under the Cleanup categories): it then ends in the chevron
- * the category rows above it have. Everywhere else (the Library grid) a tool card has none.
+ * the category rows above it have. Everywhere else (the Utilities grid) a tool card has none.
  */
 val LocalToolCardIsRow = compositionLocalOf { false }
 
 /**
- * A Library tool (People, Vault, Cleanup, Trash): a filled `surfaceContainer` card with a 40 dp icon well, a title and
+ * A Utilities tool (People, Vault, Cleanup, Trash): a filled `surfaceContainer` card with a 40 dp icon well, a title and
  * a live status line ("3 items", "Locked"), padded 12 x 14, pressing to 0.97 (design 6.5).
- * Dot (DESIGN-DOT 5): the Library draws its tools as [ToolGroup], so a tool card only shows under Cleanup there, next to its outlined
+ * Dot (DESIGN-DOT 5): the Utilities tab draws its tools as [ToolGroup], so a tool card only shows under Cleanup there, next to its outlined
  * category rows: it is drawn the same way, an outline with no fill, the row's title and status type, and the chevron.
  */
 @Composable
@@ -115,12 +115,12 @@ fun ToolCard(
     }
 }
 
-/** One Library tool for [ToolGroup]. */
+/** One Utilities tool for [ToolGroup]. */
 @Immutable
 data class Tool(val icon: ImageVector, val title: String, val status: String?, val onClick: () -> Unit, val target: TourTarget? = null)
 
 /**
- * The Dot form of the Library tools (DESIGN-DOT 5, "tool cards"): one outlined group of rows, each an outlined icon,
+ * The Dot form of the Utilities tools (DESIGN-DOT 5, "tool cards"): one outlined group of rows, each an outlined icon,
  * the mono name and the value at the end, a count in dot type ("3 items" shows "3") or the mono status ("LOCKED").
  * Each row is one button that speaks the name and the full status.
  */

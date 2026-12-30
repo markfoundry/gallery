@@ -8,7 +8,7 @@ secure place; the screens say so in the same words ("Hides pictures from a glanc
 ## What the user can do
 
 - Album options > "Blur thumbnails" / "Unblur thumbnails" on any real folder album. Persisted in `private_folders.json`.
-- Library: while any folder is blurred a row "Show blurred folders" appears under the tools; Settings > Privacy has a
+- Utilities: while any folder is blurred a row "Show blurred folders" appears under the tools; Settings > Privacy has a
   "Blurred folders" card with the same switch and a per-folder "Unblur".
 - The viewer covers pages of blurred folders (the page-cover rule, `ViewerVeil`): a page shows as a blurred picture with
   "Blurred. Tap to show", and one tap shows that page for this viewing. The photo you OPENED by tapping it in a grid is
@@ -88,7 +88,7 @@ Photo grids (`MediaGrid` > `MediaTile`): Photos, album detail, collections (Favo
 added), search results, memory detail, Cleanup review lists, a person's page in People, Vault import (the device
 photos list), and the Stats photos screen.
 
-Cards and rows (`MediaThumb.of` / `CoverThumb`): album and collection cover cards in the Library, hidden albums, the
+Cards and rows (`MediaThumb.of` / `CoverThumb`): album and collection cover cards (Albums, Collections, All albums), hidden albums, the
 folder pickers (`AlbumSheets`), memory cards and the hidden memories list, Trash (grid and rows), Cleanup lists, set
 review and the compare pager (the full-size picture there is not loaded for a blurred item), the Look preview in
 Settings, and the system picker (`PickActivity`).
@@ -118,7 +118,7 @@ Not covered, by design or by limit:
 - The Vault: its items are encrypted copies, not in a blurred folder; the Vault grid has its own tile source.
 - Anything outside the app: the share sheet, other apps, the system photo picker's own grid, Android's recents card
   (use the FLAG_SECURE setting for that).
-- Names and counts: Stats and the Library still list a blurred folder's name and size.
+- Names and counts: Stats and Albums still list a blurred folder's name and size.
 - The Map leaves out the dots, places and dates of blurred folders while they are blurred (they are treated like hidden
   albums, `MapHub.hiddenFor`); "Show blurred folders" brings them back, so the "N photos on the map" count drops too.
 - Open with and share-in (the standalone viewer, `OpenWithScreen`): a handed-over photo whose Uri says its folder (a

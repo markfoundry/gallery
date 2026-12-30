@@ -205,13 +205,13 @@ enum class MergeBackup {
 object AlbumText {
     fun items(n: Int): String = SizeFormat.items(n)
 
-    /** The Library's "+" and the name dialog's title. */
+    /** All albums' "+" and the name dialog's title. */
     const val NEW_ALBUM = "New album"
 
-    /** After an album was made with nothing in it yet ("+" on the Library tab): "Created Goa trip". */
+    /** After an album was made with nothing in it yet ("+" in All albums): "Created Goa trip". */
     fun created(album: String): String = "Created $album"
 
-    /** The confirm before deleting an album of the user's own; one with nothing in it just goes (the "+" on the Library tab makes those). */
+    /** The confirm before deleting an album of the user's own; one with nothing in it just goes (the "+" in All albums makes those). */
     fun deleteBody(count: Int): String =
         if (count <= 0) "The album goes." else "The album goes. Its ${SizeFormat.items(count)} stay in ${AppInfo.NAME} and in their folders."
 

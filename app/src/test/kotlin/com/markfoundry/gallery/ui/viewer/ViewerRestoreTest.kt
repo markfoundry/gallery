@@ -27,6 +27,16 @@ class ViewerRestoreTest {
     private fun ids(s: ViewerSession) = s.items.map { it.id }
 
     @Test
+    fun aRestoreActsOnlyForTheViewerStillOnTopWithNoViewerOpenedMeanwhile() {
+        // Review viewer-restore P2-1: the restore sorts the library off the main thread; the screen may have moved on by then.
+        assertTrue(ViewerRestore.stillFor("v", "v", openedSince = false))
+        assertFalse("Open in popped it and pushed another viewer", ViewerRestore.stillFor("v", "v2", openedSince = true))
+        assertFalse("a Back or a tab took it off the top", ViewerRestore.stillFor("v", "map", openedSince = false))
+        assertFalse("a viewer was opened meanwhile", ViewerRestore.stillFor("v", "v", openedSince = true))
+        assertFalse("no entry to act for", ViewerRestore.stillFor(null, null, openedSince = false))
+    }
+
+    @Test
     fun aKilledProcessReopensOnTheSavedItem() {
         assertEquals(ViewerRestore.Step.Open(4), step(4, library, library))
         val s = ViewerRestore.session(4, library, photos, GridDirection.TOP_DOWN)!!

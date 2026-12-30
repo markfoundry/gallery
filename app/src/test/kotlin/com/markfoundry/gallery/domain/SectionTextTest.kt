@@ -81,10 +81,7 @@ class SectionTextTest {
     }
 
     @Test
-    fun leadPhotoDateAndSummary() {
-        assertEquals("Thursday, 24 December", text.lead(ms(2026, 12, 24)))
-        assertEquals("Saturday, 20 December 2025", text.lead(ms(2025, 12, 20)))
-        assertEquals(Grouping.UNKNOWN_LABEL, text.lead(0))
+    fun summaryReadsPhotosAndVideos() {
         assertEquals("1,212 photos, 9 videos", text.summary(1212, 9))
         assertEquals("3 videos", text.summary(0, 3))
         assertEquals("1 photo", text.summary(1, 0))

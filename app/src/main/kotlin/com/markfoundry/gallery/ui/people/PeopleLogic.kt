@@ -56,6 +56,18 @@ object PeopleText {
 
     fun displayName(name: String?): String = name ?: "Unnamed person"
 
+    /**
+     * A person's page closes once it has asked for the person and nobody is there (before the first answer it only waits). Only
+     * once ([left]): the page is still drawn while it animates out, and a later answer must not close the screen under it.
+     */
+    fun pageLeaves(answered: Boolean, found: Boolean, left: Boolean): Boolean = answered && !found && !left
+
+    /** Why it closed: true when their last photo was removed and when they were merged into someone else since. */
+    const val GONE = "This person is no longer in People"
+
+    /** What a double tap on a person chip in Details does (TalkBack reads the name first); says nothing about how the group was made. */
+    const val OPEN_PHOTOS = "Open photos"
+
     /** "2019 to 2026", "2026", or null when no photo has a date. */
     fun years(takenMs: List<Long>, zone: ZoneId = ZoneId.systemDefault()): String? {
         val years = takenMs.filter { it > 0 }.map { Instant.ofEpochMilli(it).atZone(zone).year }
@@ -239,7 +251,7 @@ object PeopleStack {
     fun needsModels(route: String): Boolean = parse(route) != Screen.Settings
 }
 
-/** The Library tool card's status line for People (design 5.16), once People is on ("Off" is the Library's own). */
+/** The Utilities tool card's status line for People (design 5.16), once People is on ("Off" is the card's own). */
 object PeopleToolStatus {
     fun line(models: ModelStatus?, scanning: Boolean, done: Int, total: Int, people: Int?, locale: Locale = Locale.getDefault()): String? = when {
         models == null -> null

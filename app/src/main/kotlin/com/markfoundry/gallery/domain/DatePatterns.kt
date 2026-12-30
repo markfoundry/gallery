@@ -31,9 +31,6 @@ enum class DateSkeleton(val skeleton: String, val reference: String) {
     /** 24 December 2026 */
     DAY_MONTH_YEAR_LONG("yMMMMd", "d MMMM yyyy"),
 
-    /** Thursday, 24 December */
-    WEEKDAY_DAY_MONTH_LONG("MMMMEEEEd", "EEEE, d MMMM"),
-
     /** Thursday, 24 December 2026 */
     WEEKDAY_DAY_MONTH_YEAR_LONG("yMMMMEEEEd", "EEEE, d MMMM yyyy"),
 

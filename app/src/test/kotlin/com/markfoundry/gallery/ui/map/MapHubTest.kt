@@ -87,7 +87,7 @@ class MapHubTest {
 
     @Test
     fun aScreenThatOpensLaterStartsFromTheLastBuildAndTheLastToLeaveDropsIt() {
-        MapHub.enter() // the Library's card
+        MapHub.enter() // the Utilities card
         val a = MapHub.build(items, emptySet(), table, canRead = true, previous = null)
         assertSame(a, MapHub.peek())
         // The Library card and the Map screen each start with no previous result of their own, and the second opens

@@ -193,7 +193,7 @@ class FreeUpUiGuardTest {
         val page = SourceScan.code(File(SourceScan.main, "ui/backup/BackupEntry.kt"))
         // The backup never deletes, and the page no longer says the app never does (Free up space moves photos to Trash).
         assertFalse("the app is not said to never delete", Regex("""\$\{AppInfo\.NAME\} never deletes""").containsMatchIn(page))
-        assertTrue("the privacy text names the separate step for a drive and for a bucket", Regex("""Library > Cleanup > Free up space""").findAll(page).count() >= 2)
+        assertTrue("the privacy text names the separate step for a drive and for a bucket", Regex("""Utilities > Cleanup > Free up space""").findAll(page).count() >= 2)
         assertTrue("the row is there, under a drive destination that Free up space can work with (FreeUpRowTest)", Regex("""if \(FreeUpRow\.shown\(config\)\) \{\s*item\(key = "freeup"\)""").containsMatchIn(page))
         assertTrue(page.contains("title = FreeUpText.TITLE") && page.contains("onClick = onOpenFreeUp"))
     }

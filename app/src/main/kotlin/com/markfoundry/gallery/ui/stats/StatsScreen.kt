@@ -60,6 +60,7 @@ internal fun StatsScreen(
     calendarYear: Int?,
     onCalendarYear: (Int) -> Unit,
     onSlice: (StatsSlice) -> Unit,
+    onLargeFiles: () -> Unit,
     onRetry: () -> Unit,
     onBack: () -> Unit,
 ) {
@@ -99,7 +100,7 @@ internal fun StatsScreen(
                     ),
                     verticalArrangement = Arrangement.spacedBy(Spacing.groupGap),
                 ) {
-                    statsCards(ui, ui.stats!!, calendarYear, onCalendarYear, onSlice)
+                    statsCards(ui, ui.stats!!, calendarYear, onCalendarYear, onSlice, onLargeFiles)
                 }
             }
         }
@@ -112,8 +113,9 @@ private fun LazyListScope.statsCards(
     calendarYear: Int?,
     onCalendarYear: (Int) -> Unit,
     onSlice: (StatsSlice) -> Unit,
+    onLargeFiles: () -> Unit,
 ) {
-    item(key = "totals", contentType = "card") { TotalsCard(s, onSlice) }
+    item(key = "totals", contentType = "card") { TotalsCard(s, onSlice, onLargeFiles) }
     if (s.years.isNotEmpty()) item(key = "years", contentType = "card") { YearsCard(s, onSlice) }
     item(key = "calendar", contentType = "card") {
         StatsCard("Calendar") { CalendarBody(s.days, calendarYear, onCalendarYear, ui.today, onDay = { onSlice(StatsSlice.Day(it)) }) }
@@ -126,7 +128,7 @@ private fun LazyListScope.statsCards(
 }
 
 @Composable
-private fun TotalsCard(s: LibraryStats, onSlice: (StatsSlice) -> Unit) {
+private fun TotalsCard(s: LibraryStats, onSlice: (StatsSlice) -> Unit, onLargeFiles: () -> Unit) {
     val t = s.totals
     StatsCard("Library") {
         BigNumber(SizeFormat.count(t.count), spoken = "${SizeFormat.items(t.count)} in your library")
@@ -142,6 +144,8 @@ private fun TotalsCard(s: LibraryStats, onSlice: (StatsSlice) -> Unit) {
         ValueRow(
             "Size", SizeFormat.bytes(t.bytes), "They take ${CleanupFormat.spokenSize(t.bytes)}",
             supporting = "Photos ${SizeFormat.bytes(t.photoBytes)}, videos ${SizeFormat.bytes(t.videoBytes)}",
+            onClick = if (t.bytes > 0) onLargeFiles else null,
+            onClickLabel = "Open large files",
         )
         StatsText.undatedLine(s.undated)?.let { Caption(it, Modifier.padding(top = Spacing.s)) }
     }

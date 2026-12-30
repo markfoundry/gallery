@@ -14,18 +14,21 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.PhotoAlbum
+import androidx.compose.material.icons.filled.Handyman
 import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.outlined.CleaningServices
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.Face
-import androidx.compose.material.icons.outlined.PhotoAlbum
+import androidx.compose.material.icons.outlined.Handyman
 import androidx.compose.material.icons.outlined.PhotoLibrary
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Settings
@@ -48,6 +51,8 @@ import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.hideFromAccessibility
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.Dp
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -87,9 +92,10 @@ import com.markfoundry.gallery.settings.AppSettings
 import com.markfoundry.gallery.settings.NavBarStyle
 import com.markfoundry.gallery.settings.Page
 import com.markfoundry.gallery.settings.StartTab
+import com.markfoundry.gallery.settings.TabNames
 import com.markfoundry.gallery.ui.albums.AlbumDetailScreen
 import com.markfoundry.gallery.ui.albums.AlbumHubSheets
-import com.markfoundry.gallery.ui.albums.AlbumsTab
+import com.markfoundry.gallery.ui.albums.AllAlbumsScreen
 import com.markfoundry.gallery.ui.albums.LocalAlbumHub
 import com.markfoundry.gallery.ui.albums.rememberAlbumHub
 import com.markfoundry.gallery.ui.albums.CollectionScreen
@@ -99,11 +105,13 @@ import com.markfoundry.gallery.ui.cloudlib.CLOUD_START_FILTER
 import com.markfoundry.gallery.ui.cloudlib.CloudLibraryEntry
 import com.markfoundry.gallery.ui.cloudlib.CloudLibraryGate
 import com.markfoundry.gallery.ui.cloudlib.CloudViewerEntry
-import com.markfoundry.gallery.ui.albums.LibraryToolStatus
+import com.markfoundry.gallery.ui.albums.UtilitiesTab
+import com.markfoundry.gallery.ui.albums.UtilityToolStatus
 import com.markfoundry.gallery.ui.components.BarHost
 import com.markfoundry.gallery.ui.components.DockedNavBar
 import com.markfoundry.gallery.ui.components.EmptyState
 import com.markfoundry.gallery.ui.components.FloatingNavBar
+import com.markfoundry.gallery.ui.components.LocalBarClearance
 import com.markfoundry.gallery.ui.components.LocalBarHost
 import com.markfoundry.gallery.ui.components.LocalHaptics
 import com.markfoundry.gallery.ui.components.LocalNavAnimatedVisibilityScope
@@ -115,11 +123,13 @@ import com.markfoundry.gallery.ui.components.LocalTabReselects
 import com.markfoundry.gallery.ui.components.NavItem
 import com.markfoundry.gallery.ui.components.NavRail
 import com.markfoundry.gallery.ui.components.TabReselects
+import com.markfoundry.gallery.ui.components.clearanceFor
 import com.markfoundry.gallery.ui.components.rememberBarHostState
 import com.markfoundry.gallery.ui.components.rememberHaptics
 import com.markfoundry.gallery.ui.library.PhotosTab
 import com.markfoundry.gallery.ui.library.TimelineKey
 import com.markfoundry.gallery.ui.map.MapEntry // worldmap
+import com.markfoundry.gallery.ui.map.MapFocus // worldmap
 import com.markfoundry.gallery.ui.editor.EditorScreen
 import com.markfoundry.gallery.ui.editor.showSavedCopy
 import com.markfoundry.gallery.ui.privacy.PrivateBlur
@@ -134,6 +144,7 @@ import com.markfoundry.gallery.ui.onboarding.PermissionGate
 import com.markfoundry.gallery.ui.onboarding.SmartFeaturesGate
 import com.markfoundry.gallery.ui.onboarding.rememberOnboarding
 import com.markfoundry.gallery.ui.people.PeopleEntry
+import com.markfoundry.gallery.ui.people.personRoute
 import com.markfoundry.gallery.ui.people.rememberPeopleToolStatus
 import com.markfoundry.gallery.ui.tour.LocalTourTargets
 import com.markfoundry.gallery.ui.tour.TourFlow
@@ -153,8 +164,10 @@ import com.markfoundry.gallery.ui.theme.LocalWidthClass
 import com.markfoundry.gallery.ui.theme.MotionTokens
 import com.markfoundry.gallery.ui.theme.Spacing
 import com.markfoundry.gallery.ui.theme.WidthClass
+import com.markfoundry.gallery.ui.viewer.ViewerPop
 import com.markfoundry.gallery.ui.viewer.ViewerRestore
 import com.markfoundry.gallery.ui.viewer.ViewerScreen
+import com.markfoundry.gallery.ui.viewer.viewerOwner
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -169,7 +182,7 @@ import com.markfoundry.gallery.ui.stats.StatsEntry // statsblur
 import com.markfoundry.gallery.ui.freeup.FreeUpEntry // freeup
 import com.markfoundry.gallery.ui.freeup.FreedEntry // freeup
 
-/** Every route of design 4.3. Names that existed before stay; `albums` is the Library tab. */
+/** Every route of design 4.3. Names that existed before stay; `albums` is the Utilities tab (once Library). */
 object Route {
     const val PHOTOS = "photos"
     const val ALBUMS = "albums"
@@ -193,13 +206,15 @@ object Route {
     const val CLEANUP = "cleanup"
     const val CLEANUP_KIND = "cleanup/{kind}"
     const val HIDDEN_ALBUMS = "albums/hidden"
-    const val MAP = "map" // worldmap: Library > Map
-    const val AUDIO = "audio" // formats: Library > Audio
-    const val TAGS = "tags" // tags: Library > Tags
-    const val STATS = "stats" // statsblur: Library > Stats
-    const val DRIVES = "drives" // usbbackup: Library > Drives and folders
+    const val ALL_ALBUMS = "albums/all" // tabs-a: Photos > Albums > See all
+    const val MAP = "map" // worldmap: Utilities > Map
+    const val MAP_AT = "map/at/{lat}/{lon}" // worldmap: a photo's details > the place, on the Map
+    const val AUDIO = "audio" // formats: Utilities > Audio
+    const val TAGS = "tags" // tags: Utilities > Tags
+    const val STATS = "stats" // statsblur: Utilities > Stats
+    const val DRIVES = "drives" // usbbackup: Utilities > Drives and folders
     const val BACKUP = "backup" // usbbackup: Settings > Back up photos
-    const val FREEUP = "freeup" // freeup: Library > Cleanup > Free up space
+    const val FREEUP = "freeup" // freeup: Utilities > Cleanup > Free up space
     const val FREED = "freed" // freeup: what Free up space took off this phone
     const val CLOUD_LIBRARY = "cloud-library" // cloudlib: Back up photos > Cloud library, the bucket's list
     const val CLOUD_VIEWER = "cloud-viewer" // cloudlib: a photo or video of the bucket's list
@@ -214,7 +229,8 @@ object Route {
         PHOTOS, ALBUMS, SEARCH, SETTINGS, SETTINGS_PAGE, ALBUM, COLLECTION, VIEWER, EDITOR, MEMORIES, MEMORY,
         PEOPLE, PEOPLE_CONSENT, PERSON, PERSON_REVIEW, VAULT, VAULT_SETUP,
         CLEANUP, CLEANUP_KIND, HIDDEN_ALBUMS, // polish4: stub routes removed
-        MAP, // worldmap
+        ALL_ALBUMS, // tabs-a
+        MAP, MAP_AT, // worldmap
         AUDIO, // formats
         TAGS, // tags
         STATS, // statsblur
@@ -230,6 +246,9 @@ object Route {
     }
 
     fun isTab(route: String?): Boolean = route in tabs
+
+    /** The Cleanup review for one category (`cleanup/large`): [CleanupKind.fromRoute] reads the segment back. */
+    fun cleanup(kind: CleanupKind): String = "cleanup/${kind.route}"
 
     /** The tab a screen belongs to, given the tab it was reached from: a tab root is its own; anything else keeps [previous]. */
     fun ownerTab(previous: String, route: String?): String = if (route != null && isTab(route)) route else previous
@@ -249,20 +268,21 @@ enum class TabStep { RESELECT, POP_TO_ROOT, SWITCH }
 // polish4: StubScreen and stubScreens removed; every route is a built screen.
 
 // worldmap: the Map screen pads its own bottom too (a set of its own, so the one below keeps its line for others to edit).
-private val padsItsOwnBottomWorldmap = setOf(Route.MAP)
+private val padsItsOwnBottomWorldmap = setOf(Route.MAP, Route.MAP_AT)
 
-private val navItems = listOf(
-    NavItem(Route.PHOTOS, "Photos", Icons.Outlined.PhotoLibrary, Icons.Filled.PhotoLibrary),
-    NavItem(Route.ALBUMS, "Library", Icons.Outlined.PhotoAlbum, Icons.Filled.PhotoAlbum),
-    NavItem(Route.SEARCH, "Search", Icons.Outlined.Search, Icons.Filled.Search),
+/** The bar's and the rail's tabs (layout A): Photos (with the albums under the photos), Utilities, Search. */
+internal val navItems = listOf(
+    NavItem(Route.PHOTOS, TabNames.PHOTOS, Icons.Outlined.PhotoLibrary, Icons.Filled.PhotoLibrary),
+    NavItem(Route.ALBUMS, TabNames.UTILITIES, Icons.Outlined.Handyman, Icons.Filled.Handyman),
+    NavItem(Route.SEARCH, TabNames.SEARCH, Icons.Outlined.Search, Icons.Filled.Search),
 )
 
 /**
- * Routes whose screen pads itself with `LocalBarHost.current.clearance`, so its content can scroll under the
+ * Routes whose screen pads itself with `LocalBarClearance.current`, so its content can scroll under the
  * floating bar. Every other non-full-screen route is padded by the shell. A builder adds its route here when its
  * screen applies the clearance.
  */
-private val padsItsOwnBottom = setOf(Route.PHOTOS, Route.ALBUMS, Route.SEARCH, Route.ALBUM, Route.COLLECTION, Route.HIDDEN_ALBUMS, Route.CLEANUP, Route.CLEANUP_KIND, Route.MEMORIES, Route.MEMORY, Route.TAGS, Route.STATS, Route.CLOUD_LIBRARY)
+private val padsItsOwnBottom = setOf(Route.PHOTOS, Route.ALBUMS, Route.SEARCH, Route.ALBUM, Route.COLLECTION, Route.HIDDEN_ALBUMS, Route.ALL_ALBUMS, Route.CLEANUP, Route.CLEANUP_KIND, Route.MEMORIES, Route.MEMORY, Route.TAGS, Route.STATS, Route.CLOUD_LIBRARY)
 
 /**
  * The shell (design 4): three tabs in the floating bar (or a rail on wide windows), Settings behind the gear, the
@@ -362,7 +382,7 @@ fun AppRoot(
     }
 
     // The tour plays over the Photos grid (the effect below brings it there, from Settings too), and the Vault tip over the
-    // Library tab where the Vault is; it leaves you on Photos.
+    // Utilities tab where the Vault is; it leaves you on Photos.
     val scope = rememberCoroutineScope()
     // Started from a Settings page (About's row, or a search result for it): Done and Skip bring that page back. The page comes
     // from Settings itself and the route from the nav controller at the moment of the tap, not from a callback it remembered.
@@ -391,19 +411,33 @@ fun AppRoot(
         barHost.showBar()
     }
 
-    // The viewer's list can empty out (last photo trashed): leave it. After the process was killed the route comes back
+    // The viewer's list can empty out (last photo trashed), or a viewer opened over this one took the session and was popped
+    // (ViewerOwner): leave it. After the process was killed the route comes back
     // without its list: reopen it on the item it showed, in the order of the Photos grid, or leave quietly when MediaStore
     // says that item is gone (core-29). Only the confirmed library says so: the saved copy and a first build's first rows
     // may not hold the item yet, and the effect waits for them.
     val confirmed by vm.confirmedItems.collectAsStateWithLifecycle()
-    LaunchedEffect(session, route, items, confirmed) {
+    // The viewer on top shows only its own session (ViewerOwner): with another viewer's live (a tab's saved stack came back
+    // over a newer viewer, also after the process was killed, or a quick second Back) it has none, and leaves like one whose
+    // session ended. (Only for an entry still on the stack: a destroyed one's view models cannot be read.)
+    val top = backStack?.takeIf { route == Route.VIEWER && it.lifecycle.currentState.isAtLeast(Lifecycle.State.CREATED) }?.let { viewerOwner(it, vm) }
+    // The entry the effect decides for, as this composition saw it: `backStack` is state and may be the next screen after the sort.
+    val topId = backStack?.id
+    LaunchedEffect(session, topId, route, items, confirmed) {
         val saved = if (route == Route.VIEWER) runCatching { backStack?.savedStateHandle?.get<Long>(ViewerRestore.KEY) }.getOrNull() else null
-        when (val step = ViewerRestore.step(route == Route.VIEWER, session, vm.viewerOpened, saved, items, confirmed)) {
+        when (val step = ViewerRestore.step(route == Route.VIEWER, ViewerPop.shows(top?.held, session, vm.pendingOpening), vm.viewerOpened, saved, items, confirmed)) {
             is ViewerRestore.Step.Open -> {
                 val library = items ?: return@LaunchedEffect
                 val key = TimelineKey(settings)
                 val restored = withContext(Dispatchers.Default) { ViewerRestore.session(step.id, library, key, settings.gridDirection, restored = true) }
-                if (restored == null) nav.popBackStack() else vm.openViewer(restored.items, restored.index, restored = true)
+                if (!ViewerRestore.stillFor(topId, nav.currentBackStackEntry?.id, vm.viewerOpened)) return@LaunchedEffect
+                if (restored == null) {
+                    nav.popBackStack()
+                } else {
+                    vm.openViewer(restored.items, restored.index, restored = true)
+                    // Its viewer's at once, so no other route drawn in the same frame can take it.
+                    top?.claim(vm.viewer.value)
+                }
             }
             ViewerRestore.Step.Leave -> nav.popBackStack()
             ViewerRestore.Step.Stay -> Unit
@@ -446,6 +480,7 @@ fun AppRoot(
     // A new screen starts with the bar showing.
     LaunchedEffect(route) { barHost.showBar() }
 
+    val docked = tokens.navBarStyle == NavBarStyle.DOCKED
     Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
         // While the smart features step covers the library (an upgrader's launch), TalkBack must not wander into the grid under it.
         Box(Modifier.fillMaxSize().semantics { if (onboarding.state.offerSmartFeatures || tour.running) hideFromAccessibility() }) {
@@ -454,6 +489,8 @@ fun AppRoot(
                 items == null -> LibraryLoading()
                 else -> CompositionLocalProvider(
                     LocalBarHost provides barHost,
+                    // The shell's own padding below; each screen gets the one for its own route (`screen`).
+                    LocalBarClearance provides shellClearance(route, barHost.toolbarKey != null),
                     LocalHaptics provides rememberHaptics(settings.haptics),
                     LocalTabReselects provides reselects,
                     LocalOpenSettings provides if (rail) null else openSettings,
@@ -462,7 +499,7 @@ fun AppRoot(
                 ) {
                     val fullScreen = route in Route.fullScreen
                     val onTab = Route.isTab(route)
-                    val bottom = if (fullScreen || route in padsItsOwnBottom || route in padsItsOwnBottomWorldmap) PaddingValues() else PaddingValues(bottom = barHost.clearance)
+                    val bottom = if (fullScreen || route in padsItsOwnBottom || route in padsItsOwnBottomWorldmap) PaddingValues() else PaddingValues(bottom = LocalBarClearance.current)
                     Row(Modifier.fillMaxSize()) {
                         if (rail && !fullScreen) {
                             NavRail(
@@ -511,7 +548,7 @@ fun AppRoot(
                                 state = barHost,
                                 navBar = if (onTab && !rail) {
                                     {
-                                        if (tokens.navBarStyle == NavBarStyle.DOCKED) {
+                                        if (docked) {
                                             DockedNavBar(navItems, route, tokens.navLabels, ::selectTab)
                                         } else {
                                             FloatingNavBar(navItems, route, tokens.navLabels, ::selectTab)
@@ -520,7 +557,7 @@ fun AppRoot(
                                 } else {
                                     null
                                 },
-                                docked = tokens.navBarStyle == NavBarStyle.DOCKED,
+                                docked = docked,
                                 hideOnScroll = tokens.hideBarsOnScroll && !touchExploration,
                                 modifier = Modifier.align(Alignment.BottomCenter),
                                 above = { SnackbarHost(messages, Modifier.padding(bottom = Spacing.sm)) },
@@ -601,14 +638,21 @@ private fun Routes(
                 },
                 predictivePopExitTransition = { popExit(motion) },
             ) {
-                screen(Route.PHOTOS) { PhotosTab(vm, settings, actions, open, onSettings, topContent = photosTopContent) }
+                screen(Route.PHOTOS) {
+                    PhotosTab(
+                        vm, settings, actions, open, onSettings, topContent = photosTopContent,
+                        // tabs-a: the Albums, Collections and Utilities after the last photo.
+                        onOpenAlbum = { nav.navigate("album/${android.net.Uri.encode(it)}") },
+                        onOpenCollection = { nav.navigate("collection/${it.name}") },
+                        onOpenRoute = { nav.navigate(it) },
+                    )
+                }
                 screen(Route.ALBUMS) {
                     val context = LocalContext.current
                     val cleanup by remember(context) { CleanupEngine.get(context).state }.collectAsStateWithLifecycle()
-                    AlbumsTab(
-                        vm, settings,
-                        toolStatus = LibraryToolStatus(people = rememberPeopleToolStatus(), cleanup = cleanup.toolStatus()),
-                        onOpenAlbum = { nav.navigate("album/${android.net.Uri.encode(it)}") },
+                    UtilitiesTab(
+                        vm,
+                        toolStatus = UtilityToolStatus(people = rememberPeopleToolStatus(), cleanup = cleanup.toolStatus()),
                         onOpenCollection = { nav.navigate("collection/${it.name}") },
                         onOpenRoute = { nav.navigate(it) },
                     )
@@ -633,9 +677,14 @@ private fun Routes(
                     CollectionScreen(vm, settings, actions, kind, open, onBack = { nav.popBackStack() }, onSettings = onSettings, onOpenRoute = { nav.navigate(it) })
                 }
                 screen(Route.MAP) { MapEntry(vm, settings, actions, open, onBack = { nav.popBackStack() }, onOpenRoute = { nav.navigate(it) }) } // worldmap
+                screen(Route.MAP_AT, listOf(navArgument("lat") { type = NavType.StringType }, navArgument("lon") { type = NavType.StringType })) { entry ->
+                    // A place that is not one (an edited link, a bad restore) opens the whole map, as the Utilities tab's row does.
+                    val focus = MapFocus.parse(entry.arguments?.getString("lat"), entry.arguments?.getString("lon"))
+                    MapEntry(vm, settings, actions, open, onBack = { nav.popBackStack() }, onOpenRoute = { nav.navigate(it) }, focus = focus)
+                } // worldmap
                 screen(Route.AUDIO) { AudioEntry(onBack = { nav.popBackStack() }) } // formats
                 screen(Route.TAGS) { TagsEntry(vm, settings, actions, open, onBack = { nav.popBackStack() }) } // tags
-                screen(Route.STATS) { StatsEntry(vm, settings, actions, open, onBack = { nav.popBackStack() }) } // statsblur
+                screen(Route.STATS) { StatsEntry(vm, settings, actions, open, onBack = { nav.popBackStack() }, onOpenRoute = { nav.navigate(it) }) } // statsblur
                 // usbbackup
                 screen(Route.DRIVES) { entry ->
                     // Freed up opens a drive at the folder of a copy: the place travels in the entry's own state and is used once.
@@ -687,21 +736,39 @@ private fun Routes(
                 screen(Route.HIDDEN_ALBUMS) {
                     HiddenAlbumsScreen(vm, onOpenAlbum = { nav.navigate("album/${android.net.Uri.encode(it)}") }, onBack = { nav.popBackStack() })
                 }
+                screen(Route.ALL_ALBUMS) {
+                    AllAlbumsScreen(
+                        vm, settings, actions,
+                        onOpenAlbum = { nav.navigate("album/${android.net.Uri.encode(it)}") },
+                        onOpenRoute = { nav.navigate(it) },
+                        onBack = { nav.popBackStack() },
+                    )
+                }
                 screen(Route.VIEWER) { entry ->
+                    val live by vm.viewer.collectAsStateWithLifecycle()
+                    // Scoped to this route: it outlives a rotation, and when the route is popped by any way out (the arrow, a drag
+                    // down, a system Back) it ends the route's session, so a viewer under this one never shows its photos. It takes
+                    // only the session opened for it.
+                    val owner = viewerOwner(entry, vm)
+                    SideEffect { owner.claim(live) }
                     ViewerScreen(
                         vm, settings, onSettings, actions,
+                        session = ViewerPop.shows(owner.held, live, vm.pendingOpening),
                         onShown = { entry.savedStateHandle[ViewerRestore.KEY] = it },
                         onClose = {
                             vm.closeViewer()
                             nav.popBackStack()
                         },
                         onEdit = { item -> nav.navigate("editor/${item.id}") },
+                        onOpenPerson = { id -> nav.navigate(personRoute(id)) { launchSingleTop = true } }, // U07: the viewer stays under the page, so Back returns to the photo (to the grid once a photo opened there took the session)
                         onOpenVault = { nav.navigate(Route.VAULT) { launchSingleTop = true } }, // blurfix2: the lock for a covered page
                         onShowInFolder = { key ->
                             vm.closeViewer()
                             nav.popBackStack()
                             nav.navigate("album/${android.net.Uri.encode(key)}")
                         },
+                        // The viewer stays under the map, so Back returns to the photo (to the grid once a photo opened there took the session).
+                        onShowOnMap = { at -> nav.navigate(at.path()) { launchSingleTop = true } },
                     )
                 }
                 screen(Route.EDITOR, listOf(navArgument("id") { type = NavType.LongType })) { entry ->
@@ -742,11 +809,13 @@ private fun Routes(
                         startKind = CleanupKind.fromRoute(entry.arguments?.getString("kind")), onOpen = open, onOpenFreeUp = { nav.navigate(Route.FREEUP) { launchSingleTop = true } },
                     )
                 }
+                // A person's page is the entry's only page: when it closes itself the entry's host goes with it, so it says why on the shell's.
+                val sayHere: (String) -> Unit = { message -> scope.launch { messages.showSnackbar(message) } }
                 screen(Route.PERSON, listOf(navArgument("id") { type = NavType.LongType })) { entry ->
-                    PeopleEntry(vm, settings, open, onBack = { nav.popBackStack() }, initialPersonId = entry.arguments?.getLong("id"))
+                    PeopleEntry(vm, settings, open, onBack = { nav.popBackStack() }, initialPersonId = entry.arguments?.getLong("id"), sayOutside = sayHere)
                 }
                 screen(Route.PERSON_REVIEW, listOf(navArgument("id") { type = NavType.LongType })) { entry ->
-                    PeopleEntry(vm, settings, open, onBack = { nav.popBackStack() }, initialPersonId = entry.arguments?.getLong("id"), openReview = true)
+                    PeopleEntry(vm, settings, open, onBack = { nav.popBackStack() }, initialPersonId = entry.arguments?.getLong("id"), openReview = true, sayOutside = sayHere)
                 }
                 for (route in listOf(Route.PEOPLE, Route.PEOPLE_CONSENT)) {
                     screen(route) { PeopleEntry(vm, settings, open, onBack = { nav.popBackStack() }) }
@@ -779,8 +848,22 @@ private fun NavGraphBuilder.screen(
     arguments: List<NamedNavArgument> = emptyList(),
     content: @Composable (NavBackStackEntry) -> Unit,
 ) = composable(route, arguments) { entry ->
-    CompositionLocalProvider(LocalNavAnimatedVisibilityScope provides this) { content(entry) }
+    // A screen pads for the bar of its own route, also while it leaves or comes back under another: padded for a pushed
+    // screen as it left, Photos at its end scrolled back to fill the room and came back 104 dp short (review tabs-a P2-1).
+    CompositionLocalProvider(
+        LocalNavAnimatedVisibilityScope provides this,
+        LocalBarClearance provides shellClearance(entry.destination.route, LocalBarHost.current.toolbarKey != null),
+    ) { content(entry) }
 }
+
+/** [clearanceFor] the slot as the shell fills it on [route]: the navigation bar on a tab root (not next to the rail), any [toolbar]. */
+@Composable
+private fun shellClearance(route: String?, toolbar: Boolean): Dp = clearanceFor(
+    toolbar = toolbar,
+    navBar = Route.isTab(route) && LocalWidthClass.current == WidthClass.COMPACT,
+    docked = LocalLookTokens.current.navBarStyle == NavBarStyle.DOCKED,
+    inset = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding(),
+)
 
 /** Dot swaps pushed screens behind the shutter instead of fading them. */
 private fun AnimatedContentTransitionScope<NavBackStackEntry>.shutters(dot: Boolean): Boolean =

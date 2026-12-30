@@ -14,7 +14,7 @@ import com.markfoundry.gallery.ui.components.formatDuration
 import java.util.Locale
 
 /**
- * One audio file: from MediaStore's audio collection (Library > Audio), or handed over by another app ("Open with",
+ * One audio file: from MediaStore's audio collection (Utilities > Audio), or handed over by another app ("Open with",
  * [source] set, [id] negative). [bitrate] in bits per second, 0 when unknown.
  */
 data class AudioTrack(
@@ -45,7 +45,7 @@ object AudioSource {
         context.contentResolver.query(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, PROJECTION, args(), null)?.use(::rows)
     }
 
-    /** How many audio files there are (the Library row), or null when unknown. */
+    /** How many audio files there are (the Utilities row), or null when unknown. */
     fun count(context: Context): Int? = decodeOrNull {
         context.contentResolver.query(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, arrayOf(A._ID), args(), null)?.use { it.count }
     }
@@ -131,7 +131,7 @@ object AudioText {
 }
 
 /**
- * Library > Audio's access (owner's rule: asked only when the user opens Audio, never at first start). Android 13+
+ * Utilities > Audio's access (owner's rule: asked only when the user opens Audio, never at first start). Android 13+
  * needs READ_MEDIA_AUDIO; before that the storage permission the library already holds covers audio.
  */
 object AudioAccess {
@@ -151,6 +151,6 @@ object AudioAccess {
         else -> State.DENIED_FOREVER
     }
 
-    /** The Library row shows while audio cannot be listed yet (to ask) or when there is some; hidden at zero. */
+    /** The Utilities row shows while audio cannot be listed yet (to ask) or when there is some; hidden at zero. */
     fun showRow(granted: Boolean, count: Int?): Boolean = if (!granted) true else (count ?: 0) > 0
 }

@@ -1,7 +1,7 @@
 # Map
 
 A dot-matrix world map of where the photos were taken: land as dim dots, every group of photos as a bright dot sized by
-how many it holds. No map tiles, no map library, no network. Opened from Library > Map (route `map`).
+how many it holds. No map tiles, no map library, no network. Opened from Utilities > Map (route `map`).
 
 Code: `ui/map/*`, `domain/MapClusters.kt`, `ui/theme/MapSizes.kt`, `tools/land_mask.py`, `assets/map/land_0p25.bin`.
 
@@ -15,7 +15,7 @@ Code: `ui/map/*`, `domain/MapClusters.kt`, `ui/theme/MapSizes.kt`, `tools/land_m
 | Clusters | Built from the above in memory, per zoom, when a zoom is first needed | Nothing: no cache file |
 
 The map adds no second EXIF pass and no file of its own, so `settings/PrivacyReport` and PRIVACY.md need no new entry.
-The only thing the map starts is the existing place index (when the Map screen opens, not when the Library card shows).
+The only thing the map starts is the existing place index (when the Map screen opens, not when the Utilities card shows).
 
 Hidden albums are left out of the map, the counts and the "No location" page, as everywhere. Photos in the Vault or the
 Trash are not in the library list the map reads.
@@ -94,7 +94,7 @@ lost: the counts of every level add up to the number of located photos (a test, 
 - A level is built outside any lock and published once (`AtomicReferenceArray`): a thread that wants another level never
   waits behind a build it did not ask for. Callers asking for the same level at the same moment may each build it (a few
   ms); they all get the one that was kept. The screens only ask from `Dispatchers.Default`.
-- `MapHub` keeps the newest result while a screen that draws from it is on (the Library card, the Map screen count
+- `MapHub` keeps the newest result while a screen that draws from it is on (the Utilities card, the Map screen count
   themselves in and out), so one opening while the other is open starts from it. The last screen to leave drops it: it
   holds the library's items and need not outlive them.
 
@@ -127,6 +127,25 @@ hidden when the cluster's photos are less than a pixel apart at the deepest zoom
 inside the entry with the normal `MediaGrid` (selection, share, trash with Undo and the rest through `MediaActions`).
 Pages keep their own back stack; the view, the page and the selected dot survive rotation.
 
+## Show on map (from a photo's details)
+
+A tap on the location row of the viewer's details sheet opens the Map on that photo's place (route `map/at/{lat}/{lon}`,
+`MapEntry(focus = ...)`; the viewer stays under it, so Back returns to the photo, and a long press on the row still
+copies). A photo opened from the Map takes the viewer's one session: Back from it returns to the Map, and Back from the
+Map goes to the grid, not to the first photo, whichever way the photo is left (the arrow, a drag down or a system Back;
+`ViewerOwner`). The first view is centred on the place at 100 dp per degree (`MapSizes.focusScalePerDegree`, a city and
+what is round it, with the land dots still at full strength) and counts as the person's own move, so places read later
+do not pull the map away. The dot of the cell that holds the photo's place is ringed at every zoom
+(`ClusterLevel.indexAt`, the same cell rule as the grouping) with a dashed ring, so it reads apart from the solid ring
+of the selected dot; a video, whose place the map does not read, rings whatever photos share its cell or none, and the
+map is still centred on its place. The ring belongs to the screen, not to the view: a place stays on the map until the
+screen is left. The route's numbers are written with `Float.toString` (never the phone's decimal comma) and read back
+with `MediaFormat.validLocation` (a range check; 0,0 is no fix); anything that is not a place opens no focus. In Trash
+the row only copies, and for a photo or video of a hidden album or of a blurred folder that is not shown it does not go
+to the map (`MapFocus.offer`, deciding with `MapHub.hiddenFor`, the same rule that builds the map): a snackbar says so.
+Which first view the map takes (the place, the fit to every photo, following the photos as places are read, or staying
+where it is) is `MapController.opening`, called by `MapController.arrive`.
+
 ## Accessibility
 
 The canvas has a content description; zoom in, zoom out and show-all are labelled 48 dp buttons; with TalkBack or another touch-exploration
@@ -137,13 +156,14 @@ Text is the app's own type, so it follows the font scale; count labels sit insid
 
 `LandMaskTest` (decode, known points, lake and edge cases, wrap at the antimeridian and the poles on a synthetic mask and on
 the shipped one, share of land), `MapViewTest` (projection both ways, pan, zoom around a point, clamping, bounds, fit),
-`MapViewStateTest` (including a fling run on a fake frame clock), `MapControllerTest` (framing, never zooming out),
+`MapViewStateTest` (including a fling run on a fake frame clock), `MapControllerTest` (framing, never zooming out, the first view that `arrive` chooses),
 `LandDotsTest` (every dot on land and on the canvas, culling equals a brute force over random views, frame budgets),
 `MapClustersTest` (merge at zoom, no photo lost at any level, members, edges and the antimeridian, fingerprints,
 `withPoints`, the builder's counts and the no-location list, concurrent builds, budgets), `MapDotsTest` (dot size,
 labels, coordinates, dates), `MapHitTest` (a tap after a level change, slop, a 50k tap budget), `LabelCacheTest`,
 `MapHubTest` (hidden albums, no permission, reuse, dropping the last build), `MapAccessTest` (the places TalkBack is
-offered). `tools/test_land_mask.py` (`python3 -B tools/test_land_mask.py`) checks the rasteriser: a vertex on a row
+offered), `MapFocusTest` (the `map/at` route, what the row may open and that it agrees with the map's own build, the focus view),
+`MapWiringTest` (the viewer asks `MapFocus.offer`, the shell hands the parsed place to the Map, the row's label). `tools/test_land_mask.py` (`python3 -B tools/test_land_mask.py`) checks the rasteriser: a vertex on a row
 centre is counted once.
 
 Budgets (`MapPerf.kt` explains how they are set). Measured on the development machine, JIT warm, then given about 10x:

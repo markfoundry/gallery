@@ -163,7 +163,7 @@ class CleanupHeroTest {
         assertTrue(cards.contains("CleanupOverview.freeUpLine(freeUpStatus, backup)"))
         assertTrue("read without a flash of the default", cards.contains("rememberOpenedStore(BackupStores::config)?.flow?.collectAsStateWithLifecycle()?.value"))
         val tool = SourceScan.code(File(SourceScan.main, "ui/components/ToolCard.kt"))
-        assertTrue("the Library grid has no chevron: it is opt-in", tool.contains("compositionLocalOf { false }"))
+        assertTrue("the Utilities grid has no chevron: it is opt-in", tool.contains("compositionLocalOf { false }"))
         val dot = tool.substring(tool.indexOf("if (dot) {"), tool.indexOf("} else {", tool.indexOf("if (dot) {")))
         assertTrue("Dot: the outline of every other Dot card and no fill", dot.contains("containerFill(") && dot.contains(".dotOutlined()") && dot.contains("containerShape(GalleryShape.l)"))
     }

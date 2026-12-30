@@ -17,14 +17,14 @@ object DriveText {
         return if (path.isEmpty()) volume else "$volume, $path"
     }
 
-    /** The Library card's line under "Drives and folders". */
+    /** The Utilities card's line under "Drives and folders". */
     fun added(n: Int, locale: Locale = Locale.getDefault()): String = when (n) {
         0 -> "Browse a USB drive, card or folder"
         1 -> "1 drive or folder"
         else -> "${SizeFormat.count(n, locale)} drives and folders"
     }
 
-    /** The Library's "Drives" tool card: a count leads. */
+    /** The Utilities tab's "Drives" tool card: a count leads. */
     fun toolLine(n: Int, locale: Locale = Locale.getDefault()): String = if (n == 0) "None added" else "${SizeFormat.count(n, locale)} added"
 
     /** "12 photos, 3 videos". */

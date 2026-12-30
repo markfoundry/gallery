@@ -140,6 +140,11 @@ object SetupSizes {
     val detailsSheetMaxHeight: Dp = 560.dp
 }
 
+/** The Albums row after the last photo (layout A): a tile is about two and a half across a phone. */
+object AlbumRowSizes {
+    val tile: Dp = 140.dp
+}
+
 /** The status row at the top of the Photos grid and the group line in Settings (setupdl). */
 object StatusRowSizes {
     /** The thin progress line under the row's text. */

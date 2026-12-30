@@ -21,14 +21,14 @@ class DotSettingsTest {
 
     @Test
     fun aV3FileForEachOldLookReadsTheSameLookInTheStandardStyle() {
-        for (look in listOf(Look.CLASSIC, Look.COMPACT, Look.MAGAZINE, Look.MINIMAL)) {
+        for (look in listOf(Look.CLASSIC, Look.COMPACT, Look.MINIMAL)) {
             val read = AppSettings.fromJson(v3File(look))
             assertEquals(look.name, look, read.look)
             assertEquals(look.name, UiStyle.STANDARD, read.uiStyle)
             assertEquals(look.name, look, LookPresets.normalize(read).look)
         }
-        assertEquals(5, AppSettings.SCHEMA_VERSION)
-        assertEquals(5, JSONObject(defaults.toJson()).getInt("schemaVersion"))
+        assertEquals(6, AppSettings.SCHEMA_VERSION)
+        assertEquals(6, JSONObject(defaults.toJson()).getInt("schemaVersion"))
     }
 
     @Test

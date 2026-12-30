@@ -13,7 +13,7 @@ Photos is for people who want to look through, sort and edit their pictures with
 - **No account, no ads, no analytics.** Nothing to sign up for. Nothing counts what you do.
 - **Quick to open and scroll.** It keeps a small index of your library on the phone, so it opens straight to your photos. Full images load only when you open one.
 - **Careful with originals.** Deleting moves things to Trash first. Edits save as a copy unless you choose otherwise.
-- **Yours to shape.** Five looks, seven accent colours, light, dark and pure black, and a setting for most details.
+- **Yours to shape.** Four looks, seven accent colours, light, dark and pure black, and a setting for most details.
 
 ## Contents
 
@@ -39,29 +39,34 @@ Photos is for people who want to look through, sort and edit their pictures with
 - Pick the scroll direction: newest at the top, or newest at the bottom like on an iPhone.
 - A strip of memories sits at the top. Screenshots can be hidden from the timeline.
 
-### Library
+### Albums, after the last photo
 
-Everything that is not the timeline lives in the Library tab.
+Scroll past the oldest photo, or tap the album button at the top of Photos, for your albums, as on an iPhone.
 
-- **Albums:** your phone's folders, with pinning, sorting and hidden albums. You can also make your own albums. One photo can sit in several, and nothing is copied.
+- **Albums:** your phone's folders, with pinning, sorting and hidden albums: a row of the first ten, and See all for every album. You can also make your own albums. One photo can sit in several, and nothing is copied.
 - **Collections:** Favourites, Videos, Screenshots and Recently added.
 - **Memories:** Recent days, On this day and Trips.
+- **Vault and Trash:** two rows at the very end, the same as their cards in Utilities.
+
+### Utilities
+
+The tools have a tab of their own, Utilities.
+
 - **Map:** a dot-matrix world map of where your photos were taken, drawn on the phone with no map tiles and nothing downloaded. Pinch to zoom, tap a dot to see its photos. Photos with no place stay one tap away under "No location".
 - **Trash:** deleted items wait here for 30 days, then Android removes them. Restore them or delete them for good.
 - **Tools:** People, Vault and Cleanup.
-- **Tags:** put tags, stars and a colour label on photos, then open them from Library > Tags or type `#beach` in Search. They stay in Photos only: the files are not changed.
-- **Stats and blur:** Library > Stats shows your library in numbers (years, a calendar of dots, busiest day, streaks, folders, formats, cameras). Blur the thumbnails of any folder so a glance sees nothing; it hides, it does not lock, the Vault does that.
+- **Tags:** put tags, stars and a colour label on photos, then open them from Utilities > Tags or type `#beach` in Search. They stay in Photos only: the files are not changed.
+- **Stats and blur:** Utilities > Stats shows your library in numbers (years, a calendar of dots, busiest day, streaks, folders, formats, cameras). Blur the thumbnails of any folder so a glance sees nothing; it hides, it does not lock, the Vault does that.
 - **Drives and back up:** browse a USB drive or card, and copy new photos to one.
 
 You can also move or copy photos to another folder.
 
-### Five looks
+### Four looks
 
 Settings > App look changes the whole app in one tap.
 
 - **Classic:** rounded tiles and a floating bar. The default.
 - **Compact:** more photos per screen, square tiles, a docked bar.
-- **Magazine:** large serif headers and a lead photo for each month.
 - **Minimal:** almost no chrome.
 - **Dot:** black, white and one red, with dot-matrix dates and counters the app draws itself.
 
@@ -167,15 +172,15 @@ Find what takes up space: **Duplicates**, **Similar shots**, **Screenshots**, **
 
 - Other apps can open photos, videos and audio files in Photos, and share photos and videos into it. Photos reads only what the other app allowed.
 - Photos can be the picker when another app asks you to choose a photo or video.
-- **Library > Audio** lists music, recordings and voice notes and plays them: pause, seek, skip 10 seconds, speed from 0.5x to 2x, and loop. It asks for audio access the first time you open it. Audio never shows up in the Photos grid.
+- **Utilities > Audio** lists music, recordings and voice notes and plays them: pause, seek, skip 10 seconds, speed from 0.5x to 2x, and loop. It asks for audio access the first time you open it. Audio never shows up in the Photos grid.
 
 ### Drives and back up
 
-- **Library > Drives and folders** adds a USB drive, memory card or any folder with Android's folder picker. Photos lists the photos and videos in it, opens them in the viewer, and copies the ones you select to this phone (Pictures, in a folder named like the one they came from). It reads only the folders you added and never changes anything on a drive.
-- **Library > Back up photos** copies new photos and videos to a folder or drive you choose. It takes the Camera folder unless you pick others, arranges files by year and month or like on the phone, copies one file at a time into a "Photos backup" folder, reads every copy back to check it and goes on from where it stopped. It never deletes anything from the phone, never writes over a file already there (a clash gets a number), leaves out the Vault and Trash, and waits while photos you chose for the Vault are still being added. It shows "Not backed up yet" and the date of the last backup, and can start when you open the app with the drive in (off until you turn it on).
-- **Library > Cleanup > Free up space** is the one place Photos takes photos off the phone because they are backed up, and only when you start it. It reads each photo's copy on your USB drive or memory card back in full, compares it with the photo, and offers to move only the photos whose copy matches. Nothing moves until you tap Move and confirm. They go to Trash first, where they wait 30 days and you can put them back; the space comes back when Trash is emptied, and then the copy on the drive is the only copy. Favourites and private folders stay unless you switch that off; photos in your own albums, with tags or with a date you set always stay, and so does anything newer than the age you pick (30 days to start with). Freed up lists what left the phone and where its copy is. Checking never moves anything, and Free up space never runs by itself.
-- **Library > Back up photos > Cloud library**, with a bucket set up, shows what is in the bucket and puts photos back on the phone. It only reads from your bucket and writes nothing there but one encrypted file for each share link you make, uses mobile data only when you allow it, keeps what you open on the phone, still encrypted, so it opens again without downloading, offline too (it goes by the next time you open the app once a day has passed since you last opened it, a week for photos and videos taken in the last week; at most the size you choose under Saved copies, 2 GB unless you change it; Clear saved copies removes it), shows a file that is on the phone already from the phone's own copy, checks each restored file against the fingerprint the backup recorded before it shows (an entry the index had to rebuild has none: it is checked by the tag of each encrypted part and its length only), and never overwrites a file on the phone (a name that is taken gets a new one). Your provider sees which files are read and when, so which ones you view or restore, and for a video roughly which part you watched.
-- **Library > Back up photos > Share links**, and Share link in the Cloud library: a link to photos and videos of your bucket that opens on a site of your own (docs/WEB_SHARING.md). Choose how long it works (an hour to 7 days, or with a share service of your own up to a year or no end), see the exact moment it stops, then Copy or Share it. Your links are listed with when they end; one made with your share service can be cancelled. The link gives whoever has it the original files, with their names, dates and the place a photo was taken.
+- **Utilities > Drives and folders** adds a USB drive, memory card or any folder with Android's folder picker. Photos lists the photos and videos in it, opens them in the viewer, and copies the ones you select to this phone (Pictures, in a folder named like the one they came from). It reads only the folders you added and never changes anything on a drive.
+- **Utilities > Back up photos** copies new photos and videos to a folder or drive you choose. It takes the Camera folder unless you pick others, arranges files by year and month or like on the phone, copies one file at a time into a "Photos backup" folder, reads every copy back to check it and goes on from where it stopped. It never deletes anything from the phone, never writes over a file already there (a clash gets a number), leaves out the Vault and Trash, and waits while photos you chose for the Vault are still being added. It shows "Not backed up yet" and the date of the last backup, and can start when you open the app with the drive in (off until you turn it on).
+- **Utilities > Cleanup > Free up space** is the one place Photos takes photos off the phone because they are backed up, and only when you start it. It reads each photo's copy on your USB drive or memory card back in full, compares it with the photo, and offers to move only the photos whose copy matches. Nothing moves until you tap Move and confirm. They go to Trash first, where they wait 30 days and you can put them back; the space comes back when Trash is emptied, and then the copy on the drive is the only copy. Favourites and private folders stay unless you switch that off; photos in your own albums, with tags or with a date you set always stay, and so does anything newer than the age you pick (30 days to start with). Freed up lists what left the phone and where its copy is. Checking never moves anything, and Free up space never runs by itself.
+- **Utilities > Back up photos > Cloud library**, with a bucket set up, shows what is in the bucket and puts photos back on the phone. It only reads from your bucket and writes nothing there but one encrypted file for each share link you make, uses mobile data only when you allow it, keeps what you open on the phone, still encrypted, so it opens again without downloading, offline too (it goes by the next time you open the app once a day has passed since you last opened it, a week for photos and videos taken in the last week; at most the size you choose under Saved copies, 2 GB unless you change it; Clear saved copies removes it), shows a file that is on the phone already from the phone's own copy, checks each restored file against the fingerprint the backup recorded before it shows (an entry the index had to rebuild has none: it is checked by the tag of each encrypted part and its length only), and never overwrites a file on the phone (a name that is taken gets a new one). Your provider sees which files are read and when, so which ones you view or restore, and for a video roughly which part you watched.
+- **Utilities > Back up photos > Share links**, and Share link in the Cloud library: a link to photos and videos of your bucket that opens on a site of your own (docs/WEB_SHARING.md). Choose how long it works (an hour to 7 days, or with a share service of your own up to a year or no end), see the exact moment it stops, then Copy or Share it. Your links are listed with when they end; one made with your share service can be cancelled. The link gives whoever has it the original files, with their names, dates and the place a photo was taken.
 - A backup goes only where you point it. Nothing is sent anywhere else. To a bucket, every file and its small preview are encrypted on the phone first, and the recovery code that opens them is shown once and kept only by you (docs/CLOUD_BACKUP.md).
 
 ## Formats
@@ -210,7 +215,7 @@ Photos uses Android's own decoders and adds none. What a phone can show depends 
 | FLV, MPEG-PS | Depends on the phone |
 | WMV / ASF | Not supported |
 
-**Audio** (Library > Audio): MP3, M4A, AAC, FLAC, WAV, Ogg, Opus and AMR play. MIDI and WMA do not.
+**Audio** (Utilities > Audio): MP3, M4A, AAC, FLAC, WAV, Ogg, Opus and AMR play. MIDI and WMA do not.
 
 Most of this comes from Android's documentation and tests on the Android emulator. Camera HEIC and AVIF, RAW, JPEG XL, VP9 and 10-bit HEVC still need checks on real phones. The full table is in [docs/FORMATS.md](docs/FORMATS.md).
 
@@ -250,7 +255,7 @@ Some parts need a newer Android: media management and AVIF need Android 12, choo
 |---|---|---|
 | Photos and videos | To show your library | At first start. On Android 14 and newer you can allow only some photos |
 | Photo locations | To show where a photo was taken and to group trips. Places stay in a local index | With photo access |
-| Music and audio | Only for Library > Audio | The first time you open Audio |
+| Music and audio | Only for Utilities > Audio | The first time you open Audio |
 | Media management (optional) | To move, delete and edit without a prompt each time | Offered once. You allow it in Android's settings |
 | Fingerprint or face | To open the Vault | No prompt |
 | Notifications | To show the progress of a scan, a conversion or a compress, a backup, a restore from a cloud backup, a Free up space check, a copy from a drive or a model download | On Android 13 and newer, when you tap Scan now in People, Smart search or Live Text (or Resume in the last two), Convert in Cleanup > Save space, or Back up now. Each of those runs the same if you say no; only its notification is hidden. Convert to HEIC and Compress on photos you chose, an automatic backup, Back up again, a retry, a restore from a cloud backup, a Free up space check, a copy from a drive and a model download never ask for it; their notification shows only if notifications are allowed |
@@ -289,7 +294,7 @@ Inside the app, **Settings > Privacy** lists every permission (read from Android
 3. **One question about the smart features.** Smart search, Live Text and Cut out subject use model files that are not inside the app, about 175 MB in all. Photos asks once, on one screen: Download on Wi-Fi, or Not now. Details lists every file, its size, the start of its fingerprint and where it comes from. Nothing downloads before you tap Download on Wi-Fi, and with Not now nothing ever downloads unless you ask for a feature later. A small row at the top of the Photos grid shows the progress. Photos also offers a short tour of a few tips there, once; you can replay it in Settings > About > Take the tour.
 4. **Media management (optional, Android 12 and newer).** Android normally asks you to confirm every time an app moves or deletes a photo. Photos offers once to skip that. Choose Allow to open Android's settings, or Not now to keep Android's dialogs. Deleted items go to Trash for 30 days either way. On Android 11 Photos always uses Android's dialogs.
 5. **Wait a moment the first time.** Photos reads your library once. Later starts open from its saved index.
-6. **Make it yours.** Try a look in Settings > App look. Turn on People in Library > People, or Smart search in Settings > Smart search, if you want them (Smart search is already on if you chose Download on Wi-Fi in step 3).
+6. **Make it yours.** Try a look in Settings > App look. Turn on People in Utilities > People, or Smart search in Settings > Smart search, if you want them (Smart search is already on if you chose Download on Wi-Fi in step 3).
 
 ## FAQ
 
@@ -297,7 +302,7 @@ Inside the app, **Settings > Privacy** lists every permission (read from Android
 Only if you set up a cloud backup, and then only encrypted copies (and the folder name you type, which your provider can see), to a bucket of your own that you allowed. Photos can connect to the internet to download model files you choose and, only if you set it up and allow it, to back up to a bucket of your own, encrypted on this phone first. It never sends an identifier, and nothing else leaves the phone. A backup request carries the key ID of your bucket's key, in its signature, because your provider needs it to check the request; the application key itself is never sent. The folder name you give the backup is part of the address of each request: your provider sees it and the network on the way does not (the connection is encrypted), but Photos does not encrypt it, so keep anything private out of it. Each share link you make puts one more file in that bucket, encrypted on this phone, and goes only where you copy or send it. Only if you also set up a share service of your own and allow it, Photos sends that service the link's id, the ids of its items and when it ends, never a file name, a decryption key or a photo; each request carries your owner token, so the service knows it is you. There is no account and no server of ours. The other requests are for model files you chose, to huggingface.co or github.com and the download servers they hand the files to. Check App info > Permissions on your phone, and Settings > Privacy in the app.
 
 **Does it back up my photos?**
-Only if you ask. Library > Back up photos copies new photos to a USB drive, memory card or folder you choose, or, if you set it up, to a bucket of your own in the cloud (Backblaze B2, Cloudflare R2, Amazon S3 or any S3-compatible service). A cloud backup is encrypted on the phone before it is sent, goes only over an unmetered network (usually Wi-Fi), and is off until you allow the exact bucket. A drive or folder backup sends nothing to the internet. Neither backup deletes anything from the phone. Taking backed-up photos off the phone is a separate step, Library > Cleanup > Free up space: it runs only when you start it, moves only photos whose copy on the drive was read back and matched, and moves them to Trash first, where they wait 30 days. Once Trash is emptied the copy on the drive is the only copy, so keep your own second copy of anything that matters.
+Only if you ask. Utilities > Back up photos copies new photos to a USB drive, memory card or folder you choose, or, if you set it up, to a bucket of your own in the cloud (Backblaze B2, Cloudflare R2, Amazon S3 or any S3-compatible service). A cloud backup is encrypted on the phone before it is sent, goes only over an unmetered network (usually Wi-Fi), and is off until you allow the exact bucket. A drive or folder backup sends nothing to the internet. Neither backup deletes anything from the phone. Taking backed-up photos off the phone is a separate step, Utilities > Cleanup > Free up space: it runs only when you start it, moves only photos whose copy on the drive was read back and matched, and moves them to Trash first, where they wait 30 days. Once Trash is emptied the copy on the drive is the only copy, so keep your own second copy of anything that matters.
 
 **Why does it ask for media management (MANAGE_MEDIA)?**
 Without it, Android shows a confirmation each time an app moves, deletes or edits a photo. With it, Photos can do that in one tap. It is optional. Deleted items still go to Trash for 30 days.

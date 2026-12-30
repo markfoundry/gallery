@@ -88,6 +88,9 @@ internal object SheetMath {
 
     enum class Detent { CLOSED, HALF, FULL }
 
+    /** Where Details comes back to after a page opened over the viewer: the detent saved as its ordinal, null when it was closed. */
+    fun comeBackTo(saved: Int): Detent? = Detent.entries.getOrNull(saved)?.takeIf { it != Detent.CLOSED }
+
     data class Anchors(val half: Float, val full: Float) {
         fun of(d: Detent): Float = when (d) {
             Detent.CLOSED -> 0f

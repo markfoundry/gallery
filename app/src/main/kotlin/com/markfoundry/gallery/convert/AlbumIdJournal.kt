@@ -8,7 +8,7 @@ package com.markfoundry.gallery.convert
  * (review 2, P2 1). Recording runs with the albums write under one lock ([recording]) and an Undo reads under the same
  * lock, so it never sees one without the other. In memory only: an Undo does not outlive the process. Batches older than
  * [MAX_AGE_MS] are forgotten; an Undo that needed one is told so ([since] gives null) and does nothing (review 2, P3 1:
- * a deleted album's Undo can wait until the Library is shown again).
+ * a deleted album's Undo can wait until its album screen is shown again).
  */
 class AlbumIdJournal(private val now: () -> Long = System::currentTimeMillis) {
     private val times = ArrayDeque<Long>()

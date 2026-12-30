@@ -13,6 +13,7 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -61,6 +62,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
@@ -78,7 +80,7 @@ import com.markfoundry.gallery.actions.MediaActions
 import com.markfoundry.gallery.data.MediaItem
 import com.markfoundry.gallery.ml.PeopleRuntime
 import com.markfoundry.gallery.settings.AppSettings
-import com.markfoundry.gallery.ui.components.LocalBarHost
+import com.markfoundry.gallery.ui.components.LocalBarClearance
 import com.markfoundry.gallery.ui.components.SelectionChrome
 import com.markfoundry.gallery.ui.components.SelectionState
 import com.markfoundry.gallery.ui.components.SelectionTopBar
@@ -116,15 +118,15 @@ internal object OrganizeSizes {
     val sheetCover: Dp = 56.dp
     /** Thumbnails in list rows (hidden albums, folder picker). */
     val listThumb: Dp = 48.dp
-    /** Row gap of the Library album grid. */
+    /** Row gap of the All albums grid. */
     val albumRowGap: Dp = 14.dp
     /** The subtitle under a pushed screen's title fades out over this much scroll (design 6.1). */
     val subtitleFade: Dp = 32.dp
     /** The search bar is 56 dp high (design 5.21). */
     val searchBar: Dp = 56.dp
-    /** Width of the Library's expanded title over the collapsed bar (96 = 64 + 32). */
+    /** Width of the Utilities tab's expanded title over the collapsed bar (96 = 64 + 32). */
     val largeTitleExtra: Dp = Spacing.xl
-    /** Album covers in the Library grid are about this wide (two columns on a phone): the thumbnail size asked for. */
+    /** Album covers in the All albums grid are about this wide (two columns on a phone): the thumbnail size asked for. */
     val albumThumb: Dp = 192.dp
     /** An empty state inside a scrolling list gets at most this much height (it scrolls inside when text is huge). */
     val emptyInList: Dp = 400.dp
@@ -142,11 +144,11 @@ internal object OrganizeSizes {
     val toolbarShadow: Dp = com.markfoundry.gallery.ui.components.FLOATING_SHADOW
 }
 
-/** A message for the Library from a screen that is closing (hiding an album returns to Library with Undo). */
+/** A message from a closing screen for the one an album opened from (hiding it returns there with Undo). */
 @Immutable
 data class OrganizeNotice(val message: String, val actionLabel: String? = null, val action: (() -> Unit)? = null, val id: Long = System.nanoTime())
 
-/** Snackbars that outlive the screen that caused them: the Library collects and shows them. */
+/** Snackbars that outlive the screen that caused them: Photos and All albums, where albums open from, show them. */
 object OrganizeNotices {
     private val state = MutableStateFlow<OrganizeNotice?>(null)
     val flow: StateFlow<OrganizeNotice?> = state.asStateFlow()
@@ -195,6 +197,8 @@ fun rememberSubtitleFade(state: LazyGridState): () -> Float {
  * A pushed screen's bar (design 6.1 `PushedTopBar`): back arrow, titleLarge, an optional bodySmall subtitle that fades
  * out over the first 32 dp of scroll, then the actions, and an optional row [below] it (filter chips). Bar and row sit
  * on the canvas colour together and take `surfaceContainer` together, in 150 ms, when content scrolls under them.
+ * With [onSubtitle] the title block is a button (named [onSubtitleLabel]) while the subtitle is still showing, for the
+ * figures the subtitle sums up; once it has faded the block is plain text again.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -205,6 +209,8 @@ fun PushedTopBar(
     modifier: Modifier = Modifier,
     subtitle: String? = null,
     subtitleFade: () -> Float = { 0f },
+    onSubtitle: (() -> Unit)? = null,
+    onSubtitleLabel: String = "Details",
     actions: @Composable RowScope.() -> Unit = {},
     below: (@Composable () -> Unit)? = null,
 ) {
@@ -212,7 +218,13 @@ fun PushedTopBar(
         TopAppBar(
             windowInsets = topBarInsets(),
             title = {
-                Column {
+                val tappable by remember(subtitleFade) { derivedStateOf { subtitleFade() < SUBTITLE_TAP_UNTIL } }
+                val tap = if (onSubtitle != null && subtitle != null && tappable) {
+                    Modifier.clickable(role = Role.Button, onClickLabel = onSubtitleLabel, onClick = onSubtitle)
+                } else {
+                    Modifier
+                }
+                Column(tap) {
                     PushedTitle(title)
                     if (subtitle != null) {
                         Text(
@@ -235,6 +247,9 @@ fun PushedTopBar(
         below?.invoke()
     }
 }
+
+/** Past this much fade the subtitle is nearly gone, so tapping it no longer does anything. */
+private const val SUBTITLE_TAP_UNTIL = 0.5f
 
 /**
  * The canvas colour, or `surfaceContainer` once content scrolls under it (design 2.7), for a bar and what hangs under
@@ -305,7 +320,7 @@ private const val DISABLED_ROW = 0.38f
 
 /** Bottom padding that lets a list scroll clear of whatever floats in the shell's bottom slot. */
 @Composable
-fun barClearance(): Dp = LocalBarHost.current.clearance
+fun barClearance(): Dp = LocalBarClearance.current
 
 /** Snackbars sit just above the floating bar or toolbar (design 6.6). */
 @Composable

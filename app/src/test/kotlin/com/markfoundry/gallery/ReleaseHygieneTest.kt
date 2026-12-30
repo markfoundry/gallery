@@ -111,7 +111,7 @@ class ReleaseHygieneTest {
                 "INTERNET", "ACCESS_NETWORK_STATE",
                 // Vault fingerprint unlock.
                 "USE_BIOMETRIC",
-                // Library > Audio, asked for only when it opens (formats).
+                // Utilities > Audio, asked for only when it opens (formats).
                 "READ_MEDIA_AUDIO",
             ),
             declared,

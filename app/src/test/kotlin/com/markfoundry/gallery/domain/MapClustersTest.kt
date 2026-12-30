@@ -53,6 +53,57 @@ class MapClustersTest {
     }
 
     @Test
+    fun aPhotosPlaceFindsTheClusterThatHoldsItAtEveryZoom() {
+        val rnd = Random(11)
+        val n = 3_000
+        val p = MapPoints(LongArray(n) { it + 1L }, FloatArray(n) { (rnd.nextDouble() * 180 - 90).toFloat() }, FloatArray(n) { (rnd.nextDouble() * 360 - 180).toFloat() })
+        val c = MapClusters(p)
+        for (z in 0..MapClusters.MAX_LEVEL) {
+            val level = c.level(z)
+            for (i in 0 until n step 7) {
+                val found = level.indexAt(p.lat[i], p.lon[i])
+                assertTrue("photo $i at level $z", found >= 0)
+                assertTrue("photo $i is a member of the cluster found at level $z", level.members(found).contains(p.ids[i]))
+            }
+        }
+    }
+
+    @Test
+    fun aPhotoAtAPoleOrOnTheDateLineIsFoundInItsOwnCluster() {
+        // The corners of the world are the cells most likely to be off by one: each photo must still find the cluster holding it.
+        val corners = points(Triple(1L, 90.0, 180.0), Triple(2L, -90.0, -180.0), Triple(3L, 90.0, -180.0), Triple(4L, -90.0, 180.0))
+        val c = MapClusters(corners)
+        for (z in 0..MapClusters.MAX_LEVEL) {
+            val level = c.level(z)
+            for (i in 0 until corners.size) {
+                val found = level.indexAt(corners.lat[i], corners.lon[i])
+                assertTrue("photo ${corners.ids[i]} at level $z", found >= 0)
+                assertTrue("photo ${corners.ids[i]} is in the cluster found at level $z", level.members(found).contains(corners.ids[i]))
+            }
+        }
+    }
+
+    @Test
+    fun aPlaceWithNoPhotoInItsCellFindsNoCluster() {
+        val level = MapClusters(points(delhi, sydney)).level(12)
+        // Reykjavik's cell holds none, and neither does the one a cell north of Delhi's.
+        assertEquals(-1, level.indexAt(reykjavik.second.toFloat(), reykjavik.third.toFloat()))
+        assertEquals(-1, level.indexAt(delhi.second.toFloat() + 0.2f, delhi.third.toFloat()))
+        // The poles and the antimeridian are cells like any other: no throw, no wrap.
+        assertEquals(-1, level.indexAt(90f, 180f))
+        assertEquals(-1, level.indexAt(-90f, -180f))
+        assertEquals(-1, MapClusters(MapPoints.EMPTY).level(5).indexAt(10f, 10f))
+    }
+
+    @Test
+    fun aClusterIsFoundFromAnyPlaceInItsCell() {
+        val c = MapClusters(points(delhi, gurgaon)).level(3)
+        // Delhi and Gurgaon share a 45 degree cell: a place near neither, in that cell, still finds it.
+        assertEquals(0, c.indexAt(30f, 80f))
+        assertEquals(c.indexAt(delhi.second.toFloat(), delhi.third.toFloat()), c.indexAt(gurgaon.second.toFloat(), gurgaon.third.toFloat()))
+    }
+
+    @Test
     fun aClusterSitsAtTheMeanOfItsPhotos() {
         val c = MapClusters(points(delhi, gurgaon)).level(3)
         assertEquals(1, c.size)

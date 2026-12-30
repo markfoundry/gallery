@@ -9,6 +9,7 @@ import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -20,6 +21,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
@@ -36,6 +38,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
@@ -61,7 +64,7 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.withContext
 
-// People as other screens show it: Search (design 5.21, 5.22), the info sheet (5.10) and the Library card (5.16).
+// People as other screens show it: Search (design 5.21, 5.22), the info sheet (5.10) and the Utilities card (5.16).
 // Everything here is empty while People is off or its models are missing, and re-reads on every People change, so a
 // rename shows at once and "Delete all face data" clears it at once (5.27).
 
@@ -140,11 +143,12 @@ fun PeopleSearchRow(people: List<PersonSummary>, onPerson: (Long) -> Unit, onSee
 
 /**
  * The info sheet's People row (design 5.10): the visible people in this photo as small face chips with their names.
- * Shown only when People is on and someone is in the photo. Display only: the viewer has no way to open a person yet.
+ * Shown only when People is on and someone is in the photo. With [onOpenPerson] each chip is a button that opens that
+ * person's page (a 48 dp target, read as the name, then "Open photos"); without it the row is display only, read as one line.
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun PeopleInPhotoRow(photoId: Long, modifier: Modifier = Modifier) {
+fun PeopleInPhotoRow(photoId: Long, modifier: Modifier = Modifier, onOpenPerson: ((Long) -> Unit)? = null) {
     val context = LocalContext.current
     val motion = LocalMotion.current
     val dot = LocalUiStyle.current.isDot
@@ -164,7 +168,13 @@ fun PeopleInPhotoRow(photoId: Long, modifier: Modifier = Modifier) {
             Modifier
                 .fillMaxWidth()
                 .heightIn(min = Spacing.touchTarget)
-                .semantics(mergeDescendants = true) { contentDescription = "People: " + people.joinToString { PeopleText.displayName(it.name) } }
+                .then(
+                    if (onOpenPerson == null) {
+                        Modifier.semantics(mergeDescendants = true) { contentDescription = "People: " + people.joinToString { PeopleText.displayName(it.name) } }
+                    } else {
+                        Modifier
+                    },
+                )
                 .padding(horizontal = Spacing.l - Spacing.xs, vertical = Spacing.sm - 1.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -173,25 +183,47 @@ fun PeopleInPhotoRow(photoId: Long, modifier: Modifier = Modifier) {
             FlowRow(horizontalArrangement = Arrangement.spacedBy(Spacing.s), verticalArrangement = Arrangement.spacedBy(Spacing.xs)) {
                 for (p in people) {
                     val face by produceState<FaceRef?>(null, p.coverFaceId) { value = p.coverFaceId?.let { faceOf(context, it) } }
-                    Row(
-                        Modifier
-                            .then(if (dot) Modifier.dotOutline(CircleShape) else Modifier.background(MaterialTheme.colorScheme.surfaceContainerHigh, GalleryShape.full))
-                            .padding(start = Spacing.xs, end = if (p.name != null) Spacing.sm else Spacing.xs, top = Spacing.xs, bottom = Spacing.xs),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(Spacing.s),
-                    ) {
-                        FaceCrop(face, PeopleSizes.chipFace, CircleShape)
-                        p.name?.let { Text(dotCase(it), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis) }
-                    }
+                    PersonChip(p, face, dot, onOpenPerson?.let { open -> { open(p.id) } })
                 }
             }
         }
     }
 }
 
+/** A face and a name in a pill; with [onOpen] a button whose 48 dp target is a little larger than the pill. */
+@Composable
+private fun PersonChip(p: PersonSummary, face: FaceRef?, dot: Boolean, onOpen: (() -> Unit)?) {
+    val pill: @Composable () -> Unit = {
+        Row(
+            Modifier
+                .then(if (dot) Modifier.dotOutline(CircleShape) else Modifier.background(MaterialTheme.colorScheme.surfaceContainerHigh, GalleryShape.full))
+                .padding(start = Spacing.xs, end = if (p.name != null) Spacing.sm else Spacing.xs, top = Spacing.xs, bottom = Spacing.xs),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(Spacing.s),
+        ) {
+            FaceCrop(face, PeopleSizes.chipFace, CircleShape)
+            p.name?.let { Text(dotCase(it), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+        }
+    }
+    if (onOpen == null) {
+        pill()
+        return
+    }
+    Box(
+        Modifier
+            // An unnamed person's pill is a face only, narrower than a finger.
+            .heightIn(min = Spacing.touchTarget)
+            .widthIn(min = Spacing.touchTarget)
+            .clip(GalleryShape.full)
+            .clickable(role = Role.Button, onClickLabel = PeopleText.OPEN_PHOTOS, onClick = onOpen)
+            .semantics(mergeDescendants = true) { contentDescription = PeopleText.displayName(p.name) },
+        contentAlignment = Alignment.Center,
+    ) { pill() }
+}
+
 /**
- * The Library tool card's People line (design 5.16) once People is on: "8 people", "Scanning 26%", "Models not
- * installed". Null while People is off (the Library says "Off" itself) or not known yet.
+ * The Utilities tool card's People line (design 5.16) once People is on: "8 people", "Scanning 26%", "Models not
+ * installed". Null while People is off (the Utilities card says "Off" itself) or not known yet.
  */
 @Composable
 fun rememberPeopleToolStatus(): String? {
