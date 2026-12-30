@@ -548,10 +548,10 @@ class Built(unittest.TestCase):
         cls.log = tool("build", "--export", FX.export, "--manifest", cls.resolved, "--dest", cls.pkg,
                        "--identity-repo", FX.old)
 
-    def prove(self, *extra, export=None, repo=None, manifest=None):
+    def prove(self, *extra, export=None, repo=None, manifest=None, env=None):
         return tool("prove", "--export", export or FX.export, "--manifest", manifest or self.resolved,
                     "--repo", repo or self.pkg, "--identity-repo", FX.old, "--old-repo", FX.old,
-                    "--ref", "HEAD", *extra)
+                    "--ref", "HEAD", *extra, env=env)
 
     def test_prove_needs_the_tested_commit(self):
         code, text = tool("prove", "--export", FX.export, "--manifest", self.resolved, "--repo", self.pkg,
@@ -738,29 +738,42 @@ class Built(unittest.TestCase):
         write(pkg / "spec" / "SIDE.md", "Side text.\n")
         commit(pkg, ["spec/SIDE.md"], "Add a side file", "2026-12-29T11:30:00+05:30")
         sh(["git", "checkout", "-q", "main"], cwd=pkg)
-        sh(["git", "merge", "-q", "--no-ff", "--no-edit", "side"], cwd=pkg, env=env)
+        # Stop before the merge commit and make it with a plain commit, so the hook runs on it.
+        sh(["git", "merge", "-q", "--no-ff", "--no-commit", "side"], cwd=pkg, env=env)
+        sh(["git", "commit", "-q", "-m", "Add the side file by merge"], cwd=pkg, env=env)
         code, text = self.prove(repo=pkg)
         self.assertEqual(code, 1, text)
         self.assertIn("is not a plain commit on one line of history", text)
 
+    def stub_git(self, name, effective=None, local=None, remote=None):
+        """A git on PATH that hands everything to the real git except these read-only answers, so a
+        test never changes core.hooksPath or adds a remote, not even in a scratch copy."""
+        script = "#!/bin/sh\n"
+        if effective is not None:
+            script += ('if [ "$1" = config ] && [ "$2" = --get ] && [ "$3" = core.hooksPath ]; then '
+                       f'echo "{effective}"; exit 0; fi\n')
+        if local is not None:
+            script += ('if [ "$1" = config ] && [ "$2" = --local ] && [ "$3" = --get ] && '
+                       f'[ "$4" = core.hooksPath ]; then echo "{local}"; exit 0; fi\n')
+        if remote is not None:
+            script += f'if [ "$1" = remote ] && [ $# -eq 1 ]; then echo "{remote}"; exit 0; fi\n'
+        return FX.stub_dir(name, script + f'exec "{REAL_GIT}" "$@"\n')
+
     def test_a_hook_that_was_off_fails(self):
-        pkg = self.copy("hook-off")
-        sh(["git", "config", "core.hooksPath", str(FX.root / "no-hooks")], cwd=pkg)
-        code, text = self.prove(repo=pkg)
+        stub = self.stub_git("git-prove-hook-off", effective="/elsewhere")
+        code, text = self.prove(env=FX.stub_env(stub))
         self.assertEqual(code, 1, text)
         self.assertIn("sealed-bucket: hook: core.hooksPath is not the hook's folder", text)
 
     def test_a_repo_that_sets_its_own_hooks_folder_fails(self):
-        pkg = self.copy("hook-own")
-        sh(["git", "config", "core.hooksPath", rc.HOOKS_DIR], cwd=pkg)
-        code, text = self.prove(repo=pkg)
+        stub = self.stub_git("git-prove-hook-own", local=rc.HOOKS_DIR)
+        code, text = self.prove(env=FX.stub_env(stub))
         self.assertEqual(code, 1, text)
         self.assertIn("sealed-bucket: hook: the repo sets core.hooksPath itself", text)
 
     def test_a_remote_fails(self):
-        pkg = self.copy("with-remote")
-        sh(["git", "remote", "add", "origin", "git@example.invalid:owner/none.git"], cwd=pkg)
-        code, text = self.prove(repo=pkg)
+        stub = self.stub_git("git-prove-remote", remote="origin")
+        code, text = self.prove(env=FX.stub_env(stub))
         self.assertEqual(code, 1, text)
         self.assertIn("sealed-bucket: remote: the repo has a remote", text)
 
