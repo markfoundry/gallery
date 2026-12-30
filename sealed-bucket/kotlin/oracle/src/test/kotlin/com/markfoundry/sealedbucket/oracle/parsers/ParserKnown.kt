@@ -32,8 +32,8 @@ object ParserKnown {
         Known("C5 address only java.net.URI takes", setOf("url", "link", "manifest"), "Rust's check is RFC 3986 characters and a server host (a DNS name or dotted IPv4); java.net.URI also takes a bracketed IPv6 host, characters outside ASCII and a bracket in the query, which no presigner writes") { c, j, a, r ->
             j == a && !refused(j) && r != null && refused(r) && addressesOf(c).any { (u, name) -> ShareAddress.isObjectUrl(u, name) && !rustIsObjectUrl(u, name) && onlyUriTakes(u) }
         },
-        Known("C6 unknown expected kind", setOf("header"), "a kind outside 1 to 5 asked by the caller: Kotlin throws IllegalArgumentException, Rust says damaged") { c, j, a, r ->
-            c.args[0].toInt() !in 1..5 && j == "XI" && a == "XI" && r == "X"
+        Known("C6 unknown expected kind", setOf("header"), "a kind outside 1 to 6 asked by the caller: Kotlin throws IllegalArgumentException, Rust says damaged") { c, j, a, r ->
+            c.args[0].toInt() !in 1..6 && j == "XI" && a == "XI" && r == "X"
         },
     )
 

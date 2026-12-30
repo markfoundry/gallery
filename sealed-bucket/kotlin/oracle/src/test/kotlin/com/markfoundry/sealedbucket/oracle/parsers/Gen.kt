@@ -442,10 +442,10 @@ class Gen(seed: Long, private val jvm: Kotlin, private val android: Kotlin?) {
 
     fun header(): Case {
         val tags = mutableListOf<String>()
-        val kind = 1 + r.nextInt(5)
+        val kind = 1 + r.nextInt(6)
         val salt = p.bytes(16)
         var h = CloudFormat.header(kind, salt)
-        var expect = if (p.chance(0.8)) kind else 1 + r.nextInt(5)
+        var expect = if (p.chance(0.8)) kind else 1 + r.nextInt(6)
         when (r.nextInt(8)) {
             0 -> {
                 val i = r.nextInt(8)

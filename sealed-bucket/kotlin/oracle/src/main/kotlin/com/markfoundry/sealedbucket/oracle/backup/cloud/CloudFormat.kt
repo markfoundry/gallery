@@ -28,6 +28,9 @@ object CloudFormat {
     /** A share manifest, `s/<32 hex>` (docs/WEB_SHARING.md section 3): sealed with a link's own secret, never with the master key. */
     const val KIND_SHARE = 5
 
+    /** A batch of user data, `u/<32 hex>`: the one kind added to this copy since the trunk code it was taken from (OracleCopyTest undoes it). */
+    const val KIND_USER_DATA = 6
+
     const val HEADER = 24
     const val SALT = 16
     const val TAG = 16
@@ -52,7 +55,7 @@ object CloudFormat {
     /** The one chunk exponent each kind has; a kind this version does not know has none. */
     fun chunkLog2(kind: Int): Int = when (kind) {
         KIND_ORIGINAL -> LOG2_ORIGINAL
-        KIND_THUMB, KIND_INDEX, KIND_KEY, KIND_SHARE -> LOG2_SMALL
+        KIND_THUMB, KIND_INDEX, KIND_KEY, KIND_SHARE, KIND_USER_DATA -> LOG2_SMALL
         else -> throw IllegalArgumentException("no such kind")
     }
 
