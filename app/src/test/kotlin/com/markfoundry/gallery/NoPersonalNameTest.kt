@@ -21,6 +21,7 @@ class NoPersonalNameTest {
     /** file (relative to the repository) to why it may name a person. */
     private val allowed = mapOf(
         "LICENSE" to "the Required Notice line is part of the PolyForm licence text, which is not changed for the Play build",
+        "sealed-bucket/LICENSE" to "the package's copy of the same licence, with the same Required Notice line",
         "local.properties" to "the SDK path of this machine, not committed",
     )
 
