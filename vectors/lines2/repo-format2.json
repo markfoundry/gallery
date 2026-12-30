@@ -1,0 +1,14 @@
+{
+  "about": "vectors/repo read by format 2 rules (docs/CLOUD_DELETE.md section 14). vectors/repo stays byte for byte as version 1 made it; a format 2 reader takes these values in place of the ones of vectors/repo/expected.json named here, and every other value from that file.",
+  "stats": {
+    "badLines": 4
+  },
+  "why": [
+    {
+      "segment": "x/05de2f91e33eb5f7f3a4045a820b0d0d",
+      "line": "{\"v\":2,\"id\":\"later\",\"n\":\"FUTURE.jpg\",\"s\":\"any\"}",
+      "v1": "newer",
+      "format2": "damage"
+    }
+  ]
+}
