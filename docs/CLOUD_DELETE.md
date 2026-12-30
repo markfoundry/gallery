@@ -5,6 +5,7 @@ The format 2 readers (the viewer, the iPhone core, Rust) are being built on thei
 Free up space for the bucket (F1, section 11) is built on branch `feat/free-up-bucket`, in Kotlin through the cloud package's facade (`CopyCheck`), against today's version 1
 index: it writes nothing to the bucket, reads no tombstone and pauses on any line of a newer format (a tombstone line is one), so "Deleted from backup" is not reached yet.
 A review round (30 Dec) made the look after a move never silent, looked again right before each dialog, and kept every surface from vouching for a copy gone since.
+A third round made a read of the list that fails part way spoil the session instead of being skipped, and gave the photos no look can vouch for a way out of Trash.
 It adds to the version 1 format of [CLOUD_BACKUP.md](CLOUD_BACKUP.md) and changes none of its bytes: a bucket nobody deletes from stays a version 1 bucket.
 The owner's decisions D1 to D13 (section 17) are settled; section 17 also keeps the questions this spec raised, each with where it is now answered.
 
@@ -481,14 +482,15 @@ F1 reuses the drive's Free up space engine (store, states, Trash, Put them back,
 - The drive's rule that a copy must be a day old (`COPY_JUST_WRITTEN`) is not applied to a bucket: its copy is never read back from the phone's memory. "Back up again" is not
   offered: an unchanged file's object has the same name.
 - A file whose ledger row is of another size or time is kept as "Changed since it was backed up"; one with no row as "Not backed up yet".
-- The 24 hours of a check are checked again for each batch, right before Android is asked (a move that crosses them stops sending); the copies are looked at there
-  once more, after the photos' second read.
+- The 24 hours of a check are checked again for each batch, right before Android is asked (a photo whose check is older by then is not sent; the others still go);
+  the copies are looked at there once more, after the photos' second read. A read of the new segments that fails part way keeps nothing of it, and a request for
+  the list that failed spoils the session, so no later batch moves against a list it may not have read whole.
 - The look after a batch is never silent: a `HEAD` of every object goes whatever the list says (a `HEAD` alone proves a copy gone or of another length; only the list
   read whole proves it there). It covers every photo of the bucket in Trash with no look since it got there: the batch's own, a late Allow's, one a kill left (the
   record's `lookedAfter`). One gone or changed is filed under its own move's `<move>/gone` batch; the journal counts them, so "Put them back" for exactly those is
   offered on every page until they are back, after a restart and after a switch of the backup too. One that could not be looked at (no unmetered network) is said on
-  the Done page, the other pages and the card, with no invitation to delete, and a "Look again" button that looks over a session of its own (the next check or move
-  looks again too).
+  the Done page, the other pages and the card, with no invitation to delete, and a "Look again" button that looks over a session of its own and says why when it
+  cannot, and a "Put them back" for exactly those (the next check, or a move with something to move, looks again too).
 - The Trash screen's permanent delete note does not look at the bucket (the drive's does): it says when each copy was verified, which could not be looked at after
   the move, and, for a photo whose copy was not found after its move, that its copy is not in the bucket and the delete is permanent. Freed up lists those apart
   ("Not in your bucket"), never as in the bucket.
