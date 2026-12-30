@@ -1,7 +1,6 @@
 package com.markfoundry.gallery.backup.cloud.restore
 
 import android.content.Context
-import androidx.work.WorkManager
 import com.markfoundry.gallery.backup.BackupScheduler
 import com.markfoundry.gallery.backup.cloud.library.DeviceLink
 import com.markfoundry.sealedbucket.backup.cloud.CloudEntry
@@ -49,7 +48,7 @@ class PhoneRestoreQueue(
         val job = withContext(Dispatchers.IO) { RestoreWiring.job(app) }
         return job.check(
             chosen,
-            backupActive = { BackupScheduler.anyActive(WorkManager.getInstance(app).getWorkInfosByTag(BackupScheduler.TAG).get().map { it.state }) },
+            backupActive = { BackupScheduler.activeNow(app) },
             restoreWorkActive = { RestoreScheduler.active(app) },
         ).also { checked = chosen.map { it.id to it.size } to it.allowed }
     }

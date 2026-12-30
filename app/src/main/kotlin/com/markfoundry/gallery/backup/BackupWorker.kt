@@ -1,5 +1,6 @@
 package com.markfoundry.gallery.backup
 
+import android.app.Notification
 import android.app.PendingIntent
 import android.content.Context
 import android.os.Build
@@ -41,6 +42,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -432,8 +434,11 @@ internal class BackupNotifier(private val context: Context) {
         NotificationManagerCompat.from(context).createNotificationChannel(channel)
     }
 
-    fun info(n: BackupNotice): ForegroundInfo {
-        val notification = NotificationCompat.Builder(context, BackupNotices.CHANNEL_ID)
+    fun info(n: BackupNotice): ForegroundInfo = ForegroundInfo(BackupNotices.NOTIFICATION_ID, notification(n), ForegroundTypes.TRANSFER)
+
+    /** The notice alone: a transfer job shows the same one ([BackupJobService]). */
+    fun notification(n: BackupNotice): Notification =
+        NotificationCompat.Builder(context, BackupNotices.CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_stat_backup)
             .setContentTitle(n.title)
             .setContentText(n.text)
@@ -446,8 +451,6 @@ internal class BackupNotifier(private val context: Context) {
             .setContentIntent(open)
             .addAction(0, BackupNotices.STOP, stop)
             .build()
-        return ForegroundInfo(BackupNotices.NOTIFICATION_ID, notification, ForegroundTypes.TRANSFER)
-    }
 
     private fun openApp(context: Context): PendingIntent =
         PendingIntent.getActivity(context, 0, AppLaunch.intent(context), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
@@ -555,8 +558,16 @@ object BackupScheduler {
         scope.launch {
             // Every start is bound to a destination: the one it was asked for, else the one chosen now. A start that waits (for the battery, the network, the charger) and finds another
             // destination chosen when it comes to run does nothing: nobody asked for it.
-            val target = forTarget ?: destinationOf(BackupStores.config(app).flow.value)
-            WorkManager.getInstance(app).enqueueUniqueWork(uniqueFor(auto), ExistingWorkPolicy.KEEP, request(app, auto, forTarget = target))
+            val config = BackupStores.config(app).flow.value
+            val target = forTarget ?: destinationOf(config)
+            // A press for a bucket goes as a user-initiated transfer job where Android has one (no six-hour day, no ten-minute slices); whatever
+            // Android refuses is queued as work, as every other start is.
+            BackupJobs.route(
+                uses = target != null && BackupJobs.usesJob(Build.VERSION.SDK_INT, config.isCloud, auto),
+                jobActive = { BackupJobs.active(app) },
+                schedule = { BackupJobs.schedule(app, target!!, CloudStores.config(app).flow.value.chargingOnly) },
+                enqueue = { WorkManager.getInstance(app).enqueueUniqueWork(uniqueFor(auto), ExistingWorkPolicy.KEEP, request(app, auto, forTarget = target)) },
+            )
         }
     }
 
@@ -687,14 +698,26 @@ object BackupScheduler {
             val wm = WorkManager.getInstance(app)
             val infos = wm.getWorkInfosByTag(TAG).get()
             val target = BackupStores.config(app).flow.value.cloudTarget ?: return@launch
-            when (reapplyPlan(infos.map { it.state }, stricter)) {
+            // A transfer job counts as work does: running, or waiting for what the old rule asked.
+            val job = jobStateOf(BackupJobs.running(), BackupJobs.active(app))
+            when (reapplyPlan(infos.map { it.state } + listOfNotNull(job), stricter)) {
                 ReapplyPlan.NOTHING -> return@launch
                 ReapplyPlan.STOP_ALL -> stopAndWait(app)
-                ReapplyPlan.CANCEL_WAITING -> infos.filter { waiting(listOf(it.state)) }.forEach { wm.cancelWorkById(it.id).result.get() }
+                ReapplyPlan.CANCEL_WAITING -> {
+                    infos.filter { waiting(listOf(it.state)) }.forEach { wm.cancelWorkById(it.id).result.get() }
+                    if (job == WorkInfo.State.ENQUEUED) BackupJobs.cancel(app)
+                }
             }
             if (!startsAfterReapply(stopsSeen, stops.get(), target, BackupStores.config(app).flow.value.cloudTarget)) return@launch
             start(app, forTarget = target)
         }
+    }
+
+    /** A transfer job as a state of work, for the rules that read states: running, waiting, or none (null). */
+    internal fun jobStateOf(running: Boolean, active: Boolean): WorkInfo.State? = when {
+        running -> WorkInfo.State.RUNNING
+        active -> WorkInfo.State.ENQUEUED
+        else -> null
     }
 
     /** What re-applying the rules does to the work in [states]. */
@@ -726,6 +749,7 @@ object BackupScheduler {
     /** "Stop": what was copied stays, and the next run goes on from there. */
     fun stop(context: Context) {
         stopCounted { WorkManager.getInstance(context).cancelAllWorkByTag(TAG) }
+        BackupJobs.cancel(context)
         // A "Paused: ..." line left by a deferred start says nothing once nothing will run.
         Perf.status.clear(BackupPass.JOB)
     }
@@ -745,6 +769,7 @@ object BackupScheduler {
      */
     fun stopAndWait(context: Context) {
         retryGate.cancelling { WorkManager.getInstance(context).cancelAllWorkByTag(TAG) }.result.get()
+        BackupJobs.cancel(context)
         Perf.status.clear(BackupPass.JOB)
         // WorkManager calls the job cancelled at once; the run is out of its last chunk only when it has left.
         if (!BackupRunning.global.awaitIdle(STOP_WAIT_MS)) Log.w("PhotoBackup", "stopAndWait: the run is still going after ${STOP_WAIT_MS / 1000} s")
@@ -753,7 +778,22 @@ object BackupScheduler {
     /** A chunk of a slow card can take a few seconds; a run that has not left after this is not waited for any more. */
     private const val STOP_WAIT_MS = 30_000L
 
-    fun state(context: Context): Flow<BackupWorkState> = WorkManager.getInstance(context).getWorkInfosByTagFlow(TAG).map { infos ->
+    /** Whether a run is going or waiting, as work or as a transfer job ([BackupJobs]): what the page shows. */
+    fun state(context: Context): Flow<BackupWorkState> = combine(workState(context), BackupJobs.state(context), BackupJobs::merge)
+
+    /** A backup is queued, blocked or running, as work or as a job. Blocking: off the main thread. */
+    fun activeNow(context: Context): Boolean {
+        val app = context.applicationContext
+        return anyActive(WorkManager.getInstance(app).getWorkInfosByTag(TAG).get().map { it.state }) || BackupJobs.active(app)
+    }
+
+    /** A backup run is going now (not one that only waits), as work or as a job. Blocking: off the main thread. */
+    fun runningNow(context: Context): Boolean {
+        val app = context.applicationContext
+        return WorkManager.getInstance(app).getWorkInfosByTag(TAG).get().any { it.state == WorkInfo.State.RUNNING } || BackupJobs.running()
+    }
+
+    private fun workState(context: Context): Flow<BackupWorkState> = WorkManager.getInstance(context).getWorkInfosByTagFlow(TAG).map { infos ->
         val running = infos.firstOrNull { it.state == WorkInfo.State.RUNNING }
         val queued = infos.any { it.state == WorkInfo.State.ENQUEUED || it.state == WorkInfo.State.BLOCKED }
         val p = running?.progress

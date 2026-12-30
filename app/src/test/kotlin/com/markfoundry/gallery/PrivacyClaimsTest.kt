@@ -439,7 +439,7 @@ class PrivacyClaimsTest {
 
     private val backgroundRows: Map<String, String>
         get() = mapOf(
-            "PRIVACY.md" to cells("PRIVACY.md", "`FOREGROUND_SERVICE`, `FOREGROUND_SERVICE_DATA_SYNC`, `FOREGROUND_SERVICE_MEDIA_PROCESSING`, `WAKE_LOCK`")[2],
+            "PRIVACY.md" to cells("PRIVACY.md", "`FOREGROUND_SERVICE`, `FOREGROUND_SERVICE_DATA_SYNC`, `FOREGROUND_SERVICE_MEDIA_PROCESSING`, `RUN_USER_INITIATED_JOBS`, `WAKE_LOCK`")[2],
             "README.md" to cells("README.md", "Work in the background")[1],
             "docs/play/PRIVACY-POLICY.md" to cells("docs/play/PRIVACY-POLICY.md", "Run in the background")[1],
             "site/privacy.html" to cells("site/privacy.html", "Run in the background")[1],

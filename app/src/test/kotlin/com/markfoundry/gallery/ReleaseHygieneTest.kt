@@ -107,6 +107,8 @@ class ReleaseHygieneTest {
                 "READ_EXTERNAL_STORAGE", "ACCESS_MEDIA_LOCATION", "MANAGE_MEDIA",
                 // People "Scan now" (owner decision 10), Smart search indexing and model downloads: a foreground service the user started.
                 "FOREGROUND_SERVICE", "FOREGROUND_SERVICE_DATA_SYNC", "FOREGROUND_SERVICE_MEDIA_PROCESSING", "POST_NOTIFICATIONS", "WAKE_LOCK",
+                // "Back up now" to a bucket as a user-initiated data transfer job (Android 14+).
+                "RUN_USER_INITIATED_JOBS",
                 // Model downloads only (owner decision 12-25): the connection, and whether the phone is on Wi-Fi.
                 "INTERNET", "ACCESS_NETWORK_STATE",
                 // Vault fingerprint unlock.

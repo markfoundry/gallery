@@ -291,8 +291,7 @@ object FreeUpScheduler {
 
     /** True while a backup's work runs (not one that only waits): the check gives way to it. Blocking. */
     internal fun backupWorkRunning(context: Context): Boolean = try {
-        WorkManager.getInstance(context.applicationContext).getWorkInfosByTag(com.markfoundry.gallery.backup.BackupScheduler.TAG).get()
-            .any { it.state == WorkInfo.State.RUNNING }
+        com.markfoundry.gallery.backup.BackupScheduler.runningNow(context.applicationContext)
     } catch (e: Exception) {
         // Not known: the backup wins.
         true
