@@ -24,23 +24,26 @@ import com.markfoundry.sealedbucket.ffi.Link as EngineLink
 
 /** Wall time and the engine's back-off waits. [step]: how often a wait looks at the stop, since a `Cancel` cannot wake a thread here. */
 internal class SystemClock(private val step: Long = STEP_MS) : ClockPort {
-    override fun nowMs(): Long = System.currentTimeMillis()
+    override fun nowMs(): Long = guarded { System.currentTimeMillis() }
 
-    /** Waits [ms] or until [cancel] is pressed: false when it was. An interrupt ends the wait early, and keeps the thread's flag. */
-    override fun sleepMs(ms: Long, cancel: Cancel): Boolean {
+    /**
+     * Waits [ms] or until [cancel] is pressed: false when it was. An interrupt of the waiting thread is a stop too (false), and the thread
+     * keeps its flag for its owner, so every later wait on it is a stop at once: never a wait of 0 ms that the engine takes as waited.
+     */
+    override fun sleepMs(ms: Long, cancel: Cancel): Boolean = guarded {
         val end = System.nanoTime() + ms.coerceIn(0, Long.MAX_VALUE / NANOS_PER_MS / 2) * NANOS_PER_MS
         while (!cancel.isCancelled()) {
             val leftNs = end - System.nanoTime()
-            if (leftNs <= 0) return true
+            if (leftNs <= 0) return@guarded true
             val left = (leftNs + NANOS_PER_MS - 1) / NANOS_PER_MS
             try {
                 Thread.sleep(minOf(left, step))
             } catch (_: InterruptedException) {
                 Thread.currentThread().interrupt()
-                return !cancel.isCancelled()
+                return@guarded false
             }
         }
-        return false
+        false
     }
 
     private companion object {

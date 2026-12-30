@@ -48,6 +48,25 @@ class HostPortsTest {
     }
 
     @Test
+    fun anInterruptEndsTheWaitAsAStopAndLaterWaitsAreStopsNotSkips() {
+        val answers = mutableListOf<Boolean>()
+        var flagKept = false
+        val waiter = Thread {
+            val clock = SystemClock(step = 5)
+            answers += clock.sleepMs(60_000, Cancel())
+            answers += clock.sleepMs(60_000, Cancel())
+            flagKept = Thread.currentThread().isInterrupted
+        }
+        waiter.start()
+        Thread.sleep(50)
+        waiter.interrupt()
+        waiter.join(10_000)
+        assertFalse("the waits ended", waiter.isAlive)
+        assertEquals("the interrupt is a stop, and so is every wait after it on that thread", listOf(false, false), answers)
+        assertTrue("the thread's interrupt is kept for its owner", flagKept)
+    }
+
+    @Test
     fun aNegativeWaitIsNoWait() {
         assertTrue(SystemClock().sleepMs(-5, Cancel()))
     }

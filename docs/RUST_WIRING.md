@@ -53,7 +53,8 @@ port, so the app's own classes do not change.
 ## 3. Threads and re-entrancy (RUST_CORE.md section 5, and the ffi port rules)
 
 - Every facade call blocks. Call it from `Dispatchers.IO` or a worker thread, never the main thread. A coroutine's cancellation
-  calls the call's `Cancel.cancel()` (`invokeOnCancellation`); interrupting the thread does nothing to Rust.
+  calls the call's `Cancel.cancel()` (`invokeOnCancellation`). Interrupting the thread does nothing to Rust itself; a back-off wait
+  in the host's clock on that thread then ends as a stop, and so does every later wait while the thread keeps its flag.
 - Port methods are called on the engine's threads: the run's thread, up to 4 upload workers (`thread::scope`), a visit's index
   thread, the caller's thread for a restore. Every Kotlin port must be thread safe. JNA attaches each Rust thread to the JVM on its
   first callback; the cost per callback on ART is UNVERIFIED (measure on the emulator in W1).
