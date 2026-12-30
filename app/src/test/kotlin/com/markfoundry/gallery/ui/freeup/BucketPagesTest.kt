@@ -135,12 +135,15 @@ class BucketPagesTest {
         val result = page(ui(summary = s).copy(result = moved, resultInTrash = 3))
         val note = result.blocks.filterIsInstance<FreeUpBlock.Note>().single { it.text.startsWith("1 of these") }
         assertEquals(com.markfoundry.gallery.ui.freeup.NoteTone.WARNING, note.tone)
+        // While they stand the page does not invite emptying Trash.
+        assertTrue(result.everyText().none { it.contains("delete them in Trash") || it.contains("delete those photos in Trash") })
         val back = result.actions().single { it.action == FreeUpAction.PUT_BACK_GONE }
         assertEquals("Put it back", back.label)
         assertEquals("freeup-put-back-gone-btn", back.action.tag)
         // After Done, and after a restart: Choose says it too, with the same button.
         val choose = page(ui(summary = s))
         assertTrue(choose.actions().any { it.action == FreeUpAction.PUT_BACK_GONE })
+        assertTrue(choose.everyText().none { it.contains("delete those photos in Trash") })
         // Nothing gone: nothing said.
         assertTrue(page(ui()).actions().none { it.action == FreeUpAction.PUT_BACK_GONE })
         // A drive never says it.

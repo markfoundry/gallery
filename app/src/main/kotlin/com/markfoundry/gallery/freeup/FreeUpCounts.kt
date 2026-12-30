@@ -16,7 +16,8 @@ object FreeUpCounts {
             verifiedBytes = movable.sumOf { it.sizeBytes },
             verifiedUntilMs = movable.minOfOrNull { it.verifiedAt + FreeUpLimits.VALID_MS } ?: 0L,
             noMatch = noMatch.mapNotNull { it.why }.groupingBy { it }.eachCount(),
-            backUpAgain = noMatch.count { it.why?.backUpAgain == true },
+            // A bucket's copy of an unchanged file has the same name: a backup would find it again, so nothing is backed up again.
+            backUpAgain = if (destination.isBucket) 0 else noMatch.count { it.why?.backUpAgain == true },
             moving = here.count { it.state == FreeUpState.MOVING },
             inTrash = inTrash.size,
             inTrashBytes = inTrash.sumOf { it.sizeBytes },

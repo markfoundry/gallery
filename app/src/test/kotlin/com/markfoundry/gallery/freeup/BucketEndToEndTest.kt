@@ -117,6 +117,8 @@ class BucketEndToEndTest {
         assertEquals(listOf(FreeUpState.VERIFIED, FreeUpState.VERIFIED, FreeUpState.VERIFIED), (1L..3L).map(::stateOf))
         assertEquals(FreeUpWhy.COPY_DIFFERENT, store.get(dest.target, 4)!!.why)
         assertEquals(FreeUpWhy.NO_CHECKSUM, store.get(dest.target, 5)!!.why)
+        // Back up again is not a bucket's (the emulator showed it in the kept list): an unchanged file's object has the same name.
+        assertEquals(0, FreeUpCounts.summary(store.all(), dest, clock.t).backUpAgain)
 
         // The move: a session of its own, as the service opens it; another device erases photo 2's copy while the dialog is up.
         val move = session(store.of(dest.target).map { it.destPath })

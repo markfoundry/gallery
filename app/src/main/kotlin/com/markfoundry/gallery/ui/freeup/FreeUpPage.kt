@@ -199,7 +199,9 @@ object FreeUpPages {
         if (s.moving > 0) add(FreeUpBlock.Note(FreeUpText.stillMoving(s.moving, locale), NoteTone.WARNING, if (s.inTrash == 0) listOf(act(FreeUpAction.OPEN_TRASH, locale = locale)) else emptyList()))
         if (s.inTrash > 0) {
             // Right after a put back its own note says what Restore does: the way to delete is not said beside it.
-            add(FreeUpBlock.Note(FreeUpText.inTrash(s.inTrashBytes, s.trashEndsSec, zone, locale, howToDelete = ui.putBack == null), NoteTone.INFO, listOf(act(FreeUpAction.OPEN_TRASH, locale = locale))))
+            // Nor while some in Trash have no copy left in the bucket: the page asks to put those back, not to delete.
+            val howToDelete = ui.putBack == null && !(ui.bucket && s.copyGone > 0)
+            add(FreeUpBlock.Note(FreeUpText.inTrash(s.inTrashBytes, s.trashEndsSec, zone, locale, howToDelete = howToDelete), NoteTone.INFO, listOf(act(FreeUpAction.OPEN_TRASH, locale = locale))))
         }
         if (s.freed > 0) {
             add(FreeUpBlock.Note(FreeUpText.freedLine(s.freed, s.freedBytes, locale), NoteTone.NEUTRAL, listOf(act(FreeUpAction.FREED_UP, locale = locale))))
@@ -563,7 +565,8 @@ object FreeUpPages {
         if (settledLate && r.moved > 0 && putBackOffered) add(FreeUpBlock.Text(FreeUpText.waitingSettled(r.changed)))
         // What an earlier request of ours put in Trash is there too: the way to Trash is offered for it as well.
         // Not after a put back (the owner just undid it: the way to delete is no news), and not beside changed photos (the page asks for Restore).
-        if (inTrashNow && r.changed == 0 && ui.putBack == null) add(FreeUpBlock.Text(if (ui.bucket) BucketText.DONE else FreeUpText.emptyTrashNow()))
+        // Nor beside photos whose copy is gone from the bucket.
+        if (inTrashNow && r.changed == 0 && ui.putBack == null && !(ui.bucket && s.copyGone > 0)) add(FreeUpBlock.Text(if (ui.bucket) BucketText.DONE else FreeUpText.emptyTrashNow()))
         // The accent does not lead to the one step that cannot be undone. Where the page itself sends the owner to Trash (an error, photos that
         // settled late) Open Trash leads; on a clean result it is Done. Changed photos do not send there: the page cannot tell whether they
         // are in Trash or still on the phone. Put them back is the first of the outlined buttons, before Open Trash, and Done (filled) is the
