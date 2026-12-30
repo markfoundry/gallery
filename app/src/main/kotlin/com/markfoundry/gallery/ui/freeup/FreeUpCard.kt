@@ -47,7 +47,7 @@ internal fun rememberFreeUpCardStatus(enabled: Boolean = true, engine: FreeUpEng
         facts?.let { f ->
             val checking = if (check.active && check.total > 0) check.done to check.total else null
             if ((f.offer?.destination ?: f.summary.destination)?.isBucket == true) {
-                BucketText.cardStatus(checking, f.summary.verifiedBytes, f.summary.inTrashBytes, f.offer?.bytes ?: 0L)
+                BucketText.cardStatus(checking, f.summary.verifiedBytes, f.summary.inTrashBytes, f.offer?.bytes ?: 0L, copyGone = f.summary.copyGone)
             } else {
                 FreeUpText.cardStatus(
                     checking = checking,

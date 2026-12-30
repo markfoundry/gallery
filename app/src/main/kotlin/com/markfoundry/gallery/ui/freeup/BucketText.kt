@@ -1,5 +1,6 @@
 package com.markfoundry.gallery.ui.freeup
 
+import com.markfoundry.gallery.AppInfo
 import com.markfoundry.gallery.domain.SizeFormat
 import com.markfoundry.gallery.domain.Trash
 import com.markfoundry.gallery.freeup.BucketCopies
@@ -58,7 +59,7 @@ object BucketText {
         KeptReason.CHANGED_SINCE_BACKUP -> CHANGED_SINCE
         KeptReason.FAVOURITE -> "Favourite"
         KeptReason.PRIVATE_FOLDER -> "In a private folder"
-        KeptReason.ID_DATA -> "In an album, tagged or dated in Photos"
+        KeptReason.ID_DATA -> "In an album, tagged or dated in ${AppInfo.NAME}"
         KeptReason.IN_USE -> "In use by another change"
         KeptReason.RECOVERY_COPY -> "Left by an interrupted change: look at it first"
         KeptReason.VAULT -> "Waiting to be added to the Vault"
@@ -176,9 +177,19 @@ object BucketText {
 
     // ---- The Cleanup card ----
 
-    /** The card's line for a bucket: a drive's, but for the check and for what can be checked. */
-    fun cardStatus(checking: Pair<Int, Int>?, checkedBytes: Long, inTrashBytes: Long, offerBytes: Long, locale: Locale = Locale.getDefault()): String? = when {
+    /** The card's line for a bucket: a drive's, but for the check, for what can be checked and for the [copyGone] photos to put back. */
+    fun cardStatus(
+        checking: Pair<Int, Int>?,
+        checkedBytes: Long,
+        inTrashBytes: Long,
+        offerBytes: Long,
+        locale: Locale = Locale.getDefault(),
+        copyGone: Int = 0,
+    ): String? = when {
         checking != null -> "Checking with your bucket: ${n(checking.first, locale)} of ${n(checking.second, locale)}"
+        // Photos in Trash whose copy was gone after their move: never "Delete those photos in Trash", but where to put them back.
+        copyGone == 1 -> "1 photo in Trash is no longer in your bucket. Open to put it back."
+        copyGone > 1 -> "${n(copyGone, locale)} photos in Trash are no longer in your bucket. Open to put them back."
         checkedBytes <= 0 && inTrashBytes <= 0 && offerBytes > 0 -> "About ${SizeFormat.bytes(offerBytes, locale)} is in your bucket. Check it to free the space."
         else -> FreeUpText.cardStatus(null, checkedBytes, inTrashBytes, 0L, "", locale)
     }

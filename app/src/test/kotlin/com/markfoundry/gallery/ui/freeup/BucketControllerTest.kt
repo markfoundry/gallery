@@ -4,6 +4,9 @@ import com.markfoundry.gallery.freeup.CheckEnd
 import com.markfoundry.gallery.freeup.FreeUpCheckState
 import com.markfoundry.gallery.freeup.FreeUpDestination
 import com.markfoundry.gallery.freeup.FreeUpRefusal
+import com.markfoundry.gallery.freeup.MoveEnd
+import com.markfoundry.gallery.freeup.MoveResult
+import com.markfoundry.gallery.freeup.PutBackResult
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -92,9 +95,44 @@ class BucketControllerTest {
     }
 
     @Test
+    fun aMoveRefusedAtItsStartOverAnEarlierResultSaysItInTheBucketsWords() {
+        engine.summaryAnswer = aSummary(verified = 9_790, verifiedBytes = 1).copy(destination = bucket)
+        c.open()
+        waitFor("the first read") { c.ui.value.loaded }
+        engine.moveAnswer = { _, _, _ ->
+            engine.summaryAnswer = aSummary(verified = 9_590, verifiedBytes = 1, inTrash = 200, inTrashBytes = 1).copy(destination = bucket)
+            MoveResult(MoveEnd.STOPPED, moved = 200, movedBytes = 1, notMoved = 9_590, batch = "m1")
+        }
+        c.askMove()
+        c.confirmMove()
+        waitFor("the result") { c.ui.value.result != null && c.ui.value.resultInTrash >= 0 }
+        c.perform(FreeUpAction.GO_ON)
+        waitFor("the confirm") { c.ui.value.confirming }
+        // The bucket did not answer before anything was asked: no "Plug in" for a bucket.
+        engine.moveAnswer = { _, _, _ -> MoveResult(MoveEnd.DESTINATION_GONE) }
+        c.confirmMove()
+        waitFor("the move returned") { c.ui.value.move == null && !c.ui.value.busy }
+        assertEquals("m1", c.ui.value.result?.batch)
+        assertEquals(BucketText.moveEnded(MoveEnd.DESTINATION_GONE), c.ui.value.notice)
+    }
+
+    @Test
     fun theGonePutBackSaysWhatIsStillInTrash() {
         assertEquals("1 put back. 1 is still in Trash: tap again, or Restore it in Trash.", BucketText.goneBack(1, 1, false, US))
         assertEquals("Free up space is busy. Try again in a moment.", BucketText.goneBack(0, 0, true, US))
         assertEquals("1 is back on this phone.", BucketText.goneBack(1, 0, false, US))
+    }
+
+    @Test
+    fun aPutBackSaysADeletedOnesCopyIsInTheBucketAndTheCardSaysWhereToPutTheGoneBack() {
+        val r = PutBackResult(back = 3, total = 4, stillInTrash = 0, gone = 1)
+        assertEquals(
+            "Put back 3 of 4 items.\n1 could not be put back: it was deleted from Trash, or put there again later. If it was deleted, its only copy is in your bucket, as last verified.",
+            FreeUpText.putBackDone(r, US, drive = bucket.name, bucket = true),
+        )
+        assertTrue(FreeUpText.putBackDone(r, US, drive = "Stick").endsWith("its only copy is on Stick, as last checked."))
+        assertEquals("2 photos in Trash are no longer in your bucket. Open to put them back.", BucketText.cardStatus(null, 0, 5, 0, US, copyGone = 2))
+        assertEquals("1 photo in Trash is no longer in your bucket. Open to put it back.", BucketText.cardStatus(null, 0, 5, 9, US, copyGone = 1))
+        assertEquals("Checking with your bucket: 1 of 2", BucketText.cardStatus(1 to 2, 0, 5, 0, US, copyGone = 2))
     }
 }

@@ -1,5 +1,6 @@
 package com.markfoundry.gallery.ui.freeup
 
+import com.markfoundry.gallery.AppInfo
 import com.markfoundry.gallery.freeup.CheckEnd
 import com.markfoundry.gallery.freeup.FreeUpDestination
 import com.markfoundry.gallery.freeup.FreeUpRefusal
@@ -72,7 +73,7 @@ class BucketPagesTest {
             KeptReason.RECENT to "Newer than 30 days",
             KeptReason.FAVOURITE to "Favourite",
             KeptReason.PRIVATE_FOLDER to "In a private folder",
-            KeptReason.ID_DATA to "In an album, tagged or dated in Photos",
+            KeptReason.ID_DATA to "In an album, tagged or dated in ${AppInfo.NAME}",
         )
         for ((r, w) in words) assertEquals(w, BucketText.keptReason(r, 30))
         assertEquals("The copy in the bucket is not the same file", BucketText.why(FreeUpWhy.COPY_DIFFERENT))

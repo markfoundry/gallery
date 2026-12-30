@@ -434,7 +434,8 @@ class FreeUpController(
                 val result = ended ?: MoveResult(MoveEnd.NO_ANSWER)
                 if (held != null && !failed && endedBeforeAsking(result)) {
                     // The held result comes back through [settleConfirm], judged by the journal just read; the refusal is said as a notice.
-                    val ending = FreeUpText.moveEnded(result, state.value.driveName, (summary ?: state.value.summary).verifiedUntilMs) ?: FreeUpText.nothingMoved()
+                    val ending = (if (state.value.bucket) BucketText.moveEnded(result.end) else null)
+                        ?: FreeUpText.moveEnded(result, state.value.driveName, (summary ?: state.value.summary).verifiedUntilMs) ?: FreeUpText.nothingMoved()
                     change { it.copy(move = null, held = held, notice = ending, summary = summary ?: it.summary) }
                 } else {
                     change { it.copy(move = null, result = result, moveFailed = failed, summary = summary ?: it.summary, resultInTrash = summary?.inTrash ?: -1) }
@@ -513,7 +514,7 @@ class FreeUpController(
                     val waits = unsettled && (stalled || (r.back == 0 && r.stillInTrash == 0))
                     // A put back that ends the result takes its warning for changed photos with it: the note says it again.
                     val changed = if (more) 0 else changedPhotos
-                    val text = FreeUpText.putBackDone(r, unsettled = unsettled, stalled = stalled, waits = waits, drive = old.driveName, changed = changed)
+                    val text = FreeUpText.putBackDone(r, unsettled = unsettled, stalled = stalled, waits = waits, drive = old.driveName, changed = changed, bucket = old.bucket)
                     val note = if (r.busy) {
                         (before ?: PutBackNote(text, batch, 0, 0, inTrashAt = old.summary.inTrash)).copy(text = text)
                     } else {

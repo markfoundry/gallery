@@ -544,7 +544,8 @@ object FreeUpText {
      * them back is gone and the words point to Trash instead, and a tap that put nothing back does not say that it did. [waits]: the
      * button is dead until the journal moves, which the words say how to wait for. [drive]: the backup drive's name, for the only copy of
      * a deleted one. [changed]: the result's count of photos that changed after their check, said again when this put back ends the result
-     * (the warning under its headline goes with it, and what it says is still true).
+     * (the warning under its headline goes with it, and what it says is still true). [bucket]: they were moved against a bucket, so a
+     * deleted one's copy is the bucket's, as last verified.
      */
     fun putBackDone(
         r: PutBackResult,
@@ -554,6 +555,7 @@ object FreeUpText {
         waits: Boolean = false,
         drive: String = "",
         changed: Int = 0,
+        bucket: Boolean = false,
     ): String {
         if (r.busy) return "Free up space is busy. Try again in a moment."
         val head = when {
@@ -570,7 +572,7 @@ object FreeUpText {
         val gone = if (r.gone > 0) {
             val one = r.gone == 1
             "${n(r.gone, locale)} could not be put back: ${if (one) "it was" else "they were"} deleted from Trash, or put there again later. " +
-                "${if (one) "If it was deleted, its only copy is" else "A deleted one has its only copy"} on ${drive(drive)}, as last checked."
+                "${if (one) "If it was deleted, its only copy is" else "A deleted one has its only copy"} ${if (bucket) "in your bucket, as last verified" else "on ${drive(drive)}, as last checked"}."
         } else {
             ""
         }
