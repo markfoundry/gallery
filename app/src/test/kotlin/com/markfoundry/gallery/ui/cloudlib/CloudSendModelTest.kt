@@ -7,7 +7,6 @@ import com.markfoundry.gallery.convert.Jpeg
 import com.markfoundry.gallery.convert.TiffBuilder
 import com.markfoundry.sealedbucket.backup.cloud.library.ChunkSource
 import com.markfoundry.sealedbucket.backup.cloud.library.ChunkSourceException
-import com.markfoundry.sealedbucket.backup.cloud.library.Link
 import com.markfoundry.sealedbucket.backup.cloud.library.OpenResult
 import com.markfoundry.sealedbucket.backup.cloud.library.OpenWhy
 import com.markfoundry.sealedbucket.backup.cloud.library.OriginalOpener
@@ -54,6 +53,11 @@ class CloudSendModelTest {
         val asked = CopyOnWriteArrayList<Pair<String, Boolean>>()
         val closed = CopyOnWriteArrayList<String>()
 
+        /** The phone is on mobile data: as the real reader, a request that is not allowed is refused before it is made. What [saved] holds needs none. */
+        @Volatile var metered = false
+        val saved = HashSet<String>()
+        private fun refused(id: String, allowMetered: Boolean) = metered && !allowMetered && id !in saved
+
         /** Runs as a photo is asked for, before it answers. */
         @Volatile var beforePhoto: (String) -> Unit = {}
 
@@ -67,6 +71,7 @@ class CloudSendModelTest {
         override suspend fun photo(id: String, allowMetered: Boolean, progress: (Long, Long) -> Unit): OpenResult {
             asked += id to allowMetered
             beforePhoto(id)
+            if (refused(id, allowMetered)) return OpenResult.Failed(OpenWhy.NEEDS_METERED)
             val r = photos[id] ?: OpenResult.Failed(OpenWhy.MISSING)
             if (r is OpenResult.InMemory) progress(r.bytes.size.toLong(), r.bytes.size.toLong())
             return r
@@ -78,7 +83,10 @@ class CloudSendModelTest {
             return object : VideoHandle {
                 override val uri = "cloudvid://test"
                 override val source = object : ChunkSource {
-                    override fun open(): Long = plain?.size?.toLong() ?: throw ChunkSourceException(OpenWhy.MISSING)
+                    override fun open(): Long {
+                        if (refused(id, allowMetered)) throw ChunkSourceException(OpenWhy.NEEDS_METERED)
+                        return plain?.size?.toLong() ?: throw ChunkSourceException(OpenWhy.MISSING)
+                    }
 
                     override fun read(position: Long, buffer: ByteArray, offset: Int, length: Int): Int {
                         videoFailsAt?.let { (at, why) -> if (position >= at) throw ChunkSourceException(why) }
@@ -107,17 +115,22 @@ class CloudSendModelTest {
     }
 
     private inner class Phone(
-        @Volatile var linkNow: Link = Link.UNMETERED,
         @Volatile var free: Long = 10_000_000_000L,
         override val stripLocation: Boolean = false,
     ) : SendPhone {
-        override val shareDir: File = File(tmp.root, "share")
+        private val share = File(tmp.root, "share")
+
+        /** Runs at every read of the share folder's place (the last one of a send is at its move). */
+        @Volatile var onShareDirRead: () -> Unit = {}
+        override val shareDir: File get() = share.also { onShareDirRead() }
+
+        /** A copy from the phone waits here before it writes. */
+        @Volatile var beforeCopy: () -> Unit = {}
         override val workDir: File = File(tmp.root, "cloud-send")
         val copied = CopyOnWriteArrayList<String>()
         val phoneFiles = HashMap<String, ByteArray>()
         @Volatile var clock = 1_000_000L
 
-        override fun link() = linkNow
         override fun freeBytes() = free
         override fun nowMs() = clock
         override suspend fun nameOf(id: String): SendName? = names[id]
@@ -125,6 +138,7 @@ class CloudSendModelTest {
 
         override fun copyPhone(uri: String, to: File): Boolean {
             copied += uri
+            beforeCopy()
             val b = phoneFiles[uri] ?: return false
             to.writeBytes(b)
             return true
@@ -188,7 +202,7 @@ class CloudSendModelTest {
         val phone = Phone()
         val m = CloudSendModel(opener, phone, SendChoice(emptyList(), privateLeftOut = 1), scope, Dispatchers.IO)
         m.start()
-        assertEquals(SendStep.Said(CloudSendText.PRIVATE_ONE), settled(m))
+        assertEquals(SendStep.Said(CloudSendText.PRIVATE_TILE), settled(m))
         val gone = CloudSendModel(opener, phone, SendChoice(emptyList(), lostLeftOut = 1), scope, Dispatchers.IO)
         gone.start()
         assertEquals(SendStep.Said(CloudViewerText.MISSING), settled(gone))
@@ -270,11 +284,13 @@ class CloudSendModelTest {
             photos[testId(1)] = OpenResult.InMemory(bytesOf(1))
             photos[testId(2)] = OpenResult.InMemory(bytesOf(2))
         }
-        val phone = Phone(linkNow = Link.METERED)
+        opener.metered = true
+        val phone = Phone()
         val m = model(opener, phone, listOf(item(1), item(2)))
         m.start()
         assertEquals(SendStep.AskMobileData(6_000), settled(m))
-        assertTrue("nothing asked of the bucket before the answer", opener.asked.isEmpty())
+        assertEquals("the reader was asked once, without mobile data, and refused before a request", listOf(testId(1) to false), opener.asked.toList())
+        opener.asked.clear()
         nothingLeft(phone)
         m.sendOnMobileData()
         val ready = settled(m) as SendStep.Ready
@@ -285,7 +301,8 @@ class CloudSendModelTest {
     @Test
     fun cancelAtTheMobileDataQuestionSendsNothing() {
         val opener = Opener().apply { photos[testId(1)] = OpenResult.InMemory(bytesOf(1)) }
-        val phone = Phone(linkNow = Link.METERED)
+        opener.metered = true
+        val phone = Phone()
         val m = model(opener, phone, listOf(item(1)))
         m.start()
         assertTrue(settled(m) is SendStep.AskMobileData)
@@ -293,14 +310,14 @@ class CloudSendModelTest {
         assertEquals(SendStep.Cancelled, m.step.value)
         m.sendOnMobileData()
         Thread.sleep(50)
-        assertTrue(opener.asked.isEmpty())
+        assertTrue("never asked with mobile data allowed", opener.asked.none { it.second })
         nothingLeft(phone)
     }
 
     @Test
     fun offlineSaysSoInOneSentenceAndLeavesNothing() {
         val opener = Opener().apply { photos[testId(1)] = OpenResult.Failed(OpenWhy.OFFLINE) }
-        val phone = Phone(linkNow = Link.NONE)
+        val phone = Phone()
         val m = model(opener, phone, listOf(item(1)))
         m.start()
         assertEquals(SendStep.Said(CloudSendText.OFFLINE_ONE), settled(m))
@@ -308,16 +325,192 @@ class CloudSendModelTest {
     }
 
     @Test
-    fun aNetworkThatBecameMobileDataMidWayStopsTheSend() {
+    fun whatSavedCopiesHoldIsNotCountedInTheQuestionAndASendOfOnlySavedItemsAsksNothing() {
         val opener = Opener().apply {
             photos[testId(1)] = OpenResult.InMemory(bytesOf(1))
-            photos[testId(2)] = OpenResult.Failed(OpenWhy.NEEDS_METERED)
+            photos[testId(2)] = OpenResult.InMemory(bytesOf(2))
+            photos[testId(3)] = OpenResult.InMemory(bytesOf(3))
+            metered = true
+            saved += testId(1)
+        }
+        val phone = Phone()
+        val m = model(opener, phone, listOf(item(1), item(2), item(3)))
+        m.start()
+        assertEquals("the first came from Saved copies with no request: only the rest is in the question", SendStep.AskMobileData(6_000), settled(m))
+        nothingLeft(phone)
+        opener.saved += listOf(testId(2), testId(3))
+        val all = model(opener, phone, listOf(item(1), item(2), item(3)))
+        all.start()
+        assertTrue("nothing to fetch: no question on mobile data", settled(all) is SendStep.Ready)
+        assertTrue(opener.asked.none { it.second })
+    }
+
+    @Test
+    fun aPhoneCopyThatCannotBeReadOnMobileDataAsksTheQuestionForItNotASentenceAboutMoving() {
+        val opener = Opener().apply {
+            phone[testId(1)] = "content://media/1"
+            phone[testId(2)] = "content://media/2"
+            photos[testId(2)] = OpenResult.InMemory(bytesOf(2))
+            metered = true
+        }
+        // The first is copied from the phone; the second's copy cannot be read, and the bucket's needs mobile data.
+        val phone = Phone().apply { phoneFiles["content://media/1"] = bytesOf(1) }
+        val m = model(opener, phone, listOf(item(1), item(2)))
+        m.start()
+        assertEquals(SendStep.AskMobileData(3_000), settled(m))
+        nothingLeft(phone)
+        m.sendOnMobileData()
+        val ready = settled(m) as SendStep.Ready
+        assertArrayEquals(bytesOf(2), ready.files[1].file.readBytes())
+        assertEquals(listOf(testId(2) to false, testId(2) to true), opener.asked.toList())
+    }
+
+    @Test
+    fun aRefusalAfterMobileDataWasAllowedIsSaidAsItIs() {
+        val opener = Opener().apply { photos[testId(1)] = OpenResult.Failed(OpenWhy.NEEDS_METERED) }
+        opener.metered = true
+        val phone = Phone()
+        val m = model(opener, phone, listOf(item(1)))
+        m.start()
+        assertTrue(settled(m) is SendStep.AskMobileData)
+        m.sendOnMobileData()
+        assertEquals(SendStep.Said(CloudSendText.MOBILE_NOT_ALLOWED), settled(m))
+        nothingLeft(phone)
+    }
+
+    // ------------------------------------------------------------------------------------------------------------- the app leaves the screen
+
+    @Test
+    fun leavingTheAppDuringACopyFromThePhoneStopsTheSendAndDeletesIt() {
+        val copying = CountDownLatch(1)
+        val go = CountDownLatch(1)
+        val opener = Opener().apply { phone[testId(1)] = "content://media/1" }
+        val phone = Phone().apply {
+            phoneFiles["content://media/1"] = bytesOf(1)
+            // The copy does not go through the bucket's reader, so nothing but the model can stop what it makes.
+            beforeCopy = {
+                copying.countDown()
+                go.await(30, TimeUnit.SECONDS)
+            }
+        }
+        val m = model(opener, phone, listOf(item(1)))
+        m.start()
+        assertTrue(copying.await(10, TimeUnit.SECONDS))
+        m.left()
+        assertEquals(SendStep.Said(CloudSendText.LEFT), m.step.value)
+        go.countDown()
+        Thread.sleep(300)
+        assertEquals("the copy that finished in the background is not offered", SendStep.Said(CloudSendText.LEFT), m.step.value)
+        assertNull(m.handOver())
+        nothingLeft(phone)
+    }
+
+    @Test
+    fun leavingTheAppDuringAReadOfTheBucketStopsTheSendAndDeletesIt() {
+        val asked = CountDownLatch(1)
+        val answer = CountDownLatch(1)
+        val opener = Opener().apply {
+            photos[testId(1)] = OpenResult.InMemory(bytesOf(1))
+            photos[testId(2)] = OpenResult.InMemory(bytesOf(2))
+            beforePhoto = { id ->
+                if (id == testId(2)) {
+                    asked.countDown()
+                    answer.await(30, TimeUnit.SECONDS)
+                }
+            }
         }
         val phone = Phone()
         val m = model(opener, phone, listOf(item(1), item(2)))
         m.start()
-        assertEquals(SendStep.Said(CloudSendText.MOVED_TO_MOBILE), settled(m))
+        assertTrue(asked.await(10, TimeUnit.SECONDS))
+        m.left()
+        assertEquals(SendStep.Said(CloudSendText.LEFT), m.step.value)
+        answer.countDown()
+        Thread.sleep(300)
+        assertEquals(SendStep.Said(CloudSendText.LEFT), m.step.value)
+        assertNull(m.handOver())
         nothingLeft(phone)
+    }
+
+    @Test
+    fun aSendThatIsReadyButNotHandedOverIsDeletedWhenTheAppLeaves() {
+        val opener = Opener().apply { photos[testId(1)] = OpenResult.InMemory(bytesOf(1)) }
+        val phone = Phone()
+        val m = model(opener, phone, listOf(item(1)))
+        m.start()
+        assertTrue(settled(m) is SendStep.Ready)
+        // The app is back: the sheet draws the reason, and there is nothing to open a share sheet over.
+        m.left()
+        assertEquals(SendStep.Said(CloudSendText.LEFT), m.step.value)
+        assertNull("no share sheet on return", m.handOver())
+        nothingLeft(phone)
+        m.start()
+        m.sendOnMobileData()
+        Thread.sleep(100)
+        assertEquals("and it does not start again by itself", SendStep.Said(CloudSendText.LEFT), m.step.value)
+        assertEquals(1, opener.asked.size)
+    }
+
+    @Test
+    fun onceTheShareSheetHasTheCopiesLeavingTheAppKeepsThem() {
+        val opener = Opener().apply { photos[testId(1)] = OpenResult.InMemory(bytesOf(1)) }
+        val phone = Phone()
+        val m = model(opener, phone, listOf(item(1)))
+        m.start()
+        val ready = settled(m) as SendStep.Ready
+        assertTrue(m.handOver() === ready)
+        // Choosing an app in the share sheet stops this activity: the other app must still find the copies.
+        m.left()
+        assertTrue(m.step.value === ready)
+        assertArrayEquals(bytesOf(1), ready.files.single().file.readBytes())
+    }
+
+    @Test
+    fun leavingAtTheMobileDataQuestionEndsItAndAWordAlreadySaidStays() {
+        val opener = Opener().apply { photos[testId(1)] = OpenResult.InMemory(bytesOf(1)) }
+        opener.metered = true
+        val phone = Phone()
+        val m = model(opener, phone, listOf(item(1)))
+        m.start()
+        assertTrue(settled(m) is SendStep.AskMobileData)
+        m.left()
+        assertEquals(SendStep.Said(CloudSendText.LEFT), m.step.value)
+        m.sendOnMobileData()
+        Thread.sleep(100)
+        assertTrue("the page may be covered again: yes is not taken after a return", opener.asked.none { it.second })
+        // A reason already on the sheet is not replaced, and a cancel stays a cancel.
+        val failed = model(Opener(), phone, listOf(item(2)))
+        failed.start()
+        val said = settled(failed)
+        failed.left()
+        assertEquals(said, failed.step.value)
+        val cancelled = model(opener, phone, listOf(item(1)))
+        cancelled.start()
+        settled(cancelled)
+        cancelled.cancel()
+        cancelled.left()
+        assertEquals(SendStep.Cancelled, cancelled.step.value)
+    }
+
+    @Test
+    fun aStopThatLandsDuringTheFinalMoveLeavesNoWholeCopyInTheShareFolder() {
+        val opener = Opener().apply { photos[testId(1)] = OpenResult.InMemory(bytesOf(1)) }
+        val phone = Phone()
+        // The screen's own scope, cancelled (the screen went away) at the read of the share folder that the move makes: the move itself succeeds.
+        val screen = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        val moved = CountDownLatch(1)
+        phone.onShareDirRead = {
+            if (filesUnder(phone.workDir).isNotEmpty() && moved.count == 1L) {
+                screen.cancel()
+                moved.countDown()
+            }
+        }
+        val m = CloudSendModel(opener, phone, SendChoice(listOf(item(1))), screen, Dispatchers.IO)
+        m.start()
+        assertTrue(moved.await(10, TimeUnit.SECONDS))
+        phone.onShareDirRead = {}
+        nothingLeft(phone)
+        assertFalse(m.step.value is SendStep.Ready)
     }
 
     // ------------------------------------------------------------------------------------------------------------- the limit and the room
@@ -329,11 +522,11 @@ class CloudSendModelTest {
         val many = (1..CLOUD_SEND_LIMIT.items + 1).map { item(it) }
         val m = model(opener, phone, many)
         m.start()
-        assertEquals(SendStep.Said(CloudSendText.overLimit(many.size, many.sumOf { it.sizeBytes }, CLOUD_SEND_LIMIT)), settled(m))
+        assertEquals(SendStep.Said(CloudSendText.overLimit(SendChoice(many), CLOUD_SEND_LIMIT)), settled(m))
         val heavy = listOf(item(1, video = true, size = CLOUD_SEND_LIMIT.bytes + 1))
         val big = model(opener, phone, heavy)
         big.start()
-        assertEquals(SendStep.Said(CloudSendText.overLimit(1, CLOUD_SEND_LIMIT.bytes + 1, CLOUD_SEND_LIMIT)), settled(big))
+        assertEquals(SendStep.Said(CloudSendText.overLimit(SendChoice(heavy), CLOUD_SEND_LIMIT)), settled(big))
         assertTrue(opener.asked.isEmpty())
         nothingLeft(phone)
         assertEquals("the limit the owner signed off", 30, CLOUD_SEND_LIMIT.items)
@@ -373,7 +566,8 @@ class CloudSendModelTest {
     @Test
     fun theSameFileOnThisPhoneIsCopiedFromThePhoneAndTheBucketIsNotAsked() {
         val opener = Opener().apply { phone[testId(1)] = "content://media/1" }
-        val phone = Phone(linkNow = Link.METERED).apply { phoneFiles["content://media/1"] = bytesOf(1) }
+        opener.metered = true
+        val phone = Phone().apply { phoneFiles["content://media/1"] = bytesOf(1) }
         val m = model(opener, phone, listOf(item(1)))
         m.start()
         val ready = settled(m) as SendStep.Ready
@@ -528,6 +722,20 @@ class CloudSendModelTest {
     }
 
     @Test
+    fun theDayRuleLeavesAnEmptyFolderAShareJustMadeAndTakesAnOldOne() {
+        val share = File(tmp.root, "share").apply { mkdirs() }
+        // A share from Photos makes its folder, then writes into it: the rule (which also runs when the app comes to the front) may pass in between.
+        val fresh = File(share, "123-1").apply { mkdirs() }
+        val old = File(share, "100-1").apply { mkdirs(); setLastModified(1_000) }
+        val emptied = File(share, "cloud-1-1").apply { mkdirs() }
+        File(emptied, "IMG.jpg").apply { writeBytes(ByteArray(3)); setLastModified(1_000) }
+        SharePreparer.cleanOld(share, System.currentTimeMillis())
+        assertTrue("made a moment ago: kept, so the copy can be written", fresh.isDirectory)
+        assertFalse("empty and over a day old", old.exists())
+        assertFalse("emptied by this pass", emptied.exists())
+    }
+
+    @Test
     fun aNewSendRemovesShareCopiesOverADayOld() {
         val opener = Opener().apply { photos[testId(1)] = OpenResult.InMemory(bytesOf(1)) }
         val phone = Phone()
@@ -541,14 +749,15 @@ class CloudSendModelTest {
     }
 
     @Test
-    fun noAppToTakeItDeletesTheCopiesAndSaysSo() {
+    fun aShareSheetThatCouldNotOpenDeletesTheCopiesAndSaysSo() {
         val opener = Opener().apply { photos[testId(1)] = OpenResult.InMemory(bytesOf(1)) }
         val phone = Phone()
         val m = model(opener, phone, listOf(item(1)))
         m.start()
         assertTrue(settled(m) is SendStep.Ready)
+        assertTrue(m.handOver() != null)
         m.notTaken()
-        assertEquals(SendStep.Said(CloudSendText.NO_APP), m.step.value)
+        assertEquals(SendStep.Said(CloudSendText.NO_SHEET), m.step.value)
         nothingLeft(phone)
     }
 

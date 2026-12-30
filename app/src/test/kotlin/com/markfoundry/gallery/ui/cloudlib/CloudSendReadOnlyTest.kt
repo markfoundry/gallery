@@ -78,7 +78,6 @@ class CloudSendReadOnlyTest {
         override val shareDir = File(dir, "share")
         override val workDir = File(dir, "cloud-send")
         override val stripLocation = false
-        override fun link() = link
         override fun freeBytes() = FREE
         override fun nowMs() = System.currentTimeMillis()
         override suspend fun nameOf(id: String): SendName? = library.details(id)?.let { SendName(it.name, it.mime) }
@@ -151,6 +150,22 @@ class CloudSendReadOnlyTest {
     }
 
     @Test
+    fun onMobileDataTheRealReaderRefusesBeforeAnyRequestAndWhatIsSavedGoesWithNoQuestion() {
+        val saved = ShareKit.put(rig, 1, size = 70_000)
+        val fresh = ShareKit.put(rig, 2, size = 5_000)
+        open(listOf(saved, fresh))
+        assertTrue(send(listOf(saved.entry.id)) is SendStep.Ready)
+        link = Link.METERED
+        val gets = originalGets()
+        // The saved one first: it comes with no request, so only the other is in the question.
+        assertEquals(SendStep.AskMobileData(5_000), send(listOf(saved.entry.id, fresh.entry.id)))
+        assertEquals("no request of an original on mobile data before the answer", gets, originalGets())
+        assertTrue("a send of what is saved asks nothing", send(listOf(saved.entry.id)) is SendStep.Ready)
+        assertEquals(gets, originalGets())
+        assertTrue(File(dir, "cloud-send").list().orEmpty().isEmpty())
+    }
+
+    @Test
     fun offlineWithNothingSavedSaysSoAndAsksTheBucketNothing() {
         val photo = ShareKit.put(rig, 1)
         open(listOf(photo))
@@ -173,9 +188,12 @@ class CloudSendReadOnlyTest {
             BackupRunning.global.exit()
         }
         // And the send's own code names nothing of the backup's engine, its scheduler or the restore queue.
-        for (rel in listOf("ui/cloudlib/CloudSend.kt", "ui/cloudlib/CloudSendSheet.kt")) {
+        // Nor anything that writes the bucket (a share link's maker) or runs in the background (a worker).
+        for (rel in listOf("ui/cloudlib/CloudSend.kt", "ui/cloudlib/CloudSendSheet.kt", "ui/cloudlib/CloudSendText.kt", "actions/ShareOut.kt")) {
             val code = SourceScan.code(SourceScan.files().first { it.first == rel }.second)
-            for (banned in listOf("BackupRunning", "BackupScheduler", "RestoreQueue", "BackupEngine", "stopBackup")) assertFalse("$rel names $banned", code.contains(banned))
+            for (banned in listOf("BackupRunning", "BackupScheduler", "RestoreQueue", "BackupEngine", "stopBackup", "WorkManager", "Worker", "ShareMaker", "ShareTools", "ShareSheetParts")) {
+                assertFalse("$rel names $banned", code.contains(banned))
+            }
         }
     }
 

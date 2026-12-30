@@ -7,7 +7,6 @@ import com.markfoundry.gallery.actions.ShareText
 import com.markfoundry.sealedbucket.backup.cloud.CloudWhy
 import com.markfoundry.sealedbucket.backup.cloud.library.ChunkSourceException
 import com.markfoundry.sealedbucket.backup.cloud.library.LibraryRows
-import com.markfoundry.sealedbucket.backup.cloud.library.Link
 import com.markfoundry.sealedbucket.backup.cloud.library.OpenResult
 import com.markfoundry.sealedbucket.backup.cloud.library.OpenWhy
 import com.markfoundry.sealedbucket.backup.cloud.library.OriginalOpener
@@ -22,7 +21,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.ensureActive
-import kotlinx.coroutines.isActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -48,7 +46,13 @@ data class SendItem(val id: String, val isVideo: Boolean, val sizeBytes: Long)
  * is off for it in the viewer (a covered page), and in the grid, where its tile is blurred: it is sent from its own page once that is shown. An item
  * the last backup check found missing is left out as Restore leaves it out.
  */
-class SendChoice(val items: List<SendItem>, val privateLeftOut: Int = 0, val lostLeftOut: Int = 0) {
+class SendChoice(
+    val items: List<SendItem>,
+    val privateLeftOut: Int = 0,
+    val lostLeftOut: Int = 0,
+    /** Asked from the viewer's page of the item, where a covered page can be shown; false from the grid, where a tile cannot. */
+    val onPage: Boolean = false,
+) {
     val bytes: Long get() = items.sumOf { it.sizeBytes }
 
     companion object {
@@ -71,8 +75,8 @@ class SendChoice(val items: List<SendItem>, val privateLeftOut: Int = 0, val los
 
         /** The viewer's page of [id]: [covered] as the viewer covers it now ([CloudVeil.covers]); a private page that was shown is sent. */
         fun ofPage(id: String, facts: ViewerFacts?, covered: Boolean): SendChoice = when {
-            facts == null || facts.lost -> SendChoice(emptyList(), lostLeftOut = 1)
-            covered -> SendChoice(emptyList(), privateLeftOut = 1)
+            facts == null || facts.lost -> SendChoice(emptyList(), lostLeftOut = 1, onPage = true)
+            covered -> SendChoice(emptyList(), privateLeftOut = 1, onPage = true)
             else -> SendChoice(listOf(SendItem(id, facts.isVideo, facts.sizeBytes)))
         }
     }
@@ -88,8 +92,6 @@ interface SendPhone {
 
     /** "Remove location when sharing" (Settings > Privacy). */
     val stripLocation: Boolean
-
-    fun link(): Link
 
     /** Free space of the cache's volume now. */
     fun freeBytes(): Long
@@ -115,7 +117,10 @@ class SentFile(val file: File, val mime: String, val isVideo: Boolean)
 sealed interface SendStep {
     data object Checking : SendStep
 
-    /** On mobile data: asked once, with what would be fetched. Nothing was fetched yet. */
+    /**
+     * The reader needs a request and the phone is on mobile data, which this send was not allowed: asked with the most that would be fetched ([bytes]:
+     * the items not ready yet that are not this phone's own; what Saved copies keeps of them is not fetched). No request was made on mobile data.
+     */
     data class AskMobileData(val bytes: Long) : SendStep
 
     /** Item [index] (from 1) of [count] is being fetched or copied; [doneBytes] of [totalBytes] over the whole send. */
@@ -131,6 +136,9 @@ sealed interface SendStep {
     data object Cancelled : SendStep
 }
 
+/** The mobile data question, raised where the reader refused: [bytes] as [SendStep.AskMobileData]. */
+private class NeedsMobileData(val bytes: Long) : Exception()
+
 /** Why a Send stopped: a reason of the bucket's readers, with what goes beside it. */
 class SendFailure(val why: OpenWhy, val refused: CloudWhy? = null, val needBytes: Long = 0) : Exception()
 
@@ -140,7 +148,9 @@ class SendFailure(val why: OpenWhy, val refused: CloudWhy? = null, val needBytes
  * of the backup's engine and takes no lock of it: a backup or a restore goes on beside it.
  *
  * - The same file on this phone is copied from the phone, and what Saved copies keeps is read from there by the reader: neither is fetched again.
- * - Unmetered by default; on mobile data the question is asked once, before anything is fetched. Offline says so and stops: nothing is queued.
+ * - Unmetered by default: the reader refuses a request on mobile data before it is made, and the question is asked then (never for what the
+ *   phone or Saved copies already holds). Offline says so and stops: nothing is queued.
+ * - The app leaving the screen ([left]) stops it and deletes its copies, unless they were handed to the share sheet already ([handOver]).
  * - All or nothing: a failure or Cancel deletes every copy made so far. A copy is written under [SendPhone.workDir] and moves into the share folder
  *   only when the whole send is ready, so a process that ends mid-way leaves nothing another app can be given ([CloudSendFiles.sweepLeft] at the next start).
  */
@@ -159,8 +169,14 @@ class CloudSendModel(
     /** The folder the copies are being written into now, so Cancel can delete it without waiting for a read in flight to end. */
     @Volatile private var working: File? = null
 
-    /** The phone's own file of an item, found once ([OriginalOpener.onPhone] asks nothing of the bucket). */
-    private var onPhone: Map<String, String> = emptyMap()
+    /** The phone's own file of an item ([OriginalOpener.onPhone] asks nothing of the bucket); one that could not be read is taken out. */
+    private val onPhone = java.util.concurrent.ConcurrentHashMap<String, String>()
+
+    /** Cancel or [left]: nothing a run says or makes after it counts. */
+    @Volatile private var stopped = false
+
+    /** The copies were given to the share sheet ([handOver]): they are the other app's to read now, and leaving the app no longer deletes them. */
+    @Volatile private var handed = false
 
     fun start() = launch(allowMetered = false)
 
@@ -170,7 +186,31 @@ class CloudSendModel(
     }
 
     /** Cancel: the fetch stops and what was written goes. Also the sheet closing by any way. */
-    fun cancel() {
+    fun cancel() = stop { now -> if (now is SendStep.Said) now else SendStep.Cancelled }
+
+    /**
+     * The app left the screen (the activity stopped). Unless the copies were handed over already, the send ends as Cancel ends it, whatever it was
+     * doing: a copy from the phone and a read that already ended do not go through the visit's reader, so its closing does not stop them, and a page
+     * shown when Send was tapped is covered again by the time the app is back. The sheet then says why, not a share sheet nobody asked the lock for.
+     */
+    fun left() {
+        if (handed) return
+        stop { now -> if (now is SendStep.Said || now === SendStep.Cancelled) now else SendStep.Said(CloudSendText.LEFT) }
+    }
+
+    /**
+     * The screen is about to open the share sheet over a send that is ready: the copies, or null when there is nothing to hand over now (the app
+     * left meanwhile, or Cancel). Call on the main thread right before `startActivity`; from then on [left] keeps the copies.
+     */
+    fun handOver(): SendStep.Ready? {
+        // After a stop the step is never Ready, so this one check is the whole rule.
+        val ready = _step.value as? SendStep.Ready ?: return null
+        handed = true
+        return ready
+    }
+
+    private fun stop(end: (SendStep) -> SendStep) {
+        stopped = true
         val running = job
         job = null
         running?.cancel()
@@ -178,19 +218,21 @@ class CloudSendModel(
         // At once, off the caller's thread: a photo's request in flight ends by itself (one window at most), and its bytes are then written nowhere.
         val gone = listOfNotNull(working, (now as? SendStep.Ready)?.folder)
         if (gone.isNotEmpty()) Thread({ gone.forEach(CloudSendFiles::delete) }, "cloud-send-cancel").apply { isDaemon = true }.start()
-        if (now !is SendStep.Said) _step.value = SendStep.Cancelled
+        _step.value = end(now)
     }
 
-    /** What a run says: never over a cancel (a progress line or an end that comes in after it changes nothing). */
-    private fun say(step: SendStep) = _step.update { if (it === SendStep.Cancelled) it else step }
+    /** What a run says: never over a stop (a progress line or an end that comes in after it changes nothing). */
+    private fun say(step: SendStep) = _step.update { if (stopped) it else step }
 
-    /** No app took the copies (no share sheet could open): they go now, and the sheet says so. */
+    /** The share sheet could not be opened: the copies go now, and the sheet says so. */
     fun notTaken() {
         (_step.value as? SendStep.Ready)?.let { CloudSendFiles.delete(it.folder) }
-        _step.value = SendStep.Said(CloudSendText.NO_APP)
+        handed = false
+        _step.value = SendStep.Said(CloudSendText.NO_SHEET)
     }
 
     private fun launch(allowMetered: Boolean) {
+        if (stopped) return
         job?.cancel()
         // At once, on the caller's thread: a second tap finds no question to answer.
         say(SendStep.Checking)
@@ -199,16 +241,13 @@ class CloudSendModel(
                 run(allowMetered)
             } catch (e: CancellationException) {
                 throw e
+            } catch (e: NeedsMobileData) {
+                SendStep.AskMobileData(e.bytes)
             } catch (e: SendFailure) {
-                SendStep.Said(CloudSendText.failed(e.why, e.refused, e.needBytes, choice.items.size))
-            }
-            // Cancelled as the last copy became whole: the copies go, and nothing is shown.
-            if (!coroutineContext.isActive) {
-                (end as? SendStep.Ready)?.let { withContext(NonCancellable + io) { CloudSendFiles.delete(it.folder) } }
-                return@launch
+                SendStep.Said(CloudSendText.failed(e.why, e.refused, e.needBytes, choice))
             }
             say(end)
-            // Cancelled between the two lines above: the copies are not offered, so they go.
+            // Stopped as the last copy became whole: the copies are not offered, so they go.
             if (end is SendStep.Ready && _step.value !== end) withContext(NonCancellable + io) { CloudSendFiles.delete(end.folder) }
         }
     }
@@ -216,18 +255,17 @@ class CloudSendModel(
     private suspend fun run(allowMetered: Boolean): SendStep {
         val items = choice.items
         if (items.isEmpty()) return SendStep.Said(CloudSendText.nothing(choice))
-        if (items.size > limit.items || choice.bytes > limit.bytes) return SendStep.Said(CloudSendText.overLimit(items.size, choice.bytes, limit))
-        if (!allowMetered) onPhone = items.mapNotNull { item -> originals.onPhone(item.id)?.let { item.id to it } }.toMap()
+        if (items.size > limit.items || choice.bytes > limit.bytes) return SendStep.Said(CloudSendText.overLimit(choice, limit))
+        if (!allowMetered) for (item in items) originals.onPhone(item.id)?.let { onPhone[item.id] = it }
         val need = choice.bytes + limit.reserveBytes - withContext(io) { phone.freeBytes() }
         if (need > 0) return SendStep.Said(CloudSendText.noRoom(need, items.size))
-        val fromBucket = items.filter { it.id !in onPhone }.sumOf { it.sizeBytes }
-        // Asked once, before the first request, with what may be fetched (what Saved copies keeps of it is not fetched again).
-        if (fromBucket > 0 && !allowMetered && phone.link() == Link.METERED) return SendStep.AskMobileData(fromBucket)
         return make(items, allowMetered)
     }
 
     private suspend fun make(items: List<SendItem>, allowMetered: Boolean): SendStep {
         val work = CloudSendFiles.newFolder(phone.workDir, phone.nowMs())
+        // Where the whole copies go: known before the move, so a stop that lands during or just after it still finds them.
+        val shared = File(phone.shareDir, work.name)
         var kept = false
         working = work
         try {
@@ -251,14 +289,19 @@ class CloudSendModel(
                     if (!own.mkdirs()) throw SendFailure(OpenWhy.NO_ROOM)
                     File(own, SharePreparer.safeName(named?.name ?: CloudSendFiles.fallbackName(n, item.isVideo)))
                 }
-                fetch(item, file, allowMetered, progress)
+                try {
+                    fetch(item, file, allowMetered, progress)
+                } catch (e: SendFailure) {
+                    // The reader refuses before a request on mobile data: what is ready so far came with no request. The question, with the rest.
+                    if (e.why != OpenWhy.NEEDS_METERED || allowMetered) throw e
+                    throw NeedsMobileData(items.drop(n).filter { !onPhone.containsKey(it.id) }.sumOf { it.sizeBytes })
+                }
                 if (phone.stripLocation) went += withContext(io) { SharePreparer.stripCopy(file) { phone.platformSaysNoLocation(it, item.isVideo) } } to item.isVideo
                 made += SentFile(file, mime, item.isVideo)
                 before += item.sizeBytes
             }
             coroutineContext.ensureActive()
             // Whole: the folder moves into what the file provider exposes in one step (the same volume), and the copies are found under it.
-            val shared = File(phone.shareDir, work.name)
             val moved = withContext(io) { phone.shareDir.mkdirs(); work.renameTo(shared) }
             if (!moved) throw SendFailure(OpenWhy.NO_ROOM)
             kept = true
@@ -266,7 +309,12 @@ class CloudSendModel(
         } finally {
             // A failure, Cancel or the screen left: nothing of this send stays.
             working = null
-            if (!kept) withContext(NonCancellable + io) { CloudSendFiles.delete(work) }
+            if (!kept) {
+                withContext(NonCancellable + io) {
+                    CloudSendFiles.delete(work)
+                    CloudSendFiles.delete(shared)
+                }
+            }
         }
     }
 
@@ -277,8 +325,11 @@ class CloudSendModel(
             progress(item.sizeBytes)
             return
         }
-        // The phone's copy could not be read: the bucket's, under the same network rule (it was not counted for the mobile data question).
-        if (uri != null) withContext(io) { to.delete() }
+        // The phone's copy could not be read: the bucket's, under the same network rule, and counted as the bucket's from here on.
+        if (uri != null) {
+            onPhone.remove(item.id)
+            withContext(io) { to.delete() }
+        }
         if (item.isVideo) video(item, to, allowMetered, progress) else photo(item, to, allowMetered, progress)
     }
 

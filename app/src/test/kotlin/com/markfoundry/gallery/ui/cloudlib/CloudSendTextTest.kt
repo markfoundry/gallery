@@ -1,6 +1,7 @@
 package com.markfoundry.gallery.ui.cloudlib
 
 import com.markfoundry.gallery.SourceScan
+import com.markfoundry.gallery.actions.ShareOut
 import com.markfoundry.gallery.settings.PrivacyReport
 import com.markfoundry.sealedbucket.backup.cloud.CloudWhy
 import com.markfoundry.sealedbucket.backup.cloud.library.OpenWhy
@@ -17,16 +18,20 @@ class CloudSendTextTest {
 
     @Test
     fun theMobileDataQuestionSaysTheSizeInWords() {
-        assertEquals("About 120 MB over mobile data. Send anyway?", CloudSendText.askMobileData(120_000_000, uk))
+        assertEquals("Up to 120 MB over mobile data. Send anyway?", CloudSendText.askMobileData(120_000_000, uk))
     }
 
     @Test
-    fun theLimitSaysWhatOneSendTakesAndWhatWasChosen() {
+    fun theLimitSaysWhatOneSendTakesAndWhatThisOneWouldBe() {
+        val many = SendChoice((1..42).map { SendItem(testId(it), false, if (it == 1) 1_200_000_000L - 41 else 1) })
+        // What the send would hold, not "what you chose": private and missing items were left out before the count.
+        assertEquals("One send takes up to 30 items and 500 MB. This one would be 42 items, 1.2 GB. Choose fewer and send again.", CloudSendText.overLimit(many, CLOUD_SEND_LIMIT, uk))
+        // One item has nothing fewer to choose: it is told what does work.
         assertEquals(
-            "One send takes up to 30 items and 500 MB. You chose 42 items, 1.2 GB. Choose fewer and send again.",
-            CloudSendText.overLimit(42, 1_200_000_000, CLOUD_SEND_LIMIT, uk),
+            "One send takes up to 500 MB, and this video is 600 MB. Restore it to this phone and share it from there.",
+            CloudSendText.overLimit(SendChoice(listOf(SendItem(testId(1), true, 600_000_000))), CLOUD_SEND_LIMIT, uk),
         )
-        assertTrue(CloudSendText.overLimit(1, 600_000_000, CLOUD_SEND_LIMIT, uk).contains("You chose 1 item, 600 MB."))
+        assertTrue(CloudSendText.overLimit(SendChoice(listOf(SendItem(testId(1), false, 600_000_000))), CLOUD_SEND_LIMIT, uk).contains("this photo is 600 MB"))
     }
 
     @Test
@@ -39,7 +44,7 @@ class CloudSendTextTest {
         assertEquals(CloudSendText.DAMAGED_MANY, say(OpenWhy.DAMAGED, count = 2))
         assertEquals(CloudSendText.MISSING_ONE, say(OpenWhy.MISSING))
         assertEquals(CloudSendText.MISSING_MANY, say(OpenWhy.MISSING, count = 2))
-        assertEquals(CloudSendText.MOVED_TO_MOBILE, say(OpenWhy.NEEDS_METERED))
+        assertEquals(CloudSendText.MOBILE_NOT_ALLOWED, say(OpenWhy.NEEDS_METERED))
         assertEquals(CloudSendText.LEFT, say(OpenWhy.CLOSED))
         assertEquals(CloudSendText.REFUSED, say(OpenWhy.REFUSED))
         assertEquals(CloudSendText.WRONG_CODE, say(OpenWhy.REFUSED, CloudWhy.WRONG_CODE))
@@ -86,8 +91,11 @@ class CloudSendTextTest {
 
     @Test
     fun whatIsLeftOutIsSaid() {
-        assertEquals(CloudSendText.PRIVATE_ONE, CloudSendText.nothing(SendChoice(emptyList(), privateLeftOut = 1)))
+        // A grid tile cannot be shown where it is: the grid says where to go. A covered page can.
+        assertEquals("This item is private. Open it and show it, then send it from there.", CloudSendText.nothing(SendChoice(emptyList(), privateLeftOut = 1)))
+        assertEquals("This item is private. Show it first, then send it.", CloudSendText.nothing(SendChoice.ofPage(testId(1), ViewerFacts.GONE.copy(lost = false, isPrivate = true), covered = true)))
         assertEquals("These items are private. Open one and show it, then send it from there.", CloudSendText.nothing(SendChoice(emptyList(), privateLeftOut = 3)))
+        assertEquals("The share sheet could not be opened. Nothing was sent.", CloudSendText.NO_SHEET)
         assertEquals(CloudViewerText.MISSING, CloudSendText.nothing(SendChoice(emptyList(), lostLeftOut = 1)))
         assertEquals(CloudSendText.NONE_LEFT, CloudSendText.nothing(SendChoice(emptyList(), privateLeftOut = 1, lostLeftOut = 1)))
         assertEquals("1 private item was left out. Open it and show it to send it.", CloudSendText.privateLeftOut(1))
@@ -105,13 +113,23 @@ class CloudSendTextTest {
         for (c in constants) assertTrue("not on the list: $c", words.contains(c))
         for (said in listOf(
             CloudSendText.askMobileData(120_000_000, uk),
-            CloudSendText.overLimit(42, 1_200_000_000, CLOUD_SEND_LIMIT, uk),
+            CloudSendText.overLimit(SendChoice((1..42).map { SendItem(testId(it), false, if (it == 1) 1_200_000_000L - 41 else 1) }), CLOUD_SEND_LIMIT, uk),
+            CloudSendText.overLimit(SendChoice(listOf(SendItem(testId(1), true, 600_000_000))), CLOUD_SEND_LIMIT, uk),
             CloudSendText.failed(OpenWhy.NO_ROOM, null, 120_000_000, 1, uk),
             CloudSendText.privateLeftOut(2),
-            CloudSendText.nothing(SendChoice(emptyList(), privateLeftOut = 3)),
         )) assertTrue("not on the list: $said", words.contains(said))
-        assertFalse(doc.contains('—'))
-        assertFalse(source.contains('—'))
+        assertFalse(doc.contains('\u2014'))
+        assertFalse(source.contains('\u2014'))
+    }
+
+    /** The clip of a send names every address, the first and each of the others, in order: the read grant covers what the clip names. */
+    @Test
+    fun theClipHoldsEveryAddressOfASend() {
+        for (n in listOf(1, 2, 3, 30)) {
+            val uris = (1..n).map { "content://x/$it" }
+            val clip = ShareOut.clipOf(uris, { mutableListOf(it) }) { c, u -> c += u }
+            assertEquals(uris, clip)
+        }
     }
 
     /** Settings > Privacy lists both folders a send uses, where they are, that they hold decrypted copies and when those go. */
@@ -141,7 +159,20 @@ class CloudSendTextTest {
         assertTrue(grid.contains("ToolbarAction(CloudSendText.SEND, Icons.Outlined.Share, { sending = SendChoice.ofRows(tiles.rows, selection.ids.mapNotNull(tiles::idOf)) }, enabled = page.selectEnabled && count > 0)"))
         // The hand-off: both kinds of send, a clip of every address and the read grant, in the one place every share goes through.
         val out = code("actions/ShareOut.kt")
-        for (needed in listOf("Intent.ACTION_SEND_MULTIPLE", "Intent.ACTION_SEND", "Intent.EXTRA_STREAM", "Intent.FLAG_GRANT_READ_URI_PERMISSION", "addItem(ClipData.Item(it))")) assertTrue(needed, out.contains(needed))
+        for (needed in listOf(
+            "Intent.ACTION_SEND_MULTIPLE", "Intent.ACTION_SEND", "Intent.EXTRA_STREAM", "addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)",
+            "clipData = clipOf(uris, { ClipData.newUri(context.contentResolver, null, it) }) { clip, uri -> clip.addItem(ClipData.Item(uri)) }",
+        )) assertTrue(needed, out.contains(needed))
+        // The phone's own file is read as a share from Photos reads it: the original bytes, location and all.
+        assertTrue(code("ui/cloudlib/CloudSendSheet.kt").contains("openInputStream(ShareOut.readUri(app, Uri.parse(uri)))"))
+        assertTrue(code("actions/MediaActions.kt").contains("private fun readUri(item: MediaItem): Uri = ShareOut.readUri(context, item.uri)"))
+        // A page's facts are only ever the answer for its own id (a swipe does not leave the last page's private flag and size on the next).
+        assertTrue(viewer.contains("return read?.takeIf { it.id == id }?.let { ViewerFacts.of(it.entry, folders) ?: ViewerFacts.GONE }"))
+        // Leaving the app stops a send, and the share sheet opens only over what the model hands over at that moment.
+        val sheet = code("ui/cloudlib/CloudSendSheet.kt")
+        assertTrue(sheet.contains("LifecycleEventEffect(Lifecycle.Event.ON_STOP) { model.left() }"))
+        assertTrue(sheet.contains("val ready = model.handOver() ?: return@LaunchedEffect\n        if (openSendSheet(context, ready)) {"))
+        assertEquals("the one place the share sheet is opened from", 2, sheet.split("openSendSheet(").size - 1)
         assertTrue(code("ui/cloudlib/CloudSendSheet.kt").contains("ShareOut.chooser(context, uris, CloudSendFiles.mimeOf(ready.files), ready.note)"))
         assertTrue(code("actions/MediaActions.kt").contains("ShareOut.chooser("))
         // And the half-made copies of a process that ended go at the next start; the day rule is asked each time the app comes to the front.

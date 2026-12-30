@@ -32,16 +32,16 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.markfoundry.gallery.actions.ShareOut
-import com.markfoundry.gallery.backup.cloud.library.DeviceLink
 import com.markfoundry.gallery.log.Log
 import com.markfoundry.gallery.ui.components.dot.LinearProgressIndicator
 import com.markfoundry.gallery.ui.components.dot.ModalBottomSheet
 import com.markfoundry.gallery.ui.components.dot.dotCase
 import com.markfoundry.gallery.ui.theme.Spacing
 import com.markfoundry.sealedbucket.backup.cloud.library.CloudLibrary
-import com.markfoundry.sealedbucket.backup.cloud.library.Link
 import java.io.File
 
 /** The phone's side of a Send over the visit's [library]: the cache, the network now, the list's names and the phone's own files. */
@@ -52,16 +52,15 @@ fun phoneSendParts(context: Context, library: CloudLibrary, stripLocation: Boole
         override val workDir = File(app.cacheDir, CloudSendFiles.WORK_DIR)
         override val stripLocation = stripLocation
 
-        override fun link(): Link = DeviceLink.now(app)
-
         override fun freeBytes(): Long = app.cacheDir.usableSpace
 
         override fun nowMs(): Long = System.currentTimeMillis()
 
         override suspend fun nameOf(id: String): SendName? = library.details(id)?.let { SendName(it.name, it.mime) }
 
+        // The original bytes, as a share from Photos reads them: the location stays unless "Remove location when sharing" takes it out below.
         override fun copyPhone(uri: String, to: File): Boolean =
-            app.contentResolver.openInputStream(Uri.parse(uri))?.use { input -> to.outputStream().use { input.copyTo(it, COPY_BUFFER) } } != null
+            app.contentResolver.openInputStream(ShareOut.readUri(app, Uri.parse(uri)))?.use { input -> to.outputStream().use { input.copyTo(it, COPY_BUFFER) } } != null
 
         override fun platformSaysNoLocation(file: File, isVideo: Boolean): Boolean = ShareOut.platformSaysNoLocation(file, isVideo)
     }
@@ -94,10 +93,15 @@ fun CloudSendSheet(library: CloudLibrary, choice: SendChoice, stripLocation: Boo
         model.cancel()
         onDismiss()
     }
-    // Left with the copies half made (the screen under the sheet went away): the same as Cancel. A send handed over keeps its copies.
-    DisposableEffect(model) { onDispose { if (model.step.value !is SendStep.Ready) model.cancel() } }
+    // The screen under the sheet went away with the copies not handed over: the same as Cancel (after a hand-over it changes nothing they need).
+    DisposableEffect(model) { onDispose { model.left() } }
+    // The app left the screen (Home, another app, the screen off): the send stops and its copies go, unless the share sheet has them already.
+    // A page that was shown is covered again by the time the app is back, so nothing made meanwhile may be offered then.
+    LifecycleEventEffect(Lifecycle.Event.ON_STOP) { model.left() }
     LaunchedEffect(step) {
-        val ready = step as? SendStep.Ready ?: return@LaunchedEffect
+        if (step !is SendStep.Ready) return@LaunchedEffect
+        // Asked of the model at the moment of the hand-over, not of the step drawn: null when the app left meanwhile.
+        val ready = model.handOver() ?: return@LaunchedEffect
         if (openSendSheet(context, ready)) {
             // A toast shows over the share sheet, where the sheet's own words would be hidden.
             val said = listOfNotNull(ready.note, choice.privateLeftOut.takeIf { it > 0 }?.let(CloudSendText::privateLeftOut))

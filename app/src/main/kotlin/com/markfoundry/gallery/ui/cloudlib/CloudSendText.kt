@@ -14,11 +14,11 @@ object CloudSendText {
     const val CLOSE = "Close"
     const val KEEP_OPEN = "Keep the app open until the share sheet shows."
     const val NOTHING_SENT = "Nothing was sent."
-    const val NO_APP = "No app on this phone can take this. $NOTHING_SENT"
+    const val NO_SHEET = "The share sheet could not be opened. $NOTHING_SENT"
     const val OFFLINE_ONE = "The phone is offline. Connect to the internet to send this. $NOTHING_SENT"
     const val OFFLINE_MANY = "The phone is offline. Connect to the internet to send these. $NOTHING_SENT"
     const val UNREACHABLE = "Could not reach the bucket. $NOTHING_SENT"
-    const val MOVED_TO_MOBILE = "The phone moved to mobile data before this was ready. $NOTHING_SENT"
+    const val MOBILE_NOT_ALLOWED = "Mobile data was not allowed for this send. $NOTHING_SENT"
     const val LEFT = "The app left the screen before this was ready. $NOTHING_SENT"
     const val REFUSED = "The bucket cannot be used now. Open Back up to see why. $NOTHING_SENT"
     const val WRONG_CODE = "This does not open with the recovery code on this phone: the bucket holds another backup. $NOTHING_SENT"
@@ -26,11 +26,16 @@ object CloudSendText {
     const val DAMAGED_MANY = "One of these does not pass its check. It may be damaged, or not from this backup. $NOTHING_SENT"
     const val MISSING_ONE = "This file is not in the bucket any more. $NOTHING_SENT"
     const val MISSING_MANY = "One of these is not in the bucket any more. $NOTHING_SENT"
-    const val PRIVATE_ONE = "This item is private. Show it first, then send it."
+    const val PRIVATE_PAGE = "This item is private. Show it first, then send it."
+    const val PRIVATE_TILE = "This item is private. Open it and show it, then send it from there."
+    const val PRIVATE_TILES = "These items are private. Open one and show it, then send it from there."
     const val NONE_LEFT = "None of these can be sent."
 
-    /** The question on mobile data, asked once: "About 120 MB over mobile data. Send anyway?" */
-    fun askMobileData(bytes: Long, locale: Locale = Locale.getDefault()): String = "About ${SizeFormat.bytes(bytes, locale)} over mobile data. Send anyway?"
+    /**
+     * The question on mobile data: "Up to 120 MB over mobile data. Send anyway?" The size is the most that would be fetched (what Saved copies
+     * keeps of it is not), so it is never said as what will be.
+     */
+    fun askMobileData(bytes: Long, locale: Locale = Locale.getDefault()): String = "Up to ${SizeFormat.bytes(bytes, locale)} over mobile data. Send anyway?"
 
     /** The sheet's title: "Send 1 photo", "Send 3 items". */
     fun title(choice: SendChoice): String {
@@ -61,9 +66,18 @@ object CloudSendText {
     /** 0 to 1 for the bar. */
     fun fraction(step: SendStep.Getting): Float = if (step.totalBytes <= 0) 0f else (step.doneBytes.coerceIn(0, step.totalBytes).toFloat() / step.totalBytes)
 
-    /** Over the limit of one send: nothing is fetched. */
-    fun overLimit(count: Int, bytes: Long, limit: SendLimit, locale: Locale = Locale.getDefault()): String =
-        "One send takes up to ${limit.items} items and ${SizeFormat.bytes(limit.bytes, locale)}. You chose $count ${if (count == 1) "item" else "items"}, ${SizeFormat.bytes(bytes, locale)}. Choose fewer and send again."
+    /**
+     * Over the limit of one send: nothing is fetched. The numbers are what the send would hold (private and missing items are left out before
+     * it is counted, so it is not called what was chosen). One item over the size has nothing fewer to choose: it is restored and shared from Photos.
+     */
+    fun overLimit(choice: SendChoice, limit: SendLimit, locale: Locale = Locale.getDefault()): String {
+        val one = choice.items.singleOrNull()
+        return if (one != null) {
+            "One send takes up to ${SizeFormat.bytes(limit.bytes, locale)}, and this ${if (one.isVideo) "video" else "photo"} is ${SizeFormat.bytes(one.sizeBytes, locale)}. Restore it to this phone and share it from there."
+        } else {
+            "One send takes up to ${limit.items} items and ${SizeFormat.bytes(limit.bytes, locale)}. This one would be ${choice.items.size} items, ${SizeFormat.bytes(choice.bytes, locale)}. Choose fewer and send again."
+        }
+    }
 
     /** Not enough free space for the copies: said before anything is fetched, or when the phone filled meanwhile. */
     fun noRoom(needBytes: Long, count: Int, locale: Locale = Locale.getDefault()): String =
@@ -76,16 +90,22 @@ object CloudSendText {
 
     /** Nothing of the choice can be sent. */
     fun nothing(choice: SendChoice): String = when {
-        choice.privateLeftOut == 1 && choice.lostLeftOut == 0 -> PRIVATE_ONE
-        choice.privateLeftOut > 0 && choice.lostLeftOut == 0 -> "These items are private. Open one and show it, then send it from there."
+        // A covered page can be shown where it is; a grid tile cannot, so the grid says where to go.
+        choice.privateLeftOut == 1 && choice.lostLeftOut == 0 -> if (choice.onPage) PRIVATE_PAGE else PRIVATE_TILE
+        choice.privateLeftOut > 0 && choice.lostLeftOut == 0 -> PRIVATE_TILES
         choice.lostLeftOut == 1 && choice.privateLeftOut == 0 -> CloudViewerText.MISSING
         else -> NONE_LEFT
     }
 
-    /** Why a send that began stopped. [count]: how many items it was making ready. */
+    /** Why a send of [choice] that began stopped. */
+    fun failed(why: OpenWhy, refused: CloudWhy?, needBytes: Long, choice: SendChoice, locale: Locale = Locale.getDefault()): String =
+        failed(why, refused, needBytes, choice.items.size, locale)
+
+    /** [count]: how many items it was making ready. */
     fun failed(why: OpenWhy, refused: CloudWhy?, needBytes: Long, count: Int, locale: Locale = Locale.getDefault()): String = when (why) {
         OpenWhy.OFFLINE -> if (count == 1) OFFLINE_ONE else OFFLINE_MANY
-        OpenWhy.NEEDS_METERED -> MOVED_TO_MOBILE
+        // The model asks the mobile data question for this one; here only if the reader refuses after the answer was yes.
+        OpenWhy.NEEDS_METERED -> MOBILE_NOT_ALLOWED
         OpenWhy.UNREACHABLE -> UNREACHABLE
         OpenWhy.DAMAGED -> if (count == 1) DAMAGED_ONE else DAMAGED_MANY
         OpenWhy.MISSING -> if (count == 1) MISSING_ONE else MISSING_MANY
