@@ -25,11 +25,6 @@ html:text/html; charset=utf-8'
 NL='
 '
 
-# Exactly what the viewer ships, and nothing else: these folders, these top-level files, and viewer-config.json (written below).
-# dev/, tests, notes, a README and anything new that is not named here is never uploaded.
-# (Folders: assets, lib, app. Top-level files, pages last: sw.js, library.html, index.html, and the icons favicon.ico, favicon.svg,
-# favicon.png, apple-touch-icon.png. They are spelled out in the loops below.)
-
 content_type() {
   _ext=${1##*.}
   _line=$(printf '%s\n' "$TYPES" | sed -n "s/^$_ext://p")
@@ -39,22 +34,23 @@ content_type() {
 
 need_profile
 
-VIEWER_DIR=${GALLERY_VIEWER_DIR:-$HERE/../viewer}
+# The viewer to upload: GALLERY_VIEWER_DIR, or else the host app's web/viewer beside the package (the gallery app holds the package
+# as sealed-bucket/). The package on its own has no viewer, so there the variable is required.
+if [ -n "${GALLERY_VIEWER_DIR:-}" ]; then
+  VIEWER_DIR=$GALLERY_VIEWER_DIR
+else
+  _host=$(cd "$HERE/../.." && pwd)/web/viewer
+  [ -d "$_host" ] || die "GALLERY_VIEWER_DIR is not set and there is no host app's viewer at $_host: set GALLERY_VIEWER_DIR to the viewer folder to upload"
+  VIEWER_DIR=$(cd "$_host" && pwd)
+fi
 [ -f "$VIEWER_DIR/index.html" ] || die "no viewer found: expected $VIEWER_DIR/index.html (set GALLERY_VIEWER_DIR to another folder)"
+say "Viewer: $VIEWER_DIR"
 
-# The list of files to upload, in the order to upload them: modules and styles first, the pages last, so that nobody gets a new
-# page with old modules. Files that are hidden, tests or notes are not part of the viewer, even inside these folders. A folder that
-# is a link is followed (in the app's tree lib is a link to the package's js/lib, and a folder not read would be removed from the
-# bucket below); a link inside a folder is not, so nothing from outside the viewer is published.
+# Exactly what the viewer ships (viewer_files in common.sh), and viewer-config.json (written below). The list is checked before any
+# AWS call: whatever the bucket holds that is not on it is removed in step 5.
+_files=$(viewer_files "$VIEWER_DIR")
 make_work_dir
-: > "$WORK/files.txt"
-for _dir in assets lib app; do
-  [ -d "$VIEWER_DIR/$_dir" ] || continue
-  ( cd "$VIEWER_DIR" && find -H "$_dir" -type f ! -name '.*' ! -name '*.md' ! -name '*.test.*' | LC_ALL=C sort ) >> "$WORK/files.txt"
-done
-for _file in favicon.ico favicon.svg favicon.png apple-touch-icon.png sw.js library.html index.html; do
-  [ -f "$VIEWER_DIR/$_file" ] && printf '%s\n' "$_file" >> "$WORK/files.txt"
-done
+printf '%s\n' "$_files" > "$WORK/files.txt"
 while IFS= read -r _file; do
   case ${_file##*/} in *.*) ;; *) die "a viewer file without an extension: $_file" ;; esac
   content_type "$_file" >/dev/null

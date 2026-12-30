@@ -20,13 +20,14 @@ const VIEWER_FILES = {
   stays: ['viewer-config.json', 'dev/serve.mjs', 'dev/seed.mjs', 'test/viewer.test.mjs', 'lib/a.test.mjs', 'app/.hidden.js', 'README.md', 'lib/README.md', 'notes.txt', 'style.css', 'new-tool.mjs'],
 };
 
-function rig() {
+/** A rig with `host: true` is laid out as the package inside a host app: the service in pkg/service, the app's viewer in web/viewer. */
+function rig({ host = false } = {}) {
   mkdirSync(scratch, { recursive: true });
   const root = mkdtempSync(join(scratch, 'scripts-'));
   const bin = join(root, 'bin');
   const fakeDir = join(root, 'fake');
-  const viewer = join(root, 'viewer');
-  const svc = join(root, 'service');
+  const viewer = join(root, host ? 'web/viewer' : 'viewer');
+  const svc = join(root, host ? 'pkg/service' : 'service');
   for (const d of [bin, fakeDir, svc, viewer]) mkdirSync(d, { recursive: true });
   for (const f of ['common.sh', 'deploy.sh', 'teardown.sh', 'template.yaml']) {
     copyFileSync(join(here, f), join(svc, f));
@@ -45,10 +46,15 @@ function rig() {
     mkdirSync(join(viewer, f, '..'), { recursive: true });
     writeFileSync(join(viewer, f), f === 'viewer-config.json' ? '{"host":"","bucket":"","prefix":""}' : `content of ${f}`);
   }
-  const env = (extra = {}) => ({
-    PATH: `${bin}:/usr/bin:/bin`, HOME: root, TMPDIR: `${root}/`, TERM: 'xterm', FAKE_AWS_DIR: fakeDir, GALLERY_VIEWER_DIR: viewer,
-    GALLERY_AWS_PROFILE: PROFILE, ...extra,
-  });
+  /** The environment of a run; a key given as undefined is left out (GALLERY_VIEWER_DIR: undefined runs with it unset). */
+  const env = (extra = {}) => {
+    const all = {
+      PATH: `${bin}:/usr/bin:/bin`, HOME: root, TMPDIR: `${root}/`, TERM: 'xterm', FAKE_AWS_DIR: fakeDir, GALLERY_VIEWER_DIR: viewer,
+      GALLERY_AWS_PROFILE: PROFILE, ...extra,
+    };
+    for (const k of Object.keys(all)) if (all[k] === undefined) delete all[k];
+    return all;
+  };
   const read = (f) => (existsSync(join(fakeDir, f)) ? readFileSync(join(fakeDir, f), 'utf8') : '');
   /** The logged calls, one array of arguments each. */
   const calls = () => read('calls.log').split('\n--\n').filter(Boolean).map((c) => c.split('\n'));
@@ -271,6 +277,72 @@ test('a viewer whose lib is a link (as in the app, to the package js/lib) upload
     const removed = r.calls().filter((c) => c[4] === 's3' && c[5] === 'rm').map((c) => c[6]);
     assert.deepEqual(removed, ['s3://physical-ViewerBucket/lib/removed.js']);
   } finally { r.done(); }
+});
+
+test('a lib that is missing, a link that does not resolve (a plain cp -R copy, an uninitialised submodule) or holds nothing that ships stops the deploy before any AWS call', () => {
+  // Without this the deploy would upload no lib/ file and then remove every lib/ file from the live viewer's bucket.
+  const cases = [
+    ['missing', (r) => rmSync(join(r.viewer, 'lib'), { recursive: true }), /no lib folder in .*viewer/],
+    ['a link to nothing', (r) => { rmSync(join(r.viewer, 'lib'), { recursive: true }); symlinkSync('../sealed-bucket/js/lib', join(r.viewer, 'lib')); }, /lib is a link that does not resolve \(\.\.\/sealed-bucket\/js\/lib\)[\s\S]*git submodule update --init/],
+    ['nothing that ships', (r) => { for (const f of ['lib/a.mjs', 'lib/b.js']) rmSync(join(r.viewer, f)); }, /lib in .*viewer holds no file that ships/],
+  ];
+  for (const [name, breakIt, said] of cases) {
+    const r = rig();
+    try {
+      breakIt(r);
+      const out = onPty('deploy.sh', r, [[/Type the account id/, '999999999999']]);
+      assert.notEqual(out.code, 0, name);
+      assert.match(out.out, said, name);
+      assert.equal(r.calls().length, 0, `${name}: no AWS call`);
+      assert.deepEqual(r.workDirs(), [], name);
+    } finally { r.done(); }
+  }
+  // cp -R keeps a link as a link: the copy's relative lib points at a folder that is not beside the copy.
+  const r = rig();
+  try {
+    renameSync(join(r.viewer, 'lib'), join(r.root, 'js-lib'));
+    symlinkSync('../js-lib', join(r.viewer, 'lib'));
+    const copy = join(r.root, 'copies/viewer');
+    mkdirSync(join(copy, '..'));
+    assert.equal(spawnSync('/bin/cp', ['-R', r.viewer, copy]).status, 0);
+    const out = onPty('deploy.sh', r, [[/Type the account id/, '999999999999']], { GALLERY_VIEWER_DIR: copy });
+    assert.notEqual(out.code, 0);
+    assert.match(out.out, /lib is a link that does not resolve \(\.\.\/js-lib\)/);
+    assert.equal(r.calls().length, 0, 'no AWS call');
+  } finally { r.done(); }
+});
+
+test('with GALLERY_VIEWER_DIR unset the deploy uploads the host app\'s web/viewer, and stops before any AWS call when there is none', () => {
+  const r = rig({ host: true });
+  try {
+    const out = onPty('deploy.sh', r, deploySteps('k'.repeat(16), 'a'.repeat(24)), { GALLERY_VIEWER_DIR: undefined });
+    assert.equal(out.code, 0, out.out);
+    assert.match(out.out, new RegExp(`Viewer: ${r.root}/web/viewer\\r?\\n`), 'the folder it found, as a plain path');
+    assert.deepEqual(uploads(r).map((u) => u[0]), ['viewer-config.json', 'assets/logo.png', 'assets/viewer.css', 'lib/a.mjs', 'lib/b.js', 'app/main.js', 'sw.js', 'library.html', 'index.html']);
+    assert.ok(r.calls().filter((c) => c[5] === 'cp').every((c) => c[6].startsWith(`${r.root}/web/viewer/`) || c[6].includes('/.work.')), 'every file came from web/viewer');
+  } finally { r.done(); }
+  // The variable wins over the host's viewer.
+  const both = rig({ host: true });
+  try {
+    const other = join(both.root, 'other');
+    assert.equal(spawnSync('/bin/cp', ['-R', both.viewer, other]).status, 0);
+    const out = onPty('deploy.sh', both, deploySteps('k'.repeat(16), 'a'.repeat(24)), { GALLERY_VIEWER_DIR: other });
+    assert.equal(out.code, 0, out.out);
+    assert.match(out.out, new RegExp(`Viewer: ${other}\\r?\\n`));
+    assert.ok(both.calls().filter((c) => c[5] === 'cp').every((c) => !c[6].startsWith(`${both.root}/web/`)), 'nothing came from web/viewer');
+  } finally { both.done(); }
+  // The package on its own (no host viewer beside it) needs the variable.
+  {
+    const none = rig({ host: true });
+    try {
+      rmSync(join(none.root, 'web'), { recursive: true });
+      const out = onPty('deploy.sh', none, [[/Type the account id/, '999999999999']], { GALLERY_VIEWER_DIR: undefined });
+      assert.notEqual(out.code, 0);
+      assert.match(out.out, /GALLERY_VIEWER_DIR is not set and there is no host app's viewer at .*web\/viewer: set GALLERY_VIEWER_DIR/);
+      assert.equal(none.calls().length, 0, 'no AWS call');
+      assert.deepEqual(none.workDirs(), []);
+    } finally { none.done(); }
+  }
 });
 
 test('the artifacts bucket has an unguessable name, a tag, and the account as its expected owner on every call', () => {

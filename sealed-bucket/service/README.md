@@ -2,7 +2,7 @@
 
 A small AWS backend that does two things for the gallery app's cloud backup:
 
-1. **Hosts the web viewer** (a host app's `web/viewer/`, named by `GALLERY_VIEWER_DIR`, copied as it is) on CloudFront.
+1. **Hosts the web viewer** (the host app's `web/viewer/`, or the folder `GALLERY_VIEWER_DIR` names; the files it ships, below) on CloudFront.
 2. **Keeps share links alive** beyond the 7 days a plain presigned link allows, lets you **cancel a link at once, or every link at once**, and gives a link **any expiry**.
 
 You do not need it. Without it the app can still make links that last at most 7 days (the link itself carries a presigned URL). With it the app talks to this service for longer, cancellable links. The contract is section 6 of `spec/WEB_SHARING.md`; this folder is built to it.
@@ -97,11 +97,12 @@ Reserved concurrency is a deploy question with an **empty default**, once for ea
 1. **An AWS account of your own** on the **Paid plan** (see Cost), with MFA on the root user. Create an admin user for yourself (IAM Identity Center is the current advice; a plain IAM user with `AdministratorAccess` also works for a personal account).
 2. **The AWS CLI v2** (`brew install awscli`) and a named profile for that account, for example `aws configure sso --profile gallery-share` (or `aws configure --profile gallery-share` for an IAM user).
 3. **A read-only B2 key limited to the bucket AND the folder.** In the Backblaze website: *App Keys > Add a New Application Key*. Name it, allow access to the **one** bucket, type of access **Read Only**, and put your folder prefix (for example `photos/`) in **File name prefix**. Copy the key id and the application key at once (the key is shown only once). With the B2 command line tool the same is (untested): `b2 key create --bucket my-bucket --name-prefix photos/ gallery-share readFiles`.
-4. **Run the script** from the repository root:
+4. **Run the script.** In the gallery app (which holds this package as `sealed-bucket/`) it uploads the app's `web/viewer/` by itself, from any folder:
    ```
    export GALLERY_AWS_PROFILE=gallery-share
-   service/deploy.sh
+   sealed-bucket/service/deploy.sh
    ```
+   The package on its own has no viewer: name one with `GALLERY_VIEWER_DIR` (which also wins over the app's), for example `GALLERY_VIEWER_DIR=~/gallery/web/viewer service/deploy.sh` from the package's root, or the script stops before any AWS call. It also stops before any AWS call when the viewer's `lib/` is missing, is a link that points nowhere (a submodule that was never initialised, or a copy made with `cp -R`, which keeps the link) or holds nothing that ships: the upload would otherwise empty `lib/` in the live viewer. The paths below are the gallery app's; in the package on its own, leave out `sealed-bucket/`.
    It asks for the B2 endpoint, region, bucket and folder prefix (the same values as in the app), then the B2 key (typing is hidden), then makes your **owner token and prints it once**: copy it. It packages the Lambda code into a bucket of its own (below), deploys the stack in `ap-south-1`, writes `viewer-config.json` (the viewer pins itself to your host, bucket and folder), uploads the viewer files (an allow-list, below) and clears the CloudFront cache. CloudFront takes 5 to 15 minutes the first time.
 5. **Set the B2 CORS rule** so the viewer may read photos (below).
 6. **In the app**, enter the viewer URL the script printed and the owner token, then tap *Test connection*.
@@ -118,7 +119,7 @@ No secret is ever an argument to any command (the process table is logged on som
 
 ### Viewer files and caching
 
-An **allow-list**, not a deny-list: `deploy.sh` uploads `viewer-config.json` (which it writes itself), `index.html` (share), `library.html` (owner), `sw.js`, the icon files (`favicon.ico`, `favicon.svg`, `favicon.png`, `apple-touch-icon.png`) and the files in `app/`, `lib/` and `assets/` (not hidden files, `*.md` or `*.test.*`). Anything else under `web/viewer/` (`dev/` with its local server and seed script, tests, notes, a stray file, anything a later change adds) is **not** uploaded, and the script prints the list of what it left out. Files already in the bucket that are not on the list are removed, so the bucket holds the list and nothing else. Content types are set by hand (a script with the wrong type is blocked by the page's security headers); a file type the script does not know stops the deploy before anything is called.
+An **allow-list**, not a deny-list: `deploy.sh` uploads `viewer-config.json` (which it writes itself), `index.html` (share), `library.html` (owner), `sw.js`, the icon files (`favicon.ico`, `favicon.svg`, `favicon.png`, `apple-touch-icon.png`) and the files in `app/`, `lib/` and `assets/` (not hidden files, `*.md` or `*.test.*`). Anything else in the viewer folder (`dev/` with its local server and seed script, tests, notes, a stray file, anything a later change adds) is **not** uploaded, and the script prints the list of what it left out. Files already in the bucket that are not on the list are removed, so the bucket holds the list and nothing else. Content types are set by hand (a script with the wrong type is blocked by the page's security headers); a file type the script does not know stops the deploy before anything is called.
 
 **Every file is `Cache-Control: no-cache`**, `assets/` included. There is no build step and so no hashed names, so nothing can safely be cached for long: a changed file must reach the next visit. (The browser still keeps a copy and asks CloudFront whether it changed, which costs a short answer for files this small; CloudFront's own minimum caching of 1 second still applies.) The files go up in an order that avoids a new page with old modules: the config first, then the modules and styles, then `sw.js` and the pages, `index.html` last.
 
@@ -162,14 +163,14 @@ If the call is refused (reports say AWS CLI v2.23 and later send a checksum head
 
 - **B2 key:** make a new read-only key (bucket and folder limited) in B2, run `deploy.sh`, answer `y` to *Replace it*, then **wait 15 minutes** before you delete the old key in B2. Each function keeps the old key for up to 5 minutes, and a link already handed out (it lives up to 10 minutes) was signed with it; deleting the old key sooner breaks those.
 - **Owner token:** run `deploy.sh`, answer `y` to *Make a new one*, copy the new token, enter it in the app. The old token stops working within 5 minutes, and for up to 5 minutes the **new** token may be refused too, so *Test connection* may fail at first: wait and try again.
-- **Origin secret:** `GALLERY_ROTATE_ORIGIN=1 service/deploy.sh`. The API answers 404 for a few minutes while CloudFront and the functions update. Only a stack that does not exist yet, or this switch, makes a new one: a failed `describe-stacks` call stops the script instead of rotating it.
+- **Origin secret:** `GALLERY_ROTATE_ORIGIN=1 sealed-bucket/service/deploy.sh`. The API answers 404 for a few minutes while CloudFront and the functions update. Only a stack that does not exist yet, or this switch, makes a new one: a failed `describe-stacks` call stops the script instead of rotating it.
 - **Lost phone or reset:** first **rotate the owner token** (above), enter the new token in the app (or a new phone), and **then** use *Cancel all links* (`DELETE /api/owner/shares`) with the new token. In the other order, whoever holds the old token could make new links after your cancel, and they would survive it.
 
 ## Tear down
 
 ```
 export GALLERY_AWS_PROFILE=gallery-share
-service/teardown.sh
+sealed-bucket/service/teardown.sh
 ```
 
 You type the account id and then the stack name. The script deletes **only a stack that `deploy.sh` made** (it carries the tag `gallery-share-service=true`; a stack without it is refused). It empties the viewer bucket if there is one and deletes the stack (CloudFront can take 15 minutes or more), then offers to delete the SSM parameters and this stack's Lambda code in the code bucket (the bucket itself goes only when nothing else is in it). Your photos in B2 are not touched; every share link stops working. This is also the emergency stop for a flood of requests.
@@ -178,7 +179,7 @@ A first deploy that failed and was rolled back (`ROLLBACK_COMPLETE`, or `CREATE_
 
 ## Tests
 
-No installs and no network. From the repository root (Node 22 or newer):
+No installs and no network. From the package's root (`sealed-bucket/` in the gallery app; Node 22 or newer):
 
 ```
 node --test "service/test/*.test.mjs"

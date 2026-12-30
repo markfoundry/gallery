@@ -59,6 +59,27 @@ sha256_hex() { openssl dgst -sha256 | awk '{print $NF}'; }
 # 32 random bytes as 43 base64url characters (used for the owner token and the origin secret).
 new_secret() { openssl rand -base64 32 | tr -d '\n' | tr '+/' '-_' | tr -d '='; }
 
+# The files of the viewer folder $1 that ship, one per line, in upload order: the folders assets, lib and app (modules and styles)
+# first, then the top-level files, the pages last, so that nobody gets a new page with old modules. Files that are hidden, tests or
+# notes never ship, even inside these folders, and nothing not named here does (dev/, a README, anything new). A folder that is a
+# link is followed (in the gallery app lib is a link to the package's js/lib); a link inside a folder is not, so nothing from
+# outside the viewer is published. lib must give at least one file: a deploy without one would remove every lib/ file from the live
+# viewer, so a missing lib, a link that does not resolve or a lib with nothing that ships stops here.
+viewer_files() {
+  if [ ! -d "$1/lib" ]; then
+    [ ! -L "$1/lib" ] || die "$1/lib is a link that does not resolve ($(readlink "$1/lib")): in the gallery app run git submodule update --init; copy a viewer with cp -RL (cp -R keeps the link, which then points nowhere)"
+    die "no lib folder in $1: the viewer's modules are missing"
+  fi
+  _files=$(cd "$1" && for _dir in assets lib app; do
+      if [ -d "$_dir" ]; then find -H "$_dir" -type f ! -name '.*' ! -name '*.md' ! -name '*.test.*' | LC_ALL=C sort || exit 1; fi
+    done
+    for _file in favicon.ico favicon.svg favicon.png apple-touch-icon.png sw.js library.html index.html; do
+      if [ -f "$_file" ]; then printf '%s\n' "$_file"; fi
+    done) || die "could not list the viewer files in $1"
+  printf '%s\n' "$_files" | grep -q '^lib/' || die "lib in $1 holds no file that ships (only notes or tests): the viewer's modules are missing"
+  printf '%s\n' "$_files"
+}
+
 # A private work folder under this folder (it is gitignored): mode 700, files 600, removed when the script ends, however it ends.
 # Secrets only ever touch it as a short-lived file for the AWS CLI to read, never a command line (the process table is logged on
 # some machines). Needs HERE to be set by the caller.
