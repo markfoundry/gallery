@@ -36,6 +36,8 @@ dependencies {
 
     // The old JCA format code, test-only: the fixed-salt cases and the differential tests judge the Rust-backed classes against it.
     testImplementation(project(":cloudcore-oracle"))
+    // The engine's generated types, for the tests that drive the Rust engine itself (the core takes this module with implementation).
+    testImplementation(project(":cloudcore-rust"))
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.json:json:20240303")
 }

@@ -1,0 +1,272 @@
+package com.markfoundry.gallery.backup.cloud.engine
+
+import com.markfoundry.gallery.backup.BackupFinishCodec
+import com.markfoundry.gallery.backup.MemoryLedger
+import com.markfoundry.gallery.backup.cloud.BucketDoors
+import com.markfoundry.gallery.backup.cloud.CloudCode
+import com.markfoundry.gallery.backup.cloud.CloudEntry
+import com.markfoundry.gallery.backup.cloud.CloudFormat
+import com.markfoundry.gallery.backup.cloud.CloudIndex
+import com.markfoundry.gallery.backup.cloud.CloudKeys
+import com.markfoundry.gallery.backup.cloud.CloudRepo
+import com.markfoundry.gallery.backup.cloud.CloudSeal
+import com.markfoundry.gallery.backup.cloud.CoreLog
+import com.markfoundry.gallery.backup.cloud.Destination
+import com.markfoundry.gallery.backup.cloud.Host
+import com.markfoundry.gallery.backup.cloud.JcaKit
+import com.markfoundry.gallery.backup.cloud.SecretWrap
+import com.markfoundry.gallery.backup.cloud.library.Link
+import com.markfoundry.gallery.net.BucketConsent
+import com.markfoundry.gallery.net.BucketRequest
+import com.markfoundry.gallery.net.BucketTransport
+import com.markfoundry.gallery.net.FakeS3Server
+import com.markfoundry.gallery.net.HttpResponse
+import com.markfoundry.gallery.net.NetError
+import com.markfoundry.sealedbucket.ffi.BackupControlPort
+import com.markfoundry.sealedbucket.ffi.BackupEnd
+import com.markfoundry.sealedbucket.ffi.BackupProgress
+import com.markfoundry.sealedbucket.ffi.BackupSource
+import com.markfoundry.sealedbucket.ffi.Cancel
+import com.markfoundry.sealedbucket.ffi.EngineRepository
+import com.markfoundry.sealedbucket.ffi.FileStat
+import com.markfoundry.sealedbucket.ffi.PauseKind
+import com.markfoundry.sealedbucket.ffi.RunNotesPort
+import com.markfoundry.sealedbucket.ffi.SetupCreated
+import com.markfoundry.sealedbucket.ffi.SetupProbe
+import com.markfoundry.sealedbucket.ffi.SourceReaderPort
+import com.markfoundry.sealedbucket.ffi.ThumbnailMakerPort
+import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
+import java.io.File
+import java.io.IOException
+import java.net.InetAddress
+import java.net.Socket
+import java.net.URI
+import java.nio.file.Files
+import org.junit.After
+import org.junit.Assert.assertArrayEquals
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import com.markfoundry.sealedbucket.ffi.CloudWhy as EngineWhy
+
+/**
+ * The Rust engine driven from Kotlin through the real library (JNA and the host build of libgcb_ffi), over the package's own ports
+ * ([EngineHost]: folders, device key, consent, clock, randomness, log, the transport, the ledger): it sets up a new backup in an empty
+ * folder of a [FakeS3Server] and backs one file up. Then the Kotlin package and the JCA reader, not the Rust code that wrote them, read
+ * what it wrote: the marker, the key object, the stamp, the index entry and the original's bytes. Every request is checked by the server's
+ * own SigV4 (signed by the engine for the destination's name, sent to the server on this machine with that name as its Host).
+ */
+class EngineRoundtripTest {
+    /** Refuses a request signed further than 15 minutes from now, as S3 does. */
+    private val server = FakeS3Server().apply { maxSkewMs = 15 * 60_000L }
+    private val dir: File = Files.createTempDirectory("engine-roundtrip").toFile()
+    private val to = Destination(HOST, server.bucket, PREFIX, server.region)
+    private val targetId = "cloud:$HOST/${server.bucket}/$PREFIX"
+
+    @After
+    fun close() {
+        server.close()
+        dir.deleteRecursively()
+    }
+
+    @Test
+    fun theEngineSetsUpAndBacksUpThroughTheKotlinPortsAndKotlinReadsWhatItWrote() {
+        val engine = engine()
+        assertEquals(EngineWhy.NO_SECRETS, engine.cannotStart())
+
+        val attempt = checkNotNull(engine.setup().attempt(to.engine(), server.credentials.keyId, server.credentials.secret)) { "a door to the bucket" }
+        assertEquals(SetupProbe.New, attempt.probe())
+        val keys = attempt.newKeys()
+        assertEquals(SetupCreated.Done, attempt.create(keys))
+        attempt.keep(keys)
+        val code = (CloudCode.parse(keys.codeText()) as CloudCode.Parsed.Ok).code
+        keys.discard()
+        assertNull("set up: a run can start", engine.cannotStart())
+
+        // Kotlin reads the setup Rust wrote: the marker byte for byte, the key object with the code, the stamp of this place.
+        assertArrayEquals(CloudRepo.repoJson(code), server.objects.getValue(PREFIX + "repo.json").bytes)
+        val master = CloudRepo.unwrapMaster(code, server.objects.getValue(PREFIX + "k").bytes)
+        val kotlinKeys = CloudKeys(master)
+        assertEquals(kotlinKeys.stamp(targetId), engine.stamp())
+
+        // One run of one file, the run's ledger the package's port over the app's kind of ledger.
+        val photo = ByteArray(300_000) { (it * 31 + 7).toByte() }
+        val source = BackupSource("DCIM/Camera/a.jpg", "a.jpg", "DCIM/Camera/", photo.size.toLong(), 1_700_000_000_000, 1_700_000_000_000, "image/jpeg", 4000, 3000, "content://media/1", 1, false)
+        val ledger = MemoryLedger()
+        val guard = checkNotNull(engine.tryEnterRun())
+        assertNull("a run of the host's own is inside the flag: the backup does nothing", backUp(engine, ledger, source, photo))
+        guard.leave()
+        val result = checkNotNull(backUp(engine, ledger, source, photo))
+        assertEquals(BackupEnd.Complete, result.end)
+        assertEquals(1, result.copied)
+        assertEquals(setOf("DCIM/Camera/a.jpg"), ledger.records(targetId).keys)
+        val recorded = ledger.records(targetId).getValue("DCIM/Camera/a.jpg").atMs
+        assertTrue("the run's times are the wall clock's, in ms", Math.abs(recorded - System.currentTimeMillis()) < 10 * 60_000L)
+        val finish = checkNotNull(ledger.lastFinish(targetId)) { "the run's finish, saved through the port as the app's own" }
+        assertEquals(1, finish.result.copied)
+        assertNotNull(BackupFinishCodec.decode(BackupFinishCodec.encode(finish), targetId))
+
+        // Kotlin reads the run: the index entry by Kotlin's id, the original opened by the JCA reader.
+        val id = kotlinKeys.id(source.key, source.sizeBytes, source.modifiedMs)
+        val idHex = CloudKeys.hex(id)
+        val entries = server.objects.keys.filter { it.startsWith(PREFIX + "x/") }.flatMap { name ->
+            val segment = checkNotNull(CloudIndex.segmentId(name.removePrefix(PREFIX + "x/")))
+            checkNotNull(CloudEntry.parseSegment(CloudSeal.open(master, CloudFormat.KIND_INDEX, segment, server.objects.getValue(name).bytes))).entries
+        }
+        assertEquals(listOf(idHex), entries.map { it.id })
+        assertArrayEquals(photo, openOriginal(master, id, server.objects.getValue(PREFIX + "o/" + idHex).bytes))
+
+        assertTrue("every request signed as S3 checks it", server.requests.isNotEmpty() && server.requests.all { it.signatureOk })
+        assertTrue("every request named the destination as its Host", server.requests.all { it.headers["host"] == HOST })
+        assertTrue("the setup's keys are kept on this device", File(dir, "keep").walkTopDown().any { it.isFile })
+    }
+
+    @Test
+    fun withdrawnConsentEndsTheRunBeforeAnyRequest() {
+        var allowed = true
+        val engine = engine(BucketConsent { _, _ -> allowed })
+        val attempt = checkNotNull(engine.setup().attempt(to.engine(), server.credentials.keyId, server.credentials.secret))
+        val keys = attempt.newKeys()
+        assertEquals(SetupCreated.Done, attempt.create(keys))
+        attempt.keep(keys)
+        keys.discard()
+        allowed = false
+        val before = server.requests.size
+        assertEquals(EngineWhy.NOT_ALLOWED, engine.cannotStart())
+        val result = checkNotNull(backUp(engine, MemoryLedger(), null, ByteArray(0)))
+        assertEquals(BackupEnd.Cloud(EngineWhy.NOT_ALLOWED), result.end)
+        assertEquals("nothing sent once the consent is gone", before, server.requests.size)
+    }
+
+    @Test
+    fun aLedgerThatCannotBeReadEndsTheRunWithAnErrorAndTheNextRunGoes() {
+        val engine = engine()
+        val attempt = checkNotNull(engine.setup().attempt(to.engine(), server.credentials.keyId, server.credentials.secret))
+        val keys = attempt.newKeys()
+        assertEquals(SetupCreated.Done, attempt.create(keys))
+        attempt.keep(keys)
+        keys.discard()
+        val photo = ByteArray(1_000) { it.toByte() }
+        val source = BackupSource("DCIM/b.jpg", "b.jpg", "DCIM/", photo.size.toLong(), 1_700_000_000_000, 1_700_000_000_000, "image/jpeg", 10, 10, "content://media/2", 2, false)
+        val unreadable = object : com.markfoundry.gallery.backup.BackupLedger by MemoryLedger() {
+            override fun records(target: String) = throw IllegalStateException("the database is locked")
+        }
+        val thrown = runCatching { backUp(engine, unreadable, source, photo) }.exceptionOrNull()
+        assertTrue("the call ends with UniFFI's error, not a crash: $thrown", thrown is com.markfoundry.sealedbucket.ffi.InternalException)
+        assertTrue("the unwinding left the process's run flag", com.markfoundry.sealedbucket.ffi.runIdle(0))
+        val ledger = MemoryLedger()
+        assertEquals(1, checkNotNull(backUp(engine, ledger, source, photo)).copied)
+        assertEquals(setOf("DCIM/b.jpg"), ledger.records(targetId).keys)
+    }
+
+    private fun engine(consent: BucketConsent = BucketConsent { _, _ -> true }): EngineRepository {
+        val host = Host(File(dir, "keep"), File(dir, "cache"), XorWrap, BucketDoors { _, _ -> null }, consent, CoreLog.None)
+        return EngineHost.repository(host, { Loopback(server.port) }) { to }
+    }
+
+    private fun backUp(engine: EngineRepository, ledger: com.markfoundry.gallery.backup.BackupLedger, source: BackupSource?, bytes: ByteArray) = engine.backUp(
+        thumbnails = object : ThumbnailMakerPort {
+            override fun thumbnail(source: BackupSource): ByteArray = byteArrayOf(1, 2, 3, 4)
+        },
+        ledger = EngineHost.ledger(ledger, CoreLog.None),
+        reader = object : SourceReaderPort {
+            override fun read(source: BackupSource, offset: Long, len: Long): ByteArray =
+                bytes.copyOfRange(offset.toInt().coerceAtMost(bytes.size), (offset + len).toInt().coerceAtMost(bytes.size))
+
+            override fun stat(source: BackupSource) = FileStat(bytes.size.toLong(), source.modifiedMs, 1)
+        },
+        sources = listOfNotNull(source),
+        privateFolders = emptyList(),
+        link = EngineHost.link { Link.UNMETERED },
+        control = object : BackupControlPort {
+            override fun stop() = false
+
+            override fun hold() = false
+
+            override fun between() = true
+
+            override fun pausedFor(): PauseKind? = null
+
+            override fun progress(progress: BackupProgress) = Unit
+        },
+        notes = object : RunNotesPort {
+            override fun planned(files: Int, bytes: Long, uploads: Int) = Unit
+
+            override fun heartbeat(done: Int, total: Int, bytesDone: Long, inFlight: Int) = Unit
+
+            override fun paused(kind: PauseKind?, held: Boolean) = Unit
+
+            override fun fileEnded(mediaId: Long, sizeBytes: Long, seconds: Long, outcome: String) = Unit
+        },
+        uploads = 1,
+        skipDuplicates = true,
+        cancel = Cancel(),
+    )
+
+    /** The original's bytes as the JCA reader opens them with [master], not the Rust code that sealed them. */
+    private fun openOriginal(master: ByteArray, id: ByteArray, sealed: ByteArray): ByteArray {
+        val header = sealed.copyOf(CloudFormat.HEADER)
+        val salt = CloudFormat.parseHeader(header, CloudFormat.KIND_ORIGINAL)
+        val key = JcaKit.objectKey(master, CloudFormat.KIND_ORIGINAL, id, salt)
+        val start = CloudFormat.dataStart(CloudFormat.KIND_ORIGINAL)
+        return JcaKit.Opening(ByteArrayInputStream(sealed, start, sealed.size - start), key, header, id, CloudFormat.chunkSize(CloudFormat.KIND_ORIGINAL)).readBytes()
+    }
+
+    private fun Destination.engine() = com.markfoundry.sealedbucket.ffi.Destination(host, bucket, prefix, region)
+
+    /** A device key for the test: the bytes moved by one and bound to their data, so a changed byte or other data is refused. */
+    private object XorWrap : SecretWrap {
+        override fun seal(plain: ByteArray, ad: ByteArray): ByteArray = ad + plain.map { (it + 1).toByte() }
+
+        override fun open(sealed: ByteArray, ad: ByteArray): ByteArray {
+            if (sealed.size < ad.size || !sealed.copyOf(ad.size).contentEquals(ad)) throw java.security.GeneralSecurityException("changed")
+            return sealed.copyOfRange(ad.size, sealed.size).map { (it - 1).toByte() }.toByteArray()
+        }
+    }
+
+    /**
+     * Plain HTTP/1.1 to the fake bucket on this machine for the `https://<destination>/...` address the engine made: the same method, path,
+     * query, headers and body, with the destination's name as the Host the engine signed. One request a connection, as the server answers.
+     */
+    private class Loopback(private val port: Int) : BucketTransport {
+        override fun send(request: BucketRequest): HttpResponse {
+            val url = URI(request.url)
+            if (url.scheme != "https") throw NetError.InsecureUrl(url.scheme)
+            val body = request.body?.let { b -> ByteArrayOutputStream().also { b.writeTo(it) }.toByteArray() }
+            try {
+                Socket(InetAddress.getLoopbackAddress(), port).use { s ->
+                    val head = StringBuilder("${request.method} ${url.rawPath}${url.rawQuery?.let { "?$it" } ?: ""} HTTP/1.1\r\nHost: ${url.rawAuthority}\r\n")
+                    for ((n, v) in request.headers) head.append("$n: $v\r\n")
+                    if (request.headers.keys.none { it.equals("content-length", ignoreCase = true) }) head.append("Content-Length: ${body?.size ?: 0}\r\n")
+                    head.append("Connection: close\r\n\r\n")
+                    val out = s.getOutputStream()
+                    out.write(head.toString().toByteArray(Charsets.ISO_8859_1))
+                    body?.let(out::write)
+                    out.flush()
+                    val all = s.getInputStream().readBytes()
+                    val end = (0..all.size - 4).first { all[it] == '\r'.code.toByte() && all[it + 1] == '\n'.code.toByte() && all[it + 2] == '\r'.code.toByte() && all[it + 3] == '\n'.code.toByte() }
+                    val lines = String(all, 0, end, Charsets.ISO_8859_1).split("\r\n")
+                    val code = lines.first().split(' ')[1].toInt()
+                    val headers = LinkedHashMap<String, String>()
+                    for (l in lines.drop(1)) headers.putIfAbsent(l.substringBefore(':').trim(), l.substringAfter(':').trim())
+                    val rest = all.copyOfRange(end + 4, all.size)
+                    return if (code in 200..299) {
+                        HttpResponse(code, headers, if (request.method == "HEAD") null else ByteArrayInputStream(rest))
+                    } else {
+                        HttpResponse(code, headers, null, rest.copyOf(minOf(rest.size, 4096)))
+                    }
+                }
+            } catch (e: IOException) {
+                throw NetError.Unreachable(e)
+            }
+        }
+    }
+
+    private companion object {
+        const val HOST = "s3.example.test"
+        const val PREFIX = "phone/"
+    }
+}
