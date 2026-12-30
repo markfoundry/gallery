@@ -61,11 +61,14 @@ class BucketMoverTest {
         assertEquals(MoveEnd.DONE, r.end)
         assertEquals(2, r.moved)
         assertEquals(listOf(listOf(1L, 2L)), requests.trashCalls)
-        // One look before the batch and one after it, each with the size and hash of the check.
+        // A look before the batch, one right before Android is asked and one after, each with the size and hash of the check.
         val want = records.associate { it.destPath to Fingerprint(it.sizeBytes, it.sha256) }
         assertEquals(listOf(want, want), session.looks)
+        assertEquals(listOf(want), session.afterLooks)
         assertEquals(0, r.copyGone)
+        assertEquals(0, r.notLookedAfter)
         assertEquals("", r.goneBatch)
+        assertTrue("looked at after the move", records.all { store.get(dest.target, it.mediaId)!!.lookedAfter })
     }
 
     @Test
@@ -97,8 +100,8 @@ class BucketMoverTest {
     @Test
     fun guard6_aCopyGoneAfterTheMoveIsFiledSoPutThemBackTakesExactlyThose() {
         checked(1L..3L)
-        // The look before the batch finds all three; another device erases one while the dialog is up.
-        session.onLook = { session.onLook = { session.copies.remove(path(2)) } }
+        // The looks before the batch find all three; another device erases one while the dialog is up.
+        requests.onAsk = { session.copies.remove(path(2)) }
         val r = move()
         assertEquals(MoveEnd.DONE, r.end)
         assertEquals(3, r.moved)
@@ -121,13 +124,112 @@ class BucketMoverTest {
     }
 
     @Test
-    fun guard6_aLookAfterTheMoveThatCannotBeMadeMarksNothing() {
+    fun guard6_aLookAfterTheMoveThatCannotBeMadeIsCountedAndMadeByTheNextSession() {
         checked(1L..2L)
-        session.onLook = { session.onLook = { session.metered = true } }
+        // Off Wi-Fi while the dialog is up: no HEAD can go after the move.
+        requests.onAsk = { session.metered = true }
         val r = move()
         assertEquals(2, r.moved)
         assertEquals(0, r.copyGone)
-        assertTrue(store.all().none { it.batch.endsWith("/gone") })
+        assertEquals(2, r.notLookedAfter)
+        assertTrue(store.all().none { it.batch.endsWith("/gone") || it.lookedAfter })
+        assertEquals(2, FreeUpCounts.summary(store.all(), dest, clock.t).notLookedAfter)
+        // The next session (a check's, or a move's) looks: one gone meanwhile is filed under its own move's gone batch.
+        session.metered = false
+        session.copies.remove(path(1))
+        assertEquals(AfterLookCount(gone = 1, there = 1, pending = 0), AfterMoveLook.run(store, BucketCopyReader(dest, session)))
+        assertEquals(FreeUpMover.goneBatchOf(r.batch), store.get(dest.target, 1)!!.batch)
+        assertTrue(store.get(dest.target, 2)!!.lookedAfter)
+        val after = FreeUpCounts.summary(store.all(), dest, clock.t)
+        assertEquals(0, after.notLookedAfter)
+        assertEquals(listOf(FreeUpMover.goneBatchOf(r.batch)), after.goneBatches)
+    }
+
+    @Test
+    fun guard6_aCopyGoneOrALostNetworkRightBeforeTheDialogKeepsItsPhoto() {
+        checked(1L..3L)
+        // After the look before the batch and the photos' second read, right before Android is asked: one erased.
+        session.onLook = { session.onLook = { session.copies.remove(path(2)) } }
+        val r = move()
+        assertEquals(listOf(listOf(1L, 3L)), requests.trashCalls)
+        assertEquals(FreeUpState.NO_MATCH, stateOf(2))
+        assertEquals(FreeUpWhy.COPY_MISSING, store.get(dest.target, 2)!!.why)
+        assertEquals(2, r.moved)
+        // Off Wi-Fi there instead: nothing is asked.
+        checked(4L..5L)
+        session.onLook = { session.metered = true }
+        val gone = move()
+        assertEquals(MoveEnd.DESTINATION_GONE, gone.end)
+        assertEquals(1, requests.trashCalls.size)
+        assertEquals(2, gone.notMoved)
+        assertTrue(stateOf(4) == FreeUpState.VERIFIED && stateOf(5) == FreeUpState.VERIFIED)
+    }
+
+    @Test
+    fun guard1_aMoveThatCrossesTheTwentyFourHoursOfItsCheckStopsSending() {
+        checked(1L..3L, at = clock.t - FreeUpLimits.VALID_MS + 60_000)
+        // The first batch's dialog stays up for two minutes: the check is then more than a day old.
+        requests.onAsk = { clock.t += 120_000 }
+        val r = move(mover(batchSize = 1))
+        assertEquals(listOf(listOf(1L)), requests.trashCalls)
+        assertEquals(1, r.moved)
+        assertEquals(2, r.expired)
+        assertEquals(0, r.notMoved)
+        assertTrue(stateOf(2) == FreeUpState.VERIFIED && stateOf(3) == FreeUpState.VERIFIED)
+    }
+
+    @Test
+    fun guard1_aBucketThatIsAnotherAfterTheFirstBatchGetsNothingMore() {
+        checked(1L..2L)
+        requests.onAsk = { current = dest.copy(stamp = FreeUpRules.BUCKET_STAMP + "ef".repeat(32)) to null }
+        val r = move(mover(batchSize = 1))
+        assertEquals(MoveEnd.DESTINATION_CHANGED, r.end)
+        assertEquals(1, r.moved)
+        assertEquals(listOf(listOf(1L)), requests.trashCalls)
+        assertFalse(lib.trashed(2) == true)
+    }
+
+    @Test
+    fun guard6_photosThatReachedTrashOutsideTheirBatchAreLookedAtToo() {
+        // A late Allow found at the gate: photo 1 of an earlier request, in Trash with its checked bytes; its copy erased since.
+        checked(1L..2L)
+        store.put(store.get(dest.target, 1)!!.copy(batch = "m0/0", sentAt = clock.t - 60_000))
+        lib.trash(1)
+        requests.onAsk = { session.copies.remove(path(1)) }
+        val r = move()
+        assertEquals(1, r.landedEarlier)
+        assertEquals(listOf(listOf(2L)), requests.trashCalls)
+        assertEquals(FreeUpMover.goneBatchOf("m0"), store.get(dest.target, 1)!!.batch)
+        assertEquals(1, r.copyGone)
+        assertTrue(store.get(dest.target, 2)!!.lookedAfter)
+        // One a kill left, settled into Trash before this move: looked at first, filed under its own move.
+        checked(3L..4L)
+        store.put(store.get(dest.target, 3)!!.copy(state = FreeUpState.IN_TRASH, batch = "m7/0", sentAt = clock.t - 60_000))
+        lib.trash(3)
+        session.copies.remove(path(3))
+        move()
+        assertEquals(FreeUpMover.goneBatchOf("m7"), store.get(dest.target, 3)!!.batch)
+        assertEquals(listOf(FreeUpMover.goneBatchOf("m0"), FreeUpMover.goneBatchOf("m7")), FreeUpCounts.summary(store.all(), null, clock.t).goneBatches)
+    }
+
+    @Test
+    fun guard6_aPhotoMovedAgainHasNoLookAfterUntilItsNewMoveIsLookedAt() {
+        checked(1L..1L)
+        move()
+        assertTrue(store.get(dest.target, 1)!!.lookedAfter)
+        runBlocking { mover().putBack(requests, store.get(dest.target, 1)!!.batch) }
+        // Checked again and moved again, and the look after this move cannot be made: it is pending again.
+        val row = lib.entries.getValue(1).row
+        store.put(
+            store.get(dest.target, 1)!!.copy(
+                state = FreeUpState.VERIFIED, verifiedAt = clock.t - 1_000, why = null, sizeBytes = row.sizeBytes, modifiedMs = row.modifiedSec * 1000, generation = row.generation,
+            ),
+        )
+        requests.onAsk = { session.metered = true }
+        val r = move()
+        assertEquals(1, r.moved)
+        assertFalse(store.get(dest.target, 1)!!.lookedAfter)
+        assertEquals(1, r.notLookedAfter)
     }
 
     @Test
