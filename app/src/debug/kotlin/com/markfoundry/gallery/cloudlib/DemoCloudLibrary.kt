@@ -14,6 +14,7 @@ import com.markfoundry.sealedbucket.backup.cloud.library.LibraryHealth
 import com.markfoundry.sealedbucket.backup.cloud.library.LibraryRow
 import com.markfoundry.sealedbucket.backup.cloud.library.LibraryRows
 import com.markfoundry.sealedbucket.backup.cloud.library.LibraryState
+import com.markfoundry.sealedbucket.backup.cloud.library.ObjectsCheck
 import com.markfoundry.sealedbucket.backup.cloud.library.ListRows
 import com.markfoundry.sealedbucket.backup.cloud.library.OriginalOpener
 import com.markfoundry.sealedbucket.backup.cloud.library.PhonePlace
@@ -71,6 +72,11 @@ class DemoCloudLibrary(context: Context, private val scenario: String, open: Str
             "ready-partial" -> LibraryState.Ready(rows, health.copy(unreadable = 3), savedAtMs, fresh = true)
             "ready-partial-lost" -> LibraryState.Ready(rows, health.copy(unreadable = 3, lost = 5), savedAtMs, fresh = true)
             "ready-gaps" -> LibraryState.Ready(rows, health.copy(gaps = 2), savedAtMs, fresh = true)
+            "ready-checking" -> LibraryState.Ready(rows, health.copy(objects = ObjectsCheck.CHECKING), savedAtMs, fresh = true)
+            "ready-repairing" -> LibraryState.Ready(rows, health.copy(objects = ObjectsCheck.CHECKED, unlisted = 23), savedAtMs, fresh = true)
+            "ready-not-shown" -> LibraryState.Ready(rows, health.copy(objects = ObjectsCheck.CHECKED, unlisted = 2000, hidden = 310), savedAtMs, fresh = true)
+            "ready-could-not-check" -> LibraryState.Ready(rows, health.copy(objects = ObjectsCheck.PARTIAL), savedAtMs, fresh = true)
+            "ready-gaps-whole" -> LibraryState.Ready(rows, health.copy(gaps = 2, objects = ObjectsCheck.CHECKED), savedAtMs, fresh = true)
             "ready-notfresh" -> LibraryState.Ready(rows, health, savedAtMs, fresh = false)
             "ready-nokey" -> LibraryState.Ready(rows, health.copy(keyObjectMissing = true), savedAtMs, fresh = true)
             "empty" -> LibraryState.Ready(LibraryRows.EMPTY, health, savedAtMs, fresh = true)

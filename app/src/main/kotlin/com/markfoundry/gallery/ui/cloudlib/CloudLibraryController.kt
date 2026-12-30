@@ -8,6 +8,7 @@ import com.markfoundry.sealedbucket.backup.cloud.library.CloudLibrary
 import com.markfoundry.sealedbucket.backup.cloud.library.LibraryRows
 import com.markfoundry.sealedbucket.backup.cloud.library.LibraryState
 import com.markfoundry.sealedbucket.backup.cloud.library.MarksPending
+import com.markfoundry.sealedbucket.backup.cloud.library.ObjectsCheck
 import com.markfoundry.sealedbucket.backup.cloud.library.RestoreQueue
 import java.time.ZoneId
 import java.util.Locale
@@ -70,7 +71,9 @@ data class LibraryPage(
 object CloudLibraryPage {
     /**
      * [host] is the bucket's endpoint when the shell knows it ("Connections to <host> are off"). The most urgent banner shows, one at a time:
-     * a part of the list that cannot be read, then a check that could not be made, then items the bucket lost, then the key file note.
+     * the bucket's files being compared with the list, a part of the list that cannot be read (said only while a file may be missing with it),
+     * items that are not shown, a comparison that could not be finished, a check that could not be made, items the list does not name yet,
+     * then items the bucket lost, then the key file note.
      */
     fun of(state: LibraryState, host: String? = null, zone: ZoneId = ZoneId.systemDefault(), locale: Locale = Locale.getDefault()): LibraryPage = when (state) {
         LibraryState.Idle -> working(CloudLibraryText.WORKING_TITLE, null)
@@ -104,18 +107,25 @@ object CloudLibraryPage {
         }
         val h = s.health
         val banner = when {
-            !h.complete -> PageBanner(
+            h.objects == ObjectsCheck.CHECKING -> PageBanner(CloudLibraryText.CHECKING_LIBRARY, BannerTone.INFO, live = true)
+            // A damaged part is said only while a file may be missing with it: once every file of the bucket is shown, nothing is.
+            h.damaged && !h.complete -> PageBanner(
                 if (h.lost > 0) CloudLibraryText.partialAndLost(h.unreadable, h.lost, locale) else if (h.unreadable > 0) CloudLibraryText.unreadableParts(h.unreadable, locale) else CloudLibraryText.INCOMPLETE_LIST,
                 BannerTone.WARNING,
             )
+            h.hidden > 0 -> PageBanner(CloudLibraryText.notShown(h.hidden, locale), BannerTone.WARNING, action = PageAction.TRY_AGAIN)
+            h.objects == ObjectsCheck.PARTIAL -> PageBanner(CloudLibraryText.COULD_NOT_CHECK, BannerTone.WARNING, action = PageAction.TRY_AGAIN)
             !s.fresh -> PageBanner(CloudLibraryText.notFresh(s.savedAtMs, zone, locale), BannerTone.NEUTRAL, action = PageAction.TRY_AGAIN)
+            h.unlisted > 0 -> PageBanner(CloudLibraryText.repairing(h.unlisted, locale), BannerTone.INFO)
             h.lost > 0 -> PageBanner(CloudLibraryText.lost(h.lost, locale), BannerTone.WARNING)
             h.keyObjectMissing -> PageBanner(CloudLibraryText.KEY_OBJECT_MISSING, BannerTone.INFO)
             else -> null
         }
+        // A total is claimed only for a list that holds everything (or one saved earlier, which says its own time).
+        val soFar = h.objects == ObjectsCheck.CHECKING || h.objects == ObjectsCheck.PARTIAL || h.hidden > 0
         return LibraryPage(
             PageKind.GRID, s.rows, banner = banner,
-            footer = CloudLibraryText.footer(s.rows.entryCount, s.rows.entryBytes, s.savedAtMs, zone, locale),
+            footer = if (soFar) CloudLibraryText.footerSoFar(s.rows.entryCount, s.rows.entryBytes, locale) else CloudLibraryText.footer(s.rows.entryCount, s.rows.entryBytes, s.savedAtMs, zone, locale),
             selectEnabled = true, showChips = true,
         )
     }

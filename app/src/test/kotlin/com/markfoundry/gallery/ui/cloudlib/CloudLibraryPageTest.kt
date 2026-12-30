@@ -5,6 +5,7 @@ import com.markfoundry.sealedbucket.backup.cloud.CloudWhy
 import com.markfoundry.sealedbucket.backup.cloud.library.LibraryHealth
 import com.markfoundry.sealedbucket.backup.cloud.library.LibraryRows
 import com.markfoundry.sealedbucket.backup.cloud.library.LibraryState
+import com.markfoundry.sealedbucket.backup.cloud.library.ObjectsCheck
 import java.time.ZoneId
 import java.util.Locale
 import org.junit.Assert.assertEquals
@@ -165,6 +166,54 @@ class CloudLibraryPageTest {
             val p = page(LibraryState.Ready(list, health, saved, fresh = true))
             assertEquals(CloudLibraryText.INCOMPLETE_LIST, p.banner?.text)
         }
+    }
+
+    @Test
+    fun whileTheBucketsFilesAreComparedThePageSaysSoAndClaimsNoTotal() {
+        val p = page(LibraryState.Ready(list, LibraryHealth(objects = ObjectsCheck.CHECKING, lost = 5), saved, fresh = true))
+        assertEquals(PageKind.GRID, p.kind)
+        assertEquals("the grid is there at once", list.size, p.rows.size)
+        assertEquals(CloudLibraryText.CHECKING_LIBRARY, p.banner?.text)
+        assertEquals(BannerTone.INFO, p.banner?.tone)
+        assertTrue("TalkBack hears it", p.banner!!.live)
+        assertTrue(p.footer!!.endsWith("listed so far."))
+        assertFalse("no \"in the bucket\" total while more may come", p.footer!!.contains("in the bucket"))
+    }
+
+    @Test
+    fun itemsTheListDoesNotNameYetAreSaidAsBeingRepairedAndTheListIsWhole() {
+        val p = page(LibraryState.Ready(list, LibraryHealth(objects = ObjectsCheck.CHECKED, unlisted = 23, keyObjectMissing = true), saved, fresh = true))
+        assertEquals("23 items in your bucket are not in the list yet. They are shown here, and the next backup adds them to the list.", p.banner?.text)
+        assertEquals(BannerTone.INFO, p.banner?.tone)
+        assertTrue("every item is shown: the total is the bucket's", p.footer!!.contains("in the bucket."))
+    }
+
+    @Test
+    fun aComparisonThatCouldNotBeFinishedOrLeftItemsOutIsNeverShownAsAWholeList() {
+        val partial = page(LibraryState.Ready(list, LibraryHealth(objects = ObjectsCheck.PARTIAL, unlisted = 4), saved, fresh = true))
+        assertEquals(CloudLibraryText.COULD_NOT_CHECK, partial.banner?.text)
+        assertEquals(BannerTone.WARNING, partial.banner?.tone)
+        assertEquals(PageAction.TRY_AGAIN, partial.banner?.action)
+        assertTrue(partial.footer!!.endsWith("listed so far."))
+        val hidden = page(LibraryState.Ready(list, LibraryHealth(objects = ObjectsCheck.CHECKED, unlisted = 2000, hidden = 310), saved, fresh = true))
+        assertEquals("310 items in your bucket are not shown here yet. They are not gone. Try again to read more.", hidden.banner?.text)
+        assertEquals(PageAction.TRY_AGAIN, hidden.banner?.action)
+        assertTrue(hidden.footer!!.endsWith("listed so far."))
+        // A damaged part with files that may be missing is still the most urgent thing to say.
+        val damaged = page(LibraryState.Ready(list, LibraryHealth(unreadable = 1, objects = ObjectsCheck.PARTIAL), saved, fresh = true))
+        assertTrue(damaged.banner!!.text.startsWith("Part of the list cannot be read (1 part)."))
+    }
+
+    @Test
+    fun aDamagedPartIsNotSaidOnceEveryFileOfTheBucketIsShown() {
+        // The rebuild drill's second finding: a gap that can never be filled must not call a whole list incomplete for ever.
+        for (health in listOf(LibraryHealth(gaps = 1), LibraryHealth(unreadable = 2), LibraryHealth(badLines = 3))) {
+            val p = page(LibraryState.Ready(list, health.copy(objects = ObjectsCheck.CHECKED), saved, fresh = true))
+            assertNull("$health", p.banner)
+            assertTrue(p.footer!!.contains("in the bucket."))
+        }
+        val repaired = page(LibraryState.Ready(list, LibraryHealth(gaps = 1, objects = ObjectsCheck.CHECKED, unlisted = 8), saved, fresh = true))
+        assertTrue(repaired.banner!!.text.startsWith("8 items in your bucket are not in the list yet."))
     }
 
     @Test
