@@ -113,7 +113,12 @@ object CloudFormat {
 internal fun <T> opening(message: String, block: () -> T): T = try {
     block()
 } catch (e: FormatRefusal) {
-    throw CloudCryptoException(message, e)
+    throw when (e.why) {
+        FormatRefusal.Why.TAG, FormatRefusal.Why.DAMAGED, FormatRefusal.Why.NEWER -> CloudCryptoException(message, e)
+        // The caller's or the bridge's own mistake is never "does not open": that would read as a wrong code or damage.
+        FormatRefusal.Why.REFUSED -> IllegalArgumentException(e.message, e)
+        FormatRefusal.Why.NO_RANDOM -> IllegalStateException("no random bytes", e)
+    }
 }
 
 /** [block] in the Rust format layer, its refusal a caller's mistake (as Kotlin's `require` was), or no random bytes to seal with. */
