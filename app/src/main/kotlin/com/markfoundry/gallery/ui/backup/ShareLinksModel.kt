@@ -1,18 +1,18 @@
 package com.markfoundry.gallery.ui.backup
 
 import android.content.Context
-import com.markfoundry.gallery.backup.cloud.ShareLinks
 import com.markfoundry.gallery.backup.cloud.ShareStores
-import com.markfoundry.gallery.backup.cloud.share.ServiceFailed
-import com.markfoundry.gallery.backup.cloud.share.ServiceRegistrar
-import com.markfoundry.gallery.backup.cloud.share.ServiceWhy
-import com.markfoundry.gallery.backup.cloud.share.ShareId
-import com.markfoundry.gallery.backup.cloud.share.ShareList
-import com.markfoundry.gallery.backup.cloud.share.ShareRecord
-import com.markfoundry.gallery.backup.cloud.share.ShareSite
-import com.markfoundry.gallery.backup.cloud.share.ShareState
-import com.markfoundry.gallery.backup.cloud.share.ShareTier
 import com.markfoundry.gallery.log.Log
+import com.markfoundry.sealedbucket.backup.cloud.ShareLinks
+import com.markfoundry.sealedbucket.backup.cloud.share.ServiceFailed
+import com.markfoundry.sealedbucket.backup.cloud.share.ServiceRegistrar
+import com.markfoundry.sealedbucket.backup.cloud.share.ServiceWhy
+import com.markfoundry.sealedbucket.backup.cloud.share.ShareId
+import com.markfoundry.sealedbucket.backup.cloud.share.ShareList
+import com.markfoundry.sealedbucket.backup.cloud.share.ShareRecord
+import com.markfoundry.sealedbucket.backup.cloud.share.ShareSite
+import com.markfoundry.sealedbucket.backup.cloud.share.ShareState
+import com.markfoundry.sealedbucket.backup.cloud.share.ShareTier
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -65,7 +65,7 @@ fun phoneLinksParts(context: Context): LinksParts {
 }
 
 /**
- * Back up photos > Share links (docs/WEB_SHARING.md section 7): the list newest first; Cancel link only for a live tier 2 link of the service consented now
+ * Back up photos > Share links (sealed-bucket/spec/WEB_SHARING.md section 7): the list newest first; Cancel link only for a live tier 2 link of the service consented now
  * ([ShareLinksText.canCancel]), marked cancelled only once the service said 204; Cancel all links, which marks this list's links of that service cancelled;
  * Remove from list; Start a new list when the list cannot be read. Every call is on [io].
  */

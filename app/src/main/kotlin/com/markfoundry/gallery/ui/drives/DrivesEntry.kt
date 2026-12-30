@@ -53,9 +53,9 @@ import coil3.ImageLoader
 import coil3.compose.AsyncImage
 import coil3.request.ImageRequest
 import com.markfoundry.gallery.AppInfo
-import com.markfoundry.gallery.backup.BackupLedger
+import com.markfoundry.sealedbucket.backup.BackupLedger
 import com.markfoundry.gallery.backup.BackupStores
-import com.markfoundry.gallery.backup.BackupTargetIds
+import com.markfoundry.sealedbucket.backup.BackupTargetIds
 import com.markfoundry.gallery.data.JsonFileState
 import com.markfoundry.gallery.domain.BackupConfig
 import com.markfoundry.gallery.data.LibraryViewModel

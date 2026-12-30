@@ -1,24 +1,30 @@
-@file:OptIn(com.markfoundry.gallery.backup.cloud.SealedBucketInternal::class)
+@file:OptIn(com.markfoundry.sealedbucket.backup.cloud.SealedBucketInternal::class)
 
 package com.markfoundry.gallery.backup.cloud
 
-import com.markfoundry.gallery.backup.BackupTargetIds
-import com.markfoundry.gallery.backup.cloud.share.ShareId
-import com.markfoundry.gallery.backup.cloud.share.ShareList
-import com.markfoundry.gallery.backup.cloud.share.ShareRecord
-import com.markfoundry.gallery.backup.cloud.share.ShareSite
-import com.markfoundry.gallery.backup.cloud.share.ShareSiteStore
-import com.markfoundry.gallery.backup.cloud.share.ShareTier
 import com.markfoundry.gallery.domain.CloudConfig
 import com.markfoundry.gallery.log.AppLog
-import com.markfoundry.gallery.net.BucketConsent
-import com.markfoundry.gallery.net.FakeShareService
-import com.markfoundry.gallery.net.LoopbackNet
-import com.markfoundry.gallery.net.NetError
-import com.markfoundry.gallery.net.ShareConsent
-import com.markfoundry.gallery.net.ShareGateway
-import com.markfoundry.gallery.net.SharePolicy
 import com.markfoundry.gallery.vault.FakeDeviceKey
+import com.markfoundry.sealedbucket.backup.BackupTargetIds
+import com.markfoundry.sealedbucket.backup.cloud.CloudCode
+import com.markfoundry.sealedbucket.backup.cloud.CloudKeys
+import com.markfoundry.sealedbucket.backup.cloud.CloudSecrets
+import com.markfoundry.sealedbucket.backup.cloud.CoreKit
+import com.markfoundry.sealedbucket.backup.cloud.Host
+import com.markfoundry.sealedbucket.backup.cloud.ShareLinks
+import com.markfoundry.sealedbucket.backup.cloud.share.ShareId
+import com.markfoundry.sealedbucket.backup.cloud.share.ShareList
+import com.markfoundry.sealedbucket.backup.cloud.share.ShareRecord
+import com.markfoundry.sealedbucket.backup.cloud.share.ShareSite
+import com.markfoundry.sealedbucket.backup.cloud.share.ShareSiteStore
+import com.markfoundry.sealedbucket.backup.cloud.share.ShareTier
+import com.markfoundry.sealedbucket.net.BucketConsent
+import com.markfoundry.sealedbucket.net.FakeShareService
+import com.markfoundry.sealedbucket.net.LoopbackNet
+import com.markfoundry.sealedbucket.net.NetError
+import com.markfoundry.sealedbucket.net.ShareConsent
+import com.markfoundry.sealedbucket.net.ShareGateway
+import com.markfoundry.sealedbucket.net.SharePolicy
 import java.io.File
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -32,7 +38,7 @@ import org.junit.Test
 import org.junit.rules.TemporaryFolder
 
 /**
- * The phone's share stores (docs/WEB_SHARING.md section 7) as the app runs them, through the package's links over the app's repository: the list
+ * The phone's share stores (sealed-bucket/spec/WEB_SHARING.md section 7) as the app runs them, through the package's links over the app's repository: the list
  * opens from what is on the phone alone (the bucket's switch off too, so the owner can still copy and cancel), its live count for Stop using, the
  * registrar's consent and token, read from the sealed site again for every request, and the app's own doors to the service.
  */

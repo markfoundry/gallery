@@ -1,5 +1,8 @@
 package com.markfoundry.gallery.backup
 
+import com.markfoundry.sealedbucket.backup.BackupEnd
+import com.markfoundry.sealedbucket.backup.BackupFinish
+import com.markfoundry.sealedbucket.backup.BackupResult
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue

@@ -1,8 +1,13 @@
 package com.markfoundry.gallery.backup
 
-import com.markfoundry.gallery.domain.BackupArrangement
 import com.markfoundry.gallery.domain.BackupSelection
 import com.markfoundry.gallery.testItem
+import com.markfoundry.sealedbucket.backup.BackupEngine
+import com.markfoundry.sealedbucket.backup.BackupTarget
+import com.markfoundry.sealedbucket.backup.FileBackupTarget
+import com.markfoundry.sealedbucket.backup.MemoryLedger
+import com.markfoundry.sealedbucket.backup.MemoryPhone
+import com.markfoundry.sealedbucket.domain.BackupArrangement
 import java.io.File
 import java.time.ZoneId
 import org.junit.Assert.assertEquals

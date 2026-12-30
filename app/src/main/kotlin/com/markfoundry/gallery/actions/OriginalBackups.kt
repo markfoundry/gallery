@@ -9,8 +9,8 @@ import java.nio.channels.FileChannel
 import java.nio.file.StandardOpenOption
 import org.json.JSONObject
 
-/** The cloud package's [com.markfoundry.gallery.backup.cloud.Fingerprint], under the name the app's own code uses. */
-typealias Fingerprint = com.markfoundry.gallery.backup.cloud.Fingerprint
+/** The cloud package's [com.markfoundry.sealedbucket.backup.cloud.Fingerprint], under the name the app's own code uses. */
+typealias Fingerprint = com.markfoundry.sealedbucket.backup.cloud.Fingerprint
 
 /** [WRITING]: the original is being overwritten (a note left in this state means the app died mid-write). [KEPT]: done, kept for Undo. */
 enum class BackupState { WRITING, KEPT }

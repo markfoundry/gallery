@@ -187,7 +187,7 @@ enum Words {
         }
         if r.tooBig > 0 { lines.append(r.tooBig == 1 ? "1 file is too big for a bucket" : "\(count(r.tooBig, "", "files", locale: locale)) are too big for a bucket") }
         if r.failed > 0 { lines.append((r.failed == 1 ? "1 file" : count(r.failed, "", "files", locale: locale)) + " could not be copied. Back up now tries again.") }
-        if let loss = LossWords.of(lost: r.lost, damaged: r.damaged) { lines.append(loss.title) }
+        if let loss = LossWords.of(lost: r.lost, damaged: r.damaged, appName: AppInfo.name) { lines.append(loss.title) }
         if let why = r.ended {
             let w = ended(why)
             let before = r.uploaded > 0 ? "\(count(r.uploaded, "file", "files", locale: locale)) \(r.uploaded == 1 ? "was" : "were") copied before it stopped. " : ""

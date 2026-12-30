@@ -1,15 +1,15 @@
 package com.markfoundry.gallery.freeup
 
-import com.markfoundry.gallery.backup.BackupTargetIds
 import com.markfoundry.gallery.data.MediaItem
 import com.markfoundry.gallery.domain.BackupConfig
-import com.markfoundry.gallery.domain.BackupRecord
+import com.markfoundry.sealedbucket.backup.BackupTargetIds
+import com.markfoundry.sealedbucket.domain.BackupRecord
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** The rules of Free up space for a bucket (docs/CLOUD_DELETE.md 11, 12.1 guard 1, 13.2): its destination, its refusals, what it offers. */
+/** The rules of Free up space for a bucket (sealed-bucket/spec/CLOUD_DELETE.md 11, 12.1 guard 1, 13.2): its destination, its refusals, what it offers. */
 class BucketRulesTest {
     private val clock = FakeClock()
     private val lib = FakeLibrary(clock)

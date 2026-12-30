@@ -92,12 +92,6 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil3.compose.AsyncImage
 import coil3.request.ImageRequest
-import com.markfoundry.gallery.backup.cloud.CloudEntry
-import com.markfoundry.gallery.backup.cloud.library.CloudLibrary
-import com.markfoundry.gallery.backup.cloud.library.LibraryRows
-import com.markfoundry.gallery.backup.cloud.library.OpenResult
-import com.markfoundry.gallery.backup.cloud.library.PhonePlace
-import com.markfoundry.gallery.backup.cloud.library.RestoreQueue
 import com.markfoundry.gallery.settings.ViewerBackground
 import com.markfoundry.gallery.ui.components.BarToolbar
 import com.markfoundry.gallery.ui.components.LocalHaptics
@@ -138,6 +132,12 @@ import com.markfoundry.gallery.ui.viewer.viewerColors
 import com.markfoundry.gallery.ui.viewer.zoomGestures
 import com.markfoundry.gallery.vault.android.VaultSecureWindow
 import com.markfoundry.gallery.vault.sampleSizeFor
+import com.markfoundry.sealedbucket.backup.cloud.CloudEntry
+import com.markfoundry.sealedbucket.backup.cloud.library.CloudLibrary
+import com.markfoundry.sealedbucket.backup.cloud.library.LibraryRows
+import com.markfoundry.sealedbucket.backup.cloud.library.OpenResult
+import com.markfoundry.sealedbucket.backup.cloud.library.PhonePlace
+import com.markfoundry.sealedbucket.backup.cloud.library.RestoreQueue
 import java.nio.ByteBuffer
 import kotlin.math.max
 import kotlinx.coroutines.Dispatchers
@@ -181,7 +181,7 @@ fun CloudViewerScreen(
     doubleTapPercent: Int = 250,
     // The object id of the page the pager settled on: the shell keeps it (only the id) so the viewer comes back on it after the process ended.
     onShown: (String) -> Unit = {},
-    // Share link (docs/WEB_SHARING.md section 7) for the page shown; null where links cannot be made.
+    // Share link (sealed-bucket/spec/WEB_SHARING.md section 7) for the page shown; null where links cannot be made.
     sharing: ShareSheetParts? = null,
 ) {
     val context = LocalContext.current

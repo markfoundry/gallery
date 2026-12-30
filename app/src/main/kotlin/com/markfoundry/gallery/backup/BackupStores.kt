@@ -3,6 +3,8 @@ package com.markfoundry.gallery.backup
 import android.content.Context
 import com.markfoundry.gallery.data.JsonFileState
 import com.markfoundry.gallery.domain.BackupConfig
+import com.markfoundry.sealedbucket.backup.BackupLedger
+import com.markfoundry.sealedbucket.backup.BackupTargetIds
 import java.io.File
 import java.util.concurrent.Executor
 

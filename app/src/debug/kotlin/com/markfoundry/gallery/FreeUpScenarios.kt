@@ -33,7 +33,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
  * are the real ones.
  */
 internal class ScenarioEngine(given: String) : FreeUpEngine {
-    /** `bucket-<scenario>`: the same scenario with a bucket as destination (docs/CLOUD_DELETE.md 13.2), and `bucket-result-gone`. */
+    /** `bucket-<scenario>`: the same scenario with a bucket as destination (sealed-bucket/spec/CLOUD_DELETE.md 13.2), and `bucket-result-gone`. */
     private val bucket = given.startsWith("bucket-")
     val name = given.removePrefix("bucket-")
     private val dest = if (bucket) {

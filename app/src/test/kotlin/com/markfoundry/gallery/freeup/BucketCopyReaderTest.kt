@@ -7,7 +7,7 @@ import org.junit.Test
 import org.junit.rules.TemporaryFolder
 
 /**
- * Free up space for the bucket, the check (docs/CLOUD_DELETE.md 12.1, guards 2, 3 and 5 as the checker sees them): the real [FreeUpChecker]
+ * Free up space for the bucket, the check (sealed-bucket/spec/CLOUD_DELETE.md 12.1, guards 2, 3 and 5 as the checker sees them): the real [FreeUpChecker]
  * over a [BucketCopyReader]. Only a whole copy whose entry's hash is the phone's original, with the photo unchanged in between, verifies an
  * item; every other answer keeps it with its reason.
  */

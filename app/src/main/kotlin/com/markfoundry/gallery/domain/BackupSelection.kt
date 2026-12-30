@@ -1,6 +1,7 @@
 package com.markfoundry.gallery.domain
 
 import com.markfoundry.gallery.data.MediaItem
+import com.markfoundry.sealedbucket.domain.BackupSource
 import java.util.Locale
 
 /** Which library items a backup takes. Pure Kotlin. */

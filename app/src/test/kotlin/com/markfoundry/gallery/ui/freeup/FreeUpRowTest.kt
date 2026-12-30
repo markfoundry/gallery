@@ -29,7 +29,7 @@ class FreeUpRowTest {
     @Test
     fun itDoesNotWhenThereIsNoDestinationAndDoesForABucket() {
         assertFalse(shown(null))
-        // A bucket has Free up space of its own (docs/CLOUD_DELETE.md section 11): the row leads to it.
+        // A bucket has Free up space of its own (sealed-bucket/spec/CLOUD_DELETE.md section 11): the row leads to it.
         assertTrue(FreeUpRow.shown(BackupConfig(cloudTarget = "cloud:bucket")))
     }
 }

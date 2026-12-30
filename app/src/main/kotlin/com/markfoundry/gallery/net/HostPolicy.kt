@@ -1,5 +1,7 @@
 package com.markfoundry.gallery.net
 
+import com.markfoundry.sealedbucket.net.NetError
+import com.markfoundry.sealedbucket.net.TestOnlyNetworkHook
 import java.net.URI
 import java.net.URISyntaxException
 

@@ -1,5 +1,6 @@
 package com.markfoundry.gallery.net
 
+import com.markfoundry.sealedbucket.net.NetError
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull

@@ -8,11 +8,15 @@ import org.junit.Test
 class OpenSourceLicencesTest {
     @Test
     fun everyLibraryTheAppShipsIsListedInAbout() {
-        // Only `implementation` lines ship; test-only libraries are not in the app.
-        val groups = Regex("""^\s*implementation\((?:platform\()?"([^":]+):""", RegexOption.MULTILINE)
+        // Only `implementation` lines ship; test-only libraries are not in the app. The cloud package (com.markfoundry.sealedbucket, built
+        // from sealed-bucket/) is the publisher's own code under the app's licence, not a third party's.
+        val own = "com.markfoundry.sealedbucket"
+        val all = Regex("""^\s*implementation\((?:platform\()?"([^":]+):""", RegexOption.MULTILINE)
             .findAll(File("build.gradle.kts").readText())
             .map { it.groupValues[1] }
             .toSet()
+        assertTrue("the package is named by its coordinates", own in all)
+        val groups = all - own
         assertTrue(groups.isNotEmpty())
         val missing = groups.filterNot(OpenSourceLicences::covers)
         assertTrue("add these to OpenSourceLicences: $missing", missing.isEmpty())

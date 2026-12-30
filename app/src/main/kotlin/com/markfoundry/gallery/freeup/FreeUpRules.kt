@@ -1,13 +1,13 @@
 package com.markfoundry.gallery.freeup
 
-import com.markfoundry.gallery.backup.BackupTargetIds
 import com.markfoundry.gallery.data.MediaItem
 import com.markfoundry.gallery.data.drive.TreeIds
 import com.markfoundry.gallery.domain.Albums
 import com.markfoundry.gallery.domain.BackupConfig
-import com.markfoundry.gallery.domain.BackupRecord
 import com.markfoundry.gallery.domain.BackupSelection
-import com.markfoundry.gallery.domain.BackupSource
+import com.markfoundry.sealedbucket.backup.BackupTargetIds
+import com.markfoundry.sealedbucket.domain.BackupRecord
+import com.markfoundry.sealedbucket.domain.BackupSource
 import java.util.Locale
 
 /**
@@ -91,7 +91,7 @@ object FreeUpRules {
     }
 
     /**
-     * The bucket of [config] as Free up space checks it (docs/CLOUD_DELETE.md section 11): the cloud target id and the repository's stamp
+     * The bucket of [config] as Free up space checks it (sealed-bucket/spec/CLOUD_DELETE.md section 11): the cloud target id and the repository's stamp
      * ([BucketPlace.stamp], as "repo:<stamp>"), no tree and no volume. Without what the phone says of it ([bucket] null, or no stamp) it is
      * [FreeUpRefusal.CLOUD_DESTINATION]: never a guess.
      */
@@ -107,7 +107,7 @@ object FreeUpRules {
     const val BUCKET_STAMP = "repo:"
 
     /**
-     * The order of [FreeUpEngine.refusal] for a bucket (docs/CLOUD_DELETE.md 13.2), each fact asked only when the ones before it passed:
+     * The order of [FreeUpEngine.refusal] for a bucket (sealed-bucket/spec/CLOUD_DELETE.md 13.2), each fact asked only when the ones before it passed:
      * the destination (no consent comes from there), photo access, location access (without it the original bytes cannot be read), the
      * Vault, a backup or a restore running, an unmetered network, and (when [probe] is given) the bucket's own answer about the key, the
      * format and the backup it holds. Damage in its list is found when a check reads it ([FreeUpRefusal.BUCKET_LIST_DAMAGED]).

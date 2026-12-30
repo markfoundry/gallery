@@ -1,28 +1,28 @@
-@file:OptIn(com.markfoundry.gallery.backup.cloud.SealedBucketInternal::class)
+@file:OptIn(com.markfoundry.sealedbucket.backup.cloud.SealedBucketInternal::class)
 
 package com.markfoundry.gallery.freeup
 
-import com.markfoundry.gallery.backup.cloud.BucketDoors
-import com.markfoundry.gallery.backup.cloud.CloudEntry
-import com.markfoundry.gallery.backup.cloud.CloudFormat
-import com.markfoundry.gallery.backup.cloud.CloudIndex
-import com.markfoundry.gallery.backup.cloud.CloudRig
-import com.markfoundry.gallery.backup.cloud.CloudSeal
-import com.markfoundry.gallery.backup.cloud.CloudSecrets
-import com.markfoundry.gallery.backup.cloud.CloudWhy
-import com.markfoundry.gallery.backup.cloud.Destination
-import com.markfoundry.gallery.backup.cloud.FakeDeviceWrap
-import com.markfoundry.gallery.backup.cloud.Host
-import com.markfoundry.gallery.backup.cloud.Repository
-import com.markfoundry.gallery.backup.cloud.library.CopyCheckWhy
-import com.markfoundry.gallery.backup.cloud.library.Link
-import com.markfoundry.gallery.backup.cloud.library.OriginalKit
 import com.markfoundry.gallery.domain.BackupConfig
-import com.markfoundry.gallery.net.BucketConsent
-import com.markfoundry.gallery.net.BucketGateway
-import com.markfoundry.gallery.net.FakeS3Server
-import com.markfoundry.gallery.net.FakeS3Server.Stored
-import com.markfoundry.gallery.net.LoopbackNet
+import com.markfoundry.sealedbucket.backup.cloud.BucketDoors
+import com.markfoundry.sealedbucket.backup.cloud.CloudEntry
+import com.markfoundry.sealedbucket.backup.cloud.CloudFormat
+import com.markfoundry.sealedbucket.backup.cloud.CloudIndex
+import com.markfoundry.sealedbucket.backup.cloud.CloudRig
+import com.markfoundry.sealedbucket.backup.cloud.CloudSeal
+import com.markfoundry.sealedbucket.backup.cloud.CloudSecrets
+import com.markfoundry.sealedbucket.backup.cloud.CloudWhy
+import com.markfoundry.sealedbucket.backup.cloud.Destination
+import com.markfoundry.sealedbucket.backup.cloud.FakeDeviceWrap
+import com.markfoundry.sealedbucket.backup.cloud.Host
+import com.markfoundry.sealedbucket.backup.cloud.Repository
+import com.markfoundry.sealedbucket.backup.cloud.library.CopyCheckWhy
+import com.markfoundry.sealedbucket.backup.cloud.library.Link
+import com.markfoundry.sealedbucket.backup.cloud.library.OriginalKit
+import com.markfoundry.sealedbucket.net.BucketConsent
+import com.markfoundry.sealedbucket.net.BucketGateway
+import com.markfoundry.sealedbucket.net.FakeS3Server
+import com.markfoundry.sealedbucket.net.FakeS3Server.Stored
+import com.markfoundry.sealedbucket.net.LoopbackNet
 import java.io.File
 import java.security.MessageDigest
 import java.util.concurrent.atomic.AtomicBoolean

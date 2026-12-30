@@ -33,7 +33,7 @@ const fieldOf = (e) => (e?.why === 'endpoint' ? ENDPOINT_PART[e.detail] ?? 'endp
 
 /**
  * What a damaged list says in words, or nothing when it is whole. A damaged deletion is not a missing file, and a damaged `repo.json` is
- * one line of its own: the bucket still opens (docs/CLOUD_DELETE.md sections 4 and 13.1).
+ * one line of its own: the bucket still opens (sealed-bucket/spec/CLOUD_DELETE.md sections 4 and 13.1).
  */
 export function damageNote(damage) {
   const deletions = damage.damagedTombstones;

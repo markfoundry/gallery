@@ -1,6 +1,8 @@
 package com.markfoundry.gallery.backup
 
 import com.markfoundry.gallery.AppInfo
+import com.markfoundry.sealedbucket.backup.BackupEnd
+import com.markfoundry.sealedbucket.backup.BackupResult
 import java.util.Locale
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -120,7 +122,7 @@ class BackupMessagesTest {
         val withFailure = BackupMessages.finish(BackupResult(BackupEnd.Complete, 3, 0, 1, 10, 0, lost = 2), "")!!
         assertEquals("1 file could not be copied", withFailure.title)
         assertTrue(withFailure.body, "2 files in the bucket are missing or unreadable" in withFailure.body)
-        val stopped = BackupMessages.finish(BackupResult(BackupEnd.Cloud(com.markfoundry.gallery.backup.cloud.CloudWhy.NO_CONNECTION), 0, 0, 0, 0, 0, lost = 1), "")!!
+        val stopped = BackupMessages.finish(BackupResult(BackupEnd.Cloud(com.markfoundry.sealedbucket.backup.cloud.CloudWhy.NO_CONNECTION), 0, 0, 0, 0, 0, lost = 1), "")!!
         assertEquals("Could not reach the bucket", stopped.title)
         assertTrue(stopped.body, "missing or unreadable" in stopped.body)
         assertNull(BackupMessages.finish(BackupResult(BackupEnd.Complete, 3, 0, 0, 10, 0, lost = 0), ""))
@@ -144,7 +146,7 @@ class BackupMessagesTest {
 
     @Test
     fun everyCloudReasonHasWordsThatNameWhatToDo() {
-        val titles = com.markfoundry.gallery.backup.cloud.CloudWhy.entries.map { why ->
+        val titles = com.markfoundry.sealedbucket.backup.cloud.CloudWhy.entries.map { why ->
             val m = BackupMessages.cloud(why, BackupResult(BackupEnd.Cloud(why), 0, 0, 0, 0, 0))
             assertEquals(BackupMessage.Tone.ERROR, m.tone)
             assertTrue("$why: ${m.body}", m.body.length > 40)
@@ -152,12 +154,12 @@ class BackupMessagesTest {
         }
         assertEquals("every reason has its own title", titles.size, titles.toSet().size)
         // A signature that does not match is the key, the endpoint or the phone's clock: all three are named.
-        val key = BackupMessages.cloud(com.markfoundry.gallery.backup.cloud.CloudWhy.WRONG_KEY, BackupResult(BackupEnd.Cloud(com.markfoundry.gallery.backup.cloud.CloudWhy.WRONG_KEY), 0, 0, 0, 0, 0))
+        val key = BackupMessages.cloud(com.markfoundry.sealedbucket.backup.cloud.CloudWhy.WRONG_KEY, BackupResult(BackupEnd.Cloud(com.markfoundry.sealedbucket.backup.cloud.CloudWhy.WRONG_KEY), 0, 0, 0, 0, 0))
         assertTrue(key.body, "key ID" in key.body && "endpoint" in key.body && "date and time" in key.body)
-        val clock = BackupMessages.cloud(com.markfoundry.gallery.backup.cloud.CloudWhy.CLOCK, BackupResult(BackupEnd.Cloud(com.markfoundry.gallery.backup.cloud.CloudWhy.CLOCK), 0, 0, 0, 0, 0))
+        val clock = BackupMessages.cloud(com.markfoundry.sealedbucket.backup.cloud.CloudWhy.CLOCK, BackupResult(BackupEnd.Cloud(com.markfoundry.sealedbucket.backup.cloud.CloudWhy.CLOCK), 0, 0, 0, 0, 0))
         assertTrue(clock.title, clock.title.contains("date and time") && clock.title.contains("certificate"))
         assertTrue("it is not blamed on the phone's clock alone, and says how to tell: ${clock.body}", "server's certificate" in clock.body && "To tell which" in clock.body && "browser" in clock.body && "automatic" in clock.body)
-        for (why in com.markfoundry.gallery.backup.cloud.CloudWhy.entries) {
+        for (why in com.markfoundry.sealedbucket.backup.cloud.CloudWhy.entries) {
             val m = BackupMessages.cloud(why, BackupResult(BackupEnd.Cloud(why), 5, 0, 0, 0, 0))
             assertFalse("$why leaks a name", Regex("(?i)key id: |secret|\\bcode: ").containsMatchIn(m.title + m.body))
         }
@@ -183,9 +185,9 @@ class BackupMessagesTest {
 
     @Test
     fun theWordsForAFolderThatCannotBeUsedNameEveryOneOfTheBackupsOwnNames() {
-        val why = com.markfoundry.gallery.backup.cloud.CloudWhy.BAD_FOLDER
+        val why = com.markfoundry.sealedbucket.backup.cloud.CloudWhy.BAD_FOLDER
         val body = BackupMessages.cloud(why, BackupResult(BackupEnd.Cloud(why), 0, 0, 0, 0, 0)).body
-        val names = com.markfoundry.gallery.backup.cloud.CloudFormat.TOP_NAMES
+        val names = com.markfoundry.sealedbucket.backup.cloud.CloudFormat.TOP_NAMES
         assertTrue(body, "(${names.dropLast(1).joinToString()} or ${names.last()})" in body)
     }
 

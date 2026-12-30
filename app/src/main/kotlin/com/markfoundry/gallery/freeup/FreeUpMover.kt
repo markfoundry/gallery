@@ -2,10 +2,10 @@ package com.markfoundry.gallery.freeup
 
 import com.markfoundry.gallery.actions.Fingerprint
 import com.markfoundry.gallery.actions.PhotoWriteLocks
-import com.markfoundry.gallery.backup.TargetUnavailable
 import com.markfoundry.gallery.convert.TrashWait
 import com.markfoundry.gallery.data.DateSource
 import com.markfoundry.gallery.data.MediaItem
+import com.markfoundry.sealedbucket.backup.TargetUnavailable
 import java.io.IOException
 import kotlinx.coroutines.delay
 

@@ -1,8 +1,8 @@
 package com.markfoundry.gallery.data.drive
 
-import com.markfoundry.gallery.domain.BackupLayout
 import com.markfoundry.gallery.domain.FormatSupport
 import com.markfoundry.gallery.domain.SizeFormat
+import com.markfoundry.sealedbucket.domain.BackupLayout
 import java.util.Locale
 
 /**

@@ -3,7 +3,7 @@
 Written 27 Dec 2026, branch `feat/freeup` (off `main` 8d8d5957). Free up space removes the phone's copy of a photo or video
 once a checked copy exists on the backup drive (a USB drive, a memory card or a folder the drive backup writes to). It is
 built for the drive backup first; since 30 Dec (branch `feat/free-up-bucket`) a bucket is a destination too: Free up space for the bucket (F1),
-section 14 here and docs/CLOUD_DELETE.md section 11.
+section 14 here and sealed-bucket/spec/CLOUD_DELETE.md section 11.
 Paths are under `app/src/main/kotlin/com/markfoundry/gallery/` unless they start with `docs/` or `app/`.
 
 **Status.** The engine and the phone's side are in `freeup/`, with JVM unit tests on fakes, guard tests and a mutation pass
@@ -1760,7 +1760,7 @@ from this phone"; round 5 fixed that wording and added the row, below.)
 
 ## 14. Free up space for the bucket (F1, branch `feat/free-up-bucket`)
 
-Built 30 Dec 2026 off `main` 9ba97219 to docs/CLOUD_DELETE.md sections 11, 12.1 and 13.2, in Kotlin against today's version 1 cloud code,
+Built 30 Dec 2026 off `main` 9ba97219 to sealed-bucket/spec/CLOUD_DELETE.md sections 11, 12.1 and 13.2, in Kotlin against today's version 1 cloud code,
 through the cloud package's facade: a later switch of that engine to Rust changes nothing here. It never writes to the bucket.
 
 **Where.** Utilities > Cleanup > Free up space (and the Back up page's row), the same screens and engine as for a drive. With a bucket as the
@@ -1826,7 +1826,7 @@ destination the refusal page is replaced by the flow; `FreeUpUi.bucket` gives th
   Put them back, Freed up's "were verified" line and its lines for a bucket or key the backup no longer uses, the Trash confirm's
   "the bucket they were backed up to", the expired line, and "nothing more was moved" when a move ends after some batches.
 
-**Tests.** `CopyCheckTest` (cloudcore-jdk, 40), `BucketCopyReaderTest`, `BucketRulesTest`, `BucketMoverTest`, `BucketEndToEndTest` (the real
+**Tests.** `CopyCheckTest` (sealed-bucket/kotlin/transport-jdk, 40), `BucketCopyReaderTest`, `BucketRulesTest`, `BucketMoverTest`, `BucketEndToEndTest` (the real
 session over a fake bucket on loopback, the real checker and mover over the fake library; the bucket sees GET and HEAD only),
 `BucketReadOnlyTest` (no call in Free up space can put, delete, erase, upload or tombstone, or reach the backup's target, a setup, links or a
 writer; the check's session is `checkReader`'s), `BucketPagesTest`, `BucketControllerTest`, and in `FreeUpCountsTest` and `FreeUpStoreTest` the

@@ -4,23 +4,23 @@ import android.content.Context
 import androidx.work.WorkInfo
 import androidx.work.WorkManager
 import com.markfoundry.gallery.actions.Fingerprint
-import com.markfoundry.gallery.backup.BackupEnd
 import com.markfoundry.gallery.backup.BackupMessages
-import com.markfoundry.gallery.backup.BackupResult
 import com.markfoundry.gallery.backup.BackupStores
 import com.markfoundry.gallery.backup.cloud.CloudSession
 import com.markfoundry.gallery.backup.cloud.CloudStores
-import com.markfoundry.gallery.backup.cloud.CloudWhy
-import com.markfoundry.gallery.backup.cloud.Repository
-import com.markfoundry.gallery.backup.cloud.library.BucketCopy
-import com.markfoundry.gallery.backup.cloud.library.BucketLook
-import com.markfoundry.gallery.backup.cloud.library.CopyCheck
-import com.markfoundry.gallery.backup.cloud.library.CopyCheckWhy
 import com.markfoundry.gallery.backup.cloud.library.DeviceLink
-import com.markfoundry.gallery.backup.cloud.library.Link
 import com.markfoundry.gallery.backup.cloud.restore.RestoreScheduler
 import com.markfoundry.gallery.domain.CloudConfig
 import com.markfoundry.gallery.log.AppLog
+import com.markfoundry.sealedbucket.backup.BackupEnd
+import com.markfoundry.sealedbucket.backup.BackupResult
+import com.markfoundry.sealedbucket.backup.cloud.CloudWhy
+import com.markfoundry.sealedbucket.backup.cloud.Repository
+import com.markfoundry.sealedbucket.backup.cloud.library.BucketCopy
+import com.markfoundry.sealedbucket.backup.cloud.library.BucketLook
+import com.markfoundry.sealedbucket.backup.cloud.library.CopyCheck
+import com.markfoundry.sealedbucket.backup.cloud.library.CopyCheckWhy
+import com.markfoundry.sealedbucket.backup.cloud.library.Link
 import java.io.File
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -28,7 +28,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 
 /**
- * Free up space for the bucket, on the phone (docs/CLOUD_DELETE.md section 11): the one place of Free up space that names the cloud
+ * Free up space for the bucket, on the phone (sealed-bucket/spec/CLOUD_DELETE.md section 11): the one place of Free up space that names the cloud
  * package. It makes [BucketSession]s over the package's read-only `CopyCheck` and says what the phone knows of the bucket now. Nothing here
  * writes to the bucket: the package's check holds only the read-only half of a session.
  *
@@ -175,7 +175,7 @@ object BucketCopies {
         else -> FreeUpRefusal.CLOUD_DESTINATION
     }
 
-    /** The backup's own words for the refusals that are the bucket's (docs/CLOUD_DELETE.md 13.2: "the existing CloudWhy words"), or null. */
+    /** The backup's own words for the refusals that are the bucket's (sealed-bucket/spec/CLOUD_DELETE.md 13.2: "the existing CloudWhy words"), or null. */
     fun words(refusal: FreeUpRefusal): String? {
         val why = when (refusal) {
             FreeUpRefusal.BUCKET_NO_CONSENT -> CloudWhy.NOT_ALLOWED

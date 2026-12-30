@@ -146,7 +146,7 @@ class CleanupHeroTest {
         val onThePhone = BackupConfig(treeUri = "$ext/tree/primary%3ADCIM")
         val bucket = BackupConfig(cloudTarget = "b2:bucket")
         assertEquals("Needs a drive backup first", CleanupOverview.freeUpLine(null, none))
-        // A bucket has Free up space of its own (docs/CLOUD_DELETE.md section 11): the card has its own line, or none.
+        // A bucket has Free up space of its own (sealed-bucket/spec/CLOUD_DELETE.md section 11): the card has its own line, or none.
         assertNull("a bucket needs no drive", CleanupOverview.freeUpLine(null, bucket))
         assertNull("the backup is not read yet: nothing rather than a line that may change", CleanupOverview.freeUpLine(null, null))
         assertNull("a card is chosen and the card has nothing to say: not our line", CleanupOverview.freeUpLine(null, drive))

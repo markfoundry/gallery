@@ -62,7 +62,7 @@ data class FreeUpUi(
     val options: FreeUpOptions = FreeUpOptions(),
     val folders: List<FolderChoice> = emptyList(),
     val driveName: String = "",
-    /** The destination is a bucket (docs/CLOUD_DELETE.md 13.2): the same steps, with the bucket's words. */
+    /** The destination is a bucket (sealed-bucket/spec/CLOUD_DELETE.md 13.2): the same steps, with the bucket's words. */
     val bucket: Boolean = false,
     val refusal: FreeUpRefusal? = null,
     val couldNotRead: Boolean = false,

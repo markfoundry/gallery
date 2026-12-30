@@ -17,7 +17,7 @@ import java.time.ZoneId
 import java.util.Locale
 
 /**
- * The words of Free up space when the backup goes to a bucket (docs/CLOUD_DELETE.md 13.2), UK English: the same screens as for a drive
+ * The words of Free up space when the backup goes to a bucket (sealed-bucket/spec/CLOUD_DELETE.md 13.2), UK English: the same screens as for a drive
  * ([FreeUpText] has the rest), with the bucket's own lines. Pure, so each one is a test.
  */
 object BucketText {

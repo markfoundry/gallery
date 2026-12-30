@@ -64,7 +64,7 @@ import com.markfoundry.gallery.ui.components.dot.dotOutlined
 import com.markfoundry.gallery.ui.components.dot.FilledTonalButton
 import com.markfoundry.gallery.ui.theme.GalleryShape
 import com.markfoundry.gallery.ui.theme.Spacing
-import com.markfoundry.gallery.vault.RecoveryCode
+import com.markfoundry.sealedbucket.vault.RecoveryCode
 import com.markfoundry.gallery.vault.Vault
 import java.io.IOException
 import kotlinx.coroutines.Dispatchers

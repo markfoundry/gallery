@@ -1,9 +1,9 @@
 package com.markfoundry.gallery.freeup
 
-import com.markfoundry.gallery.backup.BackupTargetIds
 import com.markfoundry.gallery.data.MediaItem
 import com.markfoundry.gallery.domain.BackupConfig
-import com.markfoundry.gallery.domain.BackupRecord
+import com.markfoundry.sealedbucket.backup.BackupTargetIds
+import com.markfoundry.sealedbucket.domain.BackupRecord
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -190,7 +190,7 @@ class FreeUpRulesTest {
 
     @Test
     fun aBucketIsRefusedBeforeAnyLedgerRowIsReadSoARowHeldByAnotherFilesObjectNeverFreesAPhoto() {
-        // A bucket's rows (an uploaded file's, or one recorded as held by another file's object, docs/DEDUP.md) are filed under its cloud id. Free up space
+        // A bucket's rows (an uploaded file's, or one recorded as held by another file's object, sealed-bucket/spec/DEDUP.md) are filed under its cloud id. Free up space
         // refuses a bucket before it has a destination, and every destination it can have reads a drive's rows.
         val bucket = BackupConfig().withCloud(BackupTargetIds.cloud("s3.example.com", "photos", ""), "photos on s3.example.com")
         val (d, why) = FreeUpRules.destinationOf(bucket)

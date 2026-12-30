@@ -10,7 +10,7 @@ import { openLibrary } from '../viewer/lib/library.js';
 import { openShare } from '../viewer/lib/share.js';
 import { libraryFetch, localUrl } from '../viewer/app/local.js';
 import { startDev } from '../viewer/dev/serve.mjs';
-import { expected, refusal } from './helpers.mjs';
+import { expected, refusal } from '../../sealed-bucket/js/test/helpers/helpers.mjs';
 
 let dev;
 before(async () => {

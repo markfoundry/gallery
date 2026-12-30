@@ -12,8 +12,8 @@ import { crc32, deflateSync } from 'node:zlib';
 
 import { checkOf } from '../lib/repo.js';
 import { importIkm } from '../lib/hkdf.js';
-import { derive, entryJson, metaPlain, seal } from '../../test/seal.mjs';
-import { presign } from '../../test/share-kit.mjs';
+import { derive, entryJson, metaPlain, seal } from '../../../sealed-bucket/js/test/helpers/seal.mjs';
+import { presign } from '../../../sealed-bucket/js/test/helpers/share-kit.mjs';
 
 const FONT = { 0: '111101101101111', 1: '010110010010111', 2: '111001111100111', 3: '111001111001111', 4: '101101111001001', 5: '111100111001111', 6: '111100111101111', 7: '111001001010010', 8: '111101111101111', 9: '111101111001111' };
 const ALPHABET = '0123456789ABCDEFGHJKMNPQRSTVWXYZ';

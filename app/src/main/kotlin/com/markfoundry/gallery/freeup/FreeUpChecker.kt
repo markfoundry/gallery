@@ -1,6 +1,6 @@
 package com.markfoundry.gallery.freeup
 
-import com.markfoundry.gallery.backup.TargetUnavailable
+import com.markfoundry.sealedbucket.backup.TargetUnavailable
 
 /** [done] of [total] items looked at, [bytesDone] of [bytesTotal]. */
 data class CheckProgress(val done: Int, val total: Int, val bytesDone: Long, val bytesTotal: Long)

@@ -9,17 +9,17 @@ import java.util.concurrent.CopyOnWriteArrayList
 
 /**
  * Reads how much memory the phone has left (`ActivityManager.MemoryInfo`, `/proc/meminfo` for swap) and remembers the
- * RUNNING_* trim signals older Android sends, then hands both to a [MemoryJudge] (hysteresis included). Things that hold
+ * RUNNING_* trim signals older Android sends, then hands both to the [MemoryJudges] (one [MemoryJudge] per [MemoryRule], hysteresis included). Things that hold
  * memory (ONNX sessions, buffer pools) register a releaser; a RUNNING_LOW or worse trim, or the app leaving the screen
  * (UI_HIDDEN and up, the only trims Android 14 and later send), calls them all.
  */
 class MemoryGuard(context: Context) {
     private val manager = context.getSystemService(ActivityManager::class.java)
     private val trims = TrimTracker()
-    private val judge = MemoryJudge()
+    private val judges = MemoryJudges()
     private val releasers = CopyOnWriteArrayList<() -> Unit>()
 
-    /** The last reading [pressure] took, for the log line of a pause for memory ([MemoryPolicy.describe]); null before the first. */
+    /** The last reading [read] took, for the log line of a pause for memory ([MemoryPolicy.describe]); null before the first. */
     @Volatile
     var lastSample: MemorySample? = null
         private set
@@ -54,7 +54,11 @@ class MemoryGuard(context: Context) {
         }
     }
 
-    fun pressure(): MemoryPressure {
+    /** What a failed [read] counts as: nothing short, and the narrowing the uploads had kept ([MemoryJudges.unreadable]). */
+    fun unreadable(): MemoryReading = judges.unreadable()
+
+    /** The phone's memory now, judged for scans and for uploads from the same reading. */
+    fun read(): MemoryReading {
         val info = ActivityManager.MemoryInfo()
         manager.getMemoryInfo(info)
         val proc = try {
@@ -69,7 +73,8 @@ class MemoryGuard(context: Context) {
         lastSample = sample
         val trim = trims.level(SystemClock.elapsedRealtime())
         lastTrim = trim
-        return judge.judge(sample, trim)
+        // Without /proc/meminfo the swap of the sample is 0 because it is unknown, not because it is empty.
+        return judges.judge(sample, trim, swapKnown = proc != null)
     }
 
     private companion object {

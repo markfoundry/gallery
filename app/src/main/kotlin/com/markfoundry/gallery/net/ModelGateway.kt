@@ -1,5 +1,9 @@
 package com.markfoundry.gallery.net
 
+import com.markfoundry.sealedbucket.net.HttpResponse
+import com.markfoundry.sealedbucket.net.HttpTransport
+import com.markfoundry.sealedbucket.net.NetError
+
 /** Whether the user allowed downloads for a model. Asked before every request, so withdrawing consent stops a download at its next hop. */
 fun interface ConsentCheck {
     fun allows(modelId: String): Boolean

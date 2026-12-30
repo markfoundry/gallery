@@ -1,5 +1,6 @@
 package com.markfoundry.gallery.domain
 
+import com.markfoundry.sealedbucket.domain.BackupRun
 import java.util.Locale
 import org.junit.Assert.assertEquals
 import org.junit.Test

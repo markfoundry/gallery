@@ -1,9 +1,9 @@
 package com.markfoundry.gallery.cloudlib
 
 import com.markfoundry.gallery.log.Log
-import com.markfoundry.gallery.net.BucketRequest
-import com.markfoundry.gallery.net.BucketTransport
-import com.markfoundry.gallery.net.HttpResponse
+import com.markfoundry.sealedbucket.net.BucketRequest
+import com.markfoundry.sealedbucket.net.BucketTransport
+import com.markfoundry.sealedbucket.net.HttpResponse
 import java.io.ByteArrayInputStream
 import java.io.File
 import java.io.RandomAccessFile

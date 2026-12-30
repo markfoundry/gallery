@@ -8,7 +8,7 @@ import org.junit.Test
 
 /**
  * The privacy promise in code: Photos has the internet permission only to download model files, and every connection is
- * opened in one place, `net/`, by one class: the JDK transport of the cloud package's `:cloudcore-jdk`. This scans every Kotlin,
+ * opened in one place, `net/`, by one class: the JDK transport of the cloud package's `:transport-jdk`. This scans every Kotlin,
  * Java and script file of the app (main and debug, and the main sources of the cloud package's modules, which ship inside it)
  * outside `net/`, with comments removed and strings kept, and fails when one names anything that opens or enables a connection, when a
  * platform reader (`MediaPlayer`, `setDataSource`) is used without a reviewed reason, when a player is built with
@@ -25,8 +25,8 @@ class NetworkOnlyInNetTest {
     private val net = "net/"
 
     /** The cloud package's JDK module: its `net/` is the only place a connection is opened. */
-    private val jdk = com.markfoundry.gallery.SourceScan.packageModules.single { it.name == "cloudcore-jdk" }
-    private val jdkNet = File(jdk, "src/main/kotlin/com/markfoundry/gallery/net").invariantSeparatorsPath
+    private val jdk = com.markfoundry.gallery.SourceScan.packageModules.single { it.name == "transport-jdk" }
+    private val jdkNet = File(jdk, "src/main/${com.markfoundry.gallery.SourceScan.PACKAGE_ROOT}/net").invariantSeparatorsPath
 
     /**
      * Names that open or enable a connection, matched as plain text (case-sensitive) in code outside `net/`: the whole
@@ -81,7 +81,7 @@ class NetworkOnlyInNetTest {
     internal fun violations(source: String): Set<String> =
         code(source).flatMap { (_, line) -> forbidden.filter { it in line } }.toSet()
 
-    /** The app's main sources and the cloud package's (same packages, so their paths read as the app's); a missing root fails. */
+    /** The app's main sources and the cloud package's (the same folders under each namespace, so their paths read as the app's); a missing root fails. */
     private fun appSources(): List<Pair<String, File>> =
         com.markfoundry.gallery.SourceScan.mainRoots().flatMap { SourceScan.sources(it) } + SourceScan.sources(mainJava)
 
@@ -104,11 +104,11 @@ class NetworkOnlyInNetTest {
     }
 
     /**
-     * The `net/` of the app and of the cloud package's modules (same package; the core's own guard is `NoNetworkInCoreTest`). The Rust bridge has
+     * The `net/` of the app and of the cloud package's modules (`com.markfoundry.sealedbucket.net`; the core's own guard is `NoNetworkInCoreTest`). The Rust bridge has
      * no `net/`: every network name is forbidden in all of its code, which the scan of every main root above reads (its own guard says the same).
      */
     private fun nets(): List<File> = com.markfoundry.gallery.SourceScan.present(
-        com.markfoundry.gallery.SourceScan.mainRoots().filterNot { "/cloudcore-rust/" in it.canonicalFile.invariantSeparatorsPath + "/" }.map { File(it, "net") },
+        com.markfoundry.gallery.SourceScan.mainRoots().filterNot { "/rust-bridge/" in it.canonicalFile.invariantSeparatorsPath + "/" }.map { File(it, "net") },
     )
 
     @Test
@@ -122,10 +122,10 @@ class NetworkOnlyInNetTest {
     fun theJdkModuleHasNoSourceTheScansDoNotRead() {
         // Its main code is read under the package root (network names only in net/), its tests and fixtures stay out of the app (below);
         // a source anywhere else in the module, or a new source set, would be read by nothing.
-        val read = listOf("src/main/kotlin/com/markfoundry/gallery", "src/test", "src/testFixtures").map { File(jdk, it).canonicalPath + File.separator }
+        val read = listOf("src/main/${com.markfoundry.gallery.SourceScan.PACKAGE_ROOT}", "src/test", "src/testFixtures").map { File(jdk, it).canonicalPath + File.separator }
         val outside = File(jdk, "src").walkTopDown().filter { it.isFile && it.extension in setOf("kt", "java", "kts") }
             .filterNot { f -> read.any { f.canonicalPath.startsWith(it) } }.map { it.path }.toList()
-        assertEquals("sources of :cloudcore-jdk that no guard reads", emptyList<String>(), outside)
+        assertEquals("sources of :transport-jdk that no guard reads", emptyList<String>(), outside)
     }
 
     @Test
@@ -202,7 +202,7 @@ class NetworkOnlyInNetTest {
         // harness. They are found by their marker, not by name, so a rename cannot hide them; the app builds HostPolicy.production() and JdkTransport().
         val found = hooks()
         assertEquals(
-            "the four hooks are marked, the model downloads' in the app and the transport's in :cloudcore-jdk: $found",
+            "the four hooks are marked, the model downloads' in the app and the transport's in :transport-jdk: $found",
             setOf("src/main/kotlin/com/markfoundry/gallery/net/HostPolicy.kt", "$jdkNet/BucketPolicy.kt", "$jdkNet/JdkTransport.kt", "$jdkNet/SharePolicy.kt"),
             found.map { it.path }.toSet(),
         )
@@ -273,7 +273,7 @@ class NetworkOnlyInNetTest {
 
     @Test
     fun theAppBuildsOneShareGatewayWithTheSiteRules() {
-        // The share service's gateway (docs/WEB_SHARING.md section 7) is made in one place: the policy of the saved site's host (https, port 443, exactly
+        // The share service's gateway (sealed-bucket/spec/WEB_SHARING.md section 7) is made in one place: the policy of the saved site's host (https, port 443, exactly
         // that host, owner paths only), the real transport, and the consent and the token read again for every request.
         val made = appSources().filterNot { it.first.startsWith(net) }
             .flatMap { (rel, f) -> code(f.readText()).filter { (_, l) -> "ShareGateway(" in l && "class ShareGateway" !in l }.map { (_, l) -> rel to l } }

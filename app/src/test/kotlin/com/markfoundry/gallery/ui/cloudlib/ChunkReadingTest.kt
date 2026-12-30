@@ -1,9 +1,9 @@
 package com.markfoundry.gallery.ui.cloudlib
 
-import com.markfoundry.gallery.backup.cloud.library.ChunkSource
-import com.markfoundry.gallery.backup.cloud.library.ChunkSourceException
-import com.markfoundry.gallery.backup.cloud.library.OpenWhy
-import com.markfoundry.gallery.backup.cloud.library.VideoHandle
+import com.markfoundry.sealedbucket.backup.cloud.library.ChunkSource
+import com.markfoundry.sealedbucket.backup.cloud.library.ChunkSourceException
+import com.markfoundry.sealedbucket.backup.cloud.library.OpenWhy
+import com.markfoundry.sealedbucket.backup.cloud.library.VideoHandle
 import java.io.IOException
 import java.io.InterruptedIOException
 import org.junit.Assert.assertArrayEquals

@@ -14,7 +14,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** The pages of Free up space with a bucket as destination, in the words of docs/CLOUD_DELETE.md 13.2 (UK English, no dashes). */
+/** The pages of Free up space with a bucket as destination, in the words of sealed-bucket/spec/CLOUD_DELETE.md 13.2 (UK English, no dashes). */
 class BucketPagesTest {
     private val bucket = FreeUpDestination(target = "cloud:s3.example.invalid/photos/", stamp = "repo:" + "ab".repeat(32), treeUri = "", name = "Holiday bucket", volumeId = "")
 

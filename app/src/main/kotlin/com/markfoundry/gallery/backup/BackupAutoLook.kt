@@ -13,8 +13,12 @@ import com.markfoundry.gallery.data.MediaItem
 import com.markfoundry.gallery.data.drive.DriveSource
 import com.markfoundry.gallery.data.drive.SafGrants
 import com.markfoundry.gallery.domain.BackupConfig
-import com.markfoundry.gallery.domain.BackupPlanner
-import com.markfoundry.gallery.domain.BackupSource
+import com.markfoundry.sealedbucket.domain.BackupPlanner
+import com.markfoundry.sealedbucket.domain.BackupSource
+import com.markfoundry.sealedbucket.backup.BackupEnd
+import com.markfoundry.sealedbucket.backup.BackupLedger
+import com.markfoundry.sealedbucket.backup.BackupTargetIds
+import com.markfoundry.sealedbucket.backup.LedgerFull
 import java.io.IOException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers

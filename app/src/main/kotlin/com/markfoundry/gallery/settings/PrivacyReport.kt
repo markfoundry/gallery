@@ -1,11 +1,11 @@
 package com.markfoundry.gallery.settings
 
 import com.markfoundry.gallery.AppInfo
-import com.markfoundry.gallery.backup.cloud.share.ShareList
-import com.markfoundry.gallery.backup.cloud.share.ShareSiteStore
 import com.markfoundry.gallery.data.TagsSql
 import com.markfoundry.gallery.ml.ModelCatalog
 import com.markfoundry.gallery.ml.ModelConsent
+import com.markfoundry.sealedbucket.backup.cloud.share.ShareList
+import com.markfoundry.sealedbucket.backup.cloud.share.ShareSiteStore
 
 /**
  * Turns the permissions Android says this app requested (the merged manifest, read at run time from
@@ -61,14 +61,14 @@ object PrivacyReport {
     /** The statement card on the Privacy page, from the installed app's real permission list. [connects]: it can reach the network. */
     data class Statement(val title: String, val body: String, val connects: Boolean, val shareLinks: String? = null)
 
-    /** What a backup request does carry, said next to the promise that nothing identifies the user (docs/CLOUD_BACKUP.md section 9): the pages that make the promise say it too. */
+    /** What a backup request does carry, said next to the promise that nothing identifies the user (sealed-bucket/spec/FORMAT.md section 9): the pages that make the promise say it too. */
     const val KEY_ID_CLAUSE = " A backup request carries the key ID of your bucket's key, in its signature, because your provider needs it to check the request; the application key itself is never sent."
 
     /** The folder name is part of the address of each request, so the provider sees it and the app does not encrypt it: said in the same statement, as the pages say it. */
     const val FOLDER_CLAUSE = " The folder name you give the backup is part of the address of each request: your provider sees it and the network on the way does not (the connection is encrypted), but ${AppInfo.NAME} does not encrypt it, so keep anything private out of it."
 
     /**
-     * What a share link adds to the promise (docs/WEB_SHARING.md section 7), said next to it as the key ID is: the file it puts in the bucket, where the
+     * What a share link adds to the promise (sealed-bucket/spec/WEB_SHARING.md section 7), said next to it as the key ID is: the file it puts in the bucket, where the
      * link itself goes, and what a share service of the user's own is sent.
      */
     const val SHARE_CLAUSE = " Each share link you make puts one more file in that bucket, encrypted on this phone, and goes only where you copy or send it. Only if you also set up " +
@@ -78,7 +78,7 @@ object PrivacyReport {
     const val HONEST_SENTENCE = "${AppInfo.NAME} can connect to the internet to download model files you choose and, only if you set it up and allow it, to back up to a bucket of your own, encrypted on this phone first. It never sends an identifier, and nothing else leaves the phone.$KEY_ID_CLAUSE$FOLDER_CLAUSE$SHARE_CLAUSE"
 
     /**
-     * The one honest paragraph on share links (docs/WEB_SHARING.md sections 3, 7 and 8), on the Privacy page under the statement and, in the same words,
+     * The one honest paragraph on share links (sealed-bucket/spec/WEB_SHARING.md sections 3, 7 and 8), on the Privacy page under the statement and, in the same words,
      * in PRIVACY.md, the README, the privacy policy and the site: what a link gives and to whom, what the provider and the share service learn, and that a
      * link made without the service cannot be cancelled early.
      */
@@ -282,7 +282,7 @@ object PrivacyReport {
         ),
         Stored(StoreGroup.TEMPORARY, Folder.CACHE, "cloud-open", "A photo too big to open in memory, open from the cloud backup now, decrypted; deleted when it is closed, at the next start and with Stop using"),
         Stored(StoreGroup.TEMPORARY, Folder.NO_BACKUP, "cloud-restore.json", "A restore from the cloud backup, from the tap until its card is cleared (it stays after the restore ends, for that card and Try again): which backed-up files (by their encrypted id, never a name), how far each is, and the hidden file each one is written into. Gone with Clear and Stop using"),
-        // Share links (docs/WEB_SHARING.md section 7): the links this phone made and the share site, both of the destination, both gone with Stop using.
+        // Share links (sealed-bucket/spec/WEB_SHARING.md section 7): the links this phone made and the share site, both of the destination, both gone with Stop using.
         Stored(
             StoreGroup.VAULT, Folder.NO_BACKUP, "cloud-shares.json",
             "The share links you made from the cloud library, encrypted with the cloud backup's master key: each whole link (so Copy gives back the same link), " +

@@ -18,7 +18,7 @@ import android.system.Os
 import android.system.OsConstants
 import com.markfoundry.gallery.actions.Fingerprint
 import com.markfoundry.gallery.actions.MediaFolders
-import com.markfoundry.gallery.backup.cloud.CloudEntry
+import com.markfoundry.sealedbucket.backup.cloud.CloudEntry
 import com.markfoundry.gallery.data.Access
 import com.markfoundry.gallery.data.MediaAccess
 import com.markfoundry.gallery.data.MediaItem
@@ -27,8 +27,16 @@ import com.markfoundry.gallery.data.MediaRead
 import com.markfoundry.gallery.data.MediaSource
 import com.markfoundry.gallery.domain.Albums
 import com.markfoundry.gallery.domain.BackupSelection
-import com.markfoundry.gallery.domain.BackupSource
+import com.markfoundry.sealedbucket.domain.BackupSource
 import com.markfoundry.gallery.isOutOfSpace
+import com.markfoundry.sealedbucket.backup.cloud.restore.NoLocationAccess
+import com.markfoundry.sealedbucket.backup.cloud.restore.PendingFile
+import com.markfoundry.sealedbucket.backup.cloud.restore.PhoneFull
+import com.markfoundry.sealedbucket.backup.cloud.restore.PhoneRow
+import com.markfoundry.sealedbucket.backup.cloud.restore.PhoneSide
+import com.markfoundry.sealedbucket.backup.cloud.restore.PublishedRow
+import com.markfoundry.sealedbucket.backup.cloud.restore.RowState
+import com.markfoundry.sealedbucket.backup.cloud.restore.View
 import java.io.Closeable
 import java.io.File
 import java.io.FileNotFoundException

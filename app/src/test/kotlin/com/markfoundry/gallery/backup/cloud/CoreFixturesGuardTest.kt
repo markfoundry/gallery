@@ -13,7 +13,7 @@ import org.junit.Test
  * [HarnessKit]. The names come from the fixtures' own top-level declarations, so a new fixture is covered without a change here.
  */
 class CoreFixturesGuardTest {
-    private val fixtures = File(SourceScan.packageModules.single { it.name == "cloudcore" }, "src/testFixtures/kotlin")
+    private val fixtures = File(SourceScan.packageModules.single { it.name == "core" }, "src/testFixtures/kotlin")
     private val debugMayUse = setOf("HarnessKit")
 
     private fun kotlin(root: File): List<File> = root.walkTopDown().filter { it.isFile && it.extension == "kt" }.toList()

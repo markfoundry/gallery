@@ -1,7 +1,7 @@
 package com.markfoundry.gallery.ml
 
 import com.markfoundry.gallery.net.DownloadFailure
-import com.markfoundry.gallery.net.NetError
+import com.markfoundry.sealedbucket.net.NetError
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue

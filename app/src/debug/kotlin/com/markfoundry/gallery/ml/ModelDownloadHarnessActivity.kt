@@ -6,12 +6,12 @@ import android.util.Log
 import com.markfoundry.gallery.net.ConsentCheck
 import com.markfoundry.gallery.net.DownloadResult
 import com.markfoundry.gallery.net.HostPolicy
-import com.markfoundry.gallery.net.JdkTransport
-import com.markfoundry.gallery.net.LoopbackNet
 import com.markfoundry.gallery.net.ModelDownloader
 import com.markfoundry.gallery.net.ModelGateway
-import com.markfoundry.gallery.net.NetError
 import com.markfoundry.gallery.net.RemoteFile
+import com.markfoundry.sealedbucket.net.JdkTransport
+import com.markfoundry.sealedbucket.net.LoopbackNet
+import com.markfoundry.sealedbucket.net.NetError
 import java.io.File
 import java.security.MessageDigest
 import kotlin.concurrent.thread

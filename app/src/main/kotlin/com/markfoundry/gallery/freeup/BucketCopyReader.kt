@@ -1,7 +1,7 @@
 package com.markfoundry.gallery.freeup
 
 import com.markfoundry.gallery.actions.Fingerprint
-import com.markfoundry.gallery.backup.TargetUnavailable
+import com.markfoundry.sealedbucket.backup.TargetUnavailable
 
 /** What a bucket session found for one object ([BucketSession.verify]). Only [Whole] can make an item verified. */
 sealed interface BucketRead {
@@ -25,7 +25,7 @@ sealed interface BucketRead {
 }
 
 /**
- * One read-only session of the bucket for a check or a move (docs/CLOUD_DELETE.md section 11), made by [BucketCopies] over the package's
+ * One read-only session of the bucket for a check or a move (sealed-bucket/spec/CLOUD_DELETE.md section 11), made by [BucketCopies] over the package's
  * `CopyCheck`: the marker, the key object and the whole index were read when it was made. It never writes to the bucket.
  */
 interface BucketSession {

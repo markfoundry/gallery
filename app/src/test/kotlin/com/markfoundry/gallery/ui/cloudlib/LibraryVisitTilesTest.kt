@@ -1,17 +1,17 @@
-@file:OptIn(com.markfoundry.gallery.backup.cloud.SealedBucketInternal::class)
+@file:OptIn(com.markfoundry.sealedbucket.backup.cloud.SealedBucketInternal::class)
 
 package com.markfoundry.gallery.ui.cloudlib
 
-import com.markfoundry.gallery.backup.cloud.CloudRig
-import com.markfoundry.gallery.backup.cloud.CloudWhy
-import com.markfoundry.gallery.backup.cloud.library.LibraryBucket
-import com.markfoundry.gallery.backup.cloud.library.LibraryKit
-import com.markfoundry.gallery.backup.cloud.library.LibraryState
-import com.markfoundry.gallery.backup.cloud.library.LibraryVisit
-import com.markfoundry.gallery.backup.cloud.library.Link
-import com.markfoundry.gallery.backup.cloud.library.VisitParts
-import com.markfoundry.gallery.backup.cloud.restore.FakeRestorePhone
-import com.markfoundry.gallery.net.FakeS3Server.Stored
+import com.markfoundry.sealedbucket.backup.cloud.CloudRig
+import com.markfoundry.sealedbucket.backup.cloud.CloudWhy
+import com.markfoundry.sealedbucket.backup.cloud.library.LibraryBucket
+import com.markfoundry.sealedbucket.backup.cloud.library.LibraryKit
+import com.markfoundry.sealedbucket.backup.cloud.library.LibraryState
+import com.markfoundry.sealedbucket.backup.cloud.library.LibraryVisit
+import com.markfoundry.sealedbucket.backup.cloud.library.Link
+import com.markfoundry.sealedbucket.backup.cloud.library.VisitParts
+import com.markfoundry.sealedbucket.backup.cloud.restore.FakeRestorePhone
+import com.markfoundry.sealedbucket.net.FakeS3Server.Stored
 import java.util.concurrent.CopyOnWriteArrayList
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -32,7 +32,7 @@ import org.junit.rules.TemporaryFolder
 /**
  * The tiles of the real Cloud library ([LibraryVisit]) over a fake bucket, through the app's tile code (`CloudThumbs`): while the "on this phone" marks
  * are still coming or could not be had, a tile of a file on this phone asks the phone first and the bucket nothing, and a slow look holds a tile only
- * a while. The visit's other cases are `LibraryVisitTest` in :cloudcore-jdk (moved from BucketLibraryTest with these four).
+ * a while. The visit's other cases are `LibraryVisitTest` in :transport-jdk (moved from BucketLibraryTest with these four).
  */
 class LibraryVisitTilesTest {
     @get:Rule val tmp = TemporaryFolder()

@@ -1,9 +1,9 @@
 package com.markfoundry.gallery.backup.cloud.restore
 
 import com.markfoundry.gallery.AppInfo
-import com.markfoundry.gallery.backup.cloud.library.RestoreState
-import com.markfoundry.gallery.backup.cloud.library.RestoreStatus
 import com.markfoundry.gallery.domain.SizeFormat
+import com.markfoundry.sealedbucket.backup.cloud.library.RestoreState
+import com.markfoundry.sealedbucket.backup.cloud.library.RestoreStatus
 import java.text.NumberFormat
 import java.util.Locale
 

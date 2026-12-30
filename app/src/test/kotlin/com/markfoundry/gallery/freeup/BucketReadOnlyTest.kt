@@ -6,7 +6,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * F1 never writes to the bucket (docs/CLOUD_DELETE.md section 11): a scan of every file of Free up space and of the package's check
+ * F1 never writes to the bucket (sealed-bucket/spec/CLOUD_DELETE.md section 11): a scan of every file of Free up space and of the package's check
  * for it. No call there can put, delete, erase, upload or tombstone anything, and the bucket's reads it makes are the four that only
  * read (CopyCheckTest holds the same at run time: the fake bucket sees GET and HEAD only). The package is imported in one app file.
  */
@@ -56,8 +56,8 @@ class BucketReadOnlyTest {
 
     @Test
     fun theCloudPackageIsImportedByOneFreeUpFileOnly() {
-        // Any of it (the package, and the app's own cloud code such as the restore's scheduler): BucketCopies alone names it.
-        val pkg = Regex("""^import com\.markfoundry\.gallery\.backup\.cloud\.""", RegexOption.MULTILINE)
+        // Any of it (the package's, in its own namespace, and the app's own cloud code such as the restore's scheduler): BucketCopies alone names it.
+        val pkg = Regex("""^import com\.markfoundry\.(sealedbucket|gallery)\.backup\.cloud\.""", RegexOption.MULTILINE)
         val importing = files.keys.filter { (it.startsWith("freeup/") || it.startsWith("ui/freeup/")) && pkg.containsMatchIn(code(it)) }
         assertEquals(listOf("freeup/BucketCopies.kt"), importing)
     }

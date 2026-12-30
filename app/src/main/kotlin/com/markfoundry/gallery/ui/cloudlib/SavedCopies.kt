@@ -25,9 +25,7 @@ import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import com.markfoundry.gallery.backup.cloud.CloudSession
-import com.markfoundry.gallery.backup.cloud.library.CachePolicy
 import com.markfoundry.gallery.backup.cloud.library.CloudCaches
-import com.markfoundry.gallery.backup.cloud.library.SavedCopies as SavedCounts
 import com.markfoundry.gallery.domain.SizeFormat
 import com.markfoundry.gallery.ui.components.dot.DotHeading
 import com.markfoundry.gallery.ui.components.dot.FilledTonalButton
@@ -37,6 +35,8 @@ import com.markfoundry.gallery.ui.settings.SegmentedChoice
 import com.markfoundry.gallery.ui.theme.LocalUiStyle
 import com.markfoundry.gallery.ui.theme.Spacing
 import com.markfoundry.gallery.ui.theme.isDot
+import com.markfoundry.sealedbucket.backup.cloud.library.CachePolicy
+import com.markfoundry.sealedbucket.backup.cloud.library.SavedCopies as SavedCounts
 import java.util.Locale
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch

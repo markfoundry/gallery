@@ -92,7 +92,7 @@ class FreeUpWorker(context: Context, params: WorkerParameters) : CoroutineWorker
             }
         }
         val updates = BackupThrottle(UPDATE_EVERY_MS)
-        // A bucket's session reads its marker, its key object and its whole list now (docs/CLOUD_DELETE.md 12.1, guard 4): damage pauses the check.
+        // A bucket's session reads its marker, its key object and its whole list now (sealed-bucket/spec/CLOUD_DELETE.md 12.1, guard 4): damage pauses the check.
         val copies: CopyReader = if (!dest.isBucket) {
             DriveCopies.reader(app, dest)
         } else {

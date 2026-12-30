@@ -94,7 +94,7 @@ enum class FreeUpWhy {
  */
 data class FreeUpDestination(val target: String, val stamp: String, val treeUri: String, val name: String, val volumeId: String) {
     /**
-     * A bucket (docs/CLOUD_DELETE.md section 11): [target] is the cloud target id, [stamp] the repository's stamp for this key and place,
+     * A bucket (sealed-bucket/spec/CLOUD_DELETE.md section 11): [target] is the cloud target id, [stamp] the repository's stamp for this key and place,
      * no tree and no volume. The volume rules are skipped for it, and its copies are read by [BucketCopyReader].
      */
     val isBucket: Boolean get() = target.startsWith(BUCKET_PREFIX)
@@ -117,7 +117,7 @@ data class FreeUpDestination(val target: String, val stamp: String, val treeUri:
  * it was kept, which never moves as part of a group). [destName] is the drive's name as the backup showed it at the check (the Freed
  * up list says where each copy is, after a drive change too); "" for a record from before it was kept. Shown, never logged.
  * [firstSentAt] is when its last request was first written, before it went out ([sentAt] is taken again once it is out): a late
- * Allow's window starts there (0 for a record from before it was kept: [sentAt] then). [lookedAfter]: a bucket's only (docs/CLOUD_DELETE.md 12.1,
+ * Allow's window starts there (0 for a record from before it was kept: [sentAt] then). [lookedAfter]: a bucket's only (sealed-bucket/spec/CLOUD_DELETE.md 12.1,
  * guard 6): its copy was looked at after the photo reached Trash and was there. False until then (and for every drive record, which has no
  * such look): a bucket's photo in Trash with it false is looked at again by the next session ([AfterMoveLook]) and said as not looked at.
  */

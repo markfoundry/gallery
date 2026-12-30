@@ -2,15 +2,15 @@ package com.markfoundry.gallery.ui.backup
 
 import com.markfoundry.gallery.AppInfo
 import com.markfoundry.gallery.backup.BackupWorkState
-import com.markfoundry.gallery.backup.cloud.library.RestoreState
-import com.markfoundry.gallery.backup.cloud.library.RestoreStatus
-import com.markfoundry.gallery.domain.BackupArrangement
 import com.markfoundry.gallery.domain.BackupText
 import com.markfoundry.gallery.domain.CleanupFormat
 import com.markfoundry.gallery.domain.SizeFormat
 import com.markfoundry.gallery.perf.Reason
 import com.markfoundry.gallery.perf.ScanCondition
 import com.markfoundry.gallery.perf.ScanStatusText
+import com.markfoundry.sealedbucket.backup.cloud.library.RestoreState
+import com.markfoundry.sealedbucket.backup.cloud.library.RestoreStatus
+import com.markfoundry.sealedbucket.domain.BackupArrangement
 import java.util.Locale
 
 /** Whether the chosen destination can be written to right now. */

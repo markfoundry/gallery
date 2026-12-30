@@ -196,7 +196,7 @@ enum class FreeUpRefusal {
 
     /**
      * A bucket: its list (the index) has an unreadable part, a gap, a damaged line or a line of a newer format (a deletion made by a
-     * later version), so a deletion or an entry may be in the part that cannot be read (docs/CLOUD_DELETE.md section 3.5).
+     * later version), so a deletion or an entry may be in the part that cannot be read (sealed-bucket/spec/CLOUD_DELETE.md section 3.5).
      */
     BUCKET_LIST_DAMAGED,
     ;
@@ -204,7 +204,7 @@ enum class FreeUpRefusal {
     /** No network to the destination now: the Choose numbers (the ledger's) still show, with this note. */
     val offline: Boolean get() = this == NOT_CONNECTED || this == BUCKET_OFFLINE
 
-    /** A refusal of a bucket destination: its words are the bucket's (docs/CLOUD_DELETE.md 13.2). */
+    /** A refusal of a bucket destination: its words are the bucket's (sealed-bucket/spec/CLOUD_DELETE.md 13.2). */
     val isBucket: Boolean get() = this == CLOUD_DESTINATION || name.startsWith("BUCKET_")
 
     /**
@@ -419,7 +419,7 @@ data class MoveResult(
  * [changed]: items Free up space moved there that had changed since their check and are still in Trash: they have no checked
  * copy, and a confirm always asks for them. [unknown]: MediaStore did not answer, so which of them are still the photos it moved
  * cannot be told: nothing is counted, and the confirm asks and says so. [bucket]: they were all freed against a bucket, which this confirm
- * never looks at (docs/CLOUD_DELETE.md section 11): the note says when they were verified there, never that it was looked at or not connected.
+ * never looks at (sealed-bucket/spec/CLOUD_DELETE.md section 11): the note says when they were verified there, never that it was looked at or not connected.
  * [mixed]: some were freed against a drive and some against a bucket, so the note names neither. [gone]: of a bucket, in Trash after
  * the look after their move found their copy gone or changed: not in [count], never vouched for, and the note says a delete loses them
  * for good. [notLookedAfter]: of [count], a bucket's whose copy could not be looked at after their move. [elsewhere]: [bucket], and that

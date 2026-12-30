@@ -137,7 +137,7 @@ object FreeUpTrashText {
         else -> "${nf.format(n)} of these have no copy in your bucket: they were not found there after Free up space moved them here. Deleting them is permanent, and nothing can bring them back."
     }
 
-    /** The bucket's line in place of a look: a confirm never reads the bucket (docs/CLOUD_DELETE.md section 11). */
+    /** The bucket's line in place of a look: a confirm never reads the bucket (sealed-bucket/spec/CLOUD_DELETE.md section 11). */
     const val BUCKET_NOT_LOOKED = "Your bucket is not looked at for this."
 
     /** A bucket's note when that bucket or its key is not the backup's now. */

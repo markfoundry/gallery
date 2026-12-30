@@ -3,6 +3,7 @@ package com.markfoundry.gallery.backup.cloud.library
 import android.content.Context
 import com.markfoundry.gallery.ui.models.Connection
 import com.markfoundry.gallery.ui.models.DeviceConditions
+import com.markfoundry.sealedbucket.backup.cloud.library.Link
 
 /**
  * The phone's network as the bucket's readers see it ([Link]), read through [DeviceConditions], the one place of the app that reads it

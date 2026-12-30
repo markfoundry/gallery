@@ -16,7 +16,7 @@ data class AfterLookCount(val gone: Int = 0, val there: Int = 0, val pending: In
 data class LookAgain(val count: AfterLookCount? = null, val refusal: FreeUpRefusal? = null, val busy: Boolean = false, val noRoom: Boolean = false)
 
 /**
- * The look after a move (docs/CLOUD_DELETE.md 12.1, guard 6), never silent: every photo of a bucket in Trash whose copy has not been
+ * The look after a move (sealed-bucket/spec/CLOUD_DELETE.md 12.1, guard 6), never silent: every photo of a bucket in Trash whose copy has not been
  * looked at since it got there ([FreeUpRecord.lookedAfter] false): a batch's own, a late Allow's, one a kill left. Each `HEAD` that proves
  * the copy gone or changed files the photo under its own move's "gone" batch ([FreeUpMover.goneBatchOf]), so "Put them back" takes
  * exactly those; one whose copy is there is marked looked at. One that cannot be looked at now stays as it is, counted as pending: the

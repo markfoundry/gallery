@@ -1,0 +1,560 @@
+package com.markfoundry.sealedbucket.backup.cloud.library
+
+import com.markfoundry.sealedbucket.backup.cloud.BucketDoors
+import com.markfoundry.sealedbucket.backup.cloud.CloudCode
+import com.markfoundry.sealedbucket.backup.cloud.CloudEntry
+import com.markfoundry.sealedbucket.backup.cloud.CloudFormat
+import com.markfoundry.sealedbucket.backup.cloud.CloudIndex
+import com.markfoundry.sealedbucket.backup.cloud.CloudRepo
+import com.markfoundry.sealedbucket.backup.cloud.CloudRig
+import com.markfoundry.sealedbucket.backup.cloud.CloudSeal
+import com.markfoundry.sealedbucket.backup.cloud.CloudSecrets
+import com.markfoundry.sealedbucket.backup.cloud.CloudState
+import com.markfoundry.sealedbucket.backup.cloud.CloudWhy
+import com.markfoundry.sealedbucket.backup.cloud.Destination
+import com.markfoundry.sealedbucket.backup.cloud.FakeDeviceWrap
+import com.markfoundry.sealedbucket.backup.cloud.Host
+import com.markfoundry.sealedbucket.backup.cloud.Repository
+import com.markfoundry.sealedbucket.net.BucketConsent
+import com.markfoundry.sealedbucket.net.BucketGateway
+import com.markfoundry.sealedbucket.net.FakeS3Server
+import com.markfoundry.sealedbucket.net.FakeS3Server.Stored
+import com.markfoundry.sealedbucket.net.LoopbackNet
+import java.io.File
+import java.security.MessageDigest
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.random.Random
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+
+/**
+ * Free up space for the bucket, the package's half (docs/CLOUD_DELETE.md sections 11 and 12.1): a whole copy is proved only by a live entry with the
+ * file's hash and size in an index read whole now, and the object's head read now. Every guard has a case that keeps the photo when it fails.
+ */
+class CopyCheckTest {
+    @get:Rule val tmp = TemporaryFolder()
+
+    private val rig by lazy { CloudRig(tmp.newFolder()).also { it.writeRepo() } }
+    private val keep by lazy { tmp.newFolder("keep") }
+    private val wrap = FakeDeviceWrap()
+    private val consent = BucketConsent { _, _ -> true }
+    private val place by lazy { Destination("127.0.0.1", rig.server.bucket, rig.prefix, rig.server.region) }
+    private val scopes = CopyOnWriteArrayList<CoroutineScope>()
+    @Volatile private var link = Link.UNMETERED
+
+    @After
+    fun stop() {
+        for (s in scopes) s.cancel()
+        rig.close()
+    }
+
+    private fun scope() = CoroutineScope(SupervisorJob() + Dispatchers.IO).also { scopes += it }
+
+    private val doors = BucketDoors { to, access -> BucketGateway(LoopbackNet.bucketPolicy(to.host, to.bucket, rig.server.port), LoopbackNet.transport(), consent, access, to.region) }
+
+    private fun repository(): Repository {
+        val access = rig.server.credentials
+        CloudSecrets(File(keep, "cloud-secrets.bin"), wrap).save(access.keyId, access.secret, rig.code, rig.master, place.targetId)
+        return Repository(Host(keep, tmp.newFolder(), wrap, doors, consent)) { place }
+    }
+
+    private fun open(wanted: Collection<String>? = null): CopyCheck.Open = CopyCheck.of(repository(), scope(), { link }, wanted)
+
+    private fun ready(wanted: Collection<String>? = null): CopyCheck = (open(wanted) as CopyCheck.Open.Ready).check
+
+    private fun id(n: Int) = "%064x".format(n)
+
+    private fun sha(b: ByteArray) = MessageDigest.getInstance("SHA-256").digest(b).joinToString("") { "%02x".format(it) }
+
+    /** A file's original as a backup writes it, under `o/<id(n)>`, and its index entry (not in a segment yet). */
+    private fun original(n: Int, size: Int = 3000, hash: Boolean = true): Pair<ByteArray, CloudEntry> {
+        val plain = Random(n).nextBytes(size)
+        rig.server.objects["o/" + id(n)] = Stored(OriginalKit.seal(rig.master, id(n), plain), emptyMap())
+        return plain to OriginalKit.entry(id(n), size.toLong()).copy(sha256 = if (hash) sha(plain) else null)
+    }
+
+    /** Segment number [seq], holding [lines] (the header first), sealed as a backup seals it. */
+    private fun segment(seq: Int, lines: List<String>) {
+        val name = "%032x".format(seq)
+        val plain = (listOf("""{"seg":1,"seq":$seq,"replaces":[]}""") + lines).joinToString("\n").toByteArray()
+        rig.server.objects["x/$name"] = Stored(CloudSeal.seal(rig.master, CloudFormat.KIND_INDEX, CloudIndex.segmentId(name)!!, plain), emptyMap())
+    }
+
+    private fun segment(seq: Int, vararg entries: CloudEntry) = segment(seq, entries.map { it.toJson() })
+
+    @Test
+    fun aWholeCopyIsTheEntrysHashAndSize() {
+        val (plain, e) = original(1)
+        segment(1, e)
+        val check = ready()
+        assertEquals(BucketCopy.Whole(plain.size.toLong(), sha(plain)), check.verify("o/" + id(1), plain.size.toLong()))
+        assertTrue("nothing but reads", rig.server.requests.all { it.method == "GET" || it.method == "HEAD" })
+    }
+
+    private fun cannot(wanted: Collection<String>? = null): CopyCheck.Open.Cannot = open(wanted) as CopyCheck.Open.Cannot
+
+    private fun path(n: Int) = "o/" + id(n)
+
+    // ---- Guard 3: the live entry, with a hash, not rebuilt, of the file's size ----
+
+    @Test
+    fun anEntryWithoutAHashKeepsThePhoto() {
+        val (plain, e) = original(1, hash = false)
+        segment(1, e)
+        assertEquals(BucketCopy.NoHash, ready().verify(path(1), plain.size.toLong()))
+    }
+
+    @Test
+    fun aRebuiltEntryKeepsThePhotoEvenWithAHash() {
+        val (plain, e) = original(1)
+        segment(1, e.copy(rebuilt = true))
+        assertEquals(BucketCopy.NoHash, ready().verify(path(1), plain.size.toLong()))
+    }
+
+    @Test
+    fun anEntryOfAnotherSizeKeepsThePhoto() {
+        val (plain, e) = original(1)
+        segment(1, e)
+        assertEquals(BucketCopy.OtherSize(plain.size.toLong()), ready().verify(path(1), plain.size + 1L))
+    }
+
+    @Test
+    fun noEntryIsMissingEvenWhenTheObjectIsThere() {
+        val (plain, _) = original(1)
+        val (_, other) = original(2)
+        segment(1, other)
+        assertEquals(BucketCopy.Missing, ready().verify(path(1), plain.size.toLong()))
+    }
+
+    @Test
+    fun theHashIsTheMergedEntrysAsVersionOneMergesIt() {
+        val (plain, e) = original(1)
+        // A later full entry without a hash (found again after a lost ledger) keeps the earlier one's hash; a rebuilt one never wins.
+        segment(1, e.copy(atMs = 10))
+        segment(2, e.copy(atMs = 20, sha256 = null), e.copy(atMs = 30, sha256 = null, rebuilt = true))
+        assertEquals(BucketCopy.Whole(plain.size.toLong(), sha(plain)), ready().verify(path(1), plain.size.toLong()))
+    }
+
+    // ---- Guard 4: the index read whole from the bucket, undamaged, under a marker this app accepts and a key object that opens ----
+
+    @Test
+    fun aLineOfANewerFormatPausesTheCheck() {
+        val (_, e) = original(1)
+        // A deletion written by a later version is a newer line to this reader: it may say that this very photo was deleted.
+        segment(1, listOf(e.toJson(), """{"v":2,"k":"del","id":"${id(1)}","at":1,"pa":2}"""))
+        assertEquals(CopyCheckWhy.LIST_DAMAGED, cannot().why)
+    }
+
+    @Test
+    fun aBadLinePausesTheCheck() {
+        val (_, e) = original(1)
+        segment(1, listOf(e.toJson(), """{"id":"not a file"}"""))
+        assertEquals(CopyCheckWhy.LIST_DAMAGED, cannot().why)
+    }
+
+    @Test
+    fun aGapPausesTheCheck() {
+        val (_, e) = original(1)
+        segment(1, e)
+        segment(3, original(3).second)
+        assertEquals(CopyCheckWhy.LIST_DAMAGED, cannot().why)
+    }
+
+    @Test
+    fun aSegmentThatDoesNotOpenPausesTheCheck() {
+        val (_, e) = original(1)
+        segment(1, e)
+        rig.server.objects["x/" + "%032x".format(2)] = Stored(ByteArray(200) { 7 }, emptyMap())
+        assertEquals(CopyCheckWhy.LIST_DAMAGED, cannot().why)
+    }
+
+    @Test
+    fun aListingThatNeverEndsPausesTheCheck() {
+        segment(1, original(1).second)
+        rig.server.listGoesRound = true
+        rig.server.listPageSize = 1
+        segment(2, original(2).second)
+        assertEquals(CopyCheckWhy.LIST_DAMAGED, cannot().why)
+    }
+
+    @Test
+    fun everySegmentIsFetchedFromTheBucketAtEveryCheck() {
+        val (plain, e) = original(1)
+        segment(1, e)
+        segment(2, original(2).second)
+        ready().close()
+        val before = rig.server.requests.count { it.method == "GET" && it.key.startsWith("x/") }
+        assertEquals(2, before)
+        // The segment that named the file is gone: a check that read a saved copy would still find it.
+        rig.server.objects.remove("x/" + "%032x".format(1))
+        rig.server.objects.remove("x/" + "%032x".format(2))
+        segment(2, original(2).second)
+        segment(1, original(3).second)
+        assertEquals(BucketCopy.Missing, ready().verify(path(1), plain.size.toLong()))
+        assertEquals(4, rig.server.requests.count { it.method == "GET" && it.key.startsWith("x/") })
+    }
+
+    @Test
+    fun aMarkerOfANewerFormatRefuses() {
+        segment(1, original(1).second)
+        rig.server.objects["repo.json"] = Stored("""{"gcb":2,"check":"x"}""".toByteArray(), emptyMap())
+        val c = cannot()
+        assertEquals(CopyCheckWhy.REFUSED, c.why)
+        assertEquals(CloudWhy.NEWER_FORMAT, c.refused)
+    }
+
+    @Test
+    fun aMissingOrDamagedMarkerPausesTheCheck() {
+        segment(1, original(1).second)
+        rig.server.objects.remove("repo.json")
+        assertEquals(CopyCheckWhy.REPOSITORY_DAMAGED, cannot().why)
+        rig.server.objects["repo.json"] = Stored("""{"gcb":"1"}""".toByteArray(), emptyMap())
+        assertEquals(CopyCheckWhy.REPOSITORY_DAMAGED, cannot().why)
+    }
+
+    @Test
+    fun aMissingKeyObjectPausesTheCheck() {
+        segment(1, original(1).second)
+        rig.server.objects.remove("k")
+        assertEquals(CopyCheckWhy.REPOSITORY_DAMAGED, cannot().why)
+    }
+
+    @Test
+    fun aKeyObjectOfAnotherBackupRefuses() {
+        segment(1, original(1).second)
+        val other = CloudCode.generate()
+        rig.server.objects["k"] = Stored(CloudRepo.wrapMaster(other, CloudRepo.newMaster()), emptyMap())
+        rig.server.objects["repo.json"] = Stored(CloudRepo.repoJson(other), emptyMap())
+        val c = cannot()
+        assertEquals(CopyCheckWhy.REFUSED, c.why)
+        assertEquals(CloudWhy.WRONG_CODE, c.refused)
+    }
+
+    @Test
+    fun onlyAnUnmeteredNetwork() {
+        segment(1, original(1).second)
+        link = Link.METERED
+        assertEquals(CopyCheckWhy.METERED, cannot().why)
+        link = Link.NONE
+        assertEquals(CopyCheckWhy.OFFLINE, cannot().why)
+        assertTrue("nothing asked of the bucket", rig.server.requests.isEmpty())
+    }
+
+    @Test
+    fun aNetworkThatGoesMeteredMidCheckChecksNothingMore() {
+        val (plain, e) = original(1)
+        segment(1, e)
+        val check = ready()
+        link = Link.METERED
+        assertEquals(BucketCopy.NotChecked, check.verify(path(1), plain.size.toLong()))
+    }
+
+    // ---- Guard 5: the first 2,088 bytes read now ----
+
+    @Test
+    fun aRangeAnsweredWithTheWholeObjectIsNotChecked() {
+        val (plain, e) = original(1)
+        segment(1, e)
+        val check = ready()
+        rig.server.ignoresRange = true
+        assertEquals(BucketCopy.NotChecked, check.verify(path(1), plain.size.toLong()))
+    }
+
+    @Test
+    fun anObjectOfAnotherLengthIsNotTheSame() {
+        val (plain, e) = original(1)
+        segment(1, e)
+        val check = ready()
+        rig.server.contentRangeTotalShift = 1
+        assertEquals(BucketCopy.NotSame, check.verify(path(1), plain.size.toLong()))
+    }
+
+    @Test
+    fun aBlockOfAnotherIdIsNotTheSame() {
+        val (plain, e) = original(1)
+        segment(1, e)
+        // Another file's object under this name, of the same length: its block names its own id.
+        val other = Random(9).nextBytes(plain.size)
+        rig.server.objects[path(1)] = Stored(OriginalKit.seal(rig.master, id(2), other), emptyMap())
+        assertEquals(BucketCopy.NotSame, ready().verify(path(1), plain.size.toLong()))
+    }
+
+    @Test
+    fun aBlockOfAnotherKeyIsNotTheSame() {
+        val (plain, e) = original(1)
+        segment(1, e)
+        rig.server.objects[path(1)] = Stored(OriginalKit.seal(CloudRepo.newMaster(), id(1), plain), emptyMap())
+        assertEquals(BucketCopy.NotSame, ready().verify(path(1), plain.size.toLong()))
+    }
+
+    @Test
+    fun anObjectThatIsGoneIsMissing() {
+        val (plain, e) = original(1)
+        segment(1, e)
+        rig.server.objects.remove(path(1))
+        assertEquals(BucketCopy.Missing, ready().verify(path(1), plain.size.toLong()))
+    }
+
+    @Test
+    fun theHeadIsReadForEveryVerify() {
+        val (plain, e) = original(1)
+        segment(1, e)
+        val check = ready()
+        check.verify(path(1), plain.size.toLong())
+        check.verify(path(1), plain.size.toLong())
+        assertEquals(2, rig.server.requests.count { it.method == "GET" && it.key == path(1) && it.headers["range"] == "bytes=0-2087" })
+    }
+
+    // ---- Guard 6: not lost, and the looks before and after a move ----
+
+    @Test
+    fun anObjectTheLastBackupCheckFoundMissingKeepsThePhoto() {
+        val (plain, e) = original(1)
+        segment(1, e)
+        val stamp = rig.keys.stamp(place.targetId)
+        CloudState(File(keep, "cloud-state.json"), stamp).setReconciled(1, 2, listOf(id(1)), 0)
+        assertEquals(BucketCopy.Missing, ready().verify(path(1), plain.size.toLong()))
+    }
+
+    private fun whole(plain: ByteArray) = BucketCopy.Whole(plain.size.toLong(), sha(plain))
+
+    @Test
+    fun aLookHeadsEachObjectWithItsExactLength() {
+        val (a, ea) = original(1)
+        val (b, eb) = original(2)
+        val (c, ec) = original(3)
+        segment(1, ea, eb, ec)
+        val check = ready()
+        rig.server.objects.remove(path(2))
+        rig.server.objects[path(3)] = Stored(rig.server.objects.getValue(path(3)).bytes + byteArrayOf(0), emptyMap())
+        val looks = check.look(mapOf(path(1) to whole(a), path(2) to whole(b), path(3) to whole(c)))
+        assertEquals(mapOf(path(1) to BucketLook.THERE, path(2) to BucketLook.MISSING, path(3) to BucketLook.OTHER_SIZE), looks)
+        assertEquals(3, rig.server.requests.count { it.method == "HEAD" })
+    }
+
+    @Test
+    fun aDeletionWrittenSinceTheCheckKeepsEveryPhoto() {
+        val (a, ea) = original(1)
+        segment(1, ea)
+        val check = ready()
+        segment(2, listOf("""{"v":2,"k":"del","id":"${id(1)}","at":1,"pa":2}"""))
+        assertEquals(mapOf(path(1) to BucketLook.NOT_CHECKED), check.look(mapOf(path(1) to whole(a))))
+        // And it stays so for the rest of the check.
+        segment(2, listOf(original(5).second.toJson()))
+        assertEquals(mapOf(path(1) to BucketLook.NOT_CHECKED), check.look(mapOf(path(1) to whole(a))))
+        assertEquals(BucketCopy.NotChecked, check.verify(path(1), a.size.toLong()))
+    }
+
+    @Test
+    fun aLookReadsOnlyTheNewSegments() {
+        val (a, ea) = original(1)
+        segment(1, ea)
+        val check = ready()
+        segment(2, original(2).second)
+        check.look(mapOf(path(1) to whole(a)))
+        check.look(mapOf(path(1) to whole(a)))
+        assertEquals(listOf("x/" + "%032x".format(1), "x/" + "%032x".format(2)), rig.server.requests.filter { it.method == "GET" && it.key.startsWith("x/") }.map { it.key })
+    }
+
+    @Test
+    fun aSegmentGoneSinceTheCheckKeepsEveryPhoto() {
+        val (a, ea) = original(1)
+        segment(1, ea)
+        segment(2, original(2).second)
+        val check = ready()
+        rig.server.objects.remove("x/" + "%032x".format(2))
+        assertEquals(mapOf(path(1) to BucketLook.NOT_CHECKED), check.look(mapOf(path(1) to whole(a))))
+    }
+
+    @Test
+    fun anEntryWrittenAgainWithAnotherHashSinceTheCheckIsNotTheSame() {
+        val (a, ea) = original(1)
+        segment(1, ea.copy(atMs = 10))
+        val check = ready()
+        segment(2, ea.copy(atMs = 20, sha256 = "a".repeat(64)))
+        assertEquals(mapOf(path(1) to BucketLook.OTHER_SIZE), check.look(mapOf(path(1) to whole(a))))
+    }
+
+    @Test
+    fun onlyTheWantedEntriesAreKeptButEverySegmentIsRead() {
+        val (a, ea) = original(1)
+        val (b, eb) = original(2)
+        segment(1, ea, eb)
+        val check = ready(wanted = listOf(path(1)))
+        assertEquals(whole(a), check.verify(path(1), a.size.toLong()))
+        assertEquals(BucketCopy.NotChecked, check.verify(path(2), b.size.toLong()))
+    }
+
+    @Test
+    fun nothingIsEverWritten() {
+        val (a, ea) = original(1)
+        segment(1, ea)
+        val check = ready()
+        check.verify(path(1), a.size.toLong())
+        segment(2, original(2).second)
+        check.look(mapOf(path(1) to whole(a)))
+        check.lookAfter(mapOf(path(1) to whole(a)))
+        CopyCheck.refusalOf(repository(), scope(), { link })
+        check.close()
+        assertFalse(rig.server.requests.isEmpty())
+        assertEquals(emptyList<String>(), rig.server.requests.filter { it.method != "GET" && it.method != "HEAD" }.map { it.toString() })
+    }
+
+    @Test
+    fun aClosedCheckChecksNothing() {
+        val (a, ea) = original(1)
+        segment(1, ea)
+        val check = ready()
+        check.close()
+        assertEquals(BucketCopy.NotChecked, check.verify(path(1), a.size.toLong()))
+        assertEquals(mapOf(path(1) to BucketLook.NOT_CHECKED), check.look(mapOf(path(1) to whole(a))))
+    }
+
+    // ---- The look after a move: never silent ----
+
+    @Test
+    fun theLookAfterAMoveHeadsEveryObjectEvenWhenTheListChangedAndSaysWhatTheHeadsProve() {
+        val (a, ea) = original(1)
+        val (b, eb) = original(2)
+        val (c, ec) = original(3)
+        segment(1, ea, eb, ec)
+        val check = ready()
+        // While the dialog was up: a deletion of another format in the list, one object erased, one of another length.
+        segment(2, listOf("""{"v":2,"k":"del","id":"${id(9)}","at":1,"pa":2}"""))
+        rig.server.objects.remove(path(2))
+        rig.server.objects[path(3)] = Stored(rig.server.objects.getValue(path(3)).bytes + byteArrayOf(0), emptyMap())
+        val expected = mapOf(path(1) to whole(a), path(2) to whole(b), path(3) to whole(c))
+        // The look before a batch says nothing then; the look after says what each HEAD proves, and only the list can vouch for the first.
+        val after = mapOf(path(1) to BucketLook.NOT_CHECKED, path(2) to BucketLook.MISSING, path(3) to BucketLook.OTHER_SIZE)
+        assertEquals(after, check.lookAfter(expected))
+        assertEquals(3, rig.server.requests.count { it.method == "HEAD" })
+        assertEquals(expected.mapValues { BucketLook.NOT_CHECKED }, check.look(expected))
+        // Spoiled for the rest of the check, and still every object is asked.
+        assertEquals(after, check.lookAfter(expected))
+        assertEquals(6, rig.server.requests.count { it.method == "HEAD" })
+    }
+
+    @Test
+    fun aLookAfterWithTheListWholeIsTheLook() {
+        val (a, ea) = original(1)
+        val (b, eb) = original(2)
+        segment(1, ea, eb)
+        val check = ready(wanted = listOf(path(1), path(2)))
+        rig.server.objects.remove(path(2))
+        assertEquals(mapOf(path(1) to BucketLook.THERE, path(2) to BucketLook.MISSING), check.lookAfter(mapOf(path(1) to whole(a), path(2) to whole(b))))
+        // An object the check did not keep the entry of: a HEAD can still prove it gone, never that it is there.
+        val (x, _) = original(7)
+        assertEquals(mapOf(path(7) to BucketLook.NOT_CHECKED), check.lookAfter(mapOf(path(7) to whole(x))))
+        rig.server.objects.remove(path(7))
+        assertEquals(mapOf(path(7) to BucketLook.MISSING), check.lookAfter(mapOf(path(7) to whole(x))))
+    }
+
+    @Test
+    fun aLookAfterThatCannotBeMadeAsksNothingAndSaysNotChecked() {
+        val (a, ea) = original(1)
+        segment(1, ea)
+        val check = ready()
+        val heads = rig.server.requests.count { it.method == "HEAD" }
+        link = Link.METERED
+        assertEquals(mapOf(path(1) to BucketLook.NOT_CHECKED), check.lookAfter(mapOf(path(1) to whole(a))))
+        link = Link.UNMETERED
+        check.close()
+        assertEquals(mapOf(path(1) to BucketLook.NOT_CHECKED), check.lookAfter(mapOf(path(1) to whole(a))))
+        assertEquals(heads, rig.server.requests.count { it.method == "HEAD" })
+    }
+
+    // ---- A read of the new segments that fails part way (review round 3, P1) ----
+
+    private fun segName(seq: Int) = "x/" + "%032x".format(seq)
+
+    /** Another device's deletion of photo [n]: a line of a newer format, which this reader must never read past. */
+    private fun deletionOf(n: Int) = """{"v":2,"k":"del","id":"${id(n)}","at":1,"pa":2}"""
+
+    /** Every GET of [key] fails (whatever the retries) while the flag it gives back is set. */
+    private fun failing(key: String): AtomicBoolean {
+        val on = AtomicBoolean(true)
+        rig.server.inject(times = 1000, fault = FakeS3Server.Fault.Status(500, "InternalError")) { on.get() && it.method == "GET" && it.key == key }
+        return on
+    }
+
+    @Test
+    fun aNewSegmentWhoseReadFailedDuringALookIsNeverTakenAsReadAfterwards() {
+        val (a, ea) = original(1)
+        segment(1, ea)
+        val check = ready()
+        // Written after the check's first read (as during a move): another device's deletion of photo 1. Its read fails.
+        segment(2, listOf(deletionOf(1)))
+        val on = failing(segName(2))
+        val expected = mapOf(path(1) to whole(a))
+        assertEquals(mapOf(path(1) to BucketLook.NOT_CHECKED), check.look(expected))
+        // The network is back: the same check never says the copy is there, before a batch or after it.
+        on.set(false)
+        assertEquals(mapOf(path(1) to BucketLook.NOT_CHECKED), check.look(expected))
+        assertEquals(mapOf(path(1) to BucketLook.NOT_CHECKED), check.lookAfter(expected))
+        // A new check reads the deletion and pauses.
+        assertEquals(CopyCheckWhy.LIST_DAMAGED, cannot().why)
+    }
+
+    @Test
+    fun aReadOfTheListThatFailedSpoilsTheRestOfTheCheckEvenWhenTheSegmentIsHarmless() {
+        val (a, ea) = original(1)
+        segment(1, ea)
+        val check = ready()
+        segment(2, original(5).second)
+        val on = failing(segName(2))
+        val expected = mapOf(path(1) to whole(a))
+        assertEquals(mapOf(path(1) to BucketLook.NOT_CHECKED), check.look(expected))
+        // What the bucket held while the request failed is not known: nothing this check says vouches for a copy any more.
+        on.set(false)
+        assertEquals(mapOf(path(1) to BucketLook.NOT_CHECKED), check.look(expected))
+        assertEquals(mapOf(path(1) to BucketLook.NOT_CHECKED), check.lookAfter(expected))
+        // A HEAD still proves a copy gone.
+        rig.server.objects.remove(path(1))
+        assertEquals(mapOf(path(1) to BucketLook.MISSING), check.lookAfter(expected))
+    }
+
+    @Test
+    fun aSegmentReadJustBeforeTheWiFiWentIsReadAgainWhenItIsBack() {
+        val (a, ea) = original(1)
+        segment(1, ea)
+        val check = ready()
+        // Segment 2 (the deletion) reads whole; the Wi-Fi goes before segment 3 is asked for.
+        segment(2, listOf(deletionOf(1)))
+        segment(3, original(5).second)
+        val dropped = AtomicBoolean(false)
+        rig.server.onRequest = { seen -> if (seen.method == "GET" && seen.key == segName(2) && dropped.compareAndSet(false, true)) link = Link.METERED }
+        val expected = mapOf(path(1) to whole(a))
+        assertEquals(mapOf(path(1) to BucketLook.NOT_CHECKED), check.look(expected))
+        assertTrue(dropped.get())
+        assertTrue("segment 3 was not asked for", rig.server.requests("GET", segName(3)).isEmpty())
+        // Back on Wi-Fi: nothing of the cut read was kept, so segment 2 is read again and its deletion seen.
+        link = Link.UNMETERED
+        assertEquals(mapOf(path(1) to BucketLook.NOT_CHECKED), check.look(expected))
+        assertEquals(2, rig.server.requests("GET", segName(2)).size)
+        assertEquals(mapOf(path(1) to BucketLook.NOT_CHECKED), check.lookAfter(expected))
+    }
+
+    // ---- The probe before a check starts: the marker and the key object, no index ----
+
+    @Test
+    fun theProbeReadsNoSegmentAndSaysWhatTheCheckWould() {
+        segment(1, original(1).second)
+        assertEquals(null, CopyCheck.refusalOf(repository(), scope(), { link }))
+        assertTrue("no segment fetched", rig.server.requests.none { it.key.startsWith("x/") })
+        rig.server.objects.remove("k")
+        assertEquals(CopyCheckWhy.REPOSITORY_DAMAGED, CopyCheck.refusalOf(repository(), scope(), { link })?.why)
+        link = Link.METERED
+        assertEquals(CopyCheckWhy.METERED, CopyCheck.refusalOf(repository(), scope(), { link })?.why)
+        assertEquals(emptyList<String>(), rig.server.requests.filter { it.method != "GET" && it.method != "HEAD" }.map { it.toString() })
+    }
+}

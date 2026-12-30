@@ -12,7 +12,7 @@ import org.junit.Test
 import org.junit.rules.TemporaryFolder
 
 /**
- * The move to Trash for a bucket (docs/CLOUD_DELETE.md 11 and 12.1, guards 1, 6 and 7) against a fake session: the look before each
+ * The move to Trash for a bucket (sealed-bucket/spec/CLOUD_DELETE.md 11 and 12.1, guards 1, 6 and 7) against a fake session: the look before each
  * batch compares the hash the photo was checked with, the look after it files a copy gone meanwhile so Put them back takes exactly
  * those, and nothing but Trash, in batches of at most 200, is ever asked.
  */

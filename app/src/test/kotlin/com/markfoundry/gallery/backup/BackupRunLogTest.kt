@@ -2,6 +2,9 @@ package com.markfoundry.gallery.backup
 
 import androidx.work.WorkInfo
 import com.markfoundry.gallery.perf.Reason
+import com.markfoundry.sealedbucket.backup.BackupRunNotes
+import com.markfoundry.sealedbucket.backup.PauseKind
+import com.markfoundry.sealedbucket.backup.UploadSlots
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -150,6 +153,66 @@ class BackupRunLogTest {
             ),
             lines,
         )
+    }
+
+    @Test
+    fun aChangeOfTheUploadLimitIsALineAtMostOnceAMinuteAndTheLastStateIsNotLost() {
+        val log = run(memory = "availMb=1482 thresholdMb=390 lineMb=780 swapUsedPct=94 systemLow=no trimLevel=0")
+        val notes = log.notes { null }
+        notes.planned(10, 1_000_000_000, 3)
+        lines.clear()
+        notes.uploadsLimit(1, 3)
+        assertEquals(listOf("uploads: limit=1 of 3 availMb=1482 thresholdMb=390 lineMb=780 swapUsedPct=94 systemLow=no trimLevel=0"), lines)
+        // A reading that flaps says nothing more inside the minute, and one that ends where the line already says adds nothing at all.
+        repeat(5) {
+            now += 5_000
+            notes.uploadsLimit(3, 3)
+            now += 1
+            notes.uploadsLimit(1, 3)
+        }
+        assertEquals(1, lines.size)
+        // It goes back to 3 and stays: held back until the minute is up, then said by the next look the run takes (the heartbeat's poll).
+        notes.uploadsLimit(3, 3)
+        now += 30_000
+        notes.heartbeat(1, 10, 1_000_000, 1)
+        assertEquals(1, lines.count { it.startsWith("uploads:") })
+        now += 6_000
+        notes.heartbeat(1, 10, 1_000_000, 1)
+        assertEquals(2, lines.count { it.startsWith("uploads:") })
+        assertTrue(lines.toString(), lines.any { it.startsWith("uploads: limit=3 of 3 ") })
+        // Said once: the next looks do not say it again.
+        now += 120_000
+        notes.heartbeat(1, 10, 1_000_000, 1)
+        assertEquals(2, lines.count { it.startsWith("uploads:") })
+    }
+
+    @Test
+    fun theClosingSaysALimitChangeThatWasHeldBackSoTheLastStateIsSaidAtTheEnd() {
+        val log = run(memory = "availMb=3000 thresholdMb=390 lineMb=780 swapUsedPct=60 systemLow=no trimLevel=0")
+        val notes = log.notes { null }
+        notes.planned(10, 1_000_000_000, 3)
+        lines.clear()
+        notes.uploadsLimit(1, 3)
+        now += 10_000
+        notes.uploadsLimit(3, 3)
+        assertEquals("the second change is held back", 1, lines.count { it.startsWith("uploads:") })
+        assertEquals("elapsed=10s mb=5 avg=0.5MB/s", log.closing(5_000_000))
+        assertEquals(2, lines.count { it.startsWith("uploads:") })
+        assertEquals("uploads: limit=3 of 3 availMb=3000 thresholdMb=390 lineMb=780 swapUsedPct=60 systemLow=no trimLevel=0", lines.last())
+        // Said once, and a run with nothing held back says nothing more.
+        log.closing(5_000_000)
+        assertEquals(2, lines.count { it.startsWith("uploads:") })
+    }
+
+    @Test
+    fun theUploadLimitLineCarriesOnlyWordsAndNumbersAndNothingWithoutMemoryNumbers() {
+        val log = run()
+        val notes = log.notes { null }
+        notes.planned(1, 1, 3)
+        lines.clear()
+        notes.uploadsLimit(1, 3)
+        assertEquals(listOf("uploads: limit=1 of 3"), lines)
+        for (line in lines) assertTrue(line, Regex("""[a-z]+: [A-Za-z0-9_=/.:, ]+""").matches(line))
     }
 
     @Test

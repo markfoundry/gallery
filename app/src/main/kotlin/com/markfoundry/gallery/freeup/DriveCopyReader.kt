@@ -1,10 +1,10 @@
 package com.markfoundry.gallery.freeup
 
 import com.markfoundry.gallery.actions.Fingerprint
-import com.markfoundry.gallery.backup.BackupTarget
-import com.markfoundry.gallery.backup.TargetEntry
-import com.markfoundry.gallery.backup.TargetFull
-import com.markfoundry.gallery.backup.TargetUnavailable
+import com.markfoundry.sealedbucket.backup.BackupTarget
+import com.markfoundry.sealedbucket.backup.TargetEntry
+import com.markfoundry.sealedbucket.backup.TargetFull
+import com.markfoundry.sealedbucket.backup.TargetUnavailable
 import java.io.IOException
 import java.io.InputStream
 import java.security.MessageDigest
@@ -12,7 +12,7 @@ import java.security.MessageDigest
 /**
  * The drive's copies read back for a check (design 1.4), over the backup's own [BackupTarget] (a [com.markfoundry.gallery.backup.SafBackupTarget]
  * made for this session, so no folder id of an older run is used). Strict where the backup is lenient on purpose
- * ([com.markfoundry.gallery.backup.DrivePresence] believes a failed listing and a missing size): a listing that fails is "not checked",
+ * ([com.markfoundry.sealedbucket.backup.DrivePresence] believes a failed listing and a missing size): a listing that fails is "not checked",
  * a missing name or a folder in its place is "missing", a listed size that differs is "different", and a size the drive does not
  * give is decided by the full read. The file is opened through the entry of the listing just made, never by a stored handle.
  *
