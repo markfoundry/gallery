@@ -1,4 +1,5 @@
 import Foundation
+import GalleryCore
 
 /**
  * When the build stops opening (docs/IOS_APP.md section 6): the `ExpirationDate` of the provisioning profile Xcode embeds (`embedded.mobileprovision`). The

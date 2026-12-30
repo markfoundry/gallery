@@ -1,6 +1,7 @@
 import Foundation
+import GalleryCore
 import XCTest
-@testable import GalleryCore
+@testable import Gallery
 
 /// The signing expiry read from a made-up profile: binary bytes around an XML property list, as a CMS message has.
 final class SigningProfileTests: XCTestCase {

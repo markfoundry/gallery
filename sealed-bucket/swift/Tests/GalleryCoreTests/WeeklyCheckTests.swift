@@ -134,7 +134,7 @@ final class WeeklyCheckTests: XCTestCase {
         clock.now += week
         let found = try engine().run()
         XCTAssertEqual(found.lost, 1)
-        XCTAssertEqual(LossWords.of(lost: found.lost, damaged: found.damaged)?.title, "1 file in the bucket is missing or unreadable")
+        XCTAssertEqual(LossWords.of(lost: found.lost, damaged: found.damaged, appName: "An app")?.title, "1 file in the bucket is missing or unreadable")
         XCTAssertEqual(try engine().run().lost, 1, "said again by a run that does not check")
         source.list.insert(a, at: 0)
         let back = try engine().run()
@@ -157,14 +157,14 @@ final class WeeklyCheckTests: XCTestCase {
     }
 
     func testTheLossWordsSayOnlyWhatIsTrue() {
-        XCTAssertNil(LossWords.of(lost: 0, damaged: 0))
-        XCTAssertEqual(LossWords.of(lost: 2, damaged: 0)?.title, "2 files in the bucket are missing or unreadable")
-        XCTAssertTrue(LossWords.of(lost: 2, damaged: 0)!.body.hasPrefix("One that is still on this iPhone is copied again by the next backup"))
-        let list = LossWords.of(lost: 0, damaged: 1)!
+        XCTAssertNil(LossWords.of(lost: 0, damaged: 0, appName: "An app"))
+        XCTAssertEqual(LossWords.of(lost: 2, damaged: 0, appName: "An app")?.title, "2 files in the bucket are missing or unreadable")
+        XCTAssertTrue(LossWords.of(lost: 2, damaged: 0, appName: "An app")!.body.hasPrefix("One that is still on this iPhone is copied again by the next backup"))
+        let list = LossWords.of(lost: 0, damaged: 1, appName: "An app")!
         XCTAssertEqual(list.title, "The bucket's list of files is incomplete (1 part of it cannot be read)")
-        XCTAssertTrue(list.body.contains("\(AppInfo.name) puts what the list lacks back into it"))
-        XCTAssertTrue(LossWords.of(lost: 3, damaged: 2)!.body.contains("The bucket's list of files is incomplete (2 parts of it cannot be read). The files themselves"))
-        for w in [LossWords.of(lost: 3, damaged: 2)!] { XCTAssertFalse((w.title + w.body).contains("\u{2014}")) }
+        XCTAssertTrue(list.body.contains("An app puts what the list lacks back into it"), "the name the host gives")
+        XCTAssertTrue(LossWords.of(lost: 3, damaged: 2, appName: "An app")!.body.contains("The bucket's list of files is incomplete (2 parts of it cannot be read). The files themselves"))
+        for w in [LossWords.of(lost: 3, damaged: 2, appName: "An app")!] { XCTAssertFalse((w.title + w.body).contains("\u{2014}")) }
     }
 
     // MARK: open uploads and a destination that ends the run

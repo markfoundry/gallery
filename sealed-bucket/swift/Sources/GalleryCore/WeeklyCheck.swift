@@ -96,12 +96,13 @@ struct WeeklyCheck {
 }
 
 /// What every run says about a loss the weekly check found and nothing has put right since (`BackupStatus.lossWords`): a title and its words, nil when none.
+/// [appName] is the host app's name, which the words use: the package does not know it.
 public enum LossWords {
-    public static func of(lost: Int, damaged: Int) -> (title: String, body: String)? {
+    public static func of(lost: Int, damaged: Int, appName: String) -> (title: String, body: String)? {
         let gone = lost > 0 ? "\(lost) \(lost == 1 ? "file" : "files") in the bucket \(lost == 1 ? "is" : "are") missing or unreadable" : nil
         let goneBody = "One that is still on this iPhone is copied again by the next backup, one that is not stays missing. Check the bucket in your provider's account: it may still hold older versions of what is missing."
         let list = damaged > 0 ? "The bucket's list of files is incomplete (\(damaged) \(damaged == 1 ? "part of it" : "parts of it") cannot be read)" : nil
-        let listBody = "The files themselves are not affected: \(AppInfo.name) puts what the list lacks back into it from the files' own records, up to 500 each time you back up, until every file is back in it. This note stays, because the missing part cannot be replaced."
+        let listBody = "The files themselves are not affected: \(appName) puts what the list lacks back into it from the files' own records, up to 500 each time you back up, until every file is back in it. This note stays, because the missing part cannot be replaced."
         switch (gone, list) {
         case let (g?, l?): return (g, "\(goneBody) \(l). \(listBody)")
         case let (g?, nil): return (g, goneBody)
