@@ -15,10 +15,12 @@ import com.markfoundry.gallery.log.LogFile
 import com.markfoundry.gallery.perf.MemoryPolicy
 import com.markfoundry.gallery.perf.Perf
 import com.markfoundry.gallery.settings.SettingsStore
+import com.markfoundry.gallery.ui.cloudlib.CloudSendFiles
 import com.markfoundry.gallery.ui.cloudlib.ForegroundSweep
 import com.markfoundry.gallery.ui.privacy.PrivateBlur
 import com.markfoundry.gallery.ui.thumbs.MediaThumbFetcher
 import com.markfoundry.gallery.ui.thumbs.MediaThumbKeyer
+import java.io.File
 
 class GalleryApp : Application(), SingletonImageLoader.Factory {
     override fun onCreate() {
@@ -38,6 +40,8 @@ class GalleryApp : Application(), SingletonImageLoader.Factory {
         CloudCaches.sweepAtStart(this)
         // And the saved copies past their time go each time the app comes to the front, by any of its screens (docs/CLOUD_BACKUP.md 13.10).
         ForegroundSweep.watch(this)
+        // A send from the Cloud library that the process ended under: its half-made copies go, off the main thread (docs/CLOUD_SEND.md).
+        ForegroundSweep.run { CloudSendFiles.sweepLeft(File(cacheDir, CloudSendFiles.WORK_DIR), File(cacheDir, CloudSendFiles.SHARE_DIR), System.currentTimeMillis()) }
     }
 
     /**

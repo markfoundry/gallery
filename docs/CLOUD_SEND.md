@@ -1,0 +1,138 @@
+# Send from the Cloud library
+
+Once Free up space has moved a photo to Trash, the phone no longer has it, so another app's own picker cannot find it. Send hands the photo or
+video **itself** to another app from the Cloud library. Share link (CLOUD_BACKUP.md 13.13) sends a web link; Restore copies a file back into
+Photos. Send does neither: it makes a copy in the app's cache and opens Android's share sheet over it.
+
+## Where it is
+
+- **The Cloud viewer's toolbar**: Send, between Restore and Info, for the page shown. Off exactly where Restore is off: the item is not in the
+  bucket, or the page is covered (PRIVATE-BLUR.md). A private page that was shown can be sent.
+- **The Cloud library's selection bar**: Send, beside Share link, for the chosen tiles. On when Restore is on (the list of this visit is complete
+  and at least one chosen item is in the bucket).
+
+## What a Send takes
+
+- **Not a covered item.** In the viewer the button is off on a covered page, as Restore's is. In the grid a private tile is blurred, so a private
+  item chosen there is left out and the user is told to open it, show it and send it from there. This is stricter than the grid's Restore (which
+  takes private items by design, CLOUD_BACKUP.md 13.8): a restore puts the file back in its own folder on this phone, a send gives it to another
+  app. Vault items are never in the Cloud library's list, so there is none to choose.
+- **Not an item the last backup check found missing** (`lost`): left out, as Restore leaves it out.
+- **One limit**, `CLOUD_SEND_LIMIT` (`ui/cloudlib/CloudSend.kt`): up to **30 items and 500 MB** in one send, and **200 MB** stay free on the phone
+  after the copies are made. Over it, nothing is fetched and the sheet says what one send takes and what was chosen.
+
+## How it runs
+
+1. **Checking.** For each item the phone is asked whether the same file is on it (`OriginalOpener.onPhone`, no request). Free space is checked for
+   every copy plus the reserve, before anything is fetched.
+2. **The network.** Unmetered by default. On mobile data the sheet asks once, with the size of what is not on this phone, before the first request;
+   "Send anyway" allows mobile data for this send only. Offline, an item that is neither on this phone nor in Saved copies stops the send with one
+   sentence. Nothing is queued and nothing waits for a network.
+3. **Getting.** Each original is read through the visit's own read-only reader, the one the viewer shows a page with (`CloudLibrary.originals`):
+   a photo whole, a video from its first byte to its last through the source the player reads, every chunk checked as it comes. What Saved copies
+   keeps is read from there with no request, and what is fetched is kept there as for any open. The same file on this phone is copied from the phone.
+   The sheet shows one line and a bar over the bytes of the whole send, with Cancel. The screen stays on meanwhile (a visit's reader closes when
+   the screen goes off).
+4. **Location.** With "Remove location when sharing" on, the location is taken out of each copy in place and the copy is read again, by the same
+   code as a share from Photos (`SharePreparer.stripCopy`, `LocationStrip`); the same line says what happened ("Location removed from 1 photo",
+   "Location kept on 1 item").
+5. **The share sheet.** One item is `ACTION_SEND` with its own type; several are `ACTION_SEND_MULTIPLE` with `image/*`, `video/*` or `*/*`. The
+   addresses are the app's file provider's, with the read grant as a flag and as a clip of every address (`actions/ShareOut.kt`, which the share
+   from Photos now goes through too).
+
+**All or nothing.** A failure on any item, Cancel, closing the sheet or leaving the screen stops the fetch and deletes every copy made so far.
+
+## A backup running beside it
+
+Send only reads the bucket (GET and HEAD). It goes through the library visit's reader, which holds no lock of the backup's engine: it does not ask
+`BackupRunning` (the flag a backup holds and a restore waits for), it starts and stops no worker, and it does not touch the upload lanes. The only
+thing it shares with a running backup is the network. `CloudSendReadOnlyTest` sends while the flag is held, and checks that the send's code names
+none of the engine, the scheduler or the restore queue.
+
+## Files, and when they go
+
+- `cache/cloud-send/cloud-<time>-<n>/<i>/<name>`: a copy while it is written. The file provider does not expose this folder. Deleted when the send
+  is ready (it moves), on Cancel, on a failure, and at the next app start (`CloudSendFiles.sweepLeft`): a process that ends mid-way leaves only
+  this, in the app's private cache, never offered to another app.
+- `cache/share/cloud-<time>-<n>/<i>/<name>`: the whole copies, moved in one step once every one is ready. The other app reads them from here.
+  They go by the share folder's day rule (`SharePreparer.cleanOld`: a file over a day old, at any depth, and the folders left empty), which now
+  runs at each new send or share **and each time the app is opened**, so a large send does not wait for the next share to be removed. A share
+  sheet that is dismissed leaves the copies to the same rule. Android may also clear the cache when the phone is short of space.
+- A send never fills the phone: the free space check comes first, and the write itself says "not enough free space" if the phone filled meanwhile.
+
+## What the tests check
+
+- `CloudSendModelTest` (fakes): what a choice takes (private, missing, unknown ids), the mobile data question and its Yes, offline, a network that
+  became mobile data mid-way, the limit and its edge, free space and its edge, the phone's own copy used first and its fallback, Cancel mid-video,
+  a failure on a later item, a process that ended, the day rule, no app to take it, location removal.
+- `CloudSendReadOnlyTest` (the real `LibraryVisit` over a fake bucket): only GET and HEAD, originals byte for byte, Saved copies not fetched again
+  and sent offline, a backup running, and the sentences for a damaged object, a missing one and a bucket that does not answer.
+- `CloudSendTextTest`: every sentence, and that each constant is on the list below.
+
+## What only a phone can confirm
+
+The share sheet itself, the receiving app reading every address of a multiple send, TalkBack's reading of the progress line, and the screen
+staying on during a long video.
+
+## Words for sign-off
+
+Buttons and titles:
+
+- Send
+- Send 1 photo / Send 1 video / Send 3 photos / Send 2 videos / Send 3 items
+- Checking
+- Send anyway
+- Cancel
+- Close
+
+The mobile data question:
+
+- About 120 MB over mobile data. Send anyway?
+
+While it runs:
+
+- Getting this photo: 2.1 MB of 4.2 MB
+- Getting this video: 48.0 MB of 120 MB
+- Getting 2 of 3: 6.0 MB of 12.0 MB
+- Keep the app open until the share sheet shows.
+- TalkBack: Getting this video, 40 percent / Getting 2 of 3, 50 percent
+
+Refused before anything is fetched:
+
+- One send takes up to 30 items and 500 MB. You chose 42 items, 1.2 GB. Choose fewer and send again.
+- Not enough free space on this phone to get this ready (needs about 120 MB more). Nothing was sent.
+- Not enough free space on this phone to get these ready. Nothing was sent.
+- This item is private. Show it first, then send it.
+- These items are private. Open one and show it, then send it from there.
+- None of these can be sent.
+- This file is not in the bucket any more. (the viewer's existing sentence)
+
+Said with the share sheet (a toast):
+
+- 1 private item was left out. Open it and show it to send it.
+- 2 private items were left out. Open one and show it to send it.
+- Location removed from 1 photo / Location kept on 1 item (the existing lines of a share from Photos)
+
+A send that stopped:
+
+- The phone is offline. Connect to the internet to send this. Nothing was sent.
+- The phone is offline. Connect to the internet to send these. Nothing was sent.
+- Could not reach the bucket. Nothing was sent.
+- The phone moved to mobile data before this was ready. Nothing was sent.
+- The app left the screen before this was ready. Nothing was sent.
+- The bucket cannot be used now. Open Back up to see why. Nothing was sent.
+- This does not open with the recovery code on this phone: the bucket holds another backup. Nothing was sent.
+- This copy does not pass its check. It may be damaged, or not from this backup. Nothing was sent.
+- One of these does not pass its check. It may be damaged, or not from this backup. Nothing was sent.
+- This file is not in the bucket any more. Nothing was sent.
+- One of these is not in the bucket any more. Nothing was sent.
+- This bucket's answers cannot be used to open files. Nothing was sent.
+- No app on this phone can take this. Nothing was sent.
+- For the key, connections turned off and the other reasons the bucket refuses: the backup's own title for the reason, then "Nothing was sent."
+
+Settings > Privacy > what is stored (two rows):
+
+- share: Copies made to share without location, or a cut-out PNG, or the log file, or what Send from the cloud backup got ready, decrypted; any
+  over a day old is removed at the next share and the next time you open the app, and Clear log removes the log's
+- cloud-send: A photo or video while Send from the cloud backup gets it ready, decrypted; deleted when it is ready, on Cancel, on a failure and at
+  the next start
