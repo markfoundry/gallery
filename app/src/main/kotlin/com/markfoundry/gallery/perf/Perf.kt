@@ -88,6 +88,7 @@ object Perf {
     val status: ScanStatusHub get() = runner.status
 
     private var cached: DeviceState? = null
+    @Volatile private var memoryReadFailing = false
     private var cachedAt = 0L
 
     /** Called once from `Application.onCreate`: counts visible activities and hears touches; nothing else. */
@@ -137,8 +138,8 @@ object Perf {
         if (ready) memory.onTrim(level)
     }
 
-    /** The memory numbers of the last reading ([MemoryPolicy.describe]), or null when none was taken (nothing has asked for memory yet, or a plain unit test). */
-    fun memoryNumbers(): String? = if (ready && memoryLazy.isInitialized()) memory.lastSample?.let { MemoryPolicy.describe(it, memory.lastTrim) } else null
+    /** The memory numbers of the last reading ([MemoryPolicy.describe]), [MemoryPolicy.UNREADABLE] when the last read failed, or null when none was taken (nothing has asked for memory yet, or a plain unit test). */
+    fun memoryNumbers(): String? = if (ready && memoryLazy.isInitialized()) MemoryPolicy.describeLast(memory.lastSample, memory.lastTrim, memoryReadFailing) else null
 
     /** The phone as the budget needs it. Battery and memory readings are cached for [SAMPLE_MS]; touch is always fresh. */
     @Synchronized
@@ -151,21 +152,23 @@ object Perf {
         val scale = battery?.getIntExtra(BatteryManager.EXTRA_SCALE, 100)?.takeIf { it > 0 } ?: 100
         val percent = battery?.getIntExtra(BatteryManager.EXTRA_LEVEL, -1)?.takeIf { it >= 0 }?.let { it * 100 / scale } ?: 100
         val plugged = (battery?.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) ?: 0) != 0
+        val reading = try {
+            memory.read().also { memoryReadFailing = false }
+        } catch (e: Exception) {
+            // The stack once per failing stretch, not once per sample (one every 1.5 s for as long as the phone cannot be read).
+            if (!memoryReadFailing) Log.w(TAG, "deviceState: memory not readable", e)
+            memoryReadFailing = true
+            memory.unreadable()
+        }
         val fresh = DeviceState(
             thermalStatus = thermal.status,
             thermalHeadroom = thermal.headroom(now),
-            memory = try {
-                memory.pressure()
-            } catch (e: Exception) {
-                Log.w(TAG, "deviceState: memory not readable", e)
-                MemoryPressure.NONE
-            },
             batterySaver = power.isPowerSaveMode,
             batteryPercent = percent,
             charging = plugged,
             appVisible = started.get() > 0,
             userInteracting = interacting,
-        )
+        ).withMemory(reading)
         cached = fresh
         cachedAt = now
         return fresh

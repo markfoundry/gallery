@@ -56,12 +56,12 @@ import com.markfoundry.gallery.ui.theme.LocalUiStyle
 import com.markfoundry.gallery.ui.theme.Spacing
 import com.markfoundry.gallery.ui.theme.isDot
 import com.markfoundry.gallery.vault.BiometricStart
-import com.markfoundry.gallery.vault.RecoveryCode
 import com.markfoundry.gallery.vault.UnlockResult
 import com.markfoundry.gallery.vault.VaultController
 import com.markfoundry.gallery.vault.VaultState
 import com.markfoundry.gallery.vault.android.BiometricOutcome
 import com.markfoundry.gallery.vault.android.showVaultBiometricPrompt
+import com.markfoundry.sealedbucket.vault.RecoveryCode
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch

@@ -169,7 +169,8 @@ class PrivacyClaimsTest {
         val pages = listOf("README.md", "PRIVACY.md", "site/index.html", "site/privacy.html", "docs/play/PRIVACY-POLICY.md")
         val missing = pages.filter { !Regex("""key ID""").containsMatchIn(text(it)) }
         assertTrue("These pages talk about the cloud backup and do not say it sends the key ID: $missing", missing.isEmpty())
-        assertTrue(text("docs/CLOUD_BACKUP.md").contains("The `Authorization`\n  header carries the key id"))
+        // The threat model (section 9) is the package's spec; text() fails when the file is not there.
+        assertTrue(text("sealed-bucket/spec/FORMAT.md").contains("The `Authorization`\n  header carries the key id"))
     }
 
     /**
@@ -665,7 +666,7 @@ class PrivacyClaimsTest {
     }
 
     /**
-     * Share links (docs/WEB_SHARING.md section 7): every place that makes the promise says, next to it as it says the key ID, what a link adds (one more
+     * Share links (sealed-bucket/spec/WEB_SHARING.md section 7): every place that makes the promise says, next to it as it says the key ID, what a link adds (one more
      * encrypted file in the bucket, the link only where the user sends it, and what a share service of the user's own is sent); and every privacy
      * statement says the one paragraph on what a link gives and to whom, what the service learns and that a tier 1 link cannot be cancelled early.
      */

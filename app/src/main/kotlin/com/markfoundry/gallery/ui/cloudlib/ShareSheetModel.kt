@@ -1,19 +1,19 @@
 package com.markfoundry.gallery.ui.cloudlib
 
-import com.markfoundry.gallery.backup.cloud.CloudEntry
-import com.markfoundry.gallery.backup.cloud.library.MadeLink
-import com.markfoundry.gallery.backup.cloud.library.OpenWhy
-import com.markfoundry.gallery.backup.cloud.library.ShareMaker
-import com.markfoundry.gallery.backup.cloud.share.ServiceFailed
-import com.markfoundry.gallery.backup.cloud.share.ServiceRegistrar
-import com.markfoundry.gallery.backup.cloud.share.ServiceWhy
-import com.markfoundry.gallery.backup.cloud.share.ShareExpiry
-import com.markfoundry.gallery.backup.cloud.share.ShareFailed
-import com.markfoundry.gallery.backup.cloud.share.ShareManifest
-import com.markfoundry.gallery.backup.cloud.share.ShareRegistrationFailed
-import com.markfoundry.gallery.backup.cloud.share.ShareRequest
-import com.markfoundry.gallery.backup.cloud.share.ShareTier
 import com.markfoundry.gallery.log.Log
+import com.markfoundry.sealedbucket.backup.cloud.CloudEntry
+import com.markfoundry.sealedbucket.backup.cloud.library.MadeLink
+import com.markfoundry.sealedbucket.backup.cloud.library.OpenWhy
+import com.markfoundry.sealedbucket.backup.cloud.library.ShareMaker
+import com.markfoundry.sealedbucket.backup.cloud.share.ServiceFailed
+import com.markfoundry.sealedbucket.backup.cloud.share.ServiceRegistrar
+import com.markfoundry.sealedbucket.backup.cloud.share.ServiceWhy
+import com.markfoundry.sealedbucket.backup.cloud.share.ShareExpiry
+import com.markfoundry.sealedbucket.backup.cloud.share.ShareFailed
+import com.markfoundry.sealedbucket.backup.cloud.share.ShareManifest
+import com.markfoundry.sealedbucket.backup.cloud.share.ShareRegistrationFailed
+import com.markfoundry.sealedbucket.backup.cloud.share.ShareRequest
+import com.markfoundry.sealedbucket.backup.cloud.share.ShareTier
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -70,7 +70,7 @@ sealed interface SheetStep {
 }
 
 /**
- * The share sheet's steps (docs/WEB_SHARING.md section 7): the site first (none: "set up your share site"), the chosen items that are in the bucket (more
+ * The share sheet's steps (sealed-bucket/spec/WEB_SHARING.md section 7): the site first (none: "set up your share site"), the chosen items that are in the bucket (more
  * than 500: said plainly), the private-folder question with a count, the choices of the tier (tier 2 when the service is set up and allowed), "Create link"
  * with progress and Stop, the link, or a plain failure. A tier 2 registration that fails **offers** a tier 1 link of up to 7 days, saying it cannot be
  * cancelled early; it is made only when the owner taps it. Every request runs on [io]; nothing here touches Android.

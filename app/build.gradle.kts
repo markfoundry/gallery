@@ -100,7 +100,7 @@ android {
         // Native libraries stay uncompressed in the APK and are page aligned (16 KB), so Android 15+ maps them from the file.
         jniLibs {
             useLegacyPackaging = false
-            // Cargo already strips this one. Keeping AGP's hands off it makes the shipped file the very one rust/ builds, which verify-release.sh compares.
+            // Cargo already strips this one. Keeping AGP's hands off it makes the shipped file the very one sealed-bucket/rust/ builds, which verify-release.sh compares.
             keepDebugSymbols += "**/libgcb_ffi.so"
         }
         // BouncyCastle's post-quantum parameter tables (Picnic): 1.2 MB the Argon2id vault never reads.
@@ -115,8 +115,8 @@ android {
     sourceSets {
         // The release privacy policy lives in buildSrc (so the Gradle check can use it); the unit tests feed it bad files too.
         getByName("test").java.srcDir("../buildSrc/src/main/java")
-        // The Rust format layer's native library (:cloudcore-rust builds it from rust/): arm64-v8a only, like every other native library here.
-        getByName("main").jniLibs.srcDir("../cloudcore-rust/build/jniLibs")
+        // The Rust format layer's native library (:rust-bridge builds it from sealed-bucket/rust/): arm64-v8a only, like every other native library here.
+        getByName("main").jniLibs.srcDir("../sealed-bucket/kotlin/rust-bridge/build/jniLibs")
     }
 
     testOptions {
@@ -126,13 +126,13 @@ android {
             it.inputs.file("src/main/AndroidManifest.xml").withPropertyName("manifest")
             it.inputs.file("src/main/res/xml/network_security_config.xml").withPropertyName("networkConfig")
             it.inputs.file("../tools/play/release-manifest.reviewed.txt").withPropertyName("reviewedManifest")
-            it.inputs.files("../README.md", "../PRIVACY.md", "../NOTICE", "../site", "../docs").withPropertyName("claims")
+            it.inputs.files("../README.md", "../PRIVACY.md", "../NOTICE", "../site", "../docs", "../sealed-bucket/spec").withPropertyName("claims")
             // The vector tests compare the committed vectors with what the format code makes: a changed vector must run them again.
-            it.inputs.files("../vectors").withPropertyName("vectors")
+            it.inputs.files("../sealed-bucket/vectors").withPropertyName("vectors")
             // The guards over every line of code read the cloud package's sources as text (SourceScan.packageModules).
-            it.inputs.files("../cloudcore/src", "../cloudcore/build.gradle.kts", "../cloudcore-jdk/src", "../cloudcore-jdk/build.gradle.kts", "../cloudcore-rust/src").withPropertyName("packageSources")
+            it.inputs.files("../sealed-bucket/kotlin/core/src", "../sealed-bucket/kotlin/core/build.gradle.kts", "../sealed-bucket/kotlin/transport-jdk/src", "../sealed-bucket/kotlin/transport-jdk/build.gradle.kts", "../sealed-bucket/kotlin/rust-bridge/src").withPropertyName("packageSources")
             // RustNativeBuildTest reads how the Rust library is built, packed and kept in a release, and the licence texts it ships with.
-            it.inputs.files("../cloudcore-rust/build.gradle.kts", "../gradle/rust-tests.gradle.kts", "../settings.gradle.kts", "../licenses", "build.gradle.kts", "proguard-rules.pro").withPropertyName("rustBuildFiles")
+            it.inputs.files("../sealed-bucket/kotlin/rust-bridge/build.gradle.kts", "../sealed-bucket/kotlin/gradle/rust-tests.gradle.kts", "../settings.gradle.kts", "../sealed-bucket/kotlin/settings.gradle.kts", "../licenses", "build.gradle.kts", "proguard-rules.pro").withPropertyName("rustBuildFiles")
         }
     }
 }
@@ -144,7 +144,7 @@ kotlin {
 }
 
 // Every variant packs the Rust library, so it is built before anything else of the app (the .so is a source folder of the build, not a task output of this module).
-tasks.named("preBuild") { dependsOn(":cloudcore-rust:androidLib") }
+tasks.named("preBuild") { dependsOn(gradle.includedBuild("sealed-bucket").task(":rust-bridge:androidLib")) }
 
 // A variant that packs libgcb_ffi.so without JNA's libjnidispatch.so cannot use the format layer on a phone (decision D1): its build fails, unless
 // -Pjna.missing.ok=true names it a build that is never installed.
@@ -167,7 +167,7 @@ tasks.matching { it.name.startsWith("merge") && it.name.endsWith("NativeLibs") }
 }
 
 // The unit tests run on this Mac: JNA and the macOS build of the same Rust library are on their path.
-apply(from = rootProject.file("gradle/rust-tests.gradle.kts"))
+apply(from = rootProject.file("sealed-bucket/kotlin/gradle/rust-tests.gradle.kts"))
 
 /**
  * The privacy promise, checked on what ships: the MERGED release manifest (after every library's manifest is merged in)
@@ -327,20 +327,20 @@ dependencies {
     implementation("org.bouncycastle:bcprov-jdk18on:1.79") // Vault PIN KDF, pure-Java Argon2id (MIT)
     implementation("androidx.heifwriter:heifwriter:1.2.0") // heicconv: Cleanup "Save space: JPG to HEIC" (Apache-2.0)
     // The cloud backup package: the core, and the JDK transport that is its only way to the network.
-    implementation(project(":cloudcore"))
-    implementation(project(":cloudcore-jdk"))
+    implementation("com.markfoundry.sealedbucket:core")
+    implementation("com.markfoundry.sealedbucket:transport-jdk")
 
     testImplementation("junit:junit:4.13.2")
     // The fake bucket and share service the cloud tests run against, and the loopback network of the tests and debug harnesses.
     // Never in a release build.
-    testImplementation(testFixtures(project(":cloudcore-jdk")))
-    debugImplementation(testFixtures(project(":cloudcore-jdk")))
+    testImplementation(testFixtures("com.markfoundry.sealedbucket:transport-jdk"))
+    debugImplementation(testFixtures("com.markfoundry.sealedbucket:transport-jdk"))
     // The core's own test helpers (the recording log, accessors for what the tests and debug harnesses check). Never in a release build.
-    testImplementation(testFixtures(project(":cloudcore")))
-    debugImplementation(testFixtures(project(":cloudcore")))
+    testImplementation(testFixtures("com.markfoundry.sealedbucket:core"))
+    debugImplementation(testFixtures("com.markfoundry.sealedbucket:core"))
     // org.json is a stub on the JVM; this real implementation is for tests only and is not shipped.
     testImplementation("org.json:json:20240303")
-    // JNA for the Rust bindings (:cloudcore-rust, a runtime dependency of the core): the aar carries libjnidispatch.so for the phone (the other
+    // JNA for the Rust bindings (:rust-bridge, a runtime dependency of the core): the aar carries libjnidispatch.so for the phone (the other
     // ABIs are dropped by abiFilters). Apache-2.0, see NOTICE.
     implementation("net.java.dev.jna:jna:${providers.gradleProperty("jnaVersion").get()}@aar")
 }

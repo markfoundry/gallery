@@ -1,16 +1,16 @@
-@file:OptIn(com.markfoundry.gallery.backup.cloud.SealedBucketInternal::class)
+@file:OptIn(com.markfoundry.sealedbucket.backup.cloud.SealedBucketInternal::class)
 
 package com.markfoundry.gallery.ui.backup
 
 import com.markfoundry.gallery.backup.cloud.CloudSession
-import com.markfoundry.gallery.backup.cloud.share.ServiceRegistrar
-import com.markfoundry.gallery.backup.cloud.share.ServiceWhy
-import com.markfoundry.gallery.backup.cloud.share.ShareSite
 import com.markfoundry.gallery.domain.CloudConfig
-import com.markfoundry.gallery.net.FakeShareService
-import com.markfoundry.gallery.net.LoopbackNet
-import com.markfoundry.gallery.net.ShareGateway
 import com.markfoundry.gallery.vault.FakeDeviceKey
+import com.markfoundry.sealedbucket.backup.cloud.share.ServiceRegistrar
+import com.markfoundry.sealedbucket.backup.cloud.share.ServiceWhy
+import com.markfoundry.sealedbucket.backup.cloud.share.ShareSite
+import com.markfoundry.sealedbucket.net.FakeShareService
+import com.markfoundry.sealedbucket.net.LoopbackNet
+import com.markfoundry.sealedbucket.net.ShareGateway
 import java.io.IOException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -26,7 +26,7 @@ import org.junit.Test
 import org.junit.rules.TemporaryFolder
 
 /**
- * The share site page's rules (docs/WEB_SHARING.md section 7): the address is the site's own origin and a token has the service's shape; nothing is
+ * The share site page's rules (sealed-bucket/spec/WEB_SHARING.md section 7): the address is the site's own origin and a token has the service's shape; nothing is
  * sent to the share service before the consent sheet that names its exact host; Test connection asks first; another host asks again; off is saved
  * at once. The registrar is real and talks to the fake service, gated as the phone gates it (the saved site's consent and token, read per request).
  */
@@ -165,7 +165,7 @@ class ShareSiteModelTest {
         assertEquals("", parts.saved!!.consentHost)
         assertFalse(m.state.value.facts!!.serviceReady)
         // A registrar made before reads the consent again for its next request.
-        val why = runCatching { registrar.ping() }.exceptionOrNull() as com.markfoundry.gallery.backup.cloud.share.ServiceFailed
+        val why = runCatching { registrar.ping() }.exceptionOrNull() as com.markfoundry.sealedbucket.backup.cloud.share.ServiceFailed
         assertEquals(ServiceWhy.NOT_ALLOWED, why.why)
         assertTrue(service.requests.isEmpty())
         // On again goes through the sheet.

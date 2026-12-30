@@ -3,3 +3,13 @@
 # profile from a macrobenchmark (design step 4) can replace this and shrink the compiled size.
 HSPLcom/markfoundry/gallery/**;->**(**)**
 Lcom/markfoundry/gallery/**;
+# The cloud package's classes (com.markfoundry.sealedbucket since the namespace rename), the same set as before it: the bindings under
+# sealedbucket/ffi were never in the profile.
+HSPLcom/markfoundry/sealedbucket/backup/**;->**(**)**
+HSPLcom/markfoundry/sealedbucket/domain/**;->**(**)**
+HSPLcom/markfoundry/sealedbucket/net/**;->**(**)**
+HSPLcom/markfoundry/sealedbucket/vault/**;->**(**)**
+Lcom/markfoundry/sealedbucket/backup/**;
+Lcom/markfoundry/sealedbucket/domain/**;
+Lcom/markfoundry/sealedbucket/net/**;
+Lcom/markfoundry/sealedbucket/vault/**;

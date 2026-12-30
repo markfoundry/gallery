@@ -27,7 +27,7 @@ enum class CloudProvider(val label: String, val exampleHost: String, val example
 
 /**
  * What Back up photos remembers for a cloud destination (`files/cloud.json`): where it is, and the consent the user gave. No key,
- * no secret and no code is here: those are in [com.markfoundry.gallery.backup.cloud.CloudSecrets], sealed. [consentHost] and
+ * no secret and no code is here: those are in [com.markfoundry.sealedbucket.backup.cloud.CloudSecrets], sealed. [consentHost] and
  * [consentBucket] are the host and bucket the user allowed; a request to anything else is refused, and changing either asks again.
  */
 data class CloudConfig(
@@ -42,7 +42,7 @@ data class CloudConfig(
     val chargingOnly: Boolean = true,
     /** At most how much the cloud library's saved copies take on this phone (1, 2, 5 or 10 GB); 0, or anything else: the default, 2 GB (`CachePolicy.capOrDefault`). */
     val savedCapBytes: Long = 0,
-    /** "Skip files already backed up" (on by default): a file whose exact bytes the bucket holds is not uploaded again (docs/DEDUP.md). */
+    /** "Skip files already backed up" (on by default): a file whose exact bytes the bucket holds is not uploaded again (sealed-bucket/spec/DEDUP.md). */
     val skipDuplicates: Boolean = true,
 ) {
     val configured: Boolean get() = host.isNotEmpty() && bucket.isNotEmpty() && region.isNotEmpty()

@@ -85,13 +85,13 @@ import com.markfoundry.gallery.backup.BackupPass
 import com.markfoundry.gallery.backup.BackupScheduler
 import com.markfoundry.gallery.backup.BackupStatus
 import com.markfoundry.gallery.backup.BackupStores
-import com.markfoundry.gallery.backup.BackupTargetIds
+import com.markfoundry.sealedbucket.backup.BackupTargetIds
 import com.markfoundry.gallery.backup.BackupWorkState
 import com.markfoundry.gallery.backup.SafBackupTarget
 import com.markfoundry.gallery.backup.cloud.CloudSession
 import com.markfoundry.gallery.backup.cloud.CloudStores
 import com.markfoundry.gallery.backup.cloud.ShareStores
-import com.markfoundry.gallery.backup.cloud.library.RestoreStatus
+import com.markfoundry.sealedbucket.backup.cloud.library.RestoreStatus
 import com.markfoundry.gallery.backup.cloud.restore.PhoneRestoreQueue
 import com.markfoundry.gallery.backup.cloud.restore.RestoreScheduler
 import com.markfoundry.gallery.data.LibraryViewModel
@@ -101,7 +101,7 @@ import com.markfoundry.gallery.data.drive.DriveStores
 import com.markfoundry.gallery.data.drive.SafGrants
 import com.markfoundry.gallery.data.drive.TreeIds
 import com.markfoundry.gallery.domain.Album
-import com.markfoundry.gallery.domain.BackupArrangement
+import com.markfoundry.sealedbucket.domain.BackupArrangement
 import com.markfoundry.gallery.domain.BackupConfig
 import com.markfoundry.gallery.domain.BackupText
 import com.markfoundry.gallery.domain.CloudConfig
@@ -778,7 +778,7 @@ private fun RecoveryCodeDialog(cloud: CloudConfig, onDismiss: () -> Unit) {
     var unusable by remember { mutableStateOf(false) }
     // Until the read ends nothing is said about the code: "not on this phone" is only for a read that found none.
     var read by remember { mutableStateOf(false) }
-    val code by produceState<com.markfoundry.gallery.backup.cloud.CloudCode?>(null) {
+    val code by produceState<com.markfoundry.sealedbucket.backup.cloud.CloudCode?>(null) {
         value = withContext(Dispatchers.IO) { CloudStores.secrets(context).load()?.let { saved -> saved.master.fill(0); saved.code } }
         // No code read: lost, or a format layer that cannot read it (then it is still there, and the words say so).
         if (value == null) unusable = withContext(Dispatchers.IO) { !CloudSession.phoneRepository(context).formatUsable() }

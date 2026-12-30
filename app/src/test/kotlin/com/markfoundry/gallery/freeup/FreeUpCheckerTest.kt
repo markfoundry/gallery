@@ -1,6 +1,6 @@
 package com.markfoundry.gallery.freeup
 
-import com.markfoundry.gallery.backup.SimulatedKill
+import com.markfoundry.sealedbucket.backup.SimulatedKill
 import java.io.File
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull

@@ -25,11 +25,11 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.ProgressiveMediaSource
 import androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy
 import androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy
-import com.markfoundry.gallery.backup.cloud.library.ChunkSource
-import com.markfoundry.gallery.backup.cloud.library.ChunkSourceException
-import com.markfoundry.gallery.backup.cloud.library.CloudLibrary
-import com.markfoundry.gallery.backup.cloud.library.OpenWhy
-import com.markfoundry.gallery.backup.cloud.library.VideoHandle
+import com.markfoundry.sealedbucket.backup.cloud.library.ChunkSource
+import com.markfoundry.sealedbucket.backup.cloud.library.ChunkSourceException
+import com.markfoundry.sealedbucket.backup.cloud.library.CloudLibrary
+import com.markfoundry.sealedbucket.backup.cloud.library.OpenWhy
+import com.markfoundry.sealedbucket.backup.cloud.library.VideoHandle
 import java.io.IOException
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.min

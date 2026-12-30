@@ -1,8 +1,8 @@
 package com.markfoundry.gallery.ui.cloudlib
 
 import com.markfoundry.gallery.SourceScan
-import com.markfoundry.gallery.backup.cloud.library.ChunkSourceException
-import com.markfoundry.gallery.backup.cloud.library.OpenWhy
+import com.markfoundry.sealedbucket.backup.cloud.library.ChunkSourceException
+import com.markfoundry.sealedbucket.backup.cloud.library.OpenWhy
 import androidx.media3.common.PlaybackException
 import java.io.IOException
 import kotlinx.coroutines.CompletableDeferred

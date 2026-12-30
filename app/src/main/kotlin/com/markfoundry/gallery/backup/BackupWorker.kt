@@ -29,12 +29,24 @@ import com.markfoundry.gallery.data.MediaRead
 import com.markfoundry.gallery.data.MediaSource
 import com.markfoundry.gallery.backup.cloud.CloudSession
 import com.markfoundry.gallery.backup.cloud.CloudStores
-import com.markfoundry.gallery.backup.cloud.CloudWhy
+import com.markfoundry.sealedbucket.backup.cloud.CloudWhy
 import com.markfoundry.gallery.data.drive.SafGrants
 import com.markfoundry.gallery.domain.BackupConfig
 import com.markfoundry.gallery.ml.ScanPolicy
 import com.markfoundry.gallery.perf.Perf
 import com.markfoundry.gallery.ui.models.DeviceConditions
+import com.markfoundry.sealedbucket.backup.BackupControl
+import com.markfoundry.sealedbucket.backup.BackupEnd
+import com.markfoundry.sealedbucket.backup.BackupEndings
+import com.markfoundry.sealedbucket.backup.BackupEngine
+import com.markfoundry.sealedbucket.backup.BackupFinish
+import com.markfoundry.sealedbucket.backup.BackupResult
+import com.markfoundry.sealedbucket.backup.BackupRunning
+import com.markfoundry.sealedbucket.backup.BackupTarget
+import com.markfoundry.sealedbucket.backup.BackupTargetIds
+import com.markfoundry.sealedbucket.backup.KeyedTarget
+import com.markfoundry.sealedbucket.backup.LedgerFull
+import com.markfoundry.sealedbucket.backup.UploadSlots
 import java.util.Locale
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CoroutineScope
@@ -198,6 +210,10 @@ class BackupWorker(context: Context, params: WorkerParameters) : CoroutineWorker
                     pausedFor = { pacing.deferredFor?.let(PacerPause::kind) },
                     // The log says the pacer's own reason for a pause.
                     notes = runLog.notes { pacing.deferredFor },
+                    // Swap nearly full with nothing short: one upload at a time, the full count again when it ends (a real shortage is a pause, above).
+                    uploadsAllowed = { if (Perf.isReady) PacerPause.uploadsAllowed(Perf.deviceState()) else UploadSlots.MAX },
+                    // Memory that runs short ends the uploads at the next look (about a second), not when a long file happens to end: the pacer is asked and gives the reason.
+                    urgentPause = { if (Perf.isReady && PacerPause.memoryShort(Perf.deviceState(), job) && !pacing.mayStart()) pacing.deferredFor?.let(PacerPause::kind) else null },
                 ),
             )
         }

@@ -1,6 +1,7 @@
 package com.markfoundry.gallery.backup
 
 import android.provider.DocumentsContract.Document
+import com.markfoundry.sealedbucket.backup.TargetUnavailable
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.IOException

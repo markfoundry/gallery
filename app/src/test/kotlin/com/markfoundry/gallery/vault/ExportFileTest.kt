@@ -1,5 +1,6 @@
 package com.markfoundry.gallery.vault
 
+import com.markfoundry.sealedbucket.vault.RecoveryCode
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import kotlinx.coroutines.runBlocking

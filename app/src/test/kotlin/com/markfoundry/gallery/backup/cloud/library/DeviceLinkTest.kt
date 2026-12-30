@@ -2,6 +2,7 @@ package com.markfoundry.gallery.backup.cloud.library
 
 import com.markfoundry.gallery.SourceScan
 import com.markfoundry.gallery.ui.models.Connection
+import com.markfoundry.sealedbucket.backup.cloud.library.Link
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test

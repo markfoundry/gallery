@@ -156,7 +156,7 @@ UniFFI (the bridge to the Rust cloud backup library)
   Project:  https://github.com/mozilla/uniffi-rs
   Uses:     the Rust crates uniffi and uniffi_core 0.33.0, compiled into
             libgcb_ffi.so, and the Kotlin file the same version generated
-            (cloudcore-rust/src/generated/kotlin, made by uniffi-bindgen 0.33.0)
+            (sealed-bucket/kotlin/rust-bridge/src/generated/kotlin, made by uniffi-bindgen 0.33.0)
   Source:   Both are unmodified. The Source Code Form of the crates is at
             https://github.com/mozilla/uniffi-rs (tag v0.33.0) and at
             https://crates.io/crates/uniffi and /uniffi_core (0.33.0).
@@ -174,8 +174,8 @@ The Rust format library: the Rust standard library and its crates
   Project:  https://www.rust-lang.org, https://github.com/RustCrypto,
             https://github.com/rust-random/getrandom and
             https://github.com/RustCrypto/utils (zeroize)
-  Uses:     the crates `cargo tree` lists for the Android build of rust/ffi
-            (rust/Cargo.lock): aead, aes, aes-gcm, anyhow, bitflags,
+  Uses:     the crates `cargo tree` lists for the Android build of sealed-bucket/rust/ffi
+            (sealed-bucket/rust/Cargo.lock): aead, aes, aes-gcm, anyhow, bitflags,
             block-buffer, cfg-if, cipher, cmov, cpubits, cpufeatures,
             crypto-common, ctr, ctutils, digest, equivalent, errno, fastrand,
             getrandom, ghash, hashbrown, heck, hkdf, hmac, hybrid-array,

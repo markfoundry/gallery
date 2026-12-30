@@ -61,7 +61,6 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.sp
 import com.markfoundry.gallery.backup.BackupScheduler
-import com.markfoundry.gallery.backup.cloud.CloudCode
 import com.markfoundry.gallery.backup.cloud.CloudField
 import com.markfoundry.gallery.backup.cloud.CloudForm
 import com.markfoundry.gallery.backup.cloud.CloudFormCheck
@@ -84,6 +83,7 @@ import com.markfoundry.gallery.ui.theme.GalleryShape
 import com.markfoundry.gallery.ui.theme.Spacing
 import com.markfoundry.gallery.ui.vault.SensitiveClip
 import com.markfoundry.gallery.vault.android.VaultSecureWindow
+import com.markfoundry.sealedbucket.backup.cloud.CloudCode
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -97,7 +97,7 @@ private sealed interface Step {
 }
 
 /**
- * Back up photos > Back up to the cloud (docs/CLOUD_BACKUP.md section 6): the form, the consent sheet (before the first request),
+ * Back up photos > Back up to the cloud (sealed-bucket/spec/FORMAT.md section 6): the form, the consent sheet (before the first request),
  * Test connection, then either the new recovery code (shown once, its last 4 characters typed back) or the code of the backup
  * that is already in the folder. Nothing is saved until the repository is confirmed; leaving the page leaves nothing behind.
  * The key and the code live in memory here and are never put in saved state.

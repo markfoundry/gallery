@@ -1,7 +1,7 @@
 # Progress
 
 ## 2026-12-30: what a host may call (split step 8 stage F, visibility)
-- The package holds back from a host what only its own modules use (`@SealedBucketInternal`: the bucket client, a run's target, a visit's parts, the restore's list and matching, the making of a link, the caches' stores); what only `cloudcore/` uses is `internal`. The app reaches the library only through `Repository.library` and the restore through `Repository.restore`, and the debug harness through a repository whose doors reach its own bucket, with no copy of the reader. Nothing a phone keeps or sends changed (docs/CLOUD_BACKUP.md section 10).
+- The package holds back from a host what only its own modules use (`@SealedBucketInternal`: the bucket client, a run's target, a visit's parts, the restore's list and matching, the making of a link, the caches' stores); what only `sealed-bucket/kotlin/core/` uses is `internal`. The app reaches the library only through `Repository.library` and the restore through `Repository.restore`, and the debug harness through a repository whose doors reach its own bucket, with no copy of the reader. Nothing a phone keeps or sends changed (docs/CLOUD_BACKUP.md section 10).
 
 ## 2026-12-30: the restore through the package's RestoreJob (split step 8 stage D)
 - A restore's list is now made with each run's session by `Repository.restore` (no longer `RestoreWiring.list`, which only the debug harness's own session uses); the worker, the scheduler and the sheet go through `RestoreJob` (docs/CLOUD_BACKUP.md section 10).

@@ -3,7 +3,7 @@ package com.markfoundry.gallery.backup
 import com.markfoundry.gallery.data.MediaItem
 import com.markfoundry.gallery.domain.BackupConfig
 import com.markfoundry.gallery.domain.BackupSelection
-import com.markfoundry.gallery.domain.BackupSource
+import com.markfoundry.sealedbucket.domain.BackupSource
 import java.io.File
 
 /**

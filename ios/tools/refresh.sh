@@ -74,6 +74,31 @@ if ! commit="$(git -C "$repo" rev-parse --verify --quiet "$ref^{commit}")"; then
 fi
 echo "refresh.sh: building $commit $(git -C "$repo" log -1 --format=%s "$commit")"
 
+# Where the commit keeps the Swift core, read from git so that --dry-run stops where --run would: the package in sealed-bucket/ (a
+# folder of the commit's tree, or a submodule whose files git archive leaves out, archived from the submodule's own checkout), or
+# ios/GalleryCore/ in a commit from before the package moved.
+pkg=""
+if [ "$(git -C "$repo" ls-tree "$commit" sealed-bucket | awk '{print $1}')" = 160000 ]; then
+  pkg="$(git -C "$repo" rev-parse "$commit:sealed-bucket")"
+  if [ ! -e "$repo/sealed-bucket/.git" ] || ! git -C "$repo/sealed-bucket" cat-file -e "$pkg^{commit}" 2> /dev/null; then
+    echo "refresh.sh: the package's commit $pkg is not in $repo/sealed-bucket: run git submodule update --init. Nothing was built." >&2
+    exit 1
+  fi
+  git -C "$repo/sealed-bucket" cat-file -e "$pkg:Package.swift" 2> /dev/null || {
+    echo "refresh.sh: the package's commit $pkg has no Package.swift. Nothing was built." >&2
+    exit 1
+  }
+  package=sealed-bucket/Package.swift
+elif git -C "$repo" cat-file -e "$commit:sealed-bucket/Package.swift" 2> /dev/null; then
+  package=sealed-bucket/Package.swift
+elif git -C "$repo" cat-file -e "$commit:ios/GalleryCore/Package.swift" 2> /dev/null; then
+  package=ios/GalleryCore/Package.swift
+else
+  echo "refresh.sh: $commit has no Swift core (no sealed-bucket/Package.swift and no ios/GalleryCore/Package.swift). Nothing was built." >&2
+  exit 1
+fi
+echo "refresh.sh: the Swift core is $package"
+
 derived="${GALLERY_DERIVED:-$HOME/Library/Developer/GalleryRefresh}"
 src="$derived/src"
 app="$derived/Build/Products/Release-iphoneos/Gallery.app"
@@ -125,6 +150,18 @@ step mkdir -p "$src"
 printf '+ git -C %q archive %q | tar -x -C %q\n' "$repo" "$commit" "$src"
 if [ "$mode" = run ]; then
   git -C "$repo" archive "$commit" | tar -x -C "$src"
+fi
+# A submodule's files are archived from its own checkout, at the commit the app pins.
+if [ -n "$pkg" ]; then
+  step mkdir -p "$src/sealed-bucket"
+  printf '+ git -C %q archive %q | tar -x -C %q\n' "$repo/sealed-bucket" "$pkg" "$src/sealed-bucket"
+  if [ "$mode" = run ]; then
+    git -C "$repo/sealed-bucket" archive "$pkg" | tar -x -C "$src/sealed-bucket"
+  fi
+fi
+if [ "$mode" = run ] && [ ! -f "$src/$package" ]; then
+  echo "refresh.sh: the Swift core is missing from the build folder ($src/$package). Nothing was built." >&2
+  exit 1
 fi
 step xcodebuild -quiet -project "$src/ios/App/Gallery.xcodeproj" -scheme Gallery -configuration Release -destination "id=$device" \
   -derivedDataPath "$derived" -allowProvisioningUpdates build

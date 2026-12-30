@@ -166,17 +166,22 @@ class LogHygieneTest {
      */
     private val coreLoggers = listOf("Host", "RestoreEngine")
 
+    /** The app's own sources and the debug harness's, as (path, file). */
+    private fun appAndDebugSources(): List<Pair<String, File>> {
+        val debug = File("src/debug/kotlin/com/markfoundry/gallery")
+        return SourceScan.appFiles() + debug.walkTopDown().filter { it.isFile && it.extension == "kt" }.map { "debug/" + it.relativeTo(debug).invariantSeparatorsPath to it }
+    }
+
     @Test
     fun theAppGivesTheCloudCodeItsOwnLog() {
-        val debug = File("src/debug/kotlin/com/markfoundry/gallery")
-        val sources = SourceScan.appFiles() + debug.walkTopDown().filter { it.isFile && it.extension == "kt" }.map { "debug/" + it.relativeTo(debug).invariantSeparatorsPath to it }
         val found = HashSet<String>()
-        val bad = sources.flatMap { (rel, f) ->
+        val bad = appAndDebugSources().flatMap { (rel, f) ->
             val text = lines(f)
             coreLoggers.flatMap { name ->
                 val simple = name.substringBefore('.')
-                // The cloud class of that name only (the photo index is a LibraryIndex too), outside its own file (which passes its log on).
-                val cloud = Regex("""^(package com\.markfoundry\.gallery\.backup\.cloud\b.*|import com\.markfoundry\.gallery\.backup\.cloud\.[\w.]*\b$simple)$""", RegexOption.MULTILINE)
+                // The cloud class of that name only (the photo index is a LibraryIndex too), outside its own file (which passes its log on): the app
+                // names it by an import from the package's namespace.
+                val cloud = Regex("""^import com\.markfoundry\.sealedbucket\.backup\.cloud\.[\w.]*\b$simple$""", RegexOption.MULTILINE)
                 if (!cloud.containsMatchIn(text) || Regex("""\bclass $simple\b""").containsMatchIn(text)) return@flatMap emptyList()
                 Regex("""(?<![\w.])${Regex.escape(name)}\(""").findAll(text).mapNotNull { call ->
                     found += name
@@ -187,6 +192,14 @@ class LogHygieneTest {
         }
         assertEquals("Give AppLog to each class of the cloud code the app makes (one made without a log writes nothing):", emptyList<String>(), bad)
         assertEquals("the scan sees where the app makes each", coreLoggers.toSet(), found)
+    }
+
+    /** The check above finds the package's classes by their imports, one by one: a star import of the package would hide them from it. */
+    @Test
+    fun theAppImportsThePackagesClassesOneByOne() {
+        val star = Regex("""^\s*import\s+com\.markfoundry\.sealedbucket(\.\w+)*\.\*""", RegexOption.MULTILINE)
+        val bad = appAndDebugSources().filter { (_, f) -> star.containsMatchIn(lines(f)) }.map { it.first }
+        assertEquals("Import the package's classes by name, not with a star (the log check reads the imports):", emptyList<String>(), bad)
     }
 
     @Test

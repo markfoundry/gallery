@@ -3,15 +3,15 @@ package com.markfoundry.gallery.ui.backup
 import android.content.Context
 import com.markfoundry.gallery.backup.cloud.CloudSession
 import com.markfoundry.gallery.backup.cloud.CloudStores
-import com.markfoundry.gallery.backup.cloud.ShareLinks
 import com.markfoundry.gallery.backup.cloud.ShareStores
-import com.markfoundry.gallery.backup.cloud.share.ServiceFailed
-import com.markfoundry.gallery.backup.cloud.share.ServiceRegistrar
-import com.markfoundry.gallery.backup.cloud.share.ServiceWhy
-import com.markfoundry.gallery.backup.cloud.share.ShareSite
 import com.markfoundry.gallery.log.Log
-import com.markfoundry.gallery.net.ShareAddress
-import com.markfoundry.gallery.net.ShareDoor
+import com.markfoundry.sealedbucket.backup.cloud.ShareLinks
+import com.markfoundry.sealedbucket.backup.cloud.share.ServiceFailed
+import com.markfoundry.sealedbucket.backup.cloud.share.ServiceRegistrar
+import com.markfoundry.sealedbucket.backup.cloud.share.ServiceWhy
+import com.markfoundry.sealedbucket.backup.cloud.share.ShareSite
+import com.markfoundry.sealedbucket.net.ShareAddress
+import com.markfoundry.sealedbucket.net.ShareDoor
 import java.io.IOException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -84,7 +84,7 @@ data class SiteState(
 )
 
 /**
- * Back up photos > Share links > Share site (docs/WEB_SHARING.md section 7): the address (https, a DNS name, no path or query) and the optional owner
+ * Back up photos > Share links > Share site (sealed-bucket/spec/WEB_SHARING.md section 7): the address (https, a DNS name, no path or query) and the optional owner
  * token, sealed for the destination set up now. Nothing is sent to the share service before the consent sheet that names its exact host: a saved
  * token on a host not allowed yet asks, and Test connection asks first when it was not. Changing the address to another host asks again
  * ([ShareSite.withViewer]); turning the service off saves at once, which stops the next request. Every call is on [io].

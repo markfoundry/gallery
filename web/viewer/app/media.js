@@ -1,4 +1,4 @@
-// Getting a file to the screen or to disk (docs/WEB_SHARING.md section 5): through the service worker when there is one, so a long video
+// Getting a file to the screen or to disk (sealed-bucket/spec/WEB_SHARING.md section 5): through the service worker when there is one, so a long video
 // or a 3 GB download never sits in memory, and into a Blob otherwise (a photo, or up to 200 MB). The page keeps the keys; the worker is
 // only ever given the bytes of a range when it asks (`bridge.js`).
 

@@ -206,7 +206,7 @@ class MemoryPolicyTest {
     @Test
     fun theLogLineIsGivenTheTrimLevelTheLastReadingWasJudgedWith() {
         val perf = java.io.File("src/main/kotlin/com/markfoundry/gallery/perf/Perf.kt").readText()
-        assertTrue(perf.contains("MemoryPolicy.describe(it, memory.lastTrim)"))
+        assertTrue(perf.contains("MemoryPolicy.describeLast(memory.lastSample, memory.lastTrim, memoryReadFailing)"))
         val guard = java.io.File("src/main/kotlin/com/markfoundry/gallery/perf/MemoryGuard.kt").readText()
         assertTrue(guard.contains("lastTrim = trim"))
     }

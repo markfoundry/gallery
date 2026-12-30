@@ -93,7 +93,7 @@ object CloudText {
         "${AppInfo.NAME} will connect to $host and use the bucket $bucket. Every photo and video is encrypted on this phone before it leaves it. $WHAT_GOES_WITH_THEM " +
             "$WHAT_READING_SHOWS $WHAT_SHARING_WRITES Nothing is sent or read until you allow this."
 
-    /** Share links (docs/WEB_SHARING.md section 7) write to the bucket under the same switch: the sheet says so, and what a link gives. */
+    /** Share links (sealed-bucket/spec/WEB_SHARING.md section 7) write to the bucket under the same switch: the sheet says so, and what a link gives. */
     const val WHAT_SHARING_WRITES = "It also lets you make share links in the Cloud library: each puts one more file in the bucket, encrypted on this phone, " +
         "and gives whoever has the link the original files it holds."
 
@@ -135,7 +135,7 @@ object CloudText {
     /** A drive was chosen while a bucket is the destination: nothing was changed (leaving a bucket removes its key and the only copy of the recovery code, and is asked for in "Stop using"). */
     const val STOP_USING_FIRST = "This backup goes to a bucket. Use Stop using first: it asks before it removes the key and the recovery code from this phone, and only the recovery code you wrote down can open the old backup. Then choose the drive."
 
-    /** The format layer cannot be used in this build or this run ([com.markfoundry.gallery.backup.cloud.CloudWhy.FORMAT_UNAVAILABLE]): nothing was sent, the key and the code are kept. */
+    /** The format layer cannot be used in this build or this run ([com.markfoundry.sealedbucket.backup.cloud.CloudWhy.FORMAT_UNAVAILABLE]): nothing was sent, the key and the code are kept. */
     // Never "install" advice: on Android an older or another build goes on only after an uninstall, which removes the saved key and code.
     const val FORMAT_UNAVAILABLE_TITLE = "Cloud backup is not available in this build"
     const val FORMAT_UNAVAILABLE_BODY = "Nothing was sent. A key and recovery code saved on this phone are kept. Restart the app. Do not uninstall the app or clear its storage: that would remove the saved key and code. Until this is fixed, Stop using and a switch to a drive are refused, so they stay."
@@ -155,7 +155,7 @@ object CloudText {
     const val CHARGING_TITLE = "Only while charging"
     const val CHARGING_SUMMARY = "Cloud backups wait for an unmetered network (usually Wi-Fi) and for the charger. Turn this off to back up on battery as well."
 
-    /** docs/DEDUP.md section 5: on by default, and only exact copies are skipped. */
+    /** sealed-bucket/spec/DEDUP.md section 5: on by default, and only exact copies are skipped. */
     const val DUPLICATES_TITLE = "Skip files already backed up"
     const val DUPLICATES_SUMMARY = "Only identical files are skipped: one whose exact bytes are in the bucket already is not sent again."
 

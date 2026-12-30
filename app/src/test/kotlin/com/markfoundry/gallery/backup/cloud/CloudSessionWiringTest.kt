@@ -1,7 +1,9 @@
 package com.markfoundry.gallery.backup.cloud
 
 import com.markfoundry.gallery.SourceScan
-import com.markfoundry.gallery.net.BucketCredentials
+import com.markfoundry.sealedbucket.backup.cloud.CoreKit
+import com.markfoundry.sealedbucket.backup.cloud.Destination
+import com.markfoundry.sealedbucket.net.BucketCredentials
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull

@@ -1,6 +1,6 @@
 package com.markfoundry.gallery.vault
 
-import com.markfoundry.gallery.backup.cloud.SecretWrap
+import com.markfoundry.sealedbucket.backup.cloud.SecretWrap
 import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException

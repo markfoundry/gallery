@@ -1,7 +1,7 @@
 # The iPhone app: the design (stage 1)
 
 Written 29 Dec 2026 (branch `feat/ios`). The owner moved from an iPhone to a Samsung and wants the iPhone backed up too, **into the same bucket, with the
-same recovery code and the same on-bucket format** as the Android app (`CLOUD_BACKUP.md` sections 1 to 8). This app is the iPhone's **uploader**; a reader
+same recovery code and the same on-bucket format** as the Android app (`sealed-bucket/spec/FORMAT.md` sections 1 to 7, and section 8 of `CLOUD_BACKUP.md`). This app is the iPhone's **uploader**; a reader
 (the cloud library on the iPhone) may come later, and the web viewer (`WEB_SHARING.md`) already covers reading in Safari.
 
 **What "read in Apple's documentation" means here.** No network was used. Every iOS behaviour this document states was read in the documentation that
@@ -27,19 +27,21 @@ what was seen there is said where it is used; the simulator is still not the pho
 ## 1. Layout
 
 ```
+sealed-bucket/              the package (plan v2): its Swift part is the GalleryCore library, no UIKit or SwiftUI
+  Package.swift             at the package's root, so the app names the folder (`../../sealed-bucket`)
+  swift/Sources/GalleryCore/  format, crypto, SigV4, index, journal, ledger, engine. `swift test` in sealed-bucket/ on macOS.
+  swift/Tests/GalleryCoreTests/
 ios/
-  GalleryCore/              Swift package, no UIKit or SwiftUI: format, crypto, SigV4, index, journal, ledger, engine. `swift test` on macOS.
-    Package.swift
-    Sources/GalleryCore/
-    Tests/GalleryCoreTests/
   App/                      The iPhone app target, kept thin: screens and the adapters (PhotoKit, URLSession, Keychain, BackgroundTasks).
     Gallery.xcodeproj/project.pbxproj   hand-written, minimal
     Gallery.xcconfig        every build setting, in one reviewable text file
     Info.plist              the keys the build cannot generate (background modes, task ids)
-    Sources/                one synchronised folder: every Swift file in it is part of the app
+    Sources/                one synchronised folder: every Swift file in it is part of the app (AppInfo, the app's name, and SigningProfile too)
+    Tests/                  a synchronised folder too: the app's tests, run on the simulator
   tools/
     refresh.sh              re-installs the app from the Mac (section 6); written and dry-run here, never run
     com.markfoundry.gallery.refresh.plist   a launchd template for it
+    test/                   refresh.sh on each layout of the Swift core, with a fake xcodebuild and xcrun (node --test)
 ```
 
 **The core is where every rule lives.** Everything a test can check without a phone (bytes, keys, JSON, the planner, the commit order, the journal, the
@@ -68,13 +70,13 @@ registered it), a new one is chosen **before** that first install, never after.
 **Signing team.** The project names no `DEVELOPMENT_TEAM`: the owner picks his team in Xcode once (a free Apple ID's personal team). Moving later from the free
 team to a paid one changes the Team ID, which is part of the app's default Keychain access group, so the saved key and code may not be readable by the new build
 (unconfirmed, needs the real phone). That is safe by design: the app then asks for the endpoint, key and recovery code again, which is its normal first run
-(section 5), and the lost-ledger rules of `CLOUD_BACKUP.md` section 7 make sure nothing is uploaded twice.
+(section 5), and the lost-ledger rules of `sealed-bucket/spec/FORMAT.md` section 7 make sure nothing is uploaded twice.
 
 **Minimum iOS (O1).** The core needs nothing newer than iOS 17. Three things the design uses are iOS 26 only (read in the headers named): `PHAsset.addedDate`
 (`PHAsset.h`), `PHAssetResource.contentType` (`PHAssetResource.h`) and `BGContinuedProcessingTask` (`BGTask.h`, `BGTaskRequest.h`). Below iOS 26 each has a
 fallback (sections 3, 4 and 7). If the iPhone runs iOS 26, the minimum can simply be 26.
 
-**Tests.** XCTest only (one framework, so the counts are plain). `swift test --scratch-path <dir>` from `ios/GalleryCore` (SwiftPM's `.build/` is not covered by the
+**Tests.** XCTest only (one framework, so the counts are plain). `swift test --scratch-path <dir>` from `sealed-bucket` (SwiftPM's `.build/` is not covered by the
 repository's `build/` ignore rule, so builds go to a scratch path outside the tree).
 
 ## 2. Which crypto
@@ -144,7 +146,7 @@ needs the real phone.
 Which resources a real asset carries (a Live Photo, an edited video, a RAW pair, a photo from a messaging app) is unconfirmed, needs the real phone, and is on the
 owner's check list (section 9).
 
-**The key** (the ledger's source key, `CLOUD_BACKUP.md` section 3) is
+**The key** (the ledger's source key, `sealed-bucket/spec/FORMAT.md` section 3) is
 
 `iPhone/` + `originalFilename` + `#` + the first 16 hex characters of `SHA-256(localIdentifier || 0x00 || the resource type as a decimal number)`
 
@@ -155,7 +157,7 @@ the hash leaks nothing. `localIdentifier` is assumed stable on one iPhone (`PHOb
 survives a restore to a new iPhone is unconfirmed, needs the real phone (if not, the lost-ledger look finds nothing and the files are uploaded again: never a
 loss, and duplicates by hash, `DEDUP.md`, would catch them).
 
-**The entry's fields** (`CLOUD_BACKUP.md` section 5):
+**The entry's fields** (`sealed-bucket/spec/FORMAT.md` section 5):
 
 | Field | Value on the iPhone |
 |---|---|
@@ -172,7 +174,7 @@ loss, and duplicates by hash, `DEDUP.md`, would catch them).
 | `at` | the upload time |
 
 **Why `mod` is 0 for an original.** `PHAsset.h` says `modificationDate` is "the date and time of the last modification to this asset **or one of its properties**":
-a favourite, an album or a caption may move it, and the id moves with `mod` (`CLOUD_BACKUP.md` section 3), so a whole video would be uploaded again under a new id
+a favourite, an album or a caption may move it, and the id moves with `mod` (`sealed-bucket/spec/FORMAT.md` section 3), so a whole video would be uploaded again under a new id
 for a favourite. The bytes of an original never change on iOS (edits are a separate resource), and iOS does not say when an original file was last written, so its
 `mod` is 0 ("not known", the spec's own default). This also keeps the id of an original the same forever, so the lost-ledger look of section 7 always finds it.
 **An edited render** does change, and must get a new id when it does (or a new render of the same size would overwrite the old one's object), so its `mod` is
@@ -209,7 +211,7 @@ Each step is made durable (section 4.4) before the next one relies on it.
    noted as the least it needs, and the page then gives no size rather than a made-up one.
 2. **Export** the resource to a temporary file (`PHAssetResourceManager.writeData(for:toFile:options:)`). Its length is the size; the id is made now:
    `HMAC(idKey, key, size, mod)`.
-3. **Already there?** As `CLOUD_BACKUP.md` section 7 (the lost ledger): an `o/<id>` of the right length whose own metadata block opens to this id, size and `mod`
+3. **Already there?** As `sealed-bucket/spec/FORMAT.md` section 7 (the lost ledger): an `o/<id>` of the right length whose own metadata block opens to this id, size and `mod`
    is the copy. It is recorded and the export is deleted.
 4. **Seal** the export into the container, **straight into part files**: part 1 of `max(8 MiB, ceil(length / 9000))` bytes, part 2, and so on (the part rule of
    section 7). `uploadTask(with:fromFile:)` sends a whole file and has no offset or length (`NSURLSession.h`), so each part is a file of its own. The SHA-256 of the
@@ -221,7 +223,7 @@ Each step is made durable (section 4.4) before the next one relies on it.
 7. **`HEAD`** must give exactly the expected length.
 8. **The journal entry** (with `h256` and `at`), then the **ledger row**, then the flight record is removed.
 
-This is the commit order of `CLOUD_BACKUP.md` sections 5 and 7, unchanged: a kill anywhere leaves at worst an object that no entry names, never an entry whose object
+This is the commit order of `sealed-bucket/spec/FORMAT.md` sections 5 and 7, unchanged: a kill anywhere leaves at worst an object that no entry names, never an entry whose object
 is not there.
 
 ### 4.2 Who runs the steps
@@ -237,7 +239,7 @@ is not there.
   and are ended "when the user starts using the device". It is submitted again after every run that left work, and its expiration handler stops the run as a Stop
   does (`BGTask.h` warns that a task with no expiration handler is marked failed, and one that does not call `setTaskCompletedWithSuccess` may be killed). The
   identifiers are listed in `BGTaskSchedulerPermittedIdentifiers` and registered before launch ends (`BGTaskScheduler.h`); `UIBackgroundModes` carries `processing`.
-  This differs from Android's rule "no automatic start for the cloud" (`CLOUD_BACKUP.md` section 11) on purpose: iOS gives an app no long run of its own unless it is
+  This differs from Android's rule "no automatic start for the cloud" (`sealed-bucket/spec/FORMAT.md` section 11) on purpose: iOS gives an app no long run of its own unless it is
   open or the system picks the moment.
 - **A part in flight when iOS suspends the app** is carried by a background `URLSession` (`backgroundSessionConfigurationWithIdentifier`, `NSURLSession.h`). Only
   the **bodies of parts and single-part objects** go through it; every other request (listings, `HEAD`, ranged reads, `k`, `repo.json`, segments, thumbnails,
@@ -253,7 +255,7 @@ is not there.
 - **The app is killed** (memory, a crash): the same, the part's end is delivered at the next launch. **The user swiping the app away** may cancel background tasks;
   this is not in the headers and is unconfirmed, needs the real phone.
 - **Whatever happened, the flight record decides.** A part with a kept ETag is done; a part without one is sent again **from its part file** (the same sealed bytes:
-  nothing is encrypted twice, so no key and counter can serve two plaintexts, which is the condition `CLOUD_BACKUP.md` section 11 puts on resuming). S3 keeps the
+  nothing is encrypted twice, so no key and counter can serve two plaintexts, which is the condition `sealed-bucket/spec/FORMAT.md` section 11 puts on resuming). S3 keeps the
   last upload of a part number, so a part sent twice is harmless.
 
 ### 4.4 The flight record, and which stage a relaunch resumes
@@ -283,7 +285,7 @@ salt: slower, never wrong. The iPhone keeps the same 24-hour rule for uploads th
 ### 4.5 The signature's time
 
 Every request is signed with Signature Version 4 and an `x-amz-date`, and S3 refuses a request whose time is more than about 15 minutes from its own
-(`CLOUD_BACKUP.md` section 7; B2's window is unconfirmed). A background task may start much later than it was made. So:
+(`sealed-bucket/spec/FORMAT.md` section 7; B2's window is unconfirmed). A background task may start much later than it was made. So:
 
 - A part's task is made only while the app runs, and is expected to start at once (a non-discretionary session, `discretionary = NO`, `NSURLSession.h`).
 - Every background task is given `earliestBeginDate` (`NSURLSession.h`: it applies to background sessions only), so iOS asks the delegate
@@ -328,7 +330,7 @@ certificate), `NetError.certificateDates` for a certificate not valid at the pho
 
 ### 4.8 Two phones on one folder
 
-Adopting the Android backup means the **same folder**: `k` is under the prefix, and a new folder would be a new repository with a new code. `CLOUD_BACKUP.md`
+Adopting the Android backup means the **same folder**: `k` is under the prefix, and a new folder would be a new repository with a new code. `sealed-bucket/spec/FORMAT.md`
 section 11 assumes **one phone per prefix**. What two writers do to it (a finding for the spec, reported with this stage):
 
 - **Segment numbers collide.** Each phone numbers its segments from its own state; Android never looks at the bucket's numbers once it knows its own. Two segments
@@ -354,7 +356,7 @@ section 11 assumes **one phone per prefix**. What two writers do to it (a findin
 - **"Show the recovery code"** asks for the device's own lock first (Face ID, Touch ID or the passcode) and drops the code from the view as soon as the scene is no
   longer active or the page closes, so the app switcher's snapshot should not hold it (unconfirmed, needs the real phone). The code is never copied to the clipboard by the app.
 - **The normal first run adopts the existing backup**: endpoint, bucket, key ID, application key, the folder, then the Android app's recovery code, which opens `k`
-  (`CLOUD_BACKUP.md` section 6, steps 2, 5 and 9). Nothing is written but a damaged or missing `repo.json` (never one that says it is newer). **A new repository is not made from the iPhone**
+  (`sealed-bucket/spec/FORMAT.md` section 6, steps 2, 5 and 9). Nothing is written but a damaged or missing `repo.json` (never one that says it is newer). **A new repository is not made from the iPhone**
   (a decision of W5, for the owner to confirm): an empty folder is answered with words ("This iPhone adds to the backup your other phone makes. Set that one up
   first"), a folder with other files is refused, and a newer format is refused. The iPhone adds to the backup the Android app makes. A folder with the marker and
   no `k` is answered with its own words (the other phone writes `k` again at its next run), never as a wrong code.
@@ -378,8 +380,8 @@ section 11 assumes **one phone per prefix**. What two writers do to it (a findin
 
 - **A build signed by a free Apple ID stops opening after 7 days** (the brief; Apple's own words were not read here: unconfirmed). The app reads the expiry from the
   provisioning profile Xcode embeds in the app (`embedded.mobileprovision`). The profile is a signed CMS message and the iOS Security headers offer no CMS decoder,
-  so the app takes the XML property list between `<?xml` and `</plist>` out of it and reads `ExpirationDate` with `PropertyListSerialization` (the parser is in
-  `GalleryCore` and tested on a made-up profile). **With no profile** (a build from the App Store or TestFlight has none) the row and the reminder are left out.
+  so the app takes the XML property list between `<?xml` and `</plist>` out of it and reads `ExpirationDate` with `PropertyListSerialization` (the parser is
+  `SigningProfile` in the app, tested on a made-up profile). **With no profile** (a build from the App Store or TestFlight has none) the row and the reminder are left out.
 - **Settings shows "Signing ends on 5 Jan 2027"**. The reminder is **off until the user turns it on** (the one time notification permission is asked); while on,
   a local notification (`UNUserNotificationCenter`) is set for 10:00 **two days before**, or, with less time left, for the next 10:00 before the end (none when no
   10:00 is left), and set again at every launch (a refreshed build moves it). Its title is "Signing ends soon" and its body names the day.
@@ -394,7 +396,9 @@ section 11 assumes **one phone per prefix**. What two writers do to it (a findin
   developer account to have been added in Xcode's Accounts preference pane"), and installs with `xcrun devicectl device install app --device <udid> <Gallery.app>`.
   The JSON field names (`result.devices`, `hardwareProperties.udid`, `connectionProperties.transportType`) and the `devicectl` arguments are unconfirmed: devicectl
   was never run here; the check was run on a made-up listing (`--devices-json`). With no mode flag it prints its usage and does nothing; an option with no value
-  says so. The scheme's Run action builds Release too, so "press Run" installs the same build (no Debug sample screens, the byte loops optimised): an owner
+  says so. It finds the Swift core in the commit itself (`sealed-bucket/` as a folder or a submodule, or `ios/GalleryCore/` in a commit from before
+  the package moved) and stops before anything is built, in `--dry-run` as in `--run`, when there is none; `ios/tools/test/refresh.test.mjs` runs it on
+  each layout with a fake `xcodebuild` and `xcrun` (`node --test "ios/tools/test/*.test.mjs"`, also run by `tools/split/final-audit.sh`). The scheme's Run action builds Release too, so "press Run" installs the same build (no Debug sample screens, the byte loops optimised): an owner
   choice, since debugging from Xcode then needs the Debug configuration chosen by hand. **`ios/tools/com.markfoundry.gallery.refresh.plist`** is a `launchd`
   template that runs it daily at 21:00 while the Mac is awake (it does nothing when the iPhone is not reachable); its log is under `~/Library/Logs`, readable by
   the owner only (`Umask` 63), and gets only warnings and errors (`-quiet`). The owner fills in the script's path, the ref, the UDID and the log's path and loads
@@ -446,7 +450,7 @@ error tones, #B3193A light (6.7:1 on white) and #FFB0C4 dark (9.9:1 on #1C1C1E),
 | Package | What it needs | Size |
 |---|---|---|
 | **W1 Core** (this stage) | format, crypto, strict JSON, recovery code, container, SigV4, id and tag, index entries and segments, journal, ledger, planner and engine over protocols, the profile parser; cross-implementation tests | L (done here) |
-| **W2 S3 request layer** (in the core) | requests built and signed, answers parsed (listings, uploads, errors, `Content-Range`), retries and back-off, the error classes and the ETag check of section 7, over a `Transport` protocol; the rest of the weekly check (adopting objects no entry names, losses kept on the phone, strays) and the segment race narrowing of 4.8; tests with canned answers | M (done: `Transport`, `S3Client`, `S3Bucket`, `WeeklyCheck`, `LossWords`. The check of `k` and `repo.json` at the start of every run, `CLOUD_BACKUP.md` section 6, came with setup in W5: `SetupFlow.beforeRun` in the app) |
+| **W2 S3 request layer** (in the core) | requests built and signed, answers parsed (listings, uploads, errors, `Content-Range`), retries and back-off, the error classes and the ETag check of section 7, over a `Transport` protocol; the rest of the weekly check (adopting objects no entry names, losses kept on the phone, strays) and the segment race narrowing of 4.8; tests with canned answers | M (done: `Transport`, `S3Client`, `S3Bucket`, `WeeklyCheck`, `LossWords`. The check of `k` and `repo.json` at the start of every run, `sealed-bucket/spec/FORMAT.md` section 6, came with setup in W5: `SetupFlow.beforeRun` in the app) |
 | **W3 Adapters** (app target) | PhotoKit source (enumeration, export, version, thumbnail), URLSession transport (ephemeral and background, re-signing, redirect check), Keychain store, file store with protection and backup exclusion, clock; the free-space rule of 4.1 in the engine | M (done, section 9.1. The background session is made and tested but starts nothing until W4) |
 | **W4 Background engine hardening** | the flight records of 4.4 and part files, BGContinuedProcessingTask and BGProcessingTask wiring, expiration as Stop, relaunch for a part's end, the time budget of a background launch | M, needs the real phone to tune |
 | **W5 Screens** | setup (consent, form, recovery code), the Back up page (status, counts, words), Settings rows of section 7, "Show the recovery code", Stop using | L (done, section 9.1) |
@@ -457,7 +461,7 @@ error tones, #B3193A light (6.7:1 on white) and #FFB0C4 dark (9.9:1 on #1C1C1E),
 
 **The core's test plan (no simulator).** Everything with a rule in it is in the core and runs under `swift test` on macOS: known answers (RFC 5869, AWS SigV4, the AES-GCM
 zero-key cases), an independent implementation (Node 24's crypto) for AES-GCM with associated data, the Android app's own fixtures (copied byte for byte from
-the repository's `vectors/repo` and `vectors/share`, and held to them by `FixtureCopyTests`, which fails when `vectors/` is missing: decrypt each and match `expected.json`; seal the
+the repository's `sealed-bucket/vectors/repo` and `sealed-bucket/vectors/share`, and held to them by `FixtureCopyTests`, which fails when `sealed-bucket/vectors/` is missing: decrypt each and match `expected.json`; seal the
 same plaintexts with the same master key, salts and ids and match the bytes), strictness cases from the Kotlin tests, and the engine over a fake bucket, a fake
 photo source, a fake clock and files in memory (a run, a killed run at every step, a lost
 ledger, a missing object, Stop, an iCloud-only item, two phones' segment numbers, the weekly check, a file without room), and the request layer over canned

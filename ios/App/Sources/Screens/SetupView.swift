@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// Setup (docs/CLOUD_BACKUP.md section 6): the form, the consent sheet naming the exact host and bucket, then the recovery code of the backup that is there.
+/// Setup (sealed-bucket/spec/FORMAT.md section 6): the form, the consent sheet naming the exact host and bucket, then the recovery code of the backup that is there.
 struct SetupView: View {
     @Bindable var model: SetupModel
     let onDone: () -> Void

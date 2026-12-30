@@ -1,13 +1,13 @@
 package com.markfoundry.gallery.ui.cloudlib
 
-import com.markfoundry.gallery.backup.cloud.CloudEntry
-import com.markfoundry.gallery.backup.cloud.CloudWhy
-import com.markfoundry.gallery.backup.cloud.library.ChunkSourceException
-import com.markfoundry.gallery.backup.cloud.library.LibraryHealth
-import com.markfoundry.gallery.backup.cloud.library.LibraryState
-import com.markfoundry.gallery.backup.cloud.library.OpenWhy
-import com.markfoundry.gallery.backup.cloud.library.PhonePlace
 import com.markfoundry.gallery.domain.PrivateFolders
+import com.markfoundry.sealedbucket.backup.cloud.CloudEntry
+import com.markfoundry.sealedbucket.backup.cloud.CloudWhy
+import com.markfoundry.sealedbucket.backup.cloud.library.ChunkSourceException
+import com.markfoundry.sealedbucket.backup.cloud.library.LibraryHealth
+import com.markfoundry.sealedbucket.backup.cloud.library.LibraryState
+import com.markfoundry.sealedbucket.backup.cloud.library.OpenWhy
+import com.markfoundry.sealedbucket.backup.cloud.library.PhonePlace
 import java.io.IOException
 import java.time.ZoneId
 import java.util.Locale
@@ -211,7 +211,7 @@ class CloudViewerModelTest {
         val video = ViewerFacts.of(rows, testId(1))!!
         assertTrue(video.isVideo && video.lost && video.isPrivate && !video.hasThumb)
         assertNull(ViewerFacts.of(rows, testId(7)))
-        assertNull(ViewerFacts.of(null as com.markfoundry.gallery.backup.cloud.library.LibraryRows?, testId(0)))
+        assertNull(ViewerFacts.of(null as com.markfoundry.sealedbucket.backup.cloud.library.LibraryRows?, testId(0)))
     }
 
     @Test

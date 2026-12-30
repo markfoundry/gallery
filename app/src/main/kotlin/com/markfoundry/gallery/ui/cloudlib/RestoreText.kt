@@ -1,12 +1,12 @@
 package com.markfoundry.gallery.ui.cloudlib
 
-import com.markfoundry.gallery.backup.cloud.CloudWhy
-import com.markfoundry.gallery.backup.cloud.library.RestoreNetwork
-import com.markfoundry.gallery.backup.cloud.library.RestoreCheck
-import com.markfoundry.gallery.backup.cloud.library.RestoreRefusal
-import com.markfoundry.gallery.backup.cloud.library.RestoreState
-import com.markfoundry.gallery.backup.cloud.library.RestoreStatus
-import com.markfoundry.gallery.backup.cloud.library.RestoreWhy
+import com.markfoundry.sealedbucket.backup.cloud.CloudWhy
+import com.markfoundry.sealedbucket.backup.cloud.library.RestoreNetwork
+import com.markfoundry.sealedbucket.backup.cloud.library.RestoreCheck
+import com.markfoundry.sealedbucket.backup.cloud.library.RestoreRefusal
+import com.markfoundry.sealedbucket.backup.cloud.library.RestoreState
+import com.markfoundry.sealedbucket.backup.cloud.library.RestoreStatus
+import com.markfoundry.sealedbucket.backup.cloud.library.RestoreWhy
 import com.markfoundry.gallery.domain.SizeFormat
 import java.util.Locale
 

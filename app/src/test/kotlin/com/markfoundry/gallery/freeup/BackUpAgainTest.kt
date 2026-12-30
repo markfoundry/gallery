@@ -1,7 +1,7 @@
 package com.markfoundry.gallery.freeup
 
-import com.markfoundry.gallery.backup.MemoryLedger
-import com.markfoundry.gallery.domain.BackupPlanner
+import com.markfoundry.sealedbucket.backup.MemoryLedger
+import com.markfoundry.sealedbucket.domain.BackupPlanner
 import org.junit.Assert.assertEquals
 import org.junit.Test
 

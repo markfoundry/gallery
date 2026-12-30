@@ -6,7 +6,7 @@ import { randomBytes } from 'node:crypto';
 import { mock, test } from 'node:test';
 
 import { installDom, settle } from './dom-shim.mjs';
-import { refusal } from './helpers.mjs';
+import { refusal } from '../../sealed-bucket/js/test/helpers/helpers.mjs';
 
 const { doc } = installDom();
 const fresh = (n) => import(`../viewer/app/media.js?${n}`);

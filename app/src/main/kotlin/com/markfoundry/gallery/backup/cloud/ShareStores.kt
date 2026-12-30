@@ -2,12 +2,14 @@ package com.markfoundry.gallery.backup.cloud
 
 import android.content.Context
 import com.markfoundry.gallery.AppInfo
-import com.markfoundry.gallery.net.JdkTransport
-import com.markfoundry.gallery.net.ShareGateway
-import com.markfoundry.gallery.net.SharePolicy
+import com.markfoundry.sealedbucket.backup.cloud.ShareDoors
+import com.markfoundry.sealedbucket.backup.cloud.ShareLinks
+import com.markfoundry.sealedbucket.net.JdkTransport
+import com.markfoundry.sealedbucket.net.ShareGateway
+import com.markfoundry.sealedbucket.net.SharePolicy
 
 /**
- * The share links of the destination set up now: the package's [ShareLinks] (the sealed list and site, docs/WEB_SHARING.md section 7) over the
+ * The share links of the destination set up now: the package's [ShareLinks] (the sealed list and site, sealed-bucket/spec/WEB_SHARING.md section 7) over the
  * phone's repository. **The one place in the app that builds a [ShareGateway]** ([doors]); `NetworkOnlyInNetTest` pins it.
  */
 object ShareStores {

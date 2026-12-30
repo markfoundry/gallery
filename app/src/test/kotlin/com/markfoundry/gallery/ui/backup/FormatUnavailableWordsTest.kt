@@ -1,10 +1,10 @@
 package com.markfoundry.gallery.ui.backup
 
-import com.markfoundry.gallery.backup.BackupEnd
 import com.markfoundry.gallery.backup.BackupMessages
-import com.markfoundry.gallery.backup.BackupResult
-import com.markfoundry.gallery.backup.cloud.CloudWhy
 import com.markfoundry.gallery.ui.cloudlib.CloudLibraryText
+import com.markfoundry.sealedbucket.backup.BackupEnd
+import com.markfoundry.sealedbucket.backup.BackupResult
+import com.markfoundry.sealedbucket.backup.cloud.CloudWhy
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test

@@ -2,10 +2,10 @@ package com.markfoundry.gallery.ui.backup
 
 import com.markfoundry.gallery.AppInfo
 import com.markfoundry.gallery.backup.BackupWorkState
-import com.markfoundry.gallery.backup.cloud.library.RestoreState
-import com.markfoundry.gallery.backup.cloud.library.RestoreStatus
 import com.markfoundry.gallery.perf.Reason
 import com.markfoundry.gallery.perf.ScanCondition
+import com.markfoundry.sealedbucket.backup.cloud.library.RestoreState
+import com.markfoundry.sealedbucket.backup.cloud.library.RestoreStatus
 import java.util.Locale
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -147,8 +147,8 @@ class BackupPageTextTest {
 
     @Test
     fun theLayoutExample() {
-        assertEquals("Files go in folders like 2026/12/IMG_1.jpg", BackupPageText.layout(com.markfoundry.gallery.domain.BackupArrangement.BY_DATE))
-        assertEquals("Files go in folders like DCIM/Camera/IMG_1.jpg", BackupPageText.layout(com.markfoundry.gallery.domain.BackupArrangement.MIRROR))
+        assertEquals("Files go in folders like 2026/12/IMG_1.jpg", BackupPageText.layout(com.markfoundry.sealedbucket.domain.BackupArrangement.BY_DATE))
+        assertEquals("Files go in folders like DCIM/Camera/IMG_1.jpg", BackupPageText.layout(com.markfoundry.sealedbucket.domain.BackupArrangement.MIRROR))
     }
 
     @Test
