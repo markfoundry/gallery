@@ -231,7 +231,8 @@ object FreeUpPages {
         // Whatever the backup goes to now (none, another bucket, a drive): a bucket's journal said it, and Put them back needs no copy.
         val n = ui.summary.copyGone
         if (n > 0) {
-            add(FreeUpBlock.Note(if (ofResult) BucketText.goneAfterMove(n, locale) else BucketText.goneInTrash(n, locale), NoteTone.WARNING))
+            val elsewhere = ui.summary.goneElsewhere > 0
+            add(FreeUpBlock.Note(if (ofResult) BucketText.goneAfterMove(n, locale, elsewhere) else BucketText.goneInTrash(n, locale, elsewhere), NoteTone.WARNING))
             add(FreeUpBlock.Buttons(act(FreeUpAction.PUT_BACK_GONE, n, locale, enabled = !ui.busy && ui.move == null)))
         }
         // And those whose copy could not be looked at after their move: not known, so not a delete either.
@@ -239,7 +240,7 @@ object FreeUpPages {
         if (unlooked > 0) {
             val free = !ui.busy && ui.move == null
             // Put them back too, on every page: when no look can vouch for them (the list damaged, another key), it is the way out of Trash.
-            add(FreeUpBlock.Note(BucketText.notLookedAfter(unlooked, locale), NoteTone.WARNING, listOf(act(FreeUpAction.LOOK_AGAIN, unlooked, locale, enabled = free), act(FreeUpAction.PUT_BACK_UNLOOKED, unlooked, locale, enabled = free))))
+            add(FreeUpBlock.Note(BucketText.notLookedAfter(unlooked, locale, ui.summary.notLookedElsewhere), NoteTone.WARNING, listOf(act(FreeUpAction.LOOK_AGAIN, unlooked, locale, enabled = free), act(FreeUpAction.PUT_BACK_UNLOOKED, unlooked, locale, enabled = free))))
         }
     }
 

@@ -9,6 +9,7 @@ import com.markfoundry.gallery.freeup.BucketCopies
 import com.markfoundry.gallery.freeup.CheckEnd
 import com.markfoundry.gallery.freeup.FreeUpOptions
 import com.markfoundry.gallery.freeup.FreeUpRefusal
+import com.markfoundry.gallery.freeup.FreeUpSummary
 import com.markfoundry.gallery.freeup.FreeUpTrashText
 import com.markfoundry.gallery.freeup.FreeUpWhy
 import com.markfoundry.gallery.freeup.KeptReason
@@ -151,20 +152,33 @@ object BucketText {
 
     const val DONE = "Moved to Trash. Android empties Trash after 30 days. To get the space now, delete them in Trash."
 
-    /** After the move, some copies were gone from the bucket (an erase on another device in between): put exactly those back. */
-    fun goneAfterMove(count: Int, locale: Locale = Locale.getDefault()): String =
+    /**
+     * "your bucket", or, when some of them ([elsewhere]) were moved against a bucket or key the backup no longer uses (a drive now, no
+     * backup, another bucket), the bucket it was or they were backed up to: true of the backup's own bucket too.
+     */
+    private fun bucketOf(one: Boolean, elsewhere: Boolean): String = when {
+        !elsewhere -> "your bucket"
+        one -> "the bucket it was backed up to"
+        else -> "the bucket they were backed up to"
+    }
+
+    /**
+     * After the move, some copies were gone from the bucket (an erase on another device in between): put exactly those back.
+     * [elsewhere]: some of them are of a bucket or key the backup no longer uses ([bucketOf]).
+     */
+    fun goneAfterMove(count: Int, locale: Locale = Locale.getDefault(), elsewhere: Boolean = false): String =
         if (count == 1) {
-            "1 of these is no longer in your bucket as it was checked, so it has no copy there now. Put it back on this phone."
+            "1 of these is no longer in ${bucketOf(true, elsewhere)} as it was checked, so it has no copy there now. Put it back on this phone."
         } else {
-            "${n(count, locale)} of these are no longer in your bucket as they were checked, so they have no copy there now. Put them back on this phone."
+            "${n(count, locale)} of these are no longer in ${bucketOf(false, elsewhere)} as they were checked, so they have no copy there now. Put them back on this phone."
         }
 
     /** [goneAfterMove] on a page with no move's list above it. */
-    fun goneInTrash(count: Int, locale: Locale = Locale.getDefault()): String =
+    fun goneInTrash(count: Int, locale: Locale = Locale.getDefault(), elsewhere: Boolean = false): String =
         if (count == 1) {
-            "1 photo in Trash is no longer in your bucket as it was checked, so it has no copy there now. Put it back on this phone."
+            "1 photo in Trash is no longer in ${bucketOf(true, elsewhere)} as it was checked, so it has no copy there now. Put it back on this phone."
         } else {
-            "${n(count, locale)} photos in Trash are no longer in your bucket as they were checked, so they have no copy there now. Put them back on this phone."
+            "${n(count, locale)} photos in Trash are no longer in ${bucketOf(false, elsewhere)} as they were checked, so they have no copy there now. Put them back on this phone."
         }
 
     /** What "Put them back" for the photos whose copy was gone did: how many are back, and what is still in Trash. */
@@ -189,15 +203,19 @@ object BucketText {
     /**
      * Photos in Trash whose copy could not be looked at in the bucket after their move (no Wi-Fi then, the bucket did not answer): said on
      * every page that is not busy, with no invitation to delete, until a look has been made; with Look again and Put them back.
+     * [elsewhere] of them were moved against a bucket or key the backup no longer uses: all of them, and no look from here can help.
      */
-    fun notLookedAfter(count: Int, locale: Locale = Locale.getDefault()): String =
-        if (count == 1) {
-            "1 photo in Trash could not be looked at in your bucket after its move, so whether its copy is still there is not known. " +
-                "Look again on Wi-Fi, or put it back on this phone."
-        } else {
-            "${n(count, locale)} photos in Trash could not be looked at in your bucket after their move, so whether their copies are still there is not known. " +
-                "Look again on Wi-Fi, or put them back on this phone."
+    fun notLookedAfter(count: Int, locale: Locale = Locale.getDefault(), elsewhere: Int = 0): String {
+        val one = count == 1
+        val head = if (one) "1 photo in Trash could not be looked at in ${bucketOf(true, elsewhere > 0)} after its move"
+        else "${n(count, locale)} photos in Trash could not be looked at in ${bucketOf(false, elsewhere > 0)} after their move"
+        val copies = if (one) "its copy is" else "their copies are"
+        val them = if (one) "it" else "them"
+        if (elsewhere > 0 && elsewhere >= count) {
+            return "$head, and your backup no longer uses that bucket or key, so whether $copies still there cannot be told from here. Put $them back on this phone."
         }
+        return "$head, so whether $copies still there is not known. Look again on Wi-Fi, or put $them back on this phone."
+    }
 
     // ---- The list of what was kept ("Show them") ----
 
@@ -218,10 +236,12 @@ object BucketText {
         locale: Locale = Locale.getDefault(),
         copyGone: Int = 0,
         notLookedAfter: Int = 0,
+        goneElsewhere: Int = 0,
+        notLookedElsewhere: Int = 0,
     ): String? = when {
         checking != null -> "Checking with your bucket: ${n(checking.first, locale)} of ${n(checking.second, locale)}"
         // Photos in Trash whose copy was gone after their move, or not looked at since: never "Delete those photos in Trash".
-        copyGone > 0 || notLookedAfter > 0 -> trashCardLine(copyGone, notLookedAfter, locale)
+        copyGone > 0 || notLookedAfter > 0 -> trashCardLine(copyGone, notLookedAfter, locale, goneElsewhere, notLookedElsewhere)
         checkedBytes <= 0 && inTrashBytes <= 0 && offerBytes > 0 -> "About ${SizeFormat.bytes(offerBytes, locale)} is in your bucket. Check it to free the space."
         else -> FreeUpText.cardStatus(null, checkedBytes, inTrashBytes, 0L, "", locale)
     }
@@ -258,15 +278,24 @@ object BucketText {
 
     /**
      * The card's line for photos in Trash a bucket's look after their move found gone ([copyGone]) or could not make ([notLookedAfter]),
-     * whatever the backup goes to now; null when there are none.
+     * whatever the backup goes to now; null when there are none. [goneElsewhere], [notLookedElsewhere]: of those, the ones of a bucket
+     * or key the backup no longer uses ([bucketOf]); when every one not looked at is, no look from here can help, so it says put back.
      */
-    fun trashCardLine(copyGone: Int, notLookedAfter: Int, locale: Locale = Locale.getDefault()): String? = when {
-        copyGone == 1 -> "1 photo in Trash is no longer in your bucket. Open to put it back."
-        copyGone > 1 -> "${n(copyGone, locale)} photos in Trash are no longer in your bucket. Open to put them back."
-        notLookedAfter == 1 -> "1 photo in Trash could not be looked at in your bucket after its move. Open to look again or put it back."
-        notLookedAfter > 1 -> "${n(notLookedAfter, locale)} photos in Trash could not be looked at in your bucket after their move. Open to look again or put them back."
+    fun trashCardLine(copyGone: Int, notLookedAfter: Int, locale: Locale = Locale.getDefault(), goneElsewhere: Int = 0, notLookedElsewhere: Int = 0): String? = when {
+        copyGone == 1 -> "1 photo in Trash is no longer in ${bucketOf(true, goneElsewhere > 0)}. Open to put it back."
+        copyGone > 1 -> "${n(copyGone, locale)} photos in Trash are no longer in ${bucketOf(false, goneElsewhere > 0)}. Open to put them back."
+        notLookedAfter > 0 -> {
+            val one = notLookedAfter == 1
+            val them = if (one) "it" else "them"
+            val open = if (notLookedElsewhere >= notLookedAfter) "put $them back" else "look again or put $them back"
+            "${if (one) "1 photo" else "${n(notLookedAfter, locale)} photos"} in Trash could not be looked at in ${bucketOf(one, notLookedElsewhere > 0)} after ${if (one) "its" else "their"} move. Open to $open."
+        }
         else -> null
     }
+
+    /** [trashCardLine] of [s], every count of it. */
+    fun trashCardLine(s: FreeUpSummary, locale: Locale = Locale.getDefault()): String? =
+        trashCardLine(s.copyGone, s.notLookedAfter, locale, s.goneElsewhere, s.notLookedElsewhere)
 
     // ---- Freed up ----
 

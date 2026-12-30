@@ -306,6 +306,9 @@ data class FreeUpSummary(
     val copyGone: Int = 0,
     val goneBatches: List<String> = emptyList(),
     val notLookedAfter: Int = 0,
+    /** Of [copyGone] and [notLookedAfter], those moved against a bucket or key the backup no longer uses ([FreeUpCounts.elsewhere]). */
+    val goneElsewhere: Int = 0,
+    val notLookedElsewhere: Int = 0,
     /** With no [destination]: the backup's bucket when it cannot be used now, whose photos are still "your bucket"'s. */
     val refusedBucket: RefusedBucket? = null,
 )
@@ -434,6 +437,8 @@ data class MoveResult(
  * for good. [notLookedAfter]: of [count], a bucket's whose copy could not be looked at after their move. [elsewhere]: [bucket], and that
  * bucket or its key is not the one the backup uses now: the note never calls it "your bucket". [refusedNow]: [bucket], all of the
  * bucket the backup goes to but cannot use now ([RefusedBucket]), and why: still "your bucket", and the note says it cannot be used.
+ * [goneElsewhere], [notLookedElsewhere]: some of [gone], or of [notLookedAfter], were moved against a bucket or key the backup no
+ * longer uses (a drive's note too): their line never says "your bucket".
  */
 data class FreeUpTrashNote(
     val count: Int,
@@ -451,6 +456,8 @@ data class FreeUpTrashNote(
     val notLookedAfter: Int = 0,
     val elsewhere: Boolean = false,
     val refusedNow: FreeUpRefusal? = null,
+    val goneElsewhere: Boolean = false,
+    val notLookedElsewhere: Boolean = false,
 )
 
 /**

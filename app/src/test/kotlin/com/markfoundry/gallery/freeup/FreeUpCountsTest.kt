@@ -194,6 +194,61 @@ class FreeUpCountsTest {
     }
 
     @Test
+    fun theSummaryCountsThePhotosInTrashOfABucketTheBackupNoLongerUsesApart() {
+        val bucket = FakeBucketSession.DEST
+        val old = FreeUpDestination.BUCKET_PREFIX + "s3.example.invalid/old/"
+        fun of(id: Long, target: String = bucket.target, stamp: String = bucket.stamp, gone: Boolean = false) =
+            rec(id, FreeUpState.IN_TRASH, target = target).copy(stamp = stamp, batch = if (gone) FreeUpMover.goneBatchOf("m$id") else "m$id/0", lookedAfter = gone)
+        // Gone: one of this bucket, one of an old one. Not looked at: one of this bucket, one under another key of it.
+        val records = listOf(of(1, gone = true), of(2, target = old, gone = true), of(3), of(4, stamp = "repo:" + "cd".repeat(32)))
+        fun counts(s: FreeUpSummary) = listOf(s.copyGone, s.goneElsewhere, s.notLookedAfter, s.notLookedElsewhere)
+        assertEquals(listOf(2, 1, 2, 1), counts(FreeUpCounts.summary(records, bucket, now)))
+        // A drive now, or no backup: all of them.
+        assertEquals(listOf(2, 2, 2, 2), counts(FreeUpCounts.summary(records, dest, now)))
+        assertEquals(listOf(2, 2, 2, 2), counts(FreeUpCounts.summary(records, null, now)))
+        // This bucket, which cannot be used now: only the old one's (no key can be told, so the other key's is this bucket's).
+        assertEquals(listOf(2, 1, 2, 0), counts(FreeUpCounts.summary(records, null, now, RefusedBucket(bucket.target, FreeUpRefusal.BUCKET_NO_CONSENT))))
+    }
+
+    @Test
+    fun aTrashNoteForPhotosOfABucketTheBackupNoLongerUsesNeverSaysYourBucketInItsGoneOrNotLookedLine() {
+        val bucket = FakeBucketSession.DEST
+        val old = FreeUpDestination.BUCKET_PREFIX + "s3.example.invalid/old/"
+        val utc = TimeZone.getTimeZone("UTC")
+        val drivePhoto = rec(1, FreeUpState.IN_TRASH)
+        val goneOld = rec(2, FreeUpState.IN_TRASH, target = old).copy(stamp = bucket.stamp, batch = FreeUpMover.goneBatchOf("m1"), lookedAfter = true)
+        val goneHere = rec(3, FreeUpState.IN_TRASH, target = bucket.target).copy(stamp = bucket.stamp, batch = FreeUpMover.goneBatchOf("m1"), lookedAfter = true)
+        val unlookedOld = rec(4, FreeUpState.IN_TRASH, target = old).copy(stamp = bucket.stamp, batch = "m1/0")
+        val records = listOf(drivePhoto, goneOld, goneHere, unlookedOld)
+        val rows: Map<Long, LocalRow?> = records.associate { it.mediaId to trashedRow(it) }
+        fun note(ids: List<Long>, now: FreeUpDestination?) = FreeUpCounts.trashNote(records, ids, now, rows = rows)!!
+        // A drive now, with a photo of an old bucket gone: the bucket it was backed up to, never "your bucket".
+        val one = note(listOf(2L), dest)
+        assertTrue(one.goneElsewhere)
+        assertEquals(
+            "1 of these has no copy in the bucket it was backed up to: it was not found there after Free up space moved it here. Deleting it is permanent, and nothing can bring it back.",
+            FreeUpTrashText.confirmLine(one, Locale.UK, utc),
+        )
+        assertEquals(
+            "Its copy was not found in the bucket it was backed up to after Free up space moved it here, so it has no copy there. Deleting it is permanent, and nothing can bring it back.",
+            FreeUpTrashText.confirmLine(one, Locale.UK, utc, ofOne = true),
+        )
+        // This bucket's and an old one's: the line holds for both.
+        val two = note(listOf(2L, 3L), bucket)
+        assertTrue(two.goneElsewhere)
+        assertTrue(FreeUpTrashText.confirmLine(two, Locale.UK, utc).startsWith("2 of these have no copy in the bucket they were backed up to: they were not found there after"))
+        assertFalse(note(listOf(3L), bucket).goneElsewhere)
+        // A drive's photo with an old bucket's not looked at after its move: that bucket, never "your bucket".
+        val mixed = note(listOf(1L, 4L), dest)
+        assertTrue(mixed.mixed && mixed.notLookedElsewhere)
+        assertEquals(
+            "2 of these were freed up. They were checked against their copies on the drive or bucket they were backed up to on 27 Dec 2026. The copies were not looked at now. " +
+                "1 of them could not be looked at in that bucket after the move.",
+            FreeUpTrashText.confirmLine(mixed, Locale.UK, utc),
+        )
+    }
+
+    @Test
     fun aBucketsTrashNoteForTheBackupsBucketThatCannotBeUsedNowCallsItYourBucketAndSaysWhy() {
         val bucket = FakeBucketSession.DEST
         val records = listOf(rec(1, FreeUpState.IN_TRASH, target = bucket.target), rec(2, FreeUpState.IN_TRASH, target = bucket.target)).map { it.copy(stamp = bucket.stamp, lookedAfter = true) }
@@ -268,14 +323,14 @@ class FreeUpCountsTest {
             "3 of these were freed up. They were checked against their copies on the drive or bucket they were backed up to on 27 Dec 2026. The copies were not looked at now.",
             FreeUpTrashText.confirmLine(mixed, Locale.UK, utc),
         )
-        // With a bucket's whose copy could not be looked at after its move: said among a drive's too.
+        // With a bucket's whose copy could not be looked at after its move: said among a drive's too, as "your bucket" only when it is
+        // the backup's now (with the drive the backup's, it is the bucket they were backed up to).
         val unlooked = listOf(records[0].copy(lookedAfter = false), records[1], drive)
-        val mixedUnlooked = FreeUpCounts.trashNote(unlooked, listOf(1L, 2L, 3L), dest, mapOf("p3" to CopyLook.THERE), unlooked.associate { it.mediaId to trashedRow(it) })!!
-        assertEquals(
-            "3 of these were freed up. They were checked against their copies on the drive or bucket they were backed up to on 27 Dec 2026. The copies were not looked at now. " +
-                "1 of them could not be looked at in your bucket after the move.",
-            FreeUpTrashText.confirmLine(mixedUnlooked, Locale.UK, utc),
-        )
+        for ((now, which) in listOf(bucket to "your", dest to "that")) {
+            val mixedUnlooked = FreeUpCounts.trashNote(unlooked, listOf(1L, 2L, 3L), now, mapOf("p3" to CopyLook.THERE), unlooked.associate { it.mediaId to trashedRow(it) })!!
+            assertTrue(FreeUpTrashText.confirmLine(mixedUnlooked, Locale.UK, utc).startsWith("3 of these were freed up. They were checked against their copies on the drive or bucket they were backed up to on 27 Dec 2026. "))
+            assertTrue("$now", FreeUpTrashText.confirmLine(mixedUnlooked, Locale.UK, utc).endsWith(" 1 of them could not be looked at in $which bucket after the move."))
+        }
     }
 
     @Test

@@ -155,14 +155,20 @@ class BucketPagesTest {
         assertTrue(choose.everyText().none { it.contains("delete those photos in Trash") })
         // Nothing gone: nothing said.
         assertTrue(page(ui()).actions().none { it.action == FreeUpAction.PUT_BACK_GONE })
-        // The backup switched to a drive since, or has no destination now: still said, with its button, and still no invitation to delete.
+        // The backup switched to a drive since, or has no destination now: still said, with its button, and still no invitation to delete;
+        // as the bucket it was backed up to (the summary counts it as one the backup no longer uses), never "your bucket".
         val drive = FreeUpDestination(target = "saf:tree", stamp = "vol:1", treeUri = "tree", name = "Stick", volumeId = "1")
-        for (u in listOf(ui(summary = s.copy(destination = drive)).copy(bucket = false, driveName = "Stick"), ui(summary = s.copy(destination = null), refusal = FreeUpRefusal.NO_DESTINATION).copy(bucket = false))) {
+        val since = s.copy(goneElsewhere = 1)
+        for (u in listOf(ui(summary = since.copy(destination = drive)).copy(bucket = false, driveName = "Stick"), ui(summary = since.copy(destination = null), refusal = FreeUpRefusal.NO_DESTINATION).copy(bucket = false))) {
             val other = page(u)
             assertTrue(other.step.toString(), other.actions().any { it.action == FreeUpAction.PUT_BACK_GONE })
-            assertTrue(other.everyText().any { it.startsWith("1 photo in Trash is no longer in your bucket") })
+            assertTrue(other.everyText().any { it == "1 photo in Trash is no longer in the bucket it was backed up to as it was checked, so it has no copy there now. Put it back on this phone." })
+            assertTrue(other.everyText().none { it.contains("your bucket") })
             assertTrue(other.everyText().none { it.contains("delete those photos in Trash") })
         }
+        // Under a move's result, with an old bucket's among them.
+        val mixed = page(ui(summary = s.copy(copyGone = 2, goneElsewhere = 1)).copy(result = moved, resultInTrash = 3))
+        assertTrue(mixed.everyText().any { it == "2 of these are no longer in the bucket they were backed up to as they were checked, so they have no copy there now. Put them back on this phone." })
     }
 
     @Test
@@ -205,6 +211,44 @@ class BucketPagesTest {
         assertEquals("1 photo in Trash could not be looked at in your bucket after its move. Open to look again or put it back.", BucketText.cardStatus(null, 0, 5, 0, US, notLookedAfter = 1))
         assertEquals(BucketText.trashCardLine(0, 2, US), BucketText.cardStatus(null, 0, 5, 9, US, notLookedAfter = 2))
         assertEquals(null, BucketText.trashCardLine(0, 0, US))
+    }
+
+    @Test
+    fun photosInTrashOfABucketTheBackupNoLongerUsesAreNeverSaidToBeInYourBucketOnTheCardOrThePages() {
+        val drive = FreeUpDestination(target = "saf:tree", stamp = "vol:1", treeUri = "tree", name = "Stick", volumeId = "1")
+        fun notes(s: com.markfoundry.gallery.freeup.FreeUpSummary) = page(ui(summary = s).copy(bucket = false, driveName = "Stick")).blocks.filterIsInstance<FreeUpBlock.Note>()
+        // All not looked at, of an old bucket (a drive now): no look from here can help, so the words say put them back.
+        val all = aSummary(inTrash = 3, inTrashBytes = 3).copy(destination = drive, notLookedAfter = 3, notLookedElsewhere = 3)
+        val note = notes(all).single { it.text.startsWith("3 photos in Trash") }
+        assertEquals(
+            "3 photos in Trash could not be looked at in the bucket they were backed up to after their move, and your backup no longer uses that bucket or key, " +
+                "so whether their copies are still there cannot be told from here. Put them back on this phone.",
+            note.text,
+        )
+        assertTrue(note.actions.any { it.action == FreeUpAction.PUT_BACK_UNLOOKED })
+        assertEquals(
+            "1 photo in Trash could not be looked at in the bucket it was backed up to after its move, and your backup no longer uses that bucket or key, " +
+                "so whether its copy is still there cannot be told from here. Put it back on this phone.",
+            BucketText.notLookedAfter(1, US, elsewhere = 1),
+        )
+        // Some of them: Look again can still look at the rest.
+        assertEquals(
+            "3 photos in Trash could not be looked at in the bucket they were backed up to after their move, so whether their copies are still there is not known. " +
+                "Look again on Wi-Fi, or put them back on this phone.",
+            notes(all.copy(notLookedElsewhere = 1)).single { it.text.startsWith("3 photos in Trash") }.text,
+        )
+        // The card, for a drive's backup and a bucket's alike.
+        assertEquals("1 photo in Trash is no longer in the bucket it was backed up to. Open to put it back.", BucketText.trashCardLine(1, 0, US, goneElsewhere = 1))
+        assertEquals("2 photos in Trash are no longer in the bucket they were backed up to. Open to put them back.", BucketText.trashCardLine(2, 0, US, goneElsewhere = 1))
+        assertEquals("1 photo in Trash could not be looked at in the bucket it was backed up to after its move. Open to put it back.", BucketText.trashCardLine(0, 1, US, notLookedElsewhere = 1))
+        assertEquals(
+            "3 photos in Trash could not be looked at in the bucket they were backed up to after their move. Open to look again or put them back.",
+            BucketText.trashCardLine(0, 3, US, notLookedElsewhere = 1),
+        )
+        assertEquals(BucketText.trashCardLine(0, 3, US, notLookedElsewhere = 3), BucketText.trashCardLine(all, US))
+        assertEquals(BucketText.trashCardLine(2, 0, US, goneElsewhere = 1), BucketText.trashCardLine(aSummary().copy(destination = drive, copyGone = 2, goneElsewhere = 1), US))
+        assertEquals(BucketText.trashCardLine(1, 0, US, goneElsewhere = 1), BucketText.cardStatus(null, 0, 5, 0, US, copyGone = 1, goneElsewhere = 1))
+        assertEquals(BucketText.trashCardLine(0, 2, US, notLookedElsewhere = 2), BucketText.cardStatus(null, 0, 5, 0, US, notLookedAfter = 2, notLookedElsewhere = 2))
     }
 
     @Test

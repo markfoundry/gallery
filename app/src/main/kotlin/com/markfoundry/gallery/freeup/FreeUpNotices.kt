@@ -65,7 +65,7 @@ object FreeUpTrashText {
         val nf = NumberFormat.getIntegerInstance(locale)
         val parts = ArrayList<String>()
         // First: what a delete loses for good (the copy was not found in the bucket after the move).
-        if (note.gone > 0) parts += goneLine(note.gone, nf, ofOne)
+        if (note.gone > 0) parts += goneLine(note.gone, nf, ofOne, note.goneElsewhere)
         if (note.count > 0) parts += freedLines(note, nf, locale, zone, ofOne, looking)
         if (note.changed > 0) {
             parts += when {
@@ -100,10 +100,11 @@ object FreeUpTrashText {
             else -> "${nf.format(note.count)} of these were freed up."
         }
         // A bucket's photo whose copy could not be looked at after its move, alone or among a drive's.
+        val which = if (note.notLookedElsewhere) "that" else "your"
         val notLooked = when {
             note.notLookedAfter <= 0 -> null
-            one -> "Its copy could not be looked at in ${if (note.elsewhere) "that" else "your"} bucket after the move."
-            else -> "${nf.format(note.notLookedAfter)} of them could not be looked at in ${if (note.elsewhere) "that" else "your"} bucket after the move."
+            one -> "Its copy could not be looked at in $which bucket after the move."
+            else -> "${nf.format(note.notLookedAfter)} of them could not be looked at in $which bucket after the move."
         }
         // A bucket is never looked at for a confirm: when they were verified there, and that it is not looked at now (never "not connected").
         if (note.bucket) {
@@ -130,11 +131,21 @@ object FreeUpTrashText {
         return listOf(freed, checked) + now + listOfNotNull(notLooked)
     }
 
-    /** Photos in Trash whose copy was not found in the bucket after their move: said plainly, first, and what a delete means for them. */
-    private fun goneLine(n: Int, nf: NumberFormat, ofOne: Boolean): String = when {
-        ofOne -> "Its copy was not found in your bucket after Free up space moved it here, so it has no copy there. Deleting it is permanent, and nothing can bring it back."
-        n == 1 -> "1 of these has no copy in your bucket: it was not found there after Free up space moved it here. Deleting it is permanent, and nothing can bring it back."
-        else -> "${nf.format(n)} of these have no copy in your bucket: they were not found there after Free up space moved them here. Deleting them is permanent, and nothing can bring them back."
+    /**
+     * Photos in Trash whose copy was not found in the bucket after their move: said plainly, first, and what a delete means for them.
+     * [elsewhere]: some were moved against a bucket or key the backup no longer uses, so the bucket is the one they were backed up to.
+     */
+    private fun goneLine(n: Int, nf: NumberFormat, ofOne: Boolean, elsewhere: Boolean): String {
+        val bucket = when {
+            !elsewhere -> "your bucket"
+            ofOne || n == 1 -> "the bucket it was backed up to"
+            else -> "the bucket they were backed up to"
+        }
+        return when {
+            ofOne -> "Its copy was not found in $bucket after Free up space moved it here, so it has no copy there. Deleting it is permanent, and nothing can bring it back."
+            n == 1 -> "1 of these has no copy in $bucket: it was not found there after Free up space moved it here. Deleting it is permanent, and nothing can bring it back."
+            else -> "${nf.format(n)} of these have no copy in $bucket: they were not found there after Free up space moved them here. Deleting them is permanent, and nothing can bring them back."
+        }
     }
 
     /** The bucket's line in place of a look: a confirm never reads the bucket (sealed-bucket/spec/CLOUD_DELETE.md section 11). */

@@ -11,8 +11,17 @@ object FreeUpCounts {
         // move, with the batches that put exactly those back, and those whose copy has not been looked at since.
         val gone = records.filter { it.state == FreeUpState.IN_TRASH && FreeUpMover.isGoneBatch(it.batch) }
         val goneBatches = gone.map { it.batch }.distinct().sorted()
-        val notLooked = AfterMoveLook.pending(records).size
-        if (destination == null) return FreeUpSummary(destination = null, copyGone = gone.size, goneBatches = goneBatches, notLookedAfter = notLooked, refusedBucket = refused)
+        val pending = AfterMoveLook.pending(records)
+        val notLooked = pending.size
+        // Of a bucket or key the backup no longer uses: never "your bucket" on the card and the pages.
+        val goneElsewhere = gone.count { elsewhere(it, destination, refused) }
+        val notLookedElsewhere = pending.count { elsewhere(it, destination, refused) }
+        if (destination == null) {
+            return FreeUpSummary(
+                destination = null, copyGone = gone.size, goneBatches = goneBatches, notLookedAfter = notLooked,
+                goneElsewhere = goneElsewhere, notLookedElsewhere = notLookedElsewhere, refusedBucket = refused,
+            )
+        }
         val here = records.filter { it.target == destination.target }
         val movable = FreeUpRules.batches(here, destination, nowMs).flatten()
         val noMatch = here.filter { it.state == FreeUpState.NO_MATCH && it.stamp == destination.stamp }
@@ -36,6 +45,8 @@ object FreeUpCounts {
             copyGone = gone.size,
             goneBatches = goneBatches,
             notLookedAfter = notLooked,
+            goneElsewhere = goneElsewhere,
+            notLookedElsewhere = notLookedElsewhere,
         )
     }
 
@@ -102,6 +113,8 @@ object FreeUpCounts {
             notLookedAfter = AfterMoveLook.pending(ours).size,
             elsewhere = elsewhere,
             refusedNow = refused?.refusal?.takeIf { bucket && destination == null && !elsewhere },
+            goneElsewhere = gone.any { elsewhere(it, destination, refused) },
+            notLookedElsewhere = AfterMoveLook.pending(ours).any { elsewhere(it, destination, refused) },
         )
     }
 
