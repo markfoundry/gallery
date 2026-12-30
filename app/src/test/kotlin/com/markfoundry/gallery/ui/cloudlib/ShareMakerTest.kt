@@ -1,31 +1,31 @@
-@file:OptIn(com.markfoundry.gallery.backup.cloud.SealedBucketInternal::class)
+@file:OptIn(com.markfoundry.sealedbucket.backup.cloud.SealedBucketInternal::class)
 
 package com.markfoundry.gallery.ui.cloudlib
 
-import com.markfoundry.gallery.backup.cloud.CloudKeys
-import com.markfoundry.gallery.backup.cloud.CloudRig
-import com.markfoundry.gallery.backup.cloud.library.CloudOriginals
-import com.markfoundry.gallery.backup.cloud.library.CloudReader
-import com.markfoundry.gallery.backup.cloud.library.LibraryBucket
-import com.markfoundry.gallery.backup.cloud.library.LibraryIndex
-import com.markfoundry.gallery.backup.cloud.library.LibraryKit
-import com.markfoundry.gallery.backup.cloud.library.LibraryOpen
-import com.markfoundry.gallery.backup.cloud.library.LibraryParts
-import com.markfoundry.gallery.backup.cloud.library.LibraryState
-import com.markfoundry.gallery.backup.cloud.library.LibraryVisit
-import com.markfoundry.gallery.backup.cloud.library.OpenWhy
-import com.markfoundry.gallery.backup.cloud.library.SegmentCache
-import com.markfoundry.gallery.backup.cloud.library.ThumbStore
-import com.markfoundry.gallery.backup.cloud.restore.LocalMatch
-import com.markfoundry.gallery.backup.cloud.share.ShareExpiry
-import com.markfoundry.gallery.backup.cloud.share.ShareFailed
-import com.markfoundry.gallery.backup.cloud.share.ShareKit
-import com.markfoundry.gallery.backup.cloud.share.ShareLink
-import com.markfoundry.gallery.backup.cloud.share.ShareList
-import com.markfoundry.gallery.backup.cloud.share.ShareRequest
-import com.markfoundry.gallery.backup.cloud.share.ShareSigning
-import com.markfoundry.gallery.backup.cloud.share.ShareTier
-import com.markfoundry.gallery.backup.cloud.share.ShareTools
+import com.markfoundry.sealedbucket.backup.cloud.CloudKeys
+import com.markfoundry.sealedbucket.backup.cloud.CloudRig
+import com.markfoundry.sealedbucket.backup.cloud.library.CloudOriginals
+import com.markfoundry.sealedbucket.backup.cloud.library.CloudReader
+import com.markfoundry.sealedbucket.backup.cloud.library.LibraryBucket
+import com.markfoundry.sealedbucket.backup.cloud.library.LibraryIndex
+import com.markfoundry.sealedbucket.backup.cloud.library.LibraryKit
+import com.markfoundry.sealedbucket.backup.cloud.library.LibraryOpen
+import com.markfoundry.sealedbucket.backup.cloud.library.LibraryParts
+import com.markfoundry.sealedbucket.backup.cloud.library.LibraryState
+import com.markfoundry.sealedbucket.backup.cloud.library.LibraryVisit
+import com.markfoundry.sealedbucket.backup.cloud.library.OpenWhy
+import com.markfoundry.sealedbucket.backup.cloud.library.SegmentCache
+import com.markfoundry.sealedbucket.backup.cloud.library.ThumbStore
+import com.markfoundry.sealedbucket.backup.cloud.restore.LocalMatch
+import com.markfoundry.sealedbucket.backup.cloud.share.ShareExpiry
+import com.markfoundry.sealedbucket.backup.cloud.share.ShareFailed
+import com.markfoundry.sealedbucket.backup.cloud.share.ShareKit
+import com.markfoundry.sealedbucket.backup.cloud.share.ShareLink
+import com.markfoundry.sealedbucket.backup.cloud.share.ShareList
+import com.markfoundry.sealedbucket.backup.cloud.share.ShareRequest
+import com.markfoundry.sealedbucket.backup.cloud.share.ShareSigning
+import com.markfoundry.sealedbucket.backup.cloud.share.ShareTier
+import com.markfoundry.sealedbucket.backup.cloud.share.ShareTools
 import java.io.File
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -42,7 +42,7 @@ import org.junit.Test
 import org.junit.rules.TemporaryFolder
 
 /**
- * A link made over a real visit of the Cloud library (docs/WEB_SHARING.md section 7): the visit's session reads the headers, writes `s/<id>` through its
+ * A link made over a real visit of the Cloud library (sealed-bucket/spec/WEB_SHARING.md section 7): the visit's session reads the headers, writes `s/<id>` through its
  * share tools and keeps the record in the list of links of that destination's stamp; a visit with no screen on makes nothing.
  */
 class ShareMakerTest {

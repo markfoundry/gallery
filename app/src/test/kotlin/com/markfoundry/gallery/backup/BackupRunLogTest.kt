@@ -2,6 +2,9 @@ package com.markfoundry.gallery.backup
 
 import androidx.work.WorkInfo
 import com.markfoundry.gallery.perf.Reason
+import com.markfoundry.sealedbucket.backup.BackupRunNotes
+import com.markfoundry.sealedbucket.backup.PauseKind
+import com.markfoundry.sealedbucket.backup.UploadSlots
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test

@@ -276,7 +276,7 @@ class FreeUpMoverTest {
         // There when the move began, pulled before the batch's look: nothing of it is sent.
         copies.gone = false
         val pulled = object : CopyReader by copies {
-            override fun look(copies: Map<String, Long>): Map<String, CopyLook> = throw com.markfoundry.gallery.backup.TargetUnavailable("pulled")
+            override fun look(copies: Map<String, Long>): Map<String, CopyLook> = throw com.markfoundry.sealedbucket.backup.TargetUnavailable("pulled")
         }
         val late = runBlocking { withTimeout(20_000) { mover(pulled).move(requests, { false }) {} } }
         assertEquals(MoveEnd.DESTINATION_GONE, late.end)

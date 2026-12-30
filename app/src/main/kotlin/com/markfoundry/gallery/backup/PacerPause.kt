@@ -4,6 +4,8 @@ import com.markfoundry.gallery.perf.DeviceState
 import com.markfoundry.gallery.perf.MemoryPressure
 import com.markfoundry.gallery.perf.Reason
 import com.markfoundry.gallery.perf.ScanJob
+import com.markfoundry.sealedbucket.backup.PauseKind
+import com.markfoundry.sealedbucket.backup.UploadSlots
 
 /** What a pause of the pacer means to the uploads in flight ([PauseKind]). Pure, so the table is a unit test ([PacerPauseTest]). */
 internal object PacerPause {

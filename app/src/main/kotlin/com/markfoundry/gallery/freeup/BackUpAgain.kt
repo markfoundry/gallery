@@ -1,6 +1,6 @@
 package com.markfoundry.gallery.freeup
 
-import com.markfoundry.gallery.backup.BackupLedger
+import com.markfoundry.sealedbucket.backup.BackupLedger
 
 /**
  * "Back up again" (design 1.3): a copy that is missing or does not match the photo (one made without location access is one) is

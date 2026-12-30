@@ -1,7 +1,8 @@
-# Test counts the final audit compares with (tools/split/final-audit.sh): trunk split/integ 44c47874 (package API stages A to E),
-# one full --rerun-tasks run, 0 failures. A later run must have at least as many classes and tests in total; tests move between
-# modules (app to cloudcore-jdk), so a module's own numbers are shown as a difference only.
+# Test counts the final audit compares with (tools/split/final-audit.sh): split/ren 9095d206 (main 9ba97219 after the namespace
+# rename, which moves no test), one full --rerun-tasks run, 0 failures: 661 classes, 6,893 tests. A later run must have at least as
+# many classes and tests in total; tests move between modules (app to transport-jdk), so a module's own numbers are shown as a
+# difference only. The package's modules go by their Gradle names in sealed-bucket/kotlin.
 # module classes tests skipped
-app 550 5729 11
-cloudcore 46 432 0
-cloudcore-jdk 43 565 0
+app 567 5875 11
+core 51 449 0
+transport-jdk 43 569 0

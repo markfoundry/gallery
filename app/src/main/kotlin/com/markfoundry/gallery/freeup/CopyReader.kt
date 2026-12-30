@@ -1,21 +1,21 @@
 package com.markfoundry.gallery.freeup
 
 import com.markfoundry.gallery.actions.Fingerprint
-import com.markfoundry.gallery.backup.TargetUnavailable
+import com.markfoundry.sealedbucket.backup.TargetUnavailable
 
 /**
  * The backup's side of a check (design 1.4): reads a copy back from the destination. Nothing the ledger, an older listing or an
  * index says is believed: every [read] lists the copy's folder afresh and reads the whole file. The drive one is
  * [DriveCopyReader]; tests use a folder or a fake provider.
  *
- * A destination that is gone (unplugged, the grant taken back) throws [com.markfoundry.gallery.backup.TargetUnavailable] from
+ * A destination that is gone (unplugged, the grant taken back) throws [com.markfoundry.sealedbucket.backup.TargetUnavailable] from
  * any call: the check ends there and the item it was on is not verified.
  */
 interface CopyReader {
     /** The destination this reader reads; a check made through it is bound to it. */
     val destination: FreeUpDestination
 
-    /** Before a session: the grant is held and the drive answers. Throws [com.markfoundry.gallery.backup.TargetUnavailable] otherwise. */
+    /** Before a session: the grant is held and the drive answers. Throws [com.markfoundry.sealedbucket.backup.TargetUnavailable] otherwise. */
     fun prepare()
 
     /**

@@ -1,12 +1,12 @@
 package com.markfoundry.gallery.ui.cloudlib
 
-import com.markfoundry.gallery.backup.cloud.CloudWhy
-import com.markfoundry.gallery.backup.cloud.library.RestoreCheck
-import com.markfoundry.gallery.backup.cloud.library.RestoreRefusal
-import com.markfoundry.gallery.backup.cloud.library.RestoreState
-import com.markfoundry.gallery.backup.cloud.library.RestoreStatus
-import com.markfoundry.gallery.backup.cloud.library.RestoreWhy
 import com.markfoundry.gallery.ui.components.BannerTone
+import com.markfoundry.sealedbucket.backup.cloud.CloudWhy
+import com.markfoundry.sealedbucket.backup.cloud.library.RestoreCheck
+import com.markfoundry.sealedbucket.backup.cloud.library.RestoreRefusal
+import com.markfoundry.sealedbucket.backup.cloud.library.RestoreState
+import com.markfoundry.sealedbucket.backup.cloud.library.RestoreStatus
+import com.markfoundry.sealedbucket.backup.cloud.library.RestoreWhy
 import java.util.Locale
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -128,7 +128,7 @@ class RestoreCardPageTest {
     @Test
     fun noStatusShowsItsOwnNameOnScreen() {
         for (status in RestoreStatus.entries.filter { it != RestoreStatus.IDLE }) {
-            val p = page(RestoreState(status, total = 10, restored = 1, inTrash = 1, needBytes = 5, refused = com.markfoundry.gallery.backup.cloud.CloudWhy.NOT_ALLOWED, failed = mapOf(RestoreWhy.MISSING to 1)))
+            val p = page(RestoreState(status, total = 10, restored = 1, inTrash = 1, needBytes = 5, refused = com.markfoundry.sealedbucket.backup.cloud.CloudWhy.NOT_ALLOWED, failed = mapOf(RestoreWhy.MISSING to 1)))
             val shown = (listOf(p.headline, p.spoken) + p.details + p.actions.map { it.label }).joinToString(" ")
             for (name in RestoreStatus.entries.map { it.name } + RestoreWhy.entries.map { it.name }) {
                 assertFalse("$status shows $name: $shown", Regex("""\b$name\b""").containsMatchIn(shown))

@@ -19,11 +19,11 @@ import androidx.navigation.NavController
 import com.markfoundry.gallery.backup.BackupScheduler
 import com.markfoundry.gallery.backup.BackupStores
 import com.markfoundry.gallery.backup.cloud.CloudStores
-import com.markfoundry.gallery.backup.cloud.library.LibraryVisit
-import com.markfoundry.gallery.backup.cloud.library.RestoreQueue
 import com.markfoundry.gallery.backup.cloud.restore.PhoneRestoreQueue
 import com.markfoundry.gallery.settings.AppSettings
 import com.markfoundry.gallery.ui.Route
+import com.markfoundry.sealedbucket.backup.cloud.library.LibraryVisit
+import com.markfoundry.sealedbucket.backup.cloud.library.RestoreQueue
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 

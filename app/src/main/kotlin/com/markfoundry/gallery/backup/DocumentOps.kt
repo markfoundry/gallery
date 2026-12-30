@@ -5,6 +5,7 @@ import android.net.Uri
 import android.provider.DocumentsContract
 import android.provider.DocumentsContract.Document
 import com.markfoundry.gallery.data.drive.DriveSource
+import com.markfoundry.sealedbucket.backup.TargetUnavailable
 import java.io.FileOutputStream
 import java.io.InputStream
 import java.io.OutputStream

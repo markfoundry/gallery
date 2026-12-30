@@ -1,0 +1,561 @@
+package com.markfoundry.sealedbucket.net
+
+import java.io.ByteArrayOutputStream
+import java.io.InputStream
+import java.net.InetAddress
+import java.net.ServerSocket
+import java.net.Socket
+import java.security.MessageDigest
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.Executors
+import javax.crypto.Mac
+import javax.crypto.spec.SecretKeySpec
+
+/**
+ * An S3-compatible bucket on 127.0.0.1 for the tests (the app never speaks plain http). Written on a plain `ServerSocket`: the
+ * Android unit-test classpath has no `com.sun.net.httpserver`. One request per connection.
+ *
+ * It **verifies the Signature Version 4 of every request on its own**, from what came over the wire (the raw path and query as
+ * sent, the signed headers as received, the real SHA-256 of the body against `x-amz-content-sha256`), so a signer that agrees
+ * with itself but not with S3 fails here. **A presigned request** (one that carries `X-Amz-Signature` in its query) is verified the same way from its query
+ * (decoded and encoded again by this server's own encoder), and is refused once its `X-Amz-Expires` has passed on [presignClockMs]. Supports path-style PUT, HEAD, GET (with `Range`), DELETE, ListObjectsV2, multipart
+ * (create, part, complete, abort, list uploads), keeps `x-amz-meta-*`, and can inject faults: any status with an error code, a
+ * dropped connection, a slow answer, a redirect. Every request it saw is in [requests]. It answers requests at once, each on a thread of its own, and
+ * counts the most it was answering at one time ([mostAtOnce]).
+ */
+class FakeS3Server(
+    val bucket: String = "photos-test",
+    val region: String = "us-west-004",
+    private val keyId: String = "KEYID" + "EXAMPLE0001",
+    private val secret: String = "secret" + "EXAMPLEKEY0001",
+) : AutoCloseable {
+    class Seen(
+        val method: String,
+        val path: String,
+        val query: String,
+        val headers: Map<String, String>,
+        val body: ByteArray,
+        val signatureOk: Boolean,
+        val problem: String?,
+    ) {
+        /** The object key (after the bucket) or "" for a bucket-level call. */
+        val key: String get() = path.removePrefix("/").substringAfter('/', "")
+        fun param(name: String): String? = query.split('&').firstOrNull { it.substringBefore('=') == name }?.substringAfter('=', "")
+        fun has(name: String): Boolean = query.split('&').any { it.substringBefore('=') == name }
+        override fun toString() = "$method $path${if (query.isEmpty()) "" else "?$query"}"
+    }
+
+    class Stored(val bytes: ByteArray, val meta: Map<String, String>)
+
+    class Upload(val key: String, val initiatedMs: Long, val meta: Map<String, String>) {
+        val parts = java.util.TreeMap<Int, ByteArray>()
+
+        /** The ETag each part was answered with (a provider's own, whatever its form): the completion must quote them as they came. */
+        val etags = java.util.TreeMap<Int, String>()
+    }
+
+    sealed interface Fault {
+        /** Answer [code] with an S3 error body carrying [errorCode], or [headers] for a redirect. */
+        class Status(val code: Int, val errorCode: String? = null, val message: String = "", val headers: Map<String, String> = emptyMap(), val declaredLength: Int? = null) : Fault
+
+        /** Close the connection without an answer. */
+        data object Drop : Fault
+
+        /** Wait [ms], then answer normally. */
+        class Slow(val ms: Long) : Fault
+    }
+
+    private class Rule(val match: (Seen) -> Boolean, var times: Int, val fault: Fault)
+
+    val requests = CopyOnWriteArrayList<Seen>()
+    val objects = ConcurrentHashMap<String, Stored>()
+    val uploads = ConcurrentHashMap<String, Upload>()
+
+    /** When set, a request signed with a time further than this from the real one is refused the way S3 does (`RequestTimeTooSkewed`, 403, with the right time in `Date`). */
+    @Volatile var maxSkewMs: Long? = null
+
+    /** The error code a skewed request gets (a provider that only says "forbidden" gives `SignatureDoesNotMatch` or `AccessDenied`; the `Date` header is right in every case). */
+    @Volatile var skewCode = "RequestTimeTooSkewed"
+
+    /**
+     * When set, a plain PUT or a part answers an ETag that is **not the MD5** of what arrived although it stored the right bytes: a provider whose ETag is
+     * of another form (B2 does not document its ETag). The bytes and the length are right.
+     */
+    @Volatile var wrongEtags = false
+
+    /** The next this many plain PUTs and parts answer an ETag that is not the MD5, then the right one (the same provider, early on). */
+    @Volatile var wrongEtagCount = 0
+
+    /** When set, every write answers an ETag of 32 hex characters that is **another one each time** (for the same bytes too) and is the MD5 of nothing: a provider whose ETag cannot tell anything. The bytes are stored right. */
+    @Volatile var randomEtags = false
+    private var randoms = 0
+
+    /** When set, a `Range` header is ignored and the whole object comes back with `200` (a server that does not honour it). */
+    @Volatile var ignoresRange = false
+
+    /** A listing that never ends: every page answers as the first one, with the same continuation token. */
+    @Volatile var listGoesRound = false
+
+    /** A server that ignores `max-keys`: every page holds this many entries (more or fewer than asked). */
+    @Volatile var listPageSize: Int? = null
+
+    /** Characters added to every continuation token (a token of kilobytes, sent back in the next request's address). */
+    @Volatile var listTokenPadding = 0
+
+    /** A listing of empty pages that never ends, each with a new token. */
+    @Volatile var listEmptyForever = false
+
+    /** The size a listing gives for a key, in place of the stored one (a bucket whose listing and objects disagree). */
+    @Volatile var listedSize: (String) -> Long? = { null }
+
+    /** When set, a ranged answer starts this many bytes late and says so in its `Content-Range` (a server that answers another range than it was asked for). */
+    @Volatile var rangeShift = 0
+
+    /** When set, the total in a `Content-Range` is this many bytes more than the object's length (a ranged answer about another object than the one asked for). */
+    @Volatile var contentRangeTotalShift = 0
+
+    /** The total a ranged answer of a key says in its `Content-Range`, in place of the object's length, when not null (a number no `Long` holds, say). */
+    @Volatile var contentRangeTotal: (String) -> String? = { null }
+
+    /** When set, a listing of the parts of an upload ignores `part-number-marker` and starts at the first part (a provider that does not honour it). */
+    @Volatile var listPartsFromStart = false
+
+    /** When set, a plain PUT or a part **stores something else** (one more byte than was sent) and answers the ETag of that: the length is wrong, the ETag too. */
+    @Volatile var storesWrong = false
+
+    /** The next this many plain PUTs and parts store something else (one bad write among good ones), then store what was sent. */
+    @Volatile var storesWrongCount = 0
+
+    /**
+     * When set, a plain PUT or a part stores the bytes **with one bit flipped, the same length**, and answers the ETag (the MD5) of what it stored: damage on the way
+     * that the length cannot show. The ETag is the one an honest provider computes over what it holds, so it is not the MD5 of what was sent.
+     */
+    @Volatile var flipsBit = false
+
+    /** The next this many plain PUTs and parts flip one bit (see [flipsBit]), then store what was sent. */
+    @Volatile var flipsBitCount = 0
+
+    private var flips = 0
+
+    /**
+     * A bucket that encrypts with a key of its own (SSE-KMS, SSE-C): every write answers these headers, and an ETag that looks like an MD5
+     * and is not one. Which headers is the test's choice (a provider may send only one of them).
+     */
+    @Volatile var encryptionHeaders: Map<String, String> = emptyMap()
+
+    /** Called for every request as it arrives, before it is answered (a test that needs something to happen "in the middle" of a call). */
+    @Volatile var onRequest: ((Seen) -> Unit)? = null
+
+    /** The time a presigned request's expiry is measured against (its own, so a test can move it past a link's end without touching anything else). */
+    @Volatile var presignClockMs: () -> Long = System::currentTimeMillis
+
+    /** Time the server reports for an upload's `Initiated`. */
+    @Volatile var nowMs: Long = 1_700_000_000_000L
+    private val rules = CopyOnWriteArrayList<Rule>()
+    private val socket = ServerSocket(0, 50, InetAddress.getLoopbackAddress())
+    private val pool = Executors.newCachedThreadPool { r -> Thread(r, "fake-s3").apply { isDaemon = true } }
+    private val nextUpload = java.util.concurrent.atomic.AtomicInteger(1)
+    private val answering = java.util.concurrent.atomic.AtomicInteger()
+
+    /**
+     * The most requests this server was answering at one time: a request counts from the moment it was read whole until just before its answer is written (a
+     * client cannot send its next request before then), so what a test's [onRequest] holds back counts too.
+     */
+    val mostAtOnce = java.util.concurrent.atomic.AtomicInteger()
+    val port: Int get() = socket.localPort
+    val credentials: BucketCredentials get() = BucketCredentials(keyId, secret)
+
+    init {
+        pool.execute {
+            while (!socket.isClosed) {
+                val client = try {
+                    socket.accept()
+                } catch (_: Exception) {
+                    break
+                }
+                pool.execute { handle(client) }
+            }
+        }
+    }
+
+    /** The next [times] requests that match get [fault] instead of an answer. */
+    fun inject(times: Int = 1, fault: Fault, match: (Seen) -> Boolean) {
+        rules += Rule(match, times, fault)
+    }
+
+    fun requests(method: String, keyStart: String? = null): List<Seen> = requests.filter { it.method == method && (keyStart == null || it.key.startsWith(keyStart)) }
+
+    // ---------------------------------------------------------------------------------------------------------------- wire
+
+    private fun handle(client: Socket) {
+        client.use { c ->
+            var counted = false
+            fun answered() {
+                if (counted) answering.decrementAndGet()
+                counted = false
+            }
+            try {
+                val seen = read(c.getInputStream()) ?: return
+                counted = true
+                mostAtOnce.accumulateAndGet(answering.incrementAndGet()) { a, b -> maxOf(a, b) }
+                requests += seen
+                onRequest?.invoke(seen)
+                val rule = synchronized(rules) { rules.firstOrNull { it.times > 0 && it.match(seen) }?.also { it.times-- } }
+                when (val f = rule?.fault) {
+                    Fault.Drop -> return
+                    is Fault.Slow -> {
+                        Thread.sleep(f.ms)
+                        val reply = answer(seen)
+                        answered()
+                        write(c, reply, seen.method == "HEAD")
+                    }
+                    is Fault.Status -> {
+                        answered()
+                        write(c, fail(f), seen.method == "HEAD")
+                    }
+                    null -> {
+                        val reply = answer(seen)
+                        answered()
+                        write(c, reply, seen.method == "HEAD")
+                    }
+                }
+            } catch (_: Exception) {
+                // The client went away: nothing to do.
+            } finally {
+                answered()
+            }
+        }
+    }
+
+    private class Reply(val code: Int, val headers: List<Pair<String, String>> = emptyList(), val body: ByteArray = ByteArray(0), val declaredLength: Int? = null)
+
+    private fun fail(f: Fault.Status): Reply {
+        val xml = if (f.errorCode == null) ByteArray(0) else "<?xml version=\"1.0\" encoding=\"UTF-8\"?><Error><Code>${f.errorCode}</Code><Message>${f.message}</Message></Error>".toByteArray()
+        return Reply(f.code, f.headers.toList(), xml, f.declaredLength)
+    }
+
+    private fun error(code: Int, name: String, message: String = name) = fail(Fault.Status(code, name, message))
+
+    private fun read(input: InputStream): Seen? {
+        val head = ByteArrayOutputStream()
+        var last4 = 0
+        while (true) {
+            val b = input.read()
+            if (b < 0) return null
+            head.write(b)
+            last4 = (last4 shl 8) or b
+            if (last4 == 0x0D0A0D0A) break
+            if (head.size() > 64 * 1024) return null
+        }
+        val lines = head.toString(Charsets.ISO_8859_1.name()).split("\r\n").filter { it.isNotEmpty() }
+        val (method, target) = lines.first().split(' ').let { it[0] to it[1] }
+        val headers = lines.drop(1).associate { it.substringBefore(':').trim().lowercase() to it.substringAfter(':').trim() }
+        val length = headers["content-length"]?.toLong() ?: 0L
+        val body = ByteArray(length.toInt())
+        var got = 0
+        while (got < body.size) {
+            val n = input.read(body, got, body.size - got)
+            if (n < 0) return null
+            got += n
+        }
+        val path = target.substringBefore('?')
+        val query = if ('?' in target) target.substringAfter('?') else ""
+        val problem = verify(method, path, query, headers, body)
+        return Seen(method, path, query, headers, body, problem == null, problem)
+    }
+
+    private fun write(c: Socket, reply: Reply, head: Boolean = false) {
+        // A real server sends no error text with the answer to a HEAD.
+        val r = if (head && reply.code >= 400) Reply(reply.code, reply.headers, ByteArray(0), 0) else reply
+        val reason = when (r.code) {
+            200 -> "OK"
+            204 -> "No Content"
+            206 -> "Partial Content"
+            307 -> "Temporary Redirect"
+            403 -> "Forbidden"
+            404 -> "Not Found"
+            429 -> "Too Many Requests"
+            503 -> "Service Unavailable"
+            else -> "Status"
+        }
+        val out = c.getOutputStream()
+        val head = StringBuilder("HTTP/1.1 ${r.code} $reason\r\n")
+        for ((k, v) in r.headers) head.append(k).append(": ").append(v).append("\r\n")
+        if (r.headers.none { it.first.equals("Date", ignoreCase = true) }) head.append("Date: ").append(java.time.format.DateTimeFormatter.RFC_1123_DATE_TIME.format(java.time.ZonedDateTime.now(java.time.ZoneOffset.UTC))).append("\r\n")
+        head.append("Content-Length: ").append(r.declaredLength ?: r.body.size).append("\r\nConnection: close\r\n\r\n")
+        out.write(head.toString().toByteArray(Charsets.ISO_8859_1))
+        out.write(r.body)
+        out.flush()
+    }
+
+    // ------------------------------------------------------------------------------------------- signature (independent)
+
+    /** Null when the request is correctly signed with this server's key; otherwise what is wrong. */
+    private fun verify(method: String, path: String, query: String, headers: Map<String, String>, body: ByteArray): String? {
+        if (query.split('&').any { it.substringBefore('=') == "X-Amz-Signature" }) {
+            return if ("authorization" in headers) "only one way of signing is allowed" else verifyPresigned(method, path, query, headers)
+        }
+        val auth = headers["authorization"] ?: return "no Authorization"
+        val m = Regex("""AWS4-HMAC-SHA256 Credential=([^/]+)/(\d{8})/([^/]+)/s3/aws4_request, SignedHeaders=([^,]+), Signature=([0-9a-f]{64})""").matchEntire(auth)
+            ?: return "Authorization is not in the SigV4 form"
+        val (id, day, reg, signedList, signature) = m.destructured
+        if (id != keyId) return "InvalidAccessKeyId"
+        if (reg != region) return "wrong region $reg"
+        val amzDate = headers["x-amz-date"] ?: return "no x-amz-date"
+        if (!amzDate.startsWith(day)) return "date and scope differ"
+        val payload = headers["x-amz-content-sha256"] ?: return "no x-amz-content-sha256"
+        if (payload == "UNSIGNED-PAYLOAD") return "payload hash not signed"
+        if (payload != hex(MessageDigest.getInstance("SHA-256").digest(body))) return "payload hash is not the body's"
+        val names = signedList.split(';')
+        if (names != names.sorted()) return "signed headers not sorted"
+        for (required in listOf("host", "x-amz-content-sha256", "x-amz-date")) if (required !in names) return "$required not signed"
+        names.firstOrNull { it !in headers }?.let { return "signed header $it missing" }
+        val canonicalHeaders = names.joinToString("") { n -> "$n:${headers.getValue(n).trim().replace(Regex(" +"), " ")}\n" }
+        val canonicalQuery = if (query.isEmpty()) "" else query.split('&').map { it.substringBefore('=') to it.substringAfter('=', "") }.sortedWith(compareBy({ it.first }, { it.second })).joinToString("&") { "${it.first}=${it.second}" }
+        val canonical = "$method\n$path\n$canonicalQuery\n$canonicalHeaders\n$signedList\n$payload"
+        val scope = "$day/$reg/s3/aws4_request"
+        val sts = "AWS4-HMAC-SHA256\n$amzDate\n$scope\n${hex(MessageDigest.getInstance("SHA-256").digest(canonical.toByteArray()))}"
+        var key = mac(("AWS4$secret").toByteArray(), day)
+        key = mac(key, reg)
+        key = mac(key, "s3")
+        key = mac(key, "aws4_request")
+        return if (hex(mac(key, sts)) == signature) null else "SignatureDoesNotMatch"
+    }
+
+    /**
+     * A presigned request, checked from what came over the wire: the path and the fields of the query (each decoded, then encoded again with this server's own
+     * encoder, so a signer whose encoding differs from S3's fails), the signed headers as received, `UNSIGNED-PAYLOAD`, and the life: 1 to 604,800 seconds, and not past
+     * `X-Amz-Date` + `X-Amz-Expires` on [presignClockMs].
+     */
+    private fun verifyPresigned(method: String, path: String, query: String, headers: Map<String, String>): String? {
+        val fields = query.split('&').map { decode(it.substringBefore('=')) to decode(it.substringAfter('=', "")) }
+        val field = fields.toMap()
+        if (fields.size != field.size) return "a field is given twice"
+        if (field["X-Amz-Algorithm"] != "AWS4-HMAC-SHA256") return "not AWS4-HMAC-SHA256"
+        val scope = Regex("""([^/]+)/(\d{8})/([^/]+)/s3/aws4_request""").matchEntire(field["X-Amz-Credential"] ?: "") ?: return "the scope is not in the SigV4 form"
+        val (id, day, reg) = scope.destructured
+        if (id != keyId) return "InvalidAccessKeyId"
+        if (reg != region) return "wrong region $reg"
+        val amzDate = field["X-Amz-Date"] ?: return "no X-Amz-Date"
+        if (!amzDate.startsWith(day)) return "date and scope differ"
+        val life = field["X-Amz-Expires"]?.takeIf { it.matches(Regex("[0-9]{1,7}")) }?.toLong()
+        if (life == null || life !in 1..604_800) return BAD_EXPIRES
+        val signature = field["X-Amz-Signature"]?.takeIf { it.matches(Regex("[0-9a-f]{64}")) } ?: return "the signature is not 64 hex characters"
+        val names = field["X-Amz-SignedHeaders"]?.split(';') ?: return "no X-Amz-SignedHeaders"
+        if (names != names.sorted() || "host" !in names) return "signed headers not sorted or without host"
+        names.firstOrNull { it !in headers }?.let { return "signed header $it missing" }
+        val canonicalHeaders = names.joinToString("") { n -> "$n:${headers.getValue(n).trim().replace(Regex(" +"), " ")}\n" }
+        val canonicalQuery = fields.filter { it.first != "X-Amz-Signature" }.map { awsEncode(it.first) to awsEncode(it.second) }.sortedWith(compareBy({ it.first }, { it.second })).joinToString("&") { "${it.first}=${it.second}" }
+        // The path as S3 signs it: each part decoded to the key's own letters and encoded again (a signer that spells a letter its own way fails).
+        val canonicalPath = path.split('/').joinToString("/") { awsEncode(decode(it)) }
+        val canonical = "$method\n$canonicalPath\n$canonicalQuery\n$canonicalHeaders\n${names.joinToString(";")}\nUNSIGNED-PAYLOAD"
+        val sts = "AWS4-HMAC-SHA256\n$amzDate\n$day/$reg/s3/aws4_request\n${hex(MessageDigest.getInstance("SHA-256").digest(canonical.toByteArray()))}"
+        var key = mac(("AWS4$secret").toByteArray(), day)
+        key = mac(key, reg)
+        key = mac(key, "s3")
+        key = mac(key, "aws4_request")
+        if (hex(mac(key, sts)) != signature) return "SignatureDoesNotMatch"
+        val signedAt = runCatching { java.time.LocalDateTime.parse(amzDate, java.time.format.DateTimeFormatter.ofPattern("yyyyMMdd'T'HHmmss'Z'")).toInstant(java.time.ZoneOffset.UTC).toEpochMilli() }.getOrNull() ?: return "bad X-Amz-Date"
+        return if (presignClockMs() > signedAt + life * 1000) EXPIRED else null
+    }
+
+    /** RFC 3986 encoding as AWS asks for it, by a route of its own (the JDK's form encoder, mended): every byte but `A-Za-z0-9-._~` is `%XX`. */
+    private fun awsEncode(s: String): String = java.net.URLEncoder.encode(s, "UTF-8").replace("+", "%20").replace("*", "%2A").replace("%7E", "~")
+
+    private fun mac(key: ByteArray, data: String): ByteArray = Mac.getInstance("HmacSHA256").also { it.init(SecretKeySpec(key, "HmacSHA256")) }.doFinal(data.toByteArray())
+
+    private fun hex(b: ByteArray) = b.joinToString("") { "%02x".format(it.toInt() and 0xFF) }
+
+    private fun etag(b: ByteArray) =
+        if (encryptionHeaders.isNotEmpty()) "\"" + hex(MessageDigest.getInstance("SHA-256").digest(b)).take(32) + "\"" else "\"" + hex(MessageDigest.getInstance("MD5").digest(b)) + "\""
+
+    private fun writeHeaders(etag: String): List<Pair<String, String>> =
+        listOf("ETag" to etag) + encryptionHeaders.toList()
+
+    /** What a write stores: what arrived, except for the bad writes a test asked for (one byte more). */
+    @Synchronized
+    private fun storedBody(b: ByteArray): ByteArray {
+        if (storesWrong) return b + 0
+        if (storesWrongCount > 0) {
+            storesWrongCount--
+            return b + 0
+        }
+        if (flipsBit || flipsBitCount > 0) {
+            if (!flipsBit) flipsBitCount--
+            // Another bit each time, so a second write of the same bytes is damaged in another way (and answers another ETag).
+            val at = (b.size / 2 + flips++) % maxOf(b.size, 1)
+            return b.copyOf().also { if (it.isNotEmpty()) it[at] = (it[at].toInt() xor 1).toByte() }
+        }
+        return b
+    }
+
+    /** What a write answers as its ETag: the right one, except for the bad answers a test asked for. */
+    @Synchronized
+    private fun answeredEtag(b: ByteArray): String {
+        if (randomEtags) return "\"" + hex(MessageDigest.getInstance("SHA-256").digest(b + (randoms++).toString().toByteArray())).take(32) + "\""
+        if (wrongEtags) return etag(b + 1)
+        if (wrongEtagCount > 0) {
+            wrongEtagCount--
+            return etag(b + 1)
+        }
+        return etag(b)
+    }
+
+    // ------------------------------------------------------------------------------------------------------- the bucket
+
+    private fun answer(r: Seen): Reply {
+        maxSkewMs?.let { limit ->
+            val at = r.headers["x-amz-date"]?.let { runCatching { java.time.LocalDateTime.parse(it, java.time.format.DateTimeFormatter.ofPattern("yyyyMMdd'T'HHmmss'Z'")).toInstant(java.time.ZoneOffset.UTC).toEpochMilli() }.getOrNull() }
+            if (at != null && Math.abs(System.currentTimeMillis() - at) > limit) return error(403, skewCode, "The difference between the request time and the current time is too large.")
+        }
+        r.problem?.let {
+            return when (it) {
+                "InvalidAccessKeyId" -> error(403, "InvalidAccessKeyId")
+                EXPIRED -> error(403, "AccessDenied", "Request has expired")
+                BAD_EXPIRES -> error(400, "AuthorizationQueryParametersError", "X-Amz-Expires must be 1 to 604800 seconds")
+                else -> error(403, "SignatureDoesNotMatch", it)
+            }
+        }
+        val segments = r.path.removePrefix("/").split('/', limit = 2)
+        if (segments[0] != bucket) return error(404, "NoSuchBucket", "The specified bucket does not exist")
+        val key = if (segments.size > 1) decode(segments[1]) else ""
+        if (key.isEmpty()) return bucketCall(r)
+        return objectCall(r, key)
+    }
+
+    private fun decode(s: String): String = java.net.URLDecoder.decode(s.replace("+", "%2B"), "UTF-8")
+
+    private fun bucketCall(r: Seen): Reply = when {
+        r.method == "HEAD" -> Reply(200)
+        r.method == "GET" && r.param("list-type") == "2" -> list(r)
+        r.method == "GET" && r.has("uploads") -> listUploads(r)
+        else -> error(400, "InvalidRequest", "not supported by the fake")
+    }
+
+    private fun list(r: Seen): Reply {
+        val prefix = decode(r.param("prefix") ?: "")
+        val max = r.param("max-keys")?.toInt() ?: 1000
+        val sent = r.param("continuation-token")?.let { decode(it) }
+        if (listEmptyForever) {
+            val next = "page-" + ((sent?.removePrefix("page-")?.toIntOrNull() ?: 0) + 1)
+            val empty = "<?xml version=\"1.0\" encoding=\"UTF-8\"?><ListBucketResult><Name>$bucket</Name><KeyCount>0</KeyCount><IsTruncated>true</IsTruncated><NextContinuationToken>$next</NextContinuationToken></ListBucketResult>"
+            return Reply(200, listOf("Content-Type" to "application/xml"), empty.toByteArray())
+        }
+        val after = if (listGoesRound) "" else sent?.substringBefore('~') ?: ""
+        val keys = objects.keys.filter { it.startsWith(prefix) && it > after }.sorted()
+        val page = keys.take(listPageSize ?: max)
+        val truncated = keys.size > page.size
+        val xml = buildString {
+            append("<?xml version=\"1.0\" encoding=\"UTF-8\"?><ListBucketResult><Name>$bucket</Name><Prefix>${escape(prefix)}</Prefix><KeyCount>${page.size}</KeyCount><MaxKeys>$max</MaxKeys><IsTruncated>$truncated</IsTruncated>")
+            if (truncated) append("<NextContinuationToken>${escape(page.last() + (if (listTokenPadding > 0) "~" + "t".repeat(listTokenPadding) else ""))}</NextContinuationToken>")
+            for (k in page) append("<Contents><Key>${escape(k)}</Key><Size>${listedSize(k) ?: objects.getValue(k).bytes.size}</Size></Contents>")
+            append("</ListBucketResult>")
+        }
+        return Reply(200, listOf("Content-Type" to "application/xml"), xml.toByteArray())
+    }
+
+    private fun listUploads(r: Seen): Reply {
+        val prefix = decode(r.param("prefix") ?: "")
+        val xml = buildString {
+            append("<?xml version=\"1.0\" encoding=\"UTF-8\"?><ListMultipartUploadsResult><Bucket>$bucket</Bucket><IsTruncated>false</IsTruncated>")
+            for ((id, u) in uploads.entries.sortedBy { it.key }) {
+                if (!u.key.startsWith(prefix)) continue
+                append("<Upload><Key>${escape(u.key)}</Key><UploadId>$id</UploadId><Initiated>${java.time.Instant.ofEpochMilli(u.initiatedMs)}</Initiated></Upload>")
+            }
+            append("</ListMultipartUploadsResult>")
+        }
+        return Reply(200, listOf("Content-Type" to "application/xml"), xml.toByteArray())
+    }
+
+    private fun escape(s: String) = s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+
+    private fun metaOf(r: Seen): Map<String, String> = r.headers.filterKeys { it.startsWith("x-amz-meta-") }
+
+    private fun objectCall(r: Seen, key: String): Reply {
+        val uploadId = r.param("uploadId")
+        return when {
+            r.method == "POST" && r.has("uploads") -> {
+                val id = "upload-${nextUpload.getAndIncrement()}"
+                uploads[id] = Upload(key, nowMs, metaOf(r))
+                Reply(200, listOf("Content-Type" to "application/xml"), "<?xml version=\"1.0\"?><InitiateMultipartUploadResult><Bucket>$bucket</Bucket><Key>${escape(key)}</Key><UploadId>$id</UploadId></InitiateMultipartUploadResult>".toByteArray())
+            }
+            r.method == "PUT" && uploadId != null -> {
+                val u = uploads[uploadId] ?: return error(404, "NoSuchUpload")
+                val n = r.param("partNumber")?.toIntOrNull() ?: return error(400, "InvalidArgument")
+                if (n !in 1..10_000) return error(400, "InvalidArgument", "part number")
+                val stored = storedBody(r.body)
+                u.parts[n] = stored
+                val answered = answeredEtag(stored)
+                u.etags[n] = answered
+                Reply(200, writeHeaders(answered))
+            }
+            r.method == "GET" && uploadId != null -> {
+                val u = uploads[uploadId] ?: return error(404, "NoSuchUpload")
+                val marker = if (listPartsFromStart) 0 else r.param("part-number-marker")?.toIntOrNull() ?: 0
+                val max = r.param("max-parts")?.toIntOrNull() ?: 1000
+                val xml = buildString {
+                    append("<?xml version=\"1.0\"?><ListPartsResult><Bucket>$bucket</Bucket><Key>${escape(key)}</Key><UploadId>$uploadId</UploadId><IsTruncated>false</IsTruncated>")
+                    for ((n, bytes) in u.parts.entries.sortedBy { it.key }.filter { it.key > marker }.take(max)) append("<Part><PartNumber>$n</PartNumber><ETag>${etag(bytes)}</ETag><Size>${bytes.size}</Size></Part>")
+                    append("</ListPartsResult>")
+                }
+                Reply(200, listOf("Content-Type" to "application/xml"), xml.toByteArray())
+            }
+            r.method == "POST" && uploadId != null -> complete(r, key, uploadId)
+            r.method == "DELETE" && uploadId != null -> if (uploads.remove(uploadId) != null) Reply(204) else error(404, "NoSuchUpload")
+            r.method == "DELETE" -> {
+                objects.remove(key)
+                Reply(204)
+            }
+            r.method == "PUT" -> {
+                val stored = storedBody(r.body)
+                objects[key] = Stored(stored, metaOf(r))
+                Reply(200, writeHeaders(answeredEtag(stored)))
+            }
+            r.method == "HEAD" || r.method == "GET" -> {
+                val o = objects[key] ?: return if (r.method == "HEAD") Reply(404) else error(404, "NoSuchKey")
+                val range = if (ignoresRange) null else r.headers["range"]?.let { Regex("""bytes=(\d+)-(\d*)""").matchEntire(it) }
+                val meta = o.meta.map { it.key to it.value }
+                if (range == null) {
+                    val headers = listOf("ETag" to etag(o.bytes), "Accept-Ranges" to "bytes") + meta
+                    return if (r.method == "HEAD") Reply(200, headers, ByteArray(0), o.bytes.size) else Reply(200, headers, o.bytes)
+                }
+                val from = range.groupValues[1].toInt() + rangeShift
+                val to = minOf(o.bytes.size - 1, (range.groupValues[2].toIntOrNull() ?: (o.bytes.size - 1)) + rangeShift)
+                if (from >= o.bytes.size) return Reply(416, listOf("Content-Range" to "bytes */${o.bytes.size}"))
+                Reply(206, listOf("Content-Range" to "bytes $from-$to/${contentRangeTotal(key) ?: (o.bytes.size + contentRangeTotalShift)}") + meta, o.bytes.copyOfRange(from, to + 1))
+            }
+            else -> error(400, "InvalidRequest", "not supported by the fake")
+        }
+    }
+
+    private fun complete(r: Seen, key: String, uploadId: String): Reply {
+        val u = uploads[uploadId] ?: return error(404, "NoSuchUpload")
+        val listed = Regex("<Part><PartNumber>(\\d+)</PartNumber><ETag>([^<]*)</ETag></Part>").findAll(String(r.body)).map { it.groupValues[1].toInt() to it.groupValues[2].replace("&quot;", "\"") }.toList()
+        if (listed.isEmpty() || listed.map { it.first } != listed.map { it.first }.sorted()) return error(400, "InvalidPartOrder")
+        val out = ByteArrayOutputStream()
+        for ((i, p) in listed.withIndex()) {
+            val bytes = u.parts[p.first] ?: return error(400, "InvalidPart")
+            if (p.second != u.etags[p.first]) return error(400, "InvalidPart", "etag")
+            if (i < listed.lastIndex && bytes.size < MIN_PART) return error(400, "EntityTooSmall")
+            out.write(bytes)
+        }
+        if (listed.size < 2) return error(400, "InvalidRequest", "a multipart upload has at least two parts (Backblaze)")
+        objects[key] = Stored(out.toByteArray(), u.meta)
+        uploads.remove(uploadId)
+        return Reply(200, listOf("Content-Type" to "application/xml"), "<?xml version=\"1.0\"?><CompleteMultipartUploadResult><Key>${escape(key)}</Key><ETag>${etag(out.toByteArray())}</ETag></CompleteMultipartUploadResult>".toByteArray())
+    }
+
+    override fun close() {
+        socket.close()
+        pool.shutdownNow()
+    }
+
+    companion object {
+        /** A part but the last is at least 5 MB (Backblaze and S3). */
+        const val MIN_PART = 5_000_000
+
+        private const val EXPIRED = "the presigned request has expired"
+        private const val BAD_EXPIRES = "X-Amz-Expires is not 1 to 604800"
+    }
+}

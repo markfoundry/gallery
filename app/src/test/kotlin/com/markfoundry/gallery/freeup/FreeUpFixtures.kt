@@ -4,8 +4,8 @@ import com.markfoundry.gallery.actions.Fingerprint
 import com.markfoundry.gallery.data.DateSource
 import com.markfoundry.gallery.data.MediaItem
 import com.markfoundry.gallery.domain.BackupConfig
-import com.markfoundry.gallery.domain.BackupRecord
-import com.markfoundry.gallery.domain.BackupSource
+import com.markfoundry.sealedbucket.domain.BackupRecord
+import com.markfoundry.sealedbucket.domain.BackupSource
 import java.io.ByteArrayInputStream
 import java.io.File
 import java.io.FileNotFoundException
@@ -266,12 +266,12 @@ class FakeCopies(override val destination: FreeUpDestination = DEST) : CopyReade
     val reads = mutableListOf<String>()
 
     override fun prepare() {
-        if (gone) throw com.markfoundry.gallery.backup.TargetUnavailable("gone")
+        if (gone) throw com.markfoundry.sealedbucket.backup.TargetUnavailable("gone")
     }
 
     override fun read(destPath: String, expectedSize: Long, stop: () -> Boolean): CopyRead {
-        if (gone) throw com.markfoundry.gallery.backup.TargetUnavailable("gone")
-        goneAfterReads?.let { if (reads.size >= it) { gone = true; throw com.markfoundry.gallery.backup.TargetUnavailable("pulled") } }
+        if (gone) throw com.markfoundry.sealedbucket.backup.TargetUnavailable("gone")
+        goneAfterReads?.let { if (reads.size >= it) { gone = true; throw com.markfoundry.sealedbucket.backup.TargetUnavailable("pulled") } }
         reads += destPath
         if (listingFails) return CopyRead.NotChecked
         if (destPath in dirs) return CopyRead.Missing
@@ -282,7 +282,7 @@ class FakeCopies(override val destination: FreeUpDestination = DEST) : CopyReade
     }
 
     override fun look(copies: Map<String, Long>): Map<String, CopyLook> {
-        if (gone) throw com.markfoundry.gallery.backup.TargetUnavailable("gone")
+        if (gone) throw com.markfoundry.sealedbucket.backup.TargetUnavailable("gone")
         return copies.mapValues { (p, size) ->
             when {
                 listingFails -> CopyLook.NOT_CHECKED

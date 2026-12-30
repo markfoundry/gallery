@@ -16,6 +16,8 @@ import com.markfoundry.gallery.perf.ScanRunner
 import com.markfoundry.gallery.perf.ScanStatusHub
 import com.markfoundry.gallery.perf.Thermal
 import com.markfoundry.gallery.perf.Verdict
+import com.markfoundry.sealedbucket.backup.PauseKind
+import com.markfoundry.sealedbucket.backup.UploadSlots
 import java.io.File
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse

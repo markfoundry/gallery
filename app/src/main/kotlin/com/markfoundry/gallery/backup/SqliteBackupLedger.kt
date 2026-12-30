@@ -7,9 +7,14 @@ import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteException
 import android.database.sqlite.SQLiteOpenHelper
 import android.os.StatFs
-import com.markfoundry.gallery.domain.BackupRecord
-import com.markfoundry.gallery.domain.BackupRun
-import com.markfoundry.gallery.domain.BackupSkip
+import com.markfoundry.sealedbucket.backup.BackupFinish
+import com.markfoundry.sealedbucket.backup.BackupFinishCodec
+import com.markfoundry.sealedbucket.backup.BackupLedger
+import com.markfoundry.sealedbucket.backup.LedgerFull
+import com.markfoundry.sealedbucket.backup.shownIfWrittenAt
+import com.markfoundry.sealedbucket.domain.BackupRecord
+import com.markfoundry.sealedbucket.domain.BackupRun
+import com.markfoundry.sealedbucket.domain.BackupSkip
 import java.io.File
 
 /**

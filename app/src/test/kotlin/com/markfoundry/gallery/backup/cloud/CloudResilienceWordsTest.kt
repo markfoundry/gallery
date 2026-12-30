@@ -1,16 +1,19 @@
-@file:OptIn(com.markfoundry.gallery.backup.cloud.SealedBucketInternal::class)
+@file:OptIn(com.markfoundry.sealedbucket.backup.cloud.SealedBucketInternal::class)
 
 package com.markfoundry.gallery.backup.cloud
 
-import com.markfoundry.gallery.backup.BackupEnd
-import com.markfoundry.gallery.backup.BackupEngine
 import com.markfoundry.gallery.backup.BackupMessage
 import com.markfoundry.gallery.backup.BackupMessages
-import com.markfoundry.gallery.backup.MemoryLedger
-import com.markfoundry.gallery.backup.MemoryPhone
-import com.markfoundry.gallery.domain.BackupArrangement
-import com.markfoundry.gallery.net.FakeS3Server
-import com.markfoundry.gallery.net.FakeS3Server.Fault
+import com.markfoundry.sealedbucket.backup.BackupEnd
+import com.markfoundry.sealedbucket.backup.BackupEngine
+import com.markfoundry.sealedbucket.backup.MemoryLedger
+import com.markfoundry.sealedbucket.backup.MemoryPhone
+import com.markfoundry.sealedbucket.backup.cloud.BucketBackupTarget
+import com.markfoundry.sealedbucket.backup.cloud.CloudRig
+import com.markfoundry.sealedbucket.backup.cloud.CloudWhy
+import com.markfoundry.sealedbucket.domain.BackupArrangement
+import com.markfoundry.sealedbucket.net.FakeS3Server
+import com.markfoundry.sealedbucket.net.FakeS3Server.Fault
 import java.time.ZoneId
 import org.junit.After
 import org.junit.Assert.assertArrayEquals
@@ -97,7 +100,7 @@ class CloudResilienceWordsTest {
 
     @Test
     fun aSignatureThatDoesNotMatchIsWordedAsKeyOrClockOrAddress() {
-        val words = BackupMessages.finish(com.markfoundry.gallery.backup.BackupResult(BackupEnd.Cloud(CloudWhy.WRONG_KEY), 0, 0, 0, 0L, 0), "")!!
+        val words = BackupMessages.finish(com.markfoundry.sealedbucket.backup.BackupResult(BackupEnd.Cloud(CloudWhy.WRONG_KEY), 0, 0, 0, 0L, 0), "")!!
         assertTrue(words.body, "key ID" in words.body && "date and time" in words.body && "endpoint" in words.body)
     }
 

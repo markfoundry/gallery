@@ -69,10 +69,10 @@ import com.markfoundry.gallery.ui.theme.Spacing
 import com.markfoundry.gallery.vault.ExportInfo
 import com.markfoundry.gallery.vault.ExportSecret
 import com.markfoundry.gallery.vault.PassphraseRules
-import com.markfoundry.gallery.vault.RecoveryCode
 import com.markfoundry.gallery.vault.VaultConfig
 import com.markfoundry.gallery.vault.VaultController
 import com.markfoundry.gallery.vault.VaultItem
+import com.markfoundry.sealedbucket.vault.RecoveryCode
 import java.io.IOException
 import java.io.InputStream
 import java.time.LocalDate

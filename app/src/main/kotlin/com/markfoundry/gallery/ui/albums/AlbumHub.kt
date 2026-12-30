@@ -21,7 +21,7 @@ import com.markfoundry.gallery.actions.ActionEngine
 import com.markfoundry.gallery.actions.ActionStatus
 import com.markfoundry.gallery.actions.FolderFiles
 import com.markfoundry.gallery.actions.MediaActions
-import com.markfoundry.gallery.backup.BackupRunning
+import com.markfoundry.sealedbucket.backup.BackupRunning
 import com.markfoundry.gallery.convert.AlbumIdJournal
 import com.markfoundry.gallery.convert.AlbumRemap
 import com.markfoundry.gallery.data.Access

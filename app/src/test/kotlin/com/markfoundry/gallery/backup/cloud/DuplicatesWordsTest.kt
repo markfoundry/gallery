@@ -1,17 +1,19 @@
-@file:OptIn(com.markfoundry.gallery.backup.cloud.SealedBucketInternal::class)
+@file:OptIn(com.markfoundry.sealedbucket.backup.cloud.SealedBucketInternal::class)
 
 package com.markfoundry.gallery.backup.cloud
 
-import com.markfoundry.gallery.backup.BackupEnd
-import com.markfoundry.gallery.backup.BackupEngine
-import com.markfoundry.gallery.backup.BackupLedger
 import com.markfoundry.gallery.backup.BackupMessages
-import com.markfoundry.gallery.backup.KeyedTarget
-import com.markfoundry.gallery.backup.MemoryLedger
-import com.markfoundry.gallery.backup.MemoryPhone
-import com.markfoundry.gallery.backup.SourceReader
-import com.markfoundry.gallery.domain.BackupArrangement
-import com.markfoundry.gallery.domain.BackupSource
+import com.markfoundry.sealedbucket.backup.BackupEnd
+import com.markfoundry.sealedbucket.backup.BackupEngine
+import com.markfoundry.sealedbucket.backup.BackupLedger
+import com.markfoundry.sealedbucket.backup.KeyedTarget
+import com.markfoundry.sealedbucket.backup.MemoryLedger
+import com.markfoundry.sealedbucket.backup.MemoryPhone
+import com.markfoundry.sealedbucket.backup.SourceReader
+import com.markfoundry.sealedbucket.backup.cloud.BucketBackupTarget
+import com.markfoundry.sealedbucket.backup.cloud.CloudRig
+import com.markfoundry.sealedbucket.domain.BackupArrangement
+import com.markfoundry.sealedbucket.domain.BackupSource
 import java.time.ZoneId
 import java.util.Locale
 import org.junit.After

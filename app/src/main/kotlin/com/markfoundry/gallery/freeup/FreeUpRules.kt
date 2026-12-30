@@ -1,13 +1,13 @@
 package com.markfoundry.gallery.freeup
 
-import com.markfoundry.gallery.backup.BackupTargetIds
 import com.markfoundry.gallery.data.MediaItem
 import com.markfoundry.gallery.data.drive.TreeIds
 import com.markfoundry.gallery.domain.Albums
 import com.markfoundry.gallery.domain.BackupConfig
-import com.markfoundry.gallery.domain.BackupRecord
 import com.markfoundry.gallery.domain.BackupSelection
-import com.markfoundry.gallery.domain.BackupSource
+import com.markfoundry.sealedbucket.backup.BackupTargetIds
+import com.markfoundry.sealedbucket.domain.BackupRecord
+import com.markfoundry.sealedbucket.domain.BackupSource
 import java.util.Locale
 
 /**

@@ -1,8 +1,8 @@
 package com.markfoundry.gallery.backup
 
-import com.markfoundry.gallery.domain.BackupArrangement
+import com.markfoundry.sealedbucket.domain.BackupArrangement
 import com.markfoundry.gallery.SourceScan
-import com.markfoundry.gallery.domain.BackupSource
+import com.markfoundry.sealedbucket.domain.BackupSource
 import com.markfoundry.gallery.perf.DeviceState
 import com.markfoundry.gallery.perf.JobPriority
 import com.markfoundry.gallery.perf.Reason
@@ -14,6 +14,16 @@ import com.markfoundry.gallery.perf.ScanPacer
 import com.markfoundry.gallery.perf.ScanRunner
 import com.markfoundry.gallery.perf.ScanStatusHub
 import com.markfoundry.gallery.perf.Thermal
+import com.markfoundry.sealedbucket.backup.BackupControl
+import com.markfoundry.sealedbucket.backup.BackupEnd
+import com.markfoundry.sealedbucket.backup.BackupEndings
+import com.markfoundry.sealedbucket.backup.BackupEngine
+import com.markfoundry.sealedbucket.backup.BackupProgress
+import com.markfoundry.sealedbucket.backup.BackupResult
+import com.markfoundry.sealedbucket.backup.BackupTarget
+import com.markfoundry.sealedbucket.backup.FileBackupTarget
+import com.markfoundry.sealedbucket.backup.MemoryLedger
+import com.markfoundry.sealedbucket.backup.MemoryPhone
 import java.io.File
 import java.time.ZoneId
 import org.junit.Assert.assertEquals

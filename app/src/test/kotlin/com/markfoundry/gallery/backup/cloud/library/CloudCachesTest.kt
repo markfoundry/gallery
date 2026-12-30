@@ -1,14 +1,17 @@
-@file:OptIn(com.markfoundry.gallery.backup.cloud.SealedBucketInternal::class)
+@file:OptIn(com.markfoundry.sealedbucket.backup.cloud.SealedBucketInternal::class)
 
 package com.markfoundry.gallery.backup.cloud.library
 
 import android.content.Context
 import android.content.ContextWrapper
 import com.markfoundry.gallery.SourceScan
-import com.markfoundry.gallery.backup.cloud.CloudFormat
 import com.markfoundry.gallery.backup.cloud.CloudSession
 import com.markfoundry.gallery.backup.cloud.CloudStores
-import com.markfoundry.gallery.backup.cloud.restore.FakeRestorePhone
+import com.markfoundry.sealedbucket.backup.cloud.CloudFormat
+import com.markfoundry.sealedbucket.backup.cloud.library.CachePolicy
+import com.markfoundry.sealedbucket.backup.cloud.library.CloudChunks
+import com.markfoundry.sealedbucket.backup.cloud.library.SealedStore
+import com.markfoundry.sealedbucket.backup.cloud.restore.FakeRestorePhone
 import java.io.File
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse

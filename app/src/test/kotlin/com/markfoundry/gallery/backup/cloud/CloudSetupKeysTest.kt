@@ -1,14 +1,22 @@
-@file:OptIn(com.markfoundry.gallery.backup.cloud.SealedBucketInternal::class)
+@file:OptIn(com.markfoundry.sealedbucket.backup.cloud.SealedBucketInternal::class)
 
 package com.markfoundry.gallery.backup.cloud
 
 import com.markfoundry.gallery.domain.CloudConfig
 import com.markfoundry.gallery.domain.CloudProvider
-import com.markfoundry.gallery.net.BucketDoor
-import com.markfoundry.gallery.net.BucketGateway
-import com.markfoundry.gallery.net.FakeS3Server
-import com.markfoundry.gallery.net.LoopbackNet
 import com.markfoundry.gallery.vault.FakeDeviceKey
+import com.markfoundry.sealedbucket.backup.cloud.BucketDoors
+import com.markfoundry.sealedbucket.backup.cloud.CloudCode
+import com.markfoundry.sealedbucket.backup.cloud.CloudRepo
+import com.markfoundry.sealedbucket.backup.cloud.CloudRig
+import com.markfoundry.sealedbucket.backup.cloud.CloudSecrets
+import com.markfoundry.sealedbucket.backup.cloud.CoreKit
+import com.markfoundry.sealedbucket.backup.cloud.Host
+import com.markfoundry.sealedbucket.backup.cloud.SetupKeys
+import com.markfoundry.sealedbucket.net.BucketDoor
+import com.markfoundry.sealedbucket.net.BucketGateway
+import com.markfoundry.sealedbucket.net.FakeS3Server
+import com.markfoundry.sealedbucket.net.LoopbackNet
 import java.io.File
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -82,7 +90,7 @@ class CloudSetupKeysTest {
         val (pending, shown) = newPending()
         assertEquals(CloudSetupFlow.Finished.WrongLastFour, flow.finishNew(pending, "ZZZZ"))
         assertEquals("a mistyped confirmation copies nothing", 1, made.size)
-        ledger = { throw com.markfoundry.gallery.backup.LedgerFull() }
+        ledger = { throw com.markfoundry.sealedbucket.backup.LedgerFull() }
         assertTrue(flow.finishNew(pending, pending.code.lastFour) is CloudSetupFlow.Finished.Problem)
         assertWiped("a ledger with no room", shown)
         ledger = { throw IllegalStateException("a port that fails") }

@@ -1,6 +1,7 @@
 package com.markfoundry.gallery.vault
 
 import com.markfoundry.gallery.isOutOfSpace
+import com.markfoundry.sealedbucket.vault.RecoveryCode
 import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException

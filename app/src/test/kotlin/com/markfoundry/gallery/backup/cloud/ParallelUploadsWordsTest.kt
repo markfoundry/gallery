@@ -1,22 +1,23 @@
-@file:OptIn(com.markfoundry.gallery.backup.cloud.SealedBucketInternal::class)
+@file:OptIn(com.markfoundry.sealedbucket.backup.cloud.SealedBucketInternal::class)
 
 package com.markfoundry.gallery.backup.cloud
 
-import com.markfoundry.gallery.backup.BackupControl
-import com.markfoundry.gallery.backup.BackupEnd
-import com.markfoundry.gallery.backup.BackupEngine
-import com.markfoundry.gallery.backup.BackupLedger
 import com.markfoundry.gallery.backup.BackupMessages
 import com.markfoundry.gallery.backup.BackupNotices
-import com.markfoundry.gallery.backup.BackupProgress
-import com.markfoundry.gallery.backup.BackupResult
-import com.markfoundry.gallery.backup.KeyedTarget
-import com.markfoundry.gallery.backup.MemoryLedger
-import com.markfoundry.gallery.backup.MemoryPhone
-import com.markfoundry.gallery.backup.SourceReader
-import com.markfoundry.gallery.backup.UploadSlots
-import com.markfoundry.gallery.domain.BackupArrangement
-import com.markfoundry.gallery.net.FakeS3Server.Fault
+import com.markfoundry.sealedbucket.backup.BackupControl
+import com.markfoundry.sealedbucket.backup.BackupEnd
+import com.markfoundry.sealedbucket.backup.BackupEngine
+import com.markfoundry.sealedbucket.backup.BackupLedger
+import com.markfoundry.sealedbucket.backup.BackupProgress
+import com.markfoundry.sealedbucket.backup.BackupResult
+import com.markfoundry.sealedbucket.backup.KeyedTarget
+import com.markfoundry.sealedbucket.backup.MemoryLedger
+import com.markfoundry.sealedbucket.backup.MemoryPhone
+import com.markfoundry.sealedbucket.backup.SourceReader
+import com.markfoundry.sealedbucket.backup.UploadSlots
+import com.markfoundry.sealedbucket.backup.cloud.CloudRig
+import com.markfoundry.sealedbucket.domain.BackupArrangement
+import com.markfoundry.sealedbucket.net.FakeS3Server.Fault
 import java.time.ZoneId
 import java.util.Locale
 import java.util.concurrent.atomic.AtomicBoolean

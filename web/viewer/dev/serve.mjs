@@ -10,8 +10,8 @@ import { createServer } from 'node:http';
 import { dirname, extname, join, normalize, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { FakeS3 } from '../../test/fake-s3.mjs';
-import { expected, loadBucket } from '../../test/helpers.mjs';
+import { FakeS3 } from '../../../sealed-bucket/js/test/helpers/fake-s3.mjs';
+import { expected, loadBucket } from '../../../sealed-bucket/js/test/helpers/helpers.mjs';
 import { presign, seed, shareOf } from './seed.mjs';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');

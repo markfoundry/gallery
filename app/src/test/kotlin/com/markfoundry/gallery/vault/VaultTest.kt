@@ -1,5 +1,6 @@
 package com.markfoundry.gallery.vault
 
+import com.markfoundry.sealedbucket.vault.RecoveryCode
 import java.io.File
 import java.io.IOException
 import java.security.ProviderException

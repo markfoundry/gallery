@@ -1,5 +1,8 @@
 package com.markfoundry.gallery.net
 
+import com.markfoundry.sealedbucket.net.HttpResponse
+import com.markfoundry.sealedbucket.net.HttpTransport
+import com.markfoundry.sealedbucket.net.NetError
 import java.io.ByteArrayInputStream
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue

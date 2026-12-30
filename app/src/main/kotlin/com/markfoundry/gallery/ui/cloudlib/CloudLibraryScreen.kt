@@ -50,10 +50,10 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.activity.compose.BackHandler
 import coil3.request.CachePolicy
-import com.markfoundry.gallery.backup.cloud.library.CloudLibrary
-import com.markfoundry.gallery.backup.cloud.library.LibraryRows
-import com.markfoundry.gallery.backup.cloud.library.RestoreQueue
-import com.markfoundry.gallery.backup.cloud.library.RestoreStatus
+import com.markfoundry.sealedbucket.backup.cloud.library.CloudLibrary
+import com.markfoundry.sealedbucket.backup.cloud.library.LibraryRows
+import com.markfoundry.sealedbucket.backup.cloud.library.RestoreQueue
+import com.markfoundry.sealedbucket.backup.cloud.library.RestoreStatus
 import com.markfoundry.gallery.settings.AppSettings
 import com.markfoundry.gallery.settings.SortKey
 import com.markfoundry.gallery.ui.albums.BarOrSelection
@@ -113,7 +113,7 @@ fun CloudLibraryScreen(
     meteredAllowed: Boolean = false,
     // The tiles and the chip this visit showed last, for the first frame after the viewer.
     lastTiles: LastTiles? = null,
-    // Share link (docs/WEB_SHARING.md section 7) over the selection; null where links cannot be made.
+    // Share link (sealed-bucket/spec/WEB_SHARING.md section 7) over the selection; null where links cannot be made.
     sharing: ShareSheetParts? = null,
 ) {
     val scope = rememberCoroutineScope()

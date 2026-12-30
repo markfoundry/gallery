@@ -1,4 +1,4 @@
-// The service worker (docs/WEB_SHARING.md section 5). It answers `/_m/<token>` and nothing else: a media element or a download asks for
+// The service worker (sealed-bucket/spec/WEB_SHARING.md section 5). It answers `/_m/<token>` and nothing else: a media element or a download asks for
 // bytes of a file, and the worker asks the page that holds the file's keys, over a MessageChannel, for the plaintext of that range. It
 // never sees a key, holds nothing between requests (a worker can be stopped at any moment), never answers from a cache, and never goes to the
 // network for these requests. What it answers is built by `lib/stream.js`.

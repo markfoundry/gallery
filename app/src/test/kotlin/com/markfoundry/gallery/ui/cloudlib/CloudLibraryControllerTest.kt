@@ -1,10 +1,10 @@
 package com.markfoundry.gallery.ui.cloudlib
 
-import com.markfoundry.gallery.backup.cloud.CloudWhy
-import com.markfoundry.gallery.backup.cloud.library.LibraryHealth
-import com.markfoundry.gallery.backup.cloud.library.LibraryState
-import com.markfoundry.gallery.backup.cloud.library.RestoreState
-import com.markfoundry.gallery.backup.cloud.library.RestoreStatus
+import com.markfoundry.sealedbucket.backup.cloud.CloudWhy
+import com.markfoundry.sealedbucket.backup.cloud.library.LibraryHealth
+import com.markfoundry.sealedbucket.backup.cloud.library.LibraryState
+import com.markfoundry.sealedbucket.backup.cloud.library.RestoreState
+import com.markfoundry.sealedbucket.backup.cloud.library.RestoreStatus
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -198,7 +198,7 @@ class CloudLibraryControllerTest {
         assertEquals(chosen, CloudTiles.stillThere(chosen, list))
         val after = rowsOf(row(0), row(2), row(7))
         assertEquals(setOf(CloudTiles.tileId(testId(0)), CloudTiles.tileId(testId(2))), CloudTiles.stillThere(chosen, after))
-        assertEquals(emptySet<Long>(), CloudTiles.stillThere(chosen, com.markfoundry.gallery.backup.cloud.library.LibraryRows.EMPTY))
+        assertEquals(emptySet<Long>(), CloudTiles.stillThere(chosen, com.markfoundry.sealedbucket.backup.cloud.library.LibraryRows.EMPTY))
         val text = com.markfoundry.gallery.SourceScan.code(com.markfoundry.gallery.SourceScan.files().first { it.first == "ui/cloudlib/CloudLibraryScreen.kt" }.second)
         assertFalse("the Reading page does not clear it", text.contains("selection.clear() }"))
         assertTrue(text.contains("LaunchedEffect(page.rows) {") && text.contains("CloudTiles.stillThere(asked, page.rows)") && text.contains("it in kept || it !in asked"))

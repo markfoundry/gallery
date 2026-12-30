@@ -3,6 +3,7 @@ package com.markfoundry.gallery.backup
 import androidx.work.NetworkType
 import androidx.work.WorkInfo
 import com.markfoundry.gallery.domain.BackupConfig
+import com.markfoundry.sealedbucket.backup.BackupTargetIds
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals

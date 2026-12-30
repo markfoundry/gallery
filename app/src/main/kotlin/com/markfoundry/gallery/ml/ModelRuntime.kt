@@ -7,8 +7,8 @@ import com.markfoundry.gallery.ml.smart.SmartRuntime
 import com.markfoundry.gallery.ml.smart.SmartScheduler
 import com.markfoundry.gallery.net.ConsentCheck
 import com.markfoundry.gallery.net.HostPolicy
-import com.markfoundry.gallery.net.JdkTransport
 import com.markfoundry.gallery.net.ModelGateway
+import com.markfoundry.sealedbucket.net.JdkTransport
 import java.io.File
 import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.CoroutineScope

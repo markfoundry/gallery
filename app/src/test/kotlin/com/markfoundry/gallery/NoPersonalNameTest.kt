@@ -13,7 +13,7 @@ import org.junit.Test
  */
 class NoPersonalNameTest {
     private val repo = File("..").canonicalFile
-    // `.build` is SwiftPM's output and `target` is cargo's (rust/target): both ignored by git, and both write this machine's paths into it.
+    // `.build` is SwiftPM's output and `target` is cargo's (sealed-bucket/rust/target): both ignored by git, and both write this machine's paths into it.
     private val skipDirs = setOf(".git", "build", ".build", "target", ".gradle", ".idea", "tmp", "node_modules")
     private val textExtensions = setOf("kt", "kts", "java", "xml", "md", "txt", "properties", "sh", "py", "yml", "yaml", "json", "html", "pro", "gradle", "css", "svg")
     private val names = Regex("(?i)\\b(" + "priy" + "anshu|" + "gar" + "g|" + "priy" + "ans-hu)\\b")
@@ -21,6 +21,7 @@ class NoPersonalNameTest {
     /** file (relative to the repository) to why it may name a person. */
     private val allowed = mapOf(
         "LICENSE" to "the Required Notice line is part of the PolyForm licence text, which is not changed for the Play build",
+        "sealed-bucket/LICENSE" to "the package's copy of the same licence, with the same Required Notice line",
         "local.properties" to "the SDK path of this machine, not committed",
     )
 

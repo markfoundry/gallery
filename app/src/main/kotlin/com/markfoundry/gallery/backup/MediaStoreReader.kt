@@ -6,7 +6,9 @@ import android.content.Context
 import android.content.pm.PackageManager
 import android.provider.MediaStore
 import androidx.core.content.ContextCompat
-import com.markfoundry.gallery.domain.BackupSource
+import com.markfoundry.sealedbucket.backup.FileStat
+import com.markfoundry.sealedbucket.backup.SourceReader
+import com.markfoundry.sealedbucket.domain.BackupSource
 import java.io.InputStream
 
 /**

@@ -1,10 +1,12 @@
-@file:OptIn(com.markfoundry.gallery.backup.cloud.SealedBucketInternal::class)
+@file:OptIn(com.markfoundry.sealedbucket.backup.cloud.SealedBucketInternal::class)
 
 package com.markfoundry.gallery.backup.cloud.library
 
 import com.markfoundry.gallery.SourceScan
-import com.markfoundry.gallery.backup.cloud.CloudRig
-import com.markfoundry.gallery.backup.cloud.S3Client
+import com.markfoundry.sealedbucket.backup.cloud.CloudRig
+import com.markfoundry.sealedbucket.backup.cloud.S3Client
+import com.markfoundry.sealedbucket.backup.cloud.library.CloudReader
+import com.markfoundry.sealedbucket.backup.cloud.library.Link
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -37,7 +39,7 @@ class CloudReaderWiringTest {
     @Test
     fun theSessionAsksForTheInteractiveTriesAndThePhonesSessionPassesThemOn() {
         val asked = ArrayList<Int>()
-        val keys = com.markfoundry.gallery.backup.cloud.CloudKeys(rig.master)
+        val keys = com.markfoundry.sealedbucket.backup.cloud.CloudKeys(rig.master)
         CloudReader({ stop, tries -> asked += tries; rig.s3() }, keys, rig.code.copy(), "s", "t", { Link.UNMETERED }).use { it.newReads() }
         assertEquals(listOf(2, 2), asked)
         // The session is the package's Repository.reader (RepositoryReaderTest runs it); the app's visit needs a Context, so both are read here.

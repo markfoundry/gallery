@@ -1,30 +1,30 @@
-@file:OptIn(com.markfoundry.gallery.backup.cloud.SealedBucketInternal::class)
+@file:OptIn(com.markfoundry.sealedbucket.backup.cloud.SealedBucketInternal::class)
 
 package com.markfoundry.gallery.ui.cloudlib
 
-import com.markfoundry.gallery.backup.cloud.CloudEntry
-import com.markfoundry.gallery.backup.cloud.library.LibraryKit
-import com.markfoundry.gallery.backup.cloud.library.MadeLink
-import com.markfoundry.gallery.backup.cloud.library.OpenWhy
-import com.markfoundry.gallery.backup.cloud.library.ShareMaker
-import com.markfoundry.gallery.backup.cloud.share.ServiceFailed
-import com.markfoundry.gallery.backup.cloud.share.ServiceRegistrar
-import com.markfoundry.gallery.backup.cloud.share.ServiceWhy
-import com.markfoundry.gallery.backup.cloud.share.ShareCoreKit
-import com.markfoundry.gallery.backup.cloud.share.ShareCreated
-import com.markfoundry.gallery.backup.cloud.share.ShareExpiry
-import com.markfoundry.gallery.backup.cloud.share.ShareExpiry.Fixed
-import com.markfoundry.gallery.backup.cloud.share.ShareFailed
-import com.markfoundry.gallery.backup.cloud.share.ShareId
-import com.markfoundry.gallery.backup.cloud.share.ShareLink
-import com.markfoundry.gallery.backup.cloud.share.ShareRecord
-import com.markfoundry.gallery.backup.cloud.share.ShareRegistrar
-import com.markfoundry.gallery.backup.cloud.share.ShareRegistrationFailed
-import com.markfoundry.gallery.backup.cloud.share.ShareRequest
-import com.markfoundry.gallery.backup.cloud.share.ShareTier
-import com.markfoundry.gallery.net.FakeShareService
-import com.markfoundry.gallery.net.LoopbackNet
-import com.markfoundry.gallery.net.ShareGateway
+import com.markfoundry.sealedbucket.backup.cloud.CloudEntry
+import com.markfoundry.sealedbucket.backup.cloud.library.LibraryKit
+import com.markfoundry.sealedbucket.backup.cloud.library.MadeLink
+import com.markfoundry.sealedbucket.backup.cloud.library.OpenWhy
+import com.markfoundry.sealedbucket.backup.cloud.library.ShareMaker
+import com.markfoundry.sealedbucket.backup.cloud.share.ServiceFailed
+import com.markfoundry.sealedbucket.backup.cloud.share.ServiceRegistrar
+import com.markfoundry.sealedbucket.backup.cloud.share.ServiceWhy
+import com.markfoundry.sealedbucket.backup.cloud.share.ShareCoreKit
+import com.markfoundry.sealedbucket.backup.cloud.share.ShareCreated
+import com.markfoundry.sealedbucket.backup.cloud.share.ShareExpiry
+import com.markfoundry.sealedbucket.backup.cloud.share.ShareExpiry.Fixed
+import com.markfoundry.sealedbucket.backup.cloud.share.ShareFailed
+import com.markfoundry.sealedbucket.backup.cloud.share.ShareId
+import com.markfoundry.sealedbucket.backup.cloud.share.ShareLink
+import com.markfoundry.sealedbucket.backup.cloud.share.ShareRecord
+import com.markfoundry.sealedbucket.backup.cloud.share.ShareRegistrar
+import com.markfoundry.sealedbucket.backup.cloud.share.ShareRegistrationFailed
+import com.markfoundry.sealedbucket.backup.cloud.share.ShareRequest
+import com.markfoundry.sealedbucket.backup.cloud.share.ShareTier
+import com.markfoundry.sealedbucket.net.FakeShareService
+import com.markfoundry.sealedbucket.net.LoopbackNet
+import com.markfoundry.sealedbucket.net.ShareGateway
 import java.io.IOException
 import java.util.concurrent.CopyOnWriteArrayList
 import kotlinx.coroutines.CoroutineScope
@@ -39,7 +39,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * The share sheet's steps (docs/WEB_SHARING.md section 7) on fakes: the site first, the items in the bucket, more than 500 said plainly, private
+ * The share sheet's steps (sealed-bucket/spec/WEB_SHARING.md section 7) on fakes: the site first, the items in the bucket, more than 500 said plainly, private
  * folders asked with a count, the tier's choices and custom bounds, the request "Create link" makes, a failed registration that offers (never makes) a
  * tier 1 link with a new id, a stop, and mobile data. Everything runs on the caller's thread ([Dispatchers.Unconfined]).
  */
