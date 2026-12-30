@@ -30,7 +30,7 @@ internal sealed interface GridPlan {
     /** The start edge: the top, or the newest end for a bottom-up grid. */
     data object Start : GridPlan
 
-    /** The bottom end (a bottom-up grid's start, kept pinned there). */
+    /** A bottom-up grid's newest end, kept pinned there: its last row, or with end content the line above it. */
     data object End : GridPlan
 
     data class To(val target: ScrollTarget) : GridPlan
@@ -127,16 +127,33 @@ internal fun Modifier.flipCrossfade(flip: GridFlip, layer: GraphicsLayer): Modif
 }
 
 /**
- * Scrolls a [MediaGrid]'s [LazyGridState] to where its list starts (design 4.4: the tab tapped again): the top, or for
- * [GridDirection.BOTTOM_UP] the newest end at the bottom. From further than [jumpScreens] screens it jumps that close
- * first and animates the rest; with [reduced] motion it jumps straight there. False when it was already there.
+ * Where a [MediaGrid]'s newest end is, kept current by the grid for [scrollToStart]: a bottom-up grid with end content
+ * (the Photos tab's Albums) stops above that content, short of the lazy grid's own end.
  */
-suspend fun LazyGridState.scrollToStart(direction: GridDirection, reduced: Boolean, jumpScreens: Int = 2): Boolean {
+@Stable
+class GridStart {
+    internal var find: () -> ScrollTarget? = { null }
+
+    /** The newest end of a bottom-up grid with end content, or null (no such grid, or not laid out yet). */
+    fun newestEnd(): ScrollTarget? = find()
+}
+
+/**
+ * Scrolls a [MediaGrid]'s [LazyGridState] to where its list starts (design 4.4: the tab tapped again): the top, or for
+ * [GridDirection.BOTTOM_UP] the newest end at the bottom, [newestEnd] when the grid has end content below it ([GridStart]).
+ * From further than [jumpScreens] screens it jumps that close first and animates the rest; with [reduced] motion it
+ * jumps straight there. False when it was already there.
+ */
+suspend fun LazyGridState.scrollToStart(direction: GridDirection, reduced: Boolean, jumpScreens: Int = 2, newestEnd: ScrollTarget? = null): Boolean {
     val info = layoutInfo
     val count = info.totalItemsCount
     if (count == 0) return false
     val jump = info.visibleItemsInfo.size.coerceAtLeast(1) * jumpScreens
-    if (direction == GridDirection.BOTTOM_UP) {
+    if (direction == GridDirection.BOTTOM_UP && newestEnd != null) {
+        if (firstVisibleItemIndex == newestEnd.row && firstVisibleItemScrollOffset == newestEnd.offset) return false
+        if (!reduced && newestEnd.row - (info.visibleItemsInfo.lastOrNull()?.index ?: 0) > jump) scrollToItem(newestEnd.row - jump)
+        if (reduced) scrollToItem(newestEnd.row, newestEnd.offset) else animateScrollToItem(newestEnd.row, newestEnd.offset)
+    } else if (direction == GridDirection.BOTTOM_UP) {
         if (!canScrollForward) return false
         val last = count - 1
         if (reduced) {

@@ -108,7 +108,7 @@ class AlbumTargetsTest {
 
     @Test
     fun anAlbumMadeFromTheLibraryTabStartsEmptyAndUndoTakesItAway() {
-        // core-20: "+" on the Library tab names an album with no photos in it yet.
+        // core-20: "+" in All albums names an album with no photos in it yet.
         val none = emptyList<com.markfoundry.gallery.data.MediaItem>()
         assertEquals("New album", AlbumText.suggestName(none, VirtualAlbums(), zone, Locale.ENGLISH))
         val (albums, change) = VirtualAlbums().create("a", "Goa trip", none, 5)

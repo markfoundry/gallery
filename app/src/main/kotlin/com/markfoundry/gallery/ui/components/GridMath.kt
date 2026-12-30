@@ -30,6 +30,17 @@ object GridMath {
         }
     }
 
+    /** True once a finger has moved ([dx], [dy]) further than [slop] from where it pressed: a drag, not a waver. */
+    fun pastSlop(dx: Float, dy: Float, slop: Float): Boolean = dx * dx + dy * dy > slop * slop
+
+    /**
+     * One drag-select auto-scroll step of [delta] pixels from [scrollPx]: forward never past [endPx]
+     * ([GridOrder.autoScrollEnd]), so a finger held at the bottom edge never runs the grid on into what follows the
+     * photos (the Photos tab's Albums). Backward stops at the grid's own top.
+     */
+    fun autoScrollStep(delta: Float, scrollPx: Int, endPx: Int): Float =
+        if (delta > 0f) min(delta, (endPx - scrollPx).coerceAtLeast(0).toFloat()) else delta
+
     /**
      * Drag-select: the items from [anchor] to [current] (either direction) are added to, or removed from,
      * the selection as it was when the drag started ([base]). Recomputing from [base] each time means

@@ -143,6 +143,9 @@ class ClusterLevel internal constructor(
     /** The cluster in cell [key], or -1 when that cell holds no photo now. */
     fun indexOfKey(key: Long): Int = lowerBound(key).takeIf { it < keys.size && keys[it] == key } ?: -1
 
+    /** The cluster a photo at [lat], [lon] is in (the cell it would be grouped into), or -1 when that cell holds no photo now. */
+    fun indexAt(lat: Float, lon: Float): Int = indexOfKey(cellKey(lat, lon, cellDeg, cols))
+
     /** The smallest box holding the photos of [cluster]. */
     fun bounds(cluster: Int): GeoBounds {
         var west = Float.MAX_VALUE
@@ -193,6 +196,14 @@ class ClusterLevel internal constructor(
     }
 }
 
+/** The number of the cell, in a world grid of [cols] columns of [cellDeg] degrees, that holds [lat], [lon]: one rule for grouping and for looking a place up. */
+private fun cellKey(lat: Float, lon: Float, cellDeg: Double, cols: Long): Long {
+    val rows = max(1L, cols / 2)
+    val row = floor((lat + 90.0) / cellDeg).toLong().coerceIn(0L, rows - 1)
+    val col = floor((lon + 180.0) / cellDeg).toLong().coerceIn(0L, cols - 1)
+    return row * cols + col
+}
+
 /**
  * Photos grouped by zoom. Level z cuts the world into 2^z columns, so a cell is 360 / 2^z degrees wide and every cell of
  * level z is four of level z + 1 (clusters only merge as the view zooms out). A level is built the first time the view
@@ -224,14 +235,9 @@ class MapClusters(val points: MapPoints, private val onBuild: (z: Int) -> Unit =
         val n = points.size
         require(n < (1 shl IDX_BITS)) { "too many photos for one map: $n" }
         val cols = 1L shl z
-        val rows = max(1L, cols / 2)
         val cell = cellDeg(z)
         val packed = LongArray(n)
-        for (i in 0 until n) {
-            val row = floor((points.lat[i] + 90.0) / cell).toLong().coerceIn(0L, rows - 1)
-            val col = floor((points.lon[i] + 180.0) / cell).toLong().coerceIn(0L, cols - 1)
-            packed[i] = ((row * cols + col) shl IDX_BITS) or i.toLong()
-        }
+        for (i in 0 until n) packed[i] = (cellKey(points.lat[i], points.lon[i], cell, cols) shl IDX_BITS) or i.toLong()
         packed.sort()
         var groups = 0
         var previous = -1L

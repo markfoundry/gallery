@@ -25,7 +25,6 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -41,7 +40,6 @@ import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextLayoutResult
-import androidx.compose.ui.text.drawText
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.LayoutDirection
@@ -81,16 +79,9 @@ private val OpenRingSize = 20.dp
 private val OpenRingStroke = 2.dp
 private val OpenRingOutline = 1.dp
 private val OpenRingShade = Color.Black.copy(alpha = 0.25f)
-private val LeadScrim = Color.Black.copy(alpha = 0.62f)
-/** The lead photo's text inset; the grid measures the text to fit inside it. */
-internal val LEAD_PAD = 14.dp
-private val LeadPadBottom = 10.dp
 
 /** Thumbnails that were not already in memory fade in this fast (design 2.9); cached ones appear at once. */
 private const val THUMB_FADE_MS = 120
-
-/** The text drawn on a Magazine lead photo, laid out by the grid. */
-internal class LeadText(val layout: TextLayoutResult)
 
 /**
  * What every tile of one grid shares, built once per grid (docs/PERFORMANCE.md, round 4): composing a tile then
@@ -171,7 +162,6 @@ internal fun MediaTile(
     selected: Boolean,
     badges: TileBadges,
     duration: TextLayoutResult?,
-    lead: LeadText?,
     shared: TileShared,
     modifier: Modifier = Modifier,
     // statsblur: the item's folder is blurred (docs/PRIVATE-BLUR.md), so its thumbnail is the blurred tile.
@@ -263,7 +253,6 @@ internal fun MediaTile(
         .drawWithContent {
             drawContent()
             val full = Rect(Offset.Zero, size)
-            if (lead != null) drawLead(lead)
             val h = heart.value
             drawTileBadges(full, badges, item.isVideo, h, heartPop(h, reduced), duration, gif = item.mime == "image/gif") // formats
         }
@@ -275,14 +264,6 @@ private fun DrawScope.scaledBox(scale: Float): Rect {
     val w = size.width * scale
     val h = size.height * scale
     return Rect(Offset((size.width - w) / 2, (size.height - h) / 2), Size(w, h))
-}
-
-/** The day on a lead photo: white text on a bottom gradient, black 0 to 62% over the bottom 45% (design 2.9). */
-private fun DrawScope.drawLead(lead: LeadText) {
-    val top = size.height * 0.55f
-    drawRect(Brush.verticalGradient(listOf(Color.Transparent, LeadScrim), startY = top, endY = size.height), topLeft = Offset(0f, top))
-    val h = lead.layout.size.height
-    drawText(lead.layout, topLeft = Offset(LEAD_PAD.toPx(), size.height - LeadPadBottom.toPx() - h))
 }
 
 /**

@@ -104,20 +104,22 @@ class GridGeometryTest {
     }
 
     @Test
-    fun aLeadPhotoTakesTheFirstLineOfEverySectionAtThreeToTwo() {
-        val g = GridGeometry.build(rows, 4, 400, 0, header, lead = true)
-        // Lines: header, lead, 4 tiles, header, lead, 1 tile.
-        assertEquals(listOf(0, 1, 2, 2, 2, 2, 3, 4, 5), (0 until g.rowCount).map { g.line(it) })
-        assertTrue(g.isLead(1))
-        assertTrue(g.isLead(7))
-        assertTrue(!g.isLead(2))
-        assertEquals(4, g.span(1))
-        assertEquals(267, g.height(1))
-        // Item indices are unchanged by the layout.
-        assertEquals(listOf(-1, 0, 1, 2, 3, 4, -1, 5, 6), (0 until g.rowCount).map { g.itemIndex(it) })
-        // Without headers there is no lead.
-        val plain = GridGeometry.build(rows.filterIsInstance<Row.Tile>(), 4, 400, 0, header, lead = true)
-        assertTrue((0 until plain.rowCount).none { plain.isLead(it) })
+    fun theFirstTileAfterAHeaderIsAnOrdinaryCellAtAnyColumnCount() {
+        // Only headers (and the top content) take a whole line: every tile is one cell wide and one cell high, right after a header too.
+        for (columns in 2..6) {
+            val g = GridGeometry.build(rows, columns, 600, 0, header)
+            val cell = 600 / columns
+            for (row in 0 until g.rowCount) {
+                if (g.isHeader(row)) {
+                    assertEquals("header $row at $columns columns", columns, g.span(row))
+                } else {
+                    assertEquals("tile $row at $columns columns", 1, g.span(row))
+                    assertEquals("tile $row at $columns columns", cell, g.height(row))
+                }
+            }
+            // The first tile of the second section starts that section's own line, directly under its header.
+            assertEquals(g.topOf(6) + header, g.topOf(7))
+        }
     }
 
     @Test
@@ -133,6 +135,60 @@ class GridGeometryTest {
         assertEquals(0, g.firstItemFrom(0))
         assertEquals(-1, g.headerFor(0))
         assertEquals(1, g.nextHeader(0))
+    }
+
+    @Test
+    fun endContentIsTheLastLineWithItsMeasuredHeight() {
+        val withEnd = rows + Row.End
+        val g = GridGeometry.build(withEnd, 4, 400, 0, header, endPx = 300)
+        val last = withEnd.lastIndex
+        assertEquals(300, g.height(last))
+        assertEquals(4, g.span(last))
+        assertTrue(g.isHeader(last))
+        assertEquals(-1, g.itemIndex(last))
+        // Header B at 300, its tiles at 400, then the end content.
+        assertEquals(500, g.topOf(last))
+        assertEquals(800, g.contentHeight)
+        // The scroller's item at the very end is still the last photo.
+        assertEquals(6, g.itemAt(g.maxScroll(150)))
+    }
+
+    @Test
+    fun theEndContentEndsTheLastSectionSoItsHeaderIsPushedOffAndThenNotPinned() {
+        val g = GridGeometry.build(rows + Row.End, 4, 400, 0, header, endPx = 400)
+        // Header B 300..400, its tiles 400..500, the end content 500..900.
+        assertEquals(6, g.pinnedHeader(7, 10))
+        assertEquals(0, g.pinnedPush(6, 7, 0, header))
+        // 450 scrolled: the end content's top is 50 px below the content top, so B shows only its bottom 50 px.
+        assertEquals(-50, g.pinnedPush(6, 7, 50, header))
+        // The end content at the top: nothing is pinned over it.
+        assertEquals(-1, g.pinnedHeader(9, 0))
+        assertEquals(-1, g.pinnedHeader(9, 120))
+        // Bottom-up the top content (the memory strip) comes between the newest section and the end content: it
+        // pushes the newest header off the same way, and nothing is pinned over it.
+        val up = GridGeometry.build(rows + Row.Top + Row.End, 4, 400, 0, header, topPx = 100, endPx = 400)
+        assertEquals(6, up.pinnedHeader(7, 10))
+        assertEquals(-50, up.pinnedPush(6, 7, 50, header))
+        assertEquals(-1, up.pinnedHeader(9, 0))
+        assertEquals(-1, up.pinnedHeader(9, 50))
+        assertEquals(-1, up.pinnedHeader(10, 0))
+        // Top-down the top content comes before the first header and ends nothing.
+        val down = GridGeometry.build(listOf<Row>(Row.Top) + rows + Row.End, 4, 400, 0, header, topPx = 100, endPx = 400)
+        assertEquals(7, down.pinnedHeader(8, 10))
+        assertEquals(-1, down.pinnedHeader(10, 0))
+    }
+
+    @Test
+    fun theBodyEndsAboveTheEndContentWhenItIsLast() {
+        // Header B 300..400, its tiles 400..500, the top content 500..600, the end content 600..1000.
+        val up = GridGeometry.build(rows + Row.Top + Row.End, 4, 400, 0, header, topPx = 100, endPx = 400)
+        assertEquals(600, up.bodyBottom)
+        assertEquals(1_000, up.contentHeight)
+        assertEquals(500, GridGeometry.build(rows + Row.End, 4, 400, 0, header, endPx = 400).bodyBottom)
+        // Without end content, or with it anywhere but last, the body is the whole content.
+        val plain = GridGeometry.build(rows, 4, 400, 0, header)
+        assertEquals(plain.contentHeight, plain.bodyBottom)
+        assertEquals(0, GridGeometry.build(listOf<Row>(Row.End), 4, 400, 0, header, endPx = 400).bodyBottom)
     }
 
     @Test
@@ -209,10 +265,8 @@ class GridGeometryTest {
     fun fiftyThousandItemsBuildFast() {
         val lib = syntheticLibrary(50_000)
         val r = Grouping.rows(lib, Granularity.DAY, ZoneId.of("UTC"), Locale.ENGLISH, 0)
-        for (lead in listOf(false, true)) {
-            val best = bestTimeMs { GridGeometry.build(r, 4, 1080, 4, 140, aspect = 0.75f, lead = lead) }
-            assertTrue("lead=$lead took $best ms", best < 300)
-        }
+        val best = bestTimeMs { GridGeometry.build(r, 4, 1080, 4, 140, aspect = 0.75f) }
+        assertTrue("build took $best ms", best < 300)
         val g = GridGeometry.build(r, 4, 1080, 4, 140)
         val lookups = bestTimeMs {
             for (i in 0..10_000) {

@@ -29,7 +29,7 @@ import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material.icons.outlined.Palette
 import androidx.compose.material.icons.outlined.PhotoAlbum
-import androidx.compose.material.icons.outlined.PushPin
+import androidx.compose.material.icons.outlined.ViewCarousel
 import androidx.compose.material.icons.outlined.RemoveCircleOutline
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.SearchOff
@@ -225,6 +225,9 @@ fun AlbumDetailScreen(
                             scroll = scroll,
                             subtitle = Albums.detailLine(album, title = prefs.nameOf(album)),
                             subtitleFade = rememberSubtitleFade(grid),
+                            // U05: the summary opens the figures behind it (path, count, size, newest and oldest).
+                            onSubtitle = { dialog = DetailDialog.DETAILS },
+                            onSubtitleLabel = if (own) "Album details" else "Folder details",
                             actions = {
                                 ToolbarIconButton(ToolbarAction("Search in album", Icons.Outlined.Search, { searching = true }))
                                 AlbumMenu(
@@ -346,6 +349,7 @@ fun AlbumDetailScreen(
                 onBack()
             }
         }
+        DetailDialog.DETAILS -> if (album != null) FolderDetailsDialog(album, prefs.nameOf(album), createdMs = ownAlbums.byKey(albumKey)?.createdMs) { dialog = null }
         DetailDialog.SORT -> ChoiceDialog(
             "Sort by", AlbumSortChoices, gridSettings.sortKey to gridSettings.sortDescending, onDismiss = { dialog = null },
         ) { (key, descending) ->
@@ -364,7 +368,7 @@ fun AlbumDetailScreen(
     }
 }
 
-private enum class DetailDialog { SORT, GROUP, LOOK, RENAME, DELETE }
+private enum class DetailDialog { SORT, GROUP, LOOK, RENAME, DELETE, DETAILS }
 
 /** How long an emptied album waits before it checks for a snackbar and goes back. */
 private const val EMPTY_POP_DELAY_MS = 400L
@@ -391,7 +395,7 @@ private fun AlbumMenu(
             val entries = listOfNotNull(
                 Triple("Sort by...", Icons.AutoMirrored.Outlined.Sort, onSort),
                 Triple("Group by...", Icons.Outlined.ViewAgenda, onGroup),
-                Triple(if (inRow) "Unpin from Library" else "Pin to Library", Icons.Outlined.PushPin, onToggleRow),
+                Triple(if (inRow) "Remove from Collections row" else "Show in Collections row", Icons.Outlined.ViewCarousel, onToggleRow),
                 Triple("Hide album", Icons.Outlined.VisibilityOff, onHide),
                 if (advanced) Triple("App look for this album...", Icons.Outlined.Palette, onLook) else null,
                 if (album.count > 0) Triple("Select", Icons.Outlined.CheckCircle, onSelect) else null,

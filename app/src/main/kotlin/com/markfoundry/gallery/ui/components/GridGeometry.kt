@@ -11,11 +11,11 @@ data class ScrollTarget(val row: Int, val offset: Int)
 /**
  * The pixel layout of the grid, computed up front so the fast scroller, drag-select, pinch zoom and the pinned
  * header can map between rows, lines and pixel offsets without measuring anything. Row indices are the lazy grid's
- * item indices ([Row.Top] included), so there is one index space everywhere.
+ * item indices ([Row.Top] and [Row.End] included), so there is one index space everywhere.
  *
- * `GridCells.Fixed(columns)`: a tile takes one cell, its height the cell width / [aspect] (TALL is 0.75). Headers and
- * [Row.Top] take a whole line of their own height; with [lead] the first tile after each header takes a whole line at
- * 3:2 (Magazine). Offsets exclude the grid's content padding; [widthPx] is the width between the grid edges.
+ * `GridCells.Fixed(columns)`: a tile takes one cell, its height the cell width / [aspect] (TALL is 0.75). Headers,
+ * [Row.Top] and [Row.End] take a whole line of their own height. Offsets exclude the grid's content padding; [widthPx]
+ * is the width between the grid edges.
  */
 class GridGeometry private constructor(
     val columns: Int,
@@ -29,10 +29,24 @@ class GridGeometry private constructor(
     private val headerRows: IntList,
     /** Total height of all lines and the gaps between them. */
     val contentHeight: Int,
+    /** The [Row.End] line, or -1. */
+    private val endRow: Int = -1,
+    /** The first line after the last section ([Row.Top] in a bottom-up grid, else [Row.End]), or -1: its header stops being pinned there. */
+    private val sectionsEnd: Int = -1,
 ) {
     val rowCount: Int get() = spans.size
     val lineCount: Int get() = lineFirstRow.size
     val headerCount: Int get() = headerRows.size
+
+    /**
+     * The bottom of everything before the end content when [Row.End] is the last line (the Photos tab's Albums after the
+     * photos), else the whole [contentHeight]. A bottom-up grid's newest end is here, with the end content below it.
+     */
+    val bodyBottom: Int = when {
+        endRow < 0 || endRow != spans.size - 1 -> contentHeight
+        endRow == 0 -> 0
+        else -> lineTop[lineOfRow[endRow - 1]] + heights[endRow - 1]
+    }
 
     fun span(row: Int): Int = spans[row]
 
@@ -41,16 +55,13 @@ class GridGeometry private constructor(
 
     fun line(row: Int): Int = lineOfRow[row]
 
-    /** Index into the item list, or -1 for a header or the top content. */
+    /** Index into the item list, or -1 for a header or the top or end content. */
     fun itemIndex(row: Int): Int = itemOfRow[row]
 
     fun rowOfItem(itemIndex: Int): Int = rowOfItemIndex[itemIndex]
 
-    /** A header or the top content: anything that is not a tile. */
+    /** A header or the top or end content: anything that is not a tile. */
     fun isHeader(row: Int): Boolean = itemOfRow[row] < 0
-
-    /** A tile that spans the whole line (the Magazine lead photo). */
-    fun isLead(row: Int): Boolean = itemOfRow[row] >= 0 && spans[row] == columns && columns > 1
 
     /** Top of [row]'s line, from the top of the content. */
     fun topOf(row: Int): Int = lineTop[lineOfRow[row]]
@@ -66,20 +77,24 @@ class GridGeometry private constructor(
 
     /**
      * The header to pin at the top when scrolled to ([firstVisibleRow], [offset]): the current section's header once
-     * it has started to scroll away, else -1 (no headers, above the first, or the real header still at the very top).
+     * it has started to scroll away, else -1 (no headers, above the first, the real header still at the very top, or
+     * the top or end content after the last section at the top).
      */
     fun pinnedHeader(firstVisibleRow: Int, offset: Int): Int {
         if (rowCount == 0) return -1
         val first = firstVisibleRow.coerceIn(0, rowCount - 1)
         val h = headerFor(first)
+        if (h >= 0 && h < sectionsEnd && first >= sectionsEnd) return -1
         return if (h >= 0 && scrollOf(first, offset) > topOf(h)) h else -1
     }
 
-    /** 0, or how far up (negative) the next section's header pushes the [pinned] one of [headerPx] height. */
+    /**
+     * 0, or how far up (negative) the next section's header pushes the [pinned] one of [headerPx] height. After the
+     * last section what follows it (the top or end content) pushes it the same way.
+     */
     fun pinnedPush(pinned: Int, firstVisibleRow: Int, offset: Int, headerPx: Int): Int {
         if (pinned < 0) return 0
-        val next = nextHeader(pinned)
-        if (next < 0) return 0
+        val next = nextHeader(pinned).takeIf { it >= 0 } ?: sectionsEnd.takeIf { it > pinned } ?: return 0
         return minOf(0, topOf(next) - scrollOf(firstVisibleRow, offset) - headerPx)
     }
 
@@ -178,17 +193,14 @@ class GridGeometry private constructor(
     }
 
     companion object {
-        /** Width over height of a lead photo. */
-        private const val LEAD_ASPECT = 1.5f
-
         val EMPTY = build(emptyList(), 4, 1, 0, 1)
 
         /** Width of one cell when [columns] cells and the gaps between them share [widthPx]. */
         fun cellPx(widthPx: Int, columns: Int, gapPx: Int): Int = ((widthPx - gapPx * (columns - 1)) / columns).coerceAtLeast(1)
 
         /**
-         * [headerPx] is the height of every header (one style per grid), [topPx] that of [Row.Top] (measured), [aspect]
-         * the tiles' width over height.
+         * [headerPx] is the height of every header (one style per grid), [topPx] that of [Row.Top] and [endPx] that of
+         * [Row.End] (measured), [aspect] the tiles' width over height.
          */
         fun build(
             rows: List<Row>,
@@ -198,7 +210,7 @@ class GridGeometry private constructor(
             headerPx: Int,
             topPx: Int = 0,
             aspect: Float = 1f,
-            lead: Boolean = false,
+            endPx: Int = 0,
         ): GridGeometry {
             val n = rows.size
             val cols = columns.coerceAtLeast(1)
@@ -216,7 +228,6 @@ class GridGeometry private constructor(
 
             val cell = cellPx(width, cols, gapPx)
             val tile = (cell / aspect.coerceIn(0.25f, 4f)).roundToInt().coerceAtLeast(1)
-            val leadHeight = (width / LEAD_ASPECT).roundToInt().coerceAtLeast(1)
 
             fun wholeLine(row: Int, height: Int) {
                 spans[row] = cols
@@ -228,25 +239,30 @@ class GridGeometry private constructor(
 
             var item = 0
             var r = 0
+            var endRow = -1
+            var sectionsEnd = -1
             while (r < n) {
                 val current = rows[r]
                 if (current !is Row.Tile) {
-                    wholeLine(r, if (current is Row.Top) topPx.coerceAtLeast(0) else headerPx)
+                    val height = when (current) {
+                        Row.Top -> topPx.coerceAtLeast(0)
+                        Row.End -> endPx.coerceAtLeast(0)
+                        else -> headerPx
+                    }
+                    wholeLine(r, height)
                     itemOfRow[r] = -1
                     if (current is Row.Header) headers.add(r)
+                    if (current is Row.End && endRow < 0) endRow = r
+                    // Top content after a section (bottom-up) ends the sections as the end content does.
+                    if (sectionsEnd < 0 && (current is Row.End || current is Row.Top && headers.isNotEmpty())) sectionsEnd = r
                     r++
                     continue
                 }
                 // A run of tiles up to the next header.
                 var end = r
                 while (end < n && rows[end] is Row.Tile) end++
-                var start = r
-                if (lead && cols > 1 && r > 0 && rows[r - 1] is Row.Header) {
-                    wholeLine(r, leadHeight)
-                    start = r + 1
-                }
-                for (k in 0 until end - start) {
-                    val row = start + k
+                for (k in 0 until end - r) {
+                    val row = r + k
                     if (k % cols == 0) {
                         lineFirst.add(row)
                         lineHeight.add(tile)
@@ -270,7 +286,7 @@ class GridGeometry private constructor(
                 tops[l] = y
                 y += lineHeight[l] + if (l < lines - 1) gapPx else 0
             }
-            return GridGeometry(cols, spans, heights, lineOfRow, lineFirst, tops, itemOfRow, rowOfItem, headers, y)
+            return GridGeometry(cols, spans, heights, lineOfRow, lineFirst, tops, itemOfRow, rowOfItem, headers, y, endRow, sectionsEnd)
         }
     }
 }

@@ -103,7 +103,7 @@ fun HiddenAlbumsScreen(vm: LibraryViewModel, onOpenAlbum: (key: String) -> Unit,
                                 store.update { it.unhide(album.key) }
                                 scope.launch {
                                     snackbar.currentSnackbarData?.dismiss()
-                                    val r = snackbar.showSnackbar("$name is back in Library", actionLabel = "Undo", duration = SnackbarDuration.Long)
+                                    val r = snackbar.showSnackbar("$name is back in Albums", actionLabel = "Undo", duration = SnackbarDuration.Long)
                                     if (r == SnackbarResult.ActionPerformed) store.update { it.restore(album.key, before) }
                                 }
                             },

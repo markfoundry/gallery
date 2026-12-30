@@ -53,6 +53,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
@@ -74,6 +75,7 @@ import com.markfoundry.gallery.ui.albums.barClearance
 import com.markfoundry.gallery.ui.albums.bleedHorizontally
 import com.markfoundry.gallery.ui.albums.itemMotion
 import com.markfoundry.gallery.ui.components.IconWell
+import com.markfoundry.gallery.ui.components.LocalHaptics
 import com.markfoundry.gallery.ui.components.dot.AssistChip
 import com.markfoundry.gallery.ui.components.dot.DotHeading
 import com.markfoundry.gallery.ui.components.dot.DropdownMenu
@@ -276,6 +278,11 @@ private fun ChipScroller(content: @Composable () -> Unit) {
 @Composable
 private fun RecentChip(query: String, onClick: () -> Unit, onRemove: () -> Unit) {
     var menu by remember { mutableStateOf(false) }
+    val haptics = LocalHaptics.current
+    val openMenu = {
+        haptics.perform(HapticFeedbackType.LongPress)
+        menu = true
+    }
     val interaction = remember { MutableInteractionSource() }
     val dot = LocalUiStyle.current.isDot
     Box {
@@ -290,7 +297,7 @@ private fun RecentChip(query: String, onClick: () -> Unit, onRemove: () -> Unit)
                         Modifier.border(OrganizeSizes.hairline, MaterialTheme.colorScheme.outlineVariant, GalleryShape.m)
                     },
                 )
-                .combinedClickable(interaction, ripple(), role = Role.Button, onClick = onClick, onLongClick = { menu = true }, onLongClickLabel = "Remove")
+                .combinedClickable(interaction, ripple(), role = Role.Button, onClick = onClick, onLongClick = openMenu, onLongClickLabel = "Remove", hapticFeedbackEnabled = false)
                 .padding(horizontal = Spacing.sm),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(Spacing.s),

@@ -153,7 +153,7 @@ fun AlbumHubSheets(hub: AlbumHub, vm: LibraryViewModel) {
             dismissButton = { TextButton(onClick = { hub.ask = null }) { Text(dotCase("Cancel")) } },
         )
         is AlbumAsk.MergePick -> {
-            // The user's albums most recently used first, as "Add to album" lists them; folders as the Library has them.
+            // The user's albums most recently used first, as "Add to album" lists them; folders as Albums has them.
             val all = remember(folders, hub.mine, albums) {
                 val shown = hub.mine.orEmpty().associateBy { it.key }
                 folders + albums.recentFirst().mapNotNull { shown[it.key] }

@@ -182,7 +182,7 @@ data class CleanupState(
     val error: String? = null,
 ) {
     /**
-     * The status line of the Library's Cleanup tool card (5.16): "6.2 GB found" (the overview headline's default
+     * The status line of the Utilities Cleanup tool card (5.16): "6.2 GB found" (the overview headline's default
      * selection), "2.1 GB to review" when nothing is pre-selected, "Nothing to clean", "Checking...", or null before the
      * first analysis.
      */

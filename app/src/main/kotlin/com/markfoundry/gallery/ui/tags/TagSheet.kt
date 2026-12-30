@@ -80,7 +80,7 @@ import kotlinx.coroutines.withContext
  * Tags, rating and colour label for one photo or many (the Info sheet's "Add tag", the selection's Tag). Every tap
  * applies at once; a tag row is a check for one photo and, for many, all / some / none ("mixed"): tapping adds it to every
  * photo unless all have it already, then it comes off every photo ([TagSheetLogic]). The field filters the tags and, for a
- * name that is new, offers to create it (and put it on every photo). Deleting a tag is in Library > Tags, never here.
+ * name that is new, offers to create it (and put it on every photo). Deleting a tag is in Utilities > Tags, never here.
  * [onDismiss] says whether anything changed (the selection then ends).
  */
 @OptIn(ExperimentalMaterial3Api::class)

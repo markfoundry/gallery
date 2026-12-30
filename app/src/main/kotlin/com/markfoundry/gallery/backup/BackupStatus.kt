@@ -16,7 +16,7 @@ import com.markfoundry.gallery.domain.SizeFormat
 import java.time.ZoneId
 import java.util.Locale
 
-/** Where a backup stands, for the Library card and the backup page: nothing here touches the drive. */
+/** Where a backup stands, for the Utilities card and the backup page: nothing here touches the drive. */
 data class BackupOverview(
     val configured: Boolean,
     val destName: String = "",
@@ -49,7 +49,7 @@ object BackupStatus {
 
     /**
      * Blocking (a ledger query): call it off the main thread. [checkDrive]: also look in the drive's folders for each copy
-     * the ledger knows, so a copy deleted there counts as not backed up (the backup page); the Library card counts by the
+     * the ledger knows, so a copy deleted there counts as not backed up (the backup page); the Utilities card counts by the
      * ledger alone, since it must not wake a drive. Null when the ledger cannot be read (a full phone, a damaged file).
      */
     fun read(context: Context, config: BackupConfig, items: List<MediaItem>, checkDrive: Boolean = false): BackupOverview? {
@@ -117,7 +117,7 @@ object BackupStatus {
         }
     }
 
-    /** The short line on the Library's "Back up" tool card: a count leads, so the Dot form can show it as a number. */
+    /** The short line on the Utilities "Back up" tool card: a count leads, so the Dot form can show it as a number. */
     fun toolLine(o: BackupOverview, locale: Locale = Locale.getDefault()): String = when {
         !o.configured -> TOOL_NOT_SET_UP
         o.heldByVault -> "Waiting for the Vault"

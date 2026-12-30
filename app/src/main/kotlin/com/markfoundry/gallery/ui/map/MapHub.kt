@@ -74,7 +74,7 @@ internal object MapHub {
 
     private val lock = Any()
 
-    /** How many screens use the map's data right now (the Library's card, the Map screen). */
+    /** How many screens use the map's data right now (the Utilities card, the Map screen). */
     private var users = 0
 
     /** The newest build in this process: a screen that opens while another is open starts from it instead of from nothing. */
@@ -107,7 +107,7 @@ internal object MapHub {
 /**
  * The map's data for this screen: null until the library and the saved places are read, then the latest [MapData],
  * rebuilt off the main thread when the library, hidden albums or places change. [read] starts the place index on the
- * photos it has not read yet (the Map screen does; the Library card only shows what is known). Also notices the location
+ * photos it has not read yet (the Map screen does; the Utilities card only shows what is known). Also notices the location
  * permission being granted or taken away while the app was in the background.
  */
 @Composable

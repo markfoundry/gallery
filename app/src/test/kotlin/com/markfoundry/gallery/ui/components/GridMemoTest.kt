@@ -12,8 +12,12 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotSame
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 
 /** The holders that keep a large library's grid work across screens (docs/PERFORMANCE.md). */
 class GridMemoTest {
@@ -103,5 +107,47 @@ class GridMemoTest {
         assertEquals(2, runs)
         sum(a.toList().also { }, b, stamp = 1)
         assertEquals(3, runs)
+    }
+
+    @Test
+    fun lastResultPeeksWithoutComputing() {
+        var runs = 0
+        val sum = LastResult<List<Int>, List<Int>, Int> { a, b -> runs++; a.sum() + b.sum() }
+        val a = listOf(1, 2)
+        val b = listOf(3)
+        assertNull(sum.peek(a, b))
+        assertEquals(0, runs)
+        sum(a, b, stamp = 7)
+        assertEquals(6, sum.peek(a, b, stamp = 7))
+        // Another list, another stamp: nothing kept for it, and still nothing computed.
+        assertNull(sum.peek(a.toList(), b, stamp = 7))
+        assertNull(sum.peek(a, b, stamp = 8))
+        assertEquals(1, runs)
+    }
+
+    @Test
+    fun lastResultPeeksWhileAnotherThreadIsComputing() {
+        val started = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val sum = LastResult<List<Int>, List<Int>, Int> { a, b ->
+            if (a.size > 1) {
+                started.countDown()
+                release.await()
+            }
+            a.sum() + b.sum()
+        }
+        val a = listOf(1)
+        val b = listOf(3)
+        sum(a, b)
+        val pool = Executors.newFixedThreadPool(2)
+        try {
+            pool.submit { sum(listOf(5, 6), b) }
+            assertTrue(started.await(5, TimeUnit.SECONDS))
+            // The main thread asks while the long count holds the lock: it gets the kept answer, not a wait.
+            assertEquals(4, pool.submit<Int?> { sum.peek(a, b) }.get(2, TimeUnit.SECONDS))
+        } finally {
+            release.countDown()
+            pool.shutdown()
+        }
     }
 }

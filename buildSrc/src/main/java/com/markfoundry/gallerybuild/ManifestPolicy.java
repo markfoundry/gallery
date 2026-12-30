@@ -37,7 +37,7 @@ public final class ManifestPolicy {
             "android.permission.INTERNET", "android.permission.ACCESS_NETWORK_STATE",
             // Vault fingerprint unlock.
             "android.permission.USE_BIOMETRIC",
-            // Library > Audio, asked for only when it opens (formats).
+            // Utilities > Audio, asked for only when it opens (formats).
             "android.permission.READ_MEDIA_AUDIO");
 
     /** Permissions that must never be in the release manifest, whoever adds them. */

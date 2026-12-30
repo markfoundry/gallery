@@ -26,7 +26,7 @@ and the picker read it; `FormatSupportTest` pins it.
   DNG, TIFF, ICO and BMP included; MOV and 3GP as `video/mp4`). The untyped half
   matters on phones whose MediaStore leaves a new format untyped and on Android versions that relax that rule; where
   there are none it costs one small query a minute.
-- **Library > Audio** lists `MediaStore.Audio` (music, recordings, voice notes), newest first, after
+- **Utilities > Audio** lists `MediaStore.Audio` (music, recordings, voice notes), newest first, after
   `READ_MEDIA_AUDIO` is granted (asked for the first time Audio is opened).
 - **Open with** (ACTION_VIEW of `image/*`, `video/*`, `audio/*`, `application/ogg`; `content:` and `file:`) and
   **share-in** (SEND, SEND_MULTIPLE of photos and videos) open what was handed over; **GET_CONTENT and PICK** make
@@ -97,7 +97,7 @@ soon as they are known). Grid thumbnails are Android's own; where it makes none 
 
 ## Audio
 
-Never in the Photos grid (an MP3 in `Pictures` stays out of it on the emulator). Library > Audio lists every file
+Never in the Photos grid (an MP3 in `Pictures` stays out of it on the emulator). Utilities > Audio lists every file
 MediaStore types as audio and plays it in the app's audio player (media3): play and pause, seek, back and forward
 10 s, speed 0.5x to 2x, loop; it stops when the screen closes and pauses when the app goes to the background. Info
 shows format, length, bit rate, size, artist and album when known, the file name and its folder. "Open with" of one

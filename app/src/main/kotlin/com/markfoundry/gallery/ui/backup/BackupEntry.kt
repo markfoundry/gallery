@@ -71,6 +71,7 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.toggleableState
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.state.ToggleableState
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.LifecycleResumeEffect
@@ -623,10 +624,10 @@ private fun BackupPage(
                         if (isCloud) {
                             "Photos and videos are encrypted on this phone, then sent on an unmetered network (usually Wi-Fi) to the bucket you chose, and only while you allow it. " +
                                 "${CloudText.WHAT_GOES_WITH_THEM} ${CloudText.WHAT_READING_SHOWS} Neither backup deletes anything from the phone, and this one never deletes anything from the bucket. " +
-                                "Taking backed-up photos off the phone is a separate step, Library > Cleanup > Free up space, which works with a drive backup for now."
+                                "Taking backed-up photos off the phone is a separate step, Utilities > Cleanup > Free up space, which works with a drive backup for now."
                         } else {
                             "Backup copies go only to the folder, drive or bucket you choose. Nothing is sent anywhere else. " +
-                                "Neither backup deletes anything from the phone. Taking backed-up photos off the phone is a separate step for drive backups, Library > Cleanup > Free up space, " +
+                                "Neither backup deletes anything from the phone. Taking backed-up photos off the phone is a separate step for drive backups, Utilities > Cleanup > Free up space, " +
                                 "which you start yourself and which moves them to Trash first."
                         },
                         style = MaterialTheme.typography.bodySmall,
@@ -848,7 +849,7 @@ private fun StatusCard(
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Spacing.sm)) {
                     IconWell(if (config.isCloud) Icons.Outlined.Cloud else Icons.Outlined.Backup, tone = WellTone.PRIMARY)
                     Column(Modifier.weight(1f)) {
-                        Text(config.destName.ifBlank { "Backup" }, style = MaterialTheme.typography.titleMedium, maxLines = 1)
+                        Text(config.destName.ifBlank { "Backup" }, style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
                         Text(
                             if (config.isCloud) BackupPageText.cloudDestination(hasKey, cloud.allowed, cloud.chargingOnly) else BackupPageText.destination(dest.state, dest.freeBytes),
                             style = MaterialTheme.typography.bodyMedium,

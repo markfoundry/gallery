@@ -1,6 +1,7 @@
 package com.markfoundry.gallery.ui.viewer
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -9,6 +10,16 @@ class ViewerMathTest {
     private val h = 2000f
     private val dismissPx = 300f
     private val flingPx = 2500f
+
+    @Test
+    fun detailsComesBackAtTheHeightItHadAndNotAtAllWhenItWasClosed() {
+        // A page opened over the viewer saves the detent as its ordinal; Back restores it (a person's page, U07).
+        assertEquals(SheetMath.Detent.HALF, SheetMath.comeBackTo(SheetMath.Detent.HALF.ordinal))
+        assertEquals(SheetMath.Detent.FULL, SheetMath.comeBackTo(SheetMath.Detent.FULL.ordinal))
+        assertNull(SheetMath.comeBackTo(SheetMath.Detent.CLOSED.ordinal))
+        assertNull(SheetMath.comeBackTo(-1))
+        assertNull(SheetMath.comeBackTo(99))
+    }
 
     @Test
     fun onlyDragsSteeperThanSixtyDegreesDismiss() {

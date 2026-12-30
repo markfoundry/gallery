@@ -9,7 +9,7 @@ import java.time.LocalDate
 import java.time.ZoneId
 import java.util.Locale
 
-/** One line of the timeline grid: a section header, a single tile, or the screen's own content above the first section. */
+/** One line of the timeline grid: a section header, a single tile, or the screen's own content above the first section or after the last. */
 sealed interface Row {
     /** Unique within one list: headers use strings, tiles the media id. */
     val key: Any
@@ -37,6 +37,11 @@ sealed interface Row {
     /** The grid's `topContent` (memory strip, banners): a full-width line before everything else. */
     data object Top : Row {
         override val key: Any get() = "top-content"
+    }
+
+    /** The grid's `endContent` (the Photos tab's Albums and Collections): a full-width line after the last photo. */
+    data object End : Row {
+        override val key: Any get() = "end-content"
     }
 
     companion object {
@@ -193,8 +198,8 @@ fun mediaSummary(photos: Int, videos: Int, numbers: java.text.NumberFormat = jav
 data class HeaderText(val title: String, val subtitle: String?, val spoken: String? = null, val now: Boolean = false)
 
 /**
- * The words on section headers for each style of design section 3, and on a Magazine lead photo. Built once per
- * row list (it fixes "today"); every call formats one visible header, so it costs nothing at 50,000 items.
+ * The words on section headers for each style of design section 3. Built once per row list (it fixes "today"); every
+ * call formats one visible header, so it costs nothing at 50,000 items.
  * STANDARD: "Today" + "Thu, 24 Dec" (the full date only under a relative title). COMPACT: "24 Dec 2026" + the count.
  * LARGE: "December" (this year) or the standard title, + "212 photos, 9 videos". OVERLINE: the standard title in capitals.
  * DOT (DESIGN-DOT 4): "24 DEC" (other years "24 DEC 25") + "TODAY / 14" or "WED / 31"; months "DEC 2026", years
@@ -213,8 +218,6 @@ class SectionText(
     private val dayCompact = DatePatterns.formatter(DateSkeleton.DAY_MONTH_YEAR, locale)
     private val monthName = DatePatterns.formatter(DateSkeleton.MONTH_LONG, locale)
     private val monthYear = DatePatterns.formatter(DateSkeleton.MONTH_YEAR_LONG, locale)
-    private val dayLong = DatePatterns.formatter(DateSkeleton.WEEKDAY_DAY_MONTH_LONG, locale)
-    private val dayLongYear = DatePatterns.formatter(DateSkeleton.WEEKDAY_DAY_MONTH_YEAR_LONG, locale)
     private val numbers = java.text.NumberFormat.getIntegerInstance(locale)
     private val dotDay = DatePatterns.formatter(DateSkeleton.DAY_MONTH, locale)
     private val dotDayYear = DatePatterns.formatter(DateSkeleton.DAY_MONTH_SHORT_YEAR, locale)
@@ -271,13 +274,6 @@ class SectionText(
     }
 
     private fun items(n: Int) = if (n == 1) "1 item" else "${numbers.format(n)} items"
-
-    /** The day written on a Magazine lead photo taken at [ms]: "Thursday, 24 December" (with the year when not this year). */
-    fun lead(ms: Long): String {
-        if (ms <= 0) return Grouping.UNKNOWN_LABEL
-        val d = Instant.ofEpochMilli(ms).atZone(zone).toLocalDate()
-        return d.format(if (d.year == year) dayLong else dayLongYear)
-    }
 
     /** "212 photos, 9 videos", "1 photo", "3 videos". */
     fun summary(photos: Int, videos: Int): String = mediaSummary(photos, videos, numbers)

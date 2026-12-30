@@ -8,22 +8,24 @@ package com.markfoundry.gallery.data
  * that must also match (an hour, say, for results that depend on the time).
  */
 class LastResult<A : Any, B : Any, R>(private val compute: (A, B) -> R) {
-    private var a: A? = null
-    private var b: B? = null
-    private var stamp = 0L
-    private var result: R? = null
-    private var has = false
+    private class Kept<A, B, R>(val a: A, val b: B, val stamp: Long, val result: R)
+
+    @Volatile
+    private var kept: Kept<A, B, R>? = null
+
+    private fun keptFor(a: A, b: B, stamp: Long) = kept?.takeIf { it.a === a && it.b === b && it.stamp == stamp }
 
     @Synchronized
     operator fun invoke(a: A, b: B, stamp: Long = 0L): R {
-        @Suppress("UNCHECKED_CAST")
-        if (has && a === this.a && b === this.b && stamp == this.stamp) return result as R
+        keptFor(a, b, stamp)?.let { return it.result }
         val r = compute(a, b)
-        this.a = a
-        this.b = b
-        this.stamp = stamp
-        result = r
-        has = true
+        kept = Kept(a, b, stamp, r)
         return r
     }
+
+    /**
+     * The kept result when [a], [b] and [stamp] are the very ones it was worked out for, else null. Never computes
+     * and never waits, so the main thread can ask while another thread works one out.
+     */
+    fun peek(a: A, b: B, stamp: Long = 0L): R? = keptFor(a, b, stamp)?.result
 }

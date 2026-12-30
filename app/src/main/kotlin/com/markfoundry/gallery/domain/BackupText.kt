@@ -5,7 +5,7 @@ import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 
-/** The words of the backup page and the Library card. */
+/** The words of the backup page and the Utilities card. */
 object BackupText {
     private val day = DateTimeFormatter.ofPattern("d MMM yyyy")
 

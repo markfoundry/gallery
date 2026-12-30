@@ -48,7 +48,8 @@ private data class Shown(val depth: Int, val route: String, val gate: Gate) {
  * shows; with the face models missing (this build) an honest "not installed" page does, and nothing is scanned.
  *
  * Routed by the shell at `people` and `people/consent`. [initialPersonId] (and [openReview]) start on a person, for
- * `person/{id}` and `person/{id}/review` (Search opens people that way). [onOpen] is the shell's viewer opener.
+ * `person/{id}` and `person/{id}/review` (Search opens people that way). [onOpen] is the shell's viewer opener. [sayOutside]
+ * shows a message on the shell's host, for a page that closes People itself (its own host goes with it).
  */
 @Composable
 fun PeopleEntry(
@@ -59,6 +60,7 @@ fun PeopleEntry(
     modifier: Modifier = Modifier,
     initialPersonId: Long? = null,
     openReview: Boolean = false,
+    sayOutside: (String) -> Unit = {},
 ) {
     val controller: PeopleController = viewModel()
     // index3: People forgets faces of photos that are gone, so it waits for a read checked against MediaStore.
@@ -88,6 +90,12 @@ fun PeopleEntry(
     fun pop() {
         val next = PeopleStack.pop(stack)
         if (next != null) stack = next else onBack()
+    }
+
+    /** The page's person is gone: say so where Back lands, on People's host or, when this closes People, on the shell's. */
+    fun gone(message: String) {
+        if (PeopleStack.pop(stack) != null) controller.notify(message) else sayOutside(message)
+        pop()
     }
 
     /** "Turn off People" outside Settings: with no face data there is nothing to confirm (design 5.27). */
@@ -177,6 +185,7 @@ fun PeopleEntry(
                                     controller, screen.id, screen.focusName, settings, photos, actions, onOpen,
                                     onReview = { push(PeopleStack.review(screen.id)) },
                                     onBack = ::pop,
+                                    onGone = ::gone,
                                 )
                                 is PeopleStack.Screen.Review -> ReviewScreen(controller, screen.personId, photos, onOpen, onDone = ::pop)
                             }

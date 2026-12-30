@@ -1,6 +1,6 @@
 # Stats ("your library in numbers")
 
-Library > Stats. One screen of cards, all computed on the phone from the library list and cached. Nothing is sent
+Utilities > Stats. One screen of cards, all computed on the phone from the library list and cached. Nothing is sent
 anywhere (there is no network permission).
 
 ## What it shows

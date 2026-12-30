@@ -257,7 +257,7 @@ are hidden at once), and actions `turnOn, notNow, scanNow, pause, setOnlyWhileCh
 rename, merge, notThisPerson, moveToPerson, answer, setHidden (one or many), setCover, removePerson, undo`.
 
 Process-wide: `ml/PeopleRuntime.get(context)`
-- `prefs: PeoplePrefsFile` (`flow`, `value.enabled`): the Library tile reads "Off" from here. Consent stays in
+- `prefs: PeoplePrefsFile` (`flow`, `value.enabled`): the Utilities card reads "Off" from here. Consent stays in
   `people.json` (no-backup folder); `AppSettings.peopleEnabled` remains a hidden, unread registry entry so a
   restored settings file can never turn People on without the consent screen (owner may decide otherwise).
 - `engine: PeopleEngine`, shared by the worker and the screens:
@@ -271,9 +271,9 @@ Process-wide: `ml/PeopleRuntime.get(context)`
 
 Used by other areas (all empty while People is off or its models are missing, and re-read on every change):
 `rememberVisiblePeople()`, `PeopleSearchRow(...)` and `PeopleInSearch.run(...)` (Search start row and
-results by name), `PeopleInPhotoRow(photoId)` (info sheet, display only), `rememberPeopleToolStatus()`
-(Library card line: "8 people", "Scanning 26%", "Models not installed"; wire it as
-`AlbumsTab(..., toolStatus = LibraryToolStatus(people = rememberPeopleToolStatus()))`).
+results by name), `PeopleInPhotoRow(photoId, onOpenPerson)` (info sheet: with `onOpenPerson` each chip opens that person's page; without it, as for a photo in Trash, the row is display only), `rememberPeopleToolStatus()`
+(Utilities card line: "8 people", "Scanning 26%", "Models not installed"; wire it as
+`UtilitiesTab(..., toolStatus = UtilityToolStatus(people = rememberPeopleToolStatus()))`).
 
 Pure pieces worth knowing: `Clusterer` (all grouping rules), `ScanRules.isScannable`, `ScanPlanner.plan`,
 `ScanBanner.of` (banner copy, including a queued "Scan now"), `ScanNotices.of` (notification copy),

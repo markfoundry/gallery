@@ -171,7 +171,7 @@ data class CleanupReport(
     val defaultBytes: Long get() = duplicates.sumOf { it.reclaimBytes }
 
     /**
-     * The overview headline and the Library card (5.34, 5.16): "You could free up to" the default selection. When
+     * The overview headline and the Utilities card (5.34, 5.16): "You could free up to" the default selection. When
      * nothing is pre-selected (no duplicates) it is what there is to review instead, so it never reads "0 B" while
      * screenshots or large files wait.
      */

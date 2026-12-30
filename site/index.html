@@ -17,7 +17,6 @@
   --band: #CC4A1E; --on-band: #FFFFFF; --frame: #1D1B1A; --shadow: rgba(29, 27, 26, .22);
   --sans: system-ui, -apple-system, "Segoe UI", Roboto, "Noto Sans", "Helvetica Neue", Arial, sans-serif;
   --mono: ui-monospace, "SF Mono", Menlo, Consolas, "Roboto Mono", "Noto Sans Mono", monospace;
-  --serif: ui-serif, "Iowan Old Style", Charter, Georgia, "Noto Serif", serif;
 }
 @media (prefers-color-scheme: dark) {
   :root {
@@ -145,10 +144,6 @@ p { margin: 0; }
 .m-compact .mg { grid-template-columns: repeat(5, 1fr); gap: 1px; padding: 0; }
 .m-compact b { font-size: .58rem; padding: .3rem .5rem .25rem; }
 .m-compact b span { font-weight: 400; color: var(--ink2); }
-.m-mag .mg { grid-template-columns: repeat(3, 1fr); gap: 4px; padding-inline: 6px; }
-.m-mag .mg i { aspect-ratio: 3 / 4; border-radius: .5rem; }
-.m-mag .mg .lead-i { grid-column: 1 / -1; aspect-ratio: 3 / 2; }
-.m-mag b { font: 400 1.05rem/1.1 var(--serif); padding: .3rem .55rem .45rem; }
 .m-min .mg { padding: 0; }
 .m-min .mg i { border-radius: 1px; }
 .m-min b { font-size: .5rem; letter-spacing: .14em; color: var(--ink2); padding: .5rem .5rem .4rem; }
@@ -277,7 +272,7 @@ p { margin: 0; }
       </div>
       <p class="note">Early access, version 0.1. Not on an app store yet. Needs Android 11 or newer.</p>
     </div>
-    <div class="phone" role="img" aria-label="The Photos tab: memory cards at the top, then photos under Today and Yesterday, and a floating bar with Photos, Library and Search.">
+    <div class="phone" role="img" aria-label="The Photos tab: memory cards at the top, then photos under Today and Yesterday, and a floating bar with Photos, Utilities and Search.">
       <div class="scr">
         <div class="sb"><span>12:30</span><i></i></div>
         <div class="bar"><b>Photos</b><svg class="ico"><use href="#i-gear"/></svg></div>
@@ -344,7 +339,7 @@ p { margin: 0; }
   <section id="looks" class="sec looks" aria-labelledby="h-looks">
     <div class="wrap lk">
       <div class="lk-t">
-        <h2 id="h-looks">Five looks</h2>
+        <h2 id="h-looks">Four looks</h2>
         <p class="lead">Settings &gt; App look changes the grid, the headers, the bar and the colours in one tap. Change one of a look's settings and it becomes Custom, so your tweaks stay. Light, dark or pure black, seven accent colours (the app opens in Persimmon), or your wallpaper's colours on Android 12 and newer.</p>
         <div class="sw">
           <figure>
@@ -354,10 +349,6 @@ p { margin: 0; }
           <figure>
             <div class="mini m-compact" aria-hidden="true"><b>Today <span>14</span></b><div class="mg"><i class="g3"></i><i class="g9"></i><i class="g2"></i><i class="g12"></i><i class="g6"></i><i class="g1"></i><i class="g14"></i><i class="g4"></i><i class="g7"></i><i class="g10"></i><i class="g13"></i><i class="g5"></i><i class="g8"></i><i class="g11"></i><i class="g2"></i><i class="g9"></i><i class="g3"></i><i class="g6"></i><i class="g12"></i><i class="g1"></i><i class="g4"></i><i class="g10"></i><i class="g7"></i><i class="g14"></i><i class="g5"></i><i class="g13"></i><i class="g8"></i><i class="g2"></i><i class="g11"></i><i class="g6"></i></div></div>
             <figcaption><b>Compact</b><span>More per screen.</span></figcaption>
-          </figure>
-          <figure>
-            <div class="mini m-mag" aria-hidden="true"><b>December</b><div class="mg"><i class="g1 lead-i"></i><i class="g10"></i><i class="g13"></i><i class="g4"></i></div></div>
-            <figcaption><b>Magazine</b><span>Large serif headers, a lead photo.</span></figcaption>
           </figure>
           <figure>
             <div class="mini m-min" aria-hidden="true"><b>TODAY</b><div class="mg"><i class="g8"></i><i class="g2"></i><i class="g14"></i><i class="g10"></i><i class="g4"></i><i class="g12"></i><i class="g6"></i><i class="g3"></i><i class="g13"></i><i class="g9"></i><i class="g1"></i><i class="g7"></i><i class="g5"></i><i class="g11"></i><i class="g2"></i><i class="g8"></i><i class="g10"></i><i class="g4"></i><i class="g3"></i><i class="g14"></i></div></div>
@@ -422,7 +413,7 @@ p { margin: 0; }
         <div>
           <h3>Audio</h3>
           <dl>
-            <dt>Play, in Library &gt; Audio</dt><dd>MP3, M4A, AAC, FLAC, WAV, Ogg, Opus, AMR</dd>
+            <dt>Play, in Utilities &gt; Audio</dt><dd>MP3, M4A, AAC, FLAC, WAV, Ogg, Opus, AMR</dd>
             <dt>Not played</dt><dd>MIDI, WMA</dd>
           </dl>
         </div>

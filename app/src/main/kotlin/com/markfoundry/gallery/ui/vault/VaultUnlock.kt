@@ -70,7 +70,7 @@ import kotlinx.coroutines.withContext
 /**
  * The lock screen (design 5.30): PIN keypad with the fingerprint key, which also opens on its own when fingerprint
  * unlock is on; "Use recovery code"; a lockout after 5 wrong PINs that survives restarts (the engine keeps the
- * count). Close and back return to Library with the vault still locked.
+ * count). Close and back return to the screen it was opened from with the vault still locked.
  */
 @Composable
 internal fun VaultUnlock(controller: VaultController, initial: VaultState.Locked, session: VaultSession, onClose: () -> Unit) {

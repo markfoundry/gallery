@@ -1,5 +1,6 @@
 package com.markfoundry.gallery.ui
 
+import com.markfoundry.gallery.domain.CleanupKind
 import com.markfoundry.gallery.settings.StartTab
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -16,7 +17,8 @@ class RouteTest {
                 "photos", "albums", "search", "settings", "settings/{page}", "album/{key}", "collection/{kind}", "viewer",
                 "editor/{id}", "memories", "memory/{id}", "people", "people/consent", "person/{id}", "person/{id}/review",
                 "vault", "vault/setup", "cleanup", "cleanup/{kind}", "albums/hidden",
-                "map", // worldmap
+                "albums/all", // tabs-a
+                "map", "map/at/{lat}/{lon}", // worldmap
                 "audio", // formats
                 "tags", // tags
                 "stats", // statsblur
@@ -31,9 +33,9 @@ class RouteTest {
 
     @Test
     fun everyRouteIsABuiltScreen() {
-        val built = setOf(Route.PHOTOS, Route.ALBUMS, Route.SEARCH, Route.SETTINGS, Route.ALBUM, Route.COLLECTION, Route.VIEWER, Route.HIDDEN_ALBUMS, Route.SETTINGS_PAGE,
+        val built = setOf(Route.PHOTOS, Route.ALBUMS, Route.SEARCH, Route.SETTINGS, Route.ALBUM, Route.COLLECTION, Route.VIEWER, Route.HIDDEN_ALBUMS, Route.ALL_ALBUMS, Route.SETTINGS_PAGE,
             Route.EDITOR, Route.CLEANUP, Route.CLEANUP_KIND, Route.PEOPLE, Route.PEOPLE_CONSENT, Route.PERSON, Route.PERSON_REVIEW, Route.MEMORIES, Route.MEMORY, Route.VAULT, Route.VAULT_SETUP,
-            Route.MAP, // worldmap
+            Route.MAP, Route.MAP_AT, // worldmap
             Route.AUDIO, // formats
             Route.TAGS, Route.STATS, // tags, statsblur
             Route.DRIVES, Route.BACKUP, // usbbackup
@@ -63,6 +65,26 @@ class RouteTest {
     }
 
     @Test
+    fun allAlbumsIsAScreenOfThePhotosTab() {
+        // See all under the Photos tab's Albums pushes it: the bar keeps Photos lit, and Photos tapped there goes back.
+        assertFalse(Route.isTab(Route.ALL_ALBUMS))
+        assertEquals(Route.PHOTOS, Route.ownerTab(Route.PHOTOS, Route.ALL_ALBUMS))
+        assertEquals(TabStep.POP_TO_ROOT, Route.tabStep(Route.PHOTOS, Route.ALL_ALBUMS, Route.PHOTOS))
+        assertEquals(TabStep.SWITCH, Route.tabStep(Route.ALBUMS, Route.ALL_ALBUMS, Route.PHOTOS))
+    }
+
+    @Test
+    fun aCleanupRouteResolvesBackToItsCategory() {
+        // Stats > Size opens Large files (U06): the path the shell navigates to must be the one the Cleanup route reads back.
+        assertEquals("cleanup/large", Route.cleanup(CleanupKind.LARGE))
+        for (kind in CleanupKind.entries) {
+            val path = Route.cleanup(kind)
+            assertEquals(Route.CLEANUP_KIND.replace("{kind}", kind.route), path)
+            assertEquals(kind, CleanupKind.fromRoute(path.substringAfter("cleanup/")))
+        }
+    }
+
+    @Test
     fun fullScreenRoutesAreTheViewerEditorAndVault() {
         assertTrue(Route.fullScreen.all { it in Route.all })
         for (r in listOf(Route.VIEWER, Route.EDITOR, Route.VAULT, Route.VAULT_SETUP, Route.CLOUD_VIEWER)) assertTrue(r, r in Route.fullScreen)
@@ -84,7 +106,7 @@ class RouteTest {
         // On a screen pushed on that tab (rail): back to its root.
         assertEquals(TabStep.POP_TO_ROOT, Route.tabStep(Route.ALBUMS, Route.ALBUM, Route.ALBUMS))
         assertEquals(TabStep.POP_TO_ROOT, Route.tabStep(Route.PHOTOS, Route.SETTINGS, Route.PHOTOS))
-        // Another tab, from a tab root or from a screen pushed on a tab (core-1: Photos from Library and from Search).
+        // Another tab, from a tab root or from a screen pushed on a tab (core-1: Photos from Utilities, once Library, and from Search).
         assertEquals(TabStep.SWITCH, Route.tabStep(Route.PHOTOS, Route.ALBUMS, Route.ALBUMS))
         assertEquals(TabStep.SWITCH, Route.tabStep(Route.PHOTOS, Route.SEARCH, Route.SEARCH))
         assertEquals(TabStep.SWITCH, Route.tabStep(Route.SEARCH, Route.ALBUM, Route.ALBUMS))
@@ -92,7 +114,7 @@ class RouteTest {
 
     @Test
     fun theShellReadsTheScreenWhenATabIsTappedNotFromItsComposition() {
-        // core-1: the rail's `::selectTab` kept the route of an early composition, so Photos did nothing from Library or Search.
+        // core-1: the rail's `::selectTab` kept the route of an early composition, so Photos did nothing from Library (now Utilities) or Search.
         val src = java.io.File("src/main/kotlin/com/markfoundry/gallery/ui/AppRoot.kt").readText()
         val body = src.substringAfter("fun selectTab(item: NavItem) {").substringBefore("\n    }\n")
         assertTrue(body.contains("nav.currentBackStackEntry"))

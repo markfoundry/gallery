@@ -15,7 +15,7 @@ Code state read: main aa92dc7 (manifest; the model catalogue in `ml/ModelCatalog
 | `READ_MEDIA_IMAGES`, `READ_MEDIA_VIDEO` | Reads the whole photo and video library for the timeline, albums, search, editing, cleanup | `ui/onboarding/PermissionGate.kt`, at first start after the welcome screen | **Yes**: Photo and video permissions declaration (section 2) | Runtime, Android 13+ |
 | `READ_MEDIA_VISUAL_USER_SELECTED` | Lets the user on Android 14+ allow only some photos. The app shows "Showing N selected photos" with Select more and Allow all | Same request as above; `PartialAccessBanner.kt` | Part of the same declaration. No page names it separately (UNVERIFIED) | Part of the same dialog |
 | `READ_EXTERNAL_STORAGE` (`maxSdkVersion` 32) | The same library access on Android 11 and 12 | Same gate | No page names it (UNVERIFIED) | Runtime, Android 11 to 12 |
-| `READ_MEDIA_AUDIO` | Library > Audio lists and plays the phone's music and recordings | `ui/audio/AudioSource.kt`, asked only when the user opens Audio | No page names it (UNVERIFIED), see section 3 | Runtime, Android 13+, lazily |
+| `READ_MEDIA_AUDIO` | Utilities > Audio lists and plays the phone's music and recordings | `ui/audio/AudioSource.kt`, asked only when the user opens Audio | No page names it (UNVERIFIED), see section 3 | Runtime, Android 13+, lazily |
 | `ACCESS_MEDIA_LOCATION` | Without it Android hides the GPS tag in photos. Used for the Map, Trips, and to keep or remove location when saving | `ui/map/MapEntry.kt`, `ui/viewer/InfoSheet.kt`, `ui/cleanup/HeicConvertScreen.kt` | No page names it (UNVERIFIED), see section 3 | Runtime, when the user taps Allow |
 | `MANAGE_MEDIA` | Optional "media management": trash, restore, move and edit without a system dialog each time | `ui/onboarding/ManageMediaSheet.kt` (offered once), `Settings > Privacy` | No Play page names it (section 4). **UNVERIFIED** whether the Console flags it | Special access in Android settings, never a dialog |
 | `USE_BIOMETRIC` | Fingerprint or face unlock for the Vault, through Android's BiometricPrompt | `vault/android`, `ui/vault/VaultEntry.kt`, `VaultUnlock.kt` | No. A normal permission | None |
@@ -62,9 +62,9 @@ When asked how the permission is requested:
 
 None of these has a Console declaration that I could find. Keep the text ready for the review notes.
 
-`READ_MEDIA_AUDIO` (Library > Audio):
+`READ_MEDIA_AUDIO` (Utilities > Audio):
 
-> Library > Audio lists the music, recordings and voice notes stored on the phone and plays them with pause, seek, speed and loop. The permission is requested only when the user opens Audio, never at first start. Audio never appears in the photo grid. Declining it only hides the Audio list.
+> Utilities > Audio lists the music, recordings and voice notes stored on the phone and plays them with pause, seek, speed and loop. The permission is requested only when the user opens Audio, never at first start. Audio never appears in the photo grid. Declining it only hides the Audio list.
 
 `ACCESS_MEDIA_LOCATION`:
 
@@ -102,15 +102,15 @@ There are ten foreground uses. All of them run through WorkManager's one `System
 
 | # | Feature | When it starts | Code | In the foreground | What the user sees |
 |---|---|---|---|---|---|
-| 1 | People: Scan now | A tap on Scan now in Library > People; later runs of the same work after a pause (heat, battery, time limit). Automatic passes (charging, idle) also run | `ml/ScanWorker.kt` | Only the Scan now work (`manual && goForeground()` in `ml/WorkerPass.kt`); never an automatic pass | A progress notification with Pause |
+| 1 | People: Scan now | A tap on Scan now in Utilities > People; later runs of the same work after a pause (heat, battery, time limit). Automatic passes (charging, idle) also run | `ml/ScanWorker.kt` | Only the Scan now work (`manual && goForeground()` in `ml/WorkerPass.kt`); never an automatic pass | A progress notification with Pause |
 | 2 | Smart search: Scan now | A tap on Scan now or Resume in Settings > Smart search; later runs of that work. Automatic passes also run | `ml/smart/SmartScanWorker.kt` | Only the Scan now and Resume work (`manual && goForeground()`) | A progress notification with Pause |
 | 3 | Live Text: Scan now | A tap on Scan now or Resume in Settings > Live Text; later runs of that work. Automatic passes (by default while charging) also run | `ml/ocr/LiveTextWorker.kt` (`LiveTextScanWorker`) | Only the Scan now and Resume work (`manual && goForeground()`) | A progress notification with Pause |
-| 4 | Save space: JPG to HEIC | A tap on Convert (after its confirm) or Resume in Library > Cleanup > Save space. With "Only while charging" it waits for the charger; WorkManager runs it again after the system stopped it | `convert/ConvertWorker.kt` | Every run. One that waited for the charger, or a rerun, usually starts with the app off screen and runs as plain work | A progress notification with Pause, then one that says how it ended |
+| 4 | Save space: JPG to HEIC | A tap on Convert (after its confirm) or Resume in Utilities > Cleanup > Save space. With "Only while charging" it waits for the charger; WorkManager runs it again after the system stopped it | `convert/ConvertWorker.kt` | Every run. One that waited for the charger, or a rerun, usually starts with the app off screen and runs as plain work | A progress notification with Pause, then one that says how it ended |
 | 5 | Convert to HEIC or Compress of 3 or more chosen photos | A tap on the sheet's Convert or Compress button for a selection of 3 or more photos (`SingleEngine.WORKER_FROM`); one or two photos run without it | `convert/SingleWorker.kt` (`SingleRunWorker`) | Every run: it keeps the process going while `SingleEngine` works, so leaving the app does not end the run half way | A progress notification with Cancel |
 | 6 | Model download | A tap on Download on a model's sheet or Download on Wi-Fi on the first-start step; with Allow model downloads on, without a sheet as soon as a feature asks for its model; then retries after a dropped connection, and a download that waited for Wi-Fi or for the app to be opened again | `ml/ModelDownloadWorker.kt` | Every run (`goForeground` at the start of `doWork`, no condition) | A progress notification with Pause (Cancel is in the app) |
-| 7 | Backup | A tap on Back up now (Library > Back up photos, or Free up space) or Back up again (Free up space); for a drive only, the automatic start "Back up when the drive is there" (off by default; it can be turned on once a drive is chosen and turned off at any time); and runs again by themselves: after the phone or Android stopped one, a bucket's own retries when it could not be reached (up to six in an hour), and a run queued again when "Only while charging" changes | `backup/BackupWorker.kt` | Every run (`goForeground` before the copying, no condition). An automatic start or a rerun usually starts with the app off screen and runs as plain work | A progress notification with Stop |
-| 8 | Copy to phone | A tap on Copy to phone for files on a drive (Library > Drives and folders); WorkManager runs it again from its list after the system stopped it (Stop in the notification ends it for good) | `ui/drives/DriveCopyWorker.kt` | Every run | A progress notification with Stop |
-| 9 | Free up space: Check | A tap on Check on Free up space (Library > Cleanup), and WorkManager's retries after the phone or Android paused or stopped it (heat, low battery, a backup running, the time limit). Nothing else starts a check | `freeup/FreeUpWorker.kt` (notifications 4126 for progress and 4127 for the end) | Every run, until it ends or the user stops it | A progress notification with Stop; the end only when no screen of the app shows |
+| 7 | Backup | A tap on Back up now (Utilities > Back up photos, or Free up space) or Back up again (Free up space); for a drive only, the automatic start "Back up when the drive is there" (off by default; it can be turned on once a drive is chosen and turned off at any time); and runs again by themselves: after the phone or Android stopped one, a bucket's own retries when it could not be reached (up to six in an hour), and a run queued again when "Only while charging" changes | `backup/BackupWorker.kt` | Every run (`goForeground` before the copying, no condition). An automatic start or a rerun usually starts with the app off screen and runs as plain work | A progress notification with Stop |
+| 8 | Copy to phone | A tap on Copy to phone for files on a drive (Utilities > Drives and folders); WorkManager runs it again from its list after the system stopped it (Stop in the notification ends it for good) | `ui/drives/DriveCopyWorker.kt` | Every run | A progress notification with Stop |
+| 9 | Free up space: Check | A tap on Check on Free up space (Utilities > Cleanup), and WorkManager's retries after the phone or Android paused or stopped it (heat, low battery, a backup running, the time limit). Nothing else starts a check | `freeup/FreeUpWorker.kt` (notifications 4126 for progress and 4127 for the end) | Every run, until it ends or the user stops it | A progress notification with Stop; the end only when no screen of the app shows |
 | 10 | Restore from the cloud backup | A tap on Restore in the cloud library, or on Continue or Try again on the restore's card, with the app on screen. Nothing else starts it: when WorkManager runs it again by itself after a stop (Android's time limit, the network gone, the app closed), that run copies nothing, saves the restore as paused and cancels its own work | `backup/cloud/restore/RestoreWorker.kt` (notifications 4128 for progress and 4129 for the end) | Every run (`goForeground` before anything is read). A run Android refuses the foreground pauses at once: it never runs as plain work | A progress notification with Stop; the end only when no screen of the app shows |
 
 If Android refuses the foreground start (the run began while the app was off screen, or the 6-hour budget is used), the worker catches it and carries on as plain background work without the notification, which the system may stop sooner (`goForeground()` in each of the first nine; the restore pauses instead). A test (`PrivacyClaimsTest`) fails when a worker that asks for the foreground is not named in this table.
@@ -156,15 +156,15 @@ The form wants one entry for the type `dataSync`. Choose the use case "Local pro
 
 **Use case 7: backup:**
 
-> The user chooses where to back up in Library > Back up photos: a folder or drive picked in Android's folder picker, or a storage bucket of their own that they set up and allowed. A tap on "Back up now" copies new photos and videos there, with a progress notification showing counts only and a Stop action. A copy on a drive is read back and checked; a copy for a bucket is encrypted on the phone first and is sent on an unmetered network. The backup deletes nothing on the phone. A run also starts in these ways: "Back up again" on Free up space; for a drive only, the user's own setting "Back up when the drive is there" (off by default; it starts a backup when the app opens and the drive answers); and a run that the phone or Android stopped, or that could not reach the bucket, runs again by itself. Separately, Cleanup > Free up space can move photos that are backed up to the app's Trash, but only when the user starts it, only for photos whose copy on the drive was read back and matched, and only after a confirm that says so; Trash keeps them 30 days and they can be put back.
+> The user chooses where to back up in Utilities > Back up photos: a folder or drive picked in Android's folder picker, or a storage bucket of their own that they set up and allowed. A tap on "Back up now" copies new photos and videos there, with a progress notification showing counts only and a Stop action. A copy on a drive is read back and checked; a copy for a bucket is encrypted on the phone first and is sent on an unmetered network. The backup deletes nothing on the phone. A run also starts in these ways: "Back up again" on Free up space; for a drive only, the user's own setting "Back up when the drive is there" (off by default; it starts a backup when the app opens and the drive answers); and a run that the phone or Android stopped, or that could not reach the bucket, runs again by itself. Separately, Cleanup > Free up space can move photos that are backed up to the app's Trash, but only when the user starts it, only for photos whose copy on the drive was read back and matched, and only after a confirm that says so; Trash keeps them 30 days and they can be put back.
 
 **Use case 8: Copy to phone:**
 
-> The user opens a drive or card under Library > Drives and folders, picks photos and videos and taps "Copy to phone". The app copies them into Pictures on the phone (a video into Pictures or Movies) with a progress notification showing counts only and a Stop action. Nothing on the drive is changed. Stop ends the copy; if Android stops it instead, it runs again by itself from its list.
+> The user opens a drive or card under Utilities > Drives and folders, picks photos and videos and taps "Copy to phone". The app copies them into Pictures on the phone (a video into Pictures or Movies) with a progress notification showing counts only and a Stop action. Nothing on the drive is changed. Stop ends the copy; if Android stops it instead, it runs again by itself from its list.
 
 **Use case 9: Free up space, Check:**
 
-> The user taps Check on Free up space (Library > Cleanup > Free up space). The app compares each backed-up photo with its copy on the backup drive, one by one, with a progress notification showing counts only and a Stop button. Only the user's tap starts a check. If the phone or Android pauses or stops it, it carries on by itself until it ends or the user stops it (a run that starts again while the app is off screen usually runs without the notification). It moves, deletes and sends nothing: moving photos to Trash is a separate step with its own confirm. Stopping keeps what was checked, and the next check goes on from there.
+> The user taps Check on Free up space (Utilities > Cleanup > Free up space). The app compares each backed-up photo with its copy on the backup drive, one by one, with a progress notification showing counts only and a Stop button. Only the user's tap starts a check. If the phone or Android pauses or stops it, it carries on by itself until it ends or the user stops it (a run that starts again while the app is off screen usually runs without the notification). It moves, deletes and sends nothing: moving photos to Trash is a separate step with its own confirm. Stopping keeps what was checked, and the next check goes on from there.
 
 ### Video scripts: see section 6 (videos B to F)
 
@@ -178,7 +178,7 @@ How to record. Use a phone or the emulator with **test photos only**. Never use 
 2. 0:05 The welcome screen appears. Read the headline: "Your photos stay with you". Scroll the three facts (nothing sent, Trash first, yours to shape).
 3. 0:15 Tap "Allow access to photos". The Android dialog appears. On Android 14+ show both choices: allow all, and select photos. Choose all.
 4. 0:25 The timeline fills. Scroll fast with the fast scroller to show the whole library by date. Pinch to change tile size.
-5. 0:35 Open Library: show Albums, Favourites, Videos, Screenshots, Trash. Open an album.
+5. 0:35 Tap the album button on Photos: show Albums and Collections (Favourites, Videos, Screenshots), and Trash. Open an album.
 6. 0:45 Open Search, type a word that matches a file or tag. Show results.
 7. 0:50 Open a photo, swipe up for details (date, camera, folder). Edit it: crop, then Save as copy.
 8. 1:05 Open Cleanup: show Duplicates and Large files lists, over the whole library.
@@ -197,7 +197,7 @@ Extra take for Android 14+: grant only a few photos and show the "Showing N sele
 
 ### Script C: Foreground service, People Scan now (about 70 s)
 
-1. 0:00 Open Library > People. Show it is off. Turn it on: read the consent text (on the phone, encrypted, nothing sent).
+1. 0:00 Open Utilities > People. Show it is off. Turn it on: read the consent text (on the phone, encrypted, nothing sent).
 2. 0:15 Tap "Scan now". On Android 13+ the notification permission dialog appears: allow it.
 3. 0:25 The notification shows progress, counts only. Pull down the shade and show it. Show the stop action.
 4. 0:40 Return to the app: the progress bar and people groups appear as the scan runs.
@@ -215,7 +215,7 @@ Extra take for Android 14+: grant only a few photos and show the "Showing N sele
 
 ### Script E: Foreground service, JPG to HEIC (about 70 s)
 
-1. 0:00 Open Library > Cleanup > Save space (JPG to HEIC).
+1. 0:00 Open Utilities > Cleanup > Save space (JPG to HEIC).
 2. 0:10 Show the estimate screen: count, space saved, the reasons some photos are skipped.
 3. 0:20 Tap Convert. Allow notifications if asked. Pull down the shade: the progress notification.
 4. 0:35 Return to the app: progress, then the result summary. Open Trash and show the originals there with Undo.
@@ -223,7 +223,7 @@ Extra take for Android 14+: grant only a few photos and show the "Showing N sele
 
 ### Script F: Foreground service, Back up now (about 70 s)
 
-1. 0:00 Open Library > Back up photos. Show the folders chosen and "Choose destination".
+1. 0:00 Open Utilities > Back up photos. Show the folders chosen and "Choose destination".
 2. 0:10 Tap the destination row: Android's folder picker opens. Pick a folder on the phone or a card.
 3. 0:25 Tap "Back up now". Show the notification and the progress.
 4. 0:45 Show the result: "N photos copied". Open the destination in a file manager and show the files.
@@ -231,7 +231,7 @@ Extra take for Android 14+: grant only a few photos and show the "Showing N sele
 
 ### Script G: Biometric for the Vault (only if a reviewer asks; about 45 s)
 
-1. 0:00 Library > Vault > set up. Show the PIN step and the recovery code screen.
+1. 0:00 Utilities > Vault > set up. Show the PIN step and the recovery code screen.
 2. 0:20 Choose "Use fingerprint or face". The Android prompt appears. Authenticate.
 3. 0:35 Lock and reopen the Vault with the fingerprint. Say: "The app never sees the fingerprint. Android says yes or no." End.
 Note: Vault screenshots come out black by design; a screen recording may too. If it does, narrate over the app list or use screenshots of the setup screens before the Vault opens.
