@@ -47,6 +47,7 @@ name="$(basename -- "$out")"
 case $name in . | .. | /) fail "$out ends in . or .. or is /: name the folder itself" ;; esac
 dest="${parent%/}/$name"
 [ ! -L "$dest" ] || fail "$out is a link: name the folder itself"
+[ ! -e "$dest" ] || [ -d "$dest" ] || fail "$out is not a folder"
 case "$dest/" in
   "$viewer/"* | "$lib/"*) fail "$out is the viewer or inside it, or inside lib's target ($lib): build somewhere else" ;;
 esac

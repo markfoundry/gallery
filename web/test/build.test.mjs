@@ -397,6 +397,21 @@ test('a leading // (which pwd -P keeps) on the script or on out does not get pas
   } finally { r.done(); }
 });
 
+test('a file reached through .. is not a folder either: it is kept', () => {
+  const r = rig();
+  try {
+    const outs = join(r.root, 'outs');
+    mkdirSync(join(outs, 'deep/inner'), { recursive: true });
+    symlinkSync('deep/inner', join(outs, 'sym'));
+    writeFileSync(join(outs, 'precious.txt'), 'keep');
+    // The kernel reads sym/../precious.txt as outs/deep/precious.txt (nothing there), the shell as outs/precious.txt.
+    const run = r.build(`${outs}/sym/../precious.txt`);
+    assert.equal(run.status, 1);
+    assert.match(run.stderr, /is not a folder/);
+    assert.equal(readFileSync(join(outs, 'precious.txt'), 'utf8'), 'keep');
+  } finally { r.done(); }
+});
+
 test('a lib that does not resolve, or a package that is not there, stops the build before an earlier build is removed', () => {
   const r = rig();
   try {
