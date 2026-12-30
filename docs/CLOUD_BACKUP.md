@@ -361,7 +361,7 @@ if a very long path needs it) and in an **index segment**, so that listing a lib
 
 ## 7. Uploading
 
-The target sits behind `BackupTarget` ([`BucketBackupTarget`](../cloudcore/src/main/kotlin/com/markfoundry/gallery/backup/cloud/BucketBackupTarget.kt)).
+The target sits behind `BackupTarget` ([`BucketBackupTarget`](../cloudcore/src/main/kotlin/com/markfoundry/sealedbucket/backup/cloud/BucketBackupTarget.kt)).
 
 - **Up to three files at once** (13.11; a drive copies one at a time). The engine hands the target the source (a small `KeyedTarget` seam),
   streams the plaintext into it, and the target encrypts it chunk by chunk and uploads it. Before the plan is made the
@@ -544,7 +544,7 @@ the consent stops the very next request. It signs with AWS Signature Version 4 (
 `ShareGateway`, with the same rules for the share site's host (13.13).
 
 The pure part of `net/` (`SigV4` with `BucketCredentials`, `NetError`, `BucketEndpoint`, `ShareAddress`, the transport and door
-interfaces) is built in the package module `cloudcore/` (same Kotlin package, `cloudcore/src/main/kotlin/com/markfoundry/gallery/net/`),
+interfaces) is built in the package module `cloudcore/` (package `com.markfoundry.sealedbucket.net`, `cloudcore/src/main/kotlin/com/markfoundry/sealedbucket/net/`),
 with its tests. So is the format layer (`CloudFormat`, `CloudEntry`, `CloudCode`, `ContentIds`, `StrictJson`, `Utf8`, the cloud copy
 of AES-GCM, HKDF and random bytes, `Fingerprint`, `SecretWrap`, `CoreLog`, in `backup/cloud/`) and the Vault's `RecoveryCode` (`vault/`).
 So are the upload engine and what it runs against (`BackupEngine`, `BackupTarget` with the ledger and source contracts, `KeyedUploads`,
@@ -558,8 +558,8 @@ setup flow stay in the app. Its test fixtures (`CoreKit`, `HarnessKit`, `Recordi
 a release: `CoreFixturesGuardTest` keeps them out of the app's main code. That module opens no socket: `NoNetworkInCoreTest` fails if its sources or fixtures name a class
 `NetworkOnlyInNetTest` forbids, and the app's guards that read every source (network, brand, privacy claims, log, spelling) read it too.
 Only the transport opens a connection: `JdkTransport`, `BucketPolicy`, `BucketGateway`, `SharePolicy`, `ShareGateway` and the
-`@TestOnlyNetworkHook` marker are built in the second package module `cloudcore-jdk/` (same Kotlin package,
-`cloudcore-jdk/src/main/kotlin/com/markfoundry/gallery/net/`), with their tests; `NetworkOnlyInNetTest` fails if anything but its
+`@TestOnlyNetworkHook` marker are built in the second package module `cloudcore-jdk/` (package `com.markfoundry.sealedbucket.net`,
+`cloudcore-jdk/src/main/kotlin/com/markfoundry/sealedbucket/net/`), with their tests; `NetworkOnlyInNetTest` fails if anything but its
 `JdkTransport` opens a connection. The plain-http hooks for a local test server stay `internal` to that module: tests and the model download
 harness reach them only through `LoopbackNet` in its test fixtures (with the fake bucket and share service, and `CloudRig`, `NoBucket` and
 `LibraryBucket`, which wire the core to them), and `NetworkOnlyInNetTest` keeps
