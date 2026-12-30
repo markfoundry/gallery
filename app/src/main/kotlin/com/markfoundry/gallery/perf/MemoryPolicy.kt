@@ -17,6 +17,14 @@ data class MemorySample(
 data class ProcMeminfo(val totalBytes: Long, val availBytes: Long, val swapTotalBytes: Long, val swapFreeBytes: Long)
 
 /**
+ * Which kind of work a reading is judged for. [SCAN]: a model in memory (Smart search, People, Live Text, Cleanup): swap counts, together with
+ * the available memory. [LIGHT]: work that holds a few megabytes (the cloud backup's uploads, about 10 MiB each): a phone that lives at 90% swap
+ * (RAM Plus on a Samsung) is not short of memory for it, so swap never stops it; it only takes fewer uploads at once ([MemoryPolicy.swapSqueezed]).
+ * Only the system's own signals stop light work: its flag, less than the critical line available, a RUNNING_LOW or worse trim.
+ */
+enum class MemoryRule { SCAN, LIGHT }
+
+/**
  * Whether a scan should hold back for memory, in one pure function over what Android reports. The owner's S24 was
  * killing other apps with 1.7 GB "available" and swap 93% full: available memory alone does not say it, so swap counts
  * too, but only together with the available memory (a Samsung lives at 90% swap all day).
@@ -59,18 +67,26 @@ object MemoryPolicy {
     fun swapUsed(sample: MemorySample): Double =
         if (sample.swapTotalBytes >= SWAP_MIN_BYTES) 1.0 - sample.swapFreeBytes.toDouble() / sample.swapTotalBytes else 0.0
 
-    /** The line [MemoryJudge] measures recovery against: twice as high while swap is nearly full. */
-    internal fun effectiveLine(sample: MemorySample): Long = criticalLine(sample) * (if (swapUsed(sample) > SWAP_FULL) 2 else 1)
+    /** The line [MemoryJudge] measures recovery against: for a [MemoryRule.SCAN] twice as high while swap is nearly full, for [MemoryRule.LIGHT] never. */
+    internal fun effectiveLine(sample: MemorySample, rule: MemoryRule = MemoryRule.SCAN): Long =
+        criticalLine(sample) * (if (rule == MemoryRule.SCAN && swapUsed(sample) > SWAP_FULL) 2 else 1)
+
+    /**
+     * Swap is nearly full (over 85%) with less than three times the critical line available: the band in which the [MemoryRule.SCAN] rule says
+     * anything because of swap. Light work goes on, with fewer uploads at once, while it lasts.
+     */
+    fun swapSqueezed(sample: MemorySample): Boolean = swapUsed(sample) > SWAP_SQUEEZED && sample.availBytes < criticalLine(sample) * 3
 
     /**
      * CRITICAL: the system's own low-memory flag, less than the critical line available, swap over 90% with less than
      * twice the line, or a RUNNING_LOW or worse trim. ELEVATED: less than twice the line, swap over 85% with less than
-     * three times the line, or RUNNING_MODERATE. Swap alone never changes anything. Use [MemoryJudge] for the version
+     * three times the line, or RUNNING_MODERATE. Swap alone never changes anything. For [MemoryRule.LIGHT] the swap clauses are left out: only
+     * the flag, the line and the trim stop it, and less than twice the line (or RUNNING_MODERATE) slows it. Use [MemoryJudge] for the version
      * with hysteresis.
      */
-    fun pressure(sample: MemorySample, trimLevel: Int = 0): MemoryPressure {
+    fun pressure(sample: MemorySample, trimLevel: Int = 0, rule: MemoryRule = MemoryRule.SCAN): MemoryPressure {
         val line = criticalLine(sample)
-        val swap = swapUsed(sample)
+        val swap = if (rule == MemoryRule.SCAN) swapUsed(sample) else 0.0
         val trim = rank(trimLevel)
         return when {
             sample.lowMemory || sample.availBytes < line || (swap > SWAP_FULL && sample.availBytes < line * 2) || trim >= 2 -> MemoryPressure.CRITICAL
@@ -107,22 +123,23 @@ object MemoryPolicy {
 /**
  * [MemoryPolicy.pressure] with hysteresis, so a phone hovering at the critical line does not flip a scan between paused
  * and running (each flip closes and reopens a 100 MB model). Once CRITICAL it stays so until the available memory has
- * been at least 1.5 times the line for two samples in a row and the system's flag is off. Thread-safe.
+ * been at least 1.5 times the line for two samples in a row and the system's flag is off. Thread-safe. One judge per [MemoryRule]: each
+ * keeps its own latch, so the scanners' doubled recovery line never holds uploads.
  */
-class MemoryJudge {
+class MemoryJudge(private val rule: MemoryRule = MemoryRule.SCAN) {
     private var latched = false
     private var good = 0
 
     @Synchronized
     fun judge(sample: MemorySample, trimLevel: Int = 0): MemoryPressure {
-        val raw = MemoryPolicy.pressure(sample, trimLevel)
+        val raw = MemoryPolicy.pressure(sample, trimLevel, rule)
         if (raw == MemoryPressure.CRITICAL) {
             latched = true
             good = 0
             return raw
         }
         if (!latched) return raw
-        val clear = sample.availBytes >= MemoryPolicy.effectiveLine(sample) * 3 / 2
+        val clear = sample.availBytes >= MemoryPolicy.effectiveLine(sample, rule) * 3 / 2
         good = if (clear) good + 1 else 0
         if (good < RECOVERY_SAMPLES) return MemoryPressure.CRITICAL
         latched = false
@@ -133,6 +150,23 @@ class MemoryJudge {
     private companion object {
         const val RECOVERY_SAMPLES = 2
     }
+}
+
+/** One reading judged for both kinds of work: [scan] for the scanners, [light] for uploads, and whether swap alone narrows the uploads ([MemoryPolicy.swapSqueezed]). */
+data class MemoryReading(val scan: MemoryPressure, val light: MemoryPressure, val swapSqueezed: Boolean) {
+    companion object {
+        val NONE = MemoryReading(MemoryPressure.NONE, MemoryPressure.NONE, false)
+    }
+}
+
+/** The two [MemoryJudge]s, one per rule, both fed every sample (a latch that is not fed forgets how the phone was). Thread-safe. */
+class MemoryJudges {
+    private val scan = MemoryJudge(MemoryRule.SCAN)
+    private val light = MemoryJudge(MemoryRule.LIGHT)
+
+    @Synchronized
+    fun judge(sample: MemorySample, trimLevel: Int = 0): MemoryReading =
+        MemoryReading(scan.judge(sample, trimLevel), light.judge(sample, trimLevel), MemoryPolicy.swapSqueezed(sample))
 }
 
 /**

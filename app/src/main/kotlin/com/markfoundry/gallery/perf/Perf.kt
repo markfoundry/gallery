@@ -151,21 +151,21 @@ object Perf {
         val scale = battery?.getIntExtra(BatteryManager.EXTRA_SCALE, 100)?.takeIf { it > 0 } ?: 100
         val percent = battery?.getIntExtra(BatteryManager.EXTRA_LEVEL, -1)?.takeIf { it >= 0 }?.let { it * 100 / scale } ?: 100
         val plugged = (battery?.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) ?: 0) != 0
+        val reading = try {
+            memory.read()
+        } catch (e: Exception) {
+            Log.w(TAG, "deviceState: memory not readable", e)
+            MemoryReading.NONE
+        }
         val fresh = DeviceState(
             thermalStatus = thermal.status,
             thermalHeadroom = thermal.headroom(now),
-            memory = try {
-                memory.pressure()
-            } catch (e: Exception) {
-                Log.w(TAG, "deviceState: memory not readable", e)
-                MemoryPressure.NONE
-            },
             batterySaver = power.isPowerSaveMode,
             batteryPercent = percent,
             charging = plugged,
             appVisible = started.get() > 0,
             userInteracting = interacting,
-        )
+        ).withMemory(reading)
         cached = fresh
         cachedAt = now
         return fresh
