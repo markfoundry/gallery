@@ -133,8 +133,11 @@ class SharePreparer(private val port: SharePort, private val dir: File) {
         fun cleanOld(dir: File, nowMs: Long) {
             for (f in dir.listFiles().orEmpty()) {
                 if (f.isDirectory) {
+                    // A folder that is empty before this pass touched it may be one a share made a moment ago and has not written into yet (the
+                    // rule also runs when the app comes to the front): it goes only once it is itself a day old.
+                    val wasEmpty = f.list().isNullOrEmpty()
                     cleanOld(f, nowMs)
-                    if (f.list().isNullOrEmpty()) f.delete()
+                    if (f.list().isNullOrEmpty() && (!wasEmpty || nowMs - f.lastModified() > DAY_MS)) f.delete()
                 } else if (nowMs - f.lastModified() > DAY_MS) {
                     f.delete()
                 }

@@ -391,14 +391,15 @@ fun CloudViewerScreen(
 private fun rememberFacts(library: CloudLibrary, rows: LibraryRows?, id: String?): ViewerFacts? {
     val known = remember(rows, id) { if (id == null) ViewerFacts.GONE else ViewerFacts.of(rows, id) }
     if (known != null) return known
-    val read by produceState<EntryRead?>(null, id) { value = EntryRead(id?.let { library.details(it) }) }
+    val read by produceState<EntryRead?>(null, id) { value = EntryRead(id, id?.let { library.details(it) }) }
     // The folders marked private now are read here, in the composition: marking one draws the page again.
     val folders = PrivateBlur.current
-    return read?.let { ViewerFacts.of(it.entry, folders) ?: ViewerFacts.GONE }
+    // Only the answer for this id: after a swipe the last page's answer is still held until this one's comes, and it is not this page's.
+    return read?.takeIf { it.id == id }?.let { ViewerFacts.of(it.entry, folders) ?: ViewerFacts.GONE }
 }
 
 /** What [CloudLibrary.details] answered for a page (null inside: the list does not name it). */
-private class EntryRead(val entry: CloudEntry?)
+private class EntryRead(val id: String?, val entry: CloudEntry?)
 
 /**
  * A page that is still covered ([CloudVeil]): the blurred thumbnail with "Blurred. Tap to show", as the Photos viewer draws one. Nothing of the

@@ -86,7 +86,7 @@ class MediaActions internal constructor(
         get() = context.checkSelfPermission(Manifest.permission.ACCESS_MEDIA_LOCATION) == PackageManager.PERMISSION_GRANTED
 
     /** The original bytes when the app may read location (else the system hands out a copy without GPS). */
-    private fun readUri(item: MediaItem): Uri = if (canReadLocation) MediaStore.setRequireOriginal(item.uri) else item.uri
+    private fun readUri(item: MediaItem): Uri = ShareOut.readUri(context, item.uri)
 
     private val engine = ActionEngine(
         port = Store(),

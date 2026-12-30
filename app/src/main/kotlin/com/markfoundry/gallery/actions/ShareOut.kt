@@ -1,10 +1,13 @@
 package com.markfoundry.gallery.actions
 
+import android.Manifest
 import android.content.ClipData
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.media.MediaMetadataRetriever
 import android.net.Uri
+import android.provider.MediaStore
 import androidx.core.content.FileProvider
 import androidx.exifinterface.media.ExifInterface
 import java.io.File
@@ -25,15 +28,29 @@ internal object ShareOut {
     }
 
     /**
-     * The chooser over [uris] of [mime]: one item is a plain send, several a multiple one. The read grant is a flag and a clip of every address: the
-     * flag alone covers only the first address of a multiple send on some versions of Android, the clip covers each.
+     * The address a share reads one of the phone's own files at: the original bytes when the app may read photo locations (the platform otherwise
+     * hands out a copy with the location taken out, whatever "Remove location when sharing" says), else the address as it is.
+     */
+    fun readUri(context: Context, uri: Uri): Uri =
+        if (context.checkSelfPermission(Manifest.permission.ACCESS_MEDIA_LOCATION) == PackageManager.PERMISSION_GRANTED) MediaStore.setRequireOriginal(uri) else uri
+
+    /**
+     * One clip that holds every one of [items]: the first makes it ([first]), each of the others is added ([add]). No Android type, so a test can
+     * count what is in it.
+     */
+    fun <T, C> clipOf(items: List<T>, first: (T) -> C, add: (C, T) -> Unit): C = first(items[0]).also { clip -> items.drop(1).forEach { add(clip, it) } }
+
+    /**
+     * The chooser over [uris] of [mime]: one item is a plain send, several a multiple one. The read grant is the flag over the intent's clip, and
+     * the clip names every address. The platform would make the same clip from the stream extra when the activity starts; it is set here so the
+     * grant does not rest on that.
      */
     fun chooser(context: Context, uris: List<Uri>, mime: String, title: String?): Intent {
         val single = uris.size == 1
         val send = Intent(if (single) Intent.ACTION_SEND else Intent.ACTION_SEND_MULTIPLE).apply {
             type = mime
             if (single) putExtra(Intent.EXTRA_STREAM, uris[0]) else putParcelableArrayListExtra(Intent.EXTRA_STREAM, ArrayList(uris))
-            clipData = ClipData.newUri(context.contentResolver, null, uris[0]).apply { uris.drop(1).forEach { addItem(ClipData.Item(it)) } }
+            clipData = clipOf(uris, { ClipData.newUri(context.contentResolver, null, it) }) { clip, uri -> clip.addItem(ClipData.Item(uri)) }
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }
         return Intent.createChooser(send, title)
