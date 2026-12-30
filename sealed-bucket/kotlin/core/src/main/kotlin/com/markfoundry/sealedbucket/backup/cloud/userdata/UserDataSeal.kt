@@ -4,6 +4,7 @@ import com.markfoundry.sealedbucket.backup.cloud.CloudCryptoException
 import com.markfoundry.sealedbucket.backup.cloud.CloudFormat
 import com.markfoundry.sealedbucket.backup.cloud.CloudIndex
 import com.markfoundry.sealedbucket.backup.cloud.CloudSeal
+import com.markfoundry.sealedbucket.backup.cloud.S3Client
 
 /**
  * Kind 6, a batch of user data (docs/USER_DATA_SYNC.md section 2): `u/<32 lower-case hex>`, the container of a segment (chunks of 64 KiB, a
@@ -21,8 +22,23 @@ internal object UserDataSeal {
     /** The length of a batch of [MAX_PLAIN] bytes: an object listed as longer is never fetched. */
     val MAX_OBJECT: Long = CloudFormat.objectLength(CloudFormat.KIND_USER_DATA, MAX_PLAIN.toLong())
 
-    /** The most names one read of `u/` takes from the listing (ten pages); more are left, and the read says it was cut. */
+    /** The most batches one read of `u/` takes; more are left, and the read says it was cut. */
     const val MAX_LISTED = 10_000
+
+    /**
+     * The most names of any sort one read of `u/` takes from the listing, strays counted: twice [MAX_LISTED]. A folder filled with
+     * names that are no batch's cannot make a reader list for ever; the read stops there and says it was cut.
+     */
+    const val MAX_NAMES = 2 * MAX_LISTED
+
+    /** The names asked for in one listing request, and the most of a page that is read whatever came. */
+    const val LIST_PAGE = 1000
+
+    /** The most listing requests of one read (a provider may answer with short pages; an honest one needs [MAX_NAMES] / [LIST_PAGE]). */
+    const val MAX_LIST_PAGES = 100
+
+    /** A continuation token longer than this is not one, and ends the listing. */
+    const val MAX_TOKEN = 1024
 
     private const val NAME_HEX = 32
 
@@ -58,7 +74,7 @@ internal data class UserDataHealth(
     val tooLong: Int = 0,
     /** Objects under `u/` whose name is not 32 lower-case hex characters: left alone, never fetched. */
     val strays: Int = 0,
-    /** The listing held more than [UserDataSeal.MAX_LISTED] batches: the rest were not looked at. */
+    /** The listing held more than [UserDataSeal.MAX_LISTED] batches or [UserDataSeal.MAX_NAMES] names, or did not end as a listing does: the rest was not looked at. */
     val cut: Boolean = false,
 ) {
     /** Every batch that was listed could be taken. Strays are someone else's and do not count against it. */
@@ -68,18 +84,29 @@ internal data class UserDataHealth(
 /** One listed object under `u/`: its name after the prefix, and its length. */
 internal class UserDataListed(val name: String, val size: Long)
 
-/** The listing of `u/` sorted into what a reader may fetch and what it leaves, before any object is asked for. No request is made here. */
+/**
+ * The listing of `u/` sorted into what a reader may fetch and what it leaves, before any object is asked for, and the two requests a reader
+ * of `u/` makes, each with its limit. Nothing in the package calls this yet.
+ */
 internal object UserDataLook {
     class Plan(val fetch: List<UserDataListed>, val health: UserDataHealth)
 
-    /** [listed] in the order the provider gave it (ascending by key). Names are taken in that order up to [UserDataSeal.MAX_LISTED]. */
-    fun plan(listed: List<UserDataListed>): Plan {
+    /** Sorts names as they come, in the provider's order (ascending by key), and stops taking them at [UserDataSeal.MAX_NAMES] of any sort. */
+    private class Sorter {
         val fetch = ArrayList<UserDataListed>()
         var unreadable = 0
         var tooLong = 0
         var strays = 0
+        var names = 0
         var cut = false
-        for (o in listed) {
+
+        /** False when the limit on names is reached: [o] was not taken and nothing more should be offered. */
+        fun take(o: UserDataListed): Boolean {
+            if (names >= UserDataSeal.MAX_NAMES) {
+                cut = true
+                return false
+            }
+            names++
             when {
                 !UserDataSeal.isName(o.name) -> strays++
                 fetch.size + unreadable + tooLong >= UserDataSeal.MAX_LISTED -> cut = true
@@ -87,7 +114,55 @@ internal object UserDataLook {
                 CloudFormat.plainLength(CloudFormat.KIND_USER_DATA, o.size) < 0 -> unreadable++
                 else -> fetch += o
             }
+            return true
         }
-        return Plan(fetch, UserDataHealth(unreadable, tooLong, strays, cut))
+
+        fun plan() = Plan(fetch, UserDataHealth(unreadable, tooLong, strays, cut))
+    }
+
+    /** [listed] in the order the provider gave it. A stray counts toward [UserDataSeal.MAX_NAMES] as a batch does. */
+    fun plan(listed: List<UserDataListed>): Plan {
+        val sorter = Sorter()
+        for (o in listed) if (!sorter.take(o)) break
+        return sorter.plan()
+    }
+
+    /**
+     * The listing of `u/` read a page at a time through [list] (`S3Client.list` or `CloudReader.list` of [UserDataSeal.PREFIX], given the
+     * page size and the token), bounded whatever the bucket sends: at most [UserDataSeal.LIST_PAGE] names of a page are read, and the
+     * listing ends, cut, at [UserDataSeal.MAX_NAMES] names, at [UserDataSeal.MAX_LIST_PAGES] requests, at a token too long to be one or at
+     * a token it gave before. A reader never uses `listAll` here.
+     */
+    fun look(list: (maxKeys: Int, token: String?) -> S3Client.Page): Plan {
+        val sorter = Sorter()
+        val tokens = HashSet<String>()
+        var pages = 0
+        var token: String? = null
+        listing@ do {
+            val page = list(UserDataSeal.LIST_PAGE, token)
+            pages++
+            if (page.objects.size > UserDataSeal.LIST_PAGE) sorter.cut = true
+            for (k in 0 until minOf(page.objects.size, UserDataSeal.LIST_PAGE)) {
+                val o = page.objects[k]
+                // A key that is not under `u/` (a provider that ignores the prefix) is a stray like any other.
+                val name = if (o.key.startsWith(UserDataSeal.PREFIX)) o.key.substring(UserDataSeal.PREFIX.length) else ""
+                if (!sorter.take(UserDataListed(name, o.size))) break@listing
+            }
+            token = page.next
+            if (token != null && (token.length > UserDataSeal.MAX_TOKEN || pages >= UserDataSeal.MAX_LIST_PAGES || sorter.names >= UserDataSeal.MAX_NAMES || !tokens.add(token))) {
+                sorter.cut = true
+                token = null
+            }
+        } while (token != null)
+        return sorter.plan()
+    }
+
+    /**
+     * The bytes of the batch [name] through [get] (`S3Client.get` or `CloudReader.get`, given the key and the most bytes to read): never
+     * more than [UserDataSeal.MAX_OBJECT] of them, whatever the listing said its length was. Null when it is not there.
+     */
+    fun fetch(name: String, get: (key: String, limit: Int) -> ByteArray?): ByteArray? {
+        if (!UserDataSeal.isName(name)) throw CloudCryptoException("not a batch's name")
+        return get(UserDataSeal.PREFIX + name, UserDataSeal.MAX_OBJECT.toInt())
     }
 }

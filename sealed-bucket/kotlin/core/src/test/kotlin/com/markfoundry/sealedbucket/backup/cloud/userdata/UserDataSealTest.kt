@@ -3,6 +3,8 @@ package com.markfoundry.sealedbucket.backup.cloud.userdata
 import com.markfoundry.sealedbucket.backup.cloud.CloudCryptoException
 import com.markfoundry.sealedbucket.backup.cloud.CloudFormat
 import com.markfoundry.sealedbucket.backup.cloud.CloudSeal
+import com.markfoundry.sealedbucket.backup.cloud.S3Client
+import com.markfoundry.sealedbucket.backup.cloud.S3Object
 import com.markfoundry.sealedbucket.backup.cloud.library.LibraryHealth
 import com.markfoundry.sealedbucket.oracle.backup.cloud.CloudFormat as OracleFormat
 import com.markfoundry.sealedbucket.oracle.backup.cloud.CloudSeal as OracleSeal
@@ -165,6 +167,95 @@ class UserDataSealTest {
         assertFalse(UserDataLook.plan(many.take(UserDataSeal.MAX_LISTED)).health.cut)
     }
 
+    /** A bucket's listing of `u/` as pages: [keys] in order, [per] to a page, tokens "t1", "t2" ... Counts the requests. */
+    private class Pager(private val keys: List<Pair<String, Long>>, private val per: Int = 1000, private val tokenOf: (Int) -> String = { "t$it" }) {
+        var requests = 0
+        val asked = ArrayList<Int>()
+
+        fun list(maxKeys: Int, token: String?): S3Client.Page {
+            requests++
+            asked += maxKeys
+            val from = if (token == null) 0 else token.removePrefix("t").toIntOrNull()?.times(per) ?: 0
+            val to = minOf(keys.size, from + per)
+            return S3Client.Page(keys.subList(from, to).map { S3Object(it.first, it.second) }, if (to < keys.size) tokenOf(to / per) else null)
+        }
+    }
+
+    private val good = CloudFormat.objectLength(CloudFormat.KIND_USER_DATA, 10)
+
+    @Test
+    fun aListingIsReadAPageAtATimeAndSortedAsTheWholeListIs() {
+        val keys = (0 until 2_500).map { "u/%032x".format(it) to good } + listOf("u/readme.txt" to 5L, "u/" + "ab".repeat(16) to UserDataSeal.MAX_OBJECT + 1)
+        val pager = Pager(keys.sortedBy { it.first })
+        val plan = UserDataLook.look(pager::list)
+        assertEquals(3, pager.requests)
+        assertTrue("a thousand names are asked for at a time", pager.asked.all { it == 1000 })
+        assertEquals(2_500, plan.fetch.size)
+        assertEquals(UserDataHealth(tooLong = 1, strays = 1), plan.health)
+        // A key that is not under u/ at all (a provider that ignores the prefix) is a stray, never a batch.
+        val odd = UserDataLook.look(Pager(listOf("x/%032x".format(1) to good, "%032x".format(2) to good, "u/%032x".format(3) to good))::list)
+        assertEquals(listOf("%032x".format(3)), odd.fetch.map { it.name })
+        assertEquals(2, odd.health.strays)
+    }
+
+    @Test
+    fun aFolderOfTwentyThousandStraysEndsTheListingAndTheReadSaysItWasCut() {
+        // 25,000 names that are no batch's, then real batches that sort after them: the listing stops at 20,000 names, twenty requests.
+        val keys = (0 until 25_000).map { "u/%05d.junk".format(it) to 1L } + (0 until 3).map { "u/%032x".format(0xa0 + it) to good }
+        val pager = Pager(keys)
+        val plan = UserDataLook.look(pager::list)
+        assertEquals(UserDataSeal.MAX_NAMES / UserDataSeal.LIST_PAGE, pager.requests)
+        assertEquals(20, pager.requests)
+        assertEquals(UserDataSeal.MAX_NAMES, plan.health.strays)
+        assertTrue(plan.health.cut)
+        assertFalse("a cut read is not a whole one", plan.health.complete)
+        assertEquals(0, plan.fetch.size)
+        // The whole list given at once is cut at the same place: strays count toward the limit on names.
+        val whole = UserDataLook.plan(keys.map { UserDataListed(it.first.removePrefix("u/"), it.second) })
+        assertEquals(UserDataSeal.MAX_NAMES, whole.health.strays)
+        assertTrue(whole.health.cut)
+        assertEquals(0, whole.fetch.size)
+        // Exactly at the limit, with nothing after it, is not cut.
+        val just = UserDataLook.look(Pager(keys.take(UserDataSeal.MAX_NAMES))::list)
+        assertFalse(just.health.cut)
+        assertTrue(just.health.complete)
+    }
+
+    @Test
+    fun aListingThatDoesNotEndAsOneDoesIsCutWhateverTheBucketSends() {
+        val keys = (0 until 5_000).map { "u/%032x".format(it) to good }
+        // Pages of one name: the requests stop at the limit on pages.
+        val drip = Pager(keys, per = 1)
+        val dripped = UserDataLook.look(drip::list)
+        assertEquals(UserDataSeal.MAX_LIST_PAGES, drip.requests)
+        assertEquals(UserDataSeal.MAX_LIST_PAGES, dripped.fetch.size)
+        assertTrue(dripped.health.cut)
+        // The same token again: the second page is the last one asked for.
+        val loop = Pager(keys, tokenOf = { "t1" })
+        assertTrue(UserDataLook.look(loop::list).health.cut)
+        assertEquals(2, loop.requests)
+        // A token too long to be one.
+        val long = Pager(keys, tokenOf = { "t".repeat(UserDataSeal.MAX_TOKEN + 1) })
+        assertTrue(UserDataLook.look(long::list).health.cut)
+        assertEquals(1, long.requests)
+        // A page that holds more than was asked for: only the thousand asked for are read.
+        val fat = UserDataLook.look { _, _ -> S3Client.Page(keys.map { S3Object(it.first, it.second) }, null) }
+        assertEquals(1000, fat.fetch.size)
+        assertTrue(fat.health.cut)
+    }
+
+    @Test
+    fun aBatchIsFetchedWithTheLimitOfABatchAndOnlyUnderABatchsName() {
+        val asked = ArrayList<Pair<String, Int>>()
+        val bytes = UserDataLook.fetch(name) { key, limit -> asked += key to limit; byteArrayOf(1) }
+        assertArrayEquals(byteArrayOf(1), bytes)
+        assertEquals(listOf("u/$name" to UserDataSeal.MAX_OBJECT.toInt()), asked)
+        assertTrue("far under the client's own 64 MiB", UserDataSeal.MAX_OBJECT < 2 * 1024 * 1024)
+        assertEquals(null, UserDataLook.fetch(name) { _, _ -> null })
+        refused("a fetch of a stray") { UserDataLook.fetch("readme.txt") { _, _ -> fail("asked for"); null } }
+        refused("a fetch of another folder") { UserDataLook.fetch("../x/$name") { _, _ -> fail("asked for"); null } }
+    }
+
     @Test
     fun damageUnderTheUserDataIsNeverTheHealthOfTheListOfPhotos() {
         // Two unrelated values: a `u/` that cannot be read leaves the photo list complete, so it pauses no purge and no Free up space.
@@ -179,11 +270,13 @@ class UserDataSealTest {
     fun nothingElseInThePackageNamesTheUserDataYet() {
         // Slice 0 is the format layer only: no reader, writer, check or purge of the package may reach `u/` or kind 6. When a later slice adds a
         // caller, it adds it to this list on purpose.
-        val main = File("src/main/kotlin")
-        assertTrue("the sources are where this test looks", File(main, "com/markfoundry/sealedbucket/backup/cloud/CloudFormat.kt").isFile)
-        val naming = main.walkTopDown().filter { it.isFile && it.extension == "kt" }
-            .filter { f -> f.readText().let { "userdata" in it || "UserData" in it || "USER_DATA" in it || "\"u/\"" in it } }
-            .map { it.relativeTo(main).invariantSeparatorsPath.removePrefix("com/markfoundry/sealedbucket/backup/cloud/") }.toList().sorted()
-        assertEquals(listOf("CloudFormat.kt", "userdata/UserDataSeal.kt"), naming)
+        val roots = listOf("core", "transport-jdk", "rust-bridge").map { File("../$it/src/main/kotlin") }
+        assertTrue("the sources are where this test looks", roots.all { it.isDirectory } && File(roots[0], "com/markfoundry/sealedbucket/backup/cloud/CloudFormat.kt").isFile)
+        val naming = roots.flatMap { main ->
+            main.walkTopDown().filter { it.isFile && it.extension == "kt" }
+                .filter { f -> f.readText().let { "userdata" in it || "UserData" in it || "USER_DATA" in it || "\"u/\"" in it } }
+                .map { main.parentFile.parentFile.parentFile.name + ":" + it.relativeTo(main).invariantSeparatorsPath.removePrefix("com/markfoundry/sealedbucket/backup/cloud/") }.toList()
+        }.sorted()
+        assertEquals(listOf("core:CloudFormat.kt", "core:userdata/UserDataSeal.kt"), naming)
     }
 }
