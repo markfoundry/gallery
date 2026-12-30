@@ -52,7 +52,7 @@ a trim of RUNNING_LOW or worse; the swap clauses are left out of both rows above
 at 1.5 times the line twice in a row, whatever the swap). Swap that would have counted for a scan (over 85% with available under
 three times the line, `MemoryPolicy.swapSqueezed`) only narrows the uploads to one at a time (`PacerPause.uploadsAllowed`, asked
 before each file starts through `BackupControl.uploadsAllowed`). The narrowing is made at once and lifted only where the pacer was asked: at the end of
-the next file that finished with the pacer saying to go on, so a lifted limit never starts a file that no pause check looked at (heat, battery, memory).
+the next file that finished with the pacer saying to go on, so a lifted limit starts a file only after a pause check (heat, battery, memory), except a twin's give-back (a file that waited for the twin with its hash frees its slot with no file end and no check). The approval at the start of a run is the deferral check taken before the library was read, not a check at the moment of the first start.
 A memory that cannot be read (an exception, or `/proc/meminfo` unreadable) keeps the narrowing it had. A real shortage is acted on at the next look of
 the run (about a second, `BackupControl.urgentPause`, `PacerPause.memoryShort`), not at the next file's end: no file starts and the uploads in flight end. The scanners (Smart search,
 People, Live Text, Cleanup, Places, Free up space) keep the rule in the table. Two judges run, one per rule, each fed every
