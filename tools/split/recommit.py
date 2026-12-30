@@ -348,7 +348,7 @@ def scan_passes(target, cwd, what):
     problems = []
     for config, label in ((HOOK_CONFIG, "hook config"), (None, "default rules")):
         found = run_gitleaks(target, cwd, config, f"{label} on {what}")
-        say(f"  gitleaks {label}: {len(found)} finding(s)")
+        say(f"  gitleaks {label}: {len(found)} finding(s) ({what})")
         problems += [f"gitleaks {label}: rule {r}, file {f}, line {ln}" + (f", commit {c}" if c else "")
                      for r, f, ln, c in found]
     return problems
@@ -524,6 +524,21 @@ def hook_file_names(blob, known):
     return names
 
 
+def hook_state(where):
+    """Why the global pre-commit hook would not run for `where`, or None when it is on. Git leaves no
+    trace of a hook run, so this is the evidence there is: the effective hooks folder is the hook's own,
+    its pre-commit is executable, and the repo does not set a hooks folder of its own."""
+    effective = out(git(["config", "--get", "core.hooksPath"], cwd=where, check=False))
+    local = out(git(["config", "--local", "--get", "core.hooksPath"], cwd=where, check=False))
+    if os.path.realpath(effective or "-") != os.path.realpath(HOOKS_DIR):
+        return "core.hooksPath is not the hook's folder"
+    if not os.access(Path(HOOKS_DIR) / "pre-commit", os.X_OK):
+        return "the hook's pre-commit is not executable"
+    if local:
+        return "the repo sets core.hooksPath itself"
+    return None
+
+
 def staged(dest):
     raw = git(["diff", "--cached", "--name-only", "--no-renames", "-z"], cwd=dest).stdout
     return {os.fsdecode(p) for p in raw.split(b"\0") if p}
@@ -556,9 +571,7 @@ def build(m, export, dest, identity_repo):
     dest.mkdir(parents=True, exist_ok=True)
     git(["init", "-q", "-b", "main", str(dest)])
     set_identity(dest, name, email)
-    hooks = out(git(["config", "--get", "core.hooksPath"], cwd=dest, check=False))
-    if os.path.realpath(hooks or "-") != os.path.realpath(HOOKS_DIR) \
-            or not os.access(Path(HOOKS_DIR) / "pre-commit", os.X_OK):
+    if hook_state(dest):
         raise Fail(2, f"refused: the commit hook is not on for {dest}")
 
     for n, row in enumerate(rows, 1):
@@ -648,7 +661,7 @@ def prove(m, export, where, identity_repo, old_repo, ref):
     # cannot pass.
     failures = prove_export(export, tree, old_repo, ref)
     say(f"prove: {PACKAGE} at {where}")
-    failures += [f"{PACKAGE}: {p}" for p in prove_repo(export, tree, where, name, email)]
+    failures += [f"{PACKAGE}: {p}" for p in prove_repo(m, export, tree, where, name, email)]
     if failures:
         raise Fail(1, ["prove failed:"] + failures)
     say("prove: all checks passed")
@@ -669,7 +682,7 @@ def prove_export(export, tree, old_repo, ref):
         return [] if ok else [f"the export is not the tree of {ref}:{PACKAGE}:"] + tree_diff(db, want, got)
 
 
-def prove_repo(export, tree, where, name, email):
+def prove_repo(m, export, tree, where, name, email):
     failures = []
     with scratch() as td:
         db = scratch_db(td, [objects_dir(where)])
@@ -682,11 +695,7 @@ def prove_repo(export, tree, where, name, email):
     if out(git(["status", "--porcelain", "--untracked-files=all"], cwd=where)):
         failures.append("the working folder is not clean")
 
-    idents = set(out(git(["log", "--format=%an %ae %cn %ce"], cwd=where)).splitlines())
-    ok = idents == {f"{name} {email} {name} {email}"}
-    say(f"  one identity on every commit: {'yes' if ok else 'NO'} ({len(idents)} distinct)")
-    if not ok:
-        failures.append(f"identity: {len(idents)} distinct author/committer lines, expected exactly one")
+    failures += prove_commits(m, where, name, email)
 
     words = []
     for entry in out(git(["log", "--format=%h%x00%s%x00%B%x01"], cwd=where)).split("\x01"):
@@ -706,8 +715,68 @@ def prove_repo(export, tree, where, name, email):
     say(f"  nothing tracked that must stay untracked: {'yes' if not ignored else 'NO'}")
     failures += ignored
 
+    why = hook_state(where)
+    say(f"  the commit hook was on for the repo: {'yes' if not why else 'NO'}")
+    if why:
+        failures.append(f"hook: {why}")
+    remotes = out(git(["remote"], cwd=where))
+    say(f"  no remote is set: {'yes' if not remotes else 'NO'}")
+    if remotes:
+        failures.append("remote: the repo has a remote; this tool never makes one")
+
     failures += scan_passes(["git", "."], where, f"every commit of {PACKAGE}")
+    failures += scan_final_tree(where)
     return failures
+
+
+def prove_commits(m, where, name, email):
+    """One plain commit per row, in manifest order: its subject, dates and changed paths are the row's,
+    none is empty, and every one carries the expected author and committer."""
+    fmt = "%H%x00%P%x00%an %ae %cn %ce%x00%aI%x00%cI%x00%s"
+    log = out(git(["log", "--reverse", "--topo-order", f"--format={fmt}"], cwd=where))
+    commits = [line.split("\0") for line in log.split("\n") if line]
+    expected = f"{name} {email} {name} {email}"
+    failures = []
+    if len(commits) != len(m.rows):
+        failures.append(f"history: {len(commits)} commits, the manifest has {len(m.rows)} rows")
+    wrong = 0
+    shape = []
+    for i, (sha, parents, ident, adate, cdate, subject) in enumerate(commits):
+        short = sha[:12]
+        wrong += ident != expected
+        if len(parents.split()) != (0 if i == 0 else 1):
+            shape.append(f"history: commit {short} is not a plain commit on one line of history")
+        raw = git(["diff-tree", "--root", "-r", "--no-commit-id", "--name-only", "--no-renames", "-z", sha],
+                  cwd=where).stdout
+        paths = {os.fsdecode(p) for p in raw.split(b"\0") if p}
+        if not paths:
+            shape.append(f"empty: commit {short} ({subject}) changes no path")
+        if i < len(m.rows):
+            row = m.rows[i]
+            if subject != row.subject:
+                shape.append(f"history: commit {short} is {subject!r}, row {i + 1} is {row.subject!r}")
+            if {parse_date(adate), parse_date(cdate)} != {parse_date(row.when)}:
+                shape.append(f"history: commit {short} is not dated {row.when} on both lines")
+            if paths and paths != set(row.files):
+                shape.append(f"history: commit {short} does not change exactly the files of {row.label()}")
+    say(f"  one plain commit per row, none empty: {'yes' if not failures and not shape else 'NO'} "
+        f"({len(commits)} commits, {len(m.rows)} rows)")
+    say(f"  one identity on every commit: {'yes' if not wrong else 'NO'}")
+    if wrong:
+        failures.append(f"identity: {wrong} of {len(commits)} commits do not carry the expected author and committer")
+    return failures + shape
+
+
+def scan_final_tree(where):
+    """Both gitleaks scans of the files of HEAD as a plain folder, from inside it."""
+    with scratch() as td:
+        folder = Path(td) / "tree"
+        folder.mkdir()
+        data = git(["archive", "--format=tar", "HEAD"], cwd=where).stdout
+        p = subprocess.run(["tar", "-x", "-C", str(folder)], input=data, capture_output=True)
+        if p.returncode != 0:
+            raise Fail(2, f"tar failed to unpack HEAD of {where}")
+        return scan_passes(["dir", "."], folder, f"the final tree of {PACKAGE}")
 
 
 # ---------------------------------------------------------------- cli

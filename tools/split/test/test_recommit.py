@@ -10,6 +10,7 @@ commit made here and is expected to stay silent. A rejected commit is simulated 
 git on PATH, and a scanner finding with a stub gitleaks, so nothing real is ever found.
 """
 
+import ast
 import importlib.util
 import json
 import os
@@ -643,7 +644,163 @@ class Built(unittest.TestCase):
         code, text = self.prove(repo=pkg)
         self.assertEqual(code, 1)
         self.assertIn("names a tool or a co-author", text)
-        self.assertIn("sealed-bucket: identity: 2 distinct", text)
+        self.assertIn("sealed-bucket: identity: 1 of 4 commits do not carry", text)
+
+
+    # ---- prove fails, one reason at a time, on copies of the built repo
+
+    def amend(self, repo, paths, author=None, committer_email=EMAIL):
+        """Rewrite the last commit (same subject and dates), so only the one thing under test differs."""
+        when = rc.load_manifest(self.resolved).rows[-1].when
+        sh(["git", "add", "--", *paths], cwd=repo)
+        scan = sh(["gitleaks", "protect", "--staged", "--config", rc.HOOK_CONFIG, "--no-banner", "--redact"],
+                  cwd=repo, check=False)
+        self.assertEqual(scan.returncode, 0)
+        args = ["git", "commit", "-q", "--amend", "--no-edit"] + ([f"--author={author}"] if author else [])
+        sh(args, cwd=repo, env=commit_env(when, committer_email))
+
+    def test_one_changed_byte_in_the_built_tree_fails(self):
+        pkg = self.copy("one-byte")
+        text = (pkg / "README.md").read_text()
+        (pkg / "README.md").write_text(text[:-2] + "X\n")
+        self.amend(pkg, ["README.md"])
+        code, text = self.prove(repo=pkg)
+        self.assertEqual(code, 1, text)
+        self.assertIn("sealed-bucket: tree differs", text)
+        self.assertIn("M\tREADME.md", text)
+        self.assertIn("one identity on every commit: yes", text)
+
+    def test_a_file_missing_from_the_manifest_fails(self):
+        trimmed = write(FX.root / "uncovered.tsv", self.resolved.read_text().replace(
+            "README.md .gitignore check.sh", "README.md .gitignore"))
+        code, text = self.prove(manifest=trimmed)
+        self.assertEqual(code, 1, text)
+        self.assertIn("coverage failed", text)
+        self.assertIn("sealed-bucket: check.sh: matched by no row", text)
+
+    def test_a_row_with_no_file_fails(self):
+        extra = "sealed-bucket\tAdd an empty step\tempty/**\t\t2026-12-30T10:00:00+05:30\n"
+        padded = write(FX.root / "empty-row.tsv", self.resolved.read_text() + extra)
+        code, text = self.prove(manifest=padded)
+        self.assertEqual(code, 1, text)
+        self.assertIn("(Add an empty step): matches no file", text)
+
+    def test_an_empty_commit_fails(self):
+        pkg = self.copy("empty-commit")
+        sh(["git", "commit", "-q", "--allow-empty", "-m", "Add an empty step"], cwd=pkg,
+           env=commit_env("2026-12-30T10:00:00+05:30"))
+        code, text = self.prove(repo=pkg)
+        self.assertEqual(code, 1, text)
+        self.assertIn("empty: commit", text)
+        self.assertIn("changes no path", text)
+        self.assertIn("history: 4 commits, the manifest has 3 rows", text)
+        self.assertIn("tree of HEAD equals the export: yes", text)
+
+    def test_a_wrong_author_fails(self):
+        pkg = self.copy("wrong-author")
+        self.amend(pkg, [], author="Other Person <other@example.invalid>")
+        self.assertEqual(sh(["git", "log", "-1", "--format=%ae %ce"], cwd=pkg).stdout.strip(),
+                         f"other@example.invalid {EMAIL}")
+        code, text = self.prove(repo=pkg)
+        self.assertEqual(code, 1, text)
+        self.assertIn("sealed-bucket: identity: 1 of 3 commits do not carry the expected author and committer", text)
+        self.assertIn("tree of HEAD equals the export: yes", text)
+
+    def test_a_commit_that_is_not_its_row_fails(self):
+        pkg = self.copy("not-its-row")
+        sh(["git", "commit", "-q", "--amend", "-m", "Add something else"], cwd=pkg,
+           env=commit_env("2026-12-29T12:30:00+05:30"))
+        code, text = self.prove(repo=pkg)
+        self.assertEqual(code, 1, text)
+        self.assertIn("is 'Add something else', row 3 is 'Add tools and project files'", text)
+        self.assertIn("is not dated 2026-12-29T11:00:00+05:30 on both lines", text)
+
+    def test_commits_that_swap_the_files_of_two_rows_fail(self):
+        swapped = self.resolved.read_text().replace("spec/**", "@@").replace("kotlin/** js/**", "spec/**") \
+            .replace("@@", "kotlin/** js/**")
+        path = write(FX.root / "swapped.tsv", swapped)
+        code, text = self.prove(manifest=path)
+        self.assertEqual(code, 1, text)
+        self.assertIn("does not change exactly the files of line 2 (Add Kotlin and JavaScript code)", text)
+        self.assertIn("tree of HEAD equals the export: yes", text)
+
+    def test_a_wrong_committer_fails(self):
+        pkg = self.copy("wrong-committer")
+        self.amend(pkg, [], committer_email="other@example.invalid")
+        code, text = self.prove(repo=pkg)
+        self.assertEqual(code, 1, text)
+        self.assertIn("sealed-bucket: identity: 1 of 3 commits", text)
+
+    def test_a_merge_fails(self):
+        pkg = self.copy("merged")
+        env = commit_env("2026-12-29T12:00:00+05:30")
+        sh(["git", "checkout", "-q", "-b", "side", "HEAD~1"], cwd=pkg)
+        write(pkg / "spec" / "SIDE.md", "Side text.\n")
+        commit(pkg, ["spec/SIDE.md"], "Add a side file", "2026-12-29T11:30:00+05:30")
+        sh(["git", "checkout", "-q", "main"], cwd=pkg)
+        sh(["git", "merge", "-q", "--no-ff", "--no-edit", "side"], cwd=pkg, env=env)
+        code, text = self.prove(repo=pkg)
+        self.assertEqual(code, 1, text)
+        self.assertIn("is not a plain commit on one line of history", text)
+
+    def test_a_hook_that_was_off_fails(self):
+        pkg = self.copy("hook-off")
+        sh(["git", "config", "core.hooksPath", str(FX.root / "no-hooks")], cwd=pkg)
+        code, text = self.prove(repo=pkg)
+        self.assertEqual(code, 1, text)
+        self.assertIn("sealed-bucket: hook: core.hooksPath is not the hook's folder", text)
+
+    def test_a_repo_that_sets_its_own_hooks_folder_fails(self):
+        pkg = self.copy("hook-own")
+        sh(["git", "config", "core.hooksPath", rc.HOOKS_DIR], cwd=pkg)
+        code, text = self.prove(repo=pkg)
+        self.assertEqual(code, 1, text)
+        self.assertIn("sealed-bucket: hook: the repo sets core.hooksPath itself", text)
+
+    def test_a_remote_fails(self):
+        pkg = self.copy("with-remote")
+        sh(["git", "remote", "add", "origin", "git@example.invalid:owner/none.git"], cwd=pkg)
+        code, text = self.prove(repo=pkg)
+        self.assertEqual(code, 1, text)
+        self.assertIn("sealed-bucket: remote: the repo has a remote", text)
+
+    def test_a_folder_that_is_not_a_repo_is_refused(self):
+        plain = FX.root / "plain-folder"
+        plain.mkdir()
+        code, text = self.prove(repo=plain)
+        self.assertEqual(code, 2, text)
+        self.assertIn("no git repo at", text)
+
+    def test_the_final_tree_is_scanned(self):
+        finding = [{"RuleID": "synthetic-rule", "File": "spec/FORMAT.md", "StartLine": 3}]
+        stub = FX.stub_dir("gitleaks-final", gitleaks_stub(1, finding))
+        code, text = tool("prove", "--export", FX.export, "--manifest", self.resolved, "--repo", self.pkg,
+                          "--identity-repo", FX.old, "--old-repo", FX.old, "--ref", "HEAD", env=FX.stub_env(stub))
+        self.assertEqual(code, 1, text)
+        self.assertIn("(the final tree of sealed-bucket)", text)
+        self.assertIn("rule synthetic-rule, file spec/FORMAT.md, line 3", text)
+
+    # ---- the guarantees that hold for every run
+
+    def test_the_built_repo_has_no_remote_and_no_hooks_folder_of_its_own(self):
+        self.assertEqual(sh(["git", "remote"], cwd=self.pkg).stdout.strip(), "")
+        own = sh(["git", "config", "--local", "--get", "core.hooksPath"], cwd=self.pkg, check=False)
+        self.assertNotEqual(own.returncode, 0)
+
+    def test_the_tool_never_pushes_adds_a_remote_skips_the_hook_or_sets_the_hooks_folder(self):
+        tree = ast.parse(TOOL.read_text(encoding="utf-8"))
+        words = {"push", "fetch", "pull", "clone", "--no-verify", "-n", "--no-hooks"}
+        for node in ast.walk(tree):
+            if isinstance(node, ast.List):
+                parts = [e.value for e in node.elts if isinstance(e, ast.Constant) and isinstance(e.value, str)]
+                self.assertFalse(words & set(parts), parts)
+                if "remote" in parts:
+                    self.assertEqual(parts, ["remote"], "only listing remotes is allowed")
+                if "core.hooksPath" in parts:
+                    self.assertIn("--get", parts, "core.hooksPath may only be read")
+            if isinstance(node, ast.Constant) and isinstance(node.value, str):
+                self.assertNotIn("hooksPath=", node.value)
+                self.assertNotIn("--no-verify", node.value)
 
 
 class BuildRefusals(unittest.TestCase):
@@ -693,6 +850,15 @@ class BuildRefusals(unittest.TestCase):
         code, text = self.build(FX.root / "backwards" / "sealed-bucket", manifest=path)
         self.assertEqual(code, 2)
         self.assertIn("dates go backwards", text)
+
+    def test_a_row_that_would_make_an_empty_commit_is_refused(self):
+        extra = "sealed-bucket\tAdd an empty step\tempty/**\t\t2026-12-30T10:00:00+05:30\n"
+        padded = write(FX.root / "empty-row-build.tsv", self.resolved.read_text() + extra)
+        dest = FX.root / "empty-row" / "sealed-bucket"
+        code, text = self.build(dest, manifest=padded)
+        self.assertEqual(code, 1, text)
+        self.assertIn("(Add an empty step): matches no file", text)
+        self.assertFalse(dest.exists())
 
     def test_a_hook_that_is_off_is_refused(self):
         stub = FX.stub_dir("git-hooks-off", (
