@@ -1187,7 +1187,8 @@ the work done.
 ### 13.13 Share on the phone
 
 P5 of `sealed-bucket/spec/WEB_SHARING.md` (sections 6 and 7): the share service client, the share site, the sheet, the links page and the privacy words. This
-section records what was built, what the JVM tests check and what was not seen.
+section records what was built, what the JVM tests check and what was not seen. (A link is not the file: handing the photo or video itself to
+another app is Send, [CLOUD_SEND.md](CLOUD_SEND.md).)
 
 **What was built**
 

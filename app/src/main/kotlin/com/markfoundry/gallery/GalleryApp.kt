@@ -16,10 +16,12 @@ import com.markfoundry.gallery.log.LogFile
 import com.markfoundry.gallery.perf.MemoryPolicy
 import com.markfoundry.gallery.perf.Perf
 import com.markfoundry.gallery.settings.SettingsStore
+import com.markfoundry.gallery.ui.cloudlib.CloudSendFiles
 import com.markfoundry.gallery.ui.cloudlib.ForegroundSweep
 import com.markfoundry.gallery.ui.privacy.PrivateBlur
 import com.markfoundry.gallery.ui.thumbs.MediaThumbFetcher
 import com.markfoundry.gallery.ui.thumbs.MediaThumbKeyer
+import java.io.File
 
 class GalleryApp : Application(), SingletonImageLoader.Factory {
     override fun onCreate() {
@@ -42,6 +44,8 @@ class GalleryApp : Application(), SingletonImageLoader.Factory {
         // The automatic cloud backup's work is put in place (or taken away) to fit the settings, off the main thread: after an update of the app, a
         // restore of its data or anything that emptied WorkManager's queue, the next start of the app brings it back.
         CloudAuto.ensure(this)
+        // A send from the Cloud library that the process ended under: its half-made copies go, off the main thread (docs/CLOUD_SEND.md).
+        ForegroundSweep.run { CloudSendFiles.sweepLeft(File(cacheDir, CloudSendFiles.WORK_DIR), File(cacheDir, CloudSendFiles.SHARE_DIR), System.currentTimeMillis()) }
     }
 
     /**
