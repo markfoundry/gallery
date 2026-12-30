@@ -176,6 +176,10 @@ class BucketPagesTest {
         assertEquals(FreeUpAction.LOOK_AGAIN, look.action)
         assertEquals("Look again", look.label)
         assertEquals("freeup-look-again-btn", look.action.tag)
+        assertTrue(look.enabled)
+        // While a check runs the page is the check's, with no Look again (the controller refuses one too).
+        val checking = page(ui(summary = s).copy(check = com.markfoundry.gallery.freeup.FreeUpCheckState(running = true)))
+        assertTrue(checking.actions().none { it.action == FreeUpAction.LOOK_AGAIN })
         val nothingLeft = page(ui(summary = s, offer = anOffer(count = 0, bytes = 0).copy(destination = bucket)))
         assertTrue(nothingLeft.actions().none { it.action == FreeUpAction.CHECK })
         assertTrue(nothingLeft.actions().any { it.action == FreeUpAction.LOOK_AGAIN })

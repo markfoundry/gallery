@@ -516,6 +516,33 @@ class FreeUpControllerTest {
     }
 
     @Test
+    fun putThemBackAfterLookAgainDropsTheLookLineAndLookAgainWaitsForARunningCheck() {
+        openReady()
+        engine.moveAnswer = { _, _, _ ->
+            engine.summaryAnswer = aSummary(inTrash = 2, inTrashBytes = 2, trashEndsSec = 1_800_000_000L).copy(notLookedAfter = 2)
+            MoveResult(MoveEnd.DONE, moved = 2, movedBytes = 2, trashEndsSec = 1_800_000_000L, batch = "m1700", notLookedAfter = 2)
+        }
+        c.askMove()
+        c.confirmMove()
+        engine.lookAnswer = com.markfoundry.gallery.freeup.AfterLookCount(there = 2)
+        engine.onLook = { engine.summaryAnswer = aSummary(inTrash = 2, inTrashBytes = 2, trashEndsSec = 1_800_000_000L) }
+        // A check running: its session holds the bucket, so Look again asks nothing (and blames no network).
+        engine.check.value = checking()
+        c.perform(FreeUpAction.LOOK_AGAIN)
+        assertEquals(0, engine.count("lookAfterMoves"))
+        assertNull(c.ui.value.notice)
+        engine.check.value = FreeUpCheckState(lastEnd = CheckEnd.DONE)
+        c.perform(FreeUpAction.LOOK_AGAIN)
+        assertEquals(1, engine.count("lookAfterMoves"))
+        assertEquals("Their copies are in your bucket.", c.ui.value.notice)
+        engine.putBackAnswer = 2
+        engine.summaryAnswer = aSummary()
+        c.perform(FreeUpAction.PUT_BACK)
+        assertEquals("Put back 2 items.", c.ui.value.putBack?.text)
+        assertNull(c.ui.value.notice)
+    }
+
+    @Test
     fun putThemBackTwiceAsksTheEngineOnce() {
         withMoveResult()
         engine.putBackAnswer = 5

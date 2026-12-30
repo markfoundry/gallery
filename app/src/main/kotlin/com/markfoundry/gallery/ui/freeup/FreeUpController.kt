@@ -486,7 +486,8 @@ class FreeUpController(
         val changedPhotos = s.result?.changed ?: 0
         // Not while the last tap left nothing to do until the journal changes (the button looks it): each tap after that needs a change.
         if (batch.isEmpty() || s.busy || s.move != null || s.putBack?.takeIf { it.batch == batch }?.waits == true) return
-        change { it.copy(busy = true) }
+        // An earlier tap's line (Look again's: "Their copies are in your bucket.") is not about what this puts back.
+        change { it.copy(busy = true, notice = null) }
         launchSafely("putBack") {
             try {
                 val sent = requestsSent()
@@ -559,7 +560,8 @@ class FreeUpController(
     /** "Look again": the photos in Trash whose copy could not be looked at after their move, looked at now; the journal says what came of it. */
     fun lookAgain() {
         val s = state.value
-        if (s.summary.notLookedAfter <= 0 || s.busy || s.move != null) return
+        // Not during a check: its session holds the bucket, and "could not be looked at now" would blame the network.
+        if (s.summary.notLookedAfter <= 0 || s.busy || s.move != null || s.check.active) return
         change { it.copy(busy = true, notice = null) }
         launchSafely("lookAgain") {
             try {
