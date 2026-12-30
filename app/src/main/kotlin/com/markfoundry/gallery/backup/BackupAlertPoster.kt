@@ -1,0 +1,66 @@
+package com.markfoundry.gallery.backup
+
+import android.Manifest
+import android.app.PendingIntent
+import android.content.Context
+import android.content.pm.PackageManager
+import android.os.Build
+import androidx.core.app.NotificationChannelCompat
+import androidx.core.app.NotificationCompat
+import androidx.core.app.NotificationManagerCompat
+import androidx.core.content.ContextCompat
+import com.markfoundry.gallery.AppLaunch
+import com.markfoundry.gallery.R
+import com.markfoundry.gallery.log.Log
+
+/**
+ * Posts a [BackupAlert]: one channel, one id (a new alert replaces the old one), a tap opens Back up photos. The rule that keeps them
+ * few is asked first ([BackupAlerts.mayPost]) and what was said is remembered whether or not notifications are allowed, so the page can
+ * say it too. Blocking (a small file is read the first time): off the main thread.
+ */
+internal object BackupAlertPoster {
+    private const val TAG = "PhotoBackup"
+
+    /** True when [alert] was due and is remembered as said (shown as a notification when those are allowed). */
+    fun post(context: Context, alert: BackupAlert, nowMs: Long = System.currentTimeMillis()): Boolean {
+        val app = context.applicationContext
+        val store = BackupWatch.store(app)
+        var due = false
+        // Decided and remembered in one step: two runs ending together say it once.
+        store.update { s -> if (BackupAlerts.mayPost(alert.kind, s, nowMs)) BackupAlerts.posted(alert.kind, s, nowMs).also { due = true } else s }
+        if (!due) return false
+        val kind = alert.kind.ordinal
+        Log.i(TAG, "alert: kind=$kind")
+        val allowed = Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
+            ContextCompat.checkSelfPermission(app, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
+        if (!allowed) return true
+        val manager = NotificationManagerCompat.from(app)
+        manager.createNotificationChannel(
+            NotificationChannelCompat.Builder(BackupAlerts.CHANNEL_ID, NotificationManagerCompat.IMPORTANCE_DEFAULT)
+                .setName(BackupAlerts.CHANNEL_NAME)
+                .setDescription(BackupAlerts.CHANNEL_DESCRIPTION)
+                .setShowBadge(true)
+                .build(),
+        )
+        val open = PendingIntent.getActivity(app, 7, AppLaunch.intent(app, AppLaunch.ROUTE_BACKUP), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+        val notification = NotificationCompat.Builder(app, BackupAlerts.CHANNEL_ID)
+            .setSmallIcon(R.drawable.ic_stat_backup)
+            .setContentTitle(alert.title)
+            .setContentText(alert.text)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(alert.text))
+            .setOnlyAlertOnce(true)
+            .setAutoCancel(true)
+            .setCategory(NotificationCompat.CATEGORY_STATUS)
+            .setContentIntent(open)
+            .build()
+        try {
+            manager.notify(BackupAlerts.NOTIFICATION_ID, notification)
+        } catch (e: SecurityException) {
+            Log.w(TAG, "alert: the notice was refused, ${e.javaClass.simpleName}")
+        }
+        return true
+    }
+
+    /** The alert on screen says nothing any more (a run goes, or ended well): it is taken down. */
+    fun clear(context: Context) = NotificationManagerCompat.from(context.applicationContext).cancel(BackupAlerts.NOTIFICATION_ID)
+}

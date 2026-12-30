@@ -23,11 +23,14 @@ object AppLaunch {
      */
     const val ROUTE_CLOUD_LIBRARY = "cloud-library"
 
+    /** Back up photos (the backup's status alerts open it). Equal to the route table's `backup`. */
+    const val ROUTE_BACKUP = "backup"
+
     /** The extra that asks for the viewer on a library item (the id of its MediaStore row), from "Open in" of the standalone viewer. */
     const val EXTRA_VIEWER_ID = "com.markfoundry.gallery.viewer_id"
 
     /** The only screens a notification may ask for: a route in an intent from outside is never opened unless it is one of these. */
-    val ROUTES = setOf(ROUTE_FREEUP, ROUTE_CLOUD_LIBRARY)
+    val ROUTES = setOf(ROUTE_FREEUP, ROUTE_CLOUD_LIBRARY, ROUTE_BACKUP)
 
     /**
      * Single top: with a standard activity and no such flag a tap on a running app stacks a second [MainActivity] over the first

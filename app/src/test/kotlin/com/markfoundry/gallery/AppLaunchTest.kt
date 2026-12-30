@@ -10,10 +10,11 @@ import org.junit.Test
 
 class AppLaunchTest {
     @Test
-    fun aNotificationMayAskForTheFreeUpScreenOrTheCloudLibraryAndForNothingElse() {
+    fun aNotificationMayAskForFreeUpTheCloudLibraryOrBackUpPhotosAndForNothingElse() {
         assertEquals(Route.FREEUP, AppLaunch.ROUTE_FREEUP)
         assertEquals(Route.CLOUD_LIBRARY, AppLaunch.ROUTE_CLOUD_LIBRARY)
-        assertEquals(setOf(Route.FREEUP, Route.CLOUD_LIBRARY), AppLaunch.ROUTES)
+        assertEquals(Route.BACKUP, AppLaunch.ROUTE_BACKUP)
+        assertEquals(setOf(Route.FREEUP, Route.CLOUD_LIBRARY, Route.BACKUP), AppLaunch.ROUTES)
         assertTrue(AppLaunch.ROUTES.all { it in Route.all })
         assertEquals(Route.FREEUP, AppLaunch.routeOf("freeup"))
         assertEquals(Route.CLOUD_LIBRARY, AppLaunch.routeOf("cloud-library"))
@@ -34,7 +35,7 @@ class AppLaunchTest {
     @Test
     fun aRouteOfAnyOtherNameIsIgnored() {
         // The extra comes in an intent: only a screen the app itself asks for in a notification is ever opened.
-        for (other in listOf("vault", "vault/setup", "settings", "viewer", "drives", "photos", "freed", "", "freeup/../vault", " freeup", "cloud-viewer", "backup")) assertNull(other, AppLaunch.routeOf(other))
+        for (other in listOf("vault", "vault/setup", "settings", "viewer", "drives", "photos", "freed", "", "freeup/../vault", " freeup", "cloud-viewer", "backup/cloud", "cloud")) assertNull(other, AppLaunch.routeOf(other))
         assertNull(AppLaunch.routeOf(null))
     }
 
