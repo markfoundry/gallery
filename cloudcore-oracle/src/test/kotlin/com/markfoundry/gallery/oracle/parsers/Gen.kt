@@ -177,13 +177,13 @@ class Gen(seed: Long, private val jvm: Kotlin, private val android: Kotlin?) {
         val st = style(newlines = false)
         val lines = mutableListOf(JsonText.write(JObj(head), st))
         repeat(r.nextInt(16)) { lines += lineText(allowNewlines = false).first.replace("\n", " ") }
-        val seps = listOf("\n", "\n", "\n", "\r\n", "\n\n", "\n \t\r\n", "\r", " ", "\u0085", "\n \n", "\n　\n", "\n\u000b\n")
-        val sb = StringBuilder(p.pick(listOf("", "", "", "\n", " \n", "\r\n\n", "﻿", " \n")))
+        val seps = listOf("\n", "\n", "\n", "\r\n", "\n\n", "\n \t\r\n", "\r", "\u2028", "\u0085", "\n\u00a0\n", "\n\u3000\n", "\n\u000b\n")
+        val sb = StringBuilder(p.pick(listOf("", "", "", "\n", " \n", "\r\n\n", "\ufeff", "\u00a0\n")))
         for ((i, l) in lines.withIndex()) {
             if (i > 0) sb.append(if (p.chance(0.85)) "\n" else p.pick(seps).also { tags += "sep" })
             sb.append(l)
         }
-        sb.append(p.pick(listOf("", "", "\n", "\n\n", " ", "\n ")))
+        sb.append(p.pick(listOf("", "", "\n", "\n\n", " ", "\n\u00a0")))
         var bytes = utf8(sb.toString())
         if (p.chance(0.12)) Damage.bytes(bytes, p).let { (b, tag) -> bytes = b; tags += tag }
         return Case("segment", bytes, tags = tags)
@@ -192,7 +192,7 @@ class Gen(seed: Long, private val jvm: Kotlin, private val android: Kotlin?) {
     // ---- addresses ------------------------------------------------------------------------------------------------------------------
 
     private val hosts = listOf("s3.us-west-004.backblazeb2.com", "s3.eu-central-003.backblazeb2.com", "photos.s3.amazonaws.com", "abc123.r2.cloudflarestorage.com", "minio.example.org", "a.b")
-    private val prefixBits = listOf("phone", "Pics", " ", "é", "😀", "?", "#", "%", "+", "&", "=", "a b", "~", "'", "[x]", "{y}", "|", "^", "`", "<", ">", "\"")
+    private val prefixBits = listOf("phone", "Pics", " ", "\u00e9", "\ud83d\ude00", "?", "#", "%", "+", "&", "=", "a b", "~", "'", "[x]", "{y}", "|", "^", "`", "<", ">", "\"")
 
     private fun prefix(): String = if (p.chance(0.4)) "" else List(1 + r.nextInt(3)) { List(1 + r.nextInt(3)) { p.pick(prefixBits) }.joinToString("").trim().ifEmpty { "p" } }.joinToString("/").take(100).trim('/') + "/"
 
@@ -204,7 +204,7 @@ class Gen(seed: Long, private val jvm: Kotlin, private val android: Kotlin?) {
         return SigV4.presign(BucketCredentials(kid, sk), p.pick(listOf("us-west-004", "eu-central-003", "auto")), p.pick(hosts), p.pick(listOf("photos", "my-bucket-01", "a.b.c")), prefix() + name, date, 1L + r.nextInt(604_800)).url
     }
 
-    private val urlChars = listOf(" ", "\t", "\"", "<", ">", "[", "]", "{", "}", "|", "\\", "^", "`", "%", "%zz", "%4", "%41", "é", "\u0085", " ", " ", "\u007f", "\u0000", "#", "@", "?", ";", ":", "😀")
+    private val urlChars = listOf(" ", "\t", "\"", "<", ">", "[", "]", "{", "}", "|", "\\", "^", "`", "%", "%zz", "%4", "%41", "\u00e9", "\u0085", "\u00a0", "\u2028", "\u007f", "\u0000", "#", "@", "?", ";", ":", "\ud83d\ude00")
 
     /** [url] after one change a parser of addresses must have a view on, and its tag. */
     fun mutateUrl(url: String, name: String): Pair<String, String> {
@@ -215,7 +215,7 @@ class Gen(seed: Long, private val jvm: Kotlin, private val android: Kotlin?) {
         val query = after.substring(path.length)
         return when (r.nextInt(12)) {
             0 -> p.pick(listOf("http://", "HTTPS://", "Https://", "https:/", "https:", "https:///", "", "ftp://")) + rest to "scheme"
-            1 -> "https://" + p.pick(listOf("$host:443", "$host:", "$host:abc", "$host:99999", "u@$host", "u:pw@$host", host.replace('.', '_'), "hé.com", "[::1]", "[::1", "1.2.3.4", "", "$host.", "-$host", "%41$host", host.uppercase(), "$host\\", "$host?")) + after to "authority"
+            1 -> "https://" + p.pick(listOf("$host:443", "$host:", "$host:abc", "$host:99999", "u@$host", "u:pw@$host", host.replace('.', '_'), "h\u00e9.com", "[::1]", "[::1", "1.2.3.4", "", "$host.", "-$host", "%41$host", host.uppercase(), "$host\\", "$host?")) + after to "authority"
             2 -> "https://$host" + p.pick(listOf("$path/", path.replace("/$name", name), path.replace("/$name", "//$name"), path.replace("/$name", "/./$name"), path.replace("/$name", "/x/../$name"), "$path;p", path.replace("/$name", "/" + name.replace("/", "%2F")), "/", "", path.uppercase())) + query to "path"
             3 -> "https://$host$path" + p.pick(listOf("?", "?&", "?a=b#c", "??", "#f", "?x=/$name", "?$name")) to "query"
             4, 5, 6 -> {
@@ -346,7 +346,7 @@ class Gen(seed: Long, private val jvm: Kotlin, private val android: Kotlin?) {
         val untouched = p.chance(0.25)
         if (!untouched) {
             when (r.nextInt(9)) {
-                0 -> parts[0] = p.pick(listOf("0", "3", "01", "+1", " 1", "1 ", "١", "", "1x", "2", "1")).also { tags += "tier" }
+                0 -> parts[0] = p.pick(listOf("0", "3", "01", "+1", " 1", "1 ", "\u0661", "", "1x", "2", "1")).also { tags += "tier" }
                 1 -> {
                     when (r.nextInt(3)) {
                         0 -> parts.removeAt(parts.size - 1)
@@ -387,18 +387,18 @@ class Gen(seed: Long, private val jvm: Kotlin, private val android: Kotlin?) {
         if (p.chance(0.5)) return text to "spelling"
         return when (r.nextInt(14)) {
             0 -> text.replaceFirst(" ", "\t") to "tab"
-            1 -> text.replaceFirst(" ", " ") to "nbsp"
+            1 -> text.replaceFirst(" ", "\u00a0") to "nbsp"
             2 -> text.replace("$a-", "0$a-") to "zero"
             3 -> text.replace("-$b", "-+$b") to "sign"
             4 -> text.replace("/$n", "/*") to "star"
             5 -> p.pick(listOf("bytes=$a-$b/$n", "bytes $a-$b", "bytes $a-$b/", "bytes -$b/$n", "$a-$b/$n", "bytesx $a-$b/$n", "bytes $a -$b/$n", "bytes $a- $b/$n", "byte $a-$b/$n", "bytes $a-$b/$n,1-2")) to "form"
-            6 -> text.replace(unit, p.pick(listOf("byteſ", "BYTEſ", "bytes", "bуtes"))) to "unicodeunit"
-            7 -> text.replace(n, n.map { if (it in '0'..'9') '٠' + (it - '0') else it }.joinToString("")) to "arabicdigits"
-            8 -> text.replace(b, b.map { if (it in '0'..'9') '０' + (it - '0') else it }.joinToString("")) to "fullwidth"
+            6 -> text.replace(unit, p.pick(listOf("byte\u017f", "BYTE\u017f", "bytes", "b\u0443tes"))) to "unicodeunit"
+            7 -> text.replace(n, n.map { if (it in '0'..'9') '\u0660' + (it - '0') else it }.joinToString("")) to "arabicdigits"
+            8 -> text.replace(b, b.map { if (it in '0'..'9') '\uff10' + (it - '0') else it }.joinToString("")) to "fullwidth"
             9 -> text + p.pick(listOf("\t", "\r", "\n", "\u0000", "x")) to "tail"
             10 -> p.pick(listOf("", " ", "bytes", "bytes  ")) to "empty"
             11 -> "\t" + text to "tablead"
-            12 -> text.replace(unit, unit + " ") to "nbspunit"
+            12 -> text.replace(unit, unit + "\u00a0") to "nbspunit"
             else -> text to "spelling"
         }
     }

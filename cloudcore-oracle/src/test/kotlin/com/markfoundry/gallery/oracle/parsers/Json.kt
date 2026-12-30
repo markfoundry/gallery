@@ -30,7 +30,10 @@ data class JRaw(val text: String) : J
 /** A field; [rawKey] is the key as written, quotes included (an escaped spelling, a single-quoted or bare key). */
 data class Field(val key: String, val value: J, val rawKey: String? = null)
 
-/** How strings are escaped: as Rust and the manifest writer do, as Android's org.json, as the JVM's, or every non-alphanumeric as `\uXXXX`. */
+/**
+ * How strings are escaped: as Rust and the manifest writer do, as Android's org.json (`/` as `\/`, the short forms, other control characters as
+ * `\u00xx`: read from the API 37 layoutlib's JSONStringer), as the JVM's, or every non-alphanumeric as `\uXXXX`.
+ */
 enum class Esc { MINIMAL, ANDROID, JVM, ALL }
 
 class Style(val esc: Esc, private val r: Random, private val spaces: List<String> = emptyList(), private val gap: Double = 0.0) {
@@ -43,7 +46,7 @@ class Style(val esc: Esc, private val r: Random, private val spaces: List<String
         val JSON_SPACE_NL = JSON_SPACE + listOf("\n", "\r\n", " \n ")
 
         /** Not JSON white space: each makes a text damage wherever it sits outside a string. */
-        val OTHER_SPACE = listOf(" ", "\u000b", "\u000c", " ", "\u0085", "　", "﻿", "\u0000")
+        val OTHER_SPACE = listOf("\u00a0", "\u000b", "\u000c", "\u2028", "\u0085", "\u3000", "\ufeff", "\u0000")
     }
 }
 
@@ -72,8 +75,7 @@ object JsonText {
                 st.esc == Esc.ANDROID && c == '/' -> out.append("\\/")
                 st.esc == Esc.JVM && c == '/' && prev == '<' -> out.append("\\/")
                 st.esc != Esc.MINIMAL && c in "\b\t\n\u000c\r" -> out.append(mapOf('\b' to "\\b", '\t' to "\\t", '\n' to "\\n", '\u000c' to "\\f", '\r' to "\\r").getValue(c))
-                st.esc == Esc.ANDROID && (c == ' ' || c == ' ') -> out.append(u)
-                st.esc == Esc.JVM && (c in '\u0080'..'\u009f' || c in ' '..'⃿') -> out.append(u)
+                st.esc == Esc.JVM && (c in '\u0080'..'\u009f' || c in '\u2000'..'\u20ff') -> out.append(u)
                 c < ' ' -> out.append(u)
                 else -> out.append(c)
             }
@@ -91,8 +93,8 @@ class Pieces(val r: Random) {
 
     private val bits = listOf(
         "a", "IMG_", "2024", ".jpg", ".mp4", " ", "  ", "\t", "\"", "\\", "/", "</", "\u0000", "\u0001", "\u001f", "\u007f", "\u0080", "\u0085", "\u009f",
-        " ", "é", "é", " ", " ", " ", "€", "﻿", "￾", "￿", "日本", "😀", "𐀀",
-        "􏿿", "{", "}", "[", "]", ":", ",", "'", "\r", "\n", "%", "#", "?", "&", "=", "ſ", "İ", "null", "true", "\\u0041",
+        "\u00a0", "\u00e9", "e\u0301", "\u2028", "\u2029", "\u2000", "\u20ac", "\ufeff", "\ufffe", "\uffff", "\u65e5\u672c", "\ud83d\ude00", "\ud800\udc00",
+        "\udbff\udfff", "{", "}", "[", "]", ":", ",", "'", "\r", "\n", "%", "#", "?", "&", "=", "\u017f", "\u0130", "null", "true", "\\u0041",
     )
 
     fun text(maxBits: Int = 8): String = buildString { repeat(r.nextInt(maxBits + 1)) { append(pick(bits)) } }
@@ -120,10 +122,10 @@ class Pieces(val r: Random) {
     val oddNumbers = listOf(
         "-0", "0.0", "-0.0", "1e2", "1E2", "1e+2", "1.0", "5.5", "2147483648", "-2147483649", "4294967296", "9223372036854775807", "9223372036854775808",
         "-9223372036854775808", "-9223372036854775809", "18446744073709551616", "1e400", "-1e400", "1e-400", "00", "01", "+1", ".5", "5.", "0x10", "Infinity",
-        "NaN", "-", "1e", "1.e2", "--1", "1_000", "١",
+        "NaN", "-", "1e", "1.e2", "--1", "1_000", "\u0661",
     )
 
-    val keys = listOf("x", "zz", "V", "ID", "n ", "é", "", "id2", "seg", "rb2", "u", "k", "😀", "v ", "S")
+    val keys = listOf("x", "zz", "V", "ID", "n ", "\u00e9", "", "id2", "seg", "rb2", "u", "k", "\ud83d\ude00", "v ", "S")
 
     /** Any value, nested up to [depth] more levels. */
     fun value(depth: Int): J = when (if (depth <= 0) r.nextInt(5) else r.nextInt(7)) {
@@ -146,14 +148,14 @@ class Pieces(val r: Random) {
     )
 
     /** Raw characters inside a string's quotes: control characters are not JSON there, the rest are. */
-    val rawInString = listOf("\u0000", "\t", "\n", "\r", "\u001f", "\u007f", "\u0085", " ", " ", "﻿")
+    val rawInString = listOf("\u0000", "\t", "\n", "\r", "\u001f", "\u007f", "\u0085", "\u2028", "\u00a0", "\ufeff")
 }
 
 /** Text-level and byte-level damage, each with its tag. */
 object Damage {
     fun text(s: String, p: Pieces): Pair<String, String> = when (p.r.nextInt(9)) {
-        0 -> "﻿$s" to "bom"
-        1 -> s + p.pick(listOf("x", "{}", ",", " ", "\u0000", "//c", "/*c*/", "]", "\"")) to "trailing"
+        0 -> "\ufeff$s" to "bom"
+        1 -> s + p.pick(listOf("x", "{}", ",", "\u00a0", "\u0000", "//c", "/*c*/", "]", "\"")) to "trailing"
         2 -> p.pick(Style.OTHER_SPACE + listOf("x", ",", "//c\n")) + s to "leading"
         3 -> cut(s, p) to "cut"
         4 -> "[$s]" to "array"

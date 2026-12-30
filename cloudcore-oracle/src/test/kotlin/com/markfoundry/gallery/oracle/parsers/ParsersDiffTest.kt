@@ -11,6 +11,8 @@ import org.junit.Test
  * for the index (an entry line, a segment), the share manifest and link, a presigned address, Content-Range and the object header. Three readers
  * answer each case: Kotlin with the JVM's org.json (what the unit tests see), Kotlin with Android's org.json (what the phone runs), and Rust
  * through the gcb host. Every difference must be one of [ParserKnown]'s classes; a writer's own output must read back as written on all three.
+ * [KotlinParsers] calls the package's readers: once a reader is switched to Rust, point it at the oracle's copy first (CloudEntry, StrictJson,
+ * Utf8 and CloudFormat are there; the share readers would need copying), or this compares Rust with itself.
  *
  *   cloudcore-oracle/build-host.sh, then ./gradlew :cloudcore-oracle:test --tests '*ParsersDiffTest*' -Poracle.gcb=<path> -Poracle.seeds=1,2,3 -Poracle.cases=2500
  */
@@ -128,7 +130,7 @@ class Tally {
             val text = c.kotlinText ?: com.markfoundry.gallery.oracle.diff.GcbHost.strictUtf8(c.input) ?: return "hex " + c.input.take(max / 2).joinToString("") { "%02x".format(it.toInt() and 0xFF) } + if (c.input.size > max / 2) "... (${c.input.size} bytes)" else ""
             val s = StringBuilder()
             for (ch in text.take(max)) {
-                if (ch < ' ' || ch in '\u007f'..' ' || ch == ' ' || ch == ' ' || ch == '﻿' || ch.isSurrogate() || ch == '　' || ch == '\u0085') s.append("\\u{%04x}".format(ch.code)) else s.append(ch)
+                if (ch < ' ' || ch in '\u007f'..'\u00a0' || ch == '\u2028' || ch == '\u2029' || ch == '\ufeff' || ch.isSurrogate() || ch == '\u3000' || ch == '\u0085') s.append("\\u{%04x}".format(ch.code)) else s.append(ch)
             }
             if (text.length > max) s.append("... (${text.length} chars)")
             return s.toString()
