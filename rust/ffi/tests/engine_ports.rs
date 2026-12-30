@@ -91,7 +91,7 @@ struct HostNets {
 }
 
 impl m::TransportsPort for HostNets {
-    fn open(&self) -> Arc<dyn m::TransportPort> {
+    fn open_transport(&self) -> Arc<dyn m::TransportPort> {
         let net = Arc::new(HostNet { wire: self.wire.clone(), closes: AtomicUsize::new(0), caps: Mutex::default() });
         self.opened.lock().unwrap().push(net.clone());
         net
@@ -203,7 +203,7 @@ impl m::SecretWrapPort for HostWrap {
         self.0.seal(plain, ad).map_err(Into::into)
     }
 
-    fn open(&self, sealed: Vec<u8>, ad: Vec<u8>) -> Result<Vec<u8>, m::HostError> {
+    fn unseal(&self, sealed: Vec<u8>, ad: Vec<u8>) -> Result<Vec<u8>, m::HostError> {
         self.0.open(sealed, ad).map_err(Into::into)
     }
 }
@@ -243,7 +243,7 @@ struct HostShare {
 }
 
 impl m::ShareDoorsPort for HostShare {
-    fn open(&self, host: String) -> Option<Arc<dyn m::TransportPort>> {
+    fn open_door(&self, host: String) -> Option<Arc<dyn m::TransportPort>> {
         self.asked.lock().unwrap().push(host);
         self.wire.lock().unwrap().clone().map(|w| w as Arc<dyn m::TransportPort>)
     }

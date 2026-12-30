@@ -466,17 +466,18 @@ impl p::Transport for ForeignTransport {
     }
 }
 
-/// A new transport for each bucket door, so a door's cancel closes only its own client's connections.
+/// A new transport for each bucket door, so a door's cancel closes only its own client's connections. Not named `open`:
+/// UniFFI 0.33's Swift header quotes that keyword (`` `open` ``) inside a C struct, which does not compile.
 #[cfg_attr(feature = "uniffi", uniffi::export(with_foreign))]
 pub trait TransportsPort: Send + Sync {
-    fn open(&self) -> Arc<dyn TransportPort>;
+    fn open_transport(&self) -> Arc<dyn TransportPort>;
 }
 
 pub struct ForeignTransports(pub Arc<dyn TransportsPort>);
 
 impl p::Transports for ForeignTransports {
     fn open(&self) -> Arc<dyn p::Transport> {
-        Arc::new(ForeignTransport(self.0.open()))
+        Arc::new(ForeignTransport(self.0.open_transport()))
     }
 }
 
@@ -498,14 +499,15 @@ impl p::Consent for ForeignConsent {
 /// the consent, the owner calls and the owner claim in front of it. `None`: not a service the host may reach.
 #[cfg_attr(feature = "uniffi", uniffi::export(with_foreign))]
 pub trait ShareDoorsPort: Send + Sync {
-    fn open(&self, host: String) -> Option<Arc<dyn TransportPort>>;
+    /// Not `open`, as [`TransportsPort::open_transport`] says.
+    fn open_door(&self, host: String) -> Option<Arc<dyn TransportPort>>;
 }
 
 pub struct ForeignShareDoors(pub Arc<dyn ShareDoorsPort>);
 
 impl p::ShareDoors for ForeignShareDoors {
     fn open(&self, host: String) -> Option<Arc<dyn p::Transport>> {
-        self.0.open(host).map(|t| Arc::new(ForeignTransport(t)) as Arc<dyn p::Transport>)
+        self.0.open_door(host).map(|t| Arc::new(ForeignTransport(t)) as Arc<dyn p::Transport>)
     }
 }
 
@@ -670,8 +672,9 @@ impl p::Store for ForeignStore {
 #[cfg_attr(feature = "uniffi", uniffi::export(with_foreign))]
 pub trait SecretWrapPort: Send + Sync {
     fn seal(&self, plain: Vec<u8>, ad: Vec<u8>) -> Result<Vec<u8>, HostError>;
-    /// `HostError::Gone` when the key is gone, `Failed` when the bytes changed.
-    fn open(&self, sealed: Vec<u8>, ad: Vec<u8>) -> Result<Vec<u8>, HostError>;
+    /// The engine's `open`: `HostError::Gone` when the key is gone, `Failed` when the bytes changed. Not `open`, as
+    /// [`TransportsPort::open_transport`] says.
+    fn unseal(&self, sealed: Vec<u8>, ad: Vec<u8>) -> Result<Vec<u8>, HostError>;
 }
 
 pub struct ForeignSecretWrap(pub Arc<dyn SecretWrapPort>);
@@ -682,7 +685,7 @@ impl p::SecretWrap for ForeignSecretWrap {
     }
 
     fn open(&self, sealed: Vec<u8>, ad: Vec<u8>) -> Result<Vec<u8>, p::PortError> {
-        self.0.open(sealed, ad).map_err(Into::into)
+        self.0.unseal(sealed, ad).map_err(Into::into)
     }
 }
 

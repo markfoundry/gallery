@@ -1244,44 +1244,44 @@ internal open class UniffiVTableCallbackInterfaceRunNotesPort(
     }
 
 }
-@Structure.FieldOrder("uniffiFree", "uniffiClone", "seal", "open")
+@Structure.FieldOrder("uniffiFree", "uniffiClone", "seal", "unseal")
 internal open class UniffiVTableCallbackInterfaceSecretWrapPort(
     @JvmField internal var `uniffiFree`: UniffiCallbackInterfaceFree? = null,
     @JvmField internal var `uniffiClone`: UniffiCallbackInterfaceClone? = null,
     @JvmField internal var `seal`: UniffiCallbackInterfaceSecretWrapPortMethod0? = null,
-    @JvmField internal var `open`: UniffiCallbackInterfaceSecretWrapPortMethod1? = null,
+    @JvmField internal var `unseal`: UniffiCallbackInterfaceSecretWrapPortMethod1? = null,
 ) : Structure() {
     class UniffiByValue(
         `uniffiFree`: UniffiCallbackInterfaceFree? = null,
         `uniffiClone`: UniffiCallbackInterfaceClone? = null,
         `seal`: UniffiCallbackInterfaceSecretWrapPortMethod0? = null,
-        `open`: UniffiCallbackInterfaceSecretWrapPortMethod1? = null,
-    ): UniffiVTableCallbackInterfaceSecretWrapPort(`uniffiFree`,`uniffiClone`,`seal`,`open`,), Structure.ByValue
+        `unseal`: UniffiCallbackInterfaceSecretWrapPortMethod1? = null,
+    ): UniffiVTableCallbackInterfaceSecretWrapPort(`uniffiFree`,`uniffiClone`,`seal`,`unseal`,), Structure.ByValue
 
    internal fun uniffiSetValue(other: UniffiVTableCallbackInterfaceSecretWrapPort) {
         `uniffiFree` = other.`uniffiFree`
         `uniffiClone` = other.`uniffiClone`
         `seal` = other.`seal`
-        `open` = other.`open`
+        `unseal` = other.`unseal`
     }
 
 }
-@Structure.FieldOrder("uniffiFree", "uniffiClone", "open")
+@Structure.FieldOrder("uniffiFree", "uniffiClone", "openDoor")
 internal open class UniffiVTableCallbackInterfaceShareDoorsPort(
     @JvmField internal var `uniffiFree`: UniffiCallbackInterfaceFree? = null,
     @JvmField internal var `uniffiClone`: UniffiCallbackInterfaceClone? = null,
-    @JvmField internal var `open`: UniffiCallbackInterfaceShareDoorsPortMethod0? = null,
+    @JvmField internal var `openDoor`: UniffiCallbackInterfaceShareDoorsPortMethod0? = null,
 ) : Structure() {
     class UniffiByValue(
         `uniffiFree`: UniffiCallbackInterfaceFree? = null,
         `uniffiClone`: UniffiCallbackInterfaceClone? = null,
-        `open`: UniffiCallbackInterfaceShareDoorsPortMethod0? = null,
-    ): UniffiVTableCallbackInterfaceShareDoorsPort(`uniffiFree`,`uniffiClone`,`open`,), Structure.ByValue
+        `openDoor`: UniffiCallbackInterfaceShareDoorsPortMethod0? = null,
+    ): UniffiVTableCallbackInterfaceShareDoorsPort(`uniffiFree`,`uniffiClone`,`openDoor`,), Structure.ByValue
 
    internal fun uniffiSetValue(other: UniffiVTableCallbackInterfaceShareDoorsPort) {
         `uniffiFree` = other.`uniffiFree`
         `uniffiClone` = other.`uniffiClone`
-        `open` = other.`open`
+        `openDoor` = other.`openDoor`
     }
 
 }
@@ -1391,22 +1391,22 @@ internal open class UniffiVTableCallbackInterfaceTransportPort(
     }
 
 }
-@Structure.FieldOrder("uniffiFree", "uniffiClone", "open")
+@Structure.FieldOrder("uniffiFree", "uniffiClone", "openTransport")
 internal open class UniffiVTableCallbackInterfaceTransportsPort(
     @JvmField internal var `uniffiFree`: UniffiCallbackInterfaceFree? = null,
     @JvmField internal var `uniffiClone`: UniffiCallbackInterfaceClone? = null,
-    @JvmField internal var `open`: UniffiCallbackInterfaceTransportsPortMethod0? = null,
+    @JvmField internal var `openTransport`: UniffiCallbackInterfaceTransportsPortMethod0? = null,
 ) : Structure() {
     class UniffiByValue(
         `uniffiFree`: UniffiCallbackInterfaceFree? = null,
         `uniffiClone`: UniffiCallbackInterfaceClone? = null,
-        `open`: UniffiCallbackInterfaceTransportsPortMethod0? = null,
-    ): UniffiVTableCallbackInterfaceTransportsPort(`uniffiFree`,`uniffiClone`,`open`,), Structure.ByValue
+        `openTransport`: UniffiCallbackInterfaceTransportsPortMethod0? = null,
+    ): UniffiVTableCallbackInterfaceTransportsPort(`uniffiFree`,`uniffiClone`,`openTransport`,), Structure.ByValue
 
    internal fun uniffiSetValue(other: UniffiVTableCallbackInterfaceTransportsPort) {
         `uniffiFree` = other.`uniffiFree`
         `uniffiClone` = other.`uniffiClone`
-        `open` = other.`open`
+        `openTransport` = other.`openTransport`
     }
 
 }
@@ -1595,9 +1595,9 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_gcb_ffi_checksum_method_secretwrapport_seal(
     ): Int
-    external fun uniffi_gcb_ffi_checksum_method_secretwrapport_open(
+    external fun uniffi_gcb_ffi_checksum_method_secretwrapport_unseal(
     ): Int
-    external fun uniffi_gcb_ffi_checksum_method_sharedoorsport_open(
+    external fun uniffi_gcb_ffi_checksum_method_sharedoorsport_open_door(
     ): Int
     external fun uniffi_gcb_ffi_checksum_method_sourcereaderport_read(
     ): Int
@@ -1627,7 +1627,7 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_gcb_ffi_checksum_method_transportport_cancel_all(
     ): Int
-    external fun uniffi_gcb_ffi_checksum_method_transportsport_open(
+    external fun uniffi_gcb_ffi_checksum_method_transportsport_open_transport(
     ): Int
     external fun uniffi_gcb_ffi_checksum_method_keys_id(
     ): Int
@@ -1898,7 +1898,7 @@ internal object UniffiLib {
     ): Unit
     external fun uniffi_gcb_ffi_fn_method_secretwrapport_seal(`ptr`: Long,`plain`: RustBuffer.ByValue,`ad`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
-    external fun uniffi_gcb_ffi_fn_method_secretwrapport_open(`ptr`: Long,`sealed`: RustBuffer.ByValue,`ad`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    external fun uniffi_gcb_ffi_fn_method_secretwrapport_unseal(`ptr`: Long,`sealed`: RustBuffer.ByValue,`ad`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
     external fun uniffi_gcb_ffi_fn_clone_sharedoorsport(`handle`: Long,uniffi_out_err: Pointer, 
     ): Long
@@ -1906,7 +1906,7 @@ internal object UniffiLib {
     ): Unit
     external fun uniffi_gcb_ffi_fn_init_callback_vtable_sharedoorsport(`vtable`: UniffiVTableCallbackInterfaceShareDoorsPort,
     ): Unit
-    external fun uniffi_gcb_ffi_fn_method_sharedoorsport_open(`ptr`: Long,`host`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    external fun uniffi_gcb_ffi_fn_method_sharedoorsport_open_door(`ptr`: Long,`host`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
     external fun uniffi_gcb_ffi_fn_clone_sourcereaderport(`handle`: Long,uniffi_out_err: Pointer, 
     ): Long
@@ -1966,7 +1966,7 @@ internal object UniffiLib {
     ): Unit
     external fun uniffi_gcb_ffi_fn_init_callback_vtable_transportsport(`vtable`: UniffiVTableCallbackInterfaceTransportsPort,
     ): Unit
-    external fun uniffi_gcb_ffi_fn_method_transportsport_open(`ptr`: Long,uniffi_out_err: Pointer, 
+    external fun uniffi_gcb_ffi_fn_method_transportsport_open_transport(`ptr`: Long,uniffi_out_err: Pointer, 
     ): Long
     external fun uniffi_gcb_ffi_fn_clone_keys(`handle`: Long,uniffi_out_err: Pointer, 
     ): Long
@@ -2421,10 +2421,10 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_gcb_ffi_checksum_method_secretwrapport_seal() and 0xFFFF) != 13602) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_gcb_ffi_checksum_method_secretwrapport_open() and 0xFFFF) != 16450) {
+    if ((lib.uniffi_gcb_ffi_checksum_method_secretwrapport_unseal() and 0xFFFF) != 26318) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_gcb_ffi_checksum_method_sharedoorsport_open() and 0xFFFF) != 8261) {
+    if ((lib.uniffi_gcb_ffi_checksum_method_sharedoorsport_open_door() and 0xFFFF) != 35343) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_gcb_ffi_checksum_method_sourcereaderport_read() and 0xFFFF) != 24435) {
@@ -2469,7 +2469,7 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_gcb_ffi_checksum_method_transportport_cancel_all() and 0xFFFF) != 4648) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_gcb_ffi_checksum_method_transportsport_open() and 0xFFFF) != 38385) {
+    if ((lib.uniffi_gcb_ffi_checksum_method_transportsport_open_transport() and 0xFFFF) != 2322) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_gcb_ffi_checksum_method_keys_id() and 0xFFFF) != 58355) {
@@ -9515,9 +9515,10 @@ public interface SecretWrapPort {
     fun `seal`(`plain`: kotlin.ByteArray, `ad`: kotlin.ByteArray): kotlin.ByteArray
     
     /**
-     * `HostError::Gone` when the key is gone, `Failed` when the bytes changed.
+     * The engine's `open`: `HostError::Gone` when the key is gone, `Failed` when the bytes changed. Not `open`, as
+     * [`TransportsPort::open_transport`] says.
      */
-    fun `open`(`sealed`: kotlin.ByteArray, `ad`: kotlin.ByteArray): kotlin.ByteArray
+    fun `unseal`(`sealed`: kotlin.ByteArray, `ad`: kotlin.ByteArray): kotlin.ByteArray
     
     companion object
 }
@@ -9649,13 +9650,14 @@ open class SecretWrapPortImpl: Disposable, AutoCloseable, SecretWrapPort
 
     
     /**
-     * `HostError::Gone` when the key is gone, `Failed` when the bytes changed.
+     * The engine's `open`: `HostError::Gone` when the key is gone, `Failed` when the bytes changed. Not `open`, as
+     * [`TransportsPort::open_transport`] says.
      */
-    @Throws(HostException::class)override fun `open`(`sealed`: kotlin.ByteArray, `ad`: kotlin.ByteArray): kotlin.ByteArray {
+    @Throws(HostException::class)override fun `unseal`(`sealed`: kotlin.ByteArray, `ad`: kotlin.ByteArray): kotlin.ByteArray {
             return FfiConverterByteArray.lift(
     callWithHandle {
     uniffiRustCallWithError(HostException) { _status ->
-    UniffiLib.uniffi_gcb_ffi_fn_method_secretwrapport_open(
+    UniffiLib.uniffi_gcb_ffi_fn_method_secretwrapport_unseal(
         it,
         
         FfiConverterByteArray.lower(`sealed`),
@@ -9702,11 +9704,11 @@ internal object uniffiCallbackInterfaceSecretWrapPort {
             )
         }
     }
-    internal object `open`: UniffiCallbackInterfaceSecretWrapPortMethod1 {
+    internal object `unseal`: UniffiCallbackInterfaceSecretWrapPortMethod1 {
         override fun callback(`uniffiHandle`: Long,`sealed`: RustBuffer.ByValue,`ad`: RustBuffer.ByValue,`uniffiOutReturn`: RustBuffer,uniffiCallStatus: UniffiRustCallStatus,) {
             val uniffiObj = FfiConverterTypeSecretWrapPort.handleMap.get(uniffiHandle)
             val makeCall = { ->
-                uniffiObj.`open`(
+                uniffiObj.`unseal`(
                     FfiConverterByteArray.lift(`sealed`),
                     FfiConverterByteArray.lift(`ad`),
                 )
@@ -9737,7 +9739,7 @@ internal object uniffiCallbackInterfaceSecretWrapPort {
         uniffiFree,
         uniffiClone,
         `seal`,
-        `open`,
+        `unseal`,
     )
 
     // Registers the foreign callback with the Rust side.
@@ -9887,7 +9889,10 @@ public object FfiConverterTypeSecretWrapPort: FfiConverter<SecretWrapPort, Long>
  */
 public interface ShareDoorsPort {
     
-    fun `open`(`host`: kotlin.String): TransportPort?
+    /**
+     * Not `open`, as [`TransportsPort::open_transport`] says.
+     */
+    fun `openDoor`(`host`: kotlin.String): TransportPort?
     
     companion object
 }
@@ -10002,11 +10007,14 @@ open class ShareDoorsPortImpl: Disposable, AutoCloseable, ShareDoorsPort
         }
     }
 
-    override fun `open`(`host`: kotlin.String): TransportPort? {
+    
+    /**
+     * Not `open`, as [`TransportsPort::open_transport`] says.
+     */override fun `openDoor`(`host`: kotlin.String): TransportPort? {
             return FfiConverterOptionalTypeTransportPort.lift(
     callWithHandle {
     uniffiRustCall() { _status ->
-    UniffiLib.uniffi_gcb_ffi_fn_method_sharedoorsport_open(
+    UniffiLib.uniffi_gcb_ffi_fn_method_sharedoorsport_open_door(
         it,
         
         FfiConverterString.lower(`host`),_status)
@@ -10034,11 +10042,11 @@ open class ShareDoorsPortImpl: Disposable, AutoCloseable, ShareDoorsPort
 
 // Put the implementation in an object so we don't pollute the top-level namespace
 internal object uniffiCallbackInterfaceShareDoorsPort {
-    internal object `open`: UniffiCallbackInterfaceShareDoorsPortMethod0 {
+    internal object `openDoor`: UniffiCallbackInterfaceShareDoorsPortMethod0 {
         override fun callback(`uniffiHandle`: Long,`host`: RustBuffer.ByValue,`uniffiOutReturn`: RustBuffer,uniffiCallStatus: UniffiRustCallStatus,) {
             val uniffiObj = FfiConverterTypeShareDoorsPort.handleMap.get(uniffiHandle)
             val makeCall = { ->
-                uniffiObj.`open`(
+                uniffiObj.`openDoor`(
                     FfiConverterString.lift(`host`),
                 )
             }
@@ -10062,7 +10070,7 @@ internal object uniffiCallbackInterfaceShareDoorsPort {
     internal var vtable = UniffiVTableCallbackInterfaceShareDoorsPort.UniffiByValue(
         uniffiFree,
         uniffiClone,
-        `open`,
+        `openDoor`,
     )
 
     // Registers the foreign callback with the Rust side.
@@ -11868,17 +11876,19 @@ public object FfiConverterTypeTransportPort: FfiConverter<TransportPort, Long> {
 
 
 /**
- * A new transport for each bucket door, so a door's cancel closes only its own client's connections.
+ * A new transport for each bucket door, so a door's cancel closes only its own client's connections. Not named `open`:
+ * UniFFI 0.33's Swift header quotes that keyword (`` `open` ``) inside a C struct, which does not compile.
  */
 public interface TransportsPort {
     
-    fun `open`(): TransportPort
+    fun `openTransport`(): TransportPort
     
     companion object
 }
 
 /**
- * A new transport for each bucket door, so a door's cancel closes only its own client's connections.
+ * A new transport for each bucket door, so a door's cancel closes only its own client's connections. Not named `open`:
+ * UniFFI 0.33's Swift header quotes that keyword (`` `open` ``) inside a C struct, which does not compile.
  */
 open class TransportsPortImpl: Disposable, AutoCloseable, TransportsPort
 {
@@ -11986,11 +11996,11 @@ open class TransportsPortImpl: Disposable, AutoCloseable, TransportsPort
         }
     }
 
-    override fun `open`(): TransportPort {
+    override fun `openTransport`(): TransportPort {
             return FfiConverterTypeTransportPort.lift(
     callWithHandle {
     uniffiRustCall() { _status ->
-    UniffiLib.uniffi_gcb_ffi_fn_method_transportsport_open(
+    UniffiLib.uniffi_gcb_ffi_fn_method_transportsport_open_transport(
         it,
         _status)
 }
@@ -12017,11 +12027,11 @@ open class TransportsPortImpl: Disposable, AutoCloseable, TransportsPort
 
 // Put the implementation in an object so we don't pollute the top-level namespace
 internal object uniffiCallbackInterfaceTransportsPort {
-    internal object `open`: UniffiCallbackInterfaceTransportsPortMethod0 {
+    internal object `openTransport`: UniffiCallbackInterfaceTransportsPortMethod0 {
         override fun callback(`uniffiHandle`: Long,`uniffiOutReturn`: LongByReference,uniffiCallStatus: UniffiRustCallStatus,) {
             val uniffiObj = FfiConverterTypeTransportsPort.handleMap.get(uniffiHandle)
             val makeCall = { ->
-                uniffiObj.`open`(
+                uniffiObj.`openTransport`(
                 )
             }
             val writeReturn = { value: TransportPort -> uniffiOutReturn.setValue(FfiConverterTypeTransportPort.lower(value)) }
@@ -12044,7 +12054,7 @@ internal object uniffiCallbackInterfaceTransportsPort {
     internal var vtable = UniffiVTableCallbackInterfaceTransportsPort.UniffiByValue(
         uniffiFree,
         uniffiClone,
-        `open`,
+        `openTransport`,
     )
 
     // Registers the foreign callback with the Rust side.
