@@ -19,7 +19,8 @@ imported, and `close()` drops the keys. The typed code and the application key a
 
 `lib/` is a link to the package's `js/lib` (`sealed-bucket/js/lib`): how to use it, what each module does and its seams are in
 `sealed-bucket/js/README.md`, and its tests are the package's (`sealed-bucket/js/test`).
-A static host needs plain files: `web/build.sh` copies the viewer to `web/dist` with the link followed.
+A static host needs plain files: `web/build.sh` copies to `web/dist` exactly what the share service's `deploy.sh` uploads, `lib/` as
+plain files, and this folder's `viewer-config.json` placeholder (fill it in with your bucket); its header says which folders it refuses.
 
 ## Pages, worker and look
 

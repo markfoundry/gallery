@@ -1,15 +1,171 @@
 // web/build.sh: the viewer as plain files. In the tree lib/ is a link to the package's js/lib; in the build it is real files.
+// Every case that could remove a folder runs on a copy of the script in a scratch repository, never on the real web/viewer.
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { lstatSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, rmSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, readlinkSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
 
 const web = fileURLToPath(new URL('..', import.meta.url));
 const scratch = fileURLToPath(new URL('../../tmp/', import.meta.url)); // the repository's untracked tmp/, never /tmp
+const MARKER = '.viewer-build';
 
-test('lib is a link to the package js/lib, and the build copies it as plain files', () => {
+/** Every entry under dir (not following links): regular files and links, as paths relative to dir. */
+function walk(dir, skip = [], base = dir, found = { files: [], links: [] }) {
+  for (const name of readdirSync(dir)) {
+    const path = join(dir, name);
+    const rel = relative(base, path);
+    if (skip.includes(rel)) continue;
+    const st = lstatSync(path);
+    if (st.isSymbolicLink()) found.links.push(rel);
+    else if (st.isDirectory()) walk(path, skip, base, found);
+    else found.files.push(rel);
+  }
+  return found;
+}
+
+/** What viewer_files (the list deploy.sh uploads) says for a viewer folder, read from the given common.sh. */
+function ships(common, viewer) {
+  const run = spawnSync('/bin/bash', ['-c', '. "$1"; viewer_files "$2"', 'x', common, viewer], { encoding: 'utf8' });
+  assert.equal(run.status, 0, run.stderr);
+  return run.stdout.trim().split('\n');
+}
+
+/** A gallery-shaped repository with a copy of build.sh and the package's common.sh: a viewer with what ships and what must not. */
+function rig() {
+  mkdirSync(scratch, { recursive: true });
+  const root = mkdtempSync(join(scratch, 'web-build-'));
+  const repo = join(root, 'repo');
+  const viewer = join(repo, 'web/viewer');
+  const files = {
+    'web/viewer/index.html': 'share page', 'web/viewer/library.html': 'library page', 'web/viewer/sw.js': 'worker',
+    'web/viewer/viewer-config.json': '{"host":"","bucket":"","prefix":""}', 'web/viewer/README.md': 'notes', 'web/viewer/notes.txt': 'notes',
+    'web/viewer/app/main.js': 'main', 'web/viewer/app/main.test.mjs': 'test', 'web/viewer/app/.hidden.js': 'hidden',
+    'web/viewer/assets/viewer.css': 'css', 'web/viewer/dev/serve.mjs': 'dev server',
+    'sealed-bucket/js/lib/stream.js': 'stream', 'sealed-bucket/js/lib/README.md': 'notes', 'sealed-bucket/js/lib/stream.test.mjs': 'test',
+    'site/page.html': 'a tracked page', 'outside.json': '{"not":"the viewer"}',
+  };
+  for (const [path, text] of Object.entries(files)) {
+    mkdirSync(join(repo, path, '..'), { recursive: true });
+    writeFileSync(join(repo, path), text);
+  }
+  copyFileSync(join(web, 'build.sh'), join(repo, 'web/build.sh'));
+  mkdirSync(join(repo, 'sealed-bucket/service'));
+  copyFileSync(join(web, '../sealed-bucket/service/common.sh'), join(repo, 'sealed-bucket/service/common.sh'));
+  symlinkSync('../../sealed-bucket/js/lib', join(viewer, 'lib'));
+  symlinkSync('../../../outside.json', join(viewer, 'app/x.json')); // a link inside a folder that ships: never followed
+  writeFileSync(join(repo, '.gitignore'), 'dist/\n');
+  // Tracked means in the index: no commit, so no identity and no hook.
+  for (const args of [['init', '-q', repo], ['-C', repo, 'add', '.']]) assert.equal(spawnSync('git', args).status, 0, args.join(' '));
+  const build = (...out) => spawnSync('/bin/bash', [join(repo, 'web/build.sh'), ...out], { encoding: 'utf8' });
+  /** The repository's files and links with their contents, to show a refused build changed nothing. */
+  const snapshot = () => {
+    const { files: f, links } = walk(repo, ['.git']);
+    return [...f.map((p) => `${p}=${readFileSync(join(repo, p), 'utf8')}`), ...links.map((p) => `${p}->${readlinkSync(join(repo, p))}`)].sort();
+  };
+  return { root, repo, viewer, build, snapshot, done: () => rmSync(root, { recursive: true, force: true }) };
+}
+
+test('the build holds exactly what deploy.sh uploads, lib as plain files and no link, plus the config placeholder and the marker', () => {
+  const r = rig();
+  try {
+    const run = r.build();
+    assert.equal(run.status, 0, run.stderr);
+    const dist = join(r.repo, 'web/dist');
+    const found = walk(dist);
+    assert.deepEqual(found.links, [], 'no link: not lib, not app/x.json');
+    assert.deepEqual(found.files.sort(), [MARKER, 'app/main.js', 'assets/viewer.css', 'index.html', 'lib/stream.js', 'library.html', 'sw.js', 'viewer-config.json']);
+    assert.deepEqual([...ships(join(r.repo, 'sealed-bucket/service/common.sh'), r.viewer), 'viewer-config.json', MARKER].sort(), found.files.sort());
+    assert.equal(readFileSync(join(dist, 'lib/stream.js'), 'utf8'), 'stream');
+  } finally { r.done(); }
+});
+
+test('an existing folder is replaced only when an earlier build made it (or it is empty); a file or a link is refused', () => {
+  const r = rig();
+  try {
+    const outs = join(r.root, 'outs'); // outside the repository: only the marker decides
+    mkdirSync(outs);
+    const one = join(outs, 'one');
+    assert.equal(r.build(one).status, 0);
+    writeFileSync(join(one, 'stale.js'), 'from an older viewer');
+    assert.equal(r.build(one).status, 0);
+    assert.ok(!existsSync(join(one, 'stale.js')), 'the second build replaced the first');
+    // An index.html is not a build (what the old check went by): the folder is left as it is.
+    const site = join(outs, 'site');
+    mkdirSync(site);
+    writeFileSync(join(site, 'index.html'), 'mine');
+    writeFileSync(join(site, 'keep.txt'), 'x');
+    const refused = r.build(site);
+    assert.equal(refused.status, 1);
+    assert.match(refused.stderr, /not an earlier build of the viewer \(no \.viewer-build\)/);
+    assert.deepEqual(readdirSync(site).sort(), ['index.html', 'keep.txt']);
+    assert.equal(readFileSync(join(site, 'index.html'), 'utf8'), 'mine');
+    const empty = join(outs, 'empty');
+    mkdirSync(empty);
+    assert.equal(r.build(empty).status, 0);
+    assert.ok(existsSync(join(empty, MARKER)));
+    const file = join(outs, 'file');
+    writeFileSync(file, 'x');
+    assert.equal(r.build(file).status, 1);
+    assert.equal(readFileSync(file, 'utf8'), 'x');
+    const link = join(outs, 'link');
+    symlinkSync('one', link);
+    const viaLink = r.build(link);
+    assert.equal(viaLink.status, 1);
+    assert.match(viaLink.stderr, /is a link/);
+    assert.ok(existsSync(join(one, 'index.html')), 'the build behind the link is kept');
+  } finally { r.done(); }
+});
+
+test('web/viewer, a folder inside it or inside lib\'s target, and in the repository any folder git does not ignore or tracks a file in are refused, and nothing changes', () => {
+  const r = rig();
+  try {
+    const before = r.snapshot();
+    for (const [out, said] of [
+      [r.viewer, /is the viewer or inside it, or inside lib's target/],
+      [join(r.viewer, 'app'), /is the viewer or inside it, or inside lib's target/],
+      [join(r.repo, 'sealed-bucket/js/lib/out'), /is the viewer or inside it, or inside lib's target/],
+      [join(r.repo, 'site'), /git does not ignore/],
+      [join(r.repo, 'web/new'), /git does not ignore/], // new, inside a tracked folder
+      [join(r.repo, 'web'), /git does not ignore/],
+      [r.repo, /is the repository/],
+    ]) {
+      const run = r.build(out);
+      assert.equal(run.status, 1, out);
+      assert.match(run.stderr, said, out);
+    }
+    assert.deepEqual(r.snapshot(), before);
+    // A folder git ignores but tracks a file in is refused too, even with the marker in it.
+    writeFileSync(join(r.repo, '.gitignore'), 'dist/\nsite/\n');
+    writeFileSync(join(r.repo, 'site', MARKER), '');
+    const tracked = r.build(join(r.repo, 'site'));
+    assert.equal(tracked.status, 1);
+    assert.match(tracked.stderr, /git tracks files in/);
+    assert.equal(readFileSync(join(r.repo, 'site/page.html'), 'utf8'), 'a tracked page');
+  } finally { r.done(); }
+});
+
+test('a lib that does not resolve, or a package that is not there, stops the build before an earlier build is removed', () => {
+  const r = rig();
+  try {
+    const one = join(r.root, 'one');
+    assert.equal(r.build(one).status, 0);
+    renameSync(join(r.repo, 'sealed-bucket/js'), join(r.root, 'js'));
+    const dangling = r.build(one);
+    assert.equal(dangling.status, 1);
+    assert.match(dangling.stderr, /lib is a link that does not resolve/);
+    assert.ok(existsSync(join(one, 'lib/stream.js')), 'the earlier build is kept');
+    rmSync(join(r.repo, 'sealed-bucket'), { recursive: true });
+    mkdirSync(join(r.repo, 'sealed-bucket')); // a submodule that was never initialised
+    const absent = r.build(one);
+    assert.equal(absent.status, 1);
+    assert.match(absent.stderr, /the package is not there \(git submodule update --init\)/);
+    assert.ok(existsSync(join(one, 'lib/stream.js')));
+  } finally { r.done(); }
+});
+
+test('the real viewer: lib is a link to the package js/lib, and the build copies what deploy.sh uploads as plain files', () => {
   assert.equal(readlinkSync(join(web, 'viewer/lib')), '../../sealed-bucket/js/lib');
   mkdirSync(scratch, { recursive: true });
   const root = mkdtempSync(join(scratch, 'web-build-'));
@@ -20,14 +176,10 @@ test('lib is a link to the package js/lib, and the build copies it as plain file
     assert.ok(lstatSync(join(out, 'lib')).isDirectory(), 'lib is a folder, not a link');
     assert.ok(lstatSync(join(out, 'lib/stream.js')).isFile(), 'lib/stream.js is a regular file, not a link');
     assert.equal(readFileSync(join(out, 'lib/stream.js'), 'utf8'), readFileSync(join(web, '../sealed-bucket/js/lib/stream.js'), 'utf8'));
-    assert.ok(lstatSync(join(out, 'index.html')).isFile());
-    // A second build replaces the first; a folder that is not a build is never removed.
-    assert.equal(spawnSync('/bin/bash', [join(web, 'build.sh'), out]).status, 0);
-    const other = join(root, 'other');
-    mkdirSync(other);
-    writeFileSync(join(other, 'keep.txt'), 'x');
-    assert.equal(spawnSync('/bin/bash', [join(web, 'build.sh'), other]).status, 1);
-    assert.equal(readFileSync(join(other, 'keep.txt'), 'utf8'), 'x');
+    const found = walk(out);
+    assert.deepEqual(found.links, []);
+    assert.deepEqual(found.files.sort(), [...ships(join(web, '../sealed-bucket/service/common.sh'), join(web, 'viewer')), 'viewer-config.json', MARKER].sort());
+    assert.ok(!found.files.some((f) => f.startsWith('dev/') || f.endsWith('.md')), 'no dev/ and no notes');
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

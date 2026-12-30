@@ -1,4 +1,5 @@
-# Shared by deploy.sh and teardown.sh. Sourcing this file only defines things; it runs nothing.
+# Shared by deploy.sh and teardown.sh (and viewer_files by the gallery app's web/build.sh). Sourcing this file only defines things;
+# it runs nothing.
 # Written for bash 3.2 (the macOS one) and zsh: no associative arrays, no mapfile, no [[ =~ ]].
 
 REGION=ap-south-1
