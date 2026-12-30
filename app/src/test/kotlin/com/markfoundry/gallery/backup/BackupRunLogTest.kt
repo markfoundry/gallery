@@ -184,6 +184,24 @@ class BackupRunLogTest {
     }
 
     @Test
+    fun theClosingSaysALimitChangeThatWasHeldBackSoTheLastStateIsSaidAtTheEnd() {
+        val log = run(memory = "availMb=3000 thresholdMb=390 lineMb=780 swapUsedPct=60 systemLow=no trimLevel=0")
+        val notes = log.notes { null }
+        notes.planned(10, 1_000_000_000, 3)
+        lines.clear()
+        notes.uploadsLimit(1, 3)
+        now += 10_000
+        notes.uploadsLimit(3, 3)
+        assertEquals("the second change is held back", 1, lines.count { it.startsWith("uploads:") })
+        assertEquals("elapsed=10s mb=5 avg=0.5MB/s", log.closing(5_000_000))
+        assertEquals(2, lines.count { it.startsWith("uploads:") })
+        assertEquals("uploads: limit=3 of 3 availMb=3000 thresholdMb=390 lineMb=780 swapUsedPct=60 systemLow=no trimLevel=0", lines.last())
+        // Said once, and a run with nothing held back says nothing more.
+        log.closing(5_000_000)
+        assertEquals(2, lines.count { it.startsWith("uploads:") })
+    }
+
+    @Test
     fun theUploadLimitLineCarriesOnlyWordsAndNumbersAndNothingWithoutMemoryNumbers() {
         val log = run()
         val notes = log.notes { null }

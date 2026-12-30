@@ -60,10 +60,10 @@ internal class BackupRunLog(
         sayLimit()
     }
 
-    private fun sayLimit() {
+    private fun sayLimit(atTheEnd: Boolean = false) {
         if (limitNow == limitSaid) return
         val now = clock()
-        if (limitSaidAt != Long.MIN_VALUE && now - limitSaidAt < LIMIT_MS) return
+        if (!atTheEnd && limitSaidAt != Long.MIN_VALUE && now - limitSaidAt < LIMIT_MS) return
         limitSaid = limitNow
         limitSaidAt = now
         log("uploads: limit=$limitNow of $limitUsual${memory()?.let { " $it" }.orEmpty()}")
@@ -108,6 +108,8 @@ internal class BackupRunLog(
 
     /** The closing numbers for the run's last line: how long, how many bytes it copied and the average speed over the whole run. */
     fun closing(bytes: Long): String {
+        // A limit change the minute held back is said before the last line, so the log ends on the state the run really had.
+        sayLimit(atTheEnd = true)
         val seconds = ((clock() - startedAt) / 1000).coerceAtLeast(0)
         val rate = if (seconds > 0) bytes / 1_000_000.0 / seconds else 0.0
         return "elapsed=${seconds}s mb=${mb(bytes)} avg=${rate(rate)}"
