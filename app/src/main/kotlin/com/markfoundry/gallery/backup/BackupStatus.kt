@@ -4,6 +4,8 @@ import android.content.Context
 import android.database.sqlite.SQLiteException
 import android.net.Uri
 import com.markfoundry.gallery.AppInfo
+import com.markfoundry.gallery.data.Access
+import com.markfoundry.gallery.data.MediaAccess
 import com.markfoundry.gallery.data.MediaItem
 import com.markfoundry.gallery.domain.BackupConfig
 import com.markfoundry.sealedbucket.domain.BackupPlanner
@@ -36,6 +38,8 @@ data class BackupOverview(
     val skipped: Int = 0,
     /** Adding photos to the Vault is not finished: nothing is backed up until it is. */
     val heldByVault: Boolean = false,
+    /** Android lets the app see only some photos and videos ("Selected photos", or photos without videos): the counts are of those alone. */
+    val partial: Boolean = false,
 )
 
 object BackupStatus {
@@ -65,6 +69,7 @@ object BackupStatus {
         // A bucket is counted by the ledger and by what its last check found missing (kept on the phone): listing it on every visit of the page would be a request per file.
         val presence = if (config.isCloud) cloudPresence(com.markfoundry.gallery.backup.cloud.CloudStores.state(context).lostIds()) else if (checkDrive) config.treeUri?.let { drivePresence(context, it) } else null
         return readFrom(BackupStores.ledger(context), config, items, VaultImportHold.isOpen(context), presence)
+            ?.copy(partial = MediaAccess.current(context) == Access.PARTIAL)
     }
 
     /** [read] with the pieces handed in. */
@@ -130,11 +135,14 @@ object BackupStatus {
         !o.configured -> TOOL_NOT_SET_UP
         o.heldByVault -> "Waiting for the Vault"
         o.pending > 0 -> "${com.markfoundry.gallery.domain.SizeFormat.count(o.pending, locale)} to back up"
+        // With only some photos visible "Up to date" would speak for photos it cannot see.
+        o.partial -> TOOL_PARTIAL
         else -> "Up to date"
     }
 
     const val TOOL_NOT_SET_UP = "Not set up"
     const val TOOL_RUNNING = "Backing up now"
+    const val TOOL_PARTIAL = "Sees only some photos"
 
     /** The one line under Settings' "Back up photos" row. */
     fun settingsLine(configured: Boolean, run: BackupRun?, zone: ZoneId = ZoneId.systemDefault(), locale: Locale = Locale.getDefault()): String =

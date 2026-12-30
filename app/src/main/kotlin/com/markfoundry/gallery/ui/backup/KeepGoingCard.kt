@@ -38,6 +38,15 @@ internal object KeepGoingPhone {
         )
     }
 
+    /** The app's own page in Android's settings (its permissions and battery use). */
+    fun openAppSettings(context: Context) {
+        try {
+            context.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", context.packageName, null)))
+        } catch (e: ActivityNotFoundException) {
+            // No settings screen at all: there is no page to open.
+        }
+    }
+
     /** Opens the system screen where [blocker] is changed. The app's own settings page is the way back when a phone has no such screen. */
     fun open(context: Context, blocker: KeepGoing.Blocker) {
         val details = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", context.packageName, null))

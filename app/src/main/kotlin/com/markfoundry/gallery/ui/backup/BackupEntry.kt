@@ -296,8 +296,15 @@ private fun BackupPage(
     // "Keep backups going": what on this phone holds a backup back, read each time the page comes to the front. Only a bucket's backup runs unattended.
     val keepGoing by produceState<KeepGoing.Phone?>(null, isCloud, reload) { value = if (isCloud) withContext(Dispatchers.IO) { KeepGoingPhone.read(context) } else null }
     val watch = rememberOpenedStore(BackupWatch::store).valueOr(BackupWatchState())
-    val placesHidden = remember(reload) {
+    // Counted up when Android answers the permission request, so the banner goes as soon as it is allowed.
+    var placesAsked by remember { mutableIntStateOf(0) }
+    val placesHidden = remember(reload, placesAsked) {
         ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_MEDIA_LOCATION) != PackageManager.PERMISSION_GRANTED
+    }
+    // Android asks once or twice and then answers "no" without a dialog: the app's settings are the way then.
+    val askPlaces = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        placesAsked++
+        if (!granted) KeepGoingPhone.openAppSettings(context)
     }
     val pick = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
         if (uri == null) return@rememberLauncherForActivityResult
@@ -415,12 +422,26 @@ private fun BackupPage(
                         )
                     }
                 }
-                if (tree != null && placesHidden) {
+                // Only some photos can be seen: the count above is of those alone, and the page must not read as a complete backup.
+                if (overview?.partial == true) {
+                    item(key = "partial") {
+                        Banner(
+                            text = BackupPageText.PARTIAL_ACCESS,
+                            icon = Icons.Outlined.Info,
+                            tone = BannerTone.WARNING,
+                            actions = listOf(BannerAction(BackupPageText.PARTIAL_BUTTON) { KeepGoingPhone.openAppSettings(context) }),
+                            modifier = Modifier.padding(top = Spacing.s),
+                        )
+                    }
+                }
+                // For a drive and for a bucket: without the permission Android blanks the place inside every copy.
+                if (placesHidden) {
                     item(key = "places") {
                         Banner(
-                            text = BackupPageText.PLACES_HIDDEN,
+                            text = BackupPageText.placesHidden(isCloud),
                             icon = Icons.Outlined.Info,
                             tone = BannerTone.NEUTRAL,
+                            actions = listOf(BannerAction(BackupPageText.PLACES_BUTTON) { askPlaces.launch(Manifest.permission.ACCESS_MEDIA_LOCATION) }),
                             modifier = Modifier.padding(top = Spacing.s),
                         )
                     }
@@ -946,7 +967,7 @@ private fun StatusCard(
                         when {
                             overview == null -> "Counting"
                             held -> BackupMessages.VAULT_FIRST
-                            else -> BackupPageText.pending(overview.pending)
+                            else -> BackupPageText.pending(overview.pending, partial = overview.partial)
                         },
                         style = MaterialTheme.typography.titleMedium,
                     )
