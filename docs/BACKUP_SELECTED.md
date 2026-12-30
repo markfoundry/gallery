@@ -67,6 +67,11 @@ A finished request stays known until eight newer ones have finished. The items o
 - "Already backed up" at the tap is the ledger's word; it does not say the bucket's index lists that older file. "Move to cloud" must check those copies itself.
 - The package gained one function, `KeyedTarget.listed()` (default true; the bucket target answers from its journal after trying to store it).
 
+## For the owner to confirm
+
+1. **A private folder that is shown is backed up.** Only an item that is blurred and not shown now is left out ("show them first"). Once the blur is lifted, or the viewer shows the page, the item is backed up like any other, as the folders' backup already takes a private folder that is chosen. To a bucket it keeps its private mark; to a drive the copy is a plain file. The other choice is to refuse every item of a private folder.
+2. **The selection is cleared when "Back up" is tapped**, also when the answer is that some items were left out or that mobile data is asked about. The other choice is to keep the selection until the backup is accepted.
+
 ## Words for owner sign-off
 
 Menu entry (selection bar More menu, viewer More menu): **Back up**
