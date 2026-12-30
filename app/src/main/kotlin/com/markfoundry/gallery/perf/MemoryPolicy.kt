@@ -61,6 +61,16 @@ object MemoryPolicy {
         "availMb=${mb(sample.availBytes)} thresholdMb=${mb(sample.thresholdBytes)} lineMb=${mb(criticalLine(sample))} " +
             "swapUsedPct=${(swapUsed(sample) * 100).toInt()} systemLow=${if (sample.lowMemory) "yes" else "no"} trimLevel=$trimLevel"
 
+    /** What a log line says in place of the numbers when the last read of the memory failed: the last good sample is older than the line. */
+    const val UNREADABLE = "memory=unreadable"
+
+    /** The numbers for a log line: [describe] of the last sample, [UNREADABLE] when the last read failed, null before any reading. */
+    fun describeLast(sample: MemorySample?, trimLevel: Int, readFailed: Boolean): String? = when {
+        readFailed -> UNREADABLE
+        sample == null -> null
+        else -> describe(sample, trimLevel)
+    }
+
     private fun mb(bytes: Long): Long = bytes / (1024 * 1024)
 
     /** Share of swap in use (0 to 1), or 0 for a swap too small to mean anything. */

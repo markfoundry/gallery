@@ -229,6 +229,7 @@ class BackupMemoryTest {
         assertTrue("an unreadable memory keeps the narrowing", guard.contains("fun unreadable()") && perf.contains("memory.unreadable()"))
         assertFalse("the comment points at read()", guard.contains("[pressure]"))
         assertTrue("one stack trace per failing stretch, not one per sample", perf.contains("memoryReadFailing"))
+        assertTrue("read on the main thread and the scan thread", perf.contains("@Volatile private var memoryReadFailing"))
         val worker = File("src/main/kotlin/com/markfoundry/gallery/backup/BackupWorker.kt").readText()
         assertTrue(worker.contains("uploadsAllowed = { if (Perf.isReady) PacerPause.uploadsAllowed(Perf.deviceState()) else UploadSlots.MAX }"))
         assertTrue("a real shortage is acted on at once", worker.contains("urgentPause = {") && worker.contains("PacerPause.memoryShort(Perf.deviceState(), job)"))

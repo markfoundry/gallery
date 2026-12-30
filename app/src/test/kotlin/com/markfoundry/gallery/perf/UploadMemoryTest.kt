@@ -3,6 +3,7 @@ package com.markfoundry.gallery.perf
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -146,5 +147,15 @@ class UploadMemoryTest {
         assertEquals(MemoryReading(MemoryPressure.NONE, MemoryPressure.NONE, true), judges.unreadable())
         judges.judge(s24(3_000, 0))
         assertEquals(MemoryReading(MemoryPressure.NONE, MemoryPressure.NONE, false), judges.unreadable())
+    }
+
+    @Test
+    fun theLogSaysUnreadableAfterAFailedReadAndNeverTheLastGoodNumbersAsIfCurrent() {
+        val good = s24(1_482, 94)
+        assertNull("before any reading", MemoryPolicy.describeLast(null, 0, readFailed = false))
+        assertEquals(MemoryPolicy.describe(good, 15), MemoryPolicy.describeLast(good, 15, readFailed = false))
+        assertEquals("memory=unreadable", MemoryPolicy.describeLast(good, 15, readFailed = true))
+        assertEquals("memory=unreadable", MemoryPolicy.describeLast(null, 0, readFailed = true))
+        assertTrue("a line that says it has the shape of the others", Regex("""[a-z]+: [A-Za-z0-9_=/.:, ]+""").matches("uploads: limit=1 of 3 ${MemoryPolicy.UNREADABLE}"))
     }
 }

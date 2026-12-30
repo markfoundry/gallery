@@ -88,7 +88,7 @@ object Perf {
     val status: ScanStatusHub get() = runner.status
 
     private var cached: DeviceState? = null
-    private var memoryReadFailing = false
+    @Volatile private var memoryReadFailing = false
     private var cachedAt = 0L
 
     /** Called once from `Application.onCreate`: counts visible activities and hears touches; nothing else. */
@@ -138,8 +138,8 @@ object Perf {
         if (ready) memory.onTrim(level)
     }
 
-    /** The memory numbers of the last reading ([MemoryPolicy.describe]), or null when none was taken (nothing has asked for memory yet, or a plain unit test). */
-    fun memoryNumbers(): String? = if (ready && memoryLazy.isInitialized()) memory.lastSample?.let { MemoryPolicy.describe(it, memory.lastTrim) } else null
+    /** The memory numbers of the last reading ([MemoryPolicy.describe]), [MemoryPolicy.UNREADABLE] when the last read failed, or null when none was taken (nothing has asked for memory yet, or a plain unit test). */
+    fun memoryNumbers(): String? = if (ready && memoryLazy.isInitialized()) MemoryPolicy.describeLast(memory.lastSample, memory.lastTrim, memoryReadFailing) else null
 
     /** The phone as the budget needs it. Battery and memory readings are cached for [SAMPLE_MS]; touch is always fresh. */
     @Synchronized
