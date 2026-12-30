@@ -11,9 +11,11 @@ use gcb_engine::library::visit::LibraryHost;
 use gcb_engine::ports::{Link, LinkSource, PhoneSide};
 use gcb_engine::repository::Repository;
 use gcb_engine::restore::engine::{process_running, BucketReader, RestoreList, RunFlag, RESERVE_BYTES};
-use gcb_engine::restore::job::{Chosen, RestoreJob, RestoreRun, RestoreSession};
+use gcb_engine::library::rows::LibraryState;
+use gcb_engine::ports::{BackupRecord, Ledger};
+use gcb_engine::restore::job::{Chosen, RestoreFacts, RestoreJob, RestoreRun, RestoreSession};
 use gcb_engine::restore::queue::{QueueData, QueuedItem, RestoreQueueFile, Step, FILE_NAME};
-use gcb_engine::testkit::s5::{FakePhone, MemLedger, StopSwitch};
+use gcb_engine::testkit::s5::{Add, FakePhone, MemLedger, StopSwitch};
 use gcb_engine::bucket::gateway::AccessKeys;
 use gcb_engine::setup::code::CloudCode;
 use gcb_engine::setup::secrets::CloudSecrets;
@@ -319,4 +321,37 @@ fn the_workers_run_restores_the_original_a_kotlin_backup_wrote_byte_for_byte() {
     assert_eq!(item.1.len() as u64, size);
     assert_eq!(common::s5::sha(&item.1), common::s4::text(original, "sha256"), "the bytes Kotlin sealed");
     assert_eq!(ledger.rows_of(&session.target_id).len(), 1);
+}
+
+#[test]
+fn the_sheet_counts_a_file_already_on_this_phone_by_the_visits_marks_and_leaves_its_bytes_out() {
+    let files = vec![(1, plain(3000, 1)), (2, plain(5000, 2))];
+    let (w, ledger, _lib) = ready_world(&files);
+    // File 1 is on this phone: the ledger has its row (tier A), as the backup that sent it wrote.
+    let row = w.phone.add(Add::new("IMG_1.jpg", &files[0].1));
+    let source = w.phone.with(|p| p.sources()).into_iter().find(|s| s.media_id == row.media_id).unwrap();
+    let target = w.rig.spot.0.lock().unwrap().clone().unwrap().target_id();
+    let record = BackupRecord { key: source.key, size_bytes: source.size_bytes, modified_ms: source.modified_ms, dest_path: format!("o/{}", kit::orig_id(1)), at_ms: 1 };
+    ledger.record(target, record).unwrap();
+    let repo = Repository::new(w.rig.host.clone(), w.rig.spot.clone());
+    let visit = repo.library(LibraryHost { link: Arc::new(Wifi), phone: w.phone.clone(), ledger: ledger.clone(), saved_cap: 0, private_folder: gcb_engine::library::rows::Marks::None });
+    visit.screen_started();
+    visit.refresh(false);
+    let end = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    let rows = loop {
+        visit.settle();
+        if let LibraryState::Ready { rows, .. } = visit.state()
+            && rows.marks_known()
+        {
+            break rows;
+        }
+        assert!(std::time::Instant::now() < end, "the visit's marks never came: {:?}", visit.state());
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    };
+    let ids = [kit::orig_id(1), kit::orig_id(2)];
+    let chosen = RestoreFacts::chosen(&ids, Some(&rows), &|_| None);
+    assert_eq!(chosen.iter().map(|c| c.on_phone).collect::<Vec<_>>(), vec![true, false], "review B R2: never always false");
+    let check = w.job.check(&chosen, false, false);
+    assert_eq!((check.already_here, check.bytes), (1, files[1].1.len() as u64), "the file here is counted and its bytes left out");
+    visit.close();
 }
