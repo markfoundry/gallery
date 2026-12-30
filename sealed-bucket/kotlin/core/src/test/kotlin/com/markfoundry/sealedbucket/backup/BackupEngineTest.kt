@@ -624,6 +624,33 @@ class BackupEngineTest {
         assertEquals(listOf("2026/12/IMG_2.jpg"), filesAt(root()))
     }
 
+    @Test
+    fun aFileWhoseOpenThrowsOddlyIsOneFailedFileAndTheRunGoesOn() {
+        // A media provider can answer an open with an exception that is no IOException. Newest first, so the odd one is tried first.
+        val files = (1L..4L).map { phone.add(it) }
+        for (odd in listOf<() -> RuntimeException>({ IllegalStateException("odd") }, { IllegalArgumentException("odd") }, { UnsupportedOperationException("odd") }, { NullPointerException("odd") })) {
+            val dir = tmp.newFolder()
+            val reader = SourceReader { s -> if (s.mediaId == 1L) throw odd() else phone.open(s) }
+            val r = BackupEngine(FileBackupTarget(dir), MemoryLedger(), reader, BackupArrangement.BY_DATE, utc) { clock++ }.run(files)
+            assertEquals("${odd().javaClass.simpleName}: the run ends as any run with a failed file", BackupEnd.Complete, r.end)
+            assertEquals(1, r.failed)
+            assertEquals("the files behind it are copied", 3, r.copied)
+            assertEquals(listOf("2026/12/IMG_2.jpg", "2026/12/IMG_3.jpg", "2026/12/IMG_4.jpg"), filesAt(dir))
+        }
+    }
+
+    @Test
+    fun anErrorThatIsNoProvidersAnswerStillEndsTheRun() {
+        // Only what a provider is known to throw is one failed file: anything else is a fault of the run and is not swallowed.
+        val a = phone.add(1)
+        val reader = SourceReader { throw SimulatedKill() }
+        try {
+            BackupEngine(FileBackupTarget(root()), ledger, reader, BackupArrangement.BY_DATE, utc) { clock++ }.run(listOf(a))
+            fail("not swallowed")
+        } catch (_: SimulatedKill) {
+        }
+    }
+
     // ---- progress
 
     @Test

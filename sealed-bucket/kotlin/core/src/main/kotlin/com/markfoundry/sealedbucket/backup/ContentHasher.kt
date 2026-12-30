@@ -33,13 +33,7 @@ internal class ContentHasher(private val reader: SourceReader) {
     fun hash(s: BackupSource, buffer: ByteArray, stop: () -> Boolean): Result {
         val before = reader.stat(s) ?: return Result.Unknown
         known[s.key]?.takeIf { it.generation == before.generation }?.let { return Result.Known(it.sha256) }
-        val input = try {
-            reader.open(s)
-        } catch (e: IOException) {
-            null
-        } catch (e: SecurityException) {
-            null
-        } ?: return Result.Unknown
+        val input = SourceOpens.orNull(reader, s) ?: return Result.Unknown
         val digest = MessageDigest.getInstance("SHA-256")
         var total = 0L
         try {

@@ -557,13 +557,7 @@ class BackupEngine(
         return if (total == bytes && check.value == crc) ReadBack.Same else ReadBack.Different
     }
 
-    private fun openOrNull(source: BackupSource): java.io.InputStream? = try {
-        reader.open(source)
-    } catch (e: IOException) {
-        null
-    } catch (e: SecurityException) {
-        null
-    }
+    private fun openOrNull(source: BackupSource): java.io.InputStream? = SourceOpens.orNull(reader, source)
 
     private companion object {
         const val CHUNK = 256 * 1024
