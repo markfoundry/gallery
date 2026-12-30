@@ -36,6 +36,8 @@ dependencies {
     compileOnly("org.json:json:20240303")
     // Compile only, like the main code: a debug build that takes the fixtures uses the platform's org.json, and tests add the jar.
     testFixturesCompileOnly("org.json:json:20240303")
+    // The engine harness (EngineHarnessKit) drives the Rust engine for a host's debug build, as the tests do.
+    testFixturesImplementation(project(":cloudcore-rust"))
 
     // The old JCA format code, test-only: the fixed-salt cases and the differential tests judge the Rust-backed classes against it.
     testImplementation(project(":cloudcore-oracle"))
