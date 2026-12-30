@@ -79,7 +79,7 @@ list, the site and the share service's registrar) is built in `sealed-bucket/kot
 its internals goes through `ShareCoreKit` (core fixtures); `ShareKit` (jdk fixtures) puts sealed items in the fake bucket and opens a
 share as the viewer does. The same two guards keep both out of the app's main code.
 
-What a host app may call is what the two modules make public without `@SealedBucketInternal`: [PACKAGE_API.md](PACKAGE_API.md) lists it,
+What a host app may call is what the two modules make public without `@SealedBucketInternal`: [PACKAGE_API.md](../sealed-bucket/PACKAGE_API.md) lists it,
 made from the sources by `sealed-bucket/tools/package-api/package_api.py`. The marker holds back what only the package uses across its own modules: the
 cloud copy of AES-GCM and HKDF, `CloudSeal`, the metadata block's seal, the chunk primitives, a reader's keys, the strict UTF-8 and JSON
 readers, the `Content-Range` checks; since step 8 stage F also the bucket client (`S3Client` and its results and errors), a run's target
@@ -127,7 +127,7 @@ place or a master key of zeros, in that order), `stamp()` is what the device's r
 wipes the rest. The host runs the engine itself (`BackupEngine(target, ledger, reader, arrangement).run(sources, control)`, then
 `noteEnd` and `release`), as the app's worker does for a drive too. The names under `keep` and `cache` are fixed (`RepoFiles`, each
 pinned by `RepoFilesTest`): a renamed one would leave a phone's key, journal or queue behind without a word. The app's doors are
-`CloudSession.doors` (the policy of the saved host and bucket, a `BucketGateway`, a `JdkTransport`); a host without `cloudcore-jdk`
+`CloudSession.doors` (the policy of the saved host and bucket, a `BucketGateway`, a `JdkTransport`); a host without `transport-jdk`
 implements `BucketDoor.send` itself and signs with `SigV4.sign`.
 
 **Setting up a bucket** (section 6) goes through `BucketSetup(host)` in `backup/cloud/BucketSetup.kt`; the words, the order of the steps

@@ -222,7 +222,7 @@ last byte, and for a file found again after a lost ledger, which is not read aga
 - **Cutting to fit.** If the metadata block's JSON is over 2046 bytes, `d` is emptied first and then `n` is shortened **8 Unicode code points at a time**
   (never half of a surrogate pair), until it fits. The index segment keeps the entry whole. **A reader checks only that the block's `n` is a prefix of the
   index entry's `n`** (and its `d` empty or a prefix of the entry's), never that it is cut at any particular place.
-- **Where the Rust readers and the old Kotlin ones differ** (stage 1b's parsers differential, `cloudcore-oracle` package `oracle.parsers`, seeded
+- **Where the Rust readers and the old Kotlin ones differ** (stage 1b's parsers differential, `kotlin/oracle` package `oracle.parsers`, seeded
   corpora of every reader on both Kotlin org.json builds): six classes, each pinned by `ParserClassesTest`, and **no app or bucket writer makes any of
   them**. Everything else reads the same, and the package as the app calls it (the wrappers and the bindings) answers as the Rust core on every case.
   1. **C1, a lone surrogate escape** (`"\ud800"`): Rust reads the line as damage (counted, shown), Kotlin kept it. A writer puts characters as they
@@ -365,7 +365,7 @@ if a very long path needs it) and in an **index segment**, so that listing a lib
 
 ## 7. Uploading
 
-The target sits behind `BackupTarget` ([`BucketBackupTarget`](../cloudcore/src/main/kotlin/com/markfoundry/sealedbucket/backup/cloud/BucketBackupTarget.kt)).
+The target sits behind `BackupTarget` ([`BucketBackupTarget`](../kotlin/core/src/main/kotlin/com/markfoundry/sealedbucket/backup/cloud/BucketBackupTarget.kt)).
 
 - **Up to three files at once** (13.11; a drive copies one at a time). The engine hands the target the source (a small `KeyedTarget` seam),
   streams the plaintext into it, and the target encrypts it chunk by chunk and uploads it. Before the plan is made the

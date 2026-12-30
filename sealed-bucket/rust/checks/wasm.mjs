@@ -1,16 +1,16 @@
 // Loads the wasm build in node, opens the fixture k with the recovery code and the thumbnail with M, refuses a changed byte,
 // then times opening a 64 MiB original in wasm against the viewer's WebCrypto reader (best of 3, in memory).
-// Arguments: the wasm-bindgen nodejs output folder, the fixture folder, the repository root.
+// Arguments: the wasm-bindgen nodejs output folder, the fixture folder, the package root.
 import { createRequire } from 'node:module';
 import { createHash, randomBytes } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 
 const [out, dir, repo] = process.argv.slice(2);
 const { openObject } = createRequire(import.meta.url)(`${out}/gcb_wasm.js`);
-const { parseCode } = await import(`${repo}/web/viewer/lib/code.js`);
-const { openOriginal, contentReader } = await import(`${repo}/web/viewer/lib/container.js`);
-const { importIkm } = await import(`${repo}/web/viewer/lib/hkdf.js`);
-const { seal, metaPlain, entryJson } = await import(`${repo}/web/test/seal.mjs`);
+const { parseCode } = await import(`${repo}/js/lib/code.js`);
+const { openOriginal, contentReader } = await import(`${repo}/js/lib/container.js`);
+const { importIkm } = await import(`${repo}/js/lib/hkdf.js`);
+const { seal, metaPlain, entryJson } = await import(`${repo}/js/test/helpers/seal.mjs`);
 const sha = (b) => createHash('sha256').update(b).digest('hex');
 const e = JSON.parse(readFileSync(`${dir}/expected.json`, 'utf8'));
 

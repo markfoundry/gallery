@@ -74,7 +74,7 @@ team to a paid one changes the Team ID, which is part of the app's default Keych
 (`PHAsset.h`), `PHAssetResource.contentType` (`PHAssetResource.h`) and `BGContinuedProcessingTask` (`BGTask.h`, `BGTaskRequest.h`). Below iOS 26 each has a
 fallback (sections 3, 4 and 7). If the iPhone runs iOS 26, the minimum can simply be 26.
 
-**Tests.** XCTest only (one framework, so the counts are plain). `swift test --scratch-path <dir>` from `ios/GalleryCore` (SwiftPM's `.build/` is not covered by the
+**Tests.** XCTest only (one framework, so the counts are plain). `swift test --scratch-path <dir>` from `sealed-bucket` (SwiftPM's `.build/` is not covered by the
 repository's `build/` ignore rule, so builds go to a scratch path outside the tree).
 
 ## 2. Which crypto
