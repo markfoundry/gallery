@@ -7,9 +7,13 @@ import com.markfoundry.gallery.backup.cloud.Host
 import com.markfoundry.gallery.backup.cloud.SealedBucketInternal
 import com.markfoundry.gallery.backup.cloud.library.Link
 import com.markfoundry.gallery.net.BucketTransport
+import com.markfoundry.sealedbucket.ffi.BackupControlPort
 import com.markfoundry.sealedbucket.ffi.EngineRepository
 import com.markfoundry.sealedbucket.ffi.LedgerPort
 import com.markfoundry.sealedbucket.ffi.LinkSourcePort
+import com.markfoundry.sealedbucket.ffi.RunNotesPort
+import com.markfoundry.sealedbucket.ffi.SourceReaderPort
+import com.markfoundry.sealedbucket.ffi.ThumbnailMakerPort
 
 /**
  * The Rust engine over the package's [Host] (docs/RUST_WIRING.md, W1): its folders, device key, consent and log as the engine's ports,
@@ -34,4 +38,13 @@ object EngineHost {
 
     /** How the phone is connected now, as the engine's port. */
     fun link(now: () -> Link): LinkSourcePort = LinkSourcePortOf(now)
+
+    // The run's own ports, written by the app: each method with no declared error guarded, so a throw in it crosses as [PortFailed].
+    fun reader(reader: SourceReaderPort): SourceReaderPort = GuardedReader(reader)
+
+    fun thumbnails(maker: ThumbnailMakerPort): ThumbnailMakerPort = GuardedThumbnails(maker)
+
+    fun control(control: BackupControlPort): BackupControlPort = GuardedControl(control)
+
+    fun notes(notes: RunNotesPort): RunNotesPort = GuardedNotes(notes)
 }

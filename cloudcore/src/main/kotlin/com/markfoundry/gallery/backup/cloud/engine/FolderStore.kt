@@ -95,18 +95,14 @@ internal class FolderStore(private val root: File) : StorePort {
 
     override fun freeBytes(): Long = try {
         root.usableSpace
-    } catch (_: SecurityException) {
+    } catch (_: Throwable) {
         0
     }
 
     /** The file's canonical path, the same for every store over this folder (the restore queue's lock is keyed on it); null for a refused name. */
     override fun locate(name: String): String? = try {
         fileOf(name).canonicalPath
-    } catch (_: HostException) {
-        null
-    } catch (_: IOException) {
-        null
-    } catch (_: SecurityException) {
+    } catch (_: Throwable) {
         null
     }
 

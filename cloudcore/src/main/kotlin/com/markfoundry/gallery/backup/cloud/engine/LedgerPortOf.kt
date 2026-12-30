@@ -17,12 +17,12 @@ import com.markfoundry.sealedbucket.ffi.BackupSkip as EngineSkip
  * The phone's backup ledger as the engine's port. The run's finish crosses as the bytes of [BackupFinishCodec] (the engine writes the
  * same JSON), so a finish the engine saved reads back in the app as before.
  *
- * The reads ([records], [skipped], [lastRun], [lastFinish]) let a failure through on purpose: the engine call then ends with an error,
- * where an empty answer would make it upload everything again. A write without a declared error that fails is dropped and logged by
+ * The reads ([records], [skipped], [lastRun], [lastFinish]) fail on purpose ([PortFailed], no text of the ledger's): the engine call then
+ * ends with an error, where an empty answer would make it upload everything again. A write without a declared error that fails is dropped and logged by
  * kind; [record] says [HostException.Full] for [LedgerFull] or a ledger with no room, else [HostException.Failed].
  */
 internal class LedgerPortOf(private val ledger: BackupLedger, private val log: CoreLog) : LedgerPort {
-    override fun records(target: String): List<EngineRecord> = ledger.records(target).values.map { it.engine() }
+    override fun records(target: String): List<EngineRecord> = guarded { ledger.records(target).values.map { it.engine() } }
 
     override fun record(target: String, record: EngineRecord) {
         try {
@@ -34,20 +34,20 @@ internal class LedgerPortOf(private val ledger: BackupLedger, private val log: C
         }
     }
 
-    override fun lastRun(target: String): EngineRun? = ledger.lastRun(target)?.let { EngineRun(it.finishedMs, it.copied, it.bytes, it.failed, it.complete) }
+    override fun lastRun(target: String): EngineRun? = guarded { ledger.lastRun(target)?.let { EngineRun(it.finishedMs, it.copied, it.bytes, it.failed, it.complete) } }
 
     override fun setLastRun(target: String, run: EngineRun) = dropped("setLastRun") {
         ledger.setLastRun(target, Run(run.finishedMs, run.copied, run.bytes, run.failed, run.complete))
     }
 
     override fun skipped(target: String): List<EngineSkip> =
-        ledger.skipped(target).values.map { EngineSkip(it.key, it.sizeBytes, it.modifiedMs, it.reason, it.atMs) }
+        guarded { ledger.skipped(target).values.map { EngineSkip(it.key, it.sizeBytes, it.modifiedMs, it.reason, it.atMs) } }
 
     override fun skip(target: String, skip: EngineSkip) = dropped("skip") {
         ledger.skip(target, Skip(skip.key, skip.sizeBytes, skip.modifiedMs, skip.reason, skip.atMs))
     }
 
-    override fun lastFinish(target: String): ByteArray? = ledger.lastFinish(target)?.let { BackupFinishCodec.encode(it).toByteArray(Charsets.UTF_8) }
+    override fun lastFinish(target: String): ByteArray? = guarded { ledger.lastFinish(target)?.let { BackupFinishCodec.encode(it).toByteArray(Charsets.UTF_8) } }
 
     override fun setFinish(target: String, finish: ByteArray) = dropped("setFinish") {
         val read = BackupFinishCodec.decode(String(finish, Charsets.UTF_8), target)
@@ -65,17 +65,17 @@ internal class LedgerPortOf(private val ledger: BackupLedger, private val log: C
 
     private fun roomless(): Boolean = try {
         !ledger.hasRoom()
-    } catch (_: RuntimeException) {
+    } catch (_: Throwable) {
         false
     }
 
     private inline fun dropped(what: String, write: () -> Unit) {
         try {
             write()
-        } catch (e: RuntimeException) {
+        } catch (e: Throwable) {
             try {
                 log.w(TAG, "$what: the ledger refused the write, ${e.javaClass.simpleName}")
-            } catch (_: RuntimeException) {
+            } catch (_: Throwable) {
                 // The log failed too: nothing else to do.
             }
         }

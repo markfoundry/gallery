@@ -20,6 +20,7 @@ import com.markfoundry.sealedbucket.ffi.Link as EngineLink
 
 // The engine's simple ports over what the package has today (docs/RUST_WIRING.md section 2). The engine calls them on its own threads,
 // so each is thread safe. A port method without a declared error must never throw: a throw there ends the whole engine call (section 3).
+// Each either answers its safe default or throws [PortFailed], never the original.
 
 /** Wall time and the engine's back-off waits. [step]: how often a wait looks at the stop, since a `Cancel` cannot wake a thread here. */
 internal class SystemClock(private val step: Long = STEP_MS) : ClockPort {
@@ -59,7 +60,7 @@ internal class CoreLogPort(private val log: CoreLog) : LogPort {
     private inline fun quietly(write: () -> Unit) {
         try {
             write()
-        } catch (_: RuntimeException) {
+        } catch (_: Throwable) {
             // Nothing to tell: the line is lost, the engine's call goes on.
         }
     }
@@ -69,7 +70,7 @@ internal class CoreLogPort(private val log: CoreLog) : LogPort {
 internal class ConsentPortOf(private val consent: BucketConsent) : ConsentPort {
     override fun allows(host: String, bucket: String): Boolean = try {
         consent.allows(host, bucket)
-    } catch (_: RuntimeException) {
+    } catch (_: Throwable) {
         false
     }
 }
@@ -78,7 +79,7 @@ internal class ConsentPortOf(private val consent: BucketConsent) : ConsentPort {
 internal class PlacesPortOf(private val chosen: () -> Destination?) : PlacesPort {
     override fun destination(): EngineDestination? = try {
         chosen()?.let { EngineDestination(it.host, it.bucket, it.prefix, it.region) }
-    } catch (_: RuntimeException) {
+    } catch (_: Throwable) {
         null
     }
 }
@@ -91,7 +92,7 @@ internal class LinkSourcePortOf(private val now: () -> Link) : LinkSourcePort {
             Link.METERED -> EngineLink.METERED
             Link.NONE -> EngineLink.OFFLINE
         }
-    } catch (_: RuntimeException) {
+    } catch (_: Throwable) {
         EngineLink.OFFLINE
     }
 }

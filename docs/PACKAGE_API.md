@@ -11,7 +11,7 @@ designed from facts. It is not that design.
   override is listed where it is the package's). A constructor row is one a host can call; a property row of a class with a
   constructor list is one of its `val`/`var` parameters, and a property row shows its type only. A string in a signature reads `"..."`.
 
-1259 declarations a host may call (1232 in `cloudcore`, 27 in `cloudcore-jdk`); 397 held back.
+1259 declarations a host may call (1232 in `cloudcore`, 27 in `cloudcore-jdk`); 401 held back.
 
 ## What a host may call
 
@@ -1463,6 +1463,10 @@ designed from facts. It is not that design.
 | `cloudcore/com/markfoundry/gallery/backup/cloud/engine/EngineHost.kt` | `EngineHost.repository` | fun | `fun repository(host: Host, transports: () -> BucketTransport, destination: () -> Destination?): EngineRepository` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/engine/EngineHost.kt` | `EngineHost.ledger` | fun | `fun ledger(ledger: BackupLedger, log: CoreLog): LedgerPort` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/engine/EngineHost.kt` | `EngineHost.link` | fun | `fun link(now: () -> Link): LinkSourcePort` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/engine/EngineHost.kt` | `EngineHost.reader` | fun | `fun reader(reader: SourceReaderPort): SourceReaderPort` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/engine/EngineHost.kt` | `EngineHost.thumbnails` | fun | `fun thumbnails(maker: ThumbnailMakerPort): ThumbnailMakerPort` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/engine/EngineHost.kt` | `EngineHost.control` | fun | `fun control(control: BackupControlPort): BackupControlPort` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/engine/EngineHost.kt` | `EngineHost.notes` | fun | `fun notes(notes: RunNotesPort): RunNotesPort` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/library/ChunkCache.kt` | `ChunkCache` | object | `object ChunkCache` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/library/ChunkCache.kt` | `ChunkCache.DIR` | const val | `(inferred)` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/library/ChunkCache.kt` | `ChunkCache.RESERVE_BYTES` | const val | `(inferred)` |

@@ -164,14 +164,27 @@ class EngineRoundtripTest {
         val photo = ByteArray(1_000) { it.toByte() }
         val source = BackupSource("DCIM/b.jpg", "b.jpg", "DCIM/", photo.size.toLong(), 1_700_000_000_000, 1_700_000_000_000, "image/jpeg", 10, 10, "content://media/2", 2, false)
         val unreadable = object : com.markfoundry.gallery.backup.BackupLedger by MemoryLedger() {
-            override fun records(target: String) = throw IllegalStateException("the database is locked")
+            override fun records(target: String) = throw IllegalStateException("locked: $PRIVATE_PATH $PRIVATE_WORD")
         }
         val thrown = runCatching { backUp(engine, unreadable, source, photo) }.exceptionOrNull()
         assertTrue("the call ends with UniFFI's error, not a crash: $thrown", thrown is com.markfoundry.sealedbucket.ffi.InternalException)
+        assertCarriesNothingPrivate(thrown)
+        val gone = object : SourceReaderPort by reader(photo) {
+            override fun stat(source: BackupSource): FileStat? = throw SecurityException("no access to $PRIVATE_PATH")
+        }
+        val statFailed = runCatching { backUp(engine, MemoryLedger(), source, photo, gone) }.exceptionOrNull()
+        assertTrue("$statFailed", statFailed is com.markfoundry.sealedbucket.ffi.InternalException)
+        assertCarriesNothingPrivate(statFailed)
         assertTrue("the unwinding left the process's run flag", com.markfoundry.sealedbucket.ffi.runIdle(0))
         val ledger = MemoryLedger()
         assertEquals(1, checkNotNull(backUp(engine, ledger, source, photo)).copied)
         assertEquals(setOf("DCIM/b.jpg"), ledger.records(targetId).keys)
+    }
+
+    /** What a throw in a port says must not come back across: not its text, not its stack (the generated code sends `stackTraceToString()`). */
+    private fun assertCarriesNothingPrivate(thrown: Throwable?) {
+        val text = thrown?.message.orEmpty()
+        for (secret in listOf(PRIVATE_PATH, PRIVATE_WORD, "IllegalStateException", "EngineRoundtripTest")) assertTrue("$secret in: $text", secret !in text)
     }
 
     private fun host(consent: BucketConsent = BucketConsent { _, _ -> true }) =
@@ -180,21 +193,29 @@ class EngineRoundtripTest {
     private fun engine(consent: BucketConsent = BucketConsent { _, _ -> true }): EngineRepository =
         EngineHost.repository(host(consent), { Loopback(server.port, sentNames) }) { to }
 
-    private fun backUp(engine: EngineRepository, ledger: com.markfoundry.gallery.backup.BackupLedger, source: BackupSource?, bytes: ByteArray) = engine.backUp(
-        thumbnails = object : ThumbnailMakerPort {
-            override fun thumbnail(source: BackupSource): ByteArray = byteArrayOf(1, 2, 3, 4)
-        },
-        ledger = EngineHost.ledger(ledger, CoreLog.None),
-        reader = object : SourceReaderPort {
-            override fun read(source: BackupSource, offset: Long, len: Long): ByteArray =
-                bytes.copyOfRange(offset.toInt().coerceAtMost(bytes.size), (offset + len).toInt().coerceAtMost(bytes.size))
+    private fun reader(bytes: ByteArray) = object : SourceReaderPort {
+        override fun read(source: BackupSource, offset: Long, len: Long): ByteArray =
+            bytes.copyOfRange(offset.toInt().coerceAtMost(bytes.size), (offset + len).toInt().coerceAtMost(bytes.size))
 
-            override fun stat(source: BackupSource) = FileStat(bytes.size.toLong(), source.modifiedMs, 1)
-        },
+        override fun stat(source: BackupSource) = FileStat(bytes.size.toLong(), source.modifiedMs, 1)
+    }
+
+    private fun backUp(
+        engine: EngineRepository,
+        ledger: com.markfoundry.gallery.backup.BackupLedger,
+        source: BackupSource?,
+        bytes: ByteArray,
+        reader: SourceReaderPort = reader(bytes),
+    ) = engine.backUp(
+        thumbnails = EngineHost.thumbnails(object : ThumbnailMakerPort {
+            override fun thumbnail(source: BackupSource): ByteArray = byteArrayOf(1, 2, 3, 4)
+        }),
+        ledger = EngineHost.ledger(ledger, CoreLog.None),
+        reader = EngineHost.reader(reader),
         sources = listOfNotNull(source),
         privateFolders = emptyList(),
         link = EngineHost.link { Link.UNMETERED },
-        control = object : BackupControlPort {
+        control = EngineHost.control(object : BackupControlPort {
             override fun stop() = false
 
             override fun hold() = false
@@ -204,8 +225,8 @@ class EngineRoundtripTest {
             override fun pausedFor(): PauseKind? = null
 
             override fun progress(progress: BackupProgress) = Unit
-        },
-        notes = object : RunNotesPort {
+        }),
+        notes = EngineHost.notes(object : RunNotesPort {
             override fun planned(files: Int, bytes: Long, uploads: Int) = Unit
 
             override fun heartbeat(done: Int, total: Int, bytesDone: Long, inFlight: Int) = Unit
@@ -213,7 +234,7 @@ class EngineRoundtripTest {
             override fun paused(kind: PauseKind?, held: Boolean) = Unit
 
             override fun fileEnded(mediaId: Long, sizeBytes: Long, seconds: Long, outcome: String) = Unit
-        },
+        }),
         uploads = 1,
         skipDuplicates = true,
         cancel = Cancel(),
@@ -282,5 +303,7 @@ class EngineRoundtripTest {
     private companion object {
         const val HOST = "s3.example.test"
         const val PREFIX = "phone/"
+        const val PRIVATE_PATH = "/data/user/0/app/files/keep/cloud-secrets.bin"
+        const val PRIVATE_WORD = "only-on-this-phone"
     }
 }

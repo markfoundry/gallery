@@ -51,7 +51,7 @@ internal class TransportPortOf(private val transport: BucketTransport) : Transpo
     override fun cancelAll() {
         try {
             transport.cancelAll()
-        } catch (_: RuntimeException) {
+        } catch (_: Throwable) {
             // Nothing is left to do for the one who pressed Stop.
         }
     }
@@ -91,5 +91,5 @@ internal class TransportPortOf(private val transport: BucketTransport) : Transpo
 
 /** A transport of its own for each client the engine makes, so a client's cancel ends only its own connections. */
 internal class TransportsPortOf(private val make: () -> BucketTransport) : TransportsPort {
-    override fun openTransport(): TransportPort = TransportPortOf(make())
+    override fun openTransport(): TransportPort = guarded { TransportPortOf(make()) }
 }

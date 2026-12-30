@@ -58,7 +58,8 @@ class LedgerPortOfTest {
         val unreadable = object : com.markfoundry.gallery.backup.BackupLedger by MemoryLedger() {
             override fun records(target: String) = throw IllegalStateException("the database is locked")
         }
-        assertTrue(runCatching { LedgerPortOf(unreadable, log).records(target) }.exceptionOrNull() is IllegalStateException)
+        val thrown = runCatching { LedgerPortOf(unreadable, log).records(target) }.exceptionOrNull()
+        assertTrue("$thrown", thrown is PortFailed && thrown.message == "a host port failed" && thrown.stackTrace.isEmpty() && thrown.cause == null)
     }
 
     @Test
