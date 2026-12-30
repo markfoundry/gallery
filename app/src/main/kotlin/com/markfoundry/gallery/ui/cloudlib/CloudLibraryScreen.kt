@@ -16,6 +16,7 @@ import androidx.compose.material.icons.outlined.CloudOff
 import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.Link
 import androidx.compose.material.icons.outlined.MoreVert
+import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material.icons.outlined.SignalCellularAlt
 import androidx.compose.material.icons.outlined.WifiOff
 import androidx.compose.material3.DropdownMenuItem
@@ -147,6 +148,8 @@ fun CloudLibraryScreen(
     var info by remember { mutableStateOf<Pair<String, Boolean>?>(null) }
     // The ids a link is being made of (the share sheet reads them).
     var sharingIds by remember { mutableStateOf<List<String>?>(null) }
+    // What Send was asked for (docs/CLOUD_SEND.md): the chosen tiles when it was tapped.
+    var sending by remember { mutableStateOf<SendChoice?>(null) }
     val restoreState by restore.state.collectAsStateWithLifecycle()
     val cardShown = restoreState.status != RestoreStatus.IDLE
     val card: @Composable () -> Unit = {
@@ -195,6 +198,8 @@ fun CloudLibraryScreen(
             ),
             // Only items in the bucket have a link: the same ones Restore takes (a row the last check found missing is left out).
             actions = listOfNotNull(
+                // The files themselves to another app: every chosen tile is asked of the list, which leaves out the private and the missing ones.
+                ToolbarAction(CloudSendText.SEND, Icons.Outlined.Share, { sending = SendChoice.ofRows(tiles.rows, selection.ids.mapNotNull(tiles::idOf)) }, enabled = page.selectEnabled && count > 0),
                 sharing?.let { ToolbarAction(ShareWords.TITLE, Icons.Outlined.Link, { sharingIds = tiles.restorable(selection.ids) }, enabled = page.selectEnabled && count > 0) },
             ),
         )
@@ -403,6 +408,16 @@ fun CloudLibraryScreen(
                 onOpenBackup = nav.openBackup,
             )
         }
+    }
+    sending?.let { choice ->
+        CloudSendSheet(
+            library, choice, settings.stripLocationOnShare,
+            onDismiss = { sending = null },
+            onSent = {
+                selection.clear()
+                selectMode = false
+            },
+        )
     }
     if (savedSheet) {
         SavedCopiesSheet(
