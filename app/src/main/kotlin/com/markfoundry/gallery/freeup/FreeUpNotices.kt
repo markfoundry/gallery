@@ -141,7 +141,7 @@ object FreeUpTrashText {
     const val BUCKET_NOT_LOOKED = "Your bucket is not looked at for this."
 
     /** A bucket's note when that bucket or its key is not the backup's now. */
-    const val BUCKET_ELSEWHERE = "Your backup now uses another bucket or key, so it is not looked at."
+    const val BUCKET_ELSEWHERE = "Your backup no longer uses that bucket or key, so it is not looked at."
 
     /** When Free up space could not tell (its list or the Trash could not be read): the confirm asks and says so, rather than say nothing. */
     const val UNKNOWN = "Free up space could not tell whether any of these were freed up."

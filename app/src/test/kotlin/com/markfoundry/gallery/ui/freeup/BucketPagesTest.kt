@@ -319,7 +319,7 @@ class BucketPagesTest {
             val old = FreedList.page(records, now, now?.name.orEmpty(), UTC, US).sections.single()
             assertEquals("$now", BucketText.FREED_OTHER_SECTION, old.title)
             assertTrue(old.onlyCopy, old.onlyCopy.startsWith("They were verified in the bucket they were backed up to on "))
-            assertTrue(old.onlyCopy.endsWith("Your backup now uses another bucket or key, so this phone cannot look at them."))
+            assertTrue(old.onlyCopy.endsWith("Your backup no longer uses that bucket or key, so this phone cannot look at them."))
             assertFalse(old.onlyCopy.contains("your bucket") || old.onlyCopy.contains("They are in"))
             assertFalse(old.howToGetBack.contains("Cloud library"))
             assertFalse(old.current)

@@ -181,14 +181,14 @@ class FreeUpCountsTest {
             assertTrue("$now", note.elsewhere)
             assertEquals(
                 "2 of these were freed up. They were verified against their copies in the bucket they were backed up to on 27 Dec 2026. " +
-                    "Your backup now uses another bucket or key, so it is not looked at.",
+                    "Your backup no longer uses that bucket or key, so it is not looked at.",
                 FreeUpTrashText.confirmLine(note, Locale.UK, utc),
             )
         }
         val one = FreeUpCounts.trashNote(records.take(1).map { it.copy(lookedAfter = false) }, listOf(1L), null, rows = rows)!!
         assertEquals(
             "1 of these was freed up. It was verified against its copy in the bucket it was backed up to on 27 Dec 2026. " +
-                "Its copy could not be looked at in that bucket after the move. Your backup now uses another bucket or key, so it is not looked at.",
+                "Its copy could not be looked at in that bucket after the move. Your backup no longer uses that bucket or key, so it is not looked at.",
             FreeUpTrashText.confirmLine(one, Locale.UK, utc),
         )
     }

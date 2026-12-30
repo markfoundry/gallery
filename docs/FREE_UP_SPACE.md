@@ -1812,10 +1812,10 @@ destination the refusal page is replaced by the flow; `FreeUpUi.bucket` gives th
   the move."), with a drive's photos too, and Freed up says "They were verified in your bucket on <date>. The copy of 1 of them could not
   be looked at after its move." instead of "They are in your bucket".
 - A bucket, or a key, the backup no longer uses (another bucket, the same one under another key, a drive now, none): Freed up names it
-  "In the bucket they were backed up to", says "They were verified in the bucket they were backed up to on <date>. Your backup now uses
-  another bucket or key, so this phone cannot look at them." and "A photo already emptied from Trash is only in that bucket, under the
+  "In the bucket they were backed up to", says "They were verified in the bucket they were backed up to on <date>. Your backup no longer
+  uses that bucket or key, so this phone cannot look at them." and "A photo already emptied from Trash is only in that bucket, under the
   key it was backed up with: this phone cannot restore it now." (no Cloud library); the Trash confirm says "in the bucket they were backed
-  up to" and "Your backup now uses another bucket or key, so it is not looked at." (`FreeUpTrashNote.elsewhere`: target and stamp).
+  up to" and "Your backup no longer uses that bucket or key, so it is not looked at." (`FreeUpTrashNote.elsewhere`: target and stamp).
 - Off the move's result the gone note has no list to point at: "1 photo in Trash is no longer in your bucket as it was checked, ...".
   A bucket's gone photo among a drive's in a delete no longer keeps the drive's copies from being looked at.
 - The Trash screen's permanent delete confirm never vouches for a photo whose copy was not found after its move: "1 of these has no copy in

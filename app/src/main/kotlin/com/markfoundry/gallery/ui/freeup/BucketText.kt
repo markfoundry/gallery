@@ -282,7 +282,7 @@ object BucketText {
 
     /** Freed up's line for photos freed against a bucket, or a key, the backup no longer uses: a past check there, and no look from here. */
     fun freedElsewhere(checked: LongRange?, zone: ZoneId = ZoneId.systemDefault(), locale: Locale = Locale.getDefault()): String =
-        "They were verified in the bucket they were backed up to${onDays(checked, zone, locale)}. Your backup now uses another bucket or key, so this phone cannot look at them."
+        "They were verified in the bucket they were backed up to${onDays(checked, zone, locale)}. Your backup no longer uses that bucket or key, so this phone cannot look at them."
 
     const val FREED_OTHER_HOW =
         "A photo still in Trash comes back with Restore in Trash. A photo already emptied from Trash is only in that bucket, under the key it was backed up with: this phone cannot restore it now."
