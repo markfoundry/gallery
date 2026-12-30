@@ -1769,7 +1769,8 @@ destination the refusal page is replaced by the flow; `FreeUpUi.bucket` gives th
 **The pieces.**
 - The package's half, `backup/cloud/library/CopyCheck.kt` (`CopyCheck.of`, `CopyCheck.refusalOf`): one read-only session over
   `Repository.checkReader` (no share writer in it) that opens on an unmetered network only, reads `repo.json` and `k`, then every index
-  segment fetched now (no cache); `verify` (guards 3 to 6), `look` and `lookAfter` (a `HEAD` of each object whatever the list says).
+  segment fetched now (no cache); `verify` (guards 3 to 6, with guard 5's read-back of the content, `CopyReadBack`), `look` and `lookAfter`
+  (a `HEAD` of each object whatever the list says).
 - `freeup/BucketCopies.kt`, the only Free up space file that names any cloud code, the package's or the app's own (the restore's scheduler,
   for `restoreRunning`; `BucketReadOnlyTest` holds that): the destination's stamp (`place`, from the saved secrets, no request), the probe for
   `refusal()` (marker and `k`, no index), and sessions (`open`) behind `BucketSession`. `freeup/BucketCopyReader.kt` is the second
@@ -1842,13 +1843,37 @@ destination the refusal page is replaced by the flow; `FreeUpUi.bucket` gives th
 - The Trash screen's permanent delete confirm never vouches for a photo whose copy was not found after its move: "1 of these has no copy in
   your bucket: it was not found there after Free up space moved it here. Deleting it is permanent, and nothing can bring it back." Freed
   up lists such photos apart ("Not in your bucket": "They cannot be restored from your bucket or from this phone."), never as in the bucket.
+- **The read-back (round 5, 31 Dec).** The check proved structure, not bytes: a `HEAD` of the right length, the first 2,088 bytes and the
+  index's own hash. Now `CopyCheck.verify` reads the copy back from the bucket (the restore's windowed reader, `CloudChunks.window`, every
+  answer a `206` of exactly the range, every chunk opened with its own counter and tag): an object of up to 32 MiB of content whole, and the
+  SHA-256 of its plain bytes must be the entry's, which `FreeUpChecker` then compares with the file's own hash read fresh on the phone (the
+  drive's rule of section 2: the bytes read back equal the phone's bytes). A bigger object (a video) is spot-checked: its first and its last
+  chunk opened (the last carries counter `n - 1` and the last flag, so the object is whole, of one write, under this key), unless the new
+  Choose switch "Check videos in full" (off by default; `FreeUpOptions.checkVideosInFull`, kept with the choices, a choice saved before it
+  reads as off) has it read whole too. A tag that does not pass, other bytes, a short or other answer, or leaving the unmetered network
+  keeps the photo (`NotSame` or `NotChecked`); nothing is trashed on doubt. Unmetered only, as the whole check is. A read-back is not cut
+  inside one copy (up to 32 MiB): Stop ends the check at the next item. The words, for sign-off:
+  - Choose, under Check with your bucket: "Checking copies in your bucket: about 1.2 GB will be downloaded." (`CopyReadBack.bytesFor` of each
+    item not checked yet: what the read-back asks for) and, when some are spot-checked, "3 videos over <32 MiB in the app's size words> are
+    spot-checked: their first and last parts are read back. Turn on Check videos in full to read them whole."
+  - The switch: "Check videos in full", "Off: a video over <32 MiB> is spot-checked by its first and last parts. On: all of it is read back."
+  - The move's confirm: "Each one was read back from your bucket and matched this phone's file (a large video by its first and last parts),
+    and your bucket is looked at again just before and after each batch."
+- Owner decisions open for the read-back: a mobile data ask with the size (Free up space for the bucket stays unmetered only, as the check
+  always was); the read-back repeated per batch right before Android is asked (not done: the look there is still the new segments and a
+  `HEAD` of each object, because a second download of up to 200 copies would hold the photos' locks for that long); whether a spot-checked
+  video should also compare its first and last chunk with the phone's bytes.
+- Known clashes for the merge with the library-integrity branch (R2), left as they are: that branch reports no damage once every object has
+  an entry, but `CopyCheck.open` still refuses `LIST_DAMAGED` on any gap in the segment numbers (it fails safe: Free up space pauses); and
+  an entry rebuilt from an object's own block that gets a hash by a read-back still answers `NoHash` (`entry.rebuilt || hash == null` in
+  `verify`), so such photos stay on the phone.
 - Words that are not 13.2's (13.2 has none for them): "Not found in your bucket" (a kept file the ledger counts as backed up whose copy is not
   there; never "Not backed up yet"), the gone and not-looked-at lines above, Look again and its answers (each reason), the not-looked
   Put them back, Freed up's "were verified" line and its lines for a bucket or key the backup no longer uses, the Trash confirm's
   "the bucket they were backed up to", the expired line, "nothing more was moved" when a move ends after some batches, and the lines
   for the backup's bucket that cannot be used now.
 
-**Tests.** `CopyCheckTest` (sealed-bucket/kotlin/transport-jdk, 41), `BucketCopyReaderTest`, `BucketRulesTest`, `BucketMoverTest`, `BucketEndToEndTest` (the real
+**Tests.** `CopyCheckTest` (sealed-bucket/kotlin/transport-jdk, 49), `BucketCopyReaderTest`, `BucketRulesTest`, `BucketMoverTest`, `BucketEndToEndTest` (the real
 session over a fake bucket on loopback, the real checker and mover over the fake library; the bucket sees GET and HEAD only),
 `BucketReadOnlyTest` (no call in Free up space can put, delete, erase, upload or tombstone, or reach the backup's target, a setup, links or a
 writer; the check's session is `checkReader`'s), `BucketPagesTest`, `BucketControllerTest`, and in `FreeUpCountsTest` and `FreeUpStoreTest` the
@@ -1932,6 +1957,19 @@ Round 4 (31 Dec, the review of cbd8c4e2):
 | wiring | a call drops the refused bucket or the counts (the service's three and its one read, Freed up's two, the card's two) | `FreeUpGuardsTest.theServiceGivesTheBackupsBucket...`, `FreeUpUiGuardTest.freedUpAndTheCardAreGiven...` |
 | P3a | `lookAfter` as the first call does not spoil the check | `CopyCheckTest.aReadOfTheListThatFailedInTheLookAfterAMove...` |
 | P3b | Look again drops the bucket's refusal, or ignores another job's hold | `BucketEndToEndTest.lookAgainPassesTheBucketsRefusalOn...` |
+
+Round 5 (31 Dec, the read-back; the tests were written first: 6 of the 7 new `CopyCheckTest` cases failed before it, the seventh, an object
+cut short, a range answered whole and a whole object of another key, is caught by the head already):
+
+| Guard 5 | Plant | Caught by |
+|---|---|---|
+| read-back | no read-back at all | 7 `CopyCheckTest` cases (flipped byte mid-chunk and in the last chunk, other bytes sealed right, another key's chunks, empty file, spot check, metered mid-way), `BucketEndToEndTest.aCopyWhoseBytesAreNotTheFiles...` |
+| read-back | the entry's hash vouched for, not the bytes read | `CopyCheckTest.anObjectOfOtherBytesOfTheSameLengthSealedRight...` |
+| read-back | the spot check skips the last chunk | `CopyCheckTest.aVideoOverTheLimitIsSpotChecked...` |
+| read-back | read whole only below the limit (`>=`), or `inFull` ignored | `CopyCheckTest.aVideoOverTheLimitIsSpotChecked...` |
+| read-back | no unmetered check between windows | `CopyCheckTest.leavingTheUnmeteredNetworkDuringTheReadBack...` |
+| read-back | the whole buffer hashed, not the chunk's bytes | `CopyCheckTest` (whole read cases) |
+| switch | the session or the worker drops it, the store forgets it, the spot line is not said | `FreeUpGuardsTest.theChecksSessionReadsEveryCopyBack...`, `FreeUpStoreTest.checkVideosInFullComesBack...`, `BucketPagesTest.chooseSaysWhatTheCheckDownloads...` |
 
 **Seen on the emulator** (stax_test, Android 15, debug build, no network): the harness screens (`bucket-*` scenarios) in 13.2's words; and
 the real engine over the integration harness's bucket (`CloudIntegHarnessActivity --es probe seed --ez freeup true`, which puts 11 photos on
