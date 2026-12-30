@@ -198,6 +198,8 @@ class BackupWorker(context: Context, params: WorkerParameters) : CoroutineWorker
                     pausedFor = { pacing.deferredFor?.let(PacerPause::kind) },
                     // The log says the pacer's own reason for a pause.
                     notes = runLog.notes { pacing.deferredFor },
+                    // Swap nearly full with nothing short: one upload at a time, the full count again when it ends (a real shortage is a pause, above).
+                    uploadsAllowed = { if (Perf.isReady) PacerPause.uploadsAllowed(Perf.deviceState()) else UploadSlots.MAX },
                 ),
             )
         }

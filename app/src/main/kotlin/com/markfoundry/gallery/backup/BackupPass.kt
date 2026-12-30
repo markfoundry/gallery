@@ -30,9 +30,11 @@ internal object BackupPass {
 
     /**
      * "Back up now" is [JobPriority.MANUAL] (more of the budget, 0.8 core); an automatic start is [JobPriority.AUTOMATIC] (0.4). Both are
-     * unattended: the battery rules apply to "Back up now" too, and a pause ends the run instead of waiting in the process.
+     * unattended: the battery rules apply to "Back up now" too, and a pause ends the run instead of waiting in the process. Both are **light**: an
+     * upload holds about 10 MiB, so swap alone never pauses or defers a run (it only narrows the uploads at once, [PacerPause.uploadsAllowed]); a
+     * real shortage (the system's flag, under the critical line, a RUNNING_LOW trim) does, as for every scan.
      */
-    fun job(auto: Boolean): ScanJob = ScanJob(JOB, if (auto) JobPriority.AUTOMATIC else JobPriority.MANUAL, unattended = true)
+    fun job(auto: Boolean): ScanJob = ScanJob(JOB, if (auto) JobPriority.AUTOMATIC else JobPriority.MANUAL, unattended = true, light = true)
 
     /**
      * True when the phone says to leave it alone: nothing was touched, the line says why, and so does the log (docs/CLOUD_BACKUP.md 13.14: the
