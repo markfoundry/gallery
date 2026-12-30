@@ -25,7 +25,6 @@ object EngineHost {
         TransportsPortOf(transports),
         ConsentPortOf(host.consent),
         SystemClock(),
-        SecureRng(),
         CoreLogPort(host.log),
         PlacesPortOf(destination),
     )

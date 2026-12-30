@@ -77,10 +77,31 @@ impl core::fmt::Debug for EngineRepository {
     }
 }
 
+/// The engine's randomness on a device: the operating system's, drawn in this library. A master key or a code drawn by the host
+/// would sit in a host array that cannot be wiped once it is handed across.
+pub struct OsRng;
+
+impl OsRng {
+    /// More than any key, salt or code takes.
+    const MAX: u32 = 1 << 20;
+}
+
+impl p::Rng for OsRng {
+    fn bytes(&self, len: u32) -> Result<Vec<u8>, p::PortError> {
+        if len > Self::MAX {
+            return Err(p::PortError::Failed { what: "more random bytes than any key or salt".to_owned() });
+        }
+        let mut out = vec![0u8; len as usize];
+        gcb_core::random(&mut out).map_err(|_| p::PortError::Failed { what: "no random".to_owned() })?;
+        Ok(out)
+    }
+}
+
 #[cfg_attr(feature = "uniffi", uniffi::export)]
 impl EngineRepository {
     /// `keep`: not in a device backup (secrets, journal, state, saved list, restore queue, share files); `cache`: may be
-    /// cleared by the system. `places` is read at each call; `consent` before every request.
+    /// cleared by the system. `places` is read at each call; `consent` before every request. Randomness is the system's,
+    /// drawn here ([`OsRng`]): no key or code byte is made in the host's memory.
     #[cfg_attr(feature = "uniffi", uniffi::constructor)]
     #[allow(clippy::too_many_arguments)]
     pub fn new(
@@ -90,7 +111,6 @@ impl EngineRepository {
         transports: Arc<dyn m::TransportsPort>,
         consent: Arc<dyn m::ConsentPort>,
         clock: Arc<dyn m::ClockPort>,
-        rng: Arc<dyn m::RngPort>,
         log: Arc<dyn m::LogPort>,
         places: Arc<dyn m::PlacesPort>,
     ) -> Arc<Self> {
@@ -104,7 +124,7 @@ impl EngineRepository {
             doors,
             consent,
             clock,
-            rng: Arc::new(m::ForeignRng(rng)),
+            rng: Arc::new(OsRng),
             log: Arc::new(m::ForeignLog(log)),
         });
         Arc::new(EngineRepository(Repository::new(host, Arc::new(m::ForeignPlaces(places)))))
@@ -242,5 +262,21 @@ impl EngineSetupKeys {
     /// Zeroes the code and the key; the keys are unusable after it.
     pub fn discard(&self) {
         self.0.discard();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::OsRng;
+    use gcb_engine::ports::Rng;
+
+    #[test]
+    fn the_device_randomness_is_the_systems_and_refuses_more_than_a_key_takes() {
+        let (a, b) = (OsRng.bytes(32).unwrap(), OsRng.bytes(32).unwrap());
+        assert_eq!((a.len(), b.len()), (32, 32));
+        assert_ne!(a, b, "two draws differ");
+        assert_ne!(a, vec![0u8; 32]);
+        assert!(OsRng.bytes(0).unwrap().is_empty());
+        assert!(OsRng.bytes(u32::MAX).is_err());
     }
 }

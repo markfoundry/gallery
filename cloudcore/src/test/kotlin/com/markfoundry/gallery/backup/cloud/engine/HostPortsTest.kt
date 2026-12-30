@@ -53,14 +53,23 @@ class HostPortsTest {
     }
 
     @Test
-    fun randomBytesAreFreshAndOfTheAskedLength() {
-        val rng = SecureRng()
-        val a = rng.bytes(32u)
-        val b = rng.bytes(32u)
-        assertEquals(32, a.size)
-        assertFalse(a.contentEquals(b))
-        assertEquals(0, rng.bytes(0u).size)
-        assertTrue(runCatching { rng.bytes(UInt.MAX_VALUE) }.exceptionOrNull() is HostException.Failed)
+    fun theSecretHandedToTheDeviceKeyIsWipedOnceSealedOrRefused() {
+        val plain = byteArrayOf(1, 2, 3)
+        val sealed = SecretWrapPortOf(object : SecretWrap {
+            override fun seal(plain: ByteArray, ad: ByteArray): ByteArray = ad + plain.map { (it + 1).toByte() }
+
+            override fun open(sealed: ByteArray, ad: ByteArray): ByteArray = throw GeneralSecurityException()
+        }).seal(plain, byteArrayOf(9))
+        assertArrayEquals(byteArrayOf(9, 2, 3, 4), sealed)
+        assertArrayEquals("this side's copy of the secret", ByteArray(3), plain)
+        val refused = byteArrayOf(5, 6)
+        val broken = SecretWrapPortOf(object : SecretWrap {
+            override fun seal(plain: ByteArray, ad: ByteArray): ByteArray = throw ProviderException("the key store is locked")
+
+            override fun open(sealed: ByteArray, ad: ByteArray): ByteArray = throw ProviderException("the key store is locked")
+        })
+        assertTrue(runCatching { broken.seal(refused, byteArrayOf()) }.exceptionOrNull() is HostException.Failed)
+        assertArrayEquals(ByteArray(2), refused)
     }
 
     @Test

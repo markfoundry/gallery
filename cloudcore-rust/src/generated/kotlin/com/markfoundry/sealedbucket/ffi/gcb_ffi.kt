@@ -1740,7 +1740,7 @@ internal object UniffiLib {
     ): Long
     external fun uniffi_gcb_ffi_fn_free_enginerepository(`handle`: Long,uniffi_out_err: Pointer, 
     ): Unit
-    external fun uniffi_gcb_ffi_fn_constructor_enginerepository_new(`keep`: Long,`cache`: Long,`wrap`: Long,`transports`: Long,`consent`: Long,`clock`: Long,`rng`: Long,`log`: Long,`places`: Long,uniffi_out_err: Pointer, 
+    external fun uniffi_gcb_ffi_fn_constructor_enginerepository_new(`keep`: Long,`cache`: Long,`wrap`: Long,`transports`: Long,`consent`: Long,`clock`: Long,`log`: Long,`places`: Long,uniffi_out_err: Pointer, 
     ): Long
     external fun uniffi_gcb_ffi_fn_method_enginerepository_back_up(`ptr`: Long,`thumbnails`: Long,`ledger`: Long,`reader`: Long,`sources`: RustBuffer.ByValue,`privateFolders`: RustBuffer.ByValue,`link`: Long,`control`: Long,`notes`: Long,`uploads`: Int,`skipDuplicates`: Byte,`cancel`: Long,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
@@ -2638,7 +2638,7 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_gcb_ffi_checksum_method_sealer_push() and 0xFFFF) != 12990) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_gcb_ffi_checksum_constructor_enginerepository_new() and 0xFFFF) != 16624) {
+    if ((lib.uniffi_gcb_ffi_checksum_constructor_enginerepository_new() and 0xFFFF) != 1385) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_gcb_ffi_checksum_constructor_cancel_new() and 0xFFFF) != 11108) {
@@ -4655,9 +4655,10 @@ open class EngineRepository: Disposable, AutoCloseable, EngineRepositoryInterfac
     }
     /**
      * `keep`: not in a device backup (secrets, journal, state, saved list, restore queue, share files); `cache`: may be
-     * cleared by the system. `places` is read at each call; `consent` before every request.
+     * cleared by the system. `places` is read at each call; `consent` before every request. Randomness is the system's,
+     * drawn here ([`OsRng`]): no key or code byte is made in the host's memory.
      */
-    constructor(`keep`: StorePort, `cache`: StorePort, `wrap`: SecretWrapPort, `transports`: TransportsPort, `consent`: ConsentPort, `clock`: ClockPort, `rng`: RngPort, `log`: LogPort, `places`: PlacesPort) :
+    constructor(`keep`: StorePort, `cache`: StorePort, `wrap`: SecretWrapPort, `transports`: TransportsPort, `consent`: ConsentPort, `clock`: ClockPort, `log`: LogPort, `places`: PlacesPort) :
         this(UniffiWithHandle, 
     uniffiRustCall() { _status ->
     UniffiLib.uniffi_gcb_ffi_fn_constructor_enginerepository_new(
@@ -4669,7 +4670,6 @@ open class EngineRepository: Disposable, AutoCloseable, EngineRepositoryInterfac
         FfiConverterTypeTransportsPort.lower(`transports`),
         FfiConverterTypeConsentPort.lower(`consent`),
         FfiConverterTypeClockPort.lower(`clock`),
-        FfiConverterTypeRngPort.lower(`rng`),
         FfiConverterTypeLogPort.lower(`log`),
         FfiConverterTypePlacesPort.lower(`places`),_status)
 }

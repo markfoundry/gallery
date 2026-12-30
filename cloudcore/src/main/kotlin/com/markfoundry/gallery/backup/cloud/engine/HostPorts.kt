@@ -12,11 +12,9 @@ import com.markfoundry.sealedbucket.ffi.HostException
 import com.markfoundry.sealedbucket.ffi.LinkSourcePort
 import com.markfoundry.sealedbucket.ffi.LogPort
 import com.markfoundry.sealedbucket.ffi.PlacesPort
-import com.markfoundry.sealedbucket.ffi.RngPort
 import com.markfoundry.sealedbucket.ffi.SecretWrapPort
 import java.security.GeneralSecurityException
 import java.security.ProviderException
-import java.security.SecureRandom
 import com.markfoundry.sealedbucket.ffi.Destination as EngineDestination
 import com.markfoundry.sealedbucket.ffi.Link as EngineLink
 
@@ -47,18 +45,6 @@ internal class SystemClock(private val step: Long = STEP_MS) : ClockPort {
     private companion object {
         const val STEP_MS = 50L
         const val NANOS_PER_MS = 1_000_000L
-    }
-}
-
-/** The engine's one source of randomness: keys, salts, codes and the upload order. */
-internal class SecureRng(private val random: SecureRandom = SecureRandom()) : RngPort {
-    override fun bytes(len: UInt): ByteArray {
-        if (len > MAX.toUInt()) throw HostException.Failed("more random bytes than any key or salt")
-        return ByteArray(len.toInt()).also(random::nextBytes)
-    }
-
-    private companion object {
-        const val MAX = 1 shl 20
     }
 }
 
@@ -113,9 +99,15 @@ internal class LinkSourcePortOf(private val now: () -> Link) : LinkSourcePort {
 /**
  * The device key that seals the secrets file and the share site. Kotlin's [SecretWrap] cannot tell a lost key from changed bytes (both are a
  * [GeneralSecurityException]), so both are [HostException.Failed]; the engine reads either as "no secrets", as Kotlin's `CloudSecrets.load` does.
+ * The secret handed in to seal is this side's copy and is wiped once sealed or refused. What [unseal] returns cannot be: the generated code
+ * copies it across after this returns (docs/RUST_WIRING.md, section 3).
  */
 internal class SecretWrapPortOf(private val wrap: SecretWrap) : SecretWrapPort {
-    override fun seal(plain: ByteArray, ad: ByteArray): ByteArray = guarded { wrap.seal(plain, ad) }
+    override fun seal(plain: ByteArray, ad: ByteArray): ByteArray = try {
+        guarded { wrap.seal(plain, ad) }
+    } finally {
+        plain.fill(0)
+    }
 
     override fun unseal(sealed: ByteArray, ad: ByteArray): ByteArray = guarded { wrap.open(sealed, ad) }
 
