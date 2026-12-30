@@ -16,7 +16,7 @@ class KeepGoingTest {
     @Test
     fun nothingInTheWaySaysSo() {
         assertEquals(emptyList<Blocker>(), KeepGoing.blockers(fine))
-        assertEquals("No setting on this phone is holding backups back.", KeepGoing.summary(emptyList()))
+        assertEquals("None of the settings this app can read is holding backups back.", KeepGoing.summary(emptyList()))
     }
 
     @Test
@@ -51,12 +51,6 @@ class KeepGoingTest {
             KeepGoing.makerSteps(fine.copy(samsung = true)),
         )
         assertTrue(KeepGoing.isSamsung("samsung") && KeepGoing.isSamsung("Samsung") && !KeepGoing.isSamsung("Google") && !KeepGoing.isSamsung(null))
-    }
-
-    @Test
-    fun theFirstBlockerIsWhatANoticeAndThePageQuote() {
-        assertEquals("Battery saver is on", KeepGoing.first(fine.copy(batterySaver = true, notifications = false)))
-        assertEquals(null, KeepGoing.first(fine))
     }
 
     @Test

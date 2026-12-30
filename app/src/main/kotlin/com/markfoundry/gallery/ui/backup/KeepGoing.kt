@@ -31,13 +31,10 @@ object KeepGoing {
     const val TITLE = "Keep backups going"
 
     fun summary(blockers: List<Blocker>): String = when (blockers.size) {
-        0 -> "No setting on this phone is holding backups back."
+        0 -> "None of the settings this app can read is holding backups back."
         1 -> "1 thing on this phone can hold a backup back."
         else -> "${blockers.size} things on this phone can hold a backup back."
     }
-
-    /** What a notice and the page's own line quote: the first thing in the way, or null. */
-    fun first(p: Phone): String? = blockers(p).firstOrNull()?.title
 
     /** A phone maker's own list of apps it puts to sleep cannot be read: the steps are said in words. Null for a phone with no such list we know. */
     fun makerSteps(p: Phone): String? =

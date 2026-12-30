@@ -154,7 +154,10 @@ object CloudText {
 
     /** The switch of the automatic cloud backup ([com.markfoundry.gallery.backup.BackupAutoRule.cloudStart]): on unless the user turns it off. */
     const val AUTO_TITLE = "Back up automatically while charging on Wi-Fi"
-    private const val AUTO_ON = "Starts by itself when the phone is charging on an unmetered network (usually Wi-Fi) and there are new photos. It looks about every six hours, and soon after new photos arrive."
+    private const val AUTO_ON = "Starts by itself when the phone is charging on an unmetered network (usually Wi-Fi) and there are new photos. It looks about every six hours, and soon after new photos arrive. It waits while battery saver is on, and after the phone was restarted it waits until you open ${AppInfo.NAME} once."
+
+    /** On the last step of the setup: a new backup starts without a press. */
+    const val STARTS_BY_ITSELF = "When this is done, the backup starts by itself whenever the phone is charging on Wi-Fi, the first one too. A switch in Back up photos turns that off."
     private const val AUTO_OFF = "Off. A backup starts only when you tap Back up now."
 
     fun autoSummary(on: Boolean): String = if (on) AUTO_ON else AUTO_OFF
