@@ -27,6 +27,17 @@ class KnownTest {
     }
 
     @Test
+    fun aRefusalOfADateRustRefusesIsS4EvenWithAnOddNameBesideIt() {
+        // Pinned from seed 1798593588939 sign case 1812: a capital Omega in a name (S2's input) and a date with a letter (S4's). The package
+        // refused for the date, so the class is S4 and the package's "no S2" holds; the same case signed by both sides is still S2.
+        val plain = cases.getValue("plain")
+        val both = SignCase(plain.keyId, plain.sk, plain.region, "POST", "/", plain.query, plain.headers + ("X-Amz-Meta-\u03a9" to "v"), plain.payload, "197x0404T162044Z", "S2 and S4")
+        assertEquals("S4", Known.sign(both, "refused (IllegalArgumentException)")?.substringBefore(' '))
+        assertEquals("S2", Known.sign(both, "Signed(signature=${"a".repeat(64)})")?.substringBefore(' '))
+        assertEquals("S2", Known.sign(both)?.substringBefore(' '))
+    }
+
+    @Test
     fun presignAndCodeClassesNeedTheirOwnInputAndAnswers() {
         val p = Gen(5).fixedPresignCases().associateBy { it.label }
         val same = "Presigned(url=x, signature=${"a".repeat(64)})"
