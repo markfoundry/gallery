@@ -138,6 +138,17 @@ charger, an unmetered network and a battery that is not low, neither shown on th
 `CloudAuto.ensure` puts both in place or takes both away to fit the settings: at every start of the app (`GalleryApp.onCreate`), when a
 bucket is set up, when the switch changes and after Stop using. A look that finds the switch off or the bucket gone removes its own work.
 
+**After a restart of the phone: an owner decision.** WorkManager keeps both looks, and any run that was queued, in its database. But
+the app removes `RECEIVE_BOOT_COMPLETED` from its manifest, and the build's permission check names that permission in its `NEVER` list
+(`buildSrc/.../ManifestPolicy.java`, `ManifestPolicyTest`, PRIVACY.md, the Play page). Without it Android does not wake the app at boot, so
+**after a restart nothing of the automatic backup runs until the app is opened once**: then WorkManager puts its work back and
+`CloudAuto.ensure` checks it. That is the behaviour the manifest's own comment describes for all work, and this branch did not change it:
+turning a `NEVER` into an allowed permission makes the whole app start at boot (every scan's queued work too) and adds "Run at start-up"
+to the Privacy page, which is the owner's call. If the owner says yes it is one small change: drop the `tools:node="remove"` line and the
+`NEVER` entry, add the permission to the allow-list, the reviewed manifest and the two permission tables. Until then a phone that
+restarts overnight for an update does not back up that night. VERIFIED by reading the manifest and the policy; INFERRED that WorkManager
+reschedules on the next start of the process (its documented behaviour).
+
 **The run it starts** is ordinary backup work with `auto` set (`BackupScheduler.start(auto = true)`, the work name `photo-backup-auto`,
 started with KEEP), bound to the bucket it was started for. It **always waits for the charger**, whatever "Only while charging" says for a
 press (`BackupScheduler.needsCharger`). Unplugging stops it (`why=battery systemStop=charging`) and WorkManager runs it again on the
