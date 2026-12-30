@@ -103,6 +103,16 @@ object FreeUpRules {
         return FreeUpDestination(target = target, stamp = BUCKET_STAMP + stamp, treeUri = "", name = name, volumeId = "") to null
     }
 
+    /**
+     * The bucket [config] backs up to when [place] ([destinationOf]'s answer for it) gave no destination: its target and why, or null
+     * (a drive, no backup, a bucket that can be used).
+     */
+    fun refusedOf(config: BackupConfig, place: Pair<FreeUpDestination?, FreeUpRefusal?>): RefusedBucket? {
+        val target = config.cloudTarget ?: return null
+        if (place.first != null || !isCloud(config.treeUri, config.hasDestination)) return null
+        return RefusedBucket(target, place.second ?: FreeUpRefusal.CLOUD_DESTINATION)
+    }
+
     /** The start of a bucket destination's stamp (a drive's is "vol:"). */
     const val BUCKET_STAMP = "repo:"
 

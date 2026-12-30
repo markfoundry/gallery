@@ -133,6 +133,17 @@ object FreeUpCounts {
         }
     }
 
+    /**
+     * [r] was moved against a bucket, a key or a drive the backup does not go to now: not [destination]'s (its target and stamp), nor
+     * the bucket the backup goes to but cannot use now ([refused]). With neither, every one is.
+     */
+    fun elsewhere(r: FreeUpRecord, destination: FreeUpDestination?, refused: RefusedBucket?): Boolean = when {
+        destination != null -> r.target != destination.target || r.stamp != destination.stamp
+        // Its key cannot be read now, so any of its target is the backup's bucket's.
+        refused != null -> r.target != refused.target
+        else -> true
+    }
+
     /** The Freed up list: what left the phone, newest first. */
     fun freed(records: List<FreeUpRecord>): List<FreeUpRecord> = records.filter { it.state == FreeUpState.FREED }.sortedByDescending { it.freedAt }
 

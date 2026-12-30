@@ -177,6 +177,29 @@ class BucketMoverTest {
     }
 
     @Test
+    fun guard6_lookAgainForTheBackupsOwnBucketThatCannotBeUsedNowSaysWhyAndNeverCallsItAnotherOne() {
+        checked(1L..2L)
+        requests.onAsk = { session.metered = true }
+        move()
+        session.metered = false
+        // Besides this bucket's two: one moved against another bucket, and one under another key of this one (no key is known now).
+        val other = FreeUpDestination.BUCKET_PREFIX + "s3.example.invalid/other/"
+        store.put(listOf(store.get(dest.target, 2)!!.copy(target = other, mediaId = 9), store.get(dest.target, 2)!!.copy(mediaId = 8, stamp = "another-key")))
+        val asked = mutableListOf<Set<String>>()
+        fun again(refused: RefusedBucket?) = runBlocking { AfterMoveLook.again(store, null, refused) { _, paths -> asked += paths; LookAgain(AfterLookCount()) } }
+        // Consent off, the saved key, the place: the backup's own bucket says why, as the phone gave it, with the other bucket's among them.
+        for (why in listOf(FreeUpRefusal.BUCKET_NO_CONSENT, FreeUpRefusal.BUCKET_WRONG_KEY, FreeUpRefusal.CLOUD_DESTINATION)) {
+            assertEquals("$why", LookAgain(refusal = why), again(RefusedBucket(dest.target, why)))
+        }
+        // No backup, or a refused bucket none of them was moved against: none can be looked at from here.
+        assertEquals(LookAgain(AfterLookCount(elsewhere = 4)), again(null))
+        assertEquals(LookAgain(AfterLookCount(elsewhere = 4)), again(RefusedBucket(FreeUpDestination.BUCKET_PREFIX + "s3.example.invalid/empty/", FreeUpRefusal.BUCKET_NO_CONSENT)))
+        // Nothing was asked, and nothing written.
+        assertTrue(asked.isEmpty())
+        assertEquals(4, AfterMoveLook.pending(store.all()).size)
+    }
+
+    @Test
     fun putThemBackForTheNotLookedTakesExactlyThoseEvenFromAMixedBatch() {
         checked(1L..2L)
         // The look after the move: photo 1's HEAD answers, photo 2's does not (a mixed batch).

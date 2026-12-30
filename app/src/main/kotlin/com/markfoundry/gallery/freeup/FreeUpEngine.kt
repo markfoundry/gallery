@@ -309,6 +309,13 @@ data class FreeUpSummary(
 )
 
 /**
+ * The backup still goes to the bucket of [target] (its cloud target id), but the phone cannot use it now: [refusal] says why (consent
+ * off, the saved key, a newer format, the place). Its photos are still "your bucket"'s, never ones moved against a bucket the backup no
+ * longer uses ([FreeUpRules.refusedOf]).
+ */
+data class RefusedBucket(val target: String, val refusal: FreeUpRefusal)
+
+/**
  * The screen's Trash and Restore requests ([com.markfoundry.gallery.actions.MediaActions]): direct writes with media management,
  * else one system dialog. The returned Job ends once the direct writes are done and the request is sent, before anyone answers:
  * what moved is read from MediaStore afterwards, never from it. [answered] counts the dialogs answered so far (an answer seen

@@ -77,13 +77,15 @@ object AfterMoveLook {
     /**
      * "Look again" ([FreeUpEngine.lookAfterMoves]): every pending photo, whatever bucket it was moved against. Those of [dest] (its bucket
      * and key) are looked at by [look], over a session opened for their paths that runs [run], or it says why it could not (then nothing
-     * is said of them); the others cannot be looked at from here and are counted as [AfterLookCount.elsewhere].
+     * is said of them); the others cannot be looked at from here and are counted as [AfterLookCount.elsewhere]. When the backup's bucket
+     * cannot be used now ([refused]: consent off, the saved key...), its own photos get its reason, never "another bucket's".
      */
-    suspend fun again(store: FreeUpStore, dest: FreeUpDestination?, look: suspend (FreeUpDestination, Set<String>) -> LookAgain): LookAgain {
+    suspend fun again(store: FreeUpStore, dest: FreeUpDestination?, refused: RefusedBucket? = null, look: suspend (FreeUpDestination, Set<String>) -> LookAgain): LookAgain {
         val all = pending(store.all())
-        val here = if (dest == null || !dest.isBucket) emptyList() else all.filter { it.target == dest.target && it.stamp == dest.stamp }
+        val here = all.filterNot { FreeUpCounts.elsewhere(it, dest, refused) }
         val elsewhere = all.size - here.size
-        if (dest == null || here.isEmpty()) return LookAgain(AfterLookCount(elsewhere = elsewhere))
+        if (here.isEmpty()) return LookAgain(AfterLookCount(elsewhere = elsewhere))
+        if (dest == null) return LookAgain(refusal = refused?.refusal ?: FreeUpRefusal.CLOUD_DESTINATION)
         val answer = try {
             look(dest, here.map { it.destPath }.toSet())
         } catch (e: FreeUpStoreFull) {

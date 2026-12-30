@@ -17,6 +17,7 @@ import com.markfoundry.gallery.data.MediaRead
 import com.markfoundry.gallery.data.MediaSource
 import com.markfoundry.gallery.data.drive.DriveSource
 import com.markfoundry.gallery.data.drive.SafGrants
+import com.markfoundry.gallery.domain.BackupConfig
 import com.markfoundry.gallery.log.Log
 import com.markfoundry.gallery.vault.VaultInbox
 import com.markfoundry.sealedbucket.backup.BackupRunning
@@ -79,9 +80,17 @@ internal class FreeUpService(private val app: Context) : FreeUpEngine {
     private val now: Long get() = System.currentTimeMillis()
 
     /** The backup's destination now: a drive's tree, or a bucket with its repository's stamp ([BucketCopies.place], no request). */
-    fun destination(): Pair<FreeUpDestination?, FreeUpRefusal?> {
-        val config = BackupStores.config(app).flow.value
+    fun destination(): Pair<FreeUpDestination?, FreeUpRefusal?> = destinationOf(BackupStores.config(app).flow.value)
+
+    private fun destinationOf(config: BackupConfig): Pair<FreeUpDestination?, FreeUpRefusal?> {
         return FreeUpRules.destinationOf(config, bucket = if (config.isCloud) BucketCopies.place(app) else null)
+    }
+
+    /** [destination], and the backup's bucket when it cannot be used now ([FreeUpRules.refusedOf]), from one read of the choices. */
+    private fun placeNow(): Pair<FreeUpDestination?, RefusedBucket?> {
+        val config = BackupStores.config(app).flow.value
+        val place = destinationOf(config)
+        return place.first to FreeUpRules.refusedOf(config, place)
     }
 
     /** The backup goes to a bucket now. */
@@ -300,7 +309,8 @@ internal class FreeUpService(private val app: Context) : FreeUpEngine {
     }
 
     override suspend fun lookAfterMoves(): LookAgain = withContext(Dispatchers.IO) {
-        AfterMoveLook.again(store, destination().first) { dest, paths ->
+        val (now, refused) = placeNow()
+        AfterMoveLook.again(store, now, refused) { dest, paths ->
             AfterMoveLook.lookOnce(store, dest, paths, BucketCopies.unmetered(app), FreeUpRunning.global) { d, p -> BucketCopies.open(app, d, p) }
         }.also { Log.i(TAG, "lookAfterMoves: $it") }
     }

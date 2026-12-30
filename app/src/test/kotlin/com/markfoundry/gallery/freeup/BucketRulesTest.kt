@@ -49,6 +49,27 @@ class BucketRulesTest {
     }
 
     @Test
+    fun theBackupsOwnBucketThatCannotBeUsedNowIsNamedWithWhyAndNoBackupOrADriveNeverIs() {
+        // Consent off, the saved key, the format, the place: still the backup's bucket, with the reason the phone gave.
+        for (why in listOf(FreeUpRefusal.BUCKET_NO_CONSENT, FreeUpRefusal.BUCKET_WRONG_KEY, FreeUpRefusal.BUCKET_NEWER_FORMAT, FreeUpRefusal.CLOUD_DESTINATION)) {
+            val place = FreeUpRules.destinationOf(config, bucket = BucketPlace(null, why))
+            assertEquals("$why", RefusedBucket(target, why), FreeUpRules.refusedOf(config, place))
+        }
+        // Nothing read of it, or no stamp: the place's own refusal.
+        for (place in listOf(null, BucketPlace("", null))) {
+            assertEquals("$place", RefusedBucket(target, FreeUpRefusal.CLOUD_DESTINATION), FreeUpRules.refusedOf(config, FreeUpRules.destinationOf(config, bucket = place)))
+        }
+        // A bucket it can use, a drive (whatever its refusal), or no backup: none.
+        assertNull(FreeUpRules.refusedOf(config, dest to null))
+        val drive = BackupConfig(treeUri = FakeCopies.TREE)
+        assertNull(FreeUpRules.refusedOf(drive, FreeUpRules.destinationOf(drive)))
+        assertNull(FreeUpRules.refusedOf(drive, null to FreeUpRefusal.NOT_CONNECTED))
+        val none = BackupConfig()
+        assertEquals(FreeUpRefusal.NO_DESTINATION, FreeUpRules.destinationOf(none).second)
+        assertNull(FreeUpRules.refusedOf(none, FreeUpRules.destinationOf(none)))
+    }
+
+    @Test
     fun theRefusalsComeInTheOrderOfTheWordsAndTheBucketIsAskedLast() {
         val facts = linkedMapOf("photos" to true, "location" to true, "vault" to false, "busy" to false, "unmetered" to true)
         var probed = 0
