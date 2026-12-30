@@ -33,7 +33,7 @@ class VectorsTest {
         val readme = File(root, "README.md").readText()
         assertTrue("at most 30 lines", readme.trimEnd().lines().size <= 30)
         val parts = root.listFiles()!!.filter { it.name != "README.md" }.map { if (it.isDirectory) "${it.name}/" else it.name }
-        assertEquals(setOf("repo/", "share/", "sigv4/", "code/"), parts.toSet())
+        assertEquals(setOf("repo/", "share/", "sigv4/", "code/", "lines2/"), parts.toSet())
         for (p in parts) assertTrue("the README names $p", readme.contains("`$p"))
     }
 
