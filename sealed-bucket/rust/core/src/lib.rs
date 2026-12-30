@@ -1,4 +1,4 @@
-//! The cloud backup format (docs/CLOUD_BACKUP.md sections 2 to 5, spec/WEB_SHARING.md sections 3 and 4) as a sans-io core:
+//! The cloud backup format (spec/FORMAT.md sections 2 to 5, spec/WEB_SHARING.md sections 3 and 4) as a sans-io core:
 //! bytes in, bytes or request descriptions out. No sockets, no files, no clock of its own (the host passes the time in).
 #![forbid(unsafe_code)]
 

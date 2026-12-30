@@ -30,7 +30,7 @@ enum OwnBlock {
 }
 
 /**
- * The weekly check (docs/CLOUD_BACKUP.md section 5, "Reconcile"; `BucketBackupTarget.reconcile`): the index is read and set beside the `o/` listing. A live entry
+ * The weekly check (spec/FORMAT.md section 5, "Reconcile"; `BucketBackupTarget.reconcile`): the index is read and set beside the `o/` listing. A live entry
  * whose object is missing or not the length it implies is **lost**; an object no entry names gets its entry **rebuilt** from its own block, at most
  * [adoptAtMost] per run, in the bucket's order after the last one an unfinished check looked at; strays are counted. Its findings are kept in the state.
  * **An id a tombstone decides** (held or due, spec/CLOUD_DELETE.md section 3.6) is neither lost, however its object is, nor ever adopted.

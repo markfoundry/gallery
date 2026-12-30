@@ -1,4 +1,4 @@
-//! CLOUD_BACKUP.md section 4: sealing and opening, chunk by chunk, without holding a file. Bytes in, bytes out: the host
+//! spec/FORMAT.md section 4: sealing and opening, chunk by chunk, without holding a file. Bytes in, bytes out: the host
 //! reads and writes.
 
 use crate::crypto::Gcm;

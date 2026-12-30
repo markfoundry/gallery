@@ -1,7 +1,7 @@
 import XCTest
 @testable import GalleryCore
 
-/// A ranged read of an original and the `Content-Range` it must come back with (docs/CLOUD_BACKUP.md sections 4 and 12), ported from the Kotlin
+/// A ranged read of an original and the `Content-Range` it must come back with (spec/FORMAT.md sections 4 and 12), ported from the Kotlin
 /// `CloudFormatTest` and `CloudStrictnessTest`.
 final class RangedTests: XCTestCase {
     private let master: [UInt8] = (0..<32).map { UInt8(truncatingIfNeeded: $0 * 5 + 3) }

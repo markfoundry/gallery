@@ -5,7 +5,7 @@ import java.io.FileOutputStream
 import java.io.IOException
 import java.security.GeneralSecurityException
 
-/** What reading the bucket's index found: the merged entries, and what is wrong with it (docs/CLOUD_BACKUP.md section 5). */
+/** What reading the bucket's index found: the merged entries, and what is wrong with it (spec/FORMAT.md section 5). */
 @SealedBucketInternal
 class IndexRead(
     val entries: List<CloudEntry>,
@@ -28,7 +28,7 @@ class IndexRead(
 )
 
 /**
- * The index of what is in the bucket, written as small encrypted segments (docs/CLOUD_BACKUP.md section 5). An entry is put in a
+ * The index of what is in the bucket, written as small encrypted segments (spec/FORMAT.md section 5). An entry is put in a
  * local journal, sealed, **after** its object is complete and its length checked, and a run that dies in between is recovered from the
  * bucket's own object list and the object's metadata block. A segment is up to [SEGMENT] entries, numbered from 1 ([CloudState.nextSeq]);
  * [flush] is asked every [FLUSH_EVERY] files and at the end of a run. The journal holds nothing readable (each entry is sealed with a key

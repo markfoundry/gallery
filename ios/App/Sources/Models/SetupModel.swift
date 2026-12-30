@@ -2,7 +2,7 @@ import Foundation
 import GalleryCore
 import Observation
 
-/// The setup screen's state and steps (docs/CLOUD_BACKUP.md section 6): the form, the consent sheet before any request, the look at the folder, the recovery code.
+/// The setup screen's state and steps (sealed-bucket/spec/FORMAT.md section 6): the form, the consent sheet before any request, the look at the folder, the recovery code.
 @MainActor @Observable
 final class SetupModel {
     enum Phase: Equatable {

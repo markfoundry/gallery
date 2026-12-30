@@ -54,7 +54,7 @@ class ChunkedObject internal constructor(
 }
 
 /**
- * The one windowed reader of originals, for opening and for restore (design section 3.3, docs/CLOUD_BACKUP.md sections 4 and 13.9): the 2088-byte head
+ * The one windowed reader of originals, for opening and for restore (design section 3.3, spec/FORMAT.md section 4, the app's docs/CLOUD_BACKUP.md 13.9): the 2088-byte head
  * once per item, then **windows of whole chunks**, every chunk opened with **its own counter** and the **last flag of chunk n - 1 only**. Every answer
  * must be a `206` whose `Content-Range` says **exactly** the range asked and the object's length, with **exactly** that many bytes: a `200` (a server
  * that ignored `Range`), another range or a short body is [OpenWhy.BAD_ANSWERS] and is never read; a length other than the list's is

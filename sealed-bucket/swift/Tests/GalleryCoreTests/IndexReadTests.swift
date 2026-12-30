@@ -1,7 +1,7 @@
 import XCTest
 @testable import GalleryCore
 
-/// Reading the bucket's index segments (docs/CLOUD_BACKUP.md section 5), ported from the Kotlin `CloudIndexTest` and `CloudStrictnessTest`.
+/// Reading the bucket's index segments (spec/FORMAT.md section 5), ported from the Kotlin `CloudIndexTest` and `CloudStrictnessTest`.
 final class IndexReadTests: XCTestCase {
     private let master: [UInt8] = (0..<32).map { UInt8(truncatingIfNeeded: $0 * 5 + 3) }
     /// The listing: names after `x/` in order, and the bytes each holds.

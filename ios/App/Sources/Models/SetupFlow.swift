@@ -15,7 +15,7 @@ extension S3Client: RepoAccess {
 }
 
 /**
- * Setting up this iPhone on a backup (docs/CLOUD_BACKUP.md section 6, docs/IOS_APP.md section 5). The form is checked on the iPhone, consent comes first (no
+ * Setting up this iPhone on a backup (sealed-bucket/spec/FORMAT.md section 6, docs/IOS_APP.md section 5). The form is checked on the iPhone, consent comes first (no
  * request before it), the folder is looked at, and the recovery code opens its key object: that is the only test of the code. Nothing is written to the bucket but
  * a marker that is missing or damaged, never one that says it is newer. **A new repository is not made from the iPhone** (an empty folder is answered with
  * words): the iPhone adds to the backup the other phone makes.
@@ -64,7 +64,7 @@ enum SetupFlow {
     }
 
     /**
-     * Before a run (docs/CLOUD_BACKUP.md section 6, step 7): a marker of a newer format is refused and left as it is; the key object must open to this iPhone's
+     * Before a run (sealed-bucket/spec/FORMAT.md section 6, step 7): a marker of a newer format is refused and left as it is; the key object must open to this iPhone's
      * master key; one that is gone is written again from it (nothing else can open the files without it) and read back; a marker that is missing, damaged or of
      * another check is written again once the key opens. Asked at every press, which costs two reads.
      *

@@ -28,7 +28,7 @@ public struct JSONObject: Equatable, Sendable {
 }
 
 /**
- * JSON as RFC 8259 writes it, and nothing more lenient (`StrictJson.kt`, docs/CLOUD_BACKUP.md section 5): no key twice in one object (however it is
+ * JSON as RFC 8259 writes it, and nothing more lenient (`StrictJson.kt`, spec/FORMAT.md section 5): no key twice in one object (however it is
  * spelled), at most [maxDepth] levels of nesting (the top-level object or array is level 1), no leading zero, no `+`, no bare word, no single quotes, no
  * comment, nothing before or after the value but JSON white space. It reads the text's UTF-16 code units, as the Kotlin validator does, so both accept
  * exactly the same texts. **One difference:** an escape that leaves half of a surrogate pair alone (`"\uD800"`) is accepted by Kotlin, which can hold it in a

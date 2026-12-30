@@ -1,4 +1,4 @@
-//! The recovery code's typing rules (CLOUD_BACKUP.md section 2) and the content hash (DEDUP.md sections 3 and 4).
+//! The recovery code's typing rules (spec/FORMAT.md section 2) and the content hash (DEDUP.md sections 3 and 4).
 
 use gcb_core::hash::{ContentHasher, sha256_hex};
 use gcb_core::{Error, code};

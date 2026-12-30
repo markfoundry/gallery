@@ -1,4 +1,4 @@
-// The folder prefix rule (docs/CLOUD_BACKUP.md section 1), and `s` reserved for sharing.
+// The folder prefix rule (spec/FORMAT.md section 1), and `s` reserved for sharing.
 
 import assert from 'node:assert/strict';
 import { test } from 'node:test';

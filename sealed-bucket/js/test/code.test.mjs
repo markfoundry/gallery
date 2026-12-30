@@ -1,4 +1,4 @@
-// The recovery code (docs/CLOUD_BACKUP.md section 2): forgiving typing, the checksum, a Vault code told apart.
+// The recovery code (spec/FORMAT.md section 2): forgiving typing, the checksum, a Vault code told apart.
 
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';

@@ -13,7 +13,7 @@ class ShareId private constructor(private val raw: ByteArray) {
     /** The manifest's object name, relative to the folder prefix. */
     val objectName: String get() = PREFIX + hex
 
-    /** What the name binds in the manifest's key and its authentication: the 16 bytes, then 16 zero bytes (a segment's rule, CLOUD_BACKUP.md section 2). */
+    /** What the name binds in the manifest's key and its authentication: the 16 bytes, then 16 zero bytes (a segment's rule, spec/FORMAT.md section 2). */
     internal fun id32(): ByteArray = CloudIndex.segmentId(raw)
 
     override fun equals(other: Any?): Boolean = other is ShareId && other.hex == hex

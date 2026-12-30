@@ -197,7 +197,7 @@ fn every_merge_case_gives_its_view_at_its_clock() {
     assert!(failed.is_empty(), "{} differences in {} merge cases:\n{}", failed.len(), cases.len(), failed.join("\n"));
 }
 
-/// Two version 1 rules the view keeps that no case of merge.json holds (CLOUD_BACKUP.md section 5).
+/// Two version 1 rules the view keeps that no case of merge.json holds (spec/FORMAT.md section 5).
 #[test]
 fn a_segment_never_replaces_itself_and_a_replaced_number_past_the_highest_is_no_gap() {
     let id = "a".repeat(64);

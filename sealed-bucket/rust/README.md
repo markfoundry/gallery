@@ -1,6 +1,6 @@
 # The cloud backup format in Rust
 
-`gcb-core` is the format layer of docs/CLOUD_BACKUP.md (sections 2 to 5) and spec/WEB_SHARING.md (sections 3 and 4). It is
+`gcb-core` is the format layer of spec/FORMAT.md (sections 2 to 5) and spec/WEB_SHARING.md (sections 3 and 4). It is
 sans-io: bytes in, bytes out, the time passed in. It has no sockets, files or clock, forbids `unsafe`, returns one `Error` enum and never panics on bad input.
 
 | Module | Public API |
@@ -25,7 +25,7 @@ sans-io: bytes in, bytes out, the time passed in. It has no sockets, files or cl
   version 1 verdict: `vectors/repo/expected.json` counts 3 bad lines where format 2 counts 4 (`vectors/lines2/repo-format2.json`).
 - **Who reads with it:** the Kotlin package seals, opens, signs and reads codes through it (stage 1a) and reads what a bucket
   sends through it (stage 1b, `RustReaders`: index lines and segments, headers, `Content-Range`, object addresses); its writers of
-  entries and segments stay Kotlin. Where the readers differ from the old Kotlin (six classes, none from a writer): docs/CLOUD_BACKUP.md section 5.
+  entries and segments stay Kotlin. Where the readers differ from the old Kotlin (six classes, none from a writer): spec/FORMAT.md section 5.
 
 The other crates: `host` (the `gcb` binary `tools/vectors/check.sh` drives, one JSON request on stdin), `ffi` (the phones'
 surface, exported through UniFFI with the `uniffi` feature: `Keys` holds M and the keys made from it, `Sealer` seals a stream

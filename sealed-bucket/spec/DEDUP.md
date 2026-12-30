@@ -1,11 +1,11 @@
 # Skipping duplicates by content hash (design, version 1)
 
-Written 29 Dec 2026. Builds on `CLOUD_BACKUP.md` sections 3, 5, 7 and 13. **Built** on top of the parallel uploads work: what was built, how it was
-checked and what was not seen is `CLOUD_BACKUP.md` section 13.14. Where the build differs from this design, it is said below.
+Written 29 Dec 2026. Builds on `FORMAT.md` sections 3, 5 and 7, and section 13 of the app's `docs/CLOUD_BACKUP.md`. **Built** on top of the parallel uploads work: what was built, how it was
+checked and what was not seen is the app's `docs/CLOUD_BACKUP.md` section 13.14. Where the build differs from this design, it is said below.
 
 ## 1. The problem
 
-An object's id is `HMAC(idKey, folder + name, size, modified time)` (section 3 of `CLOUD_BACKUP.md`). The same photo on two phones, or copied
+An object's id is `HMAC(idKey, folder + name, size, modified time)` (section 3 of `FORMAT.md`). The same photo on two phones, or copied
 to a new phone, has a different folder, name or time, so it gets another id and **is uploaded again**. The owner moved from an iPhone to a Samsung by
 copying the media over, so about 40 GB are on both phones and would be stored twice. Storage is cheap (about 0.6 rupees a GB a month, so 40 GB of
 duplicates is about 24 rupees a month); **the real cost is the upload time**, above all from an iPhone, where iOS gives background uploads little time.
@@ -82,7 +82,7 @@ UK spelling, no em dashes.
 
 ## 6. Order and size
 
-After `feat/parallel-up` is merged. One builder (Opus), the engine and the ledger, tests with `FakeS3Server`: duplicate in the same run, duplicate across runs, a lost ledger, a lost target, free-up-space refusal, a changed file, Stop during hashing. Documented as section 13.14 of `CLOUD_BACKUP.md`.
+After `feat/parallel-up` is merged. One builder (Opus), the engine and the ledger, tests with `FakeS3Server`: duplicate in the same run, duplicate across runs, a lost ledger, a lost target, free-up-space refusal, a changed file, Stop during hashing. Documented as section 13.14 of the app's `docs/CLOUD_BACKUP.md`.
 
 ## 7. What it does for the owner's 40 GB
 

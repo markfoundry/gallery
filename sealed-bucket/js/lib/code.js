@@ -1,4 +1,4 @@
-// The recovery code (docs/CLOUD_BACKUP.md section 2; the app's CloudCode): 32 Crockford base32 characters for the 16-byte secret
+// The recovery code (spec/FORMAT.md section 2; the app's CloudCode): 32 Crockford base32 characters for the 16-byte secret
 // and a 4-byte checksum, typed forgivingly. A Vault code (the same shape, its own checksum label) is told apart.
 
 import { concat, equal, utf8 } from './bytes.js';

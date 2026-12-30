@@ -1,7 +1,7 @@
 import XCTest
 @testable import GalleryCore
 
-/// The container's rules (docs/CLOUD_BACKUP.md section 4), ported from the Kotlin `CloudFormatTest` and `CloudStrictnessTest`.
+/// The container's rules (spec/FORMAT.md section 4), ported from the Kotlin `CloudFormatTest` and `CloudStrictnessTest`.
 final class ContainerTests: XCTestCase {
     private let master: [UInt8] = (0..<32).map { UInt8(truncatingIfNeeded: $0 * 5 + 3) }
     private lazy var keys = CloudKeys(master: master)

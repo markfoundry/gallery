@@ -13,7 +13,7 @@ import java.security.MessageDigest
 class CloudCryptoException(message: String, cause: Throwable? = null) : GeneralSecurityException(message, cause)
 
 /**
- * The byte layout of every object in the bucket (docs/CLOUD_BACKUP.md section 4): the constants, the length arithmetic and the header. Every
+ * The byte layout of every object in the bucket (spec/FORMAT.md section 4): the constants, the length arithmetic and the header. Every
  * seal, open and key is made by the Rust format layer ([RustFormat]) through the classes below; nothing here names a file or logs a key.
  */
 object CloudFormat {

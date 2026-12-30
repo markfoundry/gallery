@@ -2,7 +2,7 @@
 
 Written 30 Dec 2026 (branch `feat/delete-spec`), revised the same night after a review. This is the spec that deleting from a bucket backup is built to.
 The format 2 readers (the viewer, the iPhone core, Rust) are being built on their own branches; none is on the trunk yet, and nothing that writes a tombstone is built.
-It adds to the version 1 format of [CLOUD_BACKUP.md](CLOUD_BACKUP.md) and changes none of its bytes: a bucket nobody deletes from stays a version 1 bucket.
+It adds to the version 1 format of [FORMAT.md](FORMAT.md) and changes none of its bytes: a bucket nobody deletes from stays a version 1 bucket.
 The owner's decisions D1 to D13 (section 17) are settled; section 17 also keeps the questions this spec raised, each with where it is now answered.
 
 Two features share it:
@@ -17,8 +17,8 @@ Plaintext vectors for the line, view, writer and marker rules are in `vectors/li
 
 ## 1. What version 1 does today
 
-- Deleting a photo on the phone moves the file to the system Trash. **The bucket is never touched** (CLOUD_BACKUP.md section 9: "Version 1 never deletes from the bucket").
-- The bucket is add-only: `S3Client.delete` has no caller, `BucketBackupTarget.delete` answers false, and nothing is ever removed from the index (CLOUD_BACKUP.md section 5).
+- Deleting a photo on the phone moves the file to the system Trash. **The bucket is never touched** (FORMAT.md section 9: "Version 1 never deletes from the bucket").
+- The bucket is add-only: `S3Client.delete` has no caller, `BucketBackupTarget.delete` answers false, and nothing is ever removed from the index (FORMAT.md section 5).
 - Free up space refuses a bucket as its destination (`FreeUpRefusal.CLOUD_DESTINATION`).
 - So today "delete from the phone only" exists, and "delete from the backup" and "free up space for the bucket" do not.
 - A version 1 reader **skips** a line whose `v` is above 1 (not damage). The Kotlin core, the iPhone core and the viewer **refuse the whole bucket** when `repo.json`
@@ -28,7 +28,7 @@ Plaintext vectors for the line, view, writer and marker rules are in `vectors/li
 
 | Term | Meaning |
 |---|---|
-| entry | A version 1 index line: one file's metadata (CLOUD_BACKUP.md section 5) |
+| entry | A version 1 index line: one file's metadata (FORMAT.md section 5) |
 | tombstone | A format 2 index line that says an id was deleted from the backup, when, and when its objects may be erased (section 3.1) |
 | the view | What a reader derives from every line of the index for each id at a given clock: live, held or due (section 3.4) |
 | held | A tombstone decides the id and its purge time has not come: hidden everywhere, objects kept, can be put back |
@@ -43,7 +43,7 @@ Times are milliseconds since 1970-01-01 UTC, as everywhere in the format.
 ### 2.1 The clock
 
 A phone's clock can be days wrong and still reach the bucket: after `RequestTimeTooSkewed`, and after a `403` whose `Date` is more than five minutes off, the client signs
-its next try with the bucket's own `Date` (CLOUD_BACKUP.md section 7). So no rule here trusts the phone's clock alone.
+its next try with the bucket's own `Date` (FORMAT.md section 7). So no rule here trusts the phone's clock alone.
 
 - **The bucket clock** is the `Date` header of the latest response **from this bucket** in this process, plus the time since that response on a monotonic clock that keeps
   counting while the device sleeps (`SystemClock.elapsedRealtime` on Android, `mach_continuous_time` on Apple systems; not `System.nanoTime`, `mach_absolute_time` or
@@ -65,7 +65,7 @@ its next try with the bucket's own `Date` (CLOUD_BACKUP.md section 7). So no rul
 ### 3.1 The tombstone line
 
 A tombstone is one line of an ordinary index segment `x/<name>`: the same sealing, the same first line `{"seg":1,"seq":N,"replaces":[...]}`, the same numbering,
-the same strict JSON and strict UTF-8 rules (CLOUD_BACKUP.md section 5).
+the same strict JSON and strict UTF-8 rules (FORMAT.md section 5).
 
 ```
 {"v":2,"k":"del","id":"<64 lower-case hex>","at":1767000000000,"pa":1769592000000}
@@ -88,11 +88,11 @@ A "JSON integer" is a number written with no fraction and no exponent (`5`, not 
 A reader classifies each content line of a segment after its first line (blank lines are ignored as in version 1) as **entry**, **tombstone**, **newer** (skipped,
 not damage) or **damage**. The rules apply in this order and the first that fits decides:
 
-1. The line is not strict JSON (CLOUD_BACKUP.md section 5: RFC 8259 only, no key twice however it is escaped, nesting at most 16 levels, nothing but JSON white space
+1. The line is not strict JSON (FORMAT.md section 5: RFC 8259 only, no key twice however it is escaped, nesting at most 16 levels, nothing but JSON white space
    around the value, so a byte order mark or a no-break space before the `{` is damage), or it is not a JSON object: **damage**.
 2. `v` is read. Missing, it is 1. Present and not a JSON integer (a string, `2.0`, `2e0`, `null`, a boolean), or outside the range of a signed 64-bit integer: **damage**.
 3. `v` is above 2: **newer**, whatever else the line holds (a later format's line, never guessed at).
-4. `v` is 1 or less (0 and negative numbers included): the **version 1 entry rules** decide, unchanged (CLOUD_BACKUP.md section 5): **entry** or **damage**. `k` and
+4. `v` is 1 or less (0 and negative numbers included): the **version 1 entry rules** decide, unchanged (FORMAT.md section 5): **entry** or **damage**. `k` and
    every other field version 1 does not know are ignored. So **a line without `v`, or with `v` 1, is never a tombstone**: `{"k":"del","id":...,"at":...,"pa":...}` has no
    `n` and no `s` and is damage, and a `v` 1 line with `k` `"del"`, `n` and `s` is an ordinary entry.
 5. `v` is 2 and `k` is missing or is not a JSON string (a number, `null`, a boolean, an array, an object): **damage**.
@@ -108,7 +108,7 @@ a `gcb` 1 marker too.
 ### 3.3 The view: merging entries and tombstones
 
 The segments that are read are those of version 1: every segment that opens and has a valid first line, except a segment whose number another segment lists in
-`replaces` (CLOUD_BACKUP.md section 5), whether or not that other segment is itself replaced (with 3 replacing 2 and 4 replacing 3, only 4 of the three is read). Its
+`replaces` (FORMAT.md section 5), whether or not that other segment is itself replaced (with 3 replacing 2 and 4 replacing 3, only 4 of the three is read). Its
 lines are taken in listing order: the segments in the order the provider lists them (ascending by key, as UTF-8 bytes), the lines of a segment in their order.
 For each id, over its entry lines and its tombstone lines:
 
@@ -211,7 +211,7 @@ file again** if it is still on that phone. The one rule the version 1 readers al
 is written (Kotlin `verifyRepository`, `CloudReader`, `ShareCreator`, `CloudSetup`; Swift `SetupFlow.beforeRun` and its probe; the viewer's `library.js`), and such a marker is
 never written over. Rust reads no marker before format 2: its marker reader is new code.
 
-**The marker of format 2:** `{"gcb":2,"check":<check>,"r":<ms>}`. `check` is version 1's (CLOUD_BACKUP.md section 2). **`r` is when the marker was raised**, by the writer
+**The marker of format 2:** `{"gcb":2,"check":<check>,"r":<ms>}`. `check` is version 1's (FORMAT.md section 2). **`r` is when the marker was raised**, by the writer
 clock. A version 1 reader refuses this marker whatever else it holds. **It must stay under 4 KiB**: version 1 reads a larger `repo.json` as empty (`REPO_FILE_LIMIT`
 in Kotlin, and the same limit in Swift and the viewer), takes it as damaged and writes `{"gcb":1}` over it.
 
@@ -259,9 +259,9 @@ in Kotlin, and the same limit in Swift and the viewer), takes it as damaged and 
 - **Alternatives that were rejected:** a `v` 1 tombstone with unknown fields (old readers show a photo with no name); compaction with `replaces` to drop the entry (another
   phone cannot tell "deleted on purpose" from "never uploaded" and uploads it again, and no compaction exists yet); `v` 2 lines under `gcb` 1 (ghosts and re-uploads).
 
-### 4.1 What format 2 overrides in CLOUD_BACKUP.md
+### 4.1 What format 2 overrides in FORMAT.md
 
-CLOUD_BACKUP.md is the version 1 spec and is not edited by this branch (D13: short pointers after the package split). For a format 2 reader these sentences no longer hold:
+FORMAT.md is the version 1 spec and is not edited by this branch (D13: short pointers after the package split). For a format 2 reader these sentences no longer hold:
 
 - Section 2, the key object: "the key object's own version, equal to `gcb`'s": the first byte stays 1 under `gcb` 2.
 - Section 2: "Only a `gcb` above 1 stops a run ... (`{"gcb":2}` alone is refused)": only above 2 stops it; `{"gcb":2}` is accepted (section 4).
@@ -291,7 +291,7 @@ A removal is applied by one function, run by a worker on an unmetered network (D
 
 1. Enter `BackupRunning.global` with `tryEnter`. When a backup or a restore is inside, wait: the request runs when that run ends (the worker chains it) or at the next app
    start. A backup started while a removal runs gets "A removal is finishing" and its normal retry.
-2. Read `repo.json` and check that `k` opens to this phone's key, as a run does (CLOUD_BACKUP.md section 6, step 7). A newer format, a different backup or no consent
+2. Read `repo.json` and check that `k` opens to this phone's key, as a run does (FORMAT.md section 6, step 7). A newer format, a different backup or no consent
    ends it with the existing words, and nothing is written. This also starts the bucket clock (section 2.1).
 3. Read the index whole, fresh from the bucket, and make the view. Repair the marker if it needs it (section 4: a marker that says 1 over a `v` 2 or later line needs
    it); when a delete row is queued and the marker still says 1, raise it to 2, with the gate.
@@ -424,7 +424,7 @@ succeed: a delete is idempotent and a `404` is taken as done.
 
 ## 8. Share links
 
-- **Tier 1** links (presigned addresses, CLOUD_BACKUP.md 13.12, WEB_SHARING.md section 4) cannot be cancelled: while an item is held its links work; once it is erased its
+- **Tier 1** links (presigned addresses, the app's docs/CLOUD_BACKUP.md 13.12, WEB_SHARING.md section 4) cannot be cancelled: while an item is held its links work; once it is erased its
   addresses answer `404` and the viewer shows that item as unavailable; the rest of the link works.
 - **Tier 2:** the service hands out addresses of objects; the same holds. Cancelling a whole link stays a separate action in Share links.
 - The sheet finds the affected live links **made on this phone** by opening each live link's manifest with its saved `S` (one `GET` per live link) and offers "Erase those
@@ -628,7 +628,7 @@ Each line here fails if the behaviour is removed, and each layer is mutated once
 ## 16. Limits
 
 - **The name and date of an erased photo stay in the encrypted list** until a compaction is built (D8, stage 10): entry and tombstone lines are never removed.
-- **A version 1 app repairs a missing or damaged marker as 1** (any marker that is not for it and does not say above 1: its own rule, CLOUD_BACKUP.md section 6, step 7), and then reads a format 2 bucket by version 1 rules: it shows deleted
+- **A version 1 app repairs a missing or damaged marker as 1** (any marker that is not for it and does not say above 1: its own rule, FORMAT.md section 6, step 7), and then reads a format 2 bucket by version 1 rules: it shows deleted
   items, calls erased objects losses, and uploads a deleted photo still on that phone with an entry later than the tombstone. The marker cannot prevent this: only updating
   every app (section 14) does. A format 2 phone reads the index on every run with uploads (section 5.3), so it keeps those items out, and its repair raises the marker again.
 - A loss repair beside damage may bring back an item whose tombstone is in the part that cannot be read (section 5.3): the photo is kept, not lost.

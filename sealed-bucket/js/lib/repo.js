@@ -1,4 +1,4 @@
-// The repository's own objects (docs/CLOUD_BACKUP.md section 2): `repo.json` (a version and an informational check) and the key
+// The repository's own objects (spec/FORMAT.md section 2): `repo.json` (a version and an informational check) and the key
 // object `k`, which the recovery code opens to the master key. Opening `k` is the only test of the code. A `gcb` of 2 marks a bucket
 // that holds tombstones (spec/CLOUD_DELETE.md section 4) and is opened; only a version above 2 refuses this reader, and a damaged
 // marker is a warning.

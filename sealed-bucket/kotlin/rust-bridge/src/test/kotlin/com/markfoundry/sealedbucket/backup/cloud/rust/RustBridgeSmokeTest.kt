@@ -123,7 +123,7 @@ class RustBridgeSmokeTest {
     }
 
     private companion object {
-        // The kinds of docs/CLOUD_BACKUP.md section 2: 1 original, 2 thumbnail, 3 segment, 4 key object, 5 share.
+        // The kinds of spec/FORMAT.md section 2: 1 original, 2 thumbnail, 3 segment, 4 key object, 5 share.
         const val KIND_THUMB = 2
         const val KIND_SEGMENT = 3
         const val KIND_KEY = 4

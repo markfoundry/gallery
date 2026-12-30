@@ -1,6 +1,6 @@
 /**
  * The engine's [Bucket] over the [S3Client]. What ends a run comes out as [CloudFailure] or [Stopped] (`CloudErrors.classify`), and **three requests in a row that
- * kept failing** end it as "could not reach the bucket" (docs/CLOUD_BACKUP.md section 7); anything else is this one call's failure.
+ * kept failing** end it as "could not reach the bucket" (spec/FORMAT.md section 7); anything else is this one call's failure.
  */
 public final class S3Bucket: Bucket {
     public static let unreachableAfter = 3

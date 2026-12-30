@@ -97,7 +97,7 @@ private sealed interface Step {
 }
 
 /**
- * Back up photos > Back up to the cloud (docs/CLOUD_BACKUP.md section 6): the form, the consent sheet (before the first request),
+ * Back up photos > Back up to the cloud (sealed-bucket/spec/FORMAT.md section 6): the form, the consent sheet (before the first request),
  * Test connection, then either the new recovery code (shown once, its last 4 characters typed back) or the code of the backup
  * that is already in the folder. Nothing is saved until the repository is confirmed; leaving the page leaves nothing behind.
  * The key and the code live in memory here and are never put in saved state.

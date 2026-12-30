@@ -1,7 +1,7 @@
 import XCTest
 @testable import GalleryCore
 
-/// The engine over a fake bucket, a fake photo library, a fake clock and files in memory (docs/IOS_APP.md sections 4.1 and 4.7, docs/CLOUD_BACKUP.md
+/// The engine over a fake bucket, a fake photo library, a fake clock and files in memory (docs/IOS_APP.md sections 4.1 and 4.7, spec/FORMAT.md
 /// sections 5 and 7): a run, a killed run resumed at every step, a lost ledger, a missing object, Stop, and the planner's rules.
 final class EngineTests: XCTestCase {
     private let master: [UInt8] = (0..<32).map { UInt8(truncatingIfNeeded: $0 * 7 + 1) }

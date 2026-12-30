@@ -4,7 +4,7 @@ import java.io.IOException
 import java.security.MessageDigest
 
 /**
- * What the setup form does against a bucket (docs/CLOUD_BACKUP.md section 6): look first, write only after the recovery code was
+ * What the setup form does against a bucket (spec/FORMAT.md section 6): look first, write only after the recovery code was
  * confirmed, make a repository only where the folder holds nothing at all, and never over a `repo.json` or key object that is there.
  * A host calls the steps through [SetupAttempt]; the results here are its answers.
  */

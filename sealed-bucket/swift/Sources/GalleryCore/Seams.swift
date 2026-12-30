@@ -21,7 +21,7 @@ public struct ListedObject: Equatable, Sendable {
 }
 
 /// The bucket's S3 operations, with names under the destination's prefix (`o/<id>`, `t/<id>`, `x/<name>`, `k`, `repo.json`). Signing, retries and the error
-/// classes of docs/CLOUD_BACKUP.md section 7 are the request layer's (W2): here a call either answers or throws.
+/// classes of spec/FORMAT.md section 7 are the request layer's (W2): here a call either answers or throws.
 public protocol Bucket: AnyObject {
     /// The object's bytes, nil when it is not there.
     func get(_ key: String) throws -> [UInt8]?

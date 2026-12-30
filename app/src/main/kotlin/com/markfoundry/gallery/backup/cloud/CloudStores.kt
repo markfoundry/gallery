@@ -235,7 +235,7 @@ object CloudSession {
     }
 
     /**
-     * The setup of a destination (docs/CLOUD_BACKUP.md section 6): the app's doors with [consent], which the setup gives for exactly the host and bucket of
+     * The setup of a destination (sealed-bucket/spec/FORMAT.md section 6): the app's doors with [consent], which the setup gives for exactly the host and bucket of
      * its form, and the secrets file a run reads (`no_backup/`, sealed by the device key).
      */
     fun setup(context: Context, consent: BucketConsent): BucketSetup {

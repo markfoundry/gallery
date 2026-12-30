@@ -47,10 +47,10 @@ dependencies {
 apply(from = rootProject.file("gradle/rust-tests.gradle.kts"))
 
 // The signer, code and vector tests compare the committed vectors with what the code makes: a changed vector must run them again.
-// The package's own guards (PackageLogTest, PackageTextTest) read the JDK module's files and the API page too: a change there runs them again.
+// The package's own guards (PackageLogTest, PackageTextTest) read the JDK module's files, the API page and the specs too: a change there runs them again.
 tasks.test {
     inputs.files("../../vectors").withPropertyName("vectors")
-    inputs.files("../transport-jdk/src", "../transport-jdk/build.gradle.kts", "../rust-bridge/src", "../rust-bridge/build.gradle.kts", "../../PACKAGE_API.md").withPropertyName("packageFiles")
+    inputs.files("../transport-jdk/src", "../transport-jdk/build.gradle.kts", "../rust-bridge/src", "../rust-bridge/build.gradle.kts", "../../PACKAGE_API.md", "../../spec").withPropertyName("packageFiles")
 }
 
 // The Kotlin JVM plugin puts its scripting compiler plugin (for .kts script sources) on every compilation's plugin classpath. This module

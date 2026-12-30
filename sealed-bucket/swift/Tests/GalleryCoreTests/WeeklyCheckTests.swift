@@ -2,7 +2,7 @@ import XCTest
 @testable import GalleryCore
 
 /// The weekly check, losses kept on the phone, the open-upload rules, a destination that ends a run, and the segment numbers of two phones
-/// (docs/CLOUD_BACKUP.md sections 5 and 7, docs/IOS_APP.md section 4.8).
+/// (spec/FORMAT.md sections 5 and 7, docs/IOS_APP.md section 4.8).
 final class WeeklyCheckTests: XCTestCase {
     private let master: [UInt8] = (0..<32).map { UInt8(truncatingIfNeeded: $0 * 7 + 1) }
     private let world = World()

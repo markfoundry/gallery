@@ -1,7 +1,7 @@
 # b2-check
 
 A Node script with no dependencies that checks one real Backblaze B2 bucket, through its S3-compatible API, for the
-behaviours the app and the web viewer depend on and that no Backblaze page confirms (docs/CLOUD_BACKUP.md section 12,
+behaviours the app and the web viewer depend on and that no Backblaze page confirms (spec/FORMAT.md section 12,
 spec/WEB_SHARING.md section 11). It signs every request itself (SigV4 on `node:crypto`, header and presigned forms, path
 style). It shares no code with the app or the viewer, because the point is to test B2, not them.
 

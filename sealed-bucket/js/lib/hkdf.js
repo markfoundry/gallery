@@ -1,4 +1,4 @@
-// HKDF-SHA256 (RFC 5869) over WebCrypto, exactly as docs/CLOUD_BACKUP.md section 2 uses it: salt and info are bytes.
+// HKDF-SHA256 (RFC 5869) over WebCrypto, exactly as spec/FORMAT.md section 2 uses it: salt and info are bytes.
 
 const subtle = globalThis.crypto.subtle;
 

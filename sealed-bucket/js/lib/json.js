@@ -1,4 +1,4 @@
-// Strict JSON (RFC 8259 and nothing more lenient), as the app's StrictJson reads it (docs/CLOUD_BACKUP.md section 5).
+// Strict JSON (RFC 8259 and nothing more lenient), as the app's StrictJson reads it (spec/FORMAT.md section 5).
 // JSON.parse is strict already, but it keeps the last of a key given twice, has no depth limit and turns 3.0 into 3:
 // this reader refuses the first two and keeps the difference between a whole number and any other.
 

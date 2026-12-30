@@ -33,7 +33,7 @@ public struct RunResult: Equatable, Sendable {
     public init() {}
 }
 
-/// The part rule of docs/CLOUD_BACKUP.md section 7.
+/// The part rule of spec/FORMAT.md section 7.
 public enum CloudParts {
     public static let minPart: Int64 = 8 << 20
     public static let maxPart: Int64 = 64 << 20
@@ -47,7 +47,7 @@ public enum CloudParts {
 }
 
 /**
- * One backup run to a bucket (docs/IOS_APP.md section 4.1, docs/CLOUD_BACKUP.md sections 5 and 7), one file at a time. Preflight: the uploads a killed run left
+ * One backup run to a bucket (docs/IOS_APP.md section 4.1, spec/FORMAT.md sections 5 and 7), one file at a time. Preflight: the uploads a killed run left
  * are aborted and its journal is uploaded. Plan: a ledger row with the item's version is believed (when the `o/` listing was read, only if the listing has its object
  * at the right length); items added before the date rule are skipped. Each file: export, the lost-ledger look, then **thumbnail, object, `HEAD` of its length,
  * journal entry, ledger row**, in that order, so a kill leaves at worst an object no entry names.
@@ -444,7 +444,7 @@ public final class BackupEngine {
     }
 
     /**
-     * The lost-ledger look (docs/CLOUD_BACKUP.md section 7): an `o/<id>` of the length the file implies is the copy only if its own metadata block opens and names
+     * The lost-ledger look (spec/FORMAT.md section 7): an `o/<id>` of the length the file implies is the copy only if its own metadata block opens and names
      * this id, size and modified time. The listing answers when it was read; otherwise one `HEAD`.
      */
     private func alreadyHas(_ id: [UInt8], size: Int64, modifiedMs: Int64, listing: [String: Int64]?) throws -> Bool {

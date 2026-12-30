@@ -21,10 +21,12 @@ internal object PackageSource {
     val vectors = File("../../vectors")
 
     /**
-     * The package's own page in `docs/`: what a host may call, made from these sources (`tools/package-api`). The format and sharing specs
-     * (`CLOUD_BACKUP.md`, `WEB_SHARING.md`) are read here once they move into the package (split plan v2, 10.2); the app's guards read them now.
+     * The package's pages: what a host may call (`PACKAGE_API.md`, made from these sources by `tools/package-api`) and the specs in `spec/`
+     * (the format, share links, skipping copies, deleting).
      */
-    val pages = listOf(File("../../PACKAGE_API.md"))
+    val apiPage = File("../../PACKAGE_API.md")
+    val pages = listOf(apiPage) +
+        listOf("FORMAT.md", "WEB_SHARING.md", "DEDUP.md", "CLOUD_DELETE.md").map { File("../../spec/$it") }
 
     fun present(roots: List<File>): List<File> = roots.onEach { check(it.isDirectory) { "a scanned root is missing: ${it.canonicalPath}" } }
 

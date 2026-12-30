@@ -1,4 +1,4 @@
-// The container (docs/CLOUD_BACKUP.md section 4): lengths, nonces, whole objects, the metadata block, ranged reads, and every
+// The container (spec/FORMAT.md section 4): lengths, nonces, whole objects, the metadata block, ranged reads, and every
 // refusal the section names. Objects come from seal.mjs (node:crypto), not from the code under test.
 
 import assert from 'node:assert/strict';

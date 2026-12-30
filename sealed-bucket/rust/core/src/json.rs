@@ -1,4 +1,4 @@
-//! Strict JSON (RFC 8259 with CLOUD_BACKUP.md section 5's rules): no key twice (compared after escapes), nesting at most 16,
+//! Strict JSON (RFC 8259 with spec/FORMAT.md section 5's rules): no key twice (compared after escapes), nesting at most 16,
 //! nothing before or after the value, a whole number kept apart from `3.0` or `1e2`, strict UTF-8. A lone surrogate escape is
 //! refused (a Rust `String` cannot hold one; the Swift reader refuses it too, the Kotlin and JS ones accept it; no writer makes one).
 

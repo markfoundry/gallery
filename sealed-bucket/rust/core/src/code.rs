@@ -1,4 +1,4 @@
-//! CLOUD_BACKUP.md section 2: the recovery code. 32 Crockford base32 characters for the 16-byte secret and a 4-byte checksum.
+//! spec/FORMAT.md section 2: the recovery code. 32 Crockford base32 characters for the 16-byte secret and a 4-byte checksum.
 
 use crate::crypto::{same, sha256};
 use crate::{Error, Result};

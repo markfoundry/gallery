@@ -1,7 +1,7 @@
 #!/bin/bash
 # Fails when the format crate (gcb-core) could reach a network: an HTTP, socket, DNS or TLS crate anywhere in its dependency
 # tree (on any target, test dependencies included), a file-system crate in what it ships, or a network, file or process call
-# in its own sources. CLOUD_BACKUP.md section 10: the network is only in the host's net/ code.
+# in its own sources. The app's docs/CLOUD_BACKUP.md section 10: the network is only in the host's net/ code.
 set -euo pipefail
 cd "$(dirname "$0")"
 

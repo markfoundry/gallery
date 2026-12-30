@@ -1,7 +1,7 @@
 import XCTest
 @testable import GalleryCore
 
-/// Entries, lines and segments (docs/CLOUD_BACKUP.md section 5), ported from the Kotlin `CloudFormatTest` and `CloudStrictnessTest`.
+/// Entries, lines and segments (spec/FORMAT.md section 5), ported from the Kotlin `CloudFormatTest` and `CloudStrictnessTest`.
 final class CloudEntryTests: XCTestCase {
     private let hexId = Bytes.hex(CloudKeys(master: (0..<32).map { UInt8(truncatingIfNeeded: $0 * 5 + 3) }).id(sourceKey: "DCIM/IMG_1.jpg", size: 10, modifiedMs: 1_700_000_000_000))
 

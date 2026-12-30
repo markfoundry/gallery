@@ -1,4 +1,4 @@
-// The lines and segments of the index (docs/CLOUD_BACKUP.md section 5): types checked and never coerced, strict text, the header; and
+// The lines and segments of the index (spec/FORMAT.md section 5): types checked and never coerced, strict text, the header; and
 // format 2's tombstone (spec/CLOUD_DELETE.md section 3.2, case for case in lines2.test.mjs).
 
 import assert from 'node:assert/strict';

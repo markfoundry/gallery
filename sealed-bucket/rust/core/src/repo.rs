@@ -1,4 +1,4 @@
-//! `repo.json` (CLOUD_BACKUP.md sections 2 and 6, CLOUD_DELETE.md section 4): what a marker is to a reader of format 2. A newer
+//! `repo.json` (spec/FORMAT.md sections 2 and 6, CLOUD_DELETE.md section 4): what a marker is to a reader of format 2. A newer
 //! marker is refused in any spelling; a damaged one is a warning, never a refusal. Rust reads no marker before format 2.
 
 use crate::json::{self, Value};

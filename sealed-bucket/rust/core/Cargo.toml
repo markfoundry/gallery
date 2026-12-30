@@ -1,6 +1,6 @@
 [package]
 name = "gcb-core"
-description = "The cloud backup format (docs/CLOUD_BACKUP.md, spec/WEB_SHARING.md): sans-io, bytes in and bytes out"
+description = "The cloud backup format (spec/FORMAT.md, spec/WEB_SHARING.md): sans-io, bytes in and bytes out"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

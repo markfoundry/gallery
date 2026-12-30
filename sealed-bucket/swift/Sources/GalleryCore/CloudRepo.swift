@@ -1,4 +1,4 @@
-/// The repository's own objects: `repo.json`, the key object `k` and the code's check (docs/CLOUD_BACKUP.md sections 2 and 6, `CloudRepo` in `CloudEntry.kt`).
+/// The repository's own objects: `repo.json`, the key object `k` and the code's check (spec/FORMAT.md sections 2 and 6, `CloudRepo` in `CloudEntry.kt`).
 public enum CloudRepo {
     public static func newMaster() throws -> [UInt8] { try Crypto.random(32) }
 

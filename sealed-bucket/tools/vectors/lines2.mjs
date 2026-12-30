@@ -46,7 +46,7 @@ export function classify(line) {
   return mark({ verdict: 'tombstone', id, at, pa });
 }
 
-/** A version 1 entry (CLOUD_BACKUP.md section 5): types checked, never coerced; `id`, `n` and `s` required; a JSON null is no hash, an empty hash is damage. */
+/** A version 1 entry (spec/FORMAT.md section 5): types checked, never coerced; `id`, `n` and `s` required; a JSON null is no hash, an empty hash is damage. */
 function entryOf(o) {
   const optional = (keys, ok) => keys.every((key) => !o.has(key) || ok(o.get(key)));
   const id = o.get('id');

@@ -12,7 +12,7 @@ public struct RangedAnswer {
 }
 
 /**
- * Reads bytes `[start, end]` of an original's content with **one** ranged request of whole chunks (docs/CLOUD_BACKUP.md section 4, `CloudRanged`). The
+ * Reads bytes `[start, end]` of an original's content with **one** ranged request of whole chunks (spec/FORMAT.md section 4, `CloudRanged`). The
  * content length comes from the **authenticated** metadata block in [headAndMeta], never from a server; the answer must be a `206` whose `Content-Range` says
  * exactly the range asked and the total the metadata implies, with exactly that many bytes.
  */
@@ -62,7 +62,7 @@ public enum CloudRanged {
     }
 }
 
-/// `Content-Range: bytes a-b/N` (docs/CLOUD_BACKUP.md section 12): the unit in any case (ASCII), one or more ASCII spaces after it, ASCII spaces around the
+/// `Content-Range: bytes a-b/N` (spec/FORMAT.md section 12): the unit in any case (ASCII), one or more ASCII spaces after it, ASCII spaces around the
 /// value (a tab or a no-break space is not trimmed), numbers in ASCII digits with no leading zero, and an unknown total (`*`) refused.
 public enum ContentRange {
     public static func isExactly(_ header: String?, from: Int64, to: Int64, total: Int64) -> Bool {

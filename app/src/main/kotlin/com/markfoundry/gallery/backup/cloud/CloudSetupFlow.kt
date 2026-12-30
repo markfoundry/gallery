@@ -76,7 +76,7 @@ sealed interface CloudFormCheck {
 }
 
 /**
- * The steps of setting up a cloud destination, with no screen in them (docs/CLOUD_BACKUP.md section 6): the form is checked on the
+ * The steps of setting up a cloud destination, with no screen in them (sealed-bucket/spec/FORMAT.md section 6): the form is checked on the
  * phone; **consent comes first** (a flow that has no consent sends nothing); the bucket is looked at; a new repository is made only
  * in an empty folder, only after the recovery code was written down and its last four characters typed, and the key object is read
  * back before anything is stored; an existing one is opened with its code. Nothing is saved on the phone until a repository is

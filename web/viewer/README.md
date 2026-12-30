@@ -1,6 +1,6 @@
 # Web viewer
 
-A browser reader for a cloud backup's sealed bucket (`docs/CLOUD_BACKUP.md`, sections 1 to 5 and 13) and for share links
+A browser reader for a cloud backup's sealed bucket (`sealed-bucket/spec/FORMAT.md`, sections 1 to 5, and `docs/CLOUD_BACKUP.md` section 13) and for share links
 (`sealed-bucket/spec/WEB_SHARING.md`), written as plain ES modules with no dependency and no build step: the folder is served as it is. `lib/` is the
 core (parsing, decryption, signing, the index, the share link and manifest, presigned reads); `app/`, `index.html` (share mode),
 `library.html` (the owner's library), `sw.js` and `assets/viewer.css` are the screens and the service worker. No file in `lib/` touches

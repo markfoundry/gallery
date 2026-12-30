@@ -11,7 +11,7 @@ import org.json.JSONObject
  * The plaintext of a share manifest (spec/WEB_SHARING.md section 3): one strict JSON object, at most [MAX_ITEMS] items and [ShareSeal.MAX_PLAIN] bytes.
  * [endMs] 0 is "no end". Written by hand in one fixed order of fields, so the bytes are the same on every platform (the viewer's fixtures compare them), and
  * with exactly the documented keys ([TOP_KEYS], [ITEM_KEYS], [URL_KEYS]): the letters are not the index's (`d` is a folder there), and no folder or `p` is ever written.
- * Read with the rules of `CLOUD_BACKUP.md` section 5: strict JSON and UTF-8, types checked and never coerced, unknown fields ignored, `sv` above 1 is a newer link.
+ * Read with the rules of `spec/FORMAT.md` section 5: strict JSON and UTF-8, types checked and never coerced, unknown fields ignored, `sv` above 1 is a newer link.
  */
 class ShareManifest(val createdMs: Long, val endMs: Long, val title: String?, val items: List<Item>) {
     /**

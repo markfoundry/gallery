@@ -169,7 +169,8 @@ class PrivacyClaimsTest {
         val pages = listOf("README.md", "PRIVACY.md", "site/index.html", "site/privacy.html", "docs/play/PRIVACY-POLICY.md")
         val missing = pages.filter { !Regex("""key ID""").containsMatchIn(text(it)) }
         assertTrue("These pages talk about the cloud backup and do not say it sends the key ID: $missing", missing.isEmpty())
-        assertTrue(text("docs/CLOUD_BACKUP.md").contains("The `Authorization`\n  header carries the key id"))
+        // The threat model (section 9) is the package's spec; text() fails when the file is not there.
+        assertTrue(text("sealed-bucket/spec/FORMAT.md").contains("The `Authorization`\n  header carries the key id"))
     }
 
     /**

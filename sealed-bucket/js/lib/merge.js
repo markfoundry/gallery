@@ -1,4 +1,4 @@
-// The merge of the index by the rules of version 1 (docs/CLOUD_BACKUP.md section 5; the app's IndexMerge and CloudEntry.merge) and the
+// The merge of the index by the rules of version 1 (spec/FORMAT.md section 5; the app's IndexMerge and CloudEntry.merge) and the
 // view of format 2 (spec/CLOUD_DELETE.md sections 3.3 to 3.5: live, held and due ids at a clock), then the rows a library shows: one per
 // live file (folder and name), its older copies under it, newest first. Times are Numbers or BigInts, so they are only ever compared.
 

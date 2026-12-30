@@ -41,7 +41,7 @@ class PackageApiListTest {
     @Test
     fun thePageCountsItsRowsAndNamesTheFacades() {
         // So that a tool that reads nothing and a page with no rows cannot pass the check above together.
-        val page = PackageSource.pages.single().readLines()
+        val page = PackageSource.apiPage.readLines()
         val rows = page.dropWhile { it != "## What a host may call" }.drop(1).takeWhile { !it.startsWith("## ") }.filter { it.startsWith("| `") }
         val count = page.firstNotNullOf { Regex("""^(\d+) declarations a host may call""").find(it) }.groupValues[1].toInt()
         assertEquals("the page's count is its rows", count, rows.size)

@@ -1,7 +1,7 @@
 import XCTest
 @testable import GalleryCore
 
-/// The journal, the index writer, the state file and the ledger (docs/CLOUD_BACKUP.md sections 5 and 8, docs/IOS_APP.md section 4.7), ported from the
+/// The journal, the index writer, the state file and the ledger (spec/FORMAT.md section 5, the app's docs/CLOUD_BACKUP.md section 8, docs/IOS_APP.md section 4.7), ported from the
 /// Kotlin `CloudIndexTest` where it has the case.
 final class JournalTests: XCTestCase {
     private let keys = CloudKeys(master: (0..<32).map { UInt8(truncatingIfNeeded: $0 * 5 + 3) })

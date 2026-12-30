@@ -78,7 +78,7 @@ public struct ShareLink: CustomStringConvertible, CustomReflectable {
     }
 }
 
-/// The plaintext of a share manifest (`ShareManifest.kt`): read with the strict rules of `CLOUD_BACKUP.md` section 5, types checked and never coerced.
+/// The plaintext of a share manifest (`ShareManifest.kt`): read with the strict rules of `spec/FORMAT.md` section 5, types checked and never coerced.
 public struct ShareManifest: Equatable {
     public static let maxItems = 500
 

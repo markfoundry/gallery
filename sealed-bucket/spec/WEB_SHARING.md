@@ -1,7 +1,7 @@
 # Web viewer and share links (design, version 1)
 
-Written 29 Dec 2026 (branch `feat/share`). This is the spec the work is built to. It extends the cloud backup of `CLOUD_BACKUP.md`
-(read its sections 1 to 5 and 13 first); **the on-bucket format of version 1 does not change**, except that one new object kind and one
+Written 29 Dec 2026 (branch `feat/share`). This is the spec the work is built to. It extends the cloud backup of `FORMAT.md`
+(read its sections 1 to 5, and section 13 of the app's `docs/CLOUD_BACKUP.md`, first); **the on-bucket format of version 1 does not change**, except that one new object kind and one
 new reserved folder name are added (section 3). Nothing here has run against a real bucket, a real browser on a real phone, or a real AWS
 account; section 11 says what only those can confirm.
 
@@ -57,7 +57,7 @@ stopping a recipient from saving what they can see (no copy protection exists fo
 
 ## 3. What a share reveals, and the one format addition
 
-Every object has **its own key** (`CLOUD_BACKUP.md` section 2): `K = HKDF-SHA256(ikm = M, salt = the object's header salt, info = "gcb1/obj" || kind || id)`.
+Every object has **its own key** (`FORMAT.md` section 2): `K = HKDF-SHA256(ikm = M, salt = the object's header salt, info = "gcb1/obj" || kind || id)`.
 HKDF is one way, so **giving someone `K` of one object lets them open that object and nothing else** (not `M`, not another object, not the index).
 A share therefore reveals exactly the keys of the items chosen, with no re-encryption and no upload of a second copy of a photo.
 
@@ -68,7 +68,7 @@ A share therefore reveals exactly the keys of the items chosen, with no re-encry
   as a segment: chunk exponent 16 (64 KiB), `id32` = the 16 bytes of the name then 16 zero bytes, AAD `"gcb1" || header || id32`. **Its key is not made from `M`**:
   `K_s = HKDF-SHA256(ikm = S, salt = the header salt, info = "gcb1/obj" || 0x05 || id32)` where **`S` is 32 fresh random bytes that live only in the link**
   (its fragment) and in the phone's sealed list of links. A reader accepts kind 5 only with exponent 16 and only for a name `s/<32 hex>`.
-- **The manifest's plaintext** is one strict JSON object (the strict rules of section 5 of `CLOUD_BACKUP.md` apply: no duplicate keys, nesting at most 16, strict UTF-8,
+- **The manifest's plaintext** is one strict JSON object (the strict rules of section 5 of `FORMAT.md` apply: no duplicate keys, nesting at most 16, strict UTF-8,
   no BOM), at most 8 MiB:
 
 ```
@@ -83,7 +83,7 @@ A share therefore reveals exactly the keys of the items chosen, with no re-encry
   the rest may be left out. **A field that is `null` is not a field left out: it is damage**, whichever field it is (`"title":null`, `"tk":null`, `"u":null`, `"th":null`),
   in the phone's reader and in the viewer's, so the two never read one text two ways. The writer never writes a `null`.
 - **The reserved name.** `s` joins `o`, `t`, `x`, `k`, `repo.json` as a name a folder prefix may not contain at any depth (a repository in `phone/s/` would put
-  its shares where the one of `phone/` lists them). `CLOUD_BACKUP.md` section 1 and the prefix rule are updated with the code; a saved folder that has one is
+  its shares where the one of `phone/` lists them). `FORMAT.md` section 1 and the prefix rule are updated with the code; a saved folder that has one is
   refused when loaded, as for the others ("Set up this bucket again"). The phone of release 16 has a cloud library on a real bucket, so **its saved folder must be checked for a part named exactly `s` before release 17** (for example `phone/s/`); none is known. `s/` objects are never listed by a reader of version 1 and
   are not strays of `o/`, `t/` or `x/`.
 - **Manifests are never deleted by the app** (version 1 never deletes from a bucket, and B2 keeps versions anyway). Each is a few kilobytes. The README of the
@@ -102,7 +102,7 @@ sheet and the links page say so. A link in a browser's history or sync carries i
 - **Query signing** (AWS Signature V4 for S3, "presigned URL"): the query fields `X-Amz-Algorithm` (`AWS4-HMAC-SHA256`), `X-Amz-Credential` (the key id, the date, the region, `s3`, `aws4_request`), `X-Amz-Date`,
   `X-Amz-Expires` (seconds), `X-Amz-SignedHeaders` (`host`) and `X-Amz-Signature`; payload `UNSIGNED-PAYLOAD`; path style like every request of the app. `Range` is **not** a signed header, so
   a presigned URL answers ranged reads. The phone signs locally: **making a tier 1 link makes no request to anyone except the bucket** (header reads, the manifest `PUT`).
-  Known-answer tests: the AWS documentation's presigned example (virtual-host form, so reproduced through the lower-level `SigV4.presignPath`) and a path-style B2-shaped vector computed independently with Python's `hmac` (`CLOUD_BACKUP.md` section 13.12).
+  Known-answer tests: the AWS documentation's presigned example (virtual-host form, so reproduced through the lower-level `SigV4.presignPath`) and a path-style B2-shaped vector computed independently with Python's `hmac` (the app's `docs/CLOUD_BACKUP.md` section 13.12).
 - **Tier 1 expiry** is `X-Amz-Expires` = the chosen time, from 60 seconds to 604,800 (7 days, the S3 maximum; B2's limit is **not confirmed**, section 11). The manifest URL and every
   item URL carry the same moment, so a link stops at once as a whole. The app uses the phone's clock exactly as the backup does (a clock an hour off is already refused).
 - **Tier 2 expiry** is the service's: `exp` is checked against the service's clock on every request, and the URLs it hands out live **10 minutes at most** (less when the share ends sooner).
@@ -136,7 +136,7 @@ it needs a browser that can do it.
 
 **What the worker must do to work in real browsers.** `skipWaiting()` and `clients.claim()`, and the page waits for a controller before it sets a `src` (a first visit, which every recipient has, is otherwise not controlled and the request goes to CloudFront and fails); when `/_m/` fails anyway (a hard reload bypasses the worker) the page falls back to the `Blob` path. A keep-alive message every 20 seconds while a stream is open (browsers stop idle workers, about 30 seconds in Firefox and 5 minutes in Chrome, per a third-party library's notes). Requests are routed by token across `clients.matchAll()` (a download navigation has no client id of the page that holds the keys). A video answers a bounded window with `Content-Range` and a `Content-Length` of that window (Safari probes `bytes=0-1`, Chrome asks `bytes=0-`). A download that fails after it started calls `controller.error()`, never `close()`, and sets `Content-Length`, so a cut file shows as failed, not as complete. **Every `/_m/` response** carries `Content-Security-Policy: default-src 'none'; sandbox`, `X-Content-Type-Options: nosniff` and a type from the allow-list only (anything else is `attachment`); the worker never answers from Cache Storage; file names go into `Content-Disposition` as RFC 6266 `filename*`, with CR and LF refused. A tab in the background on an iPhone stops feeding the worker, so playback and downloads pause there (unconfirmed). Chat apps' in-app browsers may lack workers: the page then uses the `Blob` path, and a video that cannot play offers Download. After the fragment is read, `history.replaceState` removes it from the address bar (whether history already kept it is unconfirmed).
 
-**Integrity rules the reader keeps** (the same as the app's, `CLOUD_BACKUP.md` section 4): only the headers a kind may have; the chunk size never taken from an object; a ranged read must be a `206` whose
+**Integrity rules the reader keeps** (the same as the app's, `FORMAT.md` section 4): only the headers a kind may have; the chunk size never taken from an object; a ranged read must be a `206` whose
 `Content-Range` is exactly what was asked, with exactly that many bytes (a `200` is an error); the content size comes from authenticated data (the metadata block in the library, the manifest in a share),
 never from `Content-Length`; a truncated, reordered or swapped chunk fails its tag; nothing unauthenticated is ever displayed.
 
@@ -220,7 +220,7 @@ pennies or free at one person's use. **About nothing a month without abuse. A fl
 | **A stranger who seals their own manifest in their own bucket and sends a link to the owner's viewer** | try to make the viewer run their files | succeed: the viewer pins the host, bucket and folder in its own config, limits item types to images and video, and serves every `/_m/` response sandboxed with `nosniff` |
 | The share service (breached) | list share ids and object ids, mint 10-minute URLs for objects of live shares with its read-only key (which reads every object under the prefix as ciphertext), refuse or cancel shares | read content, learn `S`, learn any key |
 | A stolen owner token | make or cancel shares | read anything (a share is useless without `S`, and `S` never reaches the service) |
-| A stolen application key | what it could already do (`CLOUD_BACKUP.md` section 9) | |
+| A stolen application key | what it could already do (`FORMAT.md` section 9) | |
 | A recipient who saved a file or a key | keep it for ever; **if they ever also obtain a write key, forge that one item** (keep its header, seal new chunks of the same length): the owner's library would show it as genuine, and restore catches it only where `h256` is recorded | be stopped: cancelling a link cannot unsee a photo |
 | Whoever types the recovery code into the library page | read the library | be safe on a computer they do not trust: the page says so, and keeps nothing |
 

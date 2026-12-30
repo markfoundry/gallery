@@ -9,7 +9,7 @@ func file(_ rel: String) -> Data { FileManager.default.contents(atPath: "\(dir)/
 let expected = try! JSONSerialization.jsonObject(with: file("expected.json")) as! [String: Any]
 let thumb = expected["thumbnail"] as! [String: Any]
 
-// The code's 16 bytes: Crockford base32 of the canonical text, the secret first (CLOUD_BACKUP.md section 2).
+// The code's 16 bytes: Crockford base32 of the canonical text, the secret first (spec/FORMAT.md section 2).
 let alphabet = Array("0123456789ABCDEFGHJKMNPQRSTVWXYZ")
 var bits = [UInt8]()
 for c in (expected["code"] as! String) where c != "-" {

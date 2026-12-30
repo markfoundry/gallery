@@ -822,3 +822,6 @@ vectors/share/link-tier2.txt	sealed-bucket/vectors/share/link-tier2.txt
 vectors/sigv4/sigv4.json	sealed-bucket/vectors/sigv4/sigv4.json
 docs/PACKAGE_API.md	sealed-bucket/PACKAGE_API.md
 gradle/rust-tests.gradle.kts	sealed-bucket/kotlin/gradle/rust-tests.gradle.kts
+# The spec split (after the move): the format part of docs/CLOUD_BACKUP.md (sections 1 to 7, 9, 11, 12) became the package spec;
+# the app keeps the rest of that page, so this line only dates the spec by the page it came from.
+docs/CLOUD_BACKUP.md	sealed-bucket/spec/FORMAT.md

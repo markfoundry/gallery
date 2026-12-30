@@ -13,7 +13,7 @@ import org.junit.Assert.fail
 import org.junit.Test
 
 /**
- * What a reader written from docs/CLOUD_BACKUP.md refuses, and this one must too: wrong types and wrong shapes are damage, never coerced (Android's
+ * What a reader written from spec/FORMAT.md refuses, and this one must too: wrong types and wrong shapes are damage, never coerced (Android's
  * `org.json` turns a number into a string and may read a JSON null as the text "null", and the JVM's does not, so the cases are written out), a segment
  * without its header is unreadable, a replaced segment is not read, a rebuilt entry never beats a full one, and a block or an object that no writer makes is refused.
  */

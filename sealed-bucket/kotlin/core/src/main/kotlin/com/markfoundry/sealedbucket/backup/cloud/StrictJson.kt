@@ -4,7 +4,7 @@ package com.markfoundry.sealedbucket.backup.cloud
  * Whether a text is JSON as RFC 8259 writes it, and nothing more lenient. **Android's `org.json` is lenient** where the library the unit tests run against is not (a number
  * with a leading zero is read as octal, `0x10` as hex, a bare word or a single-quoted string as a string, a key given twice keeps the last value, `;` and `=>` separate
  * keys and values, comments are skipped), so a line read there could mean something else than the same line read here. The index's lines and `repo.json` are looked at by
- * this first, so **both read exactly the same set of texts** (docs/CLOUD_BACKUP.md section 5): one that is not strict JSON is damaged, whatever `org.json` would have made of it.
+ * this first, so **both read exactly the same set of texts** (spec/FORMAT.md section 5): one that is not strict JSON is damaged, whatever `org.json` would have made of it.
  * Keys within one object must differ (a duplicate is damage, not "the last one wins"); **at most [MAX_DEPTH] levels of nesting** (the top-level object or array is level 1).
  */
 @SealedBucketInternal

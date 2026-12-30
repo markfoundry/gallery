@@ -1,4 +1,4 @@
-//! The byte layout of CLOUD_BACKUP.md section 4: header, lengths, nonces, authenticated data.
+//! The byte layout of spec/FORMAT.md section 4: header, lengths, nonces, authenticated data.
 
 use crate::{Error, Result};
 

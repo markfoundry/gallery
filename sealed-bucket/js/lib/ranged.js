@@ -1,4 +1,4 @@
-// A ranged GET as docs/CLOUD_BACKUP.md section 4 allows it: a 206 whose Content-Range is exactly the range asked and the total
+// A ranged GET as spec/FORMAT.md section 4 allows it: a 206 whose Content-Range is exactly the range asked and the total
 // the authenticated metadata implies, and a body of exactly that many bytes. A 200 (a server that ignored Range) is never read,
 // and Content-Length is never trusted for anything.
 

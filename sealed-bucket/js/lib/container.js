@@ -1,4 +1,4 @@
-// The sealed container of docs/CLOUD_BACKUP.md section 4: header, lengths, nonces, authenticated data, keys, chunks, the
+// The sealed container of spec/FORMAT.md section 4: header, lengths, nonces, authenticated data, keys, chunks, the
 // metadata block of an original, whole small objects and ranged reads of originals. Written against the Reader seam only:
 // a Reader is `{ size, readRange(offset, length) -> Promise<Uint8Array> }` (a signed bucket reader now, a pre-signed one later).
 

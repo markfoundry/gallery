@@ -1,4 +1,4 @@
-//! CLOUD_BACKUP.md sections 2 and 3: the per-object keys, the keys made from M, the id, the tag, the stamp and repo.json's check.
+//! spec/FORMAT.md sections 2 and 3: the per-object keys, the keys made from M, the id, the tag, the stamp and repo.json's check.
 
 use crate::crypto::{hkdf32, hmac_sha256, same};
 use crate::format::{ID, SALT};

@@ -7,7 +7,7 @@ use std::collections::{BTreeMap, BTreeSet};
 /// How long an id is due before a purge may name it (section 6.1, condition 3).
 pub const DAY_MS: i64 = 86_400_000;
 
-/// What a view could not read, counted as CLOUD_BACKUP.md section 5 counts it, and the newer lines it skipped.
+/// What a view could not read, counted as spec/FORMAT.md section 5 counts it, and the newer lines it skipped.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Damage {
     /// Segments that did not open, are not UTF-8 or have no valid first line.

@@ -1,4 +1,4 @@
-// The folder prefix rule of docs/CLOUD_BACKUP.md section 1 (the app's BucketEndpoint.prefix and CloudFormat.prefixClashes).
+// The folder prefix rule of spec/FORMAT.md section 1 (the app's BucketEndpoint.prefix and CloudFormat.prefixClashes).
 
 /** Names a folder part may not be, at any depth: the repository's own (`o`, `t`, `x`, `k`, `repo.json`) and `s`, which sharing reserves. */
 export const RESERVED = Object.freeze(['o', 't', 'x', 'k', 'repo.json', 's']);

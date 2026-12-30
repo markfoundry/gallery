@@ -1,4 +1,4 @@
-// Text from the bucket (docs/CLOUD_BACKUP.md section 5): strict UTF-8, and lines that end at `\n` only.
+// Text from the bucket (spec/FORMAT.md section 5): strict UTF-8, and lines that end at `\n` only.
 
 // fatal: bytes that are not UTF-8 throw instead of turning into U+FFFD. ignoreBOM: a byte order mark stays in the text, so the
 // strict JSON reader sees it and refuses it (by default TextDecoder drops it silently).

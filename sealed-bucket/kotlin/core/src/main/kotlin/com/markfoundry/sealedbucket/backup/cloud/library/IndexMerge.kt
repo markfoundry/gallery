@@ -26,7 +26,7 @@ class IndexStats(
 )
 
 /**
- * The index of the bucket, merged **by the rules of version 1** ([com.markfoundry.sealedbucket.backup.cloud.CloudIndex.read], docs/CLOUD_BACKUP.md section 5) and built into
+ * The index of the bucket, merged **by the rules of version 1** ([com.markfoundry.sealedbucket.backup.cloud.CloudIndex.read], spec/FORMAT.md section 5) and built into
  * [PackedRows] without keeping a [CloudEntry] per file. The segments are read one at a time, in the order the bucket listed them (a tie on `at` goes to the entry
  * listed first), each parsed by [CloudEntry.parseSegment] and folded into columns at once:
  * - an entry of the same id replaces the one kept when it is later (`at`), a full entry always beats a rebuilt one, and the first of equal ones stays;

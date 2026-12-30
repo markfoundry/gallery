@@ -1,4 +1,4 @@
-/// What the bucket knows about one backed-up file (docs/CLOUD_BACKUP.md section 5, `CloudEntry.kt`): written in the object's metadata block and in an
+/// What the bucket knows about one backed-up file (spec/FORMAT.md section 5, `CloudEntry.kt`): written in the object's metadata block and in an
 /// index segment. [sha256] is nil in the block (the hash is known only after the last byte).
 public struct CloudEntry: Equatable, Sendable {
     public var id: String

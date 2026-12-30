@@ -1,4 +1,4 @@
-// One file's metadata, as a segment line or an original's block holds it (docs/CLOUD_BACKUP.md section 5; the app's CloudEntry),
+// One file's metadata, as a segment line or an original's block holds it (spec/FORMAT.md section 5; the app's CloudEntry),
 // and the tombstone line of format 2 (spec/CLOUD_DELETE.md sections 3.1 and 3.2). Types are checked and never coerced: a field of the
 // wrong type is damage, optional or not.
 

@@ -61,7 +61,7 @@ object PrivacyReport {
     /** The statement card on the Privacy page, from the installed app's real permission list. [connects]: it can reach the network. */
     data class Statement(val title: String, val body: String, val connects: Boolean, val shareLinks: String? = null)
 
-    /** What a backup request does carry, said next to the promise that nothing identifies the user (docs/CLOUD_BACKUP.md section 9): the pages that make the promise say it too. */
+    /** What a backup request does carry, said next to the promise that nothing identifies the user (sealed-bucket/spec/FORMAT.md section 9): the pages that make the promise say it too. */
     const val KEY_ID_CLAUSE = " A backup request carries the key ID of your bucket's key, in its signature, because your provider needs it to check the request; the application key itself is never sent."
 
     /** The folder name is part of the address of each request, so the provider sees it and the app does not encrypt it: said in the same statement, as the pages say it. */

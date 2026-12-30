@@ -20,7 +20,7 @@ import java.nio.charset.CodingErrorAction
  * lone surrogate, which UniFFI cannot take) is answered here as the core answers bytes that are not UTF-8: damage, or no.
  */
 object RustReaders {
-    /** One file's entry as the core read it (docs/CLOUD_BACKUP.md section 5). */
+    /** One file's entry as the core read it (spec/FORMAT.md section 5). */
     class Entry(
         val id: String,
         val name: String,

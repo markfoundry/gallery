@@ -33,8 +33,8 @@ class PackageTextTest {
         RegexOption.IGNORE_CASE,
     )
 
-    /** Proper names that keep their own spelling (a licence's official title). None in the package now. */
-    private val names = listOf("Apache License", "MIT License", "PolyForm Strict License")
+    /** Names that keep their own spelling: a licence's official title, and a CSS feature the share viewer's spec names. */
+    private val names = listOf("Apache License", "MIT License", "PolyForm Strict License", "prefers-color-scheme")
 
     private val maker = "noth" + "ing"
     private val brand = listOf(
@@ -79,7 +79,7 @@ class PackageTextTest {
             "/kotlin/core/build.gradle.kts", "/kotlin/core/src/main/kotlin/com/markfoundry/sealedbucket/backup/cloud/CloudFormat.kt",
             "/kotlin/core/src/testFixtures/kotlin/com/markfoundry/sealedbucket/backup/cloud/HarnessKit.kt", "/kotlin/core/src/test/kotlin/com/markfoundry/sealedbucket/PackageTextTest.kt",
             "/kotlin/transport-jdk/build.gradle.kts", "/kotlin/transport-jdk/src/main/kotlin/com/markfoundry/sealedbucket/net/JdkTransport.kt",
-            "/kotlin/transport-jdk/src/testFixtures/kotlin/com/markfoundry/sealedbucket/net/LoopbackNet.kt", "/vectors/README.md", "/PACKAGE_API.md",
+            "/kotlin/transport-jdk/src/testFixtures/kotlin/com/markfoundry/sealedbucket/net/LoopbackNet.kt", "/vectors/README.md", "/PACKAGE_API.md", "/spec/FORMAT.md", "/spec/WEB_SHARING.md",
             "/kotlin/rust-bridge/build.gradle.kts", "/kotlin/rust-bridge/src/main/kotlin/com/markfoundry/sealedbucket/backup/cloud/rust/RustFormat.kt",
             "/kotlin/rust-bridge/src/test/kotlin/com/markfoundry/sealedbucket/backup/cloud/rust/RustBridgeSmokeTest.kt",
         )) {

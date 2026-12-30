@@ -1,4 +1,4 @@
-/// Text from the bucket is read as **strict UTF-8** (docs/CLOUD_BACKUP.md section 5): a lone continuation byte, an overlong form, an encoded surrogate, a
+/// Text from the bucket is read as **strict UTF-8** (spec/FORMAT.md section 5): a lone continuation byte, an overlong form, an encoded surrogate, a
 /// character cut short or a byte that starts nothing makes the whole text damage, never a U+FFFD in its place. A byte order mark is kept (it is a character,
 /// and the JSON reader then refuses it), as the Kotlin decoder keeps it. Checked by hand against the Unicode table of well-formed sequences (the standard
 /// library's validating initialiser needs iOS 18), then decoded, which on valid input replaces nothing.

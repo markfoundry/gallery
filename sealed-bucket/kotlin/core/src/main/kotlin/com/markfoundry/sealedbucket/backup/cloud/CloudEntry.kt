@@ -6,7 +6,7 @@ import org.json.JSONException
 import org.json.JSONObject
 
 /**
- * What the bucket knows about one backed-up file, readable only with the keys (docs/CLOUD_BACKUP.md section 5): written in the
+ * What the bucket knows about one backed-up file, readable only with the keys (spec/FORMAT.md section 5): written in the
  * object's own metadata block and in an index segment. [sha256] is null in the block (the hash is only known after the last
  * byte) and for a file found by `HEAD` after a lost ledger.
  */
@@ -160,7 +160,7 @@ data class CloudEntry(
     }
 }
 
-/** The repository's own objects: `repo.json`, the key object `k` and the code-derived check (docs/CLOUD_BACKUP.md sections 2 and 6). */
+/** The repository's own objects: `repo.json`, the key object `k` and the code-derived check (spec/FORMAT.md sections 2 and 6). */
 @SealedBucketInternal
 object CloudRepo {
     fun newMaster(): ByteArray = Rng.bytes(32)

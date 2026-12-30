@@ -5,7 +5,7 @@
 use gcb_core::format;
 use gcb_core::{Error, container, index, share};
 
-/// One file's entry as a segment or the journal holds it (CLOUD_BACKUP.md section 5). Sizes and times as `i64`.
+/// One file's entry as a segment or the journal holds it (spec/FORMAT.md section 5). Sizes and times as `i64`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
 pub struct IndexEntry {

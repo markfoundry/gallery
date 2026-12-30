@@ -28,7 +28,7 @@ class CloudDestination(val host: String, val bucket: String, val prefix: String)
 
 /**
  * A backup destination in an S3-compatible bucket, behind [com.markfoundry.sealedbucket.backup.BackupTarget]
- * (docs/CLOUD_BACKUP.md): each file is encrypted on the phone as it streams out, uploaded in parts (one buffered per upload),
+ * (spec/FORMAT.md): each file is encrypted on the phone as it streams out, uploaded in parts (one buffered per upload),
  * given an id worked out from its key, size and modified time, and listed in the encrypted index. It never deletes anything
  * from the bucket. A bucket that cannot be used ends the run ([CloudUnavailable], [CloudFull]); a file that fails alone
  * fails alone. Up to [uploads] files are uploaded at once (13.11): every upload has its own key, stream and part buffer, and

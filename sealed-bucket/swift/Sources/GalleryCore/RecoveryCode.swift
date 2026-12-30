@@ -1,5 +1,5 @@
 /**
- * The recovery code of a cloud backup (docs/CLOUD_BACKUP.md section 2, `CloudCode.kt`): 16 random bytes and a 4-byte checksum, 32 Crockford base32
+ * The recovery code of a cloud backup (spec/FORMAT.md section 2, `CloudCode.kt`): 16 random bytes and a 4-byte checksum, 32 Crockford base32
  * characters in 8 groups of 4. Its checksum label is `gcb1/recovery-check`, so the Android Vault's code (label `pv1/recovery-check`, the same shape) typed
  * here is told apart ([Parsed.vaultCode]) instead of being taken for a mistyped one. "Code" in the format means the 16 bytes, never the text.
  */

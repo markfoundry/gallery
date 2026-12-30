@@ -1,4 +1,4 @@
-// The repository's own objects (docs/CLOUD_BACKUP.md section 2): repo.json read strictly, a newer one told in any spelling, and
+// The repository's own objects (spec/FORMAT.md section 2): repo.json read strictly, a newer one told in any spelling, and
 // the key object opened to exactly 0x01 and 32 bytes.
 
 import assert from 'node:assert/strict';

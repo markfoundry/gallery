@@ -125,7 +125,7 @@ class ParserClassesTest {
         ),
     )
 
-    /** What CLOUD_BACKUP.md section 5 promises, read the same by all three. */
+    /** What spec/FORMAT.md section 5 promises, read the same by all three. */
     @Test
     fun theDocumentedRulesHoldOnAllThree() = check(
         listOf(

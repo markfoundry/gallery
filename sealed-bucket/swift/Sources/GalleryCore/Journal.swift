@@ -64,7 +64,7 @@ public final class CloudJournal {
 }
 
 /**
- * Writes the bucket's index (docs/CLOUD_BACKUP.md section 5, `CloudIndex.kt`): an entry goes to the journal after its object is complete and its length
+ * Writes the bucket's index (spec/FORMAT.md section 5, `CloudIndex.kt`): an entry goes to the journal after its object is complete and its length
  * checked, and [flush] uploads the journal as numbered segments of up to 256 entries, emptying it as each one is stored.
  */
 public final class IndexWriter {

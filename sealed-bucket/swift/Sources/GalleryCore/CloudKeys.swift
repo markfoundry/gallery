@@ -1,4 +1,4 @@
-/// The keys made from the master key `M` (docs/CLOUD_BACKUP.md sections 2, 3 and 8, `CloudKeys` in `CloudFormat.kt`): ids, the keyed tag, object keys, the
+/// The keys made from the master key `M` (spec/FORMAT.md sections 2 and 3, the app's docs/CLOUD_BACKUP.md section 8, `CloudKeys` in `CloudFormat.kt`): ids, the keyed tag, object keys, the
 /// journal's key and the stamp of the phone's own records. A wiped set refuses to be used: an id or a seal made with zeros would be wrong, and silently.
 public final class CloudKeys {
     private var master: [UInt8]

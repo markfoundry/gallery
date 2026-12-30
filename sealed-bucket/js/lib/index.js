@@ -1,4 +1,4 @@
-// Reading the bucket's index (docs/CLOUD_BACKUP.md section 5, the app's LibraryIndex): list `x/`, fetch the segments, open each
+// Reading the bucket's index (spec/FORMAT.md section 5, the app's LibraryIndex): list `x/`, fetch the segments, open each
 // with its own name bound in, merge (tombstones too: spec/CLOUD_DELETE.md section 3). Bounded whatever the bucket sends; nothing is
 // skipped without being counted.
 

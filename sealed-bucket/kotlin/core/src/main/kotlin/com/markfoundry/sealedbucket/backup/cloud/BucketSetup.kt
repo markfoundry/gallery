@@ -12,7 +12,7 @@ import java.io.IOException
 import java.security.MessageDigest
 
 /**
- * Sets up a bucket and its key for a host (docs/CLOUD_BACKUP.md section 6): a client of its own for each attempt, the recovery code and the
+ * Sets up a bucket and its key for a host (spec/FORMAT.md section 6): a client of its own for each attempt, the recovery code and the
  * master key held as [SetupKeys] (never as bytes the host can read), and the secrets kept under [Host.keep]. The words, the order of the steps
  * and the commit stay the host's. Every call blocks: off the main thread.
  */

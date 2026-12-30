@@ -1,7 +1,7 @@
 import XCTest
 @testable import GalleryCore
 
-/// `repo.json`, the key object and the marker (docs/CLOUD_BACKUP.md sections 2 and 6), ported from the Kotlin `CloudFormatTest` and `CloudStrictnessTest`.
+/// `repo.json`, the key object and the marker (spec/FORMAT.md sections 2 and 6), ported from the Kotlin `CloudFormatTest` and `CloudStrictnessTest`.
 final class CloudRepoTests: XCTestCase {
     private func repo(_ text: String) -> CloudRepo.Repo? { CloudRepo.parseRepo(Bytes.utf8(text)) }
 

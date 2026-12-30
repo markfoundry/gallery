@@ -1,5 +1,5 @@
 /**
- * What reading the bucket's index found: the merged entries, the ids a tombstone decides, and what is wrong with it (docs/CLOUD_BACKUP.md section 5, `IndexRead`
+ * What reading the bucket's index found: the merged entries, the ids a tombstone decides, and what is wrong with it (spec/FORMAT.md section 5, `IndexRead`
  * in `CloudIndex.kt`; spec/CLOUD_DELETE.md sections 3.3 to 3.5). Whether an id is live does not depend on the clock; whether a deleted one is held or due does.
  */
 public struct IndexRead: Equatable {
