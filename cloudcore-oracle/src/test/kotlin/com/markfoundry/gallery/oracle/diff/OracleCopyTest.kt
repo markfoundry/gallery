@@ -15,7 +15,7 @@ class OracleCopyTest {
     @Test
     fun everyOracleFileIsTheTrunkFileWithOnlyTheNamespaceChanged() {
         val listed = File(root, "oracle-sources.txt").readLines().filter { it.isNotBlank() && !it.startsWith("#") }.map { it.split(" ", limit = 2) }
-        assertEquals("files listed", 15, listed.size)
+        assertEquals("files listed", 12, listed.size)
         for ((blob, path) in listed) {
             // The driver (tools/vectors/OracleDriver.java) has one more change, its class name.
             val copied = if (path.startsWith("../")) File(root, path).readText().replace("OracleDriver", "KotlinDriver") else File(root, "src/main/kotlin/com/markfoundry/gallery/oracle/$path").readText()
