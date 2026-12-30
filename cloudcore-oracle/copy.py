@@ -18,6 +18,10 @@ FILES = [
     "backup/cloud/Utf8.kt",
     "net/SigV4.kt",
     "vault/RecoveryCode.kt",
+    # Stage 1b: the object address check, the Kotlin the parsers differential holds the Rust check to. ShareManifest and ShareLink are not
+    # copied: they need ShareSeal and ShareId, which need the whole index; they stay Kotlin in the package (no main caller reads with them).
+    "net/ShareAddress.kt",
+    "net/BucketEndpoint.kt",
 ]
 SRC = "cloudcore/src/main/kotlin/com/markfoundry/gallery/"
 FROM, TO = "com.markfoundry.gallery.", "com.markfoundry.gallery.oracle."

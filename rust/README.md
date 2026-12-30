@@ -7,8 +7,8 @@ sans-io: bytes in, bytes out, the time passed in. It has no sockets, files or cl
 |---|---|
 | `format` | `KIND_*`, `header`, `parse_header`, `object_length`, `plain_length`, `chunk_start`, `nonce`, `aad`, `name_id` |
 | `keys` | `object_key`, `meta_key`, `object_key_of`, `repo_check`, `repo_check_matches`, `CloudKeys` (`id`, `tag`, `stamp`, journal and shares keys) |
-| `container` | `Sealer` and `Opener` (streamed: `push`, `finish`), `seal`, `open_small`, `open_small_with_key`, `open_meta`, `open_original`, `open_original_with_key`, `seal_key_object`, `open_key_object`, `plan_range`, `decrypt_range`, `content_range_is` |
-| `share` | `Link` (`presigned`, `service`, `fragment`, `parse_fragment`), `Manifest` (`read`, `to_bytes`), `seal_manifest`, `open_manifest`, `item_keys`, `is_object_url` |
+| `container` | `Sealer` and `Opener` (streamed: `push`, `finish`), `seal`, `open_small`, `open_small_with_key`, `open_meta`, `open_original`, `open_original_with_key`, `seal_key_object`, `open_key_object`, `plan_range`, `decrypt_range`, `content_range_is`, `content_range_starts` |
+| `share` | `Link` (`presigned`, `service`, `fragment`, `parse_fragment`), `Manifest` (`read`, `to_bytes`), `seal_manifest`, `open_manifest`, `item_keys`, `is_object_url` (RFC 3986 characters, a server's host as java.net.URI reads one) |
 | `sigv4` | `Credentials`, `Request`, `sign` (header form), `presign` (query form), `amz_date` (from Unix ms) |
 | `code` | `parse` (the forgiving typing; a Vault code is told apart), `format`, `normalize`, `random` |
 | `hash` | `sha256`, `sha256_hex`, `ContentHasher` (streamed; another length than planned is refused) |
@@ -23,11 +23,15 @@ sans-io: bytes in, bytes out, the time passed in. It has no sockets, files or cl
   no tombstone writer, no marker repair, no purge.
 - **Two line readers:** the host binary answers with the format 2 counts (`parse_segment2`). The version 1 readers stay for the
   version 1 verdict: `vectors/repo/expected.json` counts 3 bad lines where format 2 counts 4 (`vectors/lines2/repo-format2.json`).
+- **Who reads with it:** the Kotlin package seals, opens, signs and reads codes through it (stage 1a) and reads what a bucket
+  sends through it (stage 1b, `RustReaders`: index lines and segments, headers, `Content-Range`, object addresses); its writers of
+  entries and segments stay Kotlin. Where the readers differ from the old Kotlin (six classes, none from a writer): docs/CLOUD_BACKUP.md section 5.
 
 The other crates: `host` (the `gcb` binary `tools/vectors/check.sh` drives, one JSON request on stdin), `ffi` (the phones'
 surface, exported through UniFFI with the `uniffi` feature: `Keys` holds M and the keys made from it, `Sealer` seals a stream
 pushed at most 1 MiB at a time, `open_chunk`, `plan_range` and `decrypt_range`, the key object and repo check, typed code
-verdicts, SigV4 at a given date and `presign_url`, and the first four calls; one flat `FfiError`), `bindgen` (UniFFI's
+verdicts, SigV4 at a given date and `presign_url`, the readers with typed verdicts (`parse_line`, `parse_segment` one call a segment, `parse_header`,
+`content_range_is`, `content_range_starts`, `is_object_url`), and the first four calls; one flat `FfiError`), `bindgen` (UniFFI's
 generator at the same version) and `wasm` (`openObject` through wasm-bindgen; it opens, it never seals).
 
 - **Bindings:** Kotlin in `com.markfoundry.sealedbucket.ffi` (`ffi/uniffi.toml`), checked in under

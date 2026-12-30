@@ -1,6 +1,7 @@
 package com.markfoundry.gallery.backup.cloud
 
 import com.markfoundry.gallery.backup.cloud.rust.RustFormat
+import com.markfoundry.gallery.backup.cloud.rust.RustReaders
 import org.json.JSONException
 import org.json.JSONObject
 
@@ -76,79 +77,34 @@ data class CloudEntry(
             data object Malformed : Line
         }
 
-        /** A field of the wrong JSON type, or a required one that is missing: the line is damage ([Line.Malformed]). */
-        private class Damaged : Exception()
-
-        /** Types are looked at, never coerced: Android's `org.json` turns a number into a string and may read a JSON null as the text "null". */
-        private fun JSONObject.text(key: String): String? = when (val x = opt(key)) {
-            null -> null
-            is String -> x
-            else -> throw Damaged()
-        }
-
-        private fun JSONObject.whole(key: String): Long? = when (val x = opt(key)) {
-            null -> null
-            is Int -> x.toLong()
-            is Long -> x
-            else -> throw Damaged()
-        }
-
-        private fun JSONObject.flag(key: String): Boolean? = when (val x = opt(key)) {
-            null -> null
-            is Boolean -> x
-            else -> throw Damaged()
-        }
-
-        private fun JSONObject.small(key: String): Int? = whole(key)?.also { if (it !in Int.MIN_VALUE..Int.MAX_VALUE) throw Damaged() }?.toInt()
-
-        /** An id: 64 characters of lower-case hex (a SHA-256 / HMAC output as hex), as a string. */
-        private fun isId(text: String) = text.length == 64 && text.all { it in '0'..'9' || it in 'a'..'f' }
-
-        fun parseLine(line: String): Line = try {
-            // Strict JSON only ([StrictJson]): what Android's lenient parser reads as something else is damage on every platform.
-            if (!StrictJson.isValid(line)) Line.Malformed else entryOf(JSONObject(line))
-        } catch (e: JSONException) {
-            Line.Malformed
-        }
-
         /**
-         * The entry a parsed line holds. **Types are looked at on the object itself**: what a parser stores for a number depends on the platform (Android: an `Int`, a
-         * `Long` or a `Double`; the JVM library: also `BigInteger` and `BigDecimal`), and only an `Int` or a `Long` is a whole number here, so a fraction, an exponent
-         * or a number too big for a `Long` is damage on every platform (a test feeds an object that holds a `Double`).
+         * One line, read by the Rust core ([RustReaders.parseLine]): strict JSON only (what Android's lenient parser reads as something else is damage on
+         * every platform), types looked at and never coerced (a fraction, an exponent or a number past a `Long` is not a whole number), an id of 64
+         * lower-case hex, a JSON null for `h256` "no hash" and an empty one damage, a `v` above this version [Line.Newer]. A lone surrogate, as an escape
+         * or in [line] itself, is damage.
          */
-        internal fun entryOf(o: JSONObject): Line = try {
-            val v = when (val x = o.opt("v")) {
-                null -> 1L
-                is Int -> x.toLong()
-                is Long -> x
-                else -> throw Damaged()
-            }
-            // A line of a newer format is not an entry of this one: skipped, never guessed at.
-            if (v > CloudFormat.VERSION) {
-                Line.Newer
-            } else Line.Entry(
-                CloudEntry(
-                    id = o.text("id")?.takeIf(::isId) ?: throw Damaged(),
-                    name = o.text("n") ?: throw Damaged(),
-                    folder = o.text("d").orEmpty(),
-                    mime = o.text("m").orEmpty(),
-                    size = o.whole("s")?.takeIf { it >= 0 } ?: throw Damaged(),
-                    modifiedMs = o.whole("mod") ?: 0L,
-                    takenMs = o.whole("t") ?: 0L,
-                    width = o.small("w") ?: 0,
-                    height = o.small("h") ?: 0,
-                    privateFolder = o.flag("p") ?: false,
-                    // A JSON null is "no hash", never the text "null".
-                    // An empty string is no hash and no absence: it is damage (only a missing field or a JSON null is "no hash").
-                    sha256 = if (o.isNull("h256")) null else o.text("h256")?.also { if (it.isEmpty()) throw Damaged() },
-                    thumbnail = o.flag("th") ?: false,
-                    atMs = o.whole("at") ?: 0L,
-                    rebuilt = o.flag("rb") ?: false,
-                ),
-            )
-        } catch (e: Damaged) {
-            Line.Malformed
+        fun parseLine(line: String): Line = when (val r = RustReaders.parseLine(line)) {
+            is RustReaders.Line.Ok -> Line.Entry(of(r.entry))
+            RustReaders.Line.Newer -> Line.Newer
+            RustReaders.Line.Damaged -> Line.Malformed
         }
+
+        private fun of(e: RustReaders.Entry) = CloudEntry(
+            id = e.id,
+            name = e.name,
+            folder = e.folder,
+            mime = e.mime,
+            size = e.size,
+            modifiedMs = e.modifiedMs,
+            takenMs = e.takenMs,
+            width = e.width,
+            height = e.height,
+            privateFolder = e.privateFolder,
+            sha256 = e.sha256,
+            thumbnail = e.thumbnail,
+            atMs = e.atMs,
+            rebuilt = e.rebuilt,
+        )
 
         /** The entry of [line], or null for a line of a newer format and for one that is damaged (see [parseLine] to tell them apart). */
         fun fromJson(line: String): CloudEntry? = (parseLine(line) as? Line.Entry)?.entry
@@ -184,41 +140,13 @@ data class CloudEntry(
         class Segment(val seq: Int, val replaces: List<Int>, val entries: List<CloudEntry>, val malformed: Int = 0)
 
         /**
-         * A segment's plaintext, or null when it is **unreadable**: its first non-blank line must be the header, a JSON object with `"seg"` equal to the integer 1
-         * and a `"seq"` that is an integer of 1 or more (`"replaces"`, when there, an array of such integers). A segment without it is not read as entries
-         * with no number: it is counted as unreadable and leaves a gap. Blank lines elsewhere are ignored; the damaged lines after a good header are counted
-         * in [Segment.malformed] and the good ones are kept.
+         * A segment's plaintext, read whole by the Rust core in one call ([RustReaders.parseSegment]), or null when it is **unreadable**: bytes that are not
+         * UTF-8 (a decode that puts U+FFFD in their place would read two different texts as one), or a first non-blank line that is not the header, a strict
+         * JSON object with `"seg"` equal to the integer 1 and a `"seq"` that is an integer of 1 to [Int.MAX_VALUE] (`"replaces"`, when there, an array of
+         * such integers). A segment without it is not read as entries with no number: it is counted as unreadable and leaves a gap. Lines are split on `\n`
+         * only and blank ones ignored ([nonBlankLines]); the damaged lines after a good header are counted in [Segment.malformed] and the good ones are kept.
          */
-        fun parseSegment(plain: ByteArray): Segment? {
-            // Bytes that are not UTF-8 are damage (a decode that puts U+FFFD in their place would read two different texts as one).
-            val lines = nonBlankLines(Utf8.strict(plain) ?: return null)
-            val head = try {
-                val first = lines.firstOrNull() ?: return null
-                if (!StrictJson.isValid(first)) return null
-                JSONObject(first)
-            } catch (e: JSONException) {
-                return null
-            }
-            val (seq, replaces) = header(head) ?: return null
-            val parsed = lines.drop(1).map(::parseLine)
-            return Segment(seq, replaces, parsed.mapNotNull { (it as? Line.Entry)?.entry }, parsed.count { it === Line.Malformed })
-        }
-
-        /** A segment's number and the numbers it replaces, from its parsed first line (types looked at as in [entryOf]), or null when it is not a segment's header. */
-        internal fun header(head: JSONObject): Pair<Int, List<Int>>? {
-            val seg = (head.opt("seg") as? Int)?.toLong() ?: (head.opt("seg") as? Long)
-            val seq = ((head.opt("seq") as? Int)?.toLong() ?: (head.opt("seq") as? Long))?.takeIf { it in 1..Int.MAX_VALUE }?.toInt()
-            if (seg != 1L || seq == null) return null
-            val replaces = when (val r = head.opt("replaces")) {
-                null -> emptyList()
-                is org.json.JSONArray -> (0 until r.length()).map { i ->
-                    val n = (r.opt(i) as? Int)?.toLong() ?: (r.opt(i) as? Long)
-                    n?.takeIf { it in 1..Int.MAX_VALUE }?.toInt() ?: return null
-                }
-                else -> return null
-            }
-            return seq to replaces
-        }
+        fun parseSegment(plain: ByteArray): Segment? = RustReaders.parseSegment(plain)?.let { s -> Segment(s.seq, s.replaces, s.entries.map(::of), s.damaged) }
 
         /**
          * The entries of several segments as a reader sees them: one per id, the latest write winning, and the plaintext hash kept from

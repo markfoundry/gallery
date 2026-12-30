@@ -50,6 +50,12 @@ class RustFormatUnusableTest {
             "sealKeyObject" to { RustFormat.sealKeyObject(code, master) },
             "openKeyObject" to { RustFormat.openKeyObject(code, keyObject) },
             "repoCheck" to { RustFormat.repoCheck(code) },
+            "RustReaders.parseLine" to { RustReaders.parseLine("{}") },
+            "RustReaders.parseSegment" to { RustReaders.parseSegment("{\"seg\":1,\"seq\":1}".toByteArray()) },
+            "RustReaders.parseHeader" to { RustReaders.parseHeader(sealed.copyOf(24), 2) },
+            "RustReaders.contentRangeIs" to { RustReaders.contentRangeIs("bytes 0-1/2", 0, 1, 2) },
+            "RustReaders.contentRangeStarts" to { RustReaders.contentRangeStarts("bytes 0-1/2", 2, null) },
+            "RustReaders.isObjectUrl" to { RustReaders.isObjectUrl("https://h.example/o/x", "o/x") },
         )
     }
 

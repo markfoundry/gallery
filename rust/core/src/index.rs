@@ -1,6 +1,8 @@
 //! CLOUD_BACKUP.md section 5: one file's metadata line, and an index segment (its first line, entries, damaged lines counted).
 //! CLOUD_DELETE.md sections 3.1 and 3.2: the same read by the format 2 rules, which add the tombstone line.
 //! `parse_line` and `parse_segment` stay the version 1 reader; `parse_line2` and `parse_segment2` are format 2's.
+//! A line holding a lone surrogate escape (`"\ud800"`) is damage here, counted and shown like any other damage, where the
+//! Kotlin reader kept it: no writer makes one (a writer puts characters as they are, and UTF-8 has no lone surrogate).
 
 use crate::json::{self, Value};
 use crate::{Error, Result};

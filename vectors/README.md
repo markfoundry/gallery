@@ -18,6 +18,8 @@ tests make every file, so Kotlin is the source of truth; every port reads the sa
 
 Readers: Kotlin (`cloudcore/src/test`, `cloudcore-jdk/src/test`), the viewer (`web/test`), the share service (`web/service/test`), `tools/b2-check/test`, the iPhone
 core (`ios/GalleryCore`, which also keeps a byte copy of `repo/` and `share/`) and the Rust crate (`rust/`, when present).
+The Kotlin package reads these bytes through the Rust core since stage 1b (`RustReaders`: index lines and segments, headers,
+`Content-Range`, object addresses); the writers that make them are still its Kotlin.
 
 To make them again after a deliberate format change, run the three Kotlin classes with `WRITE_VECTORS=1`, then every reader:
 `WRITE_VECTORS=1 ./gradlew :cloudcore-jdk:test --tests '*WebShareFixturesTest*' --rerun :cloudcore:test --tests '*cloud.VectorsTest' --tests '*WebFixturesTest*' --rerun`.

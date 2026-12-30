@@ -162,6 +162,12 @@ chunks: n = max(1, ceil(P / C)) chunks of AES-256-GCM, every one C plaintext byt
   RustCrypto AES-GCM, HMAC and HKDF), behind the same Kotlin classes; it loads at the first use and checks itself once against a
   committed object before anything is sealed. The old JCA code is kept only as the test oracle (`:cloudcore-oracle`). The
   phone's own files (journal, share list) and the vault still use the JCA (`CloudCrypto`).
+- **The readers of what a bucket sends are Rust too** (stage 1b, through `RustReaders`): an index line and a whole segment
+  (`CloudEntry.parseLine` and `parseSegment`, one call a segment), an object's header (`CloudFormat.parseHeader`), `Content-Range`
+  (`contentRangeIs`, `contentRangeStarts`) and a presigned object address (`ShareAddress.isObjectUrl`). Kotlin keeps `repo.json`,
+  `prefixClashes`, the range total `CloudChunks` reads to tell another length from another range, the share manifest's and the link's
+  readers (no main caller reads with them; their address check is the Rust one), and `StrictJson` and `Utf8` for those. The old Kotlin
+  readers are oracle copies; section 5 lists where the two differ.
 
 ## 5. The metadata and the index
 
@@ -191,7 +197,7 @@ last byte, and for a file found again after a lost ledger, which is not read aga
 - **The integers' ranges.** `w` and `h` are any `Int` (-2,147,483,648 to 2,147,483,647) and a number outside it is damage; `s` is a `Long` of 0 or more; `mod`, `t`, `at` and `v` are any `Long`
   (a `v` above 1 is a newer format's line, not damage). A segment's `seq` and each number in its `replaces` are **1 to 2,147,483,647** (`0`, a negative number and 2,147,483,648 make
   the header unreadable). A marker's `gcb` is an `Int` or a `Long`: **one past `Int` is a newer version** (section 6, step 7), never damage.
-- **Only strict JSON is accepted** (RFC 8259; `StrictJson` looks at every index line, every segment's first line and `repo.json` before any `org.json` parser does).
+- **Only strict JSON is accepted** (RFC 8259; the Rust reader reads every index line and every segment's first line, and `StrictJson` looks at `repo.json` before any `org.json` parser does).
   Android's `org.json` is lenient where the JVM's is not: a number with a leading zero is read as octal (`010` is 8), `0x10` as hex, a bare word, a bare key or a
   single-quoted string as a string, a key given twice keeps the last value, `;` and `=>` separate keys from values, comments are skipped. **None of these is accepted**: such a
   text is damage (a line), an unreadable segment (a header) or no marker (`repo.json`), on every platform, so two readers of one bucket cannot read one line two ways. A key twice in one object
@@ -212,6 +218,20 @@ last byte, and for a file found again after a lost ledger, which is not read aga
 - **Cutting to fit.** If the metadata block's JSON is over 2046 bytes, `d` is emptied first and then `n` is shortened **8 Unicode code points at a time**
   (never half of a surrogate pair), until it fits. The index segment keeps the entry whole. **A reader checks only that the block's `n` is a prefix of the
   index entry's `n`** (and its `d` empty or a prefix of the entry's), never that it is cut at any particular place.
+- **Where the Rust readers and the old Kotlin ones differ** (stage 1b's parsers differential, `cloudcore-oracle` package `oracle.parsers`, seeded
+  corpora of every reader on both Kotlin org.json builds): six classes, each pinned by `ParserClassesTest`, and **no app or bucket writer makes any of
+  them**. Everything else reads the same, and the package as the app calls it (the wrappers and the bindings) answers as the Rust core on every case.
+  1. **C1, a lone surrogate escape** (`"\ud800"`): Rust reads the line as damage (counted, shown), Kotlin kept it. A writer puts characters as they
+     are, and UTF-8 has no lone surrogate.
+  2. **C2, `-0`**: the JVM's org.json stored a `Double` (damage in the unit tests); Android's stored 0, and so does Rust.
+  3. **C3, a number past a double's range** (`1e400`) in a field nobody reads: Android's `JSONObject.put` refused it inside an object; the JVM's and
+     Rust keep it (unknown fields are ignored, as above). No writer writes such a number.
+  4. **C4, a link address over 4,096 bytes** (or a fragment over 8,192): Rust has the JS viewer's caps, Kotlin had none. The app's addresses are under
+     about 1.5 KB.
+  5. **C5, an object address only java.net.URI takes**: Rust takes RFC 3986 characters and a server's host (a DNS name or a dotted IPv4 address, as
+     java.net.URI reads one) and refuses everything java.net.URI refused; it is the stricter on a bracketed IPv6 host, a character outside ASCII and a
+     bracket in the query. The presigner writes a DNS host (`BucketEndpoint.host` refuses addresses and brackets) and percent-encodes its path and query.
+  6. **C6, an expected kind the format does not have**: Kotlin threw `IllegalArgumentException`, Rust says another kind of object. No caller asks for one.
 
 It is written **twice**: in the object itself (the metadata block, padded to 2048 bytes; `d`, then `n`, are cut to fit
 if a very long path needs it) and in an **index segment**, so that listing a library does not cost one request per photo.
@@ -1665,7 +1685,8 @@ share site setting, its gateway and consent are P5's).
 - **`SigV4.presign`** (`net/`): path style, `host` the only signed header, `UNSIGNED-PAYLOAD`, `X-Amz-Expires` 1 to 604,800 seconds (anything else
   is refused); the header signer and the query signer share one core, which wipes every intermediate key.
 - **`ShareManifest`** (written by hand in one fixed key order, read with `StrictJson` and then with exact types), **`ShareLink`** (both forms,
-  strict), **`net/ShareAddress`** (the viewer address: https, a DNS name, no path; the link's form; a presigned object address), `ShareExpiry`,
+  strict), **`net/ShareAddress`** (the viewer address: https, a DNS name, no path; the link's form; a presigned object address, checked by the
+  Rust core since stage 1b), `ShareExpiry`,
   `ShareId`, `ShareTier`.
 - **`ShareCreator`**: the whole run for tier 1 and tier 2, with one signing moment (to the second) for every address and for the manifest's
   times; tier 2 through `ShareRegistrar` (`register`, `cancel`, `cancelAll`; P5 implements it) and `fallBack` for a registration that fails. It

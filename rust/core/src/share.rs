@@ -12,6 +12,8 @@ pub const VERSION: i64 = 1;
 pub const MAX_ITEMS: usize = 500;
 /// The most a manifest's plaintext is.
 pub const MAX_PLAIN: usize = 8 * 1024 * 1024;
+/// The JS viewer's caps on a link: an 8,192-byte fragment and a 4,096-byte manifest address (the Kotlin reader had none; the
+/// app's addresses are under about 1.5 KB).
 const MAX_FRAGMENT: usize = 8192;
 const MAX_ADDRESS: usize = 4096;
 
@@ -30,16 +32,63 @@ fn is_share_id(text: &str) -> bool {
     text.len() == 32 && text.bytes().all(|c| matches!(c, b'0'..=b'9' | b'a'..=b'f'))
 }
 
-/// Whether `url` is an https address with a host and no user or fragment, free of spaces and control characters, whose path
-/// (before any `?`) ends with `/` and `name`, the object's name relative to the folder prefix (`o/<id>`, `t/<id>`, `s/<id>`).
+/// Whether `url` is an https address of a server, with no user and no fragment, whose path (before any `?`) ends with `/` and
+/// `name`, the object's name relative to the folder prefix (`o/<id>`, `t/<id>`, `s/<id>`). Every character after `https://` is
+/// one RFC 3986 allows outside a host literal (letters, digits, `-._~!$&'()*+,;=:@/?`, and `%` with two hex digits), and the
+/// authority is `host[:port]` as java.net.URI reads a server: a DNS name or a dotted IPv4 address, an optional port. The
+/// presigner writes DNS names and percent-encodes its path and query, so its own addresses always pass. Refused although
+/// java.net.URI takes them: a bracketed IPv6 host, a character outside ASCII and `[` or `]` in the query (none is written).
 pub fn is_object_url(url: &str, name: &str) -> bool {
     let Some(rest) = url.strip_prefix("https://") else { return false };
-    if url.bytes().any(|c| c <= b' ' || c == 0x7f || c == b'#') {
+    if !is_rfc3986(rest) {
         return false;
     }
-    let (authority, path) = rest.split_at(rest.find('/').unwrap_or(rest.len()));
-    let path = path.split('?').next().unwrap_or_default();
-    !authority.is_empty() && !authority.contains(['@', '?']) && path.strip_suffix(name).is_some_and(|p| p.ends_with('/'))
+    let (authority, tail) = rest.split_at(rest.find(['/', '?']).unwrap_or(rest.len()));
+    let path = tail.split('?').next().unwrap_or_default();
+    is_server(authority) && path.strip_suffix(name).is_some_and(|p| p.ends_with('/'))
+}
+
+/// RFC 3986's unreserved and reserved characters but `#`, `[` and `]`, and every `%` followed by two hex digits.
+fn is_rfc3986(text: &str) -> bool {
+    let b = text.as_bytes();
+    let mut i = 0;
+    while let Some(&c) = b.get(i) {
+        if c == b'%' {
+            if !b.get(i + 1..i + 3).is_some_and(|h| h.iter().all(u8::is_ascii_hexdigit)) {
+                return false;
+            }
+            i += 3;
+        } else if c.is_ascii_alphanumeric() || b"-._~!$&'()*+,;=:@/?".contains(&c) {
+            i += 1;
+        } else {
+            return false;
+        }
+    }
+    true
+}
+
+/// `host[:port]` as java.net.URI reads a server-based authority without a user: the host a dotted IPv4 address (four numbers
+/// of at most 255, leading zeros allowed) or a DNS name (labels of letters, digits and inner dashes, one `.` at the end
+/// allowed, the last label starting with a letter when there are two or more); the port digits, possibly none, at most
+/// 2,147,483,647.
+fn is_server(authority: &str) -> bool {
+    let (host, port) = authority.split_once(':').unwrap_or((authority, ""));
+    let port_ok = port.bytes().all(|c| c.is_ascii_digit()) && (port.is_empty() || port.parse::<i32>().is_ok());
+    port_ok && (is_ipv4(host) || is_dns_name(host))
+}
+
+fn is_ipv4(host: &str) -> bool {
+    let parts: Vec<&str> = host.split('.').collect();
+    parts.len() == 4 && parts.iter().all(|p| !p.is_empty() && p.bytes().all(|c| c.is_ascii_digit()) && p.parse::<u32>().is_ok_and(|n| n <= 255))
+}
+
+fn is_dns_name(host: &str) -> bool {
+    let labels: Vec<&[u8]> = host.strip_suffix('.').unwrap_or(host).split('.').map(str::as_bytes).collect();
+    let label = |l: &[u8]| {
+        l.first().is_some_and(u8::is_ascii_alphanumeric) && l.last().is_some_and(u8::is_ascii_alphanumeric) && l.iter().all(|c| c.is_ascii_alphanumeric() || *c == b'-')
+    };
+    let last_ok = labels.len() == 1 || labels.last().and_then(|l| l.first()).is_some_and(u8::is_ascii_alphabetic);
+    labels.iter().all(|l| label(l)) && last_ok
 }
 
 /// A share link's fragment: `1.<S>.<shareId>.<base64url of the manifest's presigned address>` or `2.<S>.<shareId>`.

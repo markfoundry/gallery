@@ -1,12 +1,14 @@
 package com.markfoundry.gallery.net
 
+import com.markfoundry.gallery.backup.cloud.rust.RustReaders
 import java.net.URI
 import java.net.URISyntaxException
 
 /**
  * The web addresses of a share link (docs/WEB_SHARING.md section 3), made and checked here and nowhere else, without opening anything: the viewer's
  * origin (https, a DNS name with a dot, no port, path or user: the rules of a bucket's endpoint, [BucketEndpoint.host]), the link itself
- * (`<origin>/#<fragment>`), and a presigned object address (https, with a host, and a path that ends with `/` and the object's own name).
+ * (`<origin>/#<fragment>`), and a presigned object address (https, with a host, and a path that ends with `/` and the object's own name, checked
+ * by the Rust core).
  */
 object ShareAddress {
     private const val SCHEME = "https"
@@ -32,11 +34,13 @@ object ShareAddress {
         return origin to fragment
     }
 
-    /** Whether [url] is an https address with a host, no user and no fragment, whose path ends with `/` + [name] (the object's name as the bucket has it). */
-    fun isObjectUrl(url: String, name: String): Boolean {
-        val uri = parse(url) ?: return false
-        return uri.host != null && uri.rawUserInfo == null && uri.rawFragment == null && uri.rawPath?.endsWith("/$name") == true
-    }
+    /**
+     * Whether [url] is an https address of a server (a DNS name or a dotted IPv4 address, an optional port), no user and no fragment, only RFC 3986
+     * characters with well-formed escapes, whose path ends with `/` + [name] (the object's name as the bucket has it). Read by the Rust core
+     * ([RustReaders.isObjectUrl]), which judges as java.net.URI did every address a presigner writes; it is stricter on a bracketed IPv6 host, a
+     * character outside ASCII and a bracket in the query, which none writes.
+     */
+    fun isObjectUrl(url: String, name: String): Boolean = RustReaders.isObjectUrl(url, name)
 
     private fun parse(text: String): URI? = try {
         URI(text).takeIf { it.scheme == SCHEME && it.rawAuthority != null }

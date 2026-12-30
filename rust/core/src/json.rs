@@ -11,7 +11,8 @@ pub enum Value {
     Bool(bool),
     /// A whole number that fits an i64. `-0` reads as 0 (Android's reading; section 5 does not say).
     Int(i64),
-    /// Any other number (a fraction, an exponent, or past i64), kept as written.
+    /// Any other number (a fraction, an exponent, or past i64), kept as written. One past a double's range (`1e400`) too: a
+    /// field nobody reads may hold it (Android's org.json refuses it inside an object, the JVM's keeps it, as this does).
     Num(String),
     Str(String),
     Arr(Vec<Value>),
