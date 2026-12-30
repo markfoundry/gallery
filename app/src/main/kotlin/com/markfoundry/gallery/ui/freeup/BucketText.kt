@@ -263,15 +263,25 @@ object BucketText {
 
     const val FREED_SECTION = "In your bucket"
 
+    /** " on <day>" or " between <day> and <day>" for [checked]; "" when no record says. */
+    private fun onDays(checked: LongRange?, zone: ZoneId, locale: Locale): String {
+        val first = checked?.let { FreeUpText.dayYear(it.first / 1000, zone, locale) } ?: return ""
+        val last = FreeUpText.dayYear(checked.last / 1000, zone, locale)
+        return if (first == last) " on $first" else " between $first and $last"
+    }
+
+    const val FREED_OTHER_SECTION = "In the bucket they were backed up to"
+
+    /** Freed up's line for photos freed against a bucket, or a key, the backup no longer uses: a past check there, and no look from here. */
+    fun freedElsewhere(checked: LongRange?, zone: ZoneId = ZoneId.systemDefault(), locale: Locale = Locale.getDefault()): String =
+        "They were verified in the bucket they were backed up to${onDays(checked, zone, locale)}. Your backup now uses another bucket or key, so this phone cannot look at them."
+
+    const val FREED_OTHER_HOW =
+        "A photo still in Trash comes back with Restore in Trash. A photo already emptied from Trash is only in that bucket, under the key it was backed up with: this phone cannot restore it now."
+
     /** Where the photos freed against a bucket are: in it, as last verified, and what a new phone needs. */
     fun freedOnlyCopy(checked: LongRange?, zone: ZoneId = ZoneId.systemDefault(), locale: Locale = Locale.getDefault(), notLookedAfter: Int = 0): String {
-        val first = checked?.let { FreeUpText.dayYear(it.first / 1000, zone, locale) }
-        val last = checked?.let { FreeUpText.dayYear(it.last / 1000, zone, locale) }
-        val on = when {
-            first == null -> ""
-            first == last -> " on $first"
-            else -> " between $first and $last"
-        }
+        val on = onDays(checked, zone, locale)
         // Some whose copy could not be looked at after their move: a past check is all that is said, never "they are in your bucket".
         if (notLookedAfter > 0) {
             val since = if (notLookedAfter == 1) "The copy of 1 of them could not be looked at after its move." else "The copies of ${n(notLookedAfter, locale)} of them could not be looked at after their move."

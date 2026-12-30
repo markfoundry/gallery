@@ -310,6 +310,17 @@ class BucketPagesTest {
         assertTrue(s.months.flatMap { it.rows }.all { it.copy.isEmpty() && it.open == null })
         assertFalse(p.hasDrive)
         assertEquals(BucketText.FREED_WHAT_IS_LOST, p.whatIsLost)
+        // A bucket or key the backup no longer uses (another key, a drive now, none): the bucket they were backed up to, with no way
+        // through the Cloud library, whose bucket and key are the backup's now.
+        for (now in listOf(bucket.copy(stamp = "repo:" + "cd".repeat(32)), com.markfoundry.gallery.freeup.FreeUpRules.destinationOf(com.markfoundry.gallery.domain.BackupConfig(treeUri = "content://tree", destName = "Stick")).first, null)) {
+            val old = FreedList.page(records, now, now?.name.orEmpty(), UTC, US).sections.single()
+            assertEquals("$now", BucketText.FREED_OTHER_SECTION, old.title)
+            assertTrue(old.onlyCopy, old.onlyCopy.startsWith("They were verified in the bucket they were backed up to on "))
+            assertTrue(old.onlyCopy.endsWith("Your backup now uses another bucket or key, so this phone cannot look at them."))
+            assertFalse(old.onlyCopy.contains("your bucket") || old.onlyCopy.contains("They are in"))
+            assertFalse(old.howToGetBack.contains("Cloud library"))
+            assertFalse(old.current)
+        }
         // With a drive's too, the Drives button is there and the drive's section is a drive's.
         val mixed = FreedList.page(records + record(9), bucket, bucket.name, UTC, US)
         assertTrue(mixed.hasDrive)

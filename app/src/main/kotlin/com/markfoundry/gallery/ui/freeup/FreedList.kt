@@ -101,10 +101,11 @@ object FreedList {
      */
     private fun bucketSection(items: List<FreeUpRecord>, current: Boolean, zone: ZoneId, locale: Locale): FreedSection = FreedSection(
         current = current,
-        title = BucketText.FREED_SECTION,
+        // A bucket or key the backup no longer uses: named as the one they were backed up to, with no way through the Cloud library.
+        title = if (current) BucketText.FREED_SECTION else BucketText.FREED_OTHER_SECTION,
         line = FreeUpText.monthLine(items.size, items.sumOf { it.sizeBytes }, locale),
-        onlyCopy = BucketText.freedOnlyCopy(checked(items), zone, locale, notLookedAfter = items.count { !it.lookedAfter }),
-        howToGetBack = BucketText.FREED_HOW_TO_GET_BACK,
+        onlyCopy = if (current) BucketText.freedOnlyCopy(checked(items), zone, locale, notLookedAfter = items.count { !it.lookedAfter }) else BucketText.freedElsewhere(checked(items), zone, locale),
+        howToGetBack = if (current) BucketText.FREED_HOW_TO_GET_BACK else BucketText.FREED_OTHER_HOW,
         months = months(items, zone, locale).map { m -> m.copy(rows = m.rows.map { it.copy(copy = "", open = null) }) },
     )
 
