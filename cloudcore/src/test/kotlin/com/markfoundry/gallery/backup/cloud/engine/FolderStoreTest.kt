@@ -42,6 +42,18 @@ class FolderStoreTest {
     }
 
     @Test
+    fun aStoreBuiltOverTheFolderClearsWhatAKillLeftInItsTempFolderButNotAWriteInFlight() {
+        val temp = File(dir, ".store-temp").also { it.mkdirs() }
+        val left = File(temp, "left-by-a-kill").also { it.writeBytes(ByteArray(3)) }
+        left.setLastModified(System.currentTimeMillis() - 2 * 60 * 60_000L)
+        val inFlight = File(temp, "another-store-writing").also { it.writeBytes(ByteArray(3)) }
+        FolderStore(dir)
+        assertTrue("an hour-old leftover is gone", !left.exists())
+        assertTrue("a second store's write in flight is left alone", inFlight.exists())
+        FolderStore(File(dir, "no-folder-yet"))
+    }
+
+    @Test
     fun aRangeIsTheBytesAtItsOffsetAndFewerAtTheEnd() {
         store.replace("o/a", ByteArray(100) { it.toByte() })
         assertArrayEquals(ByteArray(10) { (it + 40).toByte() }, store.readRange("o/a", 40, 10))

@@ -17,10 +17,20 @@ import java.util.UUID
  * absolute and never `..`; one that is refused is [HostException.Failed] (or null from [locate]).
  *
  * [replace] is whole, atomic and durable once it returns (the port's contract, Kotlin's `writeSynced`): the bytes are written to a file in
- * [TEMP], synced, then renamed over the name, so a reader or a crash sees the old bytes or the new ones. [TEMP] is never listed.
- * [append] writes and syncs one call. A full disk is [HostException.Full].
+ * [TEMP], synced, then renamed over the name, so a reader or a crash sees the old bytes or the new ones. [TEMP] is never listed, and a
+ * store built over the folder deletes what a kill left there: files older than [STALE_MS] (a younger one can be another store's write in
+ * flight, as two stores over one folder are allowed). [append] writes and syncs one call. A full disk is [HostException.Full].
  */
 internal class FolderStore(private val root: File) : StorePort {
+    init {
+        try {
+            val stale = System.currentTimeMillis() - STALE_MS
+            File(root, TEMP).listFiles()?.forEach { if (it.lastModified() < stale) it.delete() }
+        } catch (_: SecurityException) {
+            // Left for the next store: a leftover is never read or listed.
+        }
+    }
+
     override fun read(name: String): ByteArray? = io {
         val file = fileOf(name)
         if (file.isFile) file.readBytes() else null
@@ -129,5 +139,8 @@ internal class FolderStore(private val root: File) : StorePort {
     private companion object {
         /** Where [replace] writes before the rename: in the store, so the rename stays on one file system. */
         const val TEMP = ".store-temp"
+
+        /** Far longer than any one write takes. */
+        const val STALE_MS = 60 * 60_000L
     }
 }
