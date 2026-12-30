@@ -42,6 +42,22 @@ class RustNativeBuildTest {
     }
 
     @Test
+    fun theAppAndThePackageBuildWithOneKotlinAndOneJna() {
+        // The package is an included build with a buildscript of its own: a Kotlin plugin or a JNA that drifts from the app's would put two
+        // of each into one build.
+        fun one(file: String, pattern: String): String {
+            val found = Regex(pattern, RegexOption.MULTILINE).findAll(File(file).readText()).map { it.groupValues[1] }.toList()
+            assertEquals("$file: $pattern", 1, found.size)
+            return found.single()
+        }
+        val kotlin = one("../build.gradle.kts", """id\("org\.jetbrains\.kotlin\.android"\) version "([^"]+)"""")
+        assertEquals("the Compose compiler plugin", kotlin, one("../build.gradle.kts", """id\("org\.jetbrains\.kotlin\.plugin\.compose"\) version "([^"]+)""""))
+        assertEquals("the package's Kotlin plugin", kotlin, one("../sealed-bucket/kotlin/build.gradle.kts", """classpath\("org\.jetbrains\.kotlin:kotlin-gradle-plugin:([^"]+)"\)"""))
+        val jna = """^jnaVersion=(\S+)$"""
+        assertEquals("jnaVersion", one("../gradle.properties", jna), one("../sealed-bucket/kotlin/gradle.properties", jna))
+    }
+
+    @Test
     fun jnaAndTheBindingsKeepTheirNamesInARelease() {
         // JNA's native side finds com.sun.jna classes by name, and the bindings' structures, callbacks and native methods are read by reflection.
         for (rule in listOf(
