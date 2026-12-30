@@ -396,16 +396,30 @@ pub fn decrypt_range(key: &[u8; 32], header: &[u8; HEADER], id: &[u8; ID], plan:
     Ok(out)
 }
 
-/// `bytes a-b/N`: the unit in any case, one or more spaces after it, ASCII spaces around the value (not tabs), no leading zeros.
-pub fn content_range_is(value: &str, from: u64, to: u64, total: u64) -> bool {
+/// The three numerals of `bytes a-b/N` as written: the unit in any case, one or more spaces after it, ASCII spaces around the
+/// value (not tabs), ASCII digits without leading zeros, of any length. `None` for any other spelling (an unknown total `*`).
+fn content_range_numerals(value: &str) -> Option<(&str, &str, &str)> {
     let v = value.trim_matches(' ');
-    let Some(rest) = v.get(..5).filter(|u| u.eq_ignore_ascii_case("bytes")).and_then(|_| v.get(5..)) else { return false };
+    let rest = v.get(..5).filter(|u| u.eq_ignore_ascii_case("bytes")).and_then(|_| v.get(5..))?;
     let nums = rest.trim_start_matches(' ');
     if nums.len() == rest.len() {
-        return false;
+        return None;
     }
-    let num = |s: &str| (!s.is_empty() && s.bytes().all(|c| c.is_ascii_digit()) && (s == "0" || !s.starts_with('0'))).then(|| s.parse::<u64>().ok()).flatten();
-    let Some((range, n)) = nums.split_once('/') else { return false };
-    let Some((x, y)) = range.split_once('-') else { return false };
-    num(x) == Some(from) && num(y) == Some(to) && num(n) == Some(total)
+    let numeral = |s: &str| !s.is_empty() && s.bytes().all(|c| c.is_ascii_digit()) && (s == "0" || !s.starts_with('0'));
+    let (range, n) = nums.split_once('/')?;
+    let (a, b) = range.split_once('-')?;
+    (numeral(a) && numeral(b) && numeral(n)).then_some((a, b, n))
+}
+
+/// `bytes a-b/N`: the unit in any case, one or more spaces after it, ASCII spaces around the value (not tabs), no leading zeros.
+pub fn content_range_is(value: &str, from: u64, to: u64, total: u64) -> bool {
+    content_range_numerals(value).is_some_and(|(a, b, n)| a.parse() == Ok(from) && b.parse() == Ok(to) && n.parse() == Ok(total))
+}
+
+/// Whether a `Content-Range` says bytes 0 to `count - 1` of `total`, in the spellings [`content_range_is`] accepts: a head read
+/// of an object whose length is known says that length; `total` `None` is a read of an object of unknown length, where any
+/// total is accepted as long as it is written as a number (of any size). A missing header and a `count` of 0 are never a start.
+pub fn content_range_starts(header: Option<&str>, count: u64, total: Option<u64>) -> bool {
+    let Some((a, b, n)) = header.and_then(content_range_numerals) else { return false };
+    count > 0 && a == "0" && b.parse() == Ok(count - 1) && total.is_none_or(|t| n.parse() == Ok(t))
 }

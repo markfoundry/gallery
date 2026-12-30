@@ -167,6 +167,40 @@ fn ranged_reads_decrypt_only_the_chunks_asked() {
     }
 }
 
+/// Kotlin's contentRangeStarts: bytes 0 to count - 1, of exactly `total` when it is known and of any total written as a
+/// number when it is not (even one no u64 holds); never for a count of 0 or a missing header.
+#[test]
+fn a_content_range_start_is_read_as_kotlin_read_it() {
+    use container::content_range_starts as starts;
+    assert!(starts(Some("bytes 0-23/5000"), 24, Some(5000)));
+    assert!(starts(Some("  BYTES   0-23/5000 "), 24, None));
+    assert!(starts(Some("bytes 0-0/1"), 1, Some(1)));
+    assert!(starts(Some("bytes 0-23/99999999999999999999999"), 24, None), "any total, however big, when it is not known");
+    assert!(!starts(Some("bytes 0-23/99999999999999999999999"), 24, Some(u64::MAX)));
+    assert!(starts(Some("bytes 0-23/18446744073709551615"), 24, Some(u64::MAX)));
+    for (header, count, total) in [
+        (None, 24, None),
+        (Some("bytes 0-23/5000"), 24, Some(5001)),
+        (Some("bytes 0-23/5000"), 23, None),
+        (Some("bytes 0-23/5000"), 25, Some(5000)),
+        (Some("bytes 1-24/5000"), 24, None),
+        (Some("bytes 00-23/5000"), 24, None),
+        (Some("bytes 0-023/5000"), 24, None),
+        (Some("bytes 0-23/05000"), 24, None),
+        (Some("bytes 0-23/*"), 24, None),
+        (Some("bytes 0-23/"), 24, None),
+        (Some("bytes\t0-23/5000"), 24, None),
+        (Some("bytes 0-23/5000\t"), 24, None),
+        (Some("bytes 0--1/5000"), 0, None),
+        (Some("bytes 0-0/5000"), 0, None),
+        (Some("bytes 0-18446744073709551615/5000"), 0, None),
+        (Some("bytes 0-23/50 00"), 24, None),
+        (Some("bytes 0-2\u{663}/5000"), 24, None),
+    ] {
+        assert!(!starts(header, count, total), "{header:?} {count} {total:?}");
+    }
+}
+
 #[test]
 fn strict_json_refuses_what_a_lenient_reader_takes() {
     for bad in [
