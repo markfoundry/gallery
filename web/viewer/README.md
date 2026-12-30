@@ -19,6 +19,7 @@ imported, and `close()` drops the keys. The typed code and the application key a
 
 `lib/` is a link to the package's `js/lib` (`sealed-bucket/js/lib`): how to use it, what each module does and its seams are in
 `sealed-bucket/js/README.md`, and its tests are the package's (`sealed-bucket/js/test`).
+A static host needs plain files: `web/build.sh` copies the viewer to `web/dist` with the link followed.
 
 ## Pages, worker and look
 
