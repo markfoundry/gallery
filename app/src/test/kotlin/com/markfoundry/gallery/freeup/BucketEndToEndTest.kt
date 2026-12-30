@@ -1,0 +1,199 @@
+@file:OptIn(com.markfoundry.gallery.backup.cloud.SealedBucketInternal::class)
+
+package com.markfoundry.gallery.freeup
+
+import com.markfoundry.gallery.backup.cloud.BucketDoors
+import com.markfoundry.gallery.backup.cloud.CloudEntry
+import com.markfoundry.gallery.backup.cloud.CloudFormat
+import com.markfoundry.gallery.backup.cloud.CloudIndex
+import com.markfoundry.gallery.backup.cloud.CloudRig
+import com.markfoundry.gallery.backup.cloud.CloudSeal
+import com.markfoundry.gallery.backup.cloud.CloudSecrets
+import com.markfoundry.gallery.backup.cloud.CloudWhy
+import com.markfoundry.gallery.backup.cloud.Destination
+import com.markfoundry.gallery.backup.cloud.FakeDeviceWrap
+import com.markfoundry.gallery.backup.cloud.Host
+import com.markfoundry.gallery.backup.cloud.Repository
+import com.markfoundry.gallery.backup.cloud.library.CopyCheckWhy
+import com.markfoundry.gallery.backup.cloud.library.Link
+import com.markfoundry.gallery.backup.cloud.library.OriginalKit
+import com.markfoundry.gallery.domain.BackupConfig
+import com.markfoundry.gallery.net.BucketConsent
+import com.markfoundry.gallery.net.BucketGateway
+import com.markfoundry.gallery.net.FakeS3Server.Stored
+import com.markfoundry.gallery.net.LoopbackNet
+import java.io.File
+import java.security.MessageDigest
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.yield
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+
+/**
+ * Free up space for the bucket from end to end on the JVM: the real [BucketCopies] session over the package's check, a fake bucket on
+ * loopback, the real checker and mover over the fake library. A check verifies only what the bucket proves, the move asks for Trash
+ * only, a copy erased while the dialog is up is offered back, and the bucket sees nothing but reads.
+ */
+class BucketEndToEndTest {
+    @get:Rule val tmp = TemporaryFolder()
+
+    private val rig by lazy { CloudRig(tmp.newFolder()).also { it.writeRepo() } }
+    private val keep by lazy { tmp.newFolder("keep") }
+    private val wrap = FakeDeviceWrap()
+    private val consent = BucketConsent { _, _ -> true }
+    private val place by lazy { Destination("127.0.0.1", rig.server.bucket, rig.prefix, rig.server.region) }
+    private val doors = BucketDoors { to, access -> BucketGateway(LoopbackNet.bucketPolicy(to.host, to.bucket, rig.server.port), LoopbackNet.transport(), consent, access, to.region) }
+    @Volatile private var link = Link.UNMETERED
+
+    private val clock = FakeClock()
+    private val lib = FakeLibrary(clock)
+    private val requests = FakeRequests(lib)
+    private val store by lazy { storeIn(tmp.newFolder("store")) }
+
+    private val repo by lazy {
+        val access = rig.server.credentials
+        CloudSecrets(File(keep, "cloud-secrets.bin"), wrap).save(access.keyId, access.secret, rig.code, rig.master, place.targetId)
+        Repository(Host(keep, tmp.newFolder(), wrap, doors, consent)) { place }
+    }
+    private val dest by lazy {
+        val config = BackupConfig().withCloud(place.targetId, "Holiday bucket")
+        FreeUpRules.destinationOf(config, bucket = BucketPlace(repo.stamp(), null)).first!!
+    }
+
+    @After
+    fun stop() = rig.close()
+
+    private fun id(n: Long) = "%064x".format(n)
+
+    private fun sha(b: ByteArray) = MessageDigest.getInstance("SHA-256").digest(b).joinToString("") { "%02x".format(it) }
+
+    /** Photo [n] on the phone, its original in the bucket as a backup writes it ([bucketBytes]: what was uploaded), and its entry. */
+    private fun photo(n: Long, bucketBytes: ByteArray? = null, hash: Boolean = true): Pair<FreeUpCandidate, CloudEntry> {
+        val bytes = FakeLibrary.bytesOf(n, 3_000)
+        val item = lib.add(n, bytes)
+        val uploaded = bucketBytes ?: bytes
+        rig.server.objects["o/" + id(n)] = Stored(OriginalKit.seal(rig.master, id(n), uploaded), emptyMap())
+        val entry = OriginalKit.entry(id(n), uploaded.size.toLong()).copy(sha256 = if (hash) sha(uploaded) else null)
+        return candidate(item, destPath = "o/" + id(n)) to entry
+    }
+
+    private fun segment(seq: Int, entries: List<CloudEntry>) {
+        val name = "%032x".format(seq)
+        val plain = (listOf("""{"seg":1,"seq":$seq,"replaces":[]}""") + entries.map { it.toJson() }).joinToString("\n").toByteArray()
+        rig.server.objects["x/$name"] = Stored(CloudSeal.seal(rig.master, CloudFormat.KIND_INDEX, CloudIndex.segmentId(name)!!, plain), emptyMap())
+    }
+
+    private fun session(wanted: Collection<String>): BucketCopyReader =
+        when (val o = BucketCopies.open(repo, { link }, dest, wanted)) {
+            is BucketCopies.Opened.Ready -> BucketCopyReader(dest, o.session)
+            is BucketCopies.Opened.Refused -> throw AssertionError("refused: ${o.refusal}")
+        }
+
+    private fun stateOf(n: Long) = store.get(dest.target, n)?.state
+
+    @Test
+    fun aCheckVerifiesWhatTheBucketProvesAndTheMoveOffersBackACopyErasedMeanwhile() {
+        val (a, ea) = photo(1)
+        val (b, eb) = photo(2)
+        val (c, ec) = photo(3)
+        val (d, ed) = photo(4, bucketBytes = FakeLibrary.bytesOf(4, 3_000).also { it[7] = (it[7] + 1).toByte() }) // other bytes, same size
+        val (e, ee) = photo(5, hash = false) // found again after a lost ledger
+        segment(1, listOf(ea, eb, ec, ed, ee))
+        val all = listOf(a, b, c, d, e)
+
+        // The check: its own session, the whole index read now.
+        val check = session(all.map { it.record.destPath })
+        try {
+            assertEquals(CheckEnd.DONE, FreeUpChecker(store, lib, check, FreeUpRunning(), clock::now).check(all, CheckControl()).end)
+        } finally {
+            check.close()
+        }
+        assertEquals(listOf(FreeUpState.VERIFIED, FreeUpState.VERIFIED, FreeUpState.VERIFIED), (1L..3L).map(::stateOf))
+        assertEquals(FreeUpWhy.COPY_DIFFERENT, store.get(dest.target, 4)!!.why)
+        assertEquals(FreeUpWhy.NO_CHECKSUM, store.get(dest.target, 5)!!.why)
+
+        // The move: a session of its own, as the service opens it; another device erases photo 2's copy while the dialog is up.
+        val move = session(store.of(dest.target).map { it.destPath })
+        requests.onAsk = { rig.server.objects.remove("o/" + id(2)) }
+        val r = try {
+            runBlocking { withTimeout(20_000) { FreeUpMover(store, lib, move, FreeUpRunning(), clock::now, pause = { clock.t += it; yield() }, current = { dest to null }).move(requests, { false }) {} } }
+        } finally {
+            move.close()
+        }
+        assertEquals(MoveEnd.DONE, r.end)
+        assertEquals(listOf(listOf(1L, 2L, 3L)), requests.trashCalls)
+        assertEquals(1, r.copyGone)
+        assertEquals(listOf(r.goneBatch), FreeUpCounts.summary(store.all(), dest, clock.t).goneBatches)
+        assertTrue(lib.trashed(4) != true && lib.trashed(5) != true)
+
+        // Put them back for the gone one takes only it out of Trash.
+        val back = runBlocking { FreeUpMover(store, lib, NoCopies(dest), FreeUpRunning(), clock::now).putBack(requests, r.goneBatch) }
+        assertEquals(1, back.back)
+        assertEquals(listOf(listOf(2L)), requests.restoreCalls)
+        assertTrue(lib.trashed(1) == true && lib.trashed(3) == true)
+        assertFalse(lib.trashed(2) == true)
+
+        // Nothing but reads ever reached the bucket.
+        assertTrue(rig.server.requests.map { it.method }.toSet().toString(), rig.server.requests.all { it.method == "GET" || it.method == "HEAD" })
+    }
+
+    @Test
+    fun aCheckBeforeTheNextBatchSeesADeletionInTheNewSegmentsAndAHeadThatIsGone() {
+        val (a, ea) = photo(1)
+        val (b, eb) = photo(2)
+        segment(1, listOf(ea, eb))
+        val check = session(listOf(a, b).map { it.record.destPath })
+        try {
+            FreeUpChecker(store, lib, check, FreeUpRunning(), clock::now).check(listOf(a, b), CheckControl())
+        } finally {
+            check.close()
+        }
+        val move = session(store.of(dest.target).map { it.destPath })
+        // After the move's session read the index: photo 1's object goes, photo 2's entry is written again with another hash.
+        rig.server.objects.remove("o/" + id(1))
+        segment(2, listOf(eb.copy(atMs = eb.atMs + 1, sha256 = "f".repeat(64))))
+        try {
+            runBlocking { withTimeout(20_000) { FreeUpMover(store, lib, move, FreeUpRunning(), clock::now, pause = { clock.t += it; yield() }, current = { dest to null }).move(requests, { false }) {} } }
+        } finally {
+            move.close()
+        }
+        assertTrue("nothing is asked for", requests.trashCalls.isEmpty())
+        assertTrue(lib.trashed(1) != true && lib.trashed(2) != true)
+    }
+
+    @Test
+    fun guard1_aSessionOfAnotherRepositoryIsNotCheckedAndRefusalsMapToTheirWords() {
+        segment(1, emptyList())
+        val other = dest.copy(stamp = FreeUpRules.BUCKET_STAMP + "cd".repeat(32))
+        assertEquals(FreeUpRefusal.CLOUD_DESTINATION, (BucketCopies.open(repo, { link }, other, emptyList()) as BucketCopies.Opened.Refused).refusal)
+        assertEquals(FreeUpRefusal.CLOUD_DESTINATION, (BucketCopies.open(repo, { link }, dest.copy(target = "cloud:elsewhere/b/"), emptyList()) as BucketCopies.Opened.Refused).refusal)
+        assertFalse(BucketCopies.isBucketOf(dest, dest.target, ""))
+        assertFalse(BucketCopies.isBucketOf(FakeCopies.DEST, FakeCopies.DEST.target, FakeCopies.DEST.stamp.removePrefix(FreeUpRules.BUCKET_STAMP)))
+        link = Link.METERED
+        assertEquals(FreeUpRefusal.BUCKET_OFFLINE, (BucketCopies.open(repo, { link }, dest, emptyList()) as BucketCopies.Opened.Refused).refusal)
+        val words = mapOf(
+            CloudWhy.NOT_ALLOWED to FreeUpRefusal.BUCKET_NO_CONSENT,
+            CloudWhy.WRONG_KEY to FreeUpRefusal.BUCKET_WRONG_KEY,
+            CloudWhy.NEWER_FORMAT to FreeUpRefusal.BUCKET_NEWER_FORMAT,
+            CloudWhy.WRONG_CODE to FreeUpRefusal.BUCKET_OTHER_BACKUP,
+        )
+        for ((why, refusal) in words) assertEquals(refusal, BucketCopies.refusalOf(CopyCheckWhy.REFUSED, why))
+        assertEquals(FreeUpRefusal.BUCKET_LIST_DAMAGED, BucketCopies.refusalOf(CopyCheckWhy.LIST_DAMAGED, null))
+        assertEquals(FreeUpRefusal.BUCKET_REPOSITORY_DAMAGED, BucketCopies.refusalOf(CopyCheckWhy.REPOSITORY_DAMAGED, null))
+    }
+
+    @Test
+    fun guard4_aDamagedListPausesTheCheckBeforeAnyPhotoIsLookedAt() {
+        val (a, ea) = photo(1)
+        segment(1, listOf(ea))
+        segment(3, listOf(ea)) // a gap: segment 2 is not there
+        val opened = BucketCopies.open(repo, { link }, dest, listOf(a.record.destPath))
+        assertEquals(FreeUpRefusal.BUCKET_LIST_DAMAGED, (opened as BucketCopies.Opened.Refused).refusal)
+    }
+}

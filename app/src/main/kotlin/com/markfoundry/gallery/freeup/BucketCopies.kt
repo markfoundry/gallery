@@ -83,10 +83,13 @@ object BucketCopies {
      * A session for [dest] (guards 1 and 4): the marker, the key object and the whole index read from the bucket now, for the object paths
      * [wanted]. A bucket that is not [dest] now (another place, another key: another stamp) is not checked. Close it after use. Blocking.
      */
-    fun open(app: Context, dest: FreeUpDestination, wanted: Collection<String>): Opened {
+    fun open(app: Context, dest: FreeUpDestination, wanted: Collection<String>): Opened = open(repository(app), link(app), dest, wanted)
+
+    /** [open] over [repo], with the network as [link] says it. */
+    internal fun open(repo: Repository, link: () -> Link, dest: FreeUpDestination, wanted: Collection<String>): Opened {
         val job = SupervisorJob()
         val made = try {
-            repository(app).copyCheck(CoroutineScope(job + Dispatchers.IO), link(app), wanted, AppLog)
+            repo.copyCheck(CoroutineScope(job + Dispatchers.IO), link, wanted, AppLog)
         } catch (t: Throwable) {
             job.cancel()
             throw t
@@ -98,16 +101,20 @@ object BucketCopies {
             }
             is CopyCheck.Open.Ready -> {
                 val check = made.check
-                if (check.targetId != dest.target || FreeUpRules.BUCKET_STAMP + check.stamp != dest.stamp) {
+                if (!isBucketOf(dest, check.targetId, check.stamp)) {
                     check.close()
                     job.cancel()
                     Opened.Refused(FreeUpRefusal.CLOUD_DESTINATION)
                 } else {
-                    Opened.Ready(Session(check, job) { unmetered(app) })
+                    Opened.Ready(Session(check, job) { link() == Link.UNMETERED })
                 }
             }
         }
     }
+
+    /** Guard 1: [dest] is the bucket a session reads ([targetId]) under the repository it holds now ([stamp]). */
+    internal fun isBucketOf(dest: FreeUpDestination, targetId: String, stamp: String): Boolean =
+        dest.isBucket && targetId == dest.target && stamp.isNotBlank() && FreeUpRules.BUCKET_STAMP + stamp == dest.stamp
 
     private class Session(private val check: CopyCheck, private val job: Job, private val unmeteredNow: () -> Boolean) : BucketSession {
         override fun verify(objectPath: String, size: Long): BucketRead = when (val c = check.verify(objectPath, size)) {
@@ -137,7 +144,7 @@ object BucketCopies {
         }
     }
 
-    private fun refusalOf(why: CopyCheckWhy, refused: CloudWhy?): FreeUpRefusal = when (why) {
+    internal fun refusalOf(why: CopyCheckWhy, refused: CloudWhy?): FreeUpRefusal = when (why) {
         CopyCheckWhy.OFFLINE, CopyCheckWhy.METERED -> FreeUpRefusal.BUCKET_OFFLINE
         CopyCheckWhy.UNREACHABLE, CopyCheckWhy.CLOSED -> FreeUpRefusal.BUCKET_UNREACHABLE
         CopyCheckWhy.REPOSITORY_DAMAGED -> FreeUpRefusal.BUCKET_REPOSITORY_DAMAGED
@@ -145,7 +152,7 @@ object BucketCopies {
         CopyCheckWhy.REFUSED -> refused?.let(::refusalOf) ?: FreeUpRefusal.CLOUD_DESTINATION
     }
 
-    private fun refusalOf(why: CloudWhy): FreeUpRefusal = when (why) {
+    internal fun refusalOf(why: CloudWhy): FreeUpRefusal = when (why) {
         CloudWhy.NOT_ALLOWED -> FreeUpRefusal.BUCKET_NO_CONSENT
         CloudWhy.WRONG_KEY -> FreeUpRefusal.BUCKET_WRONG_KEY
         CloudWhy.NEWER_FORMAT -> FreeUpRefusal.BUCKET_NEWER_FORMAT
