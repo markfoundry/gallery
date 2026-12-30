@@ -138,6 +138,21 @@ Today every upload id the phone kept is aborted at the next run's preflight, and
 
 Format v1 and the vectors tree do not change: an object made by a resume is the object a single run would have made with that salt.
 
+### 3.7 The metadata block must be the same bytes, and a changed time must refuse
+
+Two rules the review of this design added, both of which a build must test before anything else:
+
+- **The metadata block of a resumed object is the stored bytes, never JSON made again.** It is sealed as a chunk of its own with a nonce
+  of zero under the object's key, and every chunk's nonce carries the last-chunk flag. JSON written again from the same fields can differ
+  in one byte (key order, a number's form, an escape, a field a newer version adds): that is a second plaintext under one key and one
+  nonce. So the record keeps the block's bytes as they were sealed (3.1), the sealer is handed those bytes, and it compares their hash
+  with the one in the record before it seals them. A resume by a version that would write the block differently still writes the old bytes.
+- **The last-chunk flag is part of the nonce**, so the chunk that was last in a plan of N chunks and the chunk at the same place in a
+  longer file do not share a nonce, but a file that changed its length changes which chunk carries the flag: the size check of 3.3 must
+  run before the sealer exists, not after.
+- **A changed modified time refuses the resume without reading the file** (3.3, test 4), also when the size is the same. The test must
+  cover a file touched with the same bytes (refused: it costs the upload, never safety) and a file whose time went back.
+
 ## 4. What it must never do
 
 1. Seal a chunk under a stored salt without its plaintext hash matching the record (a different plaintext under one key and counter).
@@ -169,5 +184,6 @@ All against the real sealer and the fake S3 server of the test fixtures, no netw
    either way; the code is not.
 2. A second way to use a salt in FORMAT.md section 2: accept the rule of section 2 above as the only exception.
 3. The two ages: 7 days for an own unfinished upload, 8 days for a foreign one (today both are "the next run" and 24 hours).
-4. Until it is built: say on the Back up page that a very large video needs "Back up now" or Unrestricted battery use? No such line
-   exists today.
+4. Until it is built, the app no longer sends a large file again in every background slice: docs/BACKUP_UNATTENDED.md section 3a
+   leaves such files to a run with the foreground and says so on the Back up page. Resumable uploads stay queued as separate work;
+   that rule is what they would replace.
