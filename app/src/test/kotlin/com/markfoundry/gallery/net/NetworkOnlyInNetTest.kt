@@ -50,7 +50,7 @@ class NetworkOnlyInNetTest {
         "ui/audio/AudioDetails.kt" to "guarded: only after LocalUris.isLocal",
         "data/Exif.kt" to "guarded: only after LocalUris.isLocal",
         "actions/OriginalWrites.kt" to "a file in the app's own cache, and a file descriptor of a local file",
-        "actions/MediaActions.kt" to "a copy in the app's own cache",
+        "actions/ShareOut.kt" to "a copy in the app's own cache",
         "vault/android/VaultImages.kt" to "a decrypting channel over the vault file",
         "ui/drives/DriveThumb.kt" to "guarded: only after LocalUris.isLocal (a drive tile's address is a content address from the file picker)",
     )
