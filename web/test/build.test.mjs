@@ -2,7 +2,7 @@
 // Every case that could remove a folder runs on a copy of the script in a scratch repository, never on the real web/viewer.
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, readlinkSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, readlinkSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
@@ -202,9 +202,12 @@ test('a marker that travelled with a copy does not make a folder a build: anythi
     assert.equal(spawnSync('/bin/cp', ['-R', `${one}/.`, site]).status, 0);
     writeFileSync(join(site, 'CNAME'), 'photos.example.org');
     writeFileSync(join(site, 'notes.txt'), 'mine');
+    // Names that are part of allowed ones (index of index.html, js of sw.js) are still foreign: the match is by whole name.
+    writeFileSync(join(site, 'index'), 'mine');
+    mkdirSync(join(site, 'js'));
     const extra = r.build(site);
     assert.equal(extra.status, 1);
-    assert.match(extra.stderr, /holds what a build does not write: CNAME notes\.txt/);
+    assert.match(extra.stderr, /holds what a build does not write: CNAME index js notes\.txt/);
     assert.equal(readFileSync(join(site, 'CNAME'), 'utf8'), 'photos.example.org');
     const nested = join(outs, 'nested');
     mkdirSync(nested);
@@ -232,6 +235,204 @@ test('a link named with a trailing slash is still a link, and refused', () => {
     }
     assert.ok(existsSync(join(one, 'index.html')), 'the build behind the link is kept');
   } finally { r.done(); }
+});
+
+test('an out whose last part is . or .., the root folder, or a top-level folder is refused for what it is', () => {
+  const r = rig();
+  try {
+    const outs = join(r.root, 'outs');
+    mkdirSync(outs);
+    const one = join(outs, 'one');
+    assert.equal(r.build(one).status, 0);
+    for (const name of [`${one}/.`, `${one}/./`, `${one}/..`, '/']) {
+      const run = r.build(name);
+      assert.equal(run.status, 1, name);
+      assert.match(run.stderr, /ends in \. or \.\. or is \/: name the folder itself/, name);
+    }
+    assert.ok(existsSync(join(one, 'index.html')), 'the build is kept');
+    // A folder at the top (here the one that holds the rig) is read as /name, not //name, so it is seen to hold the repository.
+    const top = `/${r.root.split('/')[1]}`;
+    const run = r.build(top);
+    assert.equal(run.status, 1);
+    assert.match(run.stderr, new RegExp(`^build\\.sh: ${top} is or holds the repository \\(`));
+  } finally { r.done(); }
+});
+
+/** The shells build.sh is run with: macOS's bash 3.2, and a bash 5 where one is installed (cd reads - as OLDPWD in bash 5). */
+const SHELLS = ['/bin/bash', '/opt/homebrew/bin/bash', '/usr/local/bin/bash'].filter((s) => existsSync(s));
+
+test('an out that starts with a dash, or a folder named -, is a name under every bash, and CDPATH plays no part', () => {
+  for (const shell of SHELLS) {
+    const r = rig();
+    try {
+      const outs = join(r.root, 'outs');
+      for (const d of ['-d', '-', 'sub']) mkdirSync(join(outs, d), { recursive: true });
+      // Where cd would go if it read - as OLDPWD or looked the name up in CDPATH: nothing may land there.
+      const elsewhere = join(r.root, 'elsewhere');
+      mkdirSync(join(elsewhere, 'sub'), { recursive: true });
+      const env = { ...process.env, OLDPWD: elsewhere, CDPATH: elsewhere };
+      for (const name of ['-h', '-d/-h', '-/x', 'sub/x']) {
+        const run = spawnSync(shell, [join(r.repo, 'web/build.sh'), name], { encoding: 'utf8', cwd: outs, env });
+        assert.equal(run.status, 0, `${shell} ${name}: ${run.stderr}`);
+        assert.ok(existsSync(join(outs, name, MARKER)) && existsSync(join(outs, name, 'index.html')), `${shell} ${name} lands in outs/${name}`);
+      }
+      assert.deepEqual(readdirSync(elsewhere), ['sub'], shell);
+      assert.deepEqual(readdirSync(join(elsewhere, 'sub')), [], shell);
+    } finally { r.done(); }
+  }
+  assert.ok(SHELLS.length >= 1);
+});
+
+test('an unreadable folder is not taken for an empty one, and a stray marker never sets off a search below the folder\'s top', () => {
+  const r = rig();
+  const locked = join(r.root, 'locked');
+  try {
+    mkdirSync(locked);
+    writeFileSync(join(locked, 'keep.txt'), 'x');
+    chmodSync(locked, 0o000);
+    const run = r.build(locked);
+    chmodSync(locked, 0o755);
+    assert.equal(run.status, 1);
+    assert.match(run.stderr, /could not read .*locked: not removing it/);
+    assert.equal(readFileSync(join(locked, 'keep.txt'), 'utf8'), 'x');
+    // A marker at the top of a big folder (a home folder) that holds other things is refused from its top alone: no walk below it.
+    const stray = join(r.root, 'stray');
+    mkdirSync(join(stray, 'deep/deeper'), { recursive: true });
+    writeFileSync(join(stray, MARKER), '');
+    writeFileSync(join(stray, 'notes.txt'), 'mine');
+    const bin = join(r.root, 'bin');
+    const log = join(r.root, 'find.log');
+    mkdirSync(bin);
+    writeFileSync(join(bin, 'find'), `#!/bin/sh\nprintf '%s\\n' "$*" >> "${log}"\nexec /usr/bin/find "$@"\n`);
+    chmodSync(join(bin, 'find'), 0o755);
+    const walk = spawnSync('/bin/bash', [join(r.repo, 'web/build.sh'), stray], { encoding: 'utf8', env: { ...process.env, PATH: `${bin}:${process.env.PATH}` } });
+    assert.equal(walk.status, 1);
+    assert.match(walk.stderr, /holds what a build does not write: deep notes\.txt/);
+    const finds = readFileSync(log, 'utf8');
+    assert.match(finds, /-type f/, 'the shim saw the searches of viewer_files');
+    assert.ok(!finds.includes(stray), `no search of the folder itself:\n${finds}`);
+  } finally {
+    if (existsSync(locked)) chmodSync(locked, 0o755);
+    r.done();
+  }
+});
+
+test('the top-level names a rebuild accepts are the ones this build writes: a name the viewer no longer ships is refused', () => {
+  const r = rig();
+  try {
+    writeFileSync(join(r.viewer, 'favicon.svg'), '<svg/>');
+    const outs = join(r.root, 'outs');
+    mkdirSync(outs);
+    const one = join(outs, 'one');
+    assert.equal(r.build(one).status, 0);
+    assert.ok(existsSync(join(one, 'favicon.svg')));
+    assert.equal(r.build(one).status, 0, 'a name the build writes is accepted');
+    writeFileSync(join(one, 'favicon.png'), 'from an older viewer'); // the viewer has no favicon.png
+    const run = r.build(one);
+    assert.equal(run.status, 1);
+    assert.match(run.stderr, /holds what a build does not write: favicon\.png/);
+    assert.equal(readFileSync(join(one, 'favicon.png'), 'utf8'), 'from an older viewer');
+  } finally { r.done(); }
+});
+
+test('a marker that is a link does not make a folder a build', () => {
+  const r = rig();
+  try {
+    const outs = join(r.root, 'outs');
+    mkdirSync(outs);
+    const one = join(outs, 'one');
+    assert.equal(r.build(one).status, 0);
+    rmSync(join(one, MARKER));
+    writeFileSync(join(outs, 'a-marker'), '');
+    symlinkSync('../a-marker', join(one, MARKER));
+    const run = r.build(one);
+    assert.equal(run.status, 1);
+    assert.match(run.stderr, /not an earlier build of the viewer \(no \.viewer-build\)/);
+    assert.ok(existsSync(join(one, 'index.html')));
+  } finally { r.done(); }
+});
+
+test('the cut trailing slash holds on its own: a file named with a slash', () => {
+  const r = rig();
+  try {
+    const outs = join(r.root, 'outs');
+    mkdirSync(outs);
+    // Only the cut slash sees this one: test -e is false for "file/", so the file would pass for a missing folder and be removed.
+    const file = join(outs, 'file');
+    writeFileSync(file, 'keep');
+    const slashed = r.build(`${file}/`);
+    assert.equal(slashed.status, 1);
+    assert.match(slashed.stderr, /is not a folder/);
+    assert.equal(readFileSync(file, 'utf8'), 'keep');
+  } finally { r.done(); }
+});
+
+test('the link check on the path the build works on holds on its own: a link reached through ..', () => {
+  const r = rig();
+  try {
+    const outs = join(r.root, 'outs');
+    mkdirSync(outs);
+    // Only the check of the path the build works on sees this one: the shell reads sym/../link as outs/link (the link), the kernel
+    // as outs/deep/link, where there is nothing.
+    const one = join(outs, 'one');
+    assert.equal(r.build(one).status, 0);
+    mkdirSync(join(outs, 'deep/inner'), { recursive: true });
+    symlinkSync('deep/inner', join(outs, 'sym'));
+    symlinkSync('one', join(outs, 'link'));
+    const through = r.build(`${outs}/sym/../link`);
+    assert.equal(through.status, 1);
+    assert.match(through.stderr, /is a link: name the folder itself/);
+    assert.ok(lstatSync(join(outs, 'link')).isSymbolicLink(), 'the link is still a link');
+    assert.ok(existsSync(join(one, 'index.html')));
+  } finally { r.done(); }
+});
+
+test('a leading // (which pwd -P keeps) on the script or on out does not get past the viewer check', () => {
+  const r = rig();
+  try {
+    const script = join(r.repo, 'web/build.sh');
+    for (const [argv, label] of [[[`/${script}`, r.viewer], 'the script named with //'], [[script, `/${r.viewer}`], 'out named with //']]) {
+      const run = spawnSync('/bin/bash', argv, { encoding: 'utf8' });
+      assert.equal(run.status, 1, label);
+      assert.match(run.stderr, /is the viewer or inside it/, `${label}: ${run.stderr}`);
+    }
+    assert.ok(existsSync(join(r.viewer, 'index.html')));
+  } finally { r.done(); }
+});
+
+test('a file reached through .. is not a folder either: it is kept', () => {
+  const r = rig();
+  try {
+    const outs = join(r.root, 'outs');
+    mkdirSync(join(outs, 'deep/inner'), { recursive: true });
+    symlinkSync('deep/inner', join(outs, 'sym'));
+    writeFileSync(join(outs, 'precious.txt'), 'keep');
+    // The kernel reads sym/../precious.txt as outs/deep/precious.txt (nothing there), the shell as outs/precious.txt.
+    const run = r.build(`${outs}/sym/../precious.txt`);
+    assert.equal(run.status, 1);
+    assert.match(run.stderr, /is not a folder/);
+    assert.equal(readFileSync(join(outs, 'precious.txt'), 'utf8'), 'keep');
+  } finally { r.done(); }
+});
+
+test('a folder below the build that the search for a .git cannot read stops the build', () => {
+  const r = rig();
+  const locked = join(r.root, 'outs/one/app/locked');
+  try {
+    const one = join(r.root, 'outs/one');
+    mkdirSync(join(r.root, 'outs'));
+    assert.equal(r.build(one).status, 0);
+    mkdirSync(join(locked, '.git'), { recursive: true });
+    chmodSync(locked, 0o333); // write and search, no read: find cannot list it, so cannot tell whether a .git is there
+    const run = r.build(one);
+    chmodSync(locked, 0o755);
+    assert.equal(run.status, 1);
+    assert.match(run.stderr, /could not read all of .*one: not removing it/);
+    assert.ok(existsSync(join(one, 'index.html')) && existsSync(join(locked, '.git')), 'nothing was removed');
+  } finally {
+    if (existsSync(locked)) chmodSync(locked, 0o755);
+    r.done();
+  }
 });
 
 test('a lib that does not resolve, or a package that is not there, stops the build before an earlier build is removed', () => {
