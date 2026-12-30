@@ -676,6 +676,7 @@ fn the_share_service_goes_through_the_hosts_socket_with_the_claim_the_engine_add
     assert_eq!(sent.len(), 1);
     assert_eq!((sent[0].method, sent[0].url.as_str()), (m::HttpMethod::Delete, format!("https://share.example/api/owner/shares/{}", id.hex()).as_str()));
     assert!(sent[0].headers.iter().any(|h| h.name == "X-Gallery-Owner" && h.value == owner), "the engine's gateway added the claim");
+    assert!(!format!("{:?}", sent[0]).contains(&owner), "a request's Debug never shows the claim");
 }
 
 #[test]
