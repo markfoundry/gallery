@@ -12,6 +12,7 @@ import android.system.OsConstants
 import com.markfoundry.gallery.vault.BiometricCipher
 import com.markfoundry.gallery.vault.BiometricKeys
 import com.markfoundry.gallery.vault.DeviceKey
+import com.markfoundry.gallery.vault.DeviceKeyChoice
 import com.markfoundry.gallery.vault.Durability
 import com.markfoundry.gallery.vault.KeyUnavailableException
 import com.markfoundry.gallery.vault.VaultClock
@@ -28,6 +29,7 @@ import javax.crypto.spec.GCMParameterSpec
 private const val KEYSTORE = "AndroidKeyStore"
 private const val GCM = "AES/GCM/NoPadding"
 private const val NONCE = 12
+private val SEAL_LOCK = Any()
 
 private fun keyStore(): KeyStore = KeyStore.getInstance(KEYSTORE).apply { load(null) }
 
@@ -43,7 +45,15 @@ private fun generate(spec: KeyGenParameterSpec): SecretKey =
 /** AES-256-GCM in the Android Keystore (TEE), usable without authentication, never leaving the hardware. */
 internal class KeystoreDeviceKey(private val alias: String = "photos_vault_device") : DeviceKey {
     override fun seal(plain: ByteArray, ad: ByteArray): ByteArray {
-        val key = keyStore().getKey(alias, null) as? SecretKey ?: generate(aesSpec(alias).build())
+        // One check-and-make at a time: two first seals must not each make a key, the second would orphan what the first sealed (DeviceKeyChoice).
+        val key = synchronized(SEAL_LOCK) {
+            val store = keyStore()
+            DeviceKeyChoice.forSealing(
+                hasAlias = { store.containsAlias(alias) },
+                read = { store.getKey(alias, null) as? SecretKey },
+                make = { generate(aesSpec(alias).build()) },
+            )
+        }
         val cipher = Cipher.getInstance(GCM)
         cipher.init(Cipher.ENCRYPT_MODE, key)
         cipher.updateAAD(ad)
