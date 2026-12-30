@@ -453,7 +453,8 @@ def path_map_problems(m, export, path_map, at_ref, ref):
             other = owner.get(to_new.get(old, old))
             if other is None:
                 problems.append(f"{row.label()}: old globs reach {old}, which is not a file of the package "
-                                "(it stays in the app, or it is gone): exclude it with !")
+                                "(it stays in the app, it is gone, or its move is missing from the path map): "
+                                "exclude it with !, or add its move to the path map")
             elif other is not row:
                 problems.append(f"{row.label()}: old globs reach {old}, a file of line {other.line}")
     return problems
@@ -555,14 +556,19 @@ def staged(dest):
     return {os.fsdecode(p) for p in raw.split(b"\0") if p}
 
 
-def build(m, export, dest, identity_repo):
-    rows = m.rows
+def check_resolved(rows):
+    """build and prove read only the file that dates --out wrote: every row dated, dates never backwards."""
     bad = [r.label() for r in rows if not parse_date(r.when)]
     if bad:
         raise Fail(2, ["rows without a resolved date (run dates --out first):"] + bad)
     for a, b in zip(rows, rows[1:]):
         if parse_date(b.when) < parse_date(a.when):
             raise Fail(2, f"dates go backwards at {b.label()} (run dates --out first)")
+
+
+def build(m, export, dest, identity_repo):
+    rows = m.rows
+    check_resolved(rows)
     name, email = identity(identity_repo)
     for k in IDENT_ENV:
         want = email if k.endswith("EMAIL") else name
@@ -663,6 +669,7 @@ def objects_dir(repo):
 
 
 def prove(m, export, where, identity_repo, old_repo, ref):
+    check_resolved(m.rows)
     name, email = identity(identity_repo)
     tree, problems = coverage(m, export)
     if problems:

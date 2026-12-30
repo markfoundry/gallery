@@ -559,6 +559,11 @@ class Built(unittest.TestCase):
         self.assertEqual(code, 2)
         self.assertIn("--old-repo", text)
 
+    def test_prove_needs_the_resolved_manifest(self):
+        code, text = self.prove(manifest=FX.manifest)
+        self.assertEqual(code, 2, text)
+        self.assertIn("rows without a resolved date", text)
+
     def test_the_build_passes_and_the_hook_stays_silent(self):
         code, text = self.log
         self.assertEqual(code, 0, text)
