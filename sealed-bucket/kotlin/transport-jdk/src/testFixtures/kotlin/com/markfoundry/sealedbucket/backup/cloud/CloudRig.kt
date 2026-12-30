@@ -78,8 +78,14 @@ class CloudRig(val dir: File, val server: FakeS3Server = FakeS3Server(), val pre
         contents: ContentSource? = contents(),
         /** When the cloud library last saw files no segment names, as the phone reads it from the library's saved list (`Repository.backupTarget`). */
         unlistedAt: () -> Long = { 0L },
+        /** Not given, as a phone does not give it: the target's own default (a file is never skipped against an entry made again from a block). */
+        readBackHolders: Boolean? = null,
     ): BucketBackupTarget {
         val state = state()
+        if (readBackHolders != null) return BucketBackupTarget(
+            s3, keys, code, index(s3, state), state, thumbnails, isPrivate, CloudDestination("127.0.0.1", server.bucket, prefix), { nowMs }, flushEvery, adoptAtMost, uploads, contents,
+            unlistedAt = unlistedAt, readBackHolders = readBackHolders,
+        )
         return BucketBackupTarget(
             s3, keys, code, index(s3, state), state, thumbnails, isPrivate, CloudDestination("127.0.0.1", server.bucket, prefix), { nowMs }, flushEvery, adoptAtMost, uploads, contents,
             unlistedAt = unlistedAt,

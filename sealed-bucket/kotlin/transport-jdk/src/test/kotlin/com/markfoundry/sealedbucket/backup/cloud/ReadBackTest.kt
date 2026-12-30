@@ -36,7 +36,7 @@ class ReadBackTest {
 
     private fun engine(target: KeyedTarget) = BackupEngine(target, ledger, phone, BackupArrangement.BY_DATE, ZoneId.of("UTC")) { clock++ }
 
-    private fun skipping() = rig.target(contents = rig.contents())
+    private fun skipping(readBack: Boolean? = true) = rig.target(contents = rig.contents(), readBackHolders = readBack)
 
     private fun sha(bytes: ByteArray) = CloudKeys.hex(MessageDigest.getInstance("SHA-256").digest(bytes))
 
@@ -63,6 +63,26 @@ class ReadBackTest {
 
     /** Ranged reads of an original past its head: a read-back's. */
     private fun chunkReads(id: String) = rig.server.requests("GET", "o/$id").filter { it.headers["range"]?.startsWith("bytes=0-") == false }
+
+    @Test
+    fun asAPhoneHasItAFileIsNeverSkippedAgainstARebuiltEntryItIsUploadedAndGetsAFullEntryWithItsHash() {
+        val early = (1L..2L).map { phone.add(it, size = 900 + it.toInt()) }
+        engine(skipping(readBack = null)).run(early)
+        val late = listOf(phone.add(4, size = 777))
+        engine(skipping(readBack = null)).run(early + late)
+        loseTheNewestSegmentAndRebuild(early + late)
+        rig.server.requests.clear()
+        val next = (early + late).map(::touched)
+        val result = engine(skipping(readBack = null)).run(next)
+        assertEquals("the one whose entry was rebuilt is sent again", 1, result.copied)
+        assertEquals(2, result.duplicates)
+        assertEquals("nothing is read back", 0, chunkReads(rig.idOf(late[0])).size)
+        // What the ledger names for it is an object with a full entry and a hash: one a later check of the copy can vouch for.
+        val held = ledger.records(rig.targetId).getValue(late[0].key).destPath.removePrefix("o/")
+        val entry = rig.indexEntries().last { it.id == held }
+        assertEquals(false, entry.rebuilt)
+        assertEquals(sha(phone.content(late[0].mediaId)), entry.sha256)
+    }
 
     @Test
     fun aFileWhoseEntryWasRebuiltIsNotUploadedAgainWhenItsTimeChangesAndTheListLearnsItsHash() {

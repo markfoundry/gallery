@@ -59,6 +59,12 @@ class BucketBackupTarget(
      * bucket, which writes their entries, is then due in this run and does not wait for its seven days.
      */
     private val unlistedAt: () -> Long = { 0L },
+    /**
+     * Whether a file may be skipped as a copy of an object whose entry was made again from its block, after that object is read back and hashed
+     * ([readBack]). **Off**: such a file is uploaded under its own id and gets a full entry, as before. On saves the upload, and leaves the file
+     * held only by an entry marked rebuilt, which "Free up space" never vouches for (spec/LIBRARY_CHECK.md section 4).
+     */
+    private val readBackHolders: Boolean = false,
 ) : KeyedTarget {
     override val id: String = BackupTargetIds.cloud(destination.host, destination.bucket, destination.prefix)
 
@@ -449,7 +455,7 @@ class BucketBackupTarget(
             // An entry with no hash (made again from an object's block, or written for a file found again) says nothing of its bytes. One of exactly
             // this size may hold them: it is read back, checked chunk by chunk and hashed, which costs a download of the size of the upload it may
             // save, and the list is told what it holds, so no run reads it again.
-            if (size in 1..READ_BACK_MAX) {
+            if (readBackHolders && size in 1..READ_BACK_MAX) {
                 for (hex in byContent?.unhashed(size).orEmpty().take(READ_BACK_TRIES)) {
                     if (hex in lostIds || hex in written) continue
                     val holds = learned[hex] ?: guarded { readBack(hex, size) }?.also { learned[hex] = it } ?: continue
