@@ -1,0 +1,109 @@
+package com.markfoundry.gallery.backup.selected
+
+import androidx.work.NetworkType
+import com.markfoundry.gallery.SourceScan
+import com.markfoundry.gallery.backup.BackupScheduler
+import com.markfoundry.gallery.ui.privacy.CoveredPage
+import com.markfoundry.gallery.ui.privacy.PageAction
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/**
+ * How "Back up" for a selection is tied into the backup worker and the screens (docs/BACKUP_SELECTED.md): the pieces that need Android to run are
+ * read as source, as BackupSchedulerTest reads the worker.
+ */
+class SelectedWiringTest {
+    private fun code(path: String) = SourceScan.code(SourceScan.files().first { it.first == path }.second)
+
+    private val worker by lazy { code("backup/BackupWorker.kt") }
+    private val doWork by lazy { worker.substringAfter("override suspend fun doWork()").substringBefore("private suspend fun runBackup()") }
+    private val runBackup by lazy { worker.substringAfter("private suspend fun runBackup()").substringBefore("private fun cancelledByUser()") }
+    private val scheduler by lazy { worker.substringAfter("object BackupScheduler") }
+
+    @Test
+    fun onlyASelectionThatMayUseMobileDataRunsOnAnyNetwork() {
+        assertEquals(NetworkType.UNMETERED, BackupScheduler.constraints(auto = false, cloud = true, chargingOnly = false).requiredNetworkType)
+        val mobile = BackupScheduler.constraints(auto = false, cloud = true, chargingOnly = true, anyNetwork = true)
+        assertEquals(NetworkType.CONNECTED, mobile.requiredNetworkType)
+        assertTrue("the charger rule is the same as for Back up now", mobile.requiresCharging())
+        assertEquals("a drive needs no network either way", NetworkType.NOT_REQUIRED, BackupScheduler.constraints(auto = false, cloud = false, chargingOnly = false, anyNetwork = true).requiredNetworkType)
+        assertTrue("and only the work for the requests that were allowed it asks for any network", scheduler.contains("anyNetwork = selected == SelectedWork.MOBILE"))
+    }
+
+    @Test
+    fun theSelectionsWorkHasNamesOfItsOwnAndIsAppendedNeverReplacingARun() {
+        val names = setOf(
+            BackupScheduler.uniqueFor(auto = false), BackupScheduler.uniqueFor(auto = true),
+            BackupScheduler.uniqueSelected(SelectedWork.WIFI), BackupScheduler.uniqueSelected(SelectedWork.MOBILE),
+            BackupScheduler.selectedRetry(SelectedWork.WIFI), BackupScheduler.selectedRetry(SelectedWork.MOBILE),
+        )
+        assertEquals(6, names.size)
+        assertNotEquals(SelectedWork.kindOf(mobileData = true), SelectedWork.kindOf(mobileData = false))
+        val start = scheduler.substringAfter("fun startSelected(").substringBefore("internal fun uniqueSelected")
+        assertTrue(start.contains("ExistingWorkPolicy.APPEND_OR_REPLACE"))
+        assertTrue("its work carries the tag Stop and the page follow", scheduler.contains("if (selected != null) it.addTag(TAG_SELECTED)") && scheduler.contains(".addTag(TAG)"))
+    }
+
+    @Test
+    fun aSelectionThatFindsARunGoingWaitsItsTurnAndIsNotDropped() {
+        val busy = doWork.substringAfter("if (!BackupRunning.global.tryEnter())").substringBefore("try {")
+        assertTrue(busy.contains("if (SelectedWork.isSelected(inputData))"))
+        assertTrue(busy.substringAfter("SelectedWork.isSelected(inputData)").substringBefore("}").contains("Result.retry()"))
+        assertTrue("one run at a time, for a selection too: it enters the same latch", doWork.contains("BackupRunning.global.tryEnter()"))
+    }
+
+    @Test
+    fun theWorkerRunsTheSetThroughTheSameEngineTargetAndLedgerAsEveryRun() {
+        assertTrue(runBackup.contains("val picked = SelectedWork.runFor(app, inputData,"))
+        assertTrue("work with nothing waiting leaves no trace", runBackup.contains("if (picked != null && picked.isEmpty()) return Result.success()"))
+        assertTrue(
+            "the set's files in place of the folders', and the Vault hold for both",
+            runBackup.contains("(if (picked != null) SelectedWork.sources(picked, config, items, vaultDir, BackupStores.ledger(app)) else BackupPreflight.sources(config, items, vaultDir)) ?: run {"),
+        )
+        assertEquals("one engine for both kinds of run", 1, Regex("BackupEngine\\(").findAll(runBackup).count())
+        assertTrue(runBackup.contains("BackupEngine(target, picked?.ledger(BackupStores.ledger(app)) ?: BackupStores.ledger(app), MediaStoreReader(app), config.arrangement)"))
+        assertTrue("the set is told how the run ended, right after it", runBackup.substringAfter("engine.run(").substringBefore("val changed =").contains("picked?.ended(result, keyed?.let { it::isThere } ?: DrivePresence(target)::isThere)"))
+        assertTrue("its ending is saved and shown as any run's", runBackup.contains("ended(result, free)"))
+    }
+
+    @Test
+    fun aSelectionsRetryIsWorkForTheSelectionAgainNeverARunOverTheFolders() {
+        assertTrue(runBackup.contains("if (picked != null) BackupScheduler.retrySelectedIn(app, inputData, minutes, targetId, cancelsAtStart) else"))
+        val retry = scheduler.substringAfter("internal fun retrySelectedIn(").substringBefore("\n    }\n")
+        assertTrue(retry.contains("retryGate.enqueue(cancelsSeen, forTarget"))
+        assertTrue(retry.contains("selectedRetry(kind), ExistingWorkPolicy.REPLACE") && retry.contains("selected = kind"))
+        val cancel = scheduler.substringAfter("fun cancelRetries(").substringBefore("\n    }\n")
+        assertTrue("a change of destination cancels it too", cancel.contains("wm.cancelUniqueWork(selectedRetry(kind))"))
+    }
+
+    @Test
+    fun theWorkerIsHandedTheVaultHoldBeforeTheSet() {
+        val seam = code("backup/selected/SelectedBackups.kt").substringAfter("fun sources(run: SelectedRun")
+        assertTrue(seam.contains("if (VaultImportHold.isOpen(vaultDir)) null else run.sources(items, config.folderOnThisPhone, ledger)"))
+    }
+
+    @Test
+    fun aCoveredViewerPageDoesNotOfferBackUp() {
+        assertFalse(CoveredPage.offers(PageAction.BACK_UP, covered = true))
+        assertTrue(CoveredPage.offers(PageAction.BACK_UP, covered = false))
+        val viewer = code("ui/viewer/ViewerScreen.kt")
+        assertTrue(viewer.contains("if (onBackUp != null && item.id >= 0 && item.source == null && CoveredPage.offers(PageAction.BACK_UP, covered))"))
+        assertTrue("an item in the Trash has no Back up", viewer.substringAfter("private fun moreMenu(").substringBefore("return buildList").contains("if (item.expiresSec > 0)"))
+    }
+
+    @Test
+    fun theSelectionBarAndTheBackUpPageUseTheSameWords() {
+        val bar = code("ui/components/SelectionBar.kt")
+        assertTrue(bar.contains("MenuAction(SelectedText.MENU, Icons.Outlined.Backup)") && bar.contains("backUp(selection.selected(items))"))
+        val page = code("ui/backup/BackupEntry.kt")
+        assertTrue(page.contains("SelectedText.card(selected, it, running = work.selectedRunning, queued = work.active && !work.selectedRunning)"))
+        assertTrue(page.contains("if (failed) SelectedBackups.retry(context) else SelectedBackups.resume(context)"))
+        assertTrue(page.contains("BannerAction(SelectedText.FORGET) { scope.launch(Dispatchers.IO) { SelectedBackups.forget(context) } }"))
+        val host = code("ui/backup/BackUpSelected.kt")
+        assertTrue("the snackbar links to the Back up page", host.contains("say(SelectedText.started(plan), open = true)") && host.contains("if (r == SnackbarResult.ActionPerformed) openBackup()"))
+        assertTrue("mobile data is asked in a dialog, once, and nothing else is", host.contains("is AskPlan.MobileData -> asking = Asking(chosen, covered, plan.sorted)") && Regex("AlertDialog\\(").findAll(host).count() == 1)
+    }
+}

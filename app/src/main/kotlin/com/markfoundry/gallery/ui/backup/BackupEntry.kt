@@ -89,6 +89,9 @@ import com.markfoundry.sealedbucket.backup.BackupTargetIds
 import com.markfoundry.gallery.backup.BackupWorkState
 import com.markfoundry.gallery.backup.SafBackupTarget
 import com.markfoundry.gallery.backup.cloud.CloudSession
+import com.markfoundry.gallery.backup.selected.SelectedBackups
+import com.markfoundry.gallery.backup.selected.SelectedSet
+import com.markfoundry.gallery.backup.selected.SelectedText
 import com.markfoundry.gallery.backup.cloud.CloudStores
 import com.markfoundry.gallery.backup.cloud.ShareStores
 import com.markfoundry.sealedbucket.backup.cloud.library.RestoreStatus
@@ -321,6 +324,8 @@ private fun BackupPage(
         }
     }
     val start = rememberStartBackup()
+    // The selections that were asked to be backed up and are not finished (docs/BACKUP_SELECTED.md); read off the main thread.
+    val selected by produceState(SelectedSet(), context) { withContext(Dispatchers.IO) { SelectedBackups.store(context) }.set.collect { value = it } }
 
     val scroll = TopAppBarDefaults.pinnedScrollBehavior()
     Scaffold(
@@ -356,6 +361,28 @@ private fun BackupPage(
                         },
                         onStop = { BackupScheduler.stop(context) },
                     )
+                }
+                val selectedCard = targetId?.let { SelectedText.card(selected, it, running = work.selectedRunning, queued = work.active && !work.selectedRunning) }
+                if (selectedCard != null) {
+                    item(key = "selected") {
+                        val failed = selectedCard.action == SelectedText.RETRY
+                        Banner(
+                            text = SelectedText.CARD_TITLE + ". " + selectedCard.line,
+                            icon = if (failed) Icons.Outlined.FolderOff else Icons.Outlined.Info,
+                            tone = if (failed) BannerTone.WARNING else BannerTone.INFO,
+                            // While it runs or waits its turn the main card's Stop is the only button; after a Stop or a failure it is started again, or taken off the list.
+                            actions = selectedCard.action?.let { action ->
+                                listOf(
+                                    if (start.restoring) BannerAction.disabled(action) else BannerAction(action) {
+                                        haptics.perform(HapticFeedbackType.Confirm)
+                                        scope.launch(Dispatchers.IO) { if (failed) SelectedBackups.retry(context) else SelectedBackups.resume(context) }
+                                    },
+                                    BannerAction(SelectedText.FORGET) { scope.launch(Dispatchers.IO) { SelectedBackups.forget(context) } },
+                                )
+                            }.orEmpty(),
+                            modifier = Modifier.padding(top = Spacing.s),
+                        )
+                    }
                 }
                 if (restore != null && restoreNow.status != RestoreStatus.IDLE) {
                     item(key = "restore") {

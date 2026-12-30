@@ -97,6 +97,9 @@ import com.markfoundry.gallery.ui.albums.AlbumDetailScreen
 import com.markfoundry.gallery.ui.albums.AlbumHubSheets
 import com.markfoundry.gallery.ui.albums.AllAlbumsScreen
 import com.markfoundry.gallery.ui.albums.LocalAlbumHub
+import com.markfoundry.gallery.ui.backup.BackUpSelectedDialogs
+import com.markfoundry.gallery.ui.backup.LocalBackUpSelected
+import com.markfoundry.gallery.ui.backup.rememberBackUpSelected
 import com.markfoundry.gallery.ui.albums.rememberAlbumHub
 import com.markfoundry.gallery.ui.albums.CollectionScreen
 import com.markfoundry.gallery.ui.albums.HiddenAlbumsScreen
@@ -331,6 +334,8 @@ fun AppRoot(
     )
     // albums3: the user's own albums, and Add to album / Move and Copy to folder for every screen.
     val albumHub = rememberAlbumHub(vm, actions, messages)
+    // "Back up" for a selection or the viewer's item: one line in the shell's snackbar, with the way to the Back up page.
+    val backUpSelected = rememberBackUpSelected(vm, messages, onOpenBackup = { nav.navigate(Route.BACKUP) { launchSingleTop = true } })
     rememberTagReconcile(vm) // tags: keeps tags with their photos after a rebuilt library, forgets what has been gone 30 days
     val backStack by nav.currentBackStackEntryAsState()
     val route = backStack?.destination?.route
@@ -499,6 +504,7 @@ fun AppRoot(
                     LocalTabReselects provides reselects,
                     LocalOpenSettings provides if (rail) null else openSettings,
                     LocalAlbumHub provides albumHub, // albums3
+                    LocalBackUpSelected provides backUpSelected,
                     LocalTourTargets provides tourTargets,
                 ) {
                     val fullScreen = route in Route.fullScreen
@@ -567,6 +573,7 @@ fun AppRoot(
                                 above = { SnackbarHost(messages, Modifier.padding(bottom = Spacing.sm)) },
                             )
                             AlbumHubSheets(albumHub, vm) // albums3
+                            BackUpSelectedDialogs(backUpSelected)
                         }
                     }
                 }
