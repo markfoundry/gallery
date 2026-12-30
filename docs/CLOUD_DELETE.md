@@ -2,6 +2,8 @@
 
 Written 30 Dec 2026 (branch `feat/delete-spec`), revised the same night after a review. This is the spec that deleting from a bucket backup is built to.
 The format 2 readers (the viewer, the iPhone core, Rust) are being built on their own branches; none is on the trunk yet, and nothing that writes a tombstone is built.
+Free up space for the bucket (F1, section 11) is built on branch `feat/free-up-bucket`, in Kotlin through the cloud package's facade (`CopyCheck`), against today's version 1
+index: it writes nothing to the bucket, reads no tombstone and pauses on any line of a newer format (a tombstone line is one), so "Deleted from backup" is not reached yet.
 It adds to the version 1 format of [CLOUD_BACKUP.md](CLOUD_BACKUP.md) and changes none of its bytes: a bucket nobody deletes from stays a version 1 bucket.
 The owner's decisions D1 to D13 (section 17) are settled; section 17 also keeps the questions this spec raised, each with where it is now answered.
 
@@ -19,8 +21,9 @@ Plaintext vectors for the line, view, writer and marker rules are in `vectors/li
 
 - Deleting a photo on the phone moves the file to the system Trash. **The bucket is never touched** (CLOUD_BACKUP.md section 9: "Version 1 never deletes from the bucket").
 - The bucket is add-only: `S3Client.delete` has no caller, `BucketBackupTarget.delete` answers false, and nothing is ever removed from the index (CLOUD_BACKUP.md section 5).
-- Free up space refuses a bucket as its destination (`FreeUpRefusal.CLOUD_DESTINATION`).
-- So today "delete from the phone only" exists, and "delete from the backup" and "free up space for the bucket" do not.
+- Free up space refused a bucket as its destination (`FreeUpRefusal.CLOUD_DESTINATION`) until F1 (section 11, branch `feat/free-up-bucket`); that value now means a
+  bucket whose saved settings or key cannot be used now.
+- So "delete from the phone only" exists, "free up space for the bucket" exists on that branch, and "delete from the backup" does not.
 - A version 1 reader **skips** a line whose `v` is above 1 (not damage). The Kotlin core, the iPhone core and the viewer **refuse the whole bucket** when `repo.json`
   says a `gcb` above 1, before they read the index or write anything; Rust has no marker reader at all before format 2. Format 2 is built on that refusal (section 4).
 
@@ -467,6 +470,18 @@ F1 reuses the drive's Free up space engine (store, states, Trash, Put them back,
 - Entries with no checksum (found again after a lost ledger) are kept, with the reason shown, until "Check by downloading" exists (D11, stage 9). The verification level is the
   hash against the index entry plus a head read of the object; a full download is an optional later check (D4).
 
+**As built** (branch `feat/free-up-bucket`; the app's side is in docs/FREE_UP_SPACE.md section 14):
+- The package's half is `backup/cloud/library/CopyCheck.kt`: `Repository.copyCheck` opens a read-only session (the gate on an unmetered network, the marker, `k`, then every
+  segment fetched now, no cache), `verify` per object (guards 3 to 6), `look` before and after a batch; `copyCheckRefusal` asks only the marker and `k`. The app names the
+  package in one file, `freeup/BucketCopies.kt`, behind `BucketSession`; `BucketCopyReader` is the second `CopyReader`.
+- A missing or damaged `repo.json` or `k` pauses F1 too ("your backup's own files in the bucket are missing or damaged"), not only one of a newer format.
+- The drive's rule that a copy must be a day old (`COPY_JUST_WRITTEN`) is not applied to a bucket: its copy is never read back from the phone's memory. "Back up again" is not
+  offered: an unchanged file's object has the same name.
+- A file whose ledger row is of another size or time is kept as "Changed since it was backed up"; one with no row as "Not backed up yet".
+- The look after a batch files a photo whose object is gone or whose live entry changed under the move's `<move>/gone` batch; the journal counts them, so "Put them back"
+  for exactly those is offered on every page until they are back, after a restart too.
+- The Trash screen's permanent delete note does not look at the bucket (the drive's does): it says when each copy was checked.
+
 ## 12. The guards
 
 ### 12.1 F1 removes a local file only when all of these hold
@@ -616,7 +631,7 @@ Each line here fails if the behaviour is removed, and each layer is mutated once
 | Name guard | the erase function can only make `o/<64 hex>` and `t/<64 hex>` under the prefix; one caller | add a second caller |
 | Engine | a phone with no rows uploads none of the held or due files (`Removed`); a removed file is not planned, an edited one is; another phone's tombstone settles the row and uploads nothing; another phone's put back brings the row back to `copied`; an index that cannot be fetched uploads nothing, a damaged one does not stop the run; a held id is not adopted, not lost, not a holder | read `Removed` as "not there" |
 | Ledger | an upgrade from the shipped schema keeps every row; `markRemoved` is atomic; marks and counts ignore `removed` | leave the row in `copied` |
-| F1 | each guard of section 12.1 frees nothing when it fails | remove each guard in turn |
+| F1 | each guard of section 12.1 frees nothing when it fails (`CopyCheckTest`, `BucketCopyReaderTest`, `BucketRulesTest`, `BucketMoverTest`, `BucketEndToEndTest`; nothing in Free up space can write to the bucket: `BucketReadOnlyTest`) | remove each guard in turn (15 plants, docs/FREE_UP_SPACE.md section 14) |
 | Screens | the sheet's numbers, the warnings, the typed count, the queued cards, the banners, due tiles without put back, the empty states, the TalkBack labels | preselect a choice when an item is not on the phone |
 | Readers | the files below (and `repo2/` once it exists); an old parser refuses `repo2/` | flip the tie |
 

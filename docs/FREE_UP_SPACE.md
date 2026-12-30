@@ -2,7 +2,8 @@
 
 Written 27 Dec 2026, branch `feat/freeup` (off `main` 8d8d5957). Free up space removes the phone's copy of a photo or video
 once a checked copy exists on the backup drive (a USB drive, a memory card or a folder the drive backup writes to). It is
-built for the **drive backup only**: nothing here reads a bucket, and the cloud part waits for the cloud branch (design 5.2).
+built for the drive backup first; since 30 Dec (branch `feat/free-up-bucket`) a bucket is a destination too: Free up space for the bucket (F1),
+section 14 here and docs/CLOUD_DELETE.md section 11.
 Paths are under `app/src/main/kotlin/com/markfoundry/gallery/` unless they start with `docs/` or `app/`.
 
 **Status.** The engine and the phone's side are in `freeup/`, with JVM unit tests on fakes, guard tests and a mutation pass
@@ -53,11 +54,11 @@ read-only (`NOT_CONNECTED` otherwise, and when the list could not be read at all
 (`NOT_CONNECTED`, asked once, never listed). So `NOT_CONNECTED` comes after `BACKUP_RUNNING`. `offer` uses the same list
 without the last step and without `NOT_CONNECTED`, so the Choose numbers never wake the drive. A tree from ChromeOS's My files
 (or a drive plugged into a Chromebook) was not seen: refused as `UNKNOWN_STORAGE` if it is not Android's own provider, not
-verified (section 11). A backup to the cloud (after `feat/cloud-backup` merges: no tree, `hasDestination` true) is
-`CLOUD_DESTINATION` first of all ("Free up space works with a drive backup for now"), never `NO_DESTINATION`. A cloud
-Free up space, when one is built, must verify the object each row names (a `HEAD` of the exact length) whatever made the row: a
-row of a file the bucket held already names another file's object (CLOUD_BACKUP.md 13.14, DEDUP.md section 4). It should also
-compare the file's SHA-256 with the `h256` of that object's index entry, as this one compares bytes with the drive's copy. The tree shapes
+verified (section 11). A backup to a bucket (no tree, a cloud target) has its own rules (section 14): without the repository's
+stamp the phone reads for it, it is `CLOUD_DESTINATION` (a bucket whose saved settings or key cannot be used now), never
+`NO_DESTINATION`. As asked here before it was built, F1 verifies the object each row names (its head read now and a `HEAD` of the
+exact length) whatever made the row, since a row of a file the bucket held already names another file's object (CLOUD_BACKUP.md
+13.14, DEDUP.md section 4), and compares the file's SHA-256 with the `h256` of that object's live index entry. The tree shapes
 were read on the emulator (section 10, table 2). The backup's own `BackupConfig.folderOnThisPhone` does not know the `home`
 root either; Free up space refuses it on its own, and the backup side is left as it is (not this branch's file).
 
@@ -890,11 +891,11 @@ Built: **Free up space** (route `freeup`: Choose, Checking, Ready, Moving and th
 failure state of design 2.4), **Freed up** (route `freed`), the **Cleanup card** (`FreeUpToolCard`, above the other tools in
 `OverviewScreen`), and the Settings search words (the existing "Free up space" entry, which opens Cleanup where the card is,
 now also matches backed up, backup, drive, remove and trash; no second entry with the same title) and, since round 5, a row on the
-Back up page (shown for a drive backup only, and since screens round 6 not for a folder on the phone itself or in Android's own
-folders either, where Free up space refuses: `FreeUpRow.shown`). Not built: the "Stop using" warnings. The Cleanup card's own status
+Back up page (shown for a drive backup, and since F1 for a bucket, and since screens round 6 not for a folder on the phone itself or in
+Android's own folders, where Free up space refuses: `FreeUpRow.shown`). Not built: the "Stop using" warnings. The Cleanup card's own status
 wins when it has one (checking, checked, in Trash, offer: `FreeUpText.cardStatus`); when it has none and the backup has no drive,
 `CleanupModel.freeUpLine` (added by fix/ux3, not in `ui/freeup/`) says where things stand: "Needs a drive backup first" for no
-destination or a bucket, "Needs a drive or card, not this phone" for a folder on the phone's own storage (`TreeIds.isPhoneStorage`),
+destination (since F1 a bucket has its own line or none), "Needs a drive or card, not this phone" for a folder on the phone's own storage (`TreeIds.isPhoneStorage`),
 and nothing while the backup is not read yet, rather than something that may be wrong a moment later.
 
 **Layers.** `FreeUpText` has every word. `FreeUpPages.of(ui)` is a pure function from what the engine says to the blocks of a
@@ -1756,3 +1757,67 @@ for the user's own no or Stop, and two harness scenarios that did not reach the 
 was read, not heard), a real drive, a card, a Samsung phone, Android 16, the paused line of a running check (the harness has no scan
 policy), and the card with a drive set up (in the real app there is none). (The Back up page said then that the app "never deletes anything
 from this phone"; round 5 fixed that wording and added the row, below.)
+
+## 14. Free up space for the bucket (F1, branch `feat/free-up-bucket`)
+
+Built 30 Dec 2026 off `main` 9ba97219 to docs/CLOUD_DELETE.md sections 11, 12.1 and 13.2, in Kotlin against today's version 1 cloud code,
+through the cloud package's facade: a later switch of that engine to Rust changes nothing here. It never writes to the bucket.
+
+**Where.** Utilities > Cleanup > Free up space (and the Back up page's row), the same screens and engine as for a drive. With a bucket as the
+destination the refusal page is replaced by the flow; `FreeUpUi.bucket` gives the screens the words of `BucketText` (13.2).
+
+**The pieces.**
+- The package's half, `backup/cloud/library/CopyCheck.kt` (`Repository.copyCheck`, `copyCheckRefusal`): one read-only session that opens on an
+  unmetered network only, reads `repo.json` and `k`, then every index segment fetched now (no cache); `verify` (guards 3 to 6) and `look`.
+- `freeup/BucketCopies.kt`, the only Free up space file that names the cloud package (`BucketReadOnlyTest` holds that): the destination's
+  stamp (`place`, from the saved secrets, no request), the probe for `refusal()` (marker and `k`, no index), and sessions (`open`) behind
+  `BucketSession`. `freeup/BucketCopyReader.kt` is the second `CopyReader`; with `HashedLook` the mover's looks compare the hash too.
+- `FreeUpDestination` of a bucket: the cloud target id and `repo:<repository stamp>`, no tree, no volume (`FreeUpRules.destinationOf`).
+- Refusals, in 13.2's order (`FreeUpRules.bucketRefusalOf`): no consent (from the destination), photo access, photo locations, the Vault,
+  a backup or a restore running, an unmetered network (`BUCKET_OFFLINE`), then the bucket's answer (`BUCKET_WRONG_KEY`, `BUCKET_NEWER_FORMAT`,
+  `BUCKET_OTHER_BACKUP`, `BUCKET_REPOSITORY_DAMAGED`). Damage or a newer line in the list is found when the check's worker opens its session
+  (`BUCKET_LIST_DAMAGED`, kept on the page until Try again, as `NOT_CONNECTED` is).
+- Rules that differ from a drive's: no volume rules, no `COPY_JUST_WRITTEN` (a bucket's copy is not read back from the phone's memory), a
+  file whose row is of another size or time is `CHANGED_SINCE_BACKUP`, an entry without a checksum is `NO_CHECKSUM`, "Back up again" is
+  not offered, and the Trash screen's permanent delete note does not look at the bucket.
+- The move: a session of its own; before each batch the new segments and a `HEAD` of each object with the checked size and hash; after
+  each batch the same look, and a photo whose copy is gone or changed is filed under `<move>/gone` (`FreeUpMover.goneBatchOf`). The journal
+  counts them (`FreeUpSummary.copyGone`), so "Put them back" for exactly those (`FreeUpAction.PUT_BACK_GONE`) is offered on every page, after
+  a restart too, and the page does not invite emptying Trash while they stand.
+
+**Tests.** `CopyCheckTest` (cloudcore-jdk, 34), `BucketCopyReaderTest`, `BucketRulesTest`, `BucketMoverTest`, `BucketEndToEndTest` (the real
+session over a fake bucket on loopback, the real checker and mover over the fake library; the bucket sees GET and HEAD only),
+`BucketReadOnlyTest` (no call in Free up space can put, delete, erase, upload or tombstone), `BucketPagesTest`, `BucketControllerTest`.
+
+**Mutation check** (one plant at a time, run against its tests, then the file written back as it was and its hash compared):
+
+| Guard (12.1) | Plant | Caught by |
+|---|---|---|
+| 1 | a check older than 24 hours is valid | `BucketMoverTest.guard1_...` |
+| 1 | a session of another target or stamp is used | `BucketEndToEndTest.guard1_...` |
+| 1 | no check that the bucket is still current at each batch | `BucketMoverTest.guard1_...` |
+| 2 | a ledger row of another size or time counts | `BucketRulesTest.aFileChangedSinceItsBackup...` |
+| 2 | a generation change during the read is ignored | `BucketCopyReaderTest.guard2...` |
+| 3 | the hash is not compared | `BucketCopyReaderTest.guard3...`, `BucketEndToEndTest` |
+| 3 | a rebuilt entry is accepted | `CopyCheckTest.aRebuiltEntryKeepsThePhotoEvenWithAHash` |
+| 4 | a damaged list is accepted | `CopyCheckTest` (bad line, gap, newer line, endless listing, unreadable segment), `BucketEndToEndTest.guard4_...` |
+| 4 | a marker of a newer format is accepted | `CopyCheckTest.aMarkerOfANewerFormatRefuses` |
+| 5 | no head read | `CopyCheckTest` (block of another id or key, a range answered whole, another length, ...) |
+| 6 | an id in the lost list is accepted | `CopyCheckTest.anObjectTheLastBackupCheckFoundMissingKeepsThePhoto` |
+| 6 | no look before a batch | `BucketMoverTest.guard6_...`, `BucketEndToEndTest` |
+| 6 | no look after a batch | `BucketMoverTest`, `BucketEndToEndTest` |
+| 6 | no `HEAD` in a look | `CopyCheckTest.aLookHeadsEachObjectWithItsExactLength` |
+| 7 | batches over 200 | `BucketMoverTest.guard7_...` |
+
+**Seen on the emulator** (stax_test, Android 15, debug build, no network): the harness screens (`bucket-*` scenarios) in 13.2's words; and
+the real engine over the integration harness's bucket (`CloudIntegHarnessActivity --es probe seed --ez freeup true`, which puts 11 photos on
+the phone, their copies in the harness bucket and the ledger rows, with the clock moved 33 days on so they are old enough): Cleanup's card
+"About 198 KB is in your bucket", Choose "9 items, 198 KB can be checked", the check (6 verified; kept: not the same file, no checksum, not
+backed up yet; changed since it was backed up and not backed up yet at Choose), Move 6 through Android's own Trash dialog, Put them back
+through its Restore dialog; then a second move with every object erased while the dialog was up: "6 of these are no longer in your bucket",
+still offered after Done and opening the screen again, and put back. That walk found "Back up again" in a bucket's kept list and the Trash
+note inviting a delete while copies were gone; both are fixed. Not seen: a real bucket, a real phone, TalkBack speaking.
+
+**Not verified.** Against a real provider (B2, R2, S3): the `HEAD` lengths, ranged reads and listing as each answers them. A large library
+(the whole index is read for every check and every move). The check on a metered network that turns unmetered mid-run.
+
