@@ -1,0 +1,188 @@
+# Putting the Rust engine into the app (W0 plan)
+
+The Rust engine (`rust/engine`, docs/RUST_CORE.md) runs setup, backup, the library, restore and sharing over host ports. This page
+is how it replaces the Kotlin engine behind the package's facade, in stages, from the code as it is on `feat/rust-wire` (main
+9ba97219 plus `feat/rust-e1`). Anything not checked in code or measured says UNVERIFIED.
+
+Owner's rules this plan keeps: Rust is the long-term home of the cloud core; each stage ships on for everyone (no flag, no switch);
+**backup, restore and the restore queue card switch together** (RUST_CORE.md section 11, shipping rule); format v1 stays frozen and
+byte compatible; Google Drive comes later as a Rust door in the same package.
+
+## 1. Where W0 leaves it
+
+- `feat/rust-wire` = main + `feat/rust-e1` (the engine, `gcb-ffi`'s `engine_ports`, the five streams, reviews A and B). The
+  bindings are regenerated: `gcb_ffi.kt` has the 18 port traits, `Cancel`, `RunGuard` and `run_idle` (16,288 lines, was 3,950).
+- **No production path calls the engine, and none can yet.** No exported function or constructor takes a port: the ffi crate
+  exports the port traits and records, but not the facade (`Repository`, `BucketSetup`, `LibraryVisit`, `RestoreJob`,
+  `ShareLinks`), and nothing returns a `RunGuard` (`try_enter_run` is on the Rust `Repository`, which is not exported). Zero
+  Kotlin sources use any of the 136 new generated names. **Exporting the facade is the first piece of W1** (section 6).
+- `cloudcore-rust/build.gradle.kts` now lists `rust/engine` as an input of the library (before, an engine change left the
+  library stale under fresh bindings; `RustNativeBuildTest` guards it).
+
+## 2. The ports and who implements them
+
+All ports are synchronous, `Send + Sync`, owned values in and out (RUST_CORE.md section 3). The mirror trait is `XPort` in
+`com.markfoundry.sealedbucket.ffi`. "Adapter" = a small Kotlin class in the package that turns today's Kotlin interface into the
+port, so the app's own classes do not change.
+
+| Port (ffi) | Engine use | Kotlin today | W-stage, what to write |
+|---|---|---|---|
+| `TransportPort`, `TransportsPort` | every bucket and share request (already signed by the engine's gateway) | `JdkTransport` (`cloudcore-jdk`, a `BucketTransport`) | W1: adapter over `JdkTransport` only. NOT over `BucketGateway`: the engine's `bucket::gateway` signs and applies `BucketPolicy` itself. Must honour `max_body` (read at most n body bytes, never fail on length), follow no 3xx, map `RequestStopped` to `NetworkError.Stopped`, 4 KiB error body. One transport per `open()`. |
+| `ConsentPort` | before every request, and when a run, session or list is made | `BucketConsent` lambda in `CloudSession.repository` | W1: adapter |
+| `ClockPort` | `now_ms`, back-off waits | `System.currentTimeMillis`, `Thread.sleep` | W1: new `SystemClock`. `sleep_ms` must poll `cancel.isCancelled()` (about every 50 ms): `Cancel` has no waiter across the boundary |
+| `RngPort` | every key, salt, code and upload order | `SecureRandom` | W1: new `SecureRng` |
+| `LogPort` | ids, counts, kinds only | `CoreLog` (`AppLog` in the app) | W1: adapter |
+| `StorePort` (two: keep and cache) | secrets, journal, state, saved list, restore queue, share files; thumbnails, originals, saved copies | `Host.keep`, `Host.cache` (`java.io.File`) + `RepoFiles` names | W1: new `FileStore(dir)`: `replace` atomic and durable (temp, fsync, rename), `append` for the journal, `list(prefix)` with size and time, `locate` = canonical absolute path (the restore queue's lock is keyed on it) |
+| `SecretWrapPort` | the secrets file, the share site | `SecretWrap` (`KeystoreDeviceKey` in the app) | W1: adapter; `GeneralSecurityException` = a typed `HostException` |
+| `PlacesPort` | the destination, read at each call | `() -> Destination?` (`CloudStores.config`) | W1: adapter |
+| `LinkSourcePort` | the network now | `() -> Link` (`DeviceLink.now`) | W1: adapter |
+| `LedgerPort` | records, skips, last run, the run's finish (as bytes) | `BackupLedger` (`SqliteBackupLedger`) | W1: adapter; the finish crosses as the bytes of Kotlin's `BackupOutcome.encode`, decoded with `BackupOutcome.decode` |
+| `SourceReaderPort` | a file by range, its stat | `SourceReader` (`MediaStoreReader`, stream based) | W4: adapter that keeps one open stream per source and position (the engine reads forward); a backward read reopens. Up to 4 sources at once |
+| `ThumbnailMakerPort` | one JPEG per file | `ThumbnailMaker` (`AndroidThumbnails`) | W4: adapter |
+| `BackupControlPort`, `RunNotesPort` | the worker's stop, hold, pacer, progress; the run's log notes (`file_ended` by media id) | `BackupControl`, `BackupRunNotes` (`BackupRunLog.notes`) | W4: adapters |
+| `PrivateFolderPort` | the library's blur, asked per row | `LibraryHost.privateFolder` | W2: adapter |
+| `PhoneSidePort` | the phone's library, hashes, the restore's pending file (flattened to `open_pending`, `read_at`, `write_at`, `cut`, `sync`, `close_pending`) | `PhoneSide` + `PendingFile` (`AndroidRestorePhone`) | W2 (read half) and W3 (writing half): adapter that keeps the open `PendingFile` per address |
+| `ShareDoorsPort` | the share service's socket, one per operation | `ShareDoors` (`ShareStores.doors`: `SharePolicy` + `ShareGateway` + `JdkTransport`) | W2: returns a raw `TransportPort`; the engine's `share::gateway` adds consent, the claim and the policy |
+| `Door`, `BucketDoors`, `ShareDoor` | (engine side) | `BucketGateway`, `ShareGateway` | not implemented by a host |
+
+## 3. Threads and re-entrancy (RUST_CORE.md section 5, and the ffi port rules)
+
+- Every facade call blocks. Call it from `Dispatchers.IO` or a worker thread, never the main thread. A coroutine's cancellation
+  calls the call's `Cancel.cancel()` (`invokeOnCancellation`); interrupting the thread does nothing to Rust.
+- Port methods are called on the engine's threads: the run's thread, up to 4 upload workers (`thread::scope`), a visit's index
+  thread, the caller's thread for a restore. Every Kotlin port must be thread safe. JNA attaches each Rust thread to the JVM on its
+  first callback; the cost per callback on ART is UNVERIFIED (measure on the emulator in W1).
+- A port method never calls back into the facade (no `Repository`, visit or job call from inside a callback).
+- A port method without a `Result` must never throw: `LedgerPort` (all but `record`), `LogPort`, `ConsentPort`, `ClockPort`,
+  `ThumbnailMakerPort`, `StorePort.freeBytes`/`locate`, `PhoneSidePort`'s plain methods, `TransportPort.cancelAll`. A throw there
+  becomes UniFFI's `InternalException` for the whole facade call (the library is built with `panic = "unwind"`). Adapters catch
+  and answer the safe value (no thumbnail, `true` for `hasRoom`, nothing logged).
+- Declared errors cross typed (`HostException.Full/Gone/Failed/NoLocationAccess`, `NetworkException.*`); any other exception in a
+  `Result` method becomes `Failed` or `Unreachable`. Nothing in an error carries a key, a name or a path.
+- `Cancel` is an engine object the host keeps and presses from any thread; it ends the doors it watches at once.
+
+## 4. The facade swap: same Kotlin classes, Rust bodies
+
+`Repository`, `BucketSetup`, `LibraryVisit`, `RestoreJob`, `ShareLinks` and the `CloudLibraryApi.kt` interfaces stay the public
+Kotlin API (docs/PACKAGE_API.md). Their bodies delegate to the exported Rust objects through `:cloudcore-rust` (taken with
+`implementation`, so the generated classes never reach a host). The app's own classes (`SqliteBackupLedger`, `MediaStoreReader`,
+`AndroidThumbnails`, `AndroidRestorePhone`, `KeystoreDeviceKey`) keep implementing the Kotlin interfaces; the adapters of section 2
+live in the package.
+
+Where "unchanged" cannot fully hold (each is an owner question, section 10):
+
+| Kotlin API | Rust engine | Proposed |
+|---|---|---|
+| `Host.doors: BucketDoors` gives a signing Kotlin door | needs raw `Transports` (it signs itself) | add `Host.transports: () -> BucketTransport` (additive, default null); `CloudSession` passes `{ JdkTransport() }`; `doors` stays for the Kotlin path until it goes |
+| `Repository.backupTarget()` returns a `KeyedTarget` the app's `BackupEngine` drives file by file | `back_up` runs the whole run (uploads, journal, finish) | add `Repository.backUp(parts, options, control, sources, ledger, reader): BackupResult?` (null: a run is going); `BackupWorker`'s cloud branch calls it. `backupTarget` and `BackupEngine` stay for the drive path and the oracle |
+| `BackupParts.isPrivate: (BackupSource) -> Boolean` | `private_folders: Vec<String>` | an ffi change: a per-file port like `PrivateFolderPort` (keeps the Kotlin API), or the app passes the list |
+| `LibraryHost.savedCap: () -> Long` read at every write; `phone: () -> PhoneSide` lazy; `uriOf` | `saved_cap: u64` fixed per session; `phone` given at once; the phone's address through `SessionPhone::uri_of` | lazy `PhoneSidePort` wrapper (no change); `savedCap` read once per session (a new cap applies from the next session) or an ffi change; how Rust gets `uriOf` is UNVERIFIED |
+| `ShareDoors` gives a Kotlin `ShareDoor` | `ShareDoorsPort.open(host)` gives a raw transport | same as `doors`: a transport-giving variant |
+| `RestoreQueue.state: StateFlow` | `RestoreJob` state read from a `Mutex` | Kotlin polls or the ffi adds a listener port (W3) |
+
+## 5. The run flag and the restore queue lock
+
+Both live only in Rust once the engine runs (`restore::engine::process_running()`, and one lock per queue file keyed on
+`Store::locate`). Kotlin has its own (`BackupRunning.global`, `RestoreQueueFile`'s per-path lock). The bridge, all in W3+W4:
+
+- `BackupRunning.global` becomes a thin Kotlin face over the Rust flag: `tryEnter()` = ffi `try_enter_run()` (a new free function,
+  W1) keeping the `RunGuard` in a field, `exit()` = `leave()`, `awaitIdle(ms)` = `run_idle(ms)`. Its callers (`BackupWorker`,
+  `AlbumHub`'s move, `FreeUp.backupRunning`, the Kotlin `RestoreJob` until W3) then share one flag with the engine. Free up
+  space's own jobs keep their `FreeUpRunning`. Tests that pass their own `BackupRunning()` stay Kotlin-only.
+- `BackupWorker.doWork` takes `tryEnter()` before it chooses drive or cloud. Under Rust that is a silent no-op backup (a held guard
+  makes `back_up` answer `None`). The worker must choose first: cloud calls `backUp` with no guard, drive takes `tryEnter()`.
+- The queue file: after W3 every reader and writer of `cloud-restore.json` is the Rust job (`PhoneRestoreQueue`, `RestoreWorker`,
+  `CloudStores.forgetNow`/`forgetLocal`, `clearNow`). A source guard (like `NetworkOnlyInNetTest`) pins that no app main file
+  names `RestoreQueueFile` or the Kotlin `RestoreJob`.
+- W2's visit writes `cloud-library/` (segments, `list.json`, `stamp`) in Kotlin's names and bytes while a Kotlin restore (until W3)
+  reads the same folder through `SegmentCache`. Rust writes through `Store::replace`, whole and atomic by the port's contract (so W1's
+  `FileStore` must rename); Kotlin's `SegmentCache` write is UNVERIFIED. With both atomic the last writer wins with a whole file. W2 ships alone only if a test runs a Kotlin restore read during a Rust visit write; else W2
+  ships with W3+W4.
+
+## 6. Order of work
+
+| Stage | What | Ships | Hours (agent, estimate) |
+|---|---|---|---|
+| W0 | merge, bindings, build inputs, this page, gates | nothing changes | done |
+| W1 | (a) ffi: export `Repository` (`new` over a host record of ports, `cannot_start`, `stamp`, `destination`, `setup` and the `BucketSetup` steps, `back_up`), free `try_enter_run`; (b) Kotlin ports of section 2 marked W1, each with a unit test and one planted bug; (c) a JVM test through the real JNA library: Rust sets up and backs up to `FakeS3Server`, and today's Kotlin package lists and restores what Rust wrote (the "Kotlin read of a Rust-written bucket" RUST_CORE.md lists as untested) | nothing | 12 to 16 |
+| W2 | ffi: `LibraryVisit` (state, packed rows, details, thumbnails, photo, video as a `ChunkSource`, share `make`), `reader`, saved copies; `ShareLinks`. Kotlin: `LibraryVisit`, `ShareLinks` bodies on Rust; `PrivateFolderPort`, `ShareDoorsPort`, read half of `PhoneSidePort` | alone, after the section 5 shared-folder test | 10 to 14 |
+| W3 | ffi: `RestoreJob` (open, begin_in, run, continue_now, queue operations, state), `forget_local`. Kotlin: `RestoreJob` body, `PhoneRestoreQueue`, `RestoreWorker`; writing half of `PhoneSidePort` | **not alone** | 10 to 14 |
+| W4 | Kotlin: `Repository.backUp`, `BackupWorker` cloud branch, `BackupRunning.global` on the Rust flag, `SourceReaderPort`, `ThumbnailMakerPort`, control and notes | **with W3, one release** | 12 to 16 |
+| W3+W4 gates | full suite, emulator harness on the Android `.so`, owner's real-bucket pass, rollback APK | | 4 to 6 |
+
+About 50 to 65 agent-hours after W0. W1 can start at once; W2 and W3 can be built in parallel after W1(a); W4 after W1.
+
+## 7. The Kotlin tests against the Rust engine
+
+About 22,000 lines of Kotlin tests sit in `cloudcore` (8,683) and `cloudcore-jdk` (13,522), plus `testFixtures` (1,226:
+`FakeS3Server`, `CloudRig`). Three groups (by inspection of what each class constructs; UNVERIFIED per test):
+
+1. **Facade tests run on Rust unchanged** once the facade delegates: `RepositoryTest`, `RepositoryLibraryTest`,
+   `RepositoryReaderTest`, `RepositoryForgetTest`, `RepositoryStampTest`, `BucketSetupTest`, `CloudSetupTest`, `LibraryVisitTest`,
+   `RestoreJobRunTest`, `RestoreThenBackupTest`, `ShareLinksTest`, and the `CloudRig` + `FakeS3Server` runs in
+   `BucketBackupEngineTest`, `ParallelUploadsTest`, `DuplicatesTest`, `CloudResilienceTest`. During W1 to W4 they run on both
+   engines (one base class with `engine = KOTLIN | RUST`), so a difference is a red test on one side. `CloudRig` gets transports to
+   `FakeS3Server`: the engine refuses `http`, IP hosts and ports, so the test transport rewrites `https://<test name>/...` to
+   `http://127.0.0.1:<port>/...` and sends the signed `Host` (restricted in `HttpURLConnection`:
+   `-Dsun.net.http.allowRestrictedHeaders=true` in the test JVM, UNVERIFIED).
+2. **Internal-class tests stay on Kotlin** (`S3ClientTest`, `KeyedUploadsTest`, `BackupEngineTest`, `IndexMergeTest`,
+   `SegmentCacheTest`, `LibraryIndexTest`, `CloudChunksTest`, `ThumbStoreTest`, `CloudOriginalsTest`, `RestoreEngineTest`,
+   `RestoreQueueTest`, `ShareCreatorTest`, ...): they test the Kotlin code, which becomes the oracle; their Rust twins are in
+   `rust/engine/tests` (RUST_CORE.md section 7). They move with that code to `:cloudcore-oracle` at sign-off (D10).
+3. **Known differences** (RUST_CORE.md, "Differences from Kotlin that remain" and the "Not ported" lists): each facade test that
+   meets one gets a written reason, never a silent change.
+
+The app's suite (about 5,700 tests, 17 files with `FakeS3Server` or `CloudSession`) runs as it is; the process's one run flag is per
+JVM and each module's test classes run one at a time (no `maxParallelForks` in the build). Gates per stage: `cargo test --workspace`,
+`rust/check-no-net.sh`, `rust/checks/bindings.sh`, the four Kotlin suites with counts not below the baseline,
+`tools/vectors/check.sh`, `tools/split/final-audit.sh`, `tools/play/verify-release.sh`.
+
+**Emulator** (arm64 AVD `stax_test`, `tmp/emu-lock.sh`): the Mac never runs the Android `.so`. Per stage: the debug harness
+activities (`CloudIntegHarnessActivity`, `CloudLibraryHarnessActivity`, `RestoreHarnessActivity`) on a fake bucket through the
+Rust path; first-use time on ART; one throwing callback (`ThumbnailMaker`, `Ledger`, `Clock`) ends its call with an error and no
+crash (RUST_CORE.md, panics; not yet tested anywhere).
+
+**Real bucket** (owner only, after W3+W4, plan 4.4): a new folder first, read back by an independent reader (`tools/recovery`,
+`tools/b2-check`); then the real library: restore an old photo, back up new ones, restore one, share one. Free up space only after.
+
+## 8. Rollback
+
+- Android refuses a lower versionCode, and an uninstall loses the keys and the ledger. The rollback APK is the previous release's
+  code built with a versionCode above the Rust build's (`appVersionCode` in `gradle.properties`), made with each Rust release.
+- That APK only helps if the Kotlin code reads what Rust wrote: the bucket (format v1, vectors), and the keep folder (journal,
+  `CloudState`, `cloud-restore.json`, the share list, the saved list). RUST_CORE.md says the Kotlin read of Rust-written files is
+  not tested and Android's JSON spelling is unconfirmed against a phone. **Gate before W3+W4 ship:** a JVM test where Kotlin opens
+  a keep folder and a bucket Rust wrote (W1 does the bucket half).
+- In the tree: revert the stage's merge. The Kotlin engine stays in the tree (oracle) until the owner retires it.
+
+## 9. Size and first use (measured 30 Dec, release profile, opt-level 3, panic unwind, LTO, stripped)
+
+| | main 9ba97219 | `feat/rust-wire` (engine linked, unused) | delta |
+|---|---|---|---|
+| `libgcb_ffi.so`, arm64-v8a (the only shipped ABI) | 643,704 | 944,352 | +300,648 (+47 %) |
+| `libgcb_ffi.dylib`, macOS arm64 (tests only) | 629,888 | 872,192 | +242,304 |
+| exported symbols (dylib) | 198 | 529 | +331 |
+| `gcb_ffi.kt` lines / UniFFI checksums checked at load | 3,950 / 42 | 16,288 / 116 | |
+| first use on the Mac JVM (`uniffiEnsureInitialized`, median of 6 warm runs) | 334 ms | 366 ms | +32 ms |
+| release APK (debug key; `tools/play/verify-release.sh`) | 40,103,474 | 40,726,066 | +622,592 |
+| `classes.dex` (R8 keeps `ffi.**` whole) | 10,145,768 | 10,470,312 | +324,544 |
+
+The growth is UniFFI's scaffolding for 18 foreign traits and their records plus the engine code those reach; most of the engine is
+not reachable yet. First use on ART is UNVERIFIED (emulator, W1). Load stays lazy: at the first `Repository` use off the main
+thread, never at app start.
+
+**Proposal, not decided:** while the engine is unreachable, main need not carry it. (a) Keep `feat/rust-wire` off main until W1(a)
+exports the facade (simplest); (b) a Cargo feature `engine` on `gcb-ffi` (optional `gcb-engine`, `engine_ports` behind it) with
+the shipped `.so` and its bindings built without it and a second bindings file for the tests; costs a second bindings check and a
+flag in `build-libs.sh`; (c) accept about +0.3 MB of library now.
+
+## 10. Open questions for the owner
+
+1. The four API additions of section 4 (`Host.transports`, `Repository.backUp`, the backup's private-folder rule, the transport
+   form of `ShareDoors`) and the `savedCap` read once per session: accept, or ask for ffi changes that keep the Kotlin API.
+2. Size: option (a), (b) or (c) of section 9.
+3. W2 alone, or with W3+W4 (section 5).
+4. The Kotlin engine after sign-off: into `:cloudcore-oracle`, or deleted (D10).
+5. UniFFI's licence: the regenerated `gcb_ffi.kt` is still unmodified UniFFI 0.33.0 output, and the shipped tree adds no crate but
+   our `gcb-engine` (`uniffi` and `uniffi_core` 0.33.0 as before, already in `NOTICE` with `licenses/MPL-2.0-UniFFI.txt`). How
+   the MPL-2.0 text is shown remains the owner's call; W0 changes nothing there.
