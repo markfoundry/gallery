@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
 # Builds the release bundle and APK, then checks them the way Play will see them. One screen of PASS / FAIL at the end.
 #
-#   tools/play/verify-release.sh [--no-build] [--keep]
+#   tools/play/verify-release.sh [--no-build] [--keep] [--allow-no-jna]
 #
-#   --no-build   check the .aab and .apk that are already in app/build/outputs (after a build you ran yourself)
-#   --keep       keep tmp/verify/ (the manifest dump, the bundletool .apks) for reading
+#   --no-build      check the .aab and .apk that are already in app/build/outputs (after a build you ran yourself)
+#   --keep          keep tmp/verify/ (the manifest dump, the bundletool .apks) for reading
+#   --allow-no-jna  a NOT INSTALLABLE build: the JNA line warns instead of failing (without JNA every cloud call refuses on a phone)
 #
 # Without keystore.properties (tools/play/make-upload-key.sh) the bundle is built with `-Pplay.localBundle=true`, signed with the
 # DEBUG key, and the SIGNING line FAILS on purpose: such a bundle is for inspection, Play rejects it. Exit code 0 only when every
@@ -19,11 +20,13 @@ min_target=36                  # Play's minimum targetSdk for new apps and updat
 size_limit_mb=200              # Play's limit for the base module download of a bundle: warn above it
 build=1
 keep=0
+allow_no_jna=0
 for arg in "$@"; do
   case "$arg" in
     --no-build) build=0 ;;
     --keep) keep=1 ;;
-    -h|--help) sed -n '2,13p' "${BASH_SOURCE[0]}"; exit 0 ;;
+    --allow-no-jna) allow_no_jna=1 ;;
+    -h|--help) sed -n '2,14p' "${BASH_SOURCE[0]}"; exit 0 ;;
     *) echo "unknown option: $arg" >&2; exit 2 ;;
   esac
 done
@@ -54,6 +57,7 @@ pass() { record "$1" PASS "$2"; }
 fail() { record "$1" FAIL "$2"; }
 
 mkdir -p "$work"
+[ "$allow_no_jna" -eq 1 ] && echo "!!! --allow-no-jna: checking a NOT INSTALLABLE build (no JNA: the format layer cannot load on a phone) !!!"
 local_bundle=0
 if [ ! -f "$root/keystore.properties" ]; then local_bundle=1; fi
 
@@ -61,6 +65,7 @@ if [ ! -f "$root/keystore.properties" ]; then local_bundle=1; fi
 if [ "$build" -eq 1 ]; then
   echo "Building (this takes a few minutes) ..."
   flags=(); [ "$local_bundle" -eq 1 ] && flags+=("-Pplay.localBundle=true")
+  [ "$allow_no_jna" -eq 1 ] && flags+=("-Pjna.missing.ok=true")
   (cd "$root" && ./gradlew --offline -q :app:bundleRelease :app:assembleRelease "${flags[@]}") > "$work/build.log" 2>&1
   rc=$?
   if [ "$rc" -ne 0 ]; then fail "BUILD" "gradle exit $rc, see tmp/verify/build.log"; else pass "BUILD" "bundleRelease and assembleRelease"; fi
@@ -125,6 +130,27 @@ if [ -f "$aab" ] && [ -f "$apk" ]; then
     fi
   fi
 
+  # ------------------------------------------------------------ JNA, which the Rust library is called through: its native part once and aligned, its classes kept
+  jna_name="lib/arm64-v8a/libjnidispatch.so"
+  n_apk="$(grep -c -x "$jna_name" <<<"$apk_libs")"; n_aab="$(grep -c -x "base/$jna_name" <<<"$aab_libs")"
+  if [ "$n_apk" -ne 1 ] || [ "$n_aab" -ne 1 ]; then
+    jna_problem="libjnidispatch.so must be in the apk and the aab exactly once (apk $n_apk, aab $n_aab)"
+  elif ! grep -q "libjnidispatch.so" <<<"$(python3 "$here/check-16kb.py" "$apk" "$aab" 2>&1 | grep '^PASS')"; then
+    jna_problem="check-16kb.py does not list libjnidispatch.so as aligned"
+  elif ! [ -s "$mapping" ] || ! grep -q '^com\.sun\.jna\.Native -> ' "$mapping"; then
+    # R8's mapping names every class it wrote into the dex: no line, no com.sun.jna.Native in the app.
+    jna_problem="no com.sun.jna.Native in the release dex (R8's mapping has no line for it)"
+  else
+    jna_problem=""
+  fi
+  if [ -z "$jna_problem" ]; then
+    pass "JNA" "one libjnidispatch.so, aligned, and com.sun.jna.Native in the dex"
+  elif [ "$allow_no_jna" -eq 1 ]; then
+    record "JNA" WARN "NOT INSTALLABLE (--allow-no-jna): $jna_problem"
+  else
+    fail "JNA" "$jna_problem: without JNA every cloud call refuses on a phone (--allow-no-jna for a build that is never installed)"
+  fi
+
   # ------------------------------------------------------------ the splits a phone gets, and their sizes
   spec="$work/device-arm64.json"
   echo '{"supportedAbis":["arm64-v8a"],"supportedLocales":["en"],"deviceFeatures":[],"glExtensions":[],"screenDensity":420,"sdkVersion":36}' > "$spec"
@@ -187,5 +213,6 @@ for i in "${!names[@]}"; do
 done
 echo "==============================================="
 if [ "$failed" -eq 0 ]; then echo "RESULT: PASS"; else echo "RESULT: FAIL ($failed)"; fi
+[ "$allow_no_jna" -eq 1 ] && echo "!!! --allow-no-jna was given: do not install this build on a phone !!!"
 [ "$keep" -eq 1 ] || rm -f "$work/app.apks"
 exit $(( failed > 0 ))

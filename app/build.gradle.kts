@@ -146,6 +146,21 @@ kotlin {
 // Every variant packs the Rust library, so it is built before anything else of the app (the .so is a source folder of the build, not a task output of this module).
 tasks.named("preBuild") { dependsOn(":cloudcore-rust:androidLib") }
 
+// A variant that packs libgcb_ffi.so without JNA's libjnidispatch.so cannot use the format layer on a phone (decision D1): its build fails, unless
+// -Pjna.missing.ok=true names it a build that is never installed.
+val jnaMissingOk = providers.gradleProperty("jna.missing.ok").map { it == "true" }.orElse(false)
+tasks.matching { it.name.startsWith("merge") && it.name.endsWith("NativeLibs") }.configureEach {
+    val missingOk = jnaMissingOk
+    doLast {
+        val packed = outputs.files.asFileTree.files.map { it.name }.toSet()
+        if ("libgcb_ffi.so" in packed && "libjnidispatch.so" !in packed) {
+            val what = "$name packs libgcb_ffi.so without JNA's libjnidispatch.so: on a phone every cloud call would refuse"
+            if (!missingOk.get()) throw GradleException("$what. Add JNA (D1), or pass -Pjna.missing.ok=true for a build that is never installed")
+            logger.warn("NOT INSTALLABLE: $what (-Pjna.missing.ok=true)")
+        }
+    }
+}
+
 // The unit tests run on this Mac: JNA and the macOS build of the same Rust library are on their path.
 apply(from = rootProject.file("gradle/rust-tests.gradle.kts"))
 
