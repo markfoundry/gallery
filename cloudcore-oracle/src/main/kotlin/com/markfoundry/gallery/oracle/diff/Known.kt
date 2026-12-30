@@ -33,19 +33,26 @@ object Known {
 
     private fun digitsDate(d: String) = d.length == 16 && d.withIndex().all { (i, c) -> if (i == 8) c == 'T' else if (i == 15) c == 'Z' else c in '0'..'9' }
     private fun kotlinDate(d: String) = d.length == 16 && d[8] == 'T' && d.endsWith("Z")
+    private fun rustRefusesDate(d: String) = kotlinDate(d) && !digitsDate(d)
+    private const val S4 = "S4 a date with a non-digit (Kotlin signs it, Rust refuses): Kotlin answer is the specification"
 
-    fun sign(c: SignCase): String? = when {
+    /**
+     * By cause: when [subject] (the subject's answer as the run shows it) is a refusal and the date is one Rust refuses, the refusal is the
+     * date's (S4) whatever else the case holds, so an odd name next to it does not file it under S2 or S3.
+     */
+    fun sign(c: SignCase, subject: String? = null): String? = when {
+        subject?.startsWith("refused") == true && rustRefusesDate(c.date) -> S4
         c.headers.any { it.second.trim() != rustTrim(it.second) } -> "S1 header value trim set (Kotlin trims U+001C..U+001F, Rust U+0085): Kotlin answer is the specification"
         names(c).any { it.lowercase() != asciiLower(it) } -> "S2 non-ASCII capital in a header name (Kotlin Unicode lowercase, Rust ASCII): Kotlin answer is the specification"
         names(c).map { it.lowercase() }.distinct().let { n -> n.sorted() != n.sortedWith(::utf8Order) } -> "S3 header names sorted by UTF-16 (Kotlin) or by bytes (Rust): Kotlin answer is the specification"
-        kotlinDate(c.date) && !digitsDate(c.date) -> "S4 a date with a non-digit (Kotlin signs it, Rust refuses): Kotlin answer is the specification"
+        rustRefusesDate(c.date) -> S4
         else -> null
     }
 
     private fun signatureOf(shown: String) = Regex("signature=([0-9a-f]{64})").find(shown)?.groupValues?.get(1)
 
     fun presign(c: PresignCase, oracle: String, subject: String): String? = when {
-        kotlinDate(c.date) && !digitsDate(c.date) -> "S4 a date with a non-digit (Kotlin signs it, Rust refuses): Kotlin answer is the specification"
+        rustRefusesDate(c.date) -> S4
         c.host != c.host.trim() && signatureOf(oracle) != null && signatureOf(oracle) == signatureOf(subject) -> "S5 presigned URL keeps (Kotlin) or trims (Rust) spaces around the host: Kotlin answer is the specification"
         else -> null
     }

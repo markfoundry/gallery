@@ -270,7 +270,7 @@ class Differential(private val subject: Subject, private val seeds: List<Long>, 
         val got = s.signAll(cases)
         cases.forEachIndexed { i, c ->
             val input = { "${c.label}: ${c.method} path ${escape(c.path)} query ${c.query.joinToString { escape(it.first) + "=" + escape(it.second) }} headers ${c.headers.joinToString { escape(it.first) + ": " + escape(it.second) }} region ${escape(c.region)} date ${c.date} payload ${c.payload.take(8)}" }
-            compare(report, "sign", g.seed, i, input, outcome { Oracle.sign(c).toString() }, outcome { got[i].getOrThrow().toString() }) { _, _ -> Known.sign(c) }
+            compare(report, "sign", g.seed, i, input, outcome { Oracle.sign(c).toString() }, outcome { got[i].getOrThrow().toString() }) { _, t -> Known.sign(c, t) }
         }
         val pre = g.fixedPresignCases() + (0 until perFunction / 4).map { g.presignCase(it) }
         val gotPre = s.presignAll(pre)
