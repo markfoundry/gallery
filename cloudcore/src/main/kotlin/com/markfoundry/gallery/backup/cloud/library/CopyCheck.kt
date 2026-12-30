@@ -112,10 +112,11 @@ class CopyCheck internal constructor(
     /** The entries of the wanted ids, by id, in listing order, from every segment read so far. */
     private val lines = HashMap<String, MutableList<CloudEntry>>()
 
-    /** A damage seen by a later read: every answer after it is "not checked". */
+    /** A damage seen by a later read, or a read of the list that failed: every answer after it is "not checked". */
     @Volatile private var spoiled = false
 
-    private class Fault(val why: CopyCheckWhy, val refused: CloudWhy? = null) : Exception(null, null, false, false)
+    /** [sent]: a request went out and failed (what the bucket held then is not known); false when the gate refused before any. */
+    private class Fault(val why: CopyCheckWhy, val refused: CloudWhy? = null, val sent: Boolean = true) : Exception(null, null, false, false)
 
     /** The marker, the key object, then the whole index. Null when it is fit for checking, else why not. Blocking. */
     internal fun open(): Open.Cannot? = try {
@@ -143,9 +144,9 @@ class CopyCheck internal constructor(
     private fun gate() {
         when (reader.gate(allowMetered = false)) {
             null -> Unit
-            OpenWhy.OFFLINE -> throw Fault(CopyCheckWhy.OFFLINE)
-            OpenWhy.NEEDS_METERED -> throw Fault(CopyCheckWhy.METERED)
-            else -> throw Fault(CopyCheckWhy.CLOSED)
+            OpenWhy.OFFLINE -> throw Fault(CopyCheckWhy.OFFLINE, sent = false)
+            OpenWhy.NEEDS_METERED -> throw Fault(CopyCheckWhy.METERED, sent = false)
+            else -> throw Fault(CopyCheckWhy.CLOSED, sent = false)
         }
     }
 
@@ -179,7 +180,8 @@ class CopyCheck internal constructor(
 
     /**
      * The listing of `x/`, then every segment not read yet, fetched from the bucket now: opened, parsed, counted. With [first] every segment is new.
-     * A segment read before and listed no more, or listed with another size, is damage. Throws [Fault] for a request that failed.
+     * A segment read before and listed no more, or listed with another size, is damage. Throws [Fault] for a request that failed, and then keeps
+     * nothing of this read: a segment is taken as read only once every new one was fetched and their entries merged, so the next read asks again.
      */
     private fun readIndex(first: Boolean): CopyCheckStats {
         val names = ArrayList<Pair<String, Long>>()
@@ -225,7 +227,6 @@ class CopyCheck internal constructor(
         val readNow = ArrayList<Triple<Int, List<Int>, List<CloudEntry>>>()
         for ((name, size) in fresh) {
             gate()
-            seen[name] = size
             val seg = segment(name, size)
             if (seg == null) {
                 unreadable++
@@ -244,6 +245,8 @@ class CopyCheck internal constructor(
             if (seq in replaced) continue
             for (e in entries) if (wanted == null || (OBJECT + e.id) in wanted) lines.getOrPut(e.id) { ArrayList(1) } += e
         }
+        // Only now, with all of them in: a read cut short by a failure (above) marked none, so none is skipped next time.
+        for ((name, size) in fresh) seen[name] = size
         val max = seqs.maxOrNull() ?: 0
         val numbers = HashSet<Int>(seqs).also { it += replaced }
         val gaps = max - numbers.count { it in 1..max }
@@ -313,8 +316,8 @@ class CopyCheck internal constructor(
     }
 
     /**
-     * The last look before a move, and the look after it (guard 6): the segments new since the last read (any damage or newer line in them, or a segment
-     * gone, makes every answer [BucketLook.NOT_CHECKED], and so does every later answer of this check), each object's entry still live with [expected]'s
+     * The last look before a move, and the look after it (guard 6): the segments new since the last read (any damage or newer line in them, a segment
+     * gone, or a request for the list that failed makes every answer [BucketLook.NOT_CHECKED], and so does every later answer of this check), each object's entry still live with [expected]'s
      * size and hash, and a `HEAD` of it with exactly the length that size makes. [expected]: object path to the size and hash the check verified. Blocking.
      */
     fun look(expected: Map<String, BucketCopy.Whole>): Map<String, BucketLook> {
@@ -324,7 +327,10 @@ class CopyCheck internal constructor(
             gate()
             readIndex(first = false)
         } catch (f: Fault) {
-            log.i(TAG, "look: ${f.why}")
+            // A request of the list that failed: what the bucket held then is not known, so nothing later vouches for a copy. A gate that
+            // refused sent nothing, and the next read asks for every new segment again.
+            if (f.sent) spoiled = true
+            log.i(TAG, "look: ${f.why}, spoiled $spoiled")
             return none
         }
         if (again.damaged) {
@@ -371,7 +377,8 @@ class CopyCheck internal constructor(
             }
             !again.damaged
         } catch (f: Fault) {
-            log.i(TAG, "lookAfter: ${f.why}")
+            if (f.sent) spoiled = true
+            log.i(TAG, "lookAfter: ${f.why}, spoiled $spoiled")
             false
         }
         val out = HashMap<String, BucketLook>()

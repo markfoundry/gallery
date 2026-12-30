@@ -17,11 +17,13 @@ import com.markfoundry.gallery.backup.cloud.Host
 import com.markfoundry.gallery.backup.cloud.Repository
 import com.markfoundry.gallery.net.BucketConsent
 import com.markfoundry.gallery.net.BucketGateway
+import com.markfoundry.gallery.net.FakeS3Server
 import com.markfoundry.gallery.net.FakeS3Server.Stored
 import com.markfoundry.gallery.net.LoopbackNet
 import java.io.File
 import java.security.MessageDigest
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.random.Random
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -469,6 +471,77 @@ class CopyCheckTest {
         check.close()
         assertEquals(mapOf(path(1) to BucketLook.NOT_CHECKED), check.lookAfter(mapOf(path(1) to whole(a))))
         assertEquals(heads, rig.server.requests.count { it.method == "HEAD" })
+    }
+
+    // ---- A read of the new segments that fails part way (review round 3, P1) ----
+
+    private fun segName(seq: Int) = "x/" + "%032x".format(seq)
+
+    /** Another device's deletion of photo [n]: a line of a newer format, which this reader must never read past. */
+    private fun deletionOf(n: Int) = """{"v":2,"k":"del","id":"${id(n)}","at":1,"pa":2}"""
+
+    /** Every GET of [key] fails (whatever the retries) while the flag it gives back is set. */
+    private fun failing(key: String): AtomicBoolean {
+        val on = AtomicBoolean(true)
+        rig.server.inject(times = 1000, fault = FakeS3Server.Fault.Status(500, "InternalError")) { on.get() && it.method == "GET" && it.key == key }
+        return on
+    }
+
+    @Test
+    fun aNewSegmentWhoseReadFailedDuringALookIsNeverTakenAsReadAfterwards() {
+        val (a, ea) = original(1)
+        segment(1, ea)
+        val check = ready()
+        // Written after the check's first read (as during a move): another device's deletion of photo 1. Its read fails.
+        segment(2, listOf(deletionOf(1)))
+        val on = failing(segName(2))
+        val expected = mapOf(path(1) to whole(a))
+        assertEquals(mapOf(path(1) to BucketLook.NOT_CHECKED), check.look(expected))
+        // The network is back: the same check never says the copy is there, before a batch or after it.
+        on.set(false)
+        assertEquals(mapOf(path(1) to BucketLook.NOT_CHECKED), check.look(expected))
+        assertEquals(mapOf(path(1) to BucketLook.NOT_CHECKED), check.lookAfter(expected))
+        // A new check reads the deletion and pauses.
+        assertEquals(CopyCheckWhy.LIST_DAMAGED, cannot().why)
+    }
+
+    @Test
+    fun aReadOfTheListThatFailedSpoilsTheRestOfTheCheckEvenWhenTheSegmentIsHarmless() {
+        val (a, ea) = original(1)
+        segment(1, ea)
+        val check = ready()
+        segment(2, original(5).second)
+        val on = failing(segName(2))
+        val expected = mapOf(path(1) to whole(a))
+        assertEquals(mapOf(path(1) to BucketLook.NOT_CHECKED), check.look(expected))
+        // What the bucket held while the request failed is not known: nothing this check says vouches for a copy any more.
+        on.set(false)
+        assertEquals(mapOf(path(1) to BucketLook.NOT_CHECKED), check.look(expected))
+        assertEquals(mapOf(path(1) to BucketLook.NOT_CHECKED), check.lookAfter(expected))
+        // A HEAD still proves a copy gone.
+        rig.server.objects.remove(path(1))
+        assertEquals(mapOf(path(1) to BucketLook.MISSING), check.lookAfter(expected))
+    }
+
+    @Test
+    fun aSegmentReadJustBeforeTheWiFiWentIsReadAgainWhenItIsBack() {
+        val (a, ea) = original(1)
+        segment(1, ea)
+        val check = ready()
+        // Segment 2 (the deletion) reads whole; the Wi-Fi goes before segment 3 is asked for.
+        segment(2, listOf(deletionOf(1)))
+        segment(3, original(5).second)
+        val dropped = AtomicBoolean(false)
+        rig.server.onRequest = { seen -> if (seen.method == "GET" && seen.key == segName(2) && dropped.compareAndSet(false, true)) link = Link.METERED }
+        val expected = mapOf(path(1) to whole(a))
+        assertEquals(mapOf(path(1) to BucketLook.NOT_CHECKED), check.look(expected))
+        assertTrue(dropped.get())
+        assertTrue("segment 3 was not asked for", rig.server.requests("GET", segName(3)).isEmpty())
+        // Back on Wi-Fi: nothing of the cut read was kept, so segment 2 is read again and its deletion seen.
+        link = Link.UNMETERED
+        assertEquals(mapOf(path(1) to BucketLook.NOT_CHECKED), check.look(expected))
+        assertEquals(2, rig.server.requests("GET", segName(2)).size)
+        assertEquals(mapOf(path(1) to BucketLook.NOT_CHECKED), check.lookAfter(expected))
     }
 
     // ---- The probe before a check starts: the marker and the key object, no index ----
