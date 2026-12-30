@@ -94,6 +94,8 @@ object FreeUpCounts {
             mixed = inBucket in 1 until ours.size,
             gone = gone.size,
             notLookedAfter = AfterMoveLook.pending(ours).size,
+            // The same bucket under another key is another one too: its target alone does not say.
+            elsewhere = bucket && (destination == null || ours.any { it.target != destination.target || it.stamp != destination.stamp }),
         )
     }
 

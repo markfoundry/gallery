@@ -102,11 +102,15 @@ object FreeUpTrashText {
         // A bucket's photo whose copy could not be looked at after its move, alone or among a drive's.
         val notLooked = when {
             note.notLookedAfter <= 0 -> null
-            one -> "Its copy could not be looked at in your bucket after the move."
-            else -> "${nf.format(note.notLookedAfter)} of them could not be looked at in your bucket after the move."
+            one -> "Its copy could not be looked at in ${if (note.elsewhere) "that" else "your"} bucket after the move."
+            else -> "${nf.format(note.notLookedAfter)} of them could not be looked at in ${if (note.elsewhere) "that" else "your"} bucket after the move."
         }
         // A bucket is never looked at for a confirm: when they were verified there, and that it is not looked at now (never "not connected").
         if (note.bucket) {
+            if (note.elsewhere) {
+                val verified = if (one) "It was verified against its copy in the bucket it was backed up to$`when`." else "They were verified against their copies in the bucket they were backed up to$`when`."
+                return listOfNotNull(freed, verified, notLooked, BUCKET_ELSEWHERE)
+            }
             val verified = if (one) "It was verified against its copy in your bucket$`when`." else "They were verified against their copies in your bucket$`when`."
             return listOfNotNull(freed, verified, notLooked, BUCKET_NOT_LOOKED)
         }
@@ -135,6 +139,9 @@ object FreeUpTrashText {
 
     /** The bucket's line in place of a look: a confirm never reads the bucket (docs/CLOUD_DELETE.md section 11). */
     const val BUCKET_NOT_LOOKED = "Your bucket is not looked at for this."
+
+    /** A bucket's note when that bucket or its key is not the backup's now. */
+    const val BUCKET_ELSEWHERE = "Your backup now uses another bucket or key, so it is not looked at."
 
     /** When Free up space could not tell (its list or the Trash could not be read): the confirm asks and says so, rather than say nothing. */
     const val UNKNOWN = "Free up space could not tell whether any of these were freed up."

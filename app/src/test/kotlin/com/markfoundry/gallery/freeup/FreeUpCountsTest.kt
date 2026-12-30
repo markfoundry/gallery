@@ -119,9 +119,9 @@ class FreeUpCountsTest {
     fun aTrashNoteNeverVouchesForPhotosWhoseBucketCopyWasNotFoundAfterTheirMove() {
         val bucket = FakeBucketSession.DEST
         val records = listOf(
-            rec(1, FreeUpState.IN_TRASH, target = bucket.target).copy(batch = "m1/0", lookedAfter = true),
-            rec(2, FreeUpState.IN_TRASH, target = bucket.target).copy(batch = FreeUpMover.goneBatchOf("m1"), lookedAfter = true),
-            rec(3, FreeUpState.IN_TRASH, target = bucket.target).copy(batch = "m1/0"),
+            rec(1, FreeUpState.IN_TRASH, target = bucket.target).copy(stamp = bucket.stamp, batch = "m1/0", lookedAfter = true),
+            rec(2, FreeUpState.IN_TRASH, target = bucket.target).copy(stamp = bucket.stamp, batch = FreeUpMover.goneBatchOf("m1"), lookedAfter = true),
+            rec(3, FreeUpState.IN_TRASH, target = bucket.target).copy(stamp = bucket.stamp, batch = "m1/0"),
         )
         val rows: Map<Long, LocalRow?> = records.associate { it.mediaId to trashedRow(it) }
         val utc = TimeZone.getTimeZone("UTC")
@@ -154,10 +154,35 @@ class FreeUpCountsTest {
     }
 
     @Test
+    fun aBucketsTrashNoteForABucketOrKeyTheBackupNoLongerUsesNeverCallsItYourBucket() {
+        val bucket = FakeBucketSession.DEST
+        val records = listOf(rec(1, FreeUpState.IN_TRASH, target = bucket.target), rec(2, FreeUpState.IN_TRASH, target = bucket.target)).map { it.copy(stamp = bucket.stamp, lookedAfter = true) }
+        val rows: Map<Long, LocalRow?> = records.associate { it.mediaId to trashedRow(it) }
+        val utc = TimeZone.getTimeZone("UTC")
+        assertFalse(FreeUpCounts.trashNote(records, listOf(1L, 2L), bucket, rows = rows)!!.elsewhere)
+        // The same bucket under another key, a drive now, or no backup: the bucket they were backed up to, never "your bucket".
+        for (now in listOf(bucket.copy(stamp = "repo:" + "cd".repeat(32)), dest, null)) {
+            val note = FreeUpCounts.trashNote(records, listOf(1L, 2L), now, rows = rows)!!
+            assertTrue("$now", note.elsewhere)
+            assertEquals(
+                "2 of these were freed up. They were verified against their copies in the bucket they were backed up to on 27 Dec 2026. " +
+                    "Your backup now uses another bucket or key, so it is not looked at.",
+                FreeUpTrashText.confirmLine(note, Locale.UK, utc),
+            )
+        }
+        val one = FreeUpCounts.trashNote(records.take(1).map { it.copy(lookedAfter = false) }, listOf(1L), null, rows = rows)!!
+        assertEquals(
+            "1 of these was freed up. It was verified against its copy in the bucket it was backed up to on 27 Dec 2026. " +
+                "Its copy could not be looked at in that bucket after the move. Your backup now uses another bucket or key, so it is not looked at.",
+            FreeUpTrashText.confirmLine(one, Locale.UK, utc),
+        )
+    }
+
+    @Test
     fun aBucketsTrashNoteSaysWhenItsCopiesWereVerifiedAndNeverThatItWasLookedAtOrNotConnected() {
         val bucket = FakeBucketSession.DEST
         // Looked at after their move, and there (the look that could not be made is aTrashNoteNeverVouches...'s).
-        val records = listOf(rec(1, FreeUpState.IN_TRASH, target = bucket.target), rec(2, FreeUpState.IN_TRASH, target = bucket.target)).map { it.copy(lookedAfter = true) }
+        val records = listOf(rec(1, FreeUpState.IN_TRASH, target = bucket.target), rec(2, FreeUpState.IN_TRASH, target = bucket.target)).map { it.copy(stamp = bucket.stamp, lookedAfter = true) }
         val rows: Map<Long, LocalRow?> = records.associate { it.mediaId to trashedRow(it) }
         // Whatever a look says, and whatever the backup goes to now: a bucket's copies are not looked at here.
         for (current in listOf(bucket, dest, null)) {

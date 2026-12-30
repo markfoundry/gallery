@@ -422,7 +422,8 @@ data class MoveResult(
  * never looks at (docs/CLOUD_DELETE.md section 11): the note says when they were verified there, never that it was looked at or not connected.
  * [mixed]: some were freed against a drive and some against a bucket, so the note names neither. [gone]: of a bucket, in Trash after
  * the look after their move found their copy gone or changed: not in [count], never vouched for, and the note says a delete loses them
- * for good. [notLookedAfter]: of [count], a bucket's whose copy could not be looked at after their move.
+ * for good. [notLookedAfter]: of [count], a bucket's whose copy could not be looked at after their move. [elsewhere]: [bucket], and that
+ * bucket or its key is not the one the backup uses now: the note never calls it "your bucket".
  */
 data class FreeUpTrashNote(
     val count: Int,
@@ -438,6 +439,7 @@ data class FreeUpTrashNote(
     val mixed: Boolean = false,
     val gone: Int = 0,
     val notLookedAfter: Int = 0,
+    val elsewhere: Boolean = false,
 )
 
 /**
