@@ -515,7 +515,7 @@ class LibraryIndexTest {
         rig.server.requests.clear()
         val again = visit(index()) as LibraryIndex.Visit.NeedsMetered
         assertEquals(12, again.saved!!.rows.size)
-        assertEquals("about what the list weighs: what is saved of it", LibraryBucket.segments(rig).values.sumOf { it.size.toLong() }, again.estimateBytes)
+        assertEquals("about what the visit weighs: what is saved of the list, and one page of the bucket's own listing for its few files", LibraryBucket.segments(rig).values.sumOf { it.size.toLong() } + 300_000L, again.estimateBytes)
         assertEquals(0, rig.server.requests.size)
     }
 

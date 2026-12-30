@@ -120,6 +120,8 @@ data class LibraryHealth(
     val unlisted: Int = 0,
     /** Files in the bucket that no part of the list names and that are **not** shown: their records could not be read in this visit. */
     val hidden: Int = 0,
+    /** Whether another look could show some of [hidden] (a read failed, or records were kept for the next). False: only the backup's own check adds them. */
+    val moreToRead: Boolean = false,
 ) {
     /** A part of the list cannot be read (a segment, a number no segment carries, a line). What it named may still be shown: [complete] says. */
     val damaged: Boolean get() = unreadable != 0 || gaps != 0 || badLines != 0

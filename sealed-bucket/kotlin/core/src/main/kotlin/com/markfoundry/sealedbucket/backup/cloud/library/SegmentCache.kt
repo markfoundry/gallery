@@ -166,17 +166,28 @@ class SegmentCache(
         }
     }
 
+    /** How many heads are kept, or -1 when not counted yet (or changed by something other than a save). */
+    private var headCount = -1
+
     /** Saves [bytes] as the head of [id]. False when it was not kept (the phone is low on room, [MAX_HEADS] are kept already, or the write failed): it is then read again next time. */
     fun saveHead(id: String, bytes: ByteArray): Boolean {
         if (!validId(id) || bytes.size > MAX_HEAD) return false
         prepare()
-        if (freeBytes() < MIN_FREE_BYTES || (heads.list()?.size ?: 0) >= MAX_HEADS) return false
-        return writeBeside(File(heads, id), bytes)
+        if (freeBytes() < MIN_FREE_BYTES) return false
+        // Counted once, then kept: a look saves up to 2,000, and a folder of thousands is not listed for each.
+        synchronized(this) {
+            if (headCount < 0) headCount = heads.list()?.size ?: 0
+            if (headCount >= MAX_HEADS) return false
+            if (!writeBeside(File(heads, id), bytes)) return false
+            headCount++
+            return true
+        }
     }
 
     /** Keeps only the heads of [ids] (the objects a whole listing still finds unnamed); a head of an object the list names now, or that is gone, is removed. */
     fun retainHeads(ids: Set<String>) {
         prepare()
+        synchronized(this) { headCount = -1 }
         heads.listFiles()?.forEach { f ->
             if (f.name.endsWith(TMP)) {
                 if (!ours(f)) f.delete()
@@ -208,6 +219,7 @@ class SegmentCache(
     /** "Clear saved copies": every saved segment and the listing go; the next visit reads the list again. */
     @Synchronized
     fun clear() {
+        headCount = -1
         root.deleteRecursively()
         prepared = false
     }
@@ -284,8 +296,8 @@ class SegmentCache(
         /** A head is the 24-byte header and the 2,064-byte sealed block; a file over this is not one. */
         private const val MAX_HEAD = 4096L
 
-        /** Heads kept at most (about 8.5 MB): more unnamed objects than this are read again at each visit, up to the visit's own limit. */
-        internal const val MAX_HEADS = 4096
+        /** Heads kept at most (about 42 MB, only while that many objects are in no part of the list): as many as the names one look keeps, so every look goes on from the last. */
+        internal const val MAX_HEADS = 20_000
         private const val MANIFEST = "list.json"
         private const val STAMP = "stamp"
         private const val TMP = ".tmp"

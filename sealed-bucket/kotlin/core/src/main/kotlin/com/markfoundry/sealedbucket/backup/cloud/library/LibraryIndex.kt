@@ -66,7 +66,7 @@ class LibraryIndex(
         /** No network: the saved list, when there is one. Nothing was asked of the bucket. */
         class Offline(val saved: Saved?) : Visit
 
-        /** On mobile data and not allowed: nothing was asked. [estimateBytes] is about what the list weighs (what is saved of it; 0 when nothing is). */
+        /** On mobile data and not allowed: nothing was asked. [estimateBytes] is about what the visit weighs: what is saved of the list, and the listing of the bucket's objects for a list of that many files (0 when nothing is saved). */
         class NeedsMetered(val estimateBytes: Long, val saved: Saved?) : Visit
 
         /** The bucket cannot be used for [why] (a different backup, a newer format, the key, no such bucket, connections off ...): no list. */
@@ -371,7 +371,9 @@ class LibraryIndex(
         } catch (e: IOException) {
             if (CloudReader.reasonOf(e, reader.closed).first == OpenWhy.CLOSED) return null
             log.w(TAG, "checkObjects: the listing of the objects stopped part way, ${unnamed.size + uncounted} unnamed so far")
-            return checked(last, emptyList(), ObjectsCheck.PARTIAL, unnamed.size + uncounted)
+            // What was seen unnamed before it stopped is enough for the backup's own check to be due.
+            if (unnamed.size + uncounted > 0) cache.noteUnlisted(now())
+            return checked(last, emptyList(), ObjectsCheck.PARTIAL, unnamed.size + uncounted, more = true)
         }
 
         // Their records: the saved ones first (no request), then the bucket's, a bounded number a visit.
@@ -387,6 +389,7 @@ class LibraryIndex(
         val total = batch.size
         val done = AtomicInteger()
         val failed = AtomicBoolean(false)
+        val kept = AtomicInteger()
         if (total > 0) progress(0, total)
         val climbing = Climbing(0) { progress(it, total) }
         val queue = ConcurrentLinkedQueue(batch)
@@ -405,7 +408,7 @@ class LibraryIndex(
                             val entry = head?.let { recordOf(name, length, it) }
                             if (entry != null) {
                                 found += entry
-                                cache.saveHead(name, head)
+                                if (cache.saveHead(name, head)) kept.incrementAndGet()
                             } else {
                                 notOurs.incrementAndGet()
                             }
@@ -420,15 +423,19 @@ class LibraryIndex(
             }
         }
         if (reader.closed) return null
-        val hidden = (toFetch.size - done.get()) + uncounted
+        val left = toFetch.size - done.get()
+        val hidden = left + uncounted
+        // Another look shows more only when a read failed, or when this one kept records the next need not read again. Past the names one look
+        // keeps, or on a phone that keeps no record, it would read the same ones: the backup's check is what adds those.
+        val more = left > 0 && (failed.get() || kept.get() > 0)
         if (whole && !failed.get()) cache.retainHeads(unnamed.mapTo(HashSet()) { it.first })
         // The backup's own check writes these entries into the list: due at its next run while any is left.
         cache.noteUnlisted(if (found.isNotEmpty() || hidden > 0) now() else 0)
         log.i(TAG, "checkObjects: ${found.size} shown from their own records, $hidden not shown, ${notOurs.get()} left alone, whole ${whole && !failed.get()}")
-        return checked(last, found.toList(), if (whole && !failed.get()) ObjectsCheck.CHECKED else ObjectsCheck.PARTIAL, hidden) { job.ensureActive() }
+        return checked(last, found.toList(), if (whole && !failed.get()) ObjectsCheck.CHECKED else ObjectsCheck.PARTIAL, hidden, more) { job.ensureActive() }
     }
 
-    /** The first [CloudChunks.HEAD] bytes of `o/<name>`, whose listed length is [length]; null when the object is gone since the listing or the answer is not that range of that object. */
+    /** The first [CloudChunks.HEAD] bytes of `o/<name>`, whose listed length is [length]; null when the object is gone since the listing or is another length than it says. An answer that is not the range asked (a 200, another range, another byte count) is a read that failed, as it is for a chunk. */
     private fun fetchHead(name: String, length: Long): ByteArray? {
         val answer = try {
             reader.reads.getRanged(O + name, 0, CloudChunks.HEAD - 1L)
@@ -436,7 +443,13 @@ class LibraryIndex(
             if (e.status == 404 && e.code != "NoSuchBucket") return null
             throw e
         }
-        if (answer.status != 206 || answer.bytes.size != CloudChunks.HEAD || !contentRangeIs(answer.contentRange, 0, CloudChunks.HEAD - 1L, length)) return null
+        try {
+            CloudChunks.check(answer, 0, CloudChunks.HEAD - 1L, length)
+        } catch (e: ChunkRefused) {
+            // Another length than the listing says is this object's damage (left alone). Any other answer says nothing of the object: the read failed.
+            if (e.why == OpenWhy.DAMAGED) return null
+            throw e
+        }
         return answer.bytes
     }
 
@@ -458,7 +471,7 @@ class LibraryIndex(
     }
 
     /** The rows merged again with [extra] (when there is any) and the health of the list after a look at the objects that ended as [objects]. */
-    private fun checked(last: Listed, extra: List<CloudEntry>, objects: ObjectsCheck, hidden: Int, check: () -> Unit = {}): Checked {
+    private fun checked(last: Listed, extra: List<CloudEntry>, objects: ObjectsCheck, hidden: Int, more: Boolean = false, check: () -> Unit = {}): Checked {
         val built = if (extra.isEmpty()) {
             last.built
         } else {
@@ -469,7 +482,12 @@ class LibraryIndex(
             }
         }
         val shown = extra.count { built.rows.indexOf(it.id) >= 0 }
-        return Checked(built.rows, health(built, last.keyObjectMissing, last.cut).copy(objects = objects, unlisted = shown, hidden = hidden), last.savedAtMs)
+        // The objects were set against the visit's rows. A part of the list that was read then and cannot be read again now (its saved copy is gone:
+        // another reader's listing dropped it, or the disk failed) takes its files out of these rows, and the look counted them as named.
+        val lost = built.stats.unreadable > last.built.stats.unreadable || built.stats.badLines > last.built.stats.badLines
+        if (lost) log.w(TAG, "checked: a part of the list read in the visit could not be read again")
+        val h = health(built, last.keyObjectMissing, last.cut)
+        return Checked(built.rows, h.copy(objects = if (lost) ObjectsCheck.PARTIAL else objects, unlisted = shown, hidden = hidden, moreToRead = more), last.savedAtMs)
     }
 
     /** [cut]: the listing was not read to its end, so the list is not whole (counted as one part that cannot be read). */
@@ -480,9 +498,12 @@ class LibraryIndex(
     /** A visit that could not go on because of the network rule or the reader. */
     private fun stopped(why: OpenWhy): Visit = when (why) {
         OpenWhy.OFFLINE -> Visit.Offline(savedOrNull())
-        OpenWhy.NEEDS_METERED -> Visit.NeedsMetered(cache.bytes(), savedOrNull())
+        OpenWhy.NEEDS_METERED -> savedOrNull().let { Visit.NeedsMetered(cache.bytes() + lookBytes(it?.rows?.entryCount ?: 0), it) }
         else -> Visit.Closed
     }
+
+    /** About what the look at the bucket's objects weighs for a list of [entries]: one listing page for every [LIST_PAGE] objects. The records of unnamed objects (about 2 KB each) are not known before it and not counted. */
+    private fun lookBytes(entries: Int): Long = (entries + LIST_PAGE - 1L) / LIST_PAGE * LIST_PAGE_BYTES
 
     private fun savedOrNull(): Saved? = try {
         savedList {}
@@ -617,6 +638,9 @@ class LibraryIndex(
         /** Pages of `o/` read at most (a million objects): a listing that goes on past it is not read to its end, and the look is not whole. */
         internal const val MAX_OBJECT_PAGES = 1_000
         private const val LIST_PAGE = 1000
+
+        /** About what one listing page of [LIST_PAGE] objects weighs on the wire. */
+        private const val LIST_PAGE_BYTES = 300_000L
 
         /**
          * The most segments a list is read with. A backup writes about one per run and 256 entries each (100,000 items: about 400; a run a day for

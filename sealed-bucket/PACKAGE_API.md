@@ -11,7 +11,7 @@ designed from facts. It is not that design.
   override is listed where it is the package's). A constructor row is one a host can call; a property row of a class with a
   constructor list is one of its `val`/`var` parameters, and a property row shows its type only. A string in a signature reads `"..."`.
 
-1267 declarations a host may call (1240 in `kotlin/core`, 27 in `kotlin/transport-jdk`); 408 held back.
+1268 declarations a host may call (1241 in `kotlin/core`, 27 in `kotlin/transport-jdk`); 408 held back.
 
 ## What a host may call
 
@@ -561,6 +561,7 @@ designed from facts. It is not that design.
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/library/CloudLibraryApi.kt` | `LibraryHealth.objects` | val | `ObjectsCheck` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/library/CloudLibraryApi.kt` | `LibraryHealth.unlisted` | val | `Int` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/library/CloudLibraryApi.kt` | `LibraryHealth.hidden` | val | `Int` |
+| `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/library/CloudLibraryApi.kt` | `LibraryHealth.moreToRead` | val | `Boolean` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/library/CloudLibraryApi.kt` | `LibraryHealth.damaged` | val | `Boolean` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/library/CloudLibraryApi.kt` | `LibraryHealth.complete` | val | `Boolean` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/library/CloudLibraryApi.kt` | `LibraryRows` | interface | `interface LibraryRows` |

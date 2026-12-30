@@ -9,6 +9,7 @@ import com.markfoundry.sealedbucket.backup.cloud.CloudDestination
 import com.markfoundry.sealedbucket.backup.cloud.CloudIndex
 import com.markfoundry.sealedbucket.backup.cloud.CloudRig
 import com.markfoundry.sealedbucket.backup.cloud.CloudState
+import com.markfoundry.sealedbucket.backup.cloud.CoreKit
 import com.markfoundry.sealedbucket.backup.cloud.ThumbnailMaker
 import com.markfoundry.sealedbucket.domain.BackupArrangement
 import com.markfoundry.sealedbucket.domain.BackupSource
@@ -41,6 +42,7 @@ class LibraryObjectsCheckTest {
     private var clock = 1_800_000_000_000L
     @Volatile private var link = Link.UNMETERED
     private val readers = ArrayList<CloudReader>()
+    private val caches = ArrayList<SegmentCache>()
 
     @After
     fun stop() {
@@ -55,7 +57,7 @@ class LibraryObjectsCheckTest {
     private fun library(root: File = File(tmp.newFolder(), SegmentCache.ROOT), headsAtMost: Int = LibraryIndex.MAX_HEADS): LibraryIndex {
         val reader = rig.reader(link = { link }).also { readers += it }
         // The phone's clock is the rig's, as the backup run's is.
-        return LibraryIndex(reader, SegmentCache(root, reader.stamp) { 10L shl 30 }, now = { rig.nowMs }, headsAtMost = headsAtMost)
+        return LibraryIndex(reader, SegmentCache(root, reader.stamp) { 10L shl 30 }.also { caches += it }, now = { rig.nowMs }, headsAtMost = headsAtMost)
     }
 
     private fun visited(i: LibraryIndex) = runBlocking { i.visit(allowMetered = false) } as LibraryIndex.Visit.Done
@@ -177,7 +179,7 @@ class LibraryObjectsCheckTest {
         val first = runBlocking { lib.checkObjects(false) { d, t -> progress = d to t } }!!
         assertEquals("three pages of 1,000 names", 3, rig.server.requests.count(::isObjectList))
         assertEquals(1_000, first.rows.size)
-        assertEquals(LibraryHealth(objects = ObjectsCheck.CHECKED, unlisted = 1_000, hidden = 1_300), first.health)
+        assertEquals(LibraryHealth(objects = ObjectsCheck.CHECKED, unlisted = 1_000, hidden = 1_300, moreToRead = true), first.health)
         assertFalse("1,300 files of the bucket are not shown yet", first.health.complete)
         assertEquals(1_000 to 1_000, progress)
         assertEquals(1_000, headReads().size)
@@ -261,6 +263,83 @@ class LibraryObjectsCheckTest {
         assertEquals(setOf(real), ids(c.rows))
         assertEquals(LibraryHealth(objects = ObjectsCheck.CHECKED, unlisted = 1), c.health)
         assertEquals("the stray and the short one are not read at all", setOf("o/$real", "o/" + LibraryKit.id(3), "o/" + LibraryKit.id(4)), headReads().map { it.key }.toSet())
+    }
+
+    @Test
+    fun aSavedPartOfTheListThatIsGoneWhenTheLookMergesAgainNeverLeavesTheListComplete() {
+        // One segment names three files; two more objects are in no segment.
+        val named = (1..3).map { rig.putObject(LibraryKit.entry(it, size = 20, sha = null)) }
+        LibraryBucket.put(rig, LibraryKit.name(1), 1, (1..3).map { LibraryKit.entry(it, size = 20, sha = null) })
+        (4..5).forEach { rig.putObject(LibraryKit.entry(it, size = 20, sha = null)) }
+        val lib = library()
+        assertEquals(named.toSet(), ids(visited(lib).rows))
+        // Another reader's whole listing (a restore's, the duplicate check's) or a disk error takes the saved copy before the look merges again.
+        caches.last().drop(LibraryKit.name(1))
+        val c = checked(lib)
+        assertFalse("three files the look counted as named are not in the rows", c.health.complete)
+        assertEquals(ObjectsCheck.PARTIAL, c.health.objects)
+        assertTrue(c.health.damaged)
+    }
+
+    @Test
+    fun aRecordAnsweredWithTheWholeObjectOrAnotherRangeIsAFailedReadNotAnObjectLeftAlone() {
+        val sources = (1L..3L).map { phone.add(it) }
+        runWithoutASegment(sources)
+        for (bad in listOf<() -> Unit>({ rig.server.ignoresRange = true }, { rig.server.rangeShift = 1 }, { rig.server.contentRangeTotal = { "*" } })) {
+            val lib = library()
+            visited(lib)
+            bad()
+            val c = checked(lib)
+            assertEquals("an answer that is not the range asked says nothing of the object", ObjectsCheck.PARTIAL, c.health.objects)
+            assertFalse(c.health.complete)
+            assertEquals(3, c.rows.size + c.health.hidden)
+            rig.server.ignoresRange = false
+            rig.server.rangeShift = 0
+            rig.server.contentRangeTotal = { null }
+        }
+        // An object of another length than the listing says is that object's damage: left alone, and the look is whole.
+        rig.server.contentRangeTotalShift = 7
+        val lib = library()
+        visited(lib)
+        val c = checked(lib)
+        assertEquals(ObjectsCheck.CHECKED, c.health.objects)
+        assertEquals(0, c.rows.size)
+    }
+
+    @Test
+    fun aListingOfObjectsThatGoesRoundOrSendsATokenTooLongIsCutAndThePartialLookSaysSo() {
+        for (k in 1..1_500) rig.putObject(LibraryKit.entry(k, size = 16, sha = null))
+        // A token seen before is not sent again, one too long is not sent at all, and pages that never end stop at the cap.
+        val cases = listOf<Pair<Int, () -> Unit>>(
+            2 to { rig.server.listGoesRound = true }, 1 to { rig.server.listTokenPadding = 2 * CoreKit.MAX_TOKEN }, CoreKit.MAX_OBJECT_PAGES to { rig.server.listEmptyForever = true },
+        )
+        for ((pages, bad) in cases) {
+            val lib = library(headsAtMost = 0)
+            visited(lib)
+            rig.server.requests.clear()
+            bad()
+            val c = checked(lib)
+            assertEquals(ObjectsCheck.PARTIAL, c.health.objects)
+            assertFalse(c.health.complete)
+            assertEquals(pages, rig.server.requests.count(::isObjectList))
+            rig.server.listGoesRound = false
+            rig.server.listTokenPadding = 0
+            rig.server.listEmptyForever = false
+        }
+    }
+
+    @Test
+    fun unnamedObjectsPastTheNamesOneLookKeepsAreCountedAsNotShown() {
+        // The same bytes under many names: nothing is read of them here (no record a look), only the listing counts.
+        val one = Stored(ByteArray(CloudChunks.HEAD + 32), emptyMap())
+        val n = CoreKit.MAX_UNLISTED + 150
+        for (k in 1..n) rig.server.objects["o/" + LibraryKit.id(k)] = one
+        val lib = library(headsAtMost = 0)
+        visited(lib)
+        val c = checked(lib)
+        assertEquals("every unnamed object is counted, the ones past the cap too", n, c.health.hidden)
+        assertFalse(c.health.complete)
+        assertFalse("no further look reads the ones past the cap", c.health.moreToRead)
     }
 
     @Test
