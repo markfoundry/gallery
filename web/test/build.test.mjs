@@ -54,7 +54,6 @@ function rig() {
   mkdirSync(join(repo, 'sealed-bucket/service'));
   copyFileSync(join(web, '../sealed-bucket/service/common.sh'), join(repo, 'sealed-bucket/service/common.sh'));
   symlinkSync('../../sealed-bucket/js/lib', join(viewer, 'lib'));
-  symlinkSync('../../../outside.json', join(viewer, 'app/x.json')); // a link inside a folder that ships: never followed
   writeFileSync(join(repo, '.gitignore'), 'dist/\n');
   // Tracked means in the index: no commit, so no identity and no hook.
   for (const args of [['init', '-q', repo], ['-C', repo, 'add', '.']]) assert.equal(spawnSync('git', args).status, 0, args.join(' '));
@@ -74,7 +73,7 @@ test('the build holds exactly what deploy.sh uploads, lib as plain files and no 
     assert.equal(run.status, 0, run.stderr);
     const dist = join(r.repo, 'web/dist');
     const found = walk(dist);
-    assert.deepEqual(found.links, [], 'no link: not lib, not app/x.json');
+    assert.deepEqual(found.links, [], 'no link: lib is a folder of real files');
     assert.deepEqual(found.files.sort(), [MARKER, 'app/main.js', 'assets/viewer.css', 'index.html', 'lib/stream.js', 'library.html', 'sw.js', 'viewer-config.json']);
     assert.deepEqual([...ships(join(r.repo, 'sealed-bucket/service/common.sh'), r.viewer), 'viewer-config.json', MARKER].sort(), found.files.sort());
     assert.equal(readFileSync(join(dist, 'lib/stream.js'), 'utf8'), 'stream');
@@ -156,6 +155,13 @@ test('a lib that does not resolve, or a package that is not there, stops the bui
     assert.equal(dangling.status, 1);
     assert.match(dangling.stderr, /lib is a link that does not resolve/);
     assert.ok(existsSync(join(one, 'lib/stream.js')), 'the earlier build is kept');
+    renameSync(join(r.root, 'js'), join(r.repo, 'sealed-bucket/js'));
+    // A link below a folder that ships would not be in the build (viewer_files, as for a deploy).
+    symlinkSync('../../../outside.json', join(r.viewer, 'app/x.json'));
+    const inner = r.build(one);
+    assert.equal(inner.status, 1);
+    assert.match(inner.stderr, /links below .*viewer\/app are never published[\s\S]*app\/x\.json/);
+    assert.ok(existsSync(join(one, 'lib/stream.js')));
     rmSync(join(r.repo, 'sealed-bucket'), { recursive: true });
     mkdirSync(join(r.repo, 'sealed-bucket')); // a submodule that was never initialised
     const absent = r.build(one);

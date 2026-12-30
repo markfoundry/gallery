@@ -63,21 +63,47 @@ new_secret() { openssl rand -base64 32 | tr -d '\n' | tr '+/' '-_' | tr -d '='; 
 # The files of the viewer folder $1 that ship, one per line, in upload order: the folders assets, lib and app (modules and styles)
 # first, then the top-level files, the pages last, so that nobody gets a new page with old modules. Files that are hidden, tests or
 # notes never ship, even inside these folders, and nothing not named here does (dev/, a README, anything new). A folder that is a
-# link is followed (in the gallery app lib is a link to the package's js/lib); a link inside a folder is not, so nothing from
-# outside the viewer is published. lib must give at least one file: a deploy without one would remove every lib/ file from the live
-# viewer, so a missing lib, a link that does not resolve or a lib with nothing that ships stops here.
+# link is followed (in the gallery app lib is a link to the package's js/lib); a link below one is never published.
+# Step 5 of deploy.sh removes every key the list lacks, so a viewer that would not work stops here, before any AWS call: assets,
+# lib and app must be folders with a file that ships in each and no link below them, index.html, library.html and sw.js must be
+# there, and every file the pages name (href, src) or sw.js imports from ./lib/ must be on the list.
 viewer_files() {
-  if [ ! -d "$1/lib" ]; then
-    [ ! -L "$1/lib" ] || die "$1/lib is a link that does not resolve ($(readlink "$1/lib")): in the gallery app run git submodule update --init; copy a viewer with cp -RL (cp -R keeps the link, which then points nowhere)"
-    die "no lib folder in $1: the viewer's modules are missing"
-  fi
+  for _dir in assets lib app; do
+    if [ ! -d "$1/$_dir" ]; then
+      [ ! -L "$1/$_dir" ] || die "$1/$_dir is a link that does not resolve ($(readlink "$1/$_dir")): in the gallery app run git submodule update --init; copy a viewer with cp -RL (cp -R keeps the link, which then points nowhere)"
+      die "no $_dir folder in $1: the viewer needs assets, lib and app"
+    fi
+    _links=$(cd "$1" && find -H "$_dir" -mindepth 1 -type l | LC_ALL=C sort | tr '\n' ' ')
+    [ -z "$_links" ] || die "links below $1/$_dir are never published (only a link to the folder itself is followed), put the files there instead: $_links"
+  done
+  for _page in index.html library.html sw.js; do
+    [ -f "$1/$_page" ] || die "$1 has no $_page: the viewer needs index.html, library.html and sw.js"
+  done
   _files=$(cd "$1" && for _dir in assets lib app; do
-      if [ -d "$_dir" ]; then find -H "$_dir" -type f ! -name '.*' ! -name '*.md' ! -name '*.test.*' | LC_ALL=C sort || exit 1; fi
+      find -H "$_dir" -type f ! -name '.*' ! -name '*.md' ! -name '*.test.*' | LC_ALL=C sort || exit 1
     done
     for _file in favicon.ico favicon.svg favicon.png apple-touch-icon.png sw.js library.html index.html; do
       if [ -f "$_file" ]; then printf '%s\n' "$_file"; fi
     done) || die "could not list the viewer files in $1"
-  printf '%s\n' "$_files" | grep -q '^lib/' || die "lib in $1 holds no file that ships (only notes or tests): the viewer's modules are missing"
+  _nl='
+'
+  for _dir in assets lib app; do
+    case "$_nl$_files" in *"$_nl$_dir/"*) ;; *) die "$_dir in $1 holds no file that ships (only notes or tests): the viewer would not work" ;; esac
+  done
+  # What the pages and the worker load, read in this shell (a loop fed by a pipe could not stop the script). An address with a
+  # scheme (data:, https:) or only a fragment is not a file of the viewer; a query or a fragment is cut off, and ./ or / in front.
+  _missing=
+  while IFS= read -r _ref; do
+    case ${_ref%%[/?#]*} in *:*) continue ;; esac
+    _ref=${_ref%%[?#]*}
+    while :; do case $_ref in ./*) _ref=${_ref#./} ;; /*) _ref=${_ref#/} ;; *) break ;; esac; done
+    [ -n "$_ref" ] || continue
+    case "$_nl$_files$_nl" in *"$_nl$_ref$_nl"*) continue ;; esac
+    case " $_missing " in *" $_ref "*) ;; *) _missing="$_missing $_ref" ;; esac
+  done <<EOF
+$(cd "$1" && { grep -ohE "(href|src)=(\"[^\"]*\"|'[^']*')" index.html library.html | sed -e 's/^[a-z]*=.//' -e 's/.$//'; grep -oE "\./lib/[^'\"\`[:space:]]+" sw.js; })
+EOF
+  [ -z "$_missing" ] || die "the pages or sw.js name files that do not ship:$_missing (add them to assets, lib or app, or fix the name)"
   printf '%s\n' "$_files"
 }
 

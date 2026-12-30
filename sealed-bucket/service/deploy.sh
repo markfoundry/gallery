@@ -42,9 +42,14 @@ else
   _host=$(cd "$HERE/../.." && pwd)/web/viewer
   [ -d "$_host" ] || die "GALLERY_VIEWER_DIR is not set and there is no host app's viewer at $_host: set GALLERY_VIEWER_DIR to the viewer folder to upload"
   VIEWER_DIR=$(cd "$_host" && pwd)
+  # The host's viewer must take its lib from this package: one that resolves into another checkout would ship that one's modules.
+  _own=$(cd "$HERE/../js/lib" 2>/dev/null && pwd -P) || _own=none
+  if _theirs=$(cd "$VIEWER_DIR/lib" 2>/dev/null && pwd -P) && [ "$_theirs" != "$_own" ]; then
+    die "the host app's viewer $VIEWER_DIR takes lib from $_theirs, not from this package's js/lib ($_own): run the deploy.sh of the package it uses, or set GALLERY_VIEWER_DIR"
+  fi
 fi
 [ -f "$VIEWER_DIR/index.html" ] || die "no viewer found: expected $VIEWER_DIR/index.html (set GALLERY_VIEWER_DIR to another folder)"
-say "Viewer: $VIEWER_DIR"
+say "Viewer: $VIEWER_DIR (lib: $(cd "$VIEWER_DIR/lib" 2>/dev/null && pwd -P || printf 'a link that does not resolve'))"
 
 # Exactly what the viewer ships (viewer_files in common.sh), and viewer-config.json (written below). The list is checked before any
 # AWS call: whatever the bucket holds that is not on it is removed in step 5.

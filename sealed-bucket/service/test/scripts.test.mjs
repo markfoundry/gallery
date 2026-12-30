@@ -19,6 +19,13 @@ const VIEWER_FILES = {
   ships: ['index.html', 'library.html', 'sw.js', 'app/main.js', 'lib/a.mjs', 'lib/b.js', 'assets/viewer.css', 'assets/logo.png'],
   stays: ['viewer-config.json', 'dev/serve.mjs', 'dev/seed.mjs', 'test/viewer.test.mjs', 'lib/a.test.mjs', 'app/.hidden.js', 'README.md', 'lib/README.md', 'notes.txt', 'style.css', 'new-tool.mjs'],
 };
+/** The pages and the worker name what they load, as the real ones do (and what deploy.sh must not skip): an address with a scheme,
+ * a fragment or a query is fine, every other one must ship. */
+const PAGES = {
+  'index.html': '<link rel="icon" href="data:,"><link rel="stylesheet" href="assets/viewer.css"><link rel="modulepreload" href="lib/b.js"><script type="module" src="app/main.js"></script>',
+  'library.html': '<link rel="stylesheet" href="./assets/viewer.css?v=1"><img src="assets/logo.png" alt=""><a href="#top">top</a><a href="https://example.com/">x</a><script type="module" src="app/main.js"></script>',
+  'sw.js': "import { a } from './lib/a.mjs';\n",
+};
 
 /** A rig with `host: true` is laid out as the package inside a host app: the service in pkg/service, the app's viewer in web/viewer. */
 function rig({ host = false } = {}) {
@@ -44,7 +51,13 @@ function rig({ host = false } = {}) {
   }
   for (const f of [...VIEWER_FILES.ships, ...VIEWER_FILES.stays]) {
     mkdirSync(join(viewer, f, '..'), { recursive: true });
-    writeFileSync(join(viewer, f), f === 'viewer-config.json' ? '{"host":"","bucket":"","prefix":""}' : `content of ${f}`);
+    writeFileSync(join(viewer, f), f === 'viewer-config.json' ? '{"host":"","bucket":"","prefix":""}' : PAGES[f] ?? `content of ${f}`);
+  }
+  // In a host app lib is a link to the package's js/lib, beside the service (as web/viewer/lib is to sealed-bucket/js/lib).
+  if (host) {
+    mkdirSync(join(root, 'pkg/js'));
+    renameSync(join(viewer, 'lib'), join(root, 'pkg/js/lib'));
+    symlinkSync('../../pkg/js/lib', join(viewer, 'lib'));
   }
   /** The environment of a run; a key given as undefined is left out (GALLERY_VIEWER_DIR: undefined runs with it unset). */
   const env = (extra = {}) => {
@@ -266,13 +279,9 @@ test('a viewer whose lib is a link (as in the app, to the package js/lib) upload
   try {
     renameSync(join(r.viewer, 'lib'), join(r.root, 'js-lib'));
     symlinkSync('../js-lib', join(r.viewer, 'lib'));
-    // A link inside a folder that ships is not followed: a file from outside the viewer is never published.
-    writeFileSync(join(r.root, 'outside.json'), '{"not":"the viewer"}');
-    symlinkSync('../../outside.json', join(r.viewer, 'app/x.json'));
     const out = onPty('deploy.sh', r, deploySteps('k'.repeat(16), 'a'.repeat(24)), { FAKE_REMOTE_KEYS: ['lib/a.mjs', 'lib/removed.js'].join('\t') });
     assert.equal(out.code, 0, out.out);
     assert.deepEqual(uploads(r).map((u) => u[0]).filter((k) => k.startsWith('lib/')), ['lib/a.mjs', 'lib/b.js']);
-    assert.ok(!uploads(r).some((u) => u[0] === 'app/x.json'), 'a link inside app/ is not uploaded');
     assert.match(out.out, /Not uploaded[\s\S]*lib\/README\.md/);
     const removed = r.calls().filter((c) => c[4] === 's3' && c[5] === 'rm').map((c) => c[6]);
     assert.deepEqual(removed, ['s3://physical-ViewerBucket/lib/removed.js']);
@@ -317,7 +326,7 @@ test('with GALLERY_VIEWER_DIR unset the deploy uploads the host app\'s web/viewe
   try {
     const out = onPty('deploy.sh', r, deploySteps('k'.repeat(16), 'a'.repeat(24)), { GALLERY_VIEWER_DIR: undefined });
     assert.equal(out.code, 0, out.out);
-    assert.match(out.out, new RegExp(`Viewer: ${r.root}/web/viewer\\r?\\n`), 'the folder it found, as a plain path');
+    assert.match(out.out, new RegExp(`Viewer: ${r.root}/web/viewer \\(lib: ${r.root}/pkg/js/lib\\)\\r?\\n`), 'the folder it found and where its lib is, as plain paths');
     assert.deepEqual(uploads(r).map((u) => u[0]), ['viewer-config.json', 'assets/logo.png', 'assets/viewer.css', 'lib/a.mjs', 'lib/b.js', 'app/main.js', 'sw.js', 'library.html', 'index.html']);
     assert.ok(r.calls().filter((c) => c[5] === 'cp').every((c) => c[6].startsWith(`${r.root}/web/viewer/`) || c[6].includes('/.work.')), 'every file came from web/viewer');
   } finally { r.done(); }
@@ -325,10 +334,10 @@ test('with GALLERY_VIEWER_DIR unset the deploy uploads the host app\'s web/viewe
   const both = rig({ host: true });
   try {
     const other = join(both.root, 'other');
-    assert.equal(spawnSync('/bin/cp', ['-R', both.viewer, other]).status, 0);
+    assert.equal(spawnSync('/bin/cp', ['-RL', both.viewer, other]).status, 0);
     const out = onPty('deploy.sh', both, deploySteps('k'.repeat(16), 'a'.repeat(24)), { GALLERY_VIEWER_DIR: other });
     assert.equal(out.code, 0, out.out);
-    assert.match(out.out, new RegExp(`Viewer: ${other}\\r?\\n`));
+    assert.match(out.out, new RegExp(`Viewer: ${other} \\(lib: ${other}/lib\\)\\r?\\n`));
     assert.ok(both.calls().filter((c) => c[5] === 'cp').every((c) => !c[6].startsWith(`${both.root}/web/`)), 'nothing came from web/viewer');
   } finally { both.done(); }
   // The package on its own (no host viewer beside it) needs the variable.
@@ -343,6 +352,48 @@ test('with GALLERY_VIEWER_DIR unset the deploy uploads the host app\'s web/viewe
       assert.deepEqual(none.workDirs(), []);
     } finally { none.done(); }
   }
+});
+
+test('a viewer that would not work stops the deploy before any AWS call, and the bucket keeps what it holds', () => {
+  // Step 5 removes every key that is not on the list, so a viewer missing a folder, a page or a file a page needs would break the live one.
+  const remote = { FAKE_REMOTE_KEYS: ['index.html', 'library.html', 'sw.js', 'app/main.js', 'lib/a.mjs', 'lib/b.js', 'assets/viewer.css'].join('\t') };
+  const gone = (f) => (r) => rmSync(join(r.viewer, f), { recursive: true });
+  const cases = [
+    ['app missing', gone('app'), /no app folder in .*viewer/],
+    ['app a link to nothing', (r) => { gone('app')(r); symlinkSync('../nowhere', join(r.viewer, 'app')); }, /app is a link that does not resolve \(\.\.\/nowhere\)/],
+    ['app with only notes', gone('app/main.js'), /app in .*viewer holds no file that ships/],
+    ['assets missing', gone('assets'), /no assets folder in .*viewer/],
+    ['library.html missing', gone('library.html'), /has no library\.html/],
+    ['sw.js missing', gone('sw.js'), /has no sw\.js/],
+    ['lib without a file sw.js imports', gone('lib/a.mjs'), /the pages or sw\.js name files that do not ship: lib\/a\.mjs/],
+    ['a page naming a file that is not there', (r) => writeFileSync(join(r.viewer, 'index.html'), `${PAGES['index.html']}<script src="app/gone.js"></script>`), /name files that do not ship: app\/gone\.js/],
+    ['lib/b.js a link', (r) => { gone('lib/b.js')(r); writeFileSync(join(r.root, 'b.js'), 'outside'); symlinkSync('../../b.js', join(r.viewer, 'lib/b.js')); }, /links below .*viewer\/lib are never published[\s\S]*lib\/b\.js/],
+  ];
+  for (const [name, breakIt, said] of cases) {
+    const r = rig();
+    try {
+      breakIt(r);
+      const out = onPty('deploy.sh', r, [[/Type the account id/, ACCOUNT]], remote);
+      assert.notEqual(out.code, 0, name);
+      assert.match(out.out, said, name);
+      assert.equal(r.calls().length, 0, `${name}: no AWS call, so nothing in the bucket is copied over or removed`);
+      assert.deepEqual(r.workDirs(), [], name);
+    } finally { r.done(); }
+  }
+});
+
+test('the host app\'s viewer must take its lib from this package: one that resolves into another checkout stops the deploy', () => {
+  const r = rig({ host: true });
+  try {
+    mkdirSync(join(r.root, 'other/js'), { recursive: true });
+    spawnSync('/bin/cp', ['-R', join(r.root, 'pkg/js/lib'), join(r.root, 'other/js/lib')]);
+    rmSync(join(r.viewer, 'lib'));
+    symlinkSync('../../other/js/lib', join(r.viewer, 'lib'));
+    const out = onPty('deploy.sh', r, [[/Type the account id/, ACCOUNT]], { GALLERY_VIEWER_DIR: undefined });
+    assert.notEqual(out.code, 0);
+    assert.match(out.out, new RegExp(`takes lib from ${r.root}/other/js/lib, not from this package's js/lib \\(${r.root}/pkg/js/lib\\)`));
+    assert.equal(r.calls().length, 0, 'no AWS call');
+  } finally { r.done(); }
 });
 
 test('the artifacts bucket has an unguessable name, a tag, and the account as its expected owner on every call', () => {
