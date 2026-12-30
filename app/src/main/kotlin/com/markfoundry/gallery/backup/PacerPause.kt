@@ -1,7 +1,9 @@
 package com.markfoundry.gallery.backup
 
 import com.markfoundry.gallery.perf.DeviceState
+import com.markfoundry.gallery.perf.MemoryPressure
 import com.markfoundry.gallery.perf.Reason
+import com.markfoundry.gallery.perf.ScanJob
 
 /** What a pause of the pacer means to the uploads in flight ([PauseKind]). Pure, so the table is a unit test ([PacerPauseTest]). */
 internal object PacerPause {
@@ -23,4 +25,11 @@ internal object PacerPause {
      * the run ([kind]).
      */
     fun uploadsAllowed(state: DeviceState): Int = if (state.swapSqueezed) UPLOADS_WHILE_SWAP_IS_BUSY else UploadSlots.MAX
+
+    /**
+     * Memory has run short for [job] by the rule it is judged by (the system's flag, under the critical line, a RUNNING_LOW or worse trim; swap never counts
+     * for a light job): the one pause the run does not leave until a file ends ([BackupControl.urgentPause]), because a phone short of memory is not
+     * left with uploads running for as long as a long video takes.
+     */
+    fun memoryShort(state: DeviceState, job: ScanJob): Boolean = state.memoryFor(job) == MemoryPressure.CRITICAL
 }

@@ -200,6 +200,8 @@ class BackupWorker(context: Context, params: WorkerParameters) : CoroutineWorker
                     notes = runLog.notes { pacing.deferredFor },
                     // Swap nearly full with nothing short: one upload at a time, the full count again when it ends (a real shortage is a pause, above).
                     uploadsAllowed = { if (Perf.isReady) PacerPause.uploadsAllowed(Perf.deviceState()) else UploadSlots.MAX },
+                    // Memory that runs short ends the uploads at the next look (about a second), not when a long file happens to end: the pacer is asked and gives the reason.
+                    urgentPause = { if (Perf.isReady && PacerPause.memoryShort(Perf.deviceState(), job) && !pacing.mayStart()) pacing.deferredFor?.let(PacerPause::kind) else null },
                 ),
             )
         }

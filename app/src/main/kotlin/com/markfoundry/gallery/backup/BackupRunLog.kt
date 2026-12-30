@@ -29,19 +29,48 @@ internal class BackupRunLog(
     private var smallCopied = 0
     private var bigCopied = 0
 
+    /** The uploads at once the log last said, when, and what the engine last told ([uploadsLimit]): a change is a line at most once a [LIMIT_MS]. */
+    private var limitSaid = 0
+    private var limitSaidAt = Long.MIN_VALUE
+    private var limitNow = 0
+    private var limitUsual = 0
+
     /** What the pacer last said when it ended the run (the phone's state); null when it never did, or the end was a Stop or the Vault hold. */
     var lastPause: Reason? = null
         private set
 
     fun planned(files: Int, bytes: Long, uploads: Int) {
         totalBytes = bytes
+        limitSaid = uploads
+        limitNow = uploads
+        limitUsual = uploads
         // Planning (a bucket's index can take minutes to read) is not copying: the first speed counts from here.
         beatAt = clock()
         beatBytes = 0
         log("run: start files=$files mb=${mb(bytes)} uploads=$uploads network=$network charging=${yesNo(charging)} auto=${yesNo(auto)}")
     }
 
+    /**
+     * The host's limit on the uploads at once changed ([allowed] of [usual]). The line comes at once if none was written in the last [LIMIT_MS], else
+     * with the next [heartbeat] after that: a reading that flaps writes a line a minute at most, and the last state is still said.
+     */
+    fun uploadsLimit(allowed: Int, usual: Int) {
+        limitNow = allowed
+        limitUsual = usual
+        sayLimit()
+    }
+
+    private fun sayLimit() {
+        if (limitNow == limitSaid) return
+        val now = clock()
+        if (limitSaidAt != Long.MIN_VALUE && now - limitSaidAt < LIMIT_MS) return
+        limitSaid = limitNow
+        limitSaidAt = now
+        log("uploads: limit=$limitNow of $limitUsual${memory()?.let { " $it" }.orEmpty()}")
+    }
+
     fun heartbeat(done: Int, total: Int, bytesDone: Long, inFlight: Int) {
+        sayLimit()
         val now = clock()
         val ms = now - beatAt
         if (ms < BEAT_MS) return
@@ -73,6 +102,7 @@ internal class BackupRunLog(
         override fun planned(files: Int, bytes: Long, uploads: Int) = this@BackupRunLog.planned(files, bytes, uploads)
         override fun heartbeat(done: Int, total: Int, bytesDone: Long, inFlight: Int) = this@BackupRunLog.heartbeat(done, total, bytesDone, inFlight)
         override fun fileEnded(id: Long, sizeBytes: Long, seconds: Long, outcome: String) = this@BackupRunLog.fileEnded(id, sizeBytes, seconds, outcome)
+        override fun uploadsLimit(allowed: Int, usual: Int) = this@BackupRunLog.uploadsLimit(allowed, usual)
         override fun paused(kind: PauseKind?, held: Boolean) = this@BackupRunLog.paused(kind?.let { reason() }, held)
     }
 
@@ -96,5 +126,8 @@ internal class BackupRunLog(
     internal companion object {
         const val BEAT_MS = 60_000L
         const val SLOW_SECONDS = 30L
+
+        /** The uploads limit is a line at most this often. */
+        const val LIMIT_MS = 60_000L
     }
 }

@@ -4,14 +4,18 @@ import com.markfoundry.gallery.perf.DeviceState
 import com.markfoundry.gallery.perf.JobPriority
 import com.markfoundry.gallery.perf.MemoryJudges
 import com.markfoundry.gallery.perf.MemoryPolicy
+import com.markfoundry.gallery.perf.MemoryPressure
 import com.markfoundry.gallery.perf.MemorySample
 import com.markfoundry.gallery.perf.Reason
 import com.markfoundry.gallery.perf.SavedPause
+import com.markfoundry.gallery.perf.ScanBudget
 import com.markfoundry.gallery.perf.ScanGate
 import com.markfoundry.gallery.perf.ScanJob
 import com.markfoundry.gallery.perf.ScanPacer
 import com.markfoundry.gallery.perf.ScanRunner
 import com.markfoundry.gallery.perf.ScanStatusHub
+import com.markfoundry.gallery.perf.Thermal
+import com.markfoundry.gallery.perf.Verdict
 import java.io.File
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -149,15 +153,85 @@ class BackupMemoryTest {
     }
 
     @Test
+    fun aRealShortageIsSeenAtOnceByTheUrgentCheckAndSwapAloneIsNot() {
+        for ((avail, swap) in logged) {
+            phone(s24(avail, swap))
+            assertFalse("at $avail MB, swap $swap%", PacerPause.memoryShort(device, auto))
+        }
+        val real = listOf(
+            s24(3_000, 0, low = true) to 0,
+            s24(500, 0) to 0,
+            s24(500, 95) to 0,
+            s24(3_000, 0) to MemoryPolicy.TRIM_RUNNING_LOW,
+            s24(3_000, 0) to MemoryPolicy.TRIM_RUNNING_CRITICAL,
+        )
+        for ((sample, trim) in real) {
+            judges = MemoryJudges()
+            phone(sample, trim)
+            assertTrue("avail ${sample.availBytes / mb} MB, low ${sample.lowMemory}, trim $trim", PacerPause.memoryShort(device, auto))
+            assertTrue(PacerPause.memoryShort(device, now))
+        }
+        // The scanners' judge is not the uploads': a job that is not light reads its own.
+        judges = MemoryJudges()
+        phone(s24(1_482, 94))
+        assertFalse(PacerPause.memoryShort(device, auto))
+        assertTrue(device.memory == MemoryPressure.CRITICAL)
+        assertTrue(PacerPause.memoryShort(device, scanner))
+    }
+
+    @Test
+    fun theUrgentCheckLetsGoOnlyAtTheUploadsOwnRecoveryLine() {
+        phone(s24(500, 95))
+        assertTrue(PacerPause.memoryShort(device, auto))
+        phone(s24(1_300, 95))
+        assertTrue(PacerPause.memoryShort(device, auto))
+        phone(s24(1_300, 95))
+        assertFalse(PacerPause.memoryShort(device, auto))
+    }
+
+    @Test
+    fun everyInputThatCanRaiseTheLimitWhileThePhoneSaysPauseIsOneThePacerCallsAPause() {
+        // The limit says "the usual count" in each of these while the pacer says pause: only the engine's rule (a limit goes up only after a file end for
+        // which the pacer said to go on, KeyedUploadsTest) keeps the rise from starting a file.
+        val cases = listOf(
+            "swap under 85% with 700 MB free" to DeviceState().withMemory(MemoryJudges().judge(s24(700, 50))),
+            "the system's flag, swap fine" to DeviceState().withMemory(MemoryJudges().judge(s24(3_000, 0, low = true))),
+            "RUNNING_LOW, 3 GB free, swap fine" to DeviceState().withMemory(MemoryJudges().judge(s24(3_000, 0), MemoryPolicy.TRIM_RUNNING_LOW)),
+            "a hot phone, 3 GB free" to DeviceState(thermalStatus = Thermal.SEVERE).withMemory(MemoryJudges().judge(s24(3_000, 0))),
+            "battery saver, 3 GB free" to DeviceState(batterySaver = true).withMemory(MemoryJudges().judge(s24(3_000, 97))),
+            "a low battery, 3 GB free" to DeviceState(charging = false, batteryPercent = 12).withMemory(MemoryJudges().judge(s24(3_000, 97))),
+        )
+        for ((what, state) in cases) {
+            assertEquals(what, Verdict.PAUSE, ScanBudget.decide(state, auto).verdict)
+            assertEquals("$what: the host's limit alone is the usual count", UPLOADS_USUALLY, PacerPause.uploadsAllowed(state))
+        }
+        assertEquals(6, cases.size)
+    }
+
+    @Test
+    fun aMemoryThatCannotBeReadNeverWidensTheLimit() {
+        phone(s24(1_482, 94))
+        assertEquals(1, PacerPause.uploadsAllowed(device))
+        // The read failed (an exception, or /proc/meminfo unreadable): the narrowing stays until a reading says otherwise.
+        assertEquals(1, PacerPause.uploadsAllowed(DeviceState().withMemory(judges.unreadable())))
+        assertEquals(1, PacerPause.uploadsAllowed(DeviceState().withMemory(judges.judge(s24(3_000, 0), swapKnown = false))))
+        assertEquals(UPLOADS_USUALLY, PacerPause.uploadsAllowed(DeviceState().withMemory(judges.judge(s24(3_000, 0)))))
+    }
+
+    @Test
     fun theWiringTakesEveryReadingFromTheTwoJudgesAndGivesTheUploadsTheirLimit() {
         val perf = File("src/main/kotlin/com/markfoundry/gallery/perf/Perf.kt").readText()
         assertTrue("the device state takes all three memory fields from one reading", perf.contains(".withMemory(reading)"))
         assertTrue(perf.contains("memory.read()"))
         val guard = File("src/main/kotlin/com/markfoundry/gallery/perf/MemoryGuard.kt").readText()
         assertTrue(guard.contains("MemoryJudges()"))
-        assertTrue(guard.contains("judges.judge(sample, trim)"))
+        assertTrue(guard.contains("judges.judge(sample, trim, swapKnown = proc != null)"))
+        assertTrue("an unreadable memory keeps the narrowing", guard.contains("fun unreadable()") && perf.contains("memory.unreadable()"))
+        assertFalse("the comment points at read()", guard.contains("[pressure]"))
+        assertTrue("one stack trace per failing stretch, not one per sample", perf.contains("memoryReadFailing"))
         val worker = File("src/main/kotlin/com/markfoundry/gallery/backup/BackupWorker.kt").readText()
         assertTrue(worker.contains("uploadsAllowed = { if (Perf.isReady) PacerPause.uploadsAllowed(Perf.deviceState()) else UploadSlots.MAX }"))
+        assertTrue("a real shortage is acted on at once", worker.contains("urgentPause = {") && worker.contains("PacerPause.memoryShort(Perf.deviceState(), job)"))
         val pass = File("src/main/kotlin/com/markfoundry/gallery/backup/BackupPass.kt").readText()
         assertTrue(pass.contains("unattended = true, light = true"))
     }
