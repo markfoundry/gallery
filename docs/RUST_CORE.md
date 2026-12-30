@@ -526,10 +526,13 @@ What the facade gives a host, all over `Repository::new(Arc<Host>, Arc<dyn Place
 - One run at a time: `back_up`, `RestoreJob::run` and the host's own runs take the process's one flag
   (`restore::engine::process_running()`, Kotlin `BackupRunning.global`). A backup that finds a run going sends nothing, writes
   no ending and answers `None` (Kotlin's worker returns with no outcome); a restore that finds one pauses as `PausedBackup`.
-  The host's own runs (an album's move, a Kotlin drive run) take it with `Repository::try_enter_run() -> Option<Arc<RunGuard>>`
-  and leave with `RunGuard::leave()` (once: a second leave, or the drop after it, lets nothing go). Free up space and the
-  worker's stop ask `Repository::run_idle(timeout_ms)`. The app's `BackupRunning.global` must become these calls: an engine run
-  never enters Kotlin's flag. Tests that back up through `Repository` run one at a time in their file.
+  The host's own runs take it with `Repository::try_enter_run() -> Option<Arc<RunGuard>>` and leave with `RunGuard::leave()`
+  (once: a second leave, or the drop after it, lets nothing go; a panic leaves it too). Where Kotlin's `BackupWorker.doWork`
+  calls `tryEnter` before choosing drive or cloud, the port splits: the cloud path calls `back_up` with no guard (it takes the
+  flag itself: a held guard makes every `back_up` answer `None`, a backup that silently never runs); only a Kotlin drive run
+  and an album's move take `try_enter_run`, and call `leave()` in a `finally` (a Kotlin handle's drop runs only at GC). Free up
+  space and the worker's stop ask `Repository::run_idle(timeout_ms)`. An engine run never enters Kotlin's flag, so nothing in
+  the app may ask Kotlin's flag alone. Tests that back up through `Repository` run one at a time in their file.
 
 **SHIPPING RULE (review B R1): backup, restore and the restore queue card switch to Rust together, behind one flag.** The run
 flag (`process_running()`) and the queue file's lock (`Store::locate`, restore/queue.rs) live only inside the Rust engine;
@@ -563,24 +566,29 @@ Differences from Kotlin that remain:
 - A Vault code pasted with a `\r` is `VaultCode` in Rust and `BadChecksum` in Kotlin (`RecoveryCode.normalize` keeps `\r`).
 - `Repository::reader`'s caller `Cancel` ends every call of the session but does not close it or wipe its key (Kotlin closes
   with the scope's `Job`): the host calls `close()`, as `LibraryVisit` does.
-- A body the engine wants a part of is capped by the request (`HttpRequest::max_body`); the host's `Transport` must stop
-  reading there. Kotlin closed the stream itself.
+- A body the engine wants a part of is capped by the request (`HttpRequest::max_body`, one byte past what it takes): the
+  host's `Transport` reads at most that many body bytes, answers `Ok` with them and never fails on length. Kotlin closed the
+  stream itself.
 - S1's three client departures (section 9) and S3's MemBucket limits (S3's list above).
 
 ### Review A (05:00): what was fixed, what is left
 
-Fixed on `feat/rust-s2`, each with a test that fails without it:
+Fixed on `feat/rust-s2` with a test that fails without the fix (mutation-checked):
 
 - P2-1: `back_up` answers `None` when a run is going, never the Vault's `Held` (which the app shows as an unfinished import
   and its auto rule retries).
-- P2-2: `try_enter_run` / `RunGuard` give the host's own runs the engine's one flag (above).
+- P2-2: `try_enter_run` / `RunGuard` give the host's own runs the engine's one flag (above); a panicking run leaves it.
 - P2-3: `max_body` on every ranged and capped GET (section 3); the gateway refuses a longer body, so a server that ignores
-  `Range` costs the host at most one byte past the range, not a whole video.
-- P3-4: a multipart upload id is kept before the state write. P3-5: `file_ended` gets the media id. P3-7: `S3Client::list` and
-  `list_uploads` refuse a token they gave before and stop at 10,000 pages (`BadAnswer`). P3-8: the key object is compared in
-  constant time; `CloudSecrets::save` wipes its copies of the code and key and hands the plaintext over without another copy;
-  a saved key of another length loads as none (tested). P3-9: `keep` checks and copies the keys under one lock, and an
-  attempt's own stop is the last thing asked before a write (tested: a stop during the page's check writes nothing).
+  `Range` costs the host at most one byte past the range, not a whole video (`tests/integration_bodies.rs`).
+- P3-5: `file_ended` gets the media id. P3-7: `S3Client::list` refuses a token it gave before and stops at 10,000 pages
+  (`BadAnswer`; without the guard the test never ends). P3-8: a saved key of another length loads as none. P3-9: an
+  attempt's own stop is the last thing asked before a write (a stop during the page's check writes nothing).
+
+Fixed without a test of its own (not observable from a test, or no fault fixture):
+
+- P3-4: a multipart upload id is kept before the state write. P3-7: `list_uploads` has the same guard as `list`. P3-8: the key
+  object is compared in constant time; `CloudSecrets::save` wipes its copies of the code and key and hands the plaintext
+  over without another copy. P3-9: `keep` checks and copies the keys under one lock.
 - Doc: section 5's upload default (3) and `UploadSlots`.
 
 Left, with the reason:
