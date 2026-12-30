@@ -194,6 +194,44 @@ class FreeUpCountsTest {
     }
 
     @Test
+    fun aBucketsTrashNoteForTheBackupsBucketThatCannotBeUsedNowCallsItYourBucketAndSaysWhy() {
+        val bucket = FakeBucketSession.DEST
+        val records = listOf(rec(1, FreeUpState.IN_TRASH, target = bucket.target), rec(2, FreeUpState.IN_TRASH, target = bucket.target)).map { it.copy(stamp = bucket.stamp, lookedAfter = true) }
+        val rows: Map<Long, LocalRow?> = records.associate { it.mediaId to trashedRow(it) }
+        val utc = TimeZone.getTimeZone("UTC")
+        fun note(refused: RefusedBucket, of: List<FreeUpRecord> = records) = FreeUpCounts.trashNote(of, of.map { it.mediaId }, null, rows = rows, refused = refused)!!
+        // Consent off: still "your bucket", that it cannot be used now, and the fix.
+        val off = note(RefusedBucket(bucket.target, FreeUpRefusal.BUCKET_NO_CONSENT))
+        assertFalse(off.elsewhere)
+        assertEquals(FreeUpRefusal.BUCKET_NO_CONSENT, off.refusedNow)
+        assertEquals(
+            "2 of these were freed up. They were verified against their copies in your bucket on 27 Dec 2026. " +
+                "Your bucket cannot be used now: cloud backup is not allowed. Allow this bucket in Back up photos.",
+            FreeUpTrashText.confirmLine(off, Locale.UK, utc),
+        )
+        // The saved key, a newer format, the place: that it cannot be used now, and where to see why.
+        for (why in listOf(FreeUpRefusal.BUCKET_WRONG_KEY, FreeUpRefusal.BUCKET_NEWER_FORMAT, FreeUpRefusal.CLOUD_DESTINATION)) {
+            assertEquals(
+                "$why",
+                "2 of these were freed up. They were verified against their copies in your bucket on 27 Dec 2026. Your bucket cannot be used now. Open Back up to see why.",
+                FreeUpTrashText.confirmLine(note(RefusedBucket(bucket.target, why)), Locale.UK, utc),
+            )
+        }
+        // The viewer, with its copy not looked at after its move.
+        val one = note(RefusedBucket(bucket.target, FreeUpRefusal.BUCKET_NO_CONSENT), records.take(1).map { it.copy(lookedAfter = false) })
+        assertEquals(
+            "Free up space moved this here. It was verified against its copy in your bucket on 27 Dec 2026. Its copy could not be looked at in your bucket after the move. " +
+                "Your bucket cannot be used now: cloud backup is not allowed. Allow this bucket in Back up photos.",
+            FreeUpTrashText.confirmLine(one, Locale.UK, utc, ofOne = true),
+        )
+        // A refused bucket they were not moved against: the bucket they were backed up to, as with no backup.
+        val other = note(RefusedBucket(FreeUpDestination.BUCKET_PREFIX + "s3.example.invalid/other/", FreeUpRefusal.BUCKET_NO_CONSENT))
+        assertTrue(other.elsewhere)
+        assertNull(other.refusedNow)
+        assertTrue(FreeUpTrashText.confirmLine(other, Locale.UK, utc).endsWith(FreeUpTrashText.BUCKET_ELSEWHERE))
+    }
+
+    @Test
     fun aBucketsTrashNoteSaysWhenItsCopiesWereVerifiedAndNeverThatItWasLookedAtOrNotConnected() {
         val bucket = FakeBucketSession.DEST
         // Looked at after their move, and there (the look that could not be made is aTrashNoteNeverVouches...'s).

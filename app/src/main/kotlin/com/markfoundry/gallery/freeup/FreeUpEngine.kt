@@ -430,7 +430,8 @@ data class MoveResult(
  * [mixed]: some were freed against a drive and some against a bucket, so the note names neither. [gone]: of a bucket, in Trash after
  * the look after their move found their copy gone or changed: not in [count], never vouched for, and the note says a delete loses them
  * for good. [notLookedAfter]: of [count], a bucket's whose copy could not be looked at after their move. [elsewhere]: [bucket], and that
- * bucket or its key is not the one the backup uses now: the note never calls it "your bucket".
+ * bucket or its key is not the one the backup uses now: the note never calls it "your bucket". [refusedNow]: [bucket], all of the
+ * bucket the backup goes to but cannot use now ([RefusedBucket]), and why: still "your bucket", and the note says it cannot be used.
  */
 data class FreeUpTrashNote(
     val count: Int,
@@ -447,6 +448,7 @@ data class FreeUpTrashNote(
     val gone: Int = 0,
     val notLookedAfter: Int = 0,
     val elsewhere: Boolean = false,
+    val refusedNow: FreeUpRefusal? = null,
 )
 
 /**

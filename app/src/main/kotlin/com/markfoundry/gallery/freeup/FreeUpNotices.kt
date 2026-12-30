@@ -112,7 +112,7 @@ object FreeUpTrashText {
                 return listOfNotNull(freed, verified, notLooked, BUCKET_ELSEWHERE)
             }
             val verified = if (one) "It was verified against its copy in your bucket$`when`." else "They were verified against their copies in your bucket$`when`."
-            return listOfNotNull(freed, verified, notLooked, BUCKET_NOT_LOOKED)
+            return listOfNotNull(freed, verified, notLooked, note.refusedNow?.let(::bucketCannotBeUsed) ?: BUCKET_NOT_LOOKED)
         }
         val checked = if (one) "It was checked against its copy on $drive$`when`." else "They were checked against their copies on $drive$`when`."
         val its = if (one) "its copy was" else "the copies were"
@@ -142,6 +142,14 @@ object FreeUpTrashText {
 
     /** A bucket's note when that bucket or its key is not the backup's now. */
     const val BUCKET_ELSEWHERE = "Your backup no longer uses that bucket or key, so it is not looked at."
+
+    /**
+     * The backup's bucket that cannot be used now ([RefusedBucket]), said where its photos are (a confirm, Freed up): the fix when it is
+     * the consent, else where to see why.
+     */
+    fun bucketCannotBeUsed(r: FreeUpRefusal): String =
+        if (r == FreeUpRefusal.BUCKET_NO_CONSENT) "Your bucket cannot be used now: cloud backup is not allowed. Allow this bucket in Back up photos."
+        else "Your bucket cannot be used now. Open Back up to see why."
 
     /** When Free up space could not tell (its list or the Trash could not be read): the confirm asks and says so, rather than say nothing. */
     const val UNKNOWN = "Free up space could not tell whether any of these were freed up."

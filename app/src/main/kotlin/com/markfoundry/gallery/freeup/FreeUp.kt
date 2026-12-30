@@ -418,12 +418,12 @@ internal class FreeUpService(private val app: Context) : FreeUpEngine {
         }
         val gone = notOurs.mapTo(HashSet()) { it.storeKey }
         val records = asked.filter { it.storeKey !in gone }
-        val named = destination().first
+        val (named, refused) = placeNow()
         // A bucket's copies are looked at only by a check of its whole list: the confirm says they were not looked at now.
         val looks = if (!look) null else current().first?.takeIf { !it.isBucket }?.let { dest ->
             FreeUpCounts.trashCopies(records, ids, dest, rows).takeIf { it.isNotEmpty() }?.let { lookAt(dest, it) }
         }
-        return FreeUpCounts.trashNote(records, ids, named, looks, rows)
+        return FreeUpCounts.trashNote(records, ids, named, looks, rows, refused)
     }
 
     /** [CopyReader.look] at [dest] for a confirm; null when the drive could not be read (then the confirm says it was not looked at). */

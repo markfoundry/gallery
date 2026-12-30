@@ -53,7 +53,7 @@ object FreeUpCounts {
      * still [FreeUpState.MOVING] (its settle could not be written, or no one settled it yet: whether its bytes in Trash are the checked
      * ones is not known) counts nothing: the note is [FreeUpTrashNote.unknown], so the confirm asks and says it cannot tell.
      * [destination] names their copy's drive when it is the current one; "" when it is not known. [looks] is what [CopyReader.look]
-     * gave for [trashCopies], null when not looked at.
+     * gave for [trashCopies], null when not looked at. [refused]: the backup's bucket when it cannot be used now.
      */
     fun trashNote(
         records: List<FreeUpRecord>,
@@ -61,6 +61,7 @@ object FreeUpCounts {
         destination: FreeUpDestination?,
         looks: Map<String, CopyLook>? = null,
         rows: Map<Long, LocalRow?>? = null,
+        refused: RefusedBucket? = null,
     ): FreeUpTrashNote? {
         // MediaStore did not answer, left out a row it could not give a size for, or a record is still MOVING: whether that one is the
         // photo moved and checked (or a changed one with no checked copy) cannot be told, so the note says so and the confirm asks.
@@ -81,6 +82,8 @@ object FreeUpCounts {
         val seen = if (current != null && !bucket) looks else null
         val found = seen?.let { l -> ours.map { l[it.destPath] ?: CopyLook.NOT_CHECKED } }.orEmpty()
         val checked = ours.map { it.verifiedAt }.filter { it > 0 }
+        // The same bucket under another key is another one too: its target alone does not say.
+        val elsewhere = bucket && ours.any { elsewhere(it, destination, refused) }
         return FreeUpTrashNote(
             count = ours.size,
             destination = name,
@@ -94,8 +97,8 @@ object FreeUpCounts {
             mixed = inBucket in 1 until ours.size,
             gone = gone.size,
             notLookedAfter = AfterMoveLook.pending(ours).size,
-            // The same bucket under another key is another one too: its target alone does not say.
-            elsewhere = bucket && (destination == null || ours.any { it.target != destination.target || it.stamp != destination.stamp }),
+            elsewhere = elsewhere,
+            refusedNow = refused?.refusal?.takeIf { bucket && destination == null && !elsewhere },
         )
     }
 
