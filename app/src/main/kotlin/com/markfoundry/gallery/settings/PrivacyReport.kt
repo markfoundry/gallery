@@ -306,7 +306,7 @@ object PrivacyReport {
         Stored(
             StoreGroup.TEMPORARY, Folder.NO_BACKUP, "backup-selected.log",
             "The photos and videos you chose with Back up on a selection: names, folders, sizes, dates and Android's ids, the backup destination they were for and where each copy is. " +
-                "Kept after they are backed up until eight newer selections have finished, or until Remove from list or Stop using. No photos",
+                "Kept after they are backed up until eight newer selections have finished and the list is next written again, or until Remove from list, Stop using or another destination. No photos",
         ),
         // Model downloads (owner decision 12-25): the other models, and which downloads you allowed.
         Stored(
