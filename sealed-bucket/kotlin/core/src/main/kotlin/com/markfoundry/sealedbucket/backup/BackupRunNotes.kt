@@ -14,6 +14,12 @@ interface BackupRunNotes {
     /** The run ends at a file boundary: [kind] is what [BackupControl.pausedFor] said (on the phone, the pacer), else [held] is the hold, else it was a Stop. */
     fun paused(kind: PauseKind?, held: Boolean) = Unit
 
+    /**
+     * The uploads at once the host allows changed: [allowed] now, of [usual] (the target's own count). Told when it differs from the last one told,
+     * and for a limit already below [usual] at the start; the log keeps it to a line a minute.
+     */
+    fun uploadsLimit(allowed: Int, usual: Int) = Unit
+
     /** One file of the run ended: the library [id], its size, how long it took, and how it ended ([FILE_COPIED], [FILE_ALREADY], [FILE_FAILED], ...). */
     fun fileEnded(id: Long, sizeBytes: Long, seconds: Long, outcome: String) = Unit
 

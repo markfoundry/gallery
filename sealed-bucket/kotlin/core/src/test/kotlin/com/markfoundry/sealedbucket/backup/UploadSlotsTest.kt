@@ -101,6 +101,28 @@ class UploadSlotsTest {
     }
 
     @Test
+    fun aLimitNarrowsTheSlotsOnlyForTheAskAndNeverBelowOne() {
+        val s = slots(3, photo, photo, photo, photo)
+        assertEquals(listOf(0), generateSequence { s.take(1) }.toList())
+        assertEquals("two in flight is over a limit of one", null, s.take(1))
+        assertEquals(listOf(1), generateSequence { s.take(2) }.toList())
+        assertEquals("the files' own slots are the most, whatever is asked", listOf(2), generateSequence { s.take(99) }.toList())
+        s.ended(0)
+        s.ended(1)
+        s.ended(2)
+        assertEquals("none or less is one", listOf(3), generateSequence { s.take(0) }.toList())
+    }
+
+    @Test
+    fun theLaneForSmallFilesFollowsTheNarrowedCount() {
+        val s = slots(3, video, video, photo)
+        assertEquals("two slots: one video and the photo's lane, not two videos", listOf(0, 2), generateSequence { s.take(2) }.toList())
+        s.ended(0)
+        s.ended(2)
+        assertEquals("one slot: the next file, whatever its size", listOf(1), generateSequence { s.take(1) }.toList())
+    }
+
+    @Test
     fun anEndThatIsNotRunningChangesNothing() {
         val s = slots(1, photo, photo)
         assertEquals(listOf(0), s.takeAll())

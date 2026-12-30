@@ -11,7 +11,7 @@ designed from facts. It is not that design.
   override is listed where it is the package's). A constructor row is one a host can call; a property row of a class with a
   constructor list is one of its `val`/`var` parameters, and a property row shows its type only. A string in a signature reads `"..."`.
 
-1259 declarations a host may call (1232 in `kotlin/core`, 27 in `kotlin/transport-jdk`); 393 held back.
+1262 declarations a host may call (1235 in `kotlin/core`, 27 in `kotlin/transport-jdk`); 393 held back.
 
 ## What a host may call
 
@@ -32,6 +32,8 @@ designed from facts. It is not that design.
 | `kotlin/core/com/markfoundry/sealedbucket/backup/BackupEngine.kt` | `BackupControl.between` | val | `() -> Boolean` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/BackupEngine.kt` | `BackupControl.pausedFor` | val | `() -> PauseKind?` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/BackupEngine.kt` | `BackupControl.notes` | val | `BackupRunNotes` |
+| `kotlin/core/com/markfoundry/sealedbucket/backup/BackupEngine.kt` | `BackupControl.uploadsAllowed` | val | `() -> Int` |
+| `kotlin/core/com/markfoundry/sealedbucket/backup/BackupEngine.kt` | `BackupControl.urgentPause` | val | `() -> PauseKind?` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/BackupEngine.kt` | `BackupEnd` | sealed interface | `interface BackupEnd` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/BackupEngine.kt` | `BackupEnd.Complete` | data object | `object Complete : BackupEnd` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/BackupEngine.kt` | `BackupEnd.Stopped` | data object | `object Stopped : BackupEnd` |
@@ -89,6 +91,7 @@ designed from facts. It is not that design.
 | `kotlin/core/com/markfoundry/sealedbucket/backup/BackupRunNotes.kt` | `BackupRunNotes.planned` | fun | `fun planned(files: Int, bytes: Long, uploads: Int)` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/BackupRunNotes.kt` | `BackupRunNotes.heartbeat` | fun | `fun heartbeat(done: Int, total: Int, bytesDone: Long, inFlight: Int)` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/BackupRunNotes.kt` | `BackupRunNotes.paused` | fun | `fun paused(kind: PauseKind?, held: Boolean)` |
+| `kotlin/core/com/markfoundry/sealedbucket/backup/BackupRunNotes.kt` | `BackupRunNotes.uploadsLimit` | fun | `fun uploadsLimit(allowed: Int, usual: Int)` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/BackupRunNotes.kt` | `BackupRunNotes.fileEnded` | fun | `fun fileEnded(id: Long, sizeBytes: Long, seconds: Long, outcome: String)` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/BackupRunNotes.kt` | `BackupRunNotes.FILE_COPIED` | const val | `(inferred)` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/BackupRunNotes.kt` | `BackupRunNotes.FILE_ALREADY` | const val | `(inferred)` |
@@ -190,7 +193,7 @@ designed from facts. It is not that design.
 | `kotlin/core/com/markfoundry/sealedbucket/backup/UploadSlots.kt` | `UploadSlots` | class | `class UploadSlots internal constructor(...)` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/UploadSlots.kt` | `UploadSlots.add` | fun | `fun add(index: Int, size: Long, memory: Long)` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/UploadSlots.kt` | `UploadSlots.putBack` | fun | `fun putBack(index: Int, size: Long, memory: Long)` |
-| `kotlin/core/com/markfoundry/sealedbucket/backup/UploadSlots.kt` | `UploadSlots.take` | fun | `fun take(): Int?` |
+| `kotlin/core/com/markfoundry/sealedbucket/backup/UploadSlots.kt` | `UploadSlots.take` | fun | `fun take(limit: Int = slots): Int?` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/UploadSlots.kt` | `UploadSlots.ended` | fun | `fun ended(index: Int)` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/UploadSlots.kt` | `UploadSlots.MAX` | const val | `(inferred)` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/UploadSlots.kt` | `UploadSlots.SMALL_BELOW` | const val | `(inferred)` |

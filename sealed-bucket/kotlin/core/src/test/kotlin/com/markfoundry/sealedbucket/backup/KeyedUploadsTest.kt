@@ -10,7 +10,9 @@ import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.ThreadFactory
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -233,6 +235,270 @@ class KeyedUploadsTest {
         assertTrue("passed on, got $thrown", thrown is OutOfMemoryError)
         assertEquals("the upload that had a thread finished and is recorded", listOf(1L), recorded)
         assertEquals(listOf(true, false), target.halts)
+    }
+
+    /**
+     * Runs nine files with [allowed] as the host's limit; counts the most that were in flight while [wide] said the limit was lifted. The first
+     * [together] files that start while it is lifted wait for each other (up to 5 s), so a slow machine cannot make the wide phase look narrower.
+     */
+    private fun peaks(target: Scripted, allowed: () -> Int, wide: () -> Boolean, together: Int = 0): Pair<Int, Int> {
+        val running = AtomicInteger()
+        val narrowPeak = AtomicInteger()
+        val widePeak = AtomicInteger()
+        val barrier = CountDownLatch(together)
+        val end = uploads(target, BackupControl(uploadsAllowed = allowed)) { _, _ ->
+            val now = running.incrementAndGet()
+            val isWide = wide()
+            (if (isWide) widePeak else narrowPeak).accumulateAndGet(now) { a, b -> maxOf(a, b) }
+            if (isWide) {
+                barrier.countDown()
+                barrier.await(5, TimeUnit.SECONDS)
+            } else {
+                Thread.sleep(40)
+            }
+            // The peak is read again once the others of the phase are in: an upload that began before them is not the last to count.
+            (if (isWide) widePeak else narrowPeak).accumulateAndGet(running.get()) { a, b -> maxOf(a, b) }
+            running.decrementAndGet()
+            Attempt.Copied(1)
+        }.run((1L..9L).map { phone.add(it) })
+        assertEquals(BackupEnd.Complete, end)
+        assertEquals("every file was copied", (1L..9L).toList(), recorded.sorted())
+        return narrowPeak.get() to widePeak.get()
+    }
+
+    @Test
+    fun theHostCanNarrowTheUploadsAtOnceAndLetThemGoBackUpWhenItEnds() {
+        // The target allows three; the host says one until three files are done, then lifts it.
+        val (narrow, wide) = peaks(Scripted(3), allowed = { if (recorded.size >= 3) 3 else 1 }, wide = { recorded.size >= 3 }, together = 3)
+        assertEquals("one at a time while the host narrows it", 1, narrow)
+        assertEquals("the full three again once it does not", 3, wide)
+    }
+
+    @Test
+    fun theHostNeverRaisesTheTargetsOwnCount() {
+        assertEquals("a limit over the target's own changes nothing", 2, peaks(Scripted(2), allowed = { 99 }, wide = { true }, together = 2).second)
+    }
+
+    @Test
+    fun aLimitOfNoneSlowsTheRunToOneAtATimeAndDoesNotEndItWithFilesUntouched() {
+        // peaks() checks that the run was Complete and every file was copied.
+        assertEquals(1, peaks(Scripted(3), allowed = { 0 }, wide = { false }).first)
+    }
+
+    @Test
+    fun aNegativeLimitIsOneToo() {
+        assertEquals(1, peaks(Scripted(3), allowed = { -4 }, wide = { false }).first)
+    }
+
+    /**
+     * [files] files, the first held in flight by the test. The host's limit is 1 until [lifted] is set, then [after]. The test lifts it while
+     * the first file runs, waits for many looks of the run's thread (its poll is 20 ms), and returns the files that started by then; [release] then ends the first.
+     */
+    private fun startedWhileTheLimitWasLifted(target: Scripted, control: (() -> Int) -> BackupControl, files: Int, after: Int = 3): Pair<List<Long>, BackupEnd> {
+        val lifted = AtomicBoolean(false)
+        val started = CopyOnWriteArrayList<Long>()
+        val first = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        var end: BackupEnd? = null
+        var thrown: Throwable? = null
+        val run = Thread {
+            try {
+                end = uploads(target, control { if (lifted.get()) after else 1 }) { s, _ ->
+                    started += s.mediaId
+                    if (s.mediaId == 1L) {
+                        first.countDown()
+                        await(release)
+                    }
+                    Attempt.Copied(1)
+                }.run((1L..files.toLong()).map { phone.add(it) })
+            } catch (t: Throwable) {
+                thrown = t
+            }
+        }.apply { isDaemon = true }
+        run.start()
+        await(first)
+        lifted.set(true)
+        Thread.sleep(300)
+        val whileItRan = started.toList()
+        release.countDown()
+        run.join(10_000)
+        assertFalse("the run ended", run.isAlive)
+        assertEquals(null, thrown)
+        return whileItRan to checkNotNull(end)
+    }
+
+    @Test
+    fun aLimitLiftedWhileAFileRunsStartsNothingUntilTheNextFileEnds() {
+        // Every file start came after the pacer's check at a file end; a limit that goes up between two file ends is not such a check.
+        val (whileItRan, end) = startedWhileTheLimitWasLifted(Scripted(3), { limit -> BackupControl(uploadsAllowed = limit) }, files = 5)
+        assertEquals("nothing started while the first file was still in flight", listOf(1L), whileItRan)
+        assertEquals(BackupEnd.Complete, end)
+        assertEquals("the limit went up at the first file's end, and every file was copied", (1L..5L).toList(), recorded.sorted())
+    }
+
+    @Test
+    fun aLimitLiftedWhileThePhoneSaysPauseNeverStartsAFileAndAPauseThatEndsUploadsEndsTheRun() {
+        val (whileItRan, end) = startedWhileTheLimitWasLifted(Scripted(3), { limit -> BackupControl(uploadsAllowed = limit, between = { false }, pausedFor = { PauseKind.END_UPLOADS }) }, files = 5)
+        assertEquals(listOf(1L), whileItRan)
+        assertEquals(BackupEnd.Stopped, end)
+        assertEquals("only the file in flight was copied", listOf(1L), recorded.toList())
+        assertEquals(1, tally.done)
+    }
+
+    @Test
+    fun aLimitLiftedWhileABatteryPauseHoldsStartsNoFileAndTheOneInFlightFinishes() {
+        val (whileItRan, end) = startedWhileTheLimitWasLifted(Scripted(3), { limit -> BackupControl(uploadsAllowed = limit, between = { false }, pausedFor = { PauseKind.LET_UPLOADS_FINISH }) }, files = 5)
+        assertEquals(listOf(1L), whileItRan)
+        assertEquals(BackupEnd.Stopped, end)
+        assertEquals(listOf(1L), recorded.toList())
+    }
+
+    /** Runs [files] files whose copies wait for [hold]; once [started] files are in flight the test calls [then], waits for the run's thread, and releases them. */
+    private class Gated(val target: Scripted, val files: Int) {
+        val started = CopyOnWriteArrayList<Long>()
+        val hold = CountDownLatch(1)
+        var end: BackupEnd? = null
+        var thrown: Throwable? = null
+    }
+
+    private fun gatedRun(g: Gated, control: BackupControl, inFlight: Int, then: () -> Unit, releaseAfterMs: Long, copy: (BackupSource) -> Attempt): Gated {
+        val up = CountDownLatch(inFlight)
+        val run = Thread {
+            try {
+                g.end = uploads(g.target, control) { s, _ ->
+                    g.started += s.mediaId
+                    up.countDown()
+                    copy(s)
+                }.run((1L..g.files.toLong()).map { phone.add(it) })
+            } catch (t: Throwable) {
+                g.thrown = t
+            }
+        }.apply { isDaemon = true }
+        run.start()
+        await(up)
+        then()
+        Thread.sleep(releaseAfterMs)
+        g.hold.countDown()
+        run.join(10_000)
+        assertFalse("the run ended", run.isAlive)
+        assertEquals(null, g.thrown)
+        return g
+    }
+
+    @Test
+    fun aPauseTheHostCannotWaitForEndsTheRunAtOnceAndHaltsTheUploadsWithoutAFileEnding() {
+        val pauses = CopyOnWriteArrayList<PauseKind?>()
+        val notes = object : BackupRunNotes {
+            override fun paused(kind: PauseKind?, held: Boolean) {
+                pauses += kind
+            }
+        }
+        val urgent = AtomicBoolean(false)
+        val target = Scripted(3)
+        val g = Gated(target, files = 6)
+        // The three copies wait for the halt, which only the urgent pause can bring: no file ends before it.
+        gatedRun(g, BackupControl(urgentPause = { if (urgent.get()) PauseKind.END_UPLOADS else null }, notes = notes), inFlight = 3, then = { urgent.set(true) }, releaseAfterMs = 0) {
+            await(target.halted)
+            Attempt.Stopped
+        }
+        assertEquals(BackupEnd.Stopped, g.end)
+        assertEquals("no file started after it", listOf(1L, 2L, 3L), g.started.sorted())
+        assertEquals(listOf(PauseKind.END_UPLOADS), pauses.toList())
+        assertEquals(listOf(true, false), target.halts)
+    }
+
+    @Test
+    fun aPauseThatLetsTheUploadsFinishStartsNoFileAtOnceAndDoesNotHaltThem() {
+        val urgent = AtomicBoolean(false)
+        val target = Scripted(3)
+        val g = Gated(target, files = 6)
+        gatedRun(g, BackupControl(urgentPause = { if (urgent.get()) PauseKind.LET_UPLOADS_FINISH else null }), inFlight = 3, then = { urgent.set(true) }, releaseAfterMs = 300) {
+            await(g.hold)
+            Attempt.Copied(1)
+        }
+        assertEquals(BackupEnd.Stopped, g.end)
+        assertEquals("the three in flight finished, none started after the pause", listOf(1L, 2L, 3L), g.started.sorted())
+        assertEquals(listOf(1L, 2L, 3L), recorded.sorted())
+        assertTrue("nothing was halted", target.halts.isEmpty())
+    }
+
+    /**
+     * Four files on three slots: the first ends at once and the pacer says to leave the phone alone for the battery (the uploads in flight finish),
+     * the other two are long (they wait for the halt or for the test). Once that pause is on record the host answers [answer] to the urgent check.
+     */
+    private fun batteryThenUrgent(target: Scripted, answer: PauseKind, pauses: CopyOnWriteArrayList<PauseKind?>, releaseAfterMs: Long): Gated {
+        val urgent = AtomicReference<PauseKind?>(null)
+        val batterySeen = CountDownLatch(1)
+        val notes = object : BackupRunNotes {
+            override fun paused(kind: PauseKind?, held: Boolean) {
+                pauses += kind
+                if (kind == PauseKind.LET_UPLOADS_FINISH) batterySeen.countDown()
+            }
+        }
+        val g = Gated(target, files = 4)
+        val control = BackupControl(between = { false }, pausedFor = { PauseKind.LET_UPLOADS_FINISH }, urgentPause = { urgent.get() }, notes = notes)
+        return gatedRun(g, control, inFlight = 3, then = { await(batterySeen); urgent.set(answer) }, releaseAfterMs = releaseAfterMs) { s ->
+            if (s.mediaId != 1L) {
+                // A long upload: it ends when the run halts it, or when the test lets it go.
+                target.halted.await(5, TimeUnit.SECONDS)
+                g.hold.await(5, TimeUnit.SECONDS)
+            }
+            Attempt.Copied(1)
+        }
+    }
+
+    @Test
+    fun aMemoryShortageEndsTheUploadsThatABatteryPauseLeftToFinish() {
+        val pauses = CopyOnWriteArrayList<PauseKind?>()
+        val target = Scripted(3)
+        val g = batteryThenUrgent(target, PauseKind.END_UPLOADS, pauses, releaseAfterMs = 0)
+        assertEquals(BackupEnd.Stopped, g.end)
+        assertEquals("the battery's pause, then the memory's", listOf(PauseKind.LET_UPLOADS_FINISH, PauseKind.END_UPLOADS), pauses.toList())
+        assertEquals("the uploads in flight were halted, not left to run to their end", listOf(true, false), target.halts)
+        assertEquals("no file started after the pauses", listOf(1L, 2L, 3L), g.started.sorted())
+    }
+
+    @Test
+    fun aRepeatedLetThemFinishWhilePausedIsNotALineEverySecond() {
+        val pauses = CopyOnWriteArrayList<PauseKind?>()
+        val target = Scripted(3)
+        val g = batteryThenUrgent(target, PauseKind.LET_UPLOADS_FINISH, pauses, releaseAfterMs = 300)
+        assertEquals(BackupEnd.Stopped, g.end)
+        assertEquals("one line for the pause, however often the host says the same", listOf(PauseKind.LET_UPLOADS_FINISH), pauses.toList())
+        assertTrue("nothing was halted", target.halts.isEmpty())
+        assertEquals(listOf(1L, 2L, 3L), recorded.sorted())
+    }
+
+    @Test
+    fun aPauseTheHostCannotWaitForIsNotAskedOnceEveryFileHasStarted() {
+        val urgent = AtomicBoolean(false)
+        val target = Scripted(3)
+        val g = Gated(target, files = 2)
+        gatedRun(g, BackupControl(urgentPause = { if (urgent.get()) PauseKind.END_UPLOADS else null }), inFlight = 2, then = { urgent.set(true) }, releaseAfterMs = 300) {
+            await(g.hold)
+            Attempt.Copied(1)
+        }
+        assertEquals("the last files in flight are left to finish: nothing is waiting to start", BackupEnd.Complete, g.end)
+        assertEquals(listOf(1L, 2L), recorded.sorted())
+    }
+
+    @Test
+    fun theLogIsToldWhenTheLimitChangesAndNotWhenItDoesNot() {
+        val limits = CopyOnWriteArrayList<Pair<Int, Int>>()
+        val notes = object : BackupRunNotes {
+            override fun uploadsLimit(allowed: Int, usual: Int) {
+                limits += allowed to usual
+            }
+        }
+        // One at a time from the start; the host lifts it, and the run goes up at the end of the second file.
+        val end = uploads(Scripted(3), BackupControl(uploadsAllowed = { if (recorded.size >= 2) 3 else 1 }, notes = notes)) { _, _ -> Attempt.Copied(1) }
+            .run((1L..6L).map { phone.add(it) })
+        assertEquals(BackupEnd.Complete, end)
+        assertEquals(listOf(1 to 3, 3 to 3), limits.toList())
+        limits.clear()
+        recorded.clear()
+        uploads(Scripted(3), BackupControl(notes = notes)) { _, _ -> Attempt.Copied(1) }.run((11L..16L).map { phone.add(it) })
+        assertTrue("a limit that never changes says nothing", limits.isEmpty())
     }
 
     @Test

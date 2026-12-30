@@ -974,7 +974,15 @@ first byte on the next run, and the same pause could come back before it ever fi
 in flight **end at once** (a hot or starved phone is not left with up to N long uploads running), as for a Stop or the Vault hold (5). The
 pacer says which: the engine is told only the kind of the pause (`BackupControl.pausedFor`, a `PauseKind`: `LET_UPLOADS_FINISH` or
 `END_UPLOADS`), which the app maps from the pacer's `deferredFor` (`PacerPause`, a table test); the log line still says the pacer's own
-reason (13.15). Every backup run is unattended, so a pause always ends it. What it
+reason (13.15). Every backup run is unattended, so a pause always ends it. **Memory is judged for light work** (docs/EFFICIENCY.md): a pause for memory
+is only the system's own signals (its low-memory flag, less than the critical line available, a trim of RUNNING_LOW or worse), and it ends at 1.5 times the
+line twice in a row, whatever the swap is. A phone that sits at 90 to 99% swap all day (RAM Plus) is not paused for it, and a run is not deferred for
+it: while swap is over 85% with less than three times the line available, **one upload at a time** runs (`BackupControl.uploadsAllowed`: the files in
+flight finish, none starts above the limit). The limit goes down at once and goes up only where the pacer was asked, at the start and right after a
+file's end for which it said to go on, so a rise starts a file only after a pause check, except a twin's give-back (13.14: a file that waited for the twin with its hash frees its slot with no file end and no check), and the approval at the start is the deferral check taken before the library was read, not a check at the moment of the first start; the usual count is back at the end of the next file
+after the swap pressure ends. A memory that cannot be read keeps the narrowing. A real shortage (memory only) is not left until a file ends: the engine
+asks the host about once a second while a file waits (`BackupControl.urgentPause`), and answers it as a false pacer check (no file starts; the uploads
+in flight end, as `END_UPLOADS` says). It asks while a battery pause lets the uploads in flight finish, too: memory that then runs short ends them, and a repeated "let them finish" is no new pause. What it
 measures is the process's CPU time while files are worked on, and the CPU the uploads use while it sleeps falls between two of its windows:
 above one upload the budget is looser than it says (little at 10 Mbit/s up; on fast Wi-Fi the automatic 0.4 of a core can be passed). The
 pacer is shared with the scans, so it is left as it is.
@@ -1482,6 +1490,7 @@ goes to a file on the phone, and a backup run says why it started, how fast it w
   | `file: id=5821 size=big mb=412 seconds=61 outcome=copied` | a file that is big (32 MiB or more), took 30 s or more, or did not copy (`failed`, `too_big`, `stopped`, `error`). Only a bucket run writes these: a drive run copies one file at a time and is covered by its heartbeat |
   | `pause: why=battery detail=not_charging` | the pacer ends the run at a file boundary; `why` is `battery`, `heat`, `memory`, `stop` or `vault_hold`; a stop WorkManager asked for says `why=other systemStop=timeout` (or the word its reason maps to), as the closing line will |
   | `pause: why=memory detail=low_memory availMb=900 thresholdMb=500 lineMb=1000 swapUsedPct=93 systemLow=no trimLevel=0` | the same, for memory, with the numbers of the last reading (`MemoryPolicy.describe`) and the last trim level Android sent (a pause can come from a trim alone) |
+  | `uploads: limit=1 of 3 availMb=1482 thresholdMb=390 lineMb=780 swapUsedPct=94 systemLow=no trimLevel=0` | the uploads at once the phone allows changed (`limit=3 of 3` when it is back), with the memory numbers of the last reading (`memory=unreadable` instead when the last read failed, here and in a pause line); a line a minute at most, and the last state is still said, at the run's end too (`BackupRunLog.uploadsLimit`, `closing`) |
   | `deferred: nothing was started, why=heat detail=thermal` | the budget defers the run before it reads anything (`BackupPass.deferred`; Free up space asks it too, and writes the line under its own tag `FreeUpCheck`) |
   | `exec: PUT will be tried again, status=503, retry 2 of 5, waiting 2 s` | a request is asked again; a dropped connection says `error=Unreachable cause=SocketTimeoutException` instead of the status (the first word is a fixed one, not a class name: a release build renames the app's classes) |
   | `exec: PUT failed for good, status=403, tries=1` | a request gives up |

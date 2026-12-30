@@ -17,13 +17,15 @@ enum class JobPriority { AUTOMATIC, USER, MANUAL }
 /**
  * One heavy scan. [name] is shown to the user ("Smart search"). [unattended]: a WorkManager pass nobody is watching, so
  * the battery rules apply; a scan the user started ("Scan now") or opened a screen for never waits for the charger.
- * [onlyWhileCharging]: the user's own "Only while charging" switch for this feature (default on).
+ * [onlyWhileCharging]: the user's own "Only while charging" switch for this feature (default on). [light]: work that holds a few megabytes
+ * (the cloud backup's uploads), judged by [MemoryRule.LIGHT]: swap alone never pauses it; every scan that holds a model keeps the stricter rule.
  */
 data class ScanJob(
     val name: String,
     val priority: JobPriority,
     val unattended: Boolean = priority == JobPriority.AUTOMATIC,
     val onlyWhileCharging: Boolean = false,
+    val light: Boolean = false,
 )
 
 /** How much memory the phone has left, as [MemoryPolicy] reads it. */
@@ -46,19 +48,30 @@ data class DeviceState(
     val thermalStatus: Int = Thermal.NONE,
     /** `PowerManager.getThermalHeadroom`: 1.0 is where the phone starts to throttle; NaN when the phone cannot say. */
     val thermalHeadroom: Float = Float.NaN,
+    /** The memory as a scan is judged ([MemoryRule.SCAN]); a [ScanJob.light] job reads [lightMemory] instead. Set both with [withMemory]. */
     val memory: MemoryPressure = MemoryPressure.NONE,
+    /** The same reading as light work is judged ([MemoryRule.LIGHT]): swap never counts. */
+    val lightMemory: MemoryPressure = MemoryPressure.NONE,
+    /** Swap is nearly full and the available memory is under three critical lines ([MemoryPolicy.swapSqueezed]): uploads take fewer at once, they are not paused. */
+    val swapSqueezed: Boolean = false,
     val batterySaver: Boolean = false,
     val batteryPercent: Int = 100,
     val charging: Boolean = true,
     val appVisible: Boolean = false,
     val userInteracting: Boolean = false,
-)
+) {
+    /** This state with the memory of [reading] in all three places that carry it: the one way the app sets them, so none is left at its default. */
+    fun withMemory(reading: MemoryReading): DeviceState = copy(memory = reading.scan, lightMemory = reading.light, swapSqueezed = reading.swapSqueezed)
+
+    /** The memory pressure [job] is judged by. */
+    internal fun memoryFor(job: ScanJob): MemoryPressure = if (job.light) lightMemory else memory
+}
 
 /**
  * The pause and slow rules for every heavy scan (Smart search, People, Cleanup, Places, and whatever is added later), in
  * one pure function so each can be tested and none is repeated per scan:
  * - thermal MODERATE or worse pauses, LIGHT slows; low memory (the system's flag, little memory left, a trim signal)
- *   pauses, a squeezed phone slows;
+ *   pauses, a squeezed phone slows (a [ScanJob.light] job reads the memory without swap: [DeviceState.lightMemory]);
  * - unattended passes also pause on battery saver, on an unplugged battery under 20%, and (when their own switch is
  *   on) whenever the phone is not charging; a scan the user started never waits for the charger;
  * - while the app is on screen and a finger is on it, every scan slows to a trickle so a grid is never janked.
@@ -106,7 +119,7 @@ object ScanBudget {
             cores = minOf(cores, base * SLOW_SHARE)
             reason = Reason.THERMAL
         }
-        if (state.memory == MemoryPressure.ELEVATED) {
+        if (state.memoryFor(job) == MemoryPressure.ELEVATED) {
             cores = minOf(cores, base * SLOW_SHARE)
             if (reason == null) reason = Reason.LOW_MEMORY
         }
@@ -126,7 +139,7 @@ object ScanBudget {
 
     private fun pauseReason(s: DeviceState, job: ScanJob): Reason? = when {
         thermalPause(s, job) -> Reason.THERMAL
-        s.memory == MemoryPressure.CRITICAL -> Reason.LOW_MEMORY
+        s.memoryFor(job) == MemoryPressure.CRITICAL -> Reason.LOW_MEMORY
         !job.unattended -> null
         s.batterySaver -> Reason.BATTERY_SAVER
         !s.charging && s.batteryPercent < LOW_BATTERY_PERCENT -> Reason.LOW_BATTERY
