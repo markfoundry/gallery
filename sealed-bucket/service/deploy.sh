@@ -43,13 +43,14 @@ VIEWER_DIR=${GALLERY_VIEWER_DIR:-$HERE/../viewer}
 [ -f "$VIEWER_DIR/index.html" ] || die "no viewer found: expected $VIEWER_DIR/index.html (set GALLERY_VIEWER_DIR to another folder)"
 
 # The list of files to upload, in the order to upload them: modules and styles first, the pages last, so that nobody gets a new
-# page with old modules. Files that are hidden, tests or notes are not part of the viewer, even inside these folders. Links are
-# followed: in the app's tree lib is a link to the package's js/lib, and a folder not read would be removed from the bucket below.
+# page with old modules. Files that are hidden, tests or notes are not part of the viewer, even inside these folders. A folder that
+# is a link is followed (in the app's tree lib is a link to the package's js/lib, and a folder not read would be removed from the
+# bucket below); a link inside a folder is not, so nothing from outside the viewer is published.
 make_work_dir
 : > "$WORK/files.txt"
 for _dir in assets lib app; do
   [ -d "$VIEWER_DIR/$_dir" ] || continue
-  ( cd "$VIEWER_DIR" && find -L "$_dir" -type f ! -name '.*' ! -name '*.md' ! -name '*.test.*' | LC_ALL=C sort ) >> "$WORK/files.txt"
+  ( cd "$VIEWER_DIR" && find -H "$_dir" -type f ! -name '.*' ! -name '*.md' ! -name '*.test.*' | LC_ALL=C sort ) >> "$WORK/files.txt"
 done
 for _file in favicon.ico favicon.svg favicon.png apple-touch-icon.png sw.js library.html index.html; do
   [ -f "$VIEWER_DIR/$_file" ] && printf '%s\n' "$_file" >> "$WORK/files.txt"

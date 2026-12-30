@@ -260,9 +260,13 @@ test('a viewer whose lib is a link (as in the app, to the package js/lib) upload
   try {
     renameSync(join(r.viewer, 'lib'), join(r.root, 'js-lib'));
     symlinkSync('../js-lib', join(r.viewer, 'lib'));
+    // A link inside a folder that ships is not followed: a file from outside the viewer is never published.
+    writeFileSync(join(r.root, 'outside.json'), '{"not":"the viewer"}');
+    symlinkSync('../../outside.json', join(r.viewer, 'app/x.json'));
     const out = onPty('deploy.sh', r, deploySteps('k'.repeat(16), 'a'.repeat(24)), { FAKE_REMOTE_KEYS: ['lib/a.mjs', 'lib/removed.js'].join('\t') });
     assert.equal(out.code, 0, out.out);
     assert.deepEqual(uploads(r).map((u) => u[0]).filter((k) => k.startsWith('lib/')), ['lib/a.mjs', 'lib/b.js']);
+    assert.ok(!uploads(r).some((u) => u[0] === 'app/x.json'), 'a link inside app/ is not uploaded');
     assert.match(out.out, /Not uploaded[\s\S]*lib\/README\.md/);
     const removed = r.calls().filter((c) => c[4] === 's3' && c[5] === 'rm').map((c) => c[6]);
     assert.deepEqual(removed, ['s3://physical-ViewerBucket/lib/removed.js']);
