@@ -28,8 +28,10 @@ data class BackupProgress(val done: Int, val total: Int, val bytesDone: Long, va
  * (docs/CLOUD_BACKUP.md 13.11) the files in flight finish first when it is [PauseKind.LET_UPLOADS_FINISH]; any other pause, a stop or the
  * hold ends them. [uploadsAllowed] says how many may be in flight now. The host narrows it while the phone asks for fewer uploads (on the phone:
  * swap nearly full, nothing short): at once, at any time; files in flight above it finish, and none starts until fewer run. It is **raised** only where
- * the pacer was asked: at the start of the run, and right after a file's end for which [between] said to go on, so a rise never starts a file that no
- * pause check looked at. It never raises the target's own count, and under one is one.
+ * the pacer was asked: at the start of the run, and right after a file's end for which [between] said to go on, so a rise starts a file only after a
+ * pause check, except a twin's give-back (a file that waited for the twin with its hash goes again: its slot comes free with no file end and no check). The
+ * approval at the start is the host's deferral check, taken before the library was read, not a check at the moment of the first start. It never raises
+ * the target's own count, and under one is one.
  */
 class BackupControl(
     val stop: () -> Boolean = { false },

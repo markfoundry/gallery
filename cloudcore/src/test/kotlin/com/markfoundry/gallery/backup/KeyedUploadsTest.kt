@@ -12,6 +12,7 @@ import java.util.concurrent.ThreadFactory
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -419,6 +420,53 @@ class KeyedUploadsTest {
         assertEquals("the three in flight finished, none started after the pause", listOf(1L, 2L, 3L), g.started.sorted())
         assertEquals(listOf(1L, 2L, 3L), recorded.sorted())
         assertTrue("nothing was halted", target.halts.isEmpty())
+    }
+
+    /**
+     * Four files on three slots: the first ends at once and the pacer says to leave the phone alone for the battery (the uploads in flight finish),
+     * the other two are long (they wait for the halt or for the test). Once that pause is on record the host answers [answer] to the urgent check.
+     */
+    private fun batteryThenUrgent(target: Scripted, answer: PauseKind, pauses: CopyOnWriteArrayList<PauseKind?>, releaseAfterMs: Long): Gated {
+        val urgent = AtomicReference<PauseKind?>(null)
+        val batterySeen = CountDownLatch(1)
+        val notes = object : BackupRunNotes {
+            override fun paused(kind: PauseKind?, held: Boolean) {
+                pauses += kind
+                if (kind == PauseKind.LET_UPLOADS_FINISH) batterySeen.countDown()
+            }
+        }
+        val g = Gated(target, files = 4)
+        val control = BackupControl(between = { false }, pausedFor = { PauseKind.LET_UPLOADS_FINISH }, urgentPause = { urgent.get() }, notes = notes)
+        return gatedRun(g, control, inFlight = 3, then = { await(batterySeen); urgent.set(answer) }, releaseAfterMs = releaseAfterMs) { s ->
+            if (s.mediaId != 1L) {
+                // A long upload: it ends when the run halts it, or when the test lets it go.
+                target.halted.await(5, TimeUnit.SECONDS)
+                g.hold.await(5, TimeUnit.SECONDS)
+            }
+            Attempt.Copied(1)
+        }
+    }
+
+    @Test
+    fun aMemoryShortageEndsTheUploadsThatABatteryPauseLeftToFinish() {
+        val pauses = CopyOnWriteArrayList<PauseKind?>()
+        val target = Scripted(3)
+        val g = batteryThenUrgent(target, PauseKind.END_UPLOADS, pauses, releaseAfterMs = 0)
+        assertEquals(BackupEnd.Stopped, g.end)
+        assertEquals("the battery's pause, then the memory's", listOf(PauseKind.LET_UPLOADS_FINISH, PauseKind.END_UPLOADS), pauses.toList())
+        assertEquals("the uploads in flight were halted, not left to run to their end", listOf(true, false), target.halts)
+        assertEquals("no file started after the pauses", listOf(1L, 2L, 3L), g.started.sorted())
+    }
+
+    @Test
+    fun aRepeatedLetThemFinishWhilePausedIsNotALineEverySecond() {
+        val pauses = CopyOnWriteArrayList<PauseKind?>()
+        val target = Scripted(3)
+        val g = batteryThenUrgent(target, PauseKind.LET_UPLOADS_FINISH, pauses, releaseAfterMs = 300)
+        assertEquals(BackupEnd.Stopped, g.end)
+        assertEquals("one line for the pause, however often the host says the same", listOf(PauseKind.LET_UPLOADS_FINISH), pauses.toList())
+        assertTrue("nothing was halted", target.halts.isEmpty())
+        assertEquals(listOf(1L, 2L, 3L), recorded.sorted())
     }
 
     @Test

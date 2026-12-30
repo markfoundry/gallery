@@ -253,9 +253,10 @@ internal class KeyedUploads(
             while (end == null && failure == null) {
                 if (control.hold()) return endWith(BackupEnd.Held)
                 if (control.stop()) return endWith(BackupEnd.Stopped)
+                // A file waits: the host may say now, not at the next file's end, that the phone is to be left alone. Asked while a pause that lets the uploads
+                // finish is on, too: memory that runs short then still ends them. Already paused, only an end counts (another "let them finish" is no new pause).
+                if (slots.hasWaiting()) control.urgentPause()?.let { why -> if (!paused || why == PauseKind.END_UPLOADS) return pausedByPhone(why) }
                 if (paused) return
-                // A file waits: the host may say now, not at the next file's end, that the phone is to be left alone.
-                if (slots.hasWaiting()) control.urgentPause()?.let { return pausedByPhone(it) }
                 val index = slots.take(allowedNow()) ?: return
                 val slot = free.removeFirst()
                 val s = sources[index]
