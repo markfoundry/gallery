@@ -39,7 +39,8 @@ import org.junit.rules.TemporaryFolder
 class UserDataInvisibleTest {
     @get:Rule val tmp = TemporaryFolder()
 
-    private val rig by lazy { CloudRig(tmp.newFolder()).also { it.writeRepo() } }
+    private var prefix = ""
+    private val rig by lazy { CloudRig(tmp.newFolder(), prefix = prefix).also { it.writeRepo() } }
     private val utc = ZoneId.of("UTC")
     private var clock = 1_800_000_000_000L
     private val day = 24L * 3_600_000
@@ -93,15 +94,29 @@ class UserDataInvisibleTest {
 
     /** Under [folder]: three good batches, an object that is no container, one past a batch's size limit, and two strays. */
     private fun put(folder: String) {
-        for ((name, stored) in listOf(batch(1, 0), batch(2, 900), batch(3, 70_001))) rig.server.objects[folder + name] = stored
-        rig.server.objects[folder + "%032x".format(4)] = Stored(byteArrayOf(1, 2, 3), emptyMap())
-        rig.server.objects[folder + "%032x".format(5)] = Stored(ByteArray(2 * 1024 * 1024 + 500), emptyMap())
-        rig.server.objects[folder + "readme.txt"] = Stored(ByteArray(10), emptyMap())
-        rig.server.objects[folder + "o/" + "ab".repeat(32)] = Stored(ByteArray(40), emptyMap())
+        val at = rig.prefix + folder
+        for ((name, stored) in listOf(batch(1, 0), batch(2, 900), batch(3, 70_001))) rig.server.objects[at + name] = stored
+        rig.server.objects[at + "%032x".format(4)] = Stored(byteArrayOf(1, 2, 3), emptyMap())
+        rig.server.objects[at + "%032x".format(5)] = Stored(ByteArray(2 * 1024 * 1024 + 500), emptyMap())
+        rig.server.objects[at + "readme.txt"] = Stored(ByteArray(10), emptyMap())
+        rig.server.objects[at + "o/" + "ab".repeat(32)] = Stored(ByteArray(40), emptyMap())
     }
 
     @Test
-    fun aRepositoryReadsTheSameWithBatchesOfUserDataInItAndNoRequestNamesThem() {
+    fun aRepositoryReadsTheSameWithBatchesOfUserDataInItAndNoRequestNamesThem() = proof("")
+
+    @Test
+    fun theSameInAFolderOfTheBucketWhereTheListingsNameThePrefix() = proof("phone/")
+
+    /** A request names `u/` when its path, or any value of its query once decoded, has the folder `u/` right after the repository's prefix. */
+    private fun namesUserData(request: String): Boolean {
+        val decoded = java.net.URLDecoder.decode(request, Charsets.UTF_8)
+        val under = rig.prefix + "u/"
+        return "/${rig.server.bucket}/$under" in decoded || "=$under" in decoded
+    }
+
+    private fun proof(folder: String) {
+        prefix = folder
         first.add("IMG_1.jpg", Random(1).nextBytes(2 * CloudChunks.CHUNK + 300), modifiedMs = 1_700_000_000_000)
         first.add("VID_2.mp4", Random(2).nextBytes(70_000), modifiedMs = 1_700_000_100_000, mime = "video/mp4")
         first.add("IMG_3.jpg", Random(3).nextBytes(4_000), modifiedMs = 1_700_000_200_000)
@@ -113,18 +128,22 @@ class UserDataInvisibleTest {
         val plain = readAll()
         assertEquals("reading writes nothing", keys, rig.server.objects.keys.toSortedSet())
         assertTrue("the reads are real ones: ${plain.answers}", plain.answers.any { it.startsWith("the library: 3 rows") } && plain.answers.any { it.startsWith("the restore: DONE restored 3") })
-        assertTrue("the weekly check ran", plain.requests.any { "prefix=o%2F" in it })
+        assertTrue("the weekly check ran", plain.requests.any { "=${rig.prefix}o/" in java.net.URLDecoder.decode(it, Charsets.UTF_8) })
 
         put("u/")
         val with = readAll()
         assertEquals("every answer is the same with u/ there", plain.answers, with.answers)
         assertEquals("and so is every request", plain.requests, with.requests)
-        assertTrue("u/ is never listed or read: ${with.requests}", with.requests.none { "/u/" in it || "prefix=u" in it })
-        assertEquals("and nothing under u/ was touched", keys + rig.server.objects.keys.filter { it.startsWith("u/") }, rig.server.objects.keys.toSortedSet())
-        assertEquals(7, rig.server.objects.keys.count { it.startsWith("u/") })
+        assertTrue("u/ is never listed or read: ${with.requests}", with.requests.none(::namesUserData))
+        // The check itself sees a listing or a read of u/ when there is one, with and without a prefix.
+        assertTrue(namesUserData("GET /${rig.server.bucket}?list-type=2&prefix=" + java.net.URLEncoder.encode(rig.prefix + "u/", Charsets.UTF_8)))
+        assertTrue(namesUserData("GET /${rig.server.bucket}/${rig.prefix}u/" + "0".repeat(32)))
+        assertTrue(plain.requests.none(::namesUserData))
+        assertEquals("and nothing under u/ was touched", keys + rig.server.objects.keys.filter { it.startsWith(rig.prefix + "u/") }, rig.server.objects.keys.toSortedSet())
+        assertEquals(7, rig.server.objects.keys.count { it.startsWith(rig.prefix + "u/") })
 
         // So that this test can fail: the same objects where readers do look are seen.
-        rig.server.objects.keys.removeAll { it.startsWith("u/") }
+        rig.server.objects.keys.removeAll { it.startsWith(rig.prefix + "u/") }
         put("x/")
         val seen = readAll()
         assertNotEquals("the same objects under x/ change the answers", plain.answers, seen.answers)
