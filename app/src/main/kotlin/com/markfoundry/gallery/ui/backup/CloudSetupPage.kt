@@ -61,7 +61,6 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.sp
 import com.markfoundry.gallery.backup.BackupScheduler
-import com.markfoundry.gallery.backup.cloud.CloudCode
 import com.markfoundry.gallery.backup.cloud.CloudField
 import com.markfoundry.gallery.backup.cloud.CloudForm
 import com.markfoundry.gallery.backup.cloud.CloudFormCheck
@@ -84,6 +83,7 @@ import com.markfoundry.gallery.ui.theme.GalleryShape
 import com.markfoundry.gallery.ui.theme.Spacing
 import com.markfoundry.gallery.ui.vault.SensitiveClip
 import com.markfoundry.gallery.vault.android.VaultSecureWindow
+import com.markfoundry.sealedbucket.backup.cloud.CloudCode
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext

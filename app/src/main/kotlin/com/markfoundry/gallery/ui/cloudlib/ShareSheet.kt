@@ -44,16 +44,16 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.window.SecureFlagPolicy
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.markfoundry.gallery.backup.cloud.CloudEntry
 import com.markfoundry.gallery.backup.cloud.ShareStores
-import com.markfoundry.gallery.backup.cloud.library.ShareMaker
-import com.markfoundry.gallery.backup.cloud.share.ShareTier
 import com.markfoundry.gallery.data.PrivateFoldersStore
 import com.markfoundry.gallery.ui.components.dot.LinearProgressIndicator
 import com.markfoundry.gallery.ui.components.dot.ModalBottomSheet
 import com.markfoundry.gallery.ui.components.dot.dotCase
 import com.markfoundry.gallery.ui.settings.SegmentedChoice
 import com.markfoundry.gallery.ui.theme.Spacing
+import com.markfoundry.sealedbucket.backup.cloud.CloudEntry
+import com.markfoundry.sealedbucket.backup.cloud.library.ShareMaker
+import com.markfoundry.sealedbucket.backup.cloud.share.ShareTier
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -135,7 +135,7 @@ fun ShareSheet(parts: ShareSheetParts, ids: List<String>, onDismiss: () -> Unit,
                 }
                 SheetStep.NoSession -> Said(ShareWords.NO_SESSION, close)
                 SheetStep.NoneInBucket -> Said(ShareWords.NONE_IN_BUCKET, close)
-                is SheetStep.TooMany -> Said(ShareWords.tooMany(s.count, com.markfoundry.gallery.backup.cloud.share.ShareManifest.MAX_ITEMS), close)
+                is SheetStep.TooMany -> Said(ShareWords.tooMany(s.count, com.markfoundry.sealedbucket.backup.cloud.share.ShareManifest.MAX_ITEMS), close)
                 is SheetStep.AskPrivate -> {
                     Text(ShareWords.privateAsk(s.privateCount, s.total), style = MaterialTheme.typography.bodyLarge, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
                     Buttons(ShareWords.CANCEL to close, ShareWords.privateConfirm(s.privateCount) to model::confirmPrivate)

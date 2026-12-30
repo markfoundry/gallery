@@ -1,14 +1,22 @@
-@file:OptIn(com.markfoundry.gallery.backup.cloud.SealedBucketInternal::class)
+@file:OptIn(com.markfoundry.sealedbucket.backup.cloud.SealedBucketInternal::class)
 
 package com.markfoundry.gallery.backup.cloud
 
 import com.markfoundry.gallery.domain.CloudConfig
 import com.markfoundry.gallery.domain.CloudProvider
-import com.markfoundry.gallery.net.BucketGateway
-import com.markfoundry.gallery.net.FakeS3Server
-import com.markfoundry.gallery.net.LoopbackNet
 import com.markfoundry.gallery.vault.FakeDeviceKey
-import com.markfoundry.gallery.vault.RecoveryCode
+import com.markfoundry.sealedbucket.backup.cloud.BucketSetup
+import com.markfoundry.sealedbucket.backup.cloud.CloudCode
+import com.markfoundry.sealedbucket.backup.cloud.CloudRepo
+import com.markfoundry.sealedbucket.backup.cloud.CloudRig
+import com.markfoundry.sealedbucket.backup.cloud.CloudSecrets
+import com.markfoundry.sealedbucket.backup.cloud.CloudSetup
+import com.markfoundry.sealedbucket.backup.cloud.CoreKit
+import com.markfoundry.sealedbucket.backup.cloud.Host
+import com.markfoundry.sealedbucket.net.BucketGateway
+import com.markfoundry.sealedbucket.net.FakeS3Server
+import com.markfoundry.sealedbucket.net.LoopbackNet
+import com.markfoundry.sealedbucket.vault.RecoveryCode
 import java.io.File
 import kotlinx.coroutines.launch
 import org.junit.After
@@ -62,7 +70,7 @@ class CloudSetupFlowTest {
                 events += "forget"
             },
             forgetLedger = {
-                if (ledgerFull) throw com.markfoundry.gallery.backup.LedgerFull()
+                if (ledgerFull) throw com.markfoundry.sealedbucket.backup.LedgerFull()
                 if (restoreStuck) throw RestoreDidNotStop()
                 ledgerCleared += it
                 events += "ledger"
@@ -215,7 +223,7 @@ class CloudSetupFlowTest {
 
     // ------------------------------------------------------------------- what an older destination left behind
 
-    private val targetId get() = com.markfoundry.gallery.backup.BackupTargetIds.cloud("127.0.0.1", rig.server.bucket, "")
+    private val targetId get() = com.markfoundry.sealedbucket.backup.BackupTargetIds.cloud("127.0.0.1", rig.server.bucket, "")
 
     @Test
     fun aNewRepositoryClearsTheLedgerRowsOfItsPlaceAfterTheRunWasStopped() {
@@ -369,11 +377,11 @@ class CloudSetupFlowTest {
 
     // ------------------------------------------------------------------------------------- Change: another bucket is refused
 
-    private fun idOfForm() = com.markfoundry.gallery.backup.BackupTargetIds.cloud("127.0.0.1", rig.server.bucket, "")
+    private fun idOfForm() = com.markfoundry.sealedbucket.backup.BackupTargetIds.cloud("127.0.0.1", rig.server.bucket, "")
 
     @Test
     fun aSetupForAnotherBucketIsRefusedWhileOneIsInUseWithTheWordsOfStopUsingAndTheSamePlaceIsNot() {
-        currentBucketId = com.markfoundry.gallery.backup.BackupTargetIds.cloud("other.example.com", "old-bucket", "")
+        currentBucketId = com.markfoundry.sealedbucket.backup.BackupTargetIds.cloud("other.example.com", "old-bucket", "")
         val look = flow.look(form(), consent = true) as CloudSetupFlow.Look.Stop
         assertTrue(look.body, "Stop using first" in look.body && "only the recovery code you wrote down can open the old backup" in look.body && "key and recovery code" in look.body)
         assertEquals("the bucket was not asked", 0, rig.server.requests.size)

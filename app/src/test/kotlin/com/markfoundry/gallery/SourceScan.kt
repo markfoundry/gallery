@@ -11,10 +11,14 @@ object SourceScan {
 
     /**
      * The cloud package's modules, built in place until they have a repository of their own: the core, the JDK transport and the bridge to the
-     * Rust format layer. Their files keep the app's packages, so a path under [main] is the same path under theirs. They ship inside the app.
+     * Rust format layer. Their folders mirror the app's under the package's own namespace ([PACKAGE_ROOT]), so a path under [main] is the same
+     * path under their root. They ship inside the app.
      * The bridge's generated bindings (`src/generated`) are the generator's text and no scan of the sources reads them but the bridge's own guard.
      */
     val packageModules = listOf(File("../cloudcore"), File("../cloudcore-jdk"), File("../cloudcore-rust"))
+
+    /** The package's namespace folder (`com.markfoundry.sealedbucket`) under a module's `kotlin` folder; the app's is `com/markfoundry/gallery`. */
+    const val PACKAGE_ROOT = "kotlin/com/markfoundry/sealedbucket"
 
     /** The modules that have test fixtures (the bridge has none). */
     val withFixtures: List<File> = packageModules.filter { it.name != "cloudcore-rust" }
@@ -28,8 +32,8 @@ object SourceScan {
     /** One source set's folder ([set]: `main`, `test`) in the app and in each package module. */
     fun sourceSets(set: String): List<File> = present(listOf(File("src/$set")) + packageModules.map { File(it, "src/$set") })
 
-    /** [main] and the same package root of each package module. */
-    fun mainRoots(): List<File> = present(sourceSets("main").map { File(it, "kotlin/com/markfoundry/gallery") })
+    /** [main] and the package root ([PACKAGE_ROOT]) of each package module's main source set. */
+    fun mainRoots(): List<File> = present(listOf(main) + packageModules.map { File(it, "src/main/$PACKAGE_ROOT") })
 
     /**
      * Every main source file, the app's and the package's, with its path under the package, `/` separated: a guard over the app's code

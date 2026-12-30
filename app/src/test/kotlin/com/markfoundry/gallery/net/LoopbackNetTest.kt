@@ -1,5 +1,6 @@
 package com.markfoundry.gallery.net
 
+import com.markfoundry.sealedbucket.net.LoopbackNet
 import org.junit.Assert.assertTrue
 import org.junit.Test
 

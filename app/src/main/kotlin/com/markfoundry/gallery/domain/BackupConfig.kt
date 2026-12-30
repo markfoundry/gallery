@@ -1,6 +1,8 @@
 package com.markfoundry.gallery.domain
 
 import com.markfoundry.gallery.data.drive.TreeIds
+import com.markfoundry.sealedbucket.domain.BackupArrangement
+import com.markfoundry.sealedbucket.domain.BackupLayout
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -18,7 +20,7 @@ data class BackupConfig(
     /** "Back up when I open the app and the drive is there": off until the user turns it on. */
     val autoOnOpen: Boolean = false,
     /**
-     * The ledger id of a cloud destination (its host, bucket and folder; see [com.markfoundry.gallery.backup.BackupTargetIds.cloud]), or
+     * The ledger id of a cloud destination (its host, bucket and folder; see [com.markfoundry.sealedbucket.backup.BackupTargetIds.cloud]), or
      * null. The destination is a drive or the cloud, never both: choosing one forgets the other. Where the bucket is and what was
      * allowed is in [CloudConfig]; this only says that the cloud is the destination.
      */

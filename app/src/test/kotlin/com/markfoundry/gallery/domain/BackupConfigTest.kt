@@ -1,5 +1,6 @@
 package com.markfoundry.gallery.domain
 
+import com.markfoundry.sealedbucket.domain.BackupArrangement
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse

@@ -175,8 +175,9 @@ class LogHygieneTest {
             val text = lines(f)
             coreLoggers.flatMap { name ->
                 val simple = name.substringBefore('.')
-                // The cloud class of that name only (the photo index is a LibraryIndex too), outside its own file (which passes its log on).
-                val cloud = Regex("""^(package com\.markfoundry\.gallery\.backup\.cloud\b.*|import com\.markfoundry\.gallery\.backup\.cloud\.[\w.]*\b$simple)$""", RegexOption.MULTILINE)
+                // The cloud class of that name only (the photo index is a LibraryIndex too), outside its own file (which passes its log on): the app
+                // names it by an import from the package's namespace.
+                val cloud = Regex("""^import com\.markfoundry\.sealedbucket\.backup\.cloud\.[\w.]*\b$simple$""", RegexOption.MULTILINE)
                 if (!cloud.containsMatchIn(text) || Regex("""\bclass $simple\b""").containsMatchIn(text)) return@flatMap emptyList()
                 Regex("""(?<![\w.])${Regex.escape(name)}\(""").findAll(text).mapNotNull { call ->
                     found += name

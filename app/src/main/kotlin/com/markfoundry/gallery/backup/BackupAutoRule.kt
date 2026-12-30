@@ -1,6 +1,8 @@
 package com.markfoundry.gallery.backup
 
-import com.markfoundry.gallery.domain.BackupSpace
+import com.markfoundry.sealedbucket.backup.BackupEnd
+import com.markfoundry.sealedbucket.backup.BackupFinish
+import com.markfoundry.sealedbucket.domain.BackupSpace
 
 /**
  * "Back up when I open the app and the drive is there": when the app looks, and when it starts a run. Pure Kotlin. The

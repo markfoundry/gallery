@@ -1,6 +1,7 @@
 package com.markfoundry.gallery.backup
 
 import com.markfoundry.gallery.perf.Reason
+import com.markfoundry.sealedbucket.backup.PauseKind
 
 /** What a pause of the pacer means to the uploads in flight ([PauseKind]). Pure, so the table is a unit test ([PacerPauseTest]). */
 internal object PacerPause {

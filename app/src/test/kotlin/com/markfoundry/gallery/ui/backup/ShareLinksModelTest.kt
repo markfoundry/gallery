@@ -1,18 +1,18 @@
-@file:OptIn(com.markfoundry.gallery.backup.cloud.SealedBucketInternal::class)
+@file:OptIn(com.markfoundry.sealedbucket.backup.cloud.SealedBucketInternal::class)
 
 package com.markfoundry.gallery.ui.backup
 
-import com.markfoundry.gallery.backup.cloud.CloudKeys
-import com.markfoundry.gallery.backup.cloud.share.ServiceRegistrar
-import com.markfoundry.gallery.backup.cloud.share.ServiceWhy
-import com.markfoundry.gallery.backup.cloud.share.ShareId
-import com.markfoundry.gallery.backup.cloud.share.ShareList
-import com.markfoundry.gallery.backup.cloud.share.ShareRecord
-import com.markfoundry.gallery.backup.cloud.share.ShareState
-import com.markfoundry.gallery.backup.cloud.share.ShareTier
-import com.markfoundry.gallery.net.FakeShareService
-import com.markfoundry.gallery.net.LoopbackNet
-import com.markfoundry.gallery.net.ShareGateway
+import com.markfoundry.sealedbucket.backup.cloud.CloudKeys
+import com.markfoundry.sealedbucket.backup.cloud.share.ServiceRegistrar
+import com.markfoundry.sealedbucket.backup.cloud.share.ServiceWhy
+import com.markfoundry.sealedbucket.backup.cloud.share.ShareId
+import com.markfoundry.sealedbucket.backup.cloud.share.ShareList
+import com.markfoundry.sealedbucket.backup.cloud.share.ShareRecord
+import com.markfoundry.sealedbucket.backup.cloud.share.ShareState
+import com.markfoundry.sealedbucket.backup.cloud.share.ShareTier
+import com.markfoundry.sealedbucket.net.FakeShareService
+import com.markfoundry.sealedbucket.net.LoopbackNet
+import com.markfoundry.sealedbucket.net.ShareGateway
 import java.io.File
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers

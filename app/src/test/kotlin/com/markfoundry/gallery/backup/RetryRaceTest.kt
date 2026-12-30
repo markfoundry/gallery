@@ -1,7 +1,10 @@
 package com.markfoundry.gallery.backup
 
 import androidx.work.WorkInfo
-import com.markfoundry.gallery.backup.cloud.CloudWhy
+import com.markfoundry.sealedbucket.backup.BackupEnd
+import com.markfoundry.sealedbucket.backup.BackupEndings
+import com.markfoundry.sealedbucket.backup.BackupResult
+import com.markfoundry.sealedbucket.backup.cloud.CloudWhy
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.atomic.AtomicBoolean
 import org.junit.Assert.assertEquals

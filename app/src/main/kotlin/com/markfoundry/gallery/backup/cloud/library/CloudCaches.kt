@@ -3,6 +3,8 @@ package com.markfoundry.gallery.backup.cloud.library
 import android.content.Context
 import com.markfoundry.gallery.backup.cloud.CloudSession
 import com.markfoundry.gallery.backup.cloud.CloudStores
+import com.markfoundry.sealedbucket.backup.cloud.library.CachePolicy
+import com.markfoundry.sealedbucket.backup.cloud.library.SavedCopies
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 

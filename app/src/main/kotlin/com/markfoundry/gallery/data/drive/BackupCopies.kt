@@ -1,8 +1,8 @@
 package com.markfoundry.gallery.data.drive
 
-import com.markfoundry.gallery.domain.BackupLayout
-import com.markfoundry.gallery.domain.BackupRecord
 import com.markfoundry.gallery.domain.PrivateFolders
+import com.markfoundry.sealedbucket.domain.BackupLayout
+import com.markfoundry.sealedbucket.domain.BackupRecord
 import java.util.Locale
 
 /**

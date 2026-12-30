@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Writes the oracle: the JCA format code of the trunk commit below, copied with ONE change, the namespace
-`com.markfoundry.gallery.` made `com.markfoundry.gallery.oracle.` (so it cannot clash with, or call, the code it judges).
+`com.markfoundry.gallery.` (the code's namespace at that commit) made `com.markfoundry.sealedbucket.oracle.` (so it cannot clash
+with, or call, the code it judges).
 oracle-sources.txt lists each file's git blob id at that commit; OracleCopyTest undoes the one change and checks the id,
 so a hand edit of the oracle fails the build. Run from anywhere: python3 -I cloudcore-oracle/copy.py
 """
@@ -23,12 +24,12 @@ FILES = [
     "net/ShareAddress.kt",
     "net/BucketEndpoint.kt",
 ]
-SRC = "cloudcore/src/main/kotlin/com/markfoundry/gallery/"
-FROM, TO = "com.markfoundry.gallery.", "com.markfoundry.gallery.oracle."
+SRC = "cloudcore/src/main/kotlin/com/markfoundry/gallery/"  # the folder at COMMIT, before the namespace rename
+FROM, TO = "com.markfoundry.gallery.", "com.markfoundry.sealedbucket.oracle."
 
 here = pathlib.Path(__file__).resolve().parent
 root = here.parent
-out = here / "src/main/kotlin/com/markfoundry/gallery/oracle"
+out = here / "src/main/kotlin/com/markfoundry/sealedbucket/oracle"
 lines = [f"# The oracle's sources: git blob id at {COMMIT}, path. Written by copy.py; never edit by hand."]
 for f in FILES:
     path = SRC + f

@@ -3,8 +3,8 @@ package com.markfoundry.gallery
 import android.app.Activity
 import android.os.Bundle
 import android.util.Log
-import com.markfoundry.gallery.oracle.diff.Bindings
-import com.markfoundry.gallery.oracle.diff.Differential
+import com.markfoundry.sealedbucket.oracle.diff.Bindings
+import com.markfoundry.sealedbucket.oracle.diff.Differential
 import java.io.File
 import kotlin.concurrent.thread
 

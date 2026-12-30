@@ -4,6 +4,7 @@ import com.markfoundry.gallery.data.DateSource
 import com.markfoundry.gallery.data.MediaItem
 import com.markfoundry.gallery.domain.Albums
 import com.markfoundry.gallery.domain.BackupSelection
+import com.markfoundry.sealedbucket.backup.cloud.restore.FakeRestorePhone
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test

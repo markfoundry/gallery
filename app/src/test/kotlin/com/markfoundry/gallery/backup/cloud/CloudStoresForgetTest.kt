@@ -1,7 +1,8 @@
 package com.markfoundry.gallery.backup.cloud
 
 import com.markfoundry.gallery.SourceScan
-import com.markfoundry.gallery.backup.cloud.share.ShareList
+import com.markfoundry.sealedbucket.backup.cloud.CoreKit
+import com.markfoundry.sealedbucket.backup.cloud.share.ShareList
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue

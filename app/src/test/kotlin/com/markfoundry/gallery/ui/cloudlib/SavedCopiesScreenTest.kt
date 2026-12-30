@@ -1,11 +1,11 @@
-@file:OptIn(com.markfoundry.gallery.backup.cloud.SealedBucketInternal::class)
+@file:OptIn(com.markfoundry.sealedbucket.backup.cloud.SealedBucketInternal::class)
 
 package com.markfoundry.gallery.ui.cloudlib
 
 import com.markfoundry.gallery.SourceScan
-import com.markfoundry.gallery.backup.cloud.library.CachePolicy
-import com.markfoundry.gallery.backup.cloud.library.SavedCopies as SavedCounts
-import com.markfoundry.gallery.backup.cloud.library.SealedStore
+import com.markfoundry.sealedbucket.backup.cloud.library.CachePolicy
+import com.markfoundry.sealedbucket.backup.cloud.library.SavedCopies as SavedCounts
+import com.markfoundry.sealedbucket.backup.cloud.library.SealedStore
 import java.util.Locale
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -56,8 +56,8 @@ class SavedCopiesScreenTest {
         try {
             val now = SealedStore.of(root, "a".repeat(32), { CachePolicy.DEFAULT_CAP }, { 50_000_000_000L })
             val other = SealedStore.of(root, "b".repeat(32), { CachePolicy.DEFAULT_CAP }, { 50_000_000_000L })
-            val length = com.markfoundry.gallery.backup.cloud.CloudFormat.objectLength(com.markfoundry.gallery.backup.cloud.CloudFormat.KIND_ORIGINAL, 5_000_000)
-            val head = ByteArray(com.markfoundry.gallery.backup.cloud.library.CloudChunks.HEAD) { it.toByte() }
+            val length = com.markfoundry.sealedbucket.backup.cloud.CloudFormat.objectLength(com.markfoundry.sealedbucket.backup.cloud.CloudFormat.KIND_ORIGINAL, 5_000_000)
+            val head = ByteArray(com.markfoundry.sealedbucket.backup.cloud.library.CloudChunks.HEAD) { it.toByte() }
             assertTrue(now.putHead("%064x".format(1), head, length, takenMs = 0))
             assertTrue(other.putHead("%064x".format(2), head, length, takenMs = 0))
             assertTrue(other.putHead("%064x".format(3), head, length, takenMs = 0))

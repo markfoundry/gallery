@@ -1,12 +1,12 @@
 package com.markfoundry.gallery.ui.cloudlib
 
-import com.markfoundry.gallery.backup.cloud.library.LibraryRow
-import com.markfoundry.gallery.backup.cloud.library.LibraryState
-import com.markfoundry.gallery.backup.cloud.library.ListRows
-import com.markfoundry.gallery.backup.cloud.library.MarksPending
-import com.markfoundry.gallery.backup.cloud.library.OpenWhy
-import com.markfoundry.gallery.backup.cloud.library.ThumbResult
-import com.markfoundry.gallery.backup.cloud.library.ThumbSource
+import com.markfoundry.sealedbucket.backup.cloud.library.LibraryRow
+import com.markfoundry.sealedbucket.backup.cloud.library.LibraryState
+import com.markfoundry.sealedbucket.backup.cloud.library.ListRows
+import com.markfoundry.sealedbucket.backup.cloud.library.MarksPending
+import com.markfoundry.sealedbucket.backup.cloud.library.OpenWhy
+import com.markfoundry.sealedbucket.backup.cloud.library.ThumbResult
+import com.markfoundry.sealedbucket.backup.cloud.library.ThumbSource
 import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineStart
@@ -175,7 +175,7 @@ class CloudThumbsTest {
         assertTrue(source("ui/cloudlib/CloudLibraryScreen.kt").contains("if (tiles.phoneNotKnown) CloudLibraryText.PHONE_NOT_KNOWN_TITLE else CloudLibraryText.FILTER_EMPTY_TITLE,"))
         // The grid is drawn from the state's own rows, through the page and the chip's tiles, so it sees them as not known yet.
         val pending = MarksPending(rows)
-        for (state in listOf(LibraryState.Reading(0, 0, pending, 1L), LibraryState.Offline(pending, 1L), LibraryState.Refused(com.markfoundry.gallery.backup.cloud.CloudWhy.NO_CONNECTION, pending, 1L))) {
+        for (state in listOf(LibraryState.Reading(0, 0, pending, 1L), LibraryState.Offline(pending, 1L), LibraryState.Refused(com.markfoundry.sealedbucket.backup.cloud.CloudWhy.NO_CONNECTION, pending, 1L))) {
             for (filter in LibraryFilter.entries) assertNull("$state $filter", CloudThumbs.phoneOf(CloudTiles.of(CloudLibraryPage.of(state).rows, filter).rows, 0))
         }
     }

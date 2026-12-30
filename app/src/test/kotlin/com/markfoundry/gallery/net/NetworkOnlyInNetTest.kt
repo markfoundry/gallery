@@ -26,7 +26,7 @@ class NetworkOnlyInNetTest {
 
     /** The cloud package's JDK module: its `net/` is the only place a connection is opened. */
     private val jdk = com.markfoundry.gallery.SourceScan.packageModules.single { it.name == "cloudcore-jdk" }
-    private val jdkNet = File(jdk, "src/main/kotlin/com/markfoundry/gallery/net").invariantSeparatorsPath
+    private val jdkNet = File(jdk, "src/main/${com.markfoundry.gallery.SourceScan.PACKAGE_ROOT}/net").invariantSeparatorsPath
 
     /**
      * Names that open or enable a connection, matched as plain text (case-sensitive) in code outside `net/`: the whole
@@ -81,7 +81,7 @@ class NetworkOnlyInNetTest {
     internal fun violations(source: String): Set<String> =
         code(source).flatMap { (_, line) -> forbidden.filter { it in line } }.toSet()
 
-    /** The app's main sources and the cloud package's (same packages, so their paths read as the app's); a missing root fails. */
+    /** The app's main sources and the cloud package's (the same folders under each namespace, so their paths read as the app's); a missing root fails. */
     private fun appSources(): List<Pair<String, File>> =
         com.markfoundry.gallery.SourceScan.mainRoots().flatMap { SourceScan.sources(it) } + SourceScan.sources(mainJava)
 
@@ -104,7 +104,7 @@ class NetworkOnlyInNetTest {
     }
 
     /**
-     * The `net/` of the app and of the cloud package's modules (same package; the core's own guard is `NoNetworkInCoreTest`). The Rust bridge has
+     * The `net/` of the app and of the cloud package's modules (`com.markfoundry.sealedbucket.net`; the core's own guard is `NoNetworkInCoreTest`). The Rust bridge has
      * no `net/`: every network name is forbidden in all of its code, which the scan of every main root above reads (its own guard says the same).
      */
     private fun nets(): List<File> = com.markfoundry.gallery.SourceScan.present(
@@ -122,7 +122,7 @@ class NetworkOnlyInNetTest {
     fun theJdkModuleHasNoSourceTheScansDoNotRead() {
         // Its main code is read under the package root (network names only in net/), its tests and fixtures stay out of the app (below);
         // a source anywhere else in the module, or a new source set, would be read by nothing.
-        val read = listOf("src/main/kotlin/com/markfoundry/gallery", "src/test", "src/testFixtures").map { File(jdk, it).canonicalPath + File.separator }
+        val read = listOf("src/main/${com.markfoundry.gallery.SourceScan.PACKAGE_ROOT}", "src/test", "src/testFixtures").map { File(jdk, it).canonicalPath + File.separator }
         val outside = File(jdk, "src").walkTopDown().filter { it.isFile && it.extension in setOf("kt", "java", "kts") }
             .filterNot { f -> read.any { f.canonicalPath.startsWith(it) } }.map { it.path }.toList()
         assertEquals("sources of :cloudcore-jdk that no guard reads", emptyList<String>(), outside)

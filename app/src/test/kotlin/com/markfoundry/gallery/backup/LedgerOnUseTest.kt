@@ -1,9 +1,13 @@
 package com.markfoundry.gallery.backup
 
 import com.markfoundry.gallery.SourceScan
-import com.markfoundry.gallery.domain.BackupRecord
-import com.markfoundry.gallery.domain.BackupRun
-import com.markfoundry.gallery.domain.BackupSkip
+import com.markfoundry.sealedbucket.backup.BackupEnd
+import com.markfoundry.sealedbucket.backup.BackupFinish
+import com.markfoundry.sealedbucket.backup.BackupLedger
+import com.markfoundry.sealedbucket.backup.BackupResult
+import com.markfoundry.sealedbucket.domain.BackupRecord
+import com.markfoundry.sealedbucket.domain.BackupRun
+import com.markfoundry.sealedbucket.domain.BackupSkip
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertSame

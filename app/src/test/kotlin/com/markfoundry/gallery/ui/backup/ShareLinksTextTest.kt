@@ -2,10 +2,10 @@ package com.markfoundry.gallery.ui.backup
 
 import com.markfoundry.gallery.AppInfo
 import com.markfoundry.gallery.SourceScan
-import com.markfoundry.gallery.backup.cloud.share.ServiceWhy
-import com.markfoundry.gallery.backup.cloud.share.ShareId
-import com.markfoundry.gallery.backup.cloud.share.ShareRecord
-import com.markfoundry.gallery.backup.cloud.share.ShareTier
+import com.markfoundry.sealedbucket.backup.cloud.share.ServiceWhy
+import com.markfoundry.sealedbucket.backup.cloud.share.ShareId
+import com.markfoundry.sealedbucket.backup.cloud.share.ShareRecord
+import com.markfoundry.sealedbucket.backup.cloud.share.ShareTier
 import java.time.ZoneId
 import java.util.Locale
 import org.junit.Assert.assertEquals

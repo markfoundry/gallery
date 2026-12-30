@@ -18,33 +18,33 @@ import android.provider.MediaStore
 import android.util.Log
 import androidx.activity.ComponentActivity
 import androidx.exifinterface.media.ExifInterface
-import com.markfoundry.gallery.backup.BackupEngine
-import com.markfoundry.gallery.backup.BackupRunning
 import com.markfoundry.gallery.backup.BackupStores
-import com.markfoundry.gallery.backup.KeyedTarget
 import com.markfoundry.gallery.backup.MediaStoreReader
-import com.markfoundry.gallery.backup.TargetEntry
-import com.markfoundry.gallery.backup.TargetFile
-import com.markfoundry.gallery.backup.cloud.CloudEntry
-import com.markfoundry.gallery.backup.cloud.CloudFormat
-import com.markfoundry.gallery.backup.cloud.HarnessKit
-import com.markfoundry.gallery.backup.cloud.library.ChunkedObject
-import com.markfoundry.gallery.backup.cloud.library.CloudChunks
-import com.markfoundry.gallery.backup.cloud.library.CloudReader
-import com.markfoundry.gallery.backup.cloud.library.OpenWhy
 import com.markfoundry.gallery.backup.cloud.restore.AndroidRestorePhone
-import com.markfoundry.gallery.backup.cloud.restore.BucketReader
-import com.markfoundry.gallery.backup.cloud.restore.LedgerOf
-import com.markfoundry.gallery.backup.cloud.restore.RestoreEngine
-import com.markfoundry.gallery.backup.cloud.restore.RestoreQueueFile
 import com.markfoundry.gallery.backup.cloud.restore.RestoreScheduler
 import com.markfoundry.gallery.backup.cloud.restore.RestoreWiring
-import com.markfoundry.gallery.backup.cloud.restore.RowState
-import com.markfoundry.gallery.backup.cloud.restore.View
 import com.markfoundry.gallery.data.MediaRead
 import com.markfoundry.gallery.data.MediaSource
-import com.markfoundry.gallery.domain.BackupArrangement
 import com.markfoundry.gallery.log.AppLog
+import com.markfoundry.sealedbucket.backup.BackupEngine
+import com.markfoundry.sealedbucket.backup.BackupRunning
+import com.markfoundry.sealedbucket.backup.KeyedTarget
+import com.markfoundry.sealedbucket.backup.TargetEntry
+import com.markfoundry.sealedbucket.backup.TargetFile
+import com.markfoundry.sealedbucket.backup.cloud.CloudEntry
+import com.markfoundry.sealedbucket.backup.cloud.CloudFormat
+import com.markfoundry.sealedbucket.backup.cloud.HarnessKit
+import com.markfoundry.sealedbucket.backup.cloud.library.ChunkedObject
+import com.markfoundry.sealedbucket.backup.cloud.library.CloudChunks
+import com.markfoundry.sealedbucket.backup.cloud.library.CloudReader
+import com.markfoundry.sealedbucket.backup.cloud.library.OpenWhy
+import com.markfoundry.sealedbucket.backup.cloud.restore.BucketReader
+import com.markfoundry.sealedbucket.backup.cloud.restore.LedgerOf
+import com.markfoundry.sealedbucket.backup.cloud.restore.RestoreEngine
+import com.markfoundry.sealedbucket.backup.cloud.restore.RestoreQueueFile
+import com.markfoundry.sealedbucket.backup.cloud.restore.RowState
+import com.markfoundry.sealedbucket.backup.cloud.restore.View
+import com.markfoundry.sealedbucket.domain.BackupArrangement
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.IOException
@@ -179,7 +179,7 @@ class RestoreHarnessActivity : ComponentActivity() {
             File(dir(c), "entries.json").writeText(JSONArray(all.map { it.toJson() }).toString())
         }
 
-        private fun idOf(): (com.markfoundry.gallery.domain.BackupSource) -> String {
+        private fun idOf(): (com.markfoundry.sealedbucket.domain.BackupSource) -> String {
             val ids = HarnessKit.idsOf(master())
             return { s -> ids(s.key, s.sizeBytes, s.modifiedMs) }
         }
@@ -382,7 +382,7 @@ class RestoreHarnessActivity : ComponentActivity() {
         }
 
         private fun big(c: Context) {
-            queueOf(c, "big.json").load()?.takeIf { it.status != com.markfoundry.gallery.backup.cloud.library.RestoreStatus.DONE }?.let {
+            queueOf(c, "big.json").load()?.takeIf { it.status != com.markfoundry.sealedbucket.backup.cloud.library.RestoreStatus.DONE }?.let {
                 Log.w(TAG, "big: a big queue is part way (${it.status}): resume it, it is not begun again")
                 return
             }
@@ -483,7 +483,7 @@ class RestoreHarnessActivity : ComponentActivity() {
         private fun dataPath(c: Context, id: Long): String? =
             c.contentResolver.query(uriOfRow(id), arrayOf(MediaStore.MediaColumns.DATA), null, null, null)?.use { k -> if (k.moveToFirst()) k.getString(0) else null }
 
-        private fun logRow(c: Context, label: String, r: Row, all: Map<String, CloudEntry>, records: Map<String, com.markfoundry.gallery.domain.BackupRecord>) {
+        private fun logRow(c: Context, label: String, r: Row, all: Map<String, CloudEntry>, records: Map<String, com.markfoundry.sealedbucket.domain.BackupRecord>) {
             val e = all.values.firstOrNull { r.name.substringBefore(" (").substringBeforeLast('.') == it.name.substringBeforeLast('.') }
             val rec = records.values.firstOrNull { it.key.substringBefore('#').endsWith("/" + r.name) || it.key.substringBefore('#') == r.path + r.name }
             val bytesOk = if (r.pending) "hidden" else e?.sha256?.let { (sha(read(c, r.id)) == it).toString() } ?: "no entry"
@@ -507,9 +507,9 @@ class RestoreHarnessActivity : ComponentActivity() {
             override fun list(dir: List<String>): List<TargetEntry> = emptyList()
             override fun open(dir: List<String>, entry: TargetEntry): InputStream? = null
             override fun delete(dir: List<String>, name: String) = false
-            override fun alreadyHas(source: com.markfoundry.gallery.domain.BackupSource) = false
-            override fun pathFor(source: com.markfoundry.gallery.domain.BackupSource) = "o/" + idFor(source.key)
-            override fun startFile(source: com.markfoundry.gallery.domain.BackupSource): TargetFile = startFile(emptyList(), source.name).also { uploads += source.name }
+            override fun alreadyHas(source: com.markfoundry.sealedbucket.domain.BackupSource) = false
+            override fun pathFor(source: com.markfoundry.sealedbucket.domain.BackupSource) = "o/" + idFor(source.key)
+            override fun startFile(source: com.markfoundry.sealedbucket.domain.BackupSource): TargetFile = startFile(emptyList(), source.name).also { uploads += source.name }
             override fun startFile(dir: List<String>, tempName: String): TargetFile {
                 val out = ByteArrayOutputStream()
                 return object : TargetFile {

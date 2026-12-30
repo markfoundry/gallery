@@ -2,9 +2,9 @@ package com.markfoundry.gallery.backup.cloud.restore
 
 import com.markfoundry.gallery.AppInfo
 import com.markfoundry.gallery.SourceScan
-import com.markfoundry.gallery.backup.cloud.library.RestoreState
-import com.markfoundry.gallery.backup.cloud.library.RestoreStatus
-import com.markfoundry.gallery.backup.cloud.library.RestoreWhy
+import com.markfoundry.sealedbucket.backup.cloud.library.RestoreState
+import com.markfoundry.sealedbucket.backup.cloud.library.RestoreStatus
+import com.markfoundry.sealedbucket.backup.cloud.library.RestoreWhy
 import java.util.Locale
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse

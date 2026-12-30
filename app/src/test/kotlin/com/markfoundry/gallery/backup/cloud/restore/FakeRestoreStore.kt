@@ -4,6 +4,9 @@ import android.provider.MediaStore
 import com.markfoundry.gallery.data.Access
 import com.markfoundry.gallery.data.DateSource
 import com.markfoundry.gallery.data.MediaItem
+import com.markfoundry.sealedbucket.backup.cloud.restore.PhoneFull
+import com.markfoundry.sealedbucket.backup.cloud.restore.PhoneRow
+import com.markfoundry.sealedbucket.backup.cloud.restore.View
 import java.io.ByteArrayInputStream
 import java.io.IOException
 import java.io.InputStream

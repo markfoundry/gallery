@@ -1,5 +1,7 @@
 package com.markfoundry.gallery.net
 
+import com.markfoundry.sealedbucket.net.LoopbackNet
+import com.markfoundry.sealedbucket.net.NetError
 import java.io.File
 import java.security.MessageDigest
 import org.junit.After

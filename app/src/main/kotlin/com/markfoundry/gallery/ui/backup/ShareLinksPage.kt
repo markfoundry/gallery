@@ -43,8 +43,6 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.markfoundry.gallery.backup.cloud.share.ShareRecord
-import com.markfoundry.gallery.backup.cloud.share.ShareState
 import com.markfoundry.gallery.ui.albums.PushedTopBar
 import com.markfoundry.gallery.ui.cloudlib.ShareClip
 import com.markfoundry.gallery.ui.cloudlib.ShareWords
@@ -56,6 +54,8 @@ import com.markfoundry.gallery.ui.settings.GroupLabel
 import com.markfoundry.gallery.ui.settings.NavRow
 import com.markfoundry.gallery.ui.settings.RowSurface
 import com.markfoundry.gallery.ui.theme.Spacing
+import com.markfoundry.sealedbucket.backup.cloud.share.ShareRecord
+import com.markfoundry.sealedbucket.backup.cloud.share.ShareState
 import java.time.ZoneId
 import java.util.Locale
 

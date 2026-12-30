@@ -2,12 +2,12 @@
 // line on stdout (the protocol is in matrix.mjs). Keys arrive on stdin, made at runtime by the caller; nothing here is a key. The format's
 // internal functions are found by name, so a module's name suffix (`presignPath$cloudcore`, or another module's) does not matter.
 
-import com.markfoundry.gallery.backup.cloud.CloudEntry;
-import com.markfoundry.gallery.backup.cloud.CloudFormat;
-import com.markfoundry.gallery.backup.cloud.CloudSeal;
-import com.markfoundry.gallery.backup.cloud.SealingOutputStream;
-import com.markfoundry.gallery.net.BucketCredentials;
-import com.markfoundry.gallery.net.SigV4;
+import com.markfoundry.sealedbucket.backup.cloud.CloudEntry;
+import com.markfoundry.sealedbucket.backup.cloud.CloudFormat;
+import com.markfoundry.sealedbucket.backup.cloud.CloudSeal;
+import com.markfoundry.sealedbucket.backup.cloud.SealingOutputStream;
+import com.markfoundry.sealedbucket.net.BucketCredentials;
+import com.markfoundry.sealedbucket.net.SigV4;
 import java.io.BufferedReader;
 import java.io.ByteArrayOutputStream;
 import java.io.InputStreamReader;

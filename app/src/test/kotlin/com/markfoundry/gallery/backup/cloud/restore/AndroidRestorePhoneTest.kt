@@ -1,8 +1,12 @@
 package com.markfoundry.gallery.backup.cloud.restore
 
 import com.markfoundry.gallery.SourceScan
-import com.markfoundry.gallery.backup.cloud.CloudEntry
 import com.markfoundry.gallery.data.Access
+import com.markfoundry.sealedbucket.backup.cloud.CloudEntry
+import com.markfoundry.sealedbucket.backup.cloud.restore.NoLocationAccess
+import com.markfoundry.sealedbucket.backup.cloud.restore.PhoneFull
+import com.markfoundry.sealedbucket.backup.cloud.restore.RowState
+import com.markfoundry.sealedbucket.backup.cloud.restore.View
 import java.io.IOException
 import kotlin.random.Random
 import org.junit.Assert.assertArrayEquals

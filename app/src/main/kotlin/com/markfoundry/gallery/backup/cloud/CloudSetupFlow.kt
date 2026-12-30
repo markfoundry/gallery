@@ -1,17 +1,25 @@
 package com.markfoundry.gallery.backup.cloud
 
 import com.markfoundry.gallery.AppInfo
-import com.markfoundry.gallery.backup.BackupEnd
 import com.markfoundry.gallery.backup.BackupMessages
-import com.markfoundry.gallery.backup.BackupResult
-import com.markfoundry.gallery.backup.BackupTargetIds
-import com.markfoundry.gallery.backup.LedgerFull
 import com.markfoundry.gallery.domain.CloudConfig
 import com.markfoundry.gallery.domain.CloudProvider
-import com.markfoundry.gallery.net.BucketConsent
-import com.markfoundry.gallery.net.BucketCredentials
-import com.markfoundry.gallery.net.BucketEndpoint
 import com.markfoundry.gallery.ui.backup.CloudText
+import com.markfoundry.sealedbucket.backup.BackupEnd
+import com.markfoundry.sealedbucket.backup.BackupResult
+import com.markfoundry.sealedbucket.backup.BackupTargetIds
+import com.markfoundry.sealedbucket.backup.LedgerFull
+import com.markfoundry.sealedbucket.backup.cloud.BucketSetup
+import com.markfoundry.sealedbucket.backup.cloud.CloudCode
+import com.markfoundry.sealedbucket.backup.cloud.CloudFormat
+import com.markfoundry.sealedbucket.backup.cloud.CloudSetup
+import com.markfoundry.sealedbucket.backup.cloud.CloudWhy
+import com.markfoundry.sealedbucket.backup.cloud.Destination
+import com.markfoundry.sealedbucket.backup.cloud.SetupAttempt
+import com.markfoundry.sealedbucket.backup.cloud.SetupKeys
+import com.markfoundry.sealedbucket.net.BucketConsent
+import com.markfoundry.sealedbucket.net.BucketCredentials
+import com.markfoundry.sealedbucket.net.BucketEndpoint
 import java.io.IOException
 
 /** What the setup form holds as typed. */
@@ -79,12 +87,12 @@ class CloudSetupFlow(
     /** The setup of a destination whose doors ask [BucketConsent] before every request (its attempts ask the setup's own cancel before every request and every wait). */
     private val setupFor: (BucketConsent) -> BucketSetup,
     private val forgetLocal: () -> Unit,
-    /** Forgets the backup ledger's rows of a destination ([com.markfoundry.gallery.backup.BackupTargetIds.cloud]): they belong to another repository's files. */
+    /** Forgets the backup ledger's rows of a destination ([com.markfoundry.sealedbucket.backup.BackupTargetIds.cloud]): they belong to another repository's files. */
     private val forgetLedger: (targetId: String) -> Unit = {},
     /** Ends a backup run that is going on (blocks until it has): it must not write the old destination's state on after the new one is kept. */
     private val stopRun: () -> Unit = {},
     /**
-     * The ledger id ([com.markfoundry.gallery.backup.BackupTargetIds.cloud]) of the bucket that is the backup's destination now, or null when none is. A setup for another place
+     * The ledger id ([com.markfoundry.sealedbucket.backup.BackupTargetIds.cloud]) of the bucket that is the backup's destination now, or null when none is. A setup for another place
      * is refused (see [replacesAnotherBucket]); one for the same place is not.
      */
     private val currentBucket: () -> String? = { null },

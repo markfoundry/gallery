@@ -1,7 +1,19 @@
 package com.markfoundry.gallery.backup
 
-import com.markfoundry.gallery.domain.BackupArrangement
-import com.markfoundry.gallery.domain.BackupLayout
+import com.markfoundry.sealedbucket.backup.BackupControl
+import com.markfoundry.sealedbucket.backup.BackupEnd
+import com.markfoundry.sealedbucket.backup.BackupEngine
+import com.markfoundry.sealedbucket.backup.BackupTarget
+import com.markfoundry.sealedbucket.backup.MemoryLedger
+import com.markfoundry.sealedbucket.backup.MemoryPhone
+import com.markfoundry.sealedbucket.backup.TargetEntry
+import com.markfoundry.sealedbucket.backup.TargetFile
+import com.markfoundry.sealedbucket.backup.TargetFileTooBig
+import com.markfoundry.sealedbucket.backup.TargetFull
+import com.markfoundry.sealedbucket.backup.TargetReadOnly
+import com.markfoundry.sealedbucket.backup.TargetUnavailable
+import com.markfoundry.sealedbucket.domain.BackupArrangement
+import com.markfoundry.sealedbucket.domain.BackupLayout
 import java.io.IOException
 import java.time.ZoneId
 import org.junit.Assert.assertArrayEquals
@@ -327,7 +339,7 @@ class SafBackupTargetTest {
         // The first build stored paths relative to the picked folder and wrote there; this one writes under "Photos backup".
         val a = phone.add(1)
         val t = target()
-        ledger.record(t.id, com.markfoundry.gallery.domain.BackupRecord(a.key, a.sizeBytes, a.modifiedMs, "2026/12/IMG_1.jpg", 1))
+        ledger.record(t.id, com.markfoundry.sealedbucket.domain.BackupRecord(a.key, a.sizeBytes, a.modifiedMs, "2026/12/IMG_1.jpg", 1))
         val old = provider.put("2026/12/IMG_1.jpg", phone.content(1))
         val first = engine(target()).run(listOf(a))
         assertEquals("the copy is missing where the row says, so it is made again", 1, first.copied)

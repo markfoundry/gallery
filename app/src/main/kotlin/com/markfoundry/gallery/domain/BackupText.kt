@@ -1,5 +1,6 @@
 package com.markfoundry.gallery.domain
 
+import com.markfoundry.sealedbucket.domain.BackupRun
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter

@@ -1,8 +1,10 @@
 package com.markfoundry.gallery.backup
 
-import com.markfoundry.gallery.domain.BackupRecord
-import com.markfoundry.gallery.domain.BackupRun
-import com.markfoundry.gallery.domain.BackupSkip
+import com.markfoundry.sealedbucket.backup.BackupFinish
+import com.markfoundry.sealedbucket.backup.BackupLedger
+import com.markfoundry.sealedbucket.domain.BackupRecord
+import com.markfoundry.sealedbucket.domain.BackupRun
+import com.markfoundry.sealedbucket.domain.BackupSkip
 
 /**
  * A [BackupLedger] that asks [open] for the real one at its first question, once, and not when it is made ([BackupStores.ledgerOnUse]). Every

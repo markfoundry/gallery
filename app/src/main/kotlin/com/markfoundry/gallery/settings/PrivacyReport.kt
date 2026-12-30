@@ -1,11 +1,11 @@
 package com.markfoundry.gallery.settings
 
 import com.markfoundry.gallery.AppInfo
-import com.markfoundry.gallery.backup.cloud.share.ShareList
-import com.markfoundry.gallery.backup.cloud.share.ShareSiteStore
 import com.markfoundry.gallery.data.TagsSql
 import com.markfoundry.gallery.ml.ModelCatalog
 import com.markfoundry.gallery.ml.ModelConsent
+import com.markfoundry.sealedbucket.backup.cloud.share.ShareList
+import com.markfoundry.sealedbucket.backup.cloud.share.ShareSiteStore
 
 /**
  * Turns the permissions Android says this app requested (the merged manifest, read at run time from

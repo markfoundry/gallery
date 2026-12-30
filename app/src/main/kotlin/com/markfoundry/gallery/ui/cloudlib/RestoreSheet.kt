@@ -33,11 +33,11 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.Role
 import com.markfoundry.gallery.backup.cloud.library.DeviceLink
-import com.markfoundry.gallery.backup.cloud.library.RestoreCheck
-import com.markfoundry.gallery.backup.cloud.library.RestoreQueue
-import com.markfoundry.gallery.backup.cloud.library.RestoreRefusal
+import com.markfoundry.sealedbucket.backup.cloud.library.RestoreCheck
+import com.markfoundry.sealedbucket.backup.cloud.library.RestoreQueue
+import com.markfoundry.sealedbucket.backup.cloud.library.RestoreRefusal
 import com.markfoundry.gallery.backup.cloud.restore.PhoneRestoreQueue
-import com.markfoundry.gallery.backup.cloud.restore.RestoreOpen
+import com.markfoundry.sealedbucket.backup.cloud.restore.RestoreOpen
 import com.markfoundry.gallery.backup.cloud.restore.RestoreWiring
 import com.markfoundry.gallery.ui.components.dot.CircularProgressIndicator
 import com.markfoundry.gallery.ui.components.dot.DotHeading

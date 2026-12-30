@@ -1,10 +1,16 @@
 package com.markfoundry.gallery.backup
 
-import com.markfoundry.gallery.domain.BackupArrangement
 import com.markfoundry.gallery.domain.BackupConfig
-import com.markfoundry.gallery.domain.BackupRecord
-import com.markfoundry.gallery.domain.BackupRun
 import com.markfoundry.gallery.testItem
+import com.markfoundry.sealedbucket.backup.BackupLedger
+import com.markfoundry.sealedbucket.backup.BackupTargetIds
+import com.markfoundry.sealedbucket.backup.LedgerFull
+import com.markfoundry.sealedbucket.backup.MemoryLedger
+import com.markfoundry.sealedbucket.backup.TargetFull
+import com.markfoundry.sealedbucket.backup.TargetUnavailable
+import com.markfoundry.sealedbucket.domain.BackupArrangement
+import com.markfoundry.sealedbucket.domain.BackupRecord
+import com.markfoundry.sealedbucket.domain.BackupRun
 import java.util.Locale
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse

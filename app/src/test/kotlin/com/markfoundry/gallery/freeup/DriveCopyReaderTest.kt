@@ -1,11 +1,11 @@
 package com.markfoundry.gallery.freeup
 
 import com.markfoundry.gallery.actions.Fingerprint
-import com.markfoundry.gallery.backup.BackupTarget
 import com.markfoundry.gallery.backup.FakeDocumentProvider
 import com.markfoundry.gallery.backup.SafBackupTarget
-import com.markfoundry.gallery.backup.TargetEntry
-import com.markfoundry.gallery.backup.TargetUnavailable
+import com.markfoundry.sealedbucket.backup.BackupTarget
+import com.markfoundry.sealedbucket.backup.TargetEntry
+import com.markfoundry.sealedbucket.backup.TargetUnavailable
 import java.io.IOException
 import java.io.InputStream
 import org.junit.Assert.assertEquals

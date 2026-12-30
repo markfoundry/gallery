@@ -2,11 +2,11 @@ package com.markfoundry.gallery.ui.cloudlib
 
 import android.content.ClipDescription
 import com.markfoundry.gallery.SourceScan
-import com.markfoundry.gallery.backup.cloud.library.OpenWhy
-import com.markfoundry.gallery.backup.cloud.share.ShareExpiry
-import com.markfoundry.gallery.backup.cloud.share.ShareFailed
-import com.markfoundry.gallery.backup.cloud.share.ShareManifest
-import com.markfoundry.gallery.backup.cloud.share.ShareTier
+import com.markfoundry.sealedbucket.backup.cloud.library.OpenWhy
+import com.markfoundry.sealedbucket.backup.cloud.share.ShareExpiry
+import com.markfoundry.sealedbucket.backup.cloud.share.ShareFailed
+import com.markfoundry.sealedbucket.backup.cloud.share.ShareManifest
+import com.markfoundry.sealedbucket.backup.cloud.share.ShareTier
 import java.io.File
 import java.time.Instant
 import java.time.ZoneId

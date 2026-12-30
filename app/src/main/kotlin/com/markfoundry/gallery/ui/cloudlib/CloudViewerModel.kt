@@ -1,15 +1,15 @@
 package com.markfoundry.gallery.ui.cloudlib
 
 import com.markfoundry.gallery.AppInfo
-import com.markfoundry.gallery.backup.cloud.CloudEntry
-import com.markfoundry.gallery.backup.cloud.CloudWhy
-import com.markfoundry.gallery.backup.cloud.library.ChunkSourceException
-import com.markfoundry.gallery.backup.cloud.library.LibraryRows
-import com.markfoundry.gallery.backup.cloud.library.LibraryState
-import com.markfoundry.gallery.backup.cloud.library.OpenWhy
-import com.markfoundry.gallery.backup.cloud.library.PhonePlace
 import com.markfoundry.gallery.domain.PrivateFolders
 import com.markfoundry.gallery.domain.SizeFormat
+import com.markfoundry.sealedbucket.backup.cloud.CloudEntry
+import com.markfoundry.sealedbucket.backup.cloud.CloudWhy
+import com.markfoundry.sealedbucket.backup.cloud.library.ChunkSourceException
+import com.markfoundry.sealedbucket.backup.cloud.library.LibraryRows
+import com.markfoundry.sealedbucket.backup.cloud.library.LibraryState
+import com.markfoundry.sealedbucket.backup.cloud.library.OpenWhy
+import com.markfoundry.sealedbucket.backup.cloud.library.PhonePlace
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter

@@ -1,5 +1,6 @@
 package com.markfoundry.gallery.backup
 
+import com.markfoundry.sealedbucket.backup.BackupProgress
 import java.util.Locale
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse

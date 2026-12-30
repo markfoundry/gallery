@@ -1,16 +1,16 @@
-@file:OptIn(com.markfoundry.gallery.backup.cloud.SealedBucketInternal::class)
+@file:OptIn(com.markfoundry.sealedbucket.backup.cloud.SealedBucketInternal::class)
 
 package com.markfoundry.gallery.ui.backup
 
 import com.markfoundry.gallery.backup.cloud.CloudSession
-import com.markfoundry.gallery.backup.cloud.share.ServiceRegistrar
-import com.markfoundry.gallery.backup.cloud.share.ServiceWhy
-import com.markfoundry.gallery.backup.cloud.share.ShareSite
 import com.markfoundry.gallery.domain.CloudConfig
-import com.markfoundry.gallery.net.FakeShareService
-import com.markfoundry.gallery.net.LoopbackNet
-import com.markfoundry.gallery.net.ShareGateway
 import com.markfoundry.gallery.vault.FakeDeviceKey
+import com.markfoundry.sealedbucket.backup.cloud.share.ServiceRegistrar
+import com.markfoundry.sealedbucket.backup.cloud.share.ServiceWhy
+import com.markfoundry.sealedbucket.backup.cloud.share.ShareSite
+import com.markfoundry.sealedbucket.net.FakeShareService
+import com.markfoundry.sealedbucket.net.LoopbackNet
+import com.markfoundry.sealedbucket.net.ShareGateway
 import java.io.IOException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -165,7 +165,7 @@ class ShareSiteModelTest {
         assertEquals("", parts.saved!!.consentHost)
         assertFalse(m.state.value.facts!!.serviceReady)
         // A registrar made before reads the consent again for its next request.
-        val why = runCatching { registrar.ping() }.exceptionOrNull() as com.markfoundry.gallery.backup.cloud.share.ServiceFailed
+        val why = runCatching { registrar.ping() }.exceptionOrNull() as com.markfoundry.sealedbucket.backup.cloud.share.ServiceFailed
         assertEquals(ServiceWhy.NOT_ALLOWED, why.why)
         assertTrue(service.requests.isEmpty())
         // On again goes through the sheet.

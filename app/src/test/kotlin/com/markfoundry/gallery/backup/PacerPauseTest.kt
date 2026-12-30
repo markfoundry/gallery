@@ -1,6 +1,7 @@
 package com.markfoundry.gallery.backup
 
 import com.markfoundry.gallery.perf.Reason
+import com.markfoundry.sealedbucket.backup.PauseKind
 import org.junit.Assert.assertEquals
 import org.junit.Test
 

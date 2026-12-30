@@ -2,12 +2,12 @@
 // line on stdout (the protocol is in matrix.mjs). Keys arrive on stdin, made at runtime by the caller; nothing here is a key. The format's
 // internal functions are found by name, so a module's name suffix (`sealMeta$gallery_app_debug`, or another module's) does not matter.
 
-import com.markfoundry.gallery.oracle.backup.cloud.CloudEntry;
-import com.markfoundry.gallery.oracle.backup.cloud.CloudFormat;
-import com.markfoundry.gallery.oracle.backup.cloud.CloudSeal;
-import com.markfoundry.gallery.oracle.backup.cloud.SealingOutputStream;
-import com.markfoundry.gallery.oracle.net.BucketCredentials;
-import com.markfoundry.gallery.oracle.net.SigV4;
+import com.markfoundry.sealedbucket.oracle.backup.cloud.CloudEntry;
+import com.markfoundry.sealedbucket.oracle.backup.cloud.CloudFormat;
+import com.markfoundry.sealedbucket.oracle.backup.cloud.CloudSeal;
+import com.markfoundry.sealedbucket.oracle.backup.cloud.SealingOutputStream;
+import com.markfoundry.sealedbucket.oracle.net.BucketCredentials;
+import com.markfoundry.sealedbucket.oracle.net.SigV4;
 import java.io.BufferedReader;
 import java.io.ByteArrayOutputStream;
 import java.io.InputStreamReader;

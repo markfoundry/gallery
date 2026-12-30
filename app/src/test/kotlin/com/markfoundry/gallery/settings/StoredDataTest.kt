@@ -111,8 +111,8 @@ class StoredDataTest {
         assertEquals(listOf("-journal", "-wal", "-shm"), PrivacyReport.companions("androidx.work.workdb"))
         assertTrue(PrivacyReport.companions("places/locations.bin").isEmpty())
         // The share links' sealed files are written through a temp file next to them (ShareList, ShareSiteStore), never moved aside.
-        assertEquals(listOf(".tmp"), PrivacyReport.companions(com.markfoundry.gallery.backup.cloud.share.ShareList.FILE))
-        assertEquals(listOf(".tmp"), PrivacyReport.companions(com.markfoundry.gallery.backup.cloud.share.ShareSiteStore.FILE))
+        assertEquals(listOf(".tmp"), PrivacyReport.companions(com.markfoundry.sealedbucket.backup.cloud.share.ShareList.FILE))
+        assertEquals(listOf(".tmp"), PrivacyReport.companions(com.markfoundry.sealedbucket.backup.cloud.share.ShareSiteStore.FILE))
         // The page says so where those files are.
         assertTrue(PrivacyReport.groupNote(StoreGroup.CHOICES)!!.contains(".bak"))
         assertEquals(null, PrivacyReport.groupNote(StoreGroup.VAULT))

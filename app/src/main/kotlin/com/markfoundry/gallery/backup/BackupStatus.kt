@@ -6,13 +6,21 @@ import android.net.Uri
 import com.markfoundry.gallery.AppInfo
 import com.markfoundry.gallery.data.MediaItem
 import com.markfoundry.gallery.domain.BackupConfig
-import com.markfoundry.gallery.domain.BackupPlanner
-import com.markfoundry.gallery.domain.BackupRecord
-import com.markfoundry.gallery.domain.BackupRun
-import com.markfoundry.gallery.domain.BackupSkip
+import com.markfoundry.sealedbucket.domain.BackupPlanner
+import com.markfoundry.sealedbucket.domain.BackupRecord
+import com.markfoundry.sealedbucket.domain.BackupRun
+import com.markfoundry.sealedbucket.domain.BackupSkip
 import com.markfoundry.gallery.domain.BackupSelection
 import com.markfoundry.gallery.domain.BackupText
 import com.markfoundry.gallery.domain.SizeFormat
+import com.markfoundry.sealedbucket.backup.BackupEnd
+import com.markfoundry.sealedbucket.backup.BackupLedger
+import com.markfoundry.sealedbucket.backup.BackupResult
+import com.markfoundry.sealedbucket.backup.BackupTargetIds
+import com.markfoundry.sealedbucket.backup.DrivePresence
+import com.markfoundry.sealedbucket.backup.LedgerFull
+import com.markfoundry.sealedbucket.backup.TargetFull
+import com.markfoundry.sealedbucket.backup.TargetUnavailable
 import java.time.ZoneId
 import java.util.Locale
 
@@ -266,66 +274,66 @@ object BackupMessages {
     }
 
     /** The words for a cloud destination that cannot be used (or is full): what is wrong, and what to do. */
-    fun cloud(why: com.markfoundry.gallery.backup.cloud.CloudWhy, r: BackupResult, locale: Locale = Locale.getDefault()): BackupMessage {
+    fun cloud(why: com.markfoundry.sealedbucket.backup.cloud.CloudWhy, r: BackupResult, locale: Locale = Locale.getDefault()): BackupMessage {
         val before = if (r.copied > 0) "${BackupText.files(r.copied, locale)} ${if (r.copied == 1) "was" else "were"} copied before it stopped. " else ""
         return when (why) {
-            com.markfoundry.gallery.backup.cloud.CloudWhy.WRONG_KEY -> BackupMessage(
+            com.markfoundry.sealedbucket.backup.cloud.CloudWhy.WRONG_KEY -> BackupMessage(
                 BackupMessage.Tone.ERROR, "The bucket refused the key",
                 before + "Check the key ID and the application key, that the key may use this bucket, and that the endpoint and the phone's date and time are right. Then back up again.",
             )
             // Never "set up again": the key and the code are on the phone, and setting up or Stop using would only lose them.
-            com.markfoundry.gallery.backup.cloud.CloudWhy.FORMAT_UNAVAILABLE -> BackupMessage(
+            com.markfoundry.sealedbucket.backup.cloud.CloudWhy.FORMAT_UNAVAILABLE -> BackupMessage(
                 BackupMessage.Tone.ERROR, com.markfoundry.gallery.ui.backup.CloudText.FORMAT_UNAVAILABLE_TITLE, com.markfoundry.gallery.ui.backup.CloudText.FORMAT_UNAVAILABLE_BODY,
             )
-            com.markfoundry.gallery.backup.cloud.CloudWhy.NO_SECRETS -> BackupMessage(
+            com.markfoundry.sealedbucket.backup.cloud.CloudWhy.NO_SECRETS -> BackupMessage(
                 BackupMessage.Tone.ERROR, "The saved key cannot be used",
                 "${AppInfo.NAME} cannot use the key and the recovery code it saved on this phone for this bucket (a phone that was reset or restored loses them, and a setup that was cut short can leave an empty key), so nothing was sent. Set up this bucket again in Back up photos, with your key and the recovery code. If it says the backup's key is empty, delete what it uploaded (anyone who can read the bucket can read those files) or choose another, empty folder, and set up a new backup.",
             )
-            com.markfoundry.gallery.backup.cloud.CloudWhy.BAD_FOLDER -> BackupMessage(
+            com.markfoundry.sealedbucket.backup.cloud.CloudWhy.BAD_FOLDER -> BackupMessage(
                 BackupMessage.Tone.ERROR, "The folder name cannot be used",
                 "The folder name saved for this bucket has a part that ${AppInfo.NAME} uses for its own files (o, t, x, k, s or repo.json), so nothing was sent. Set up this bucket again in Back up photos with another folder name.",
             )
-            com.markfoundry.gallery.backup.cloud.CloudWhy.CLOCK -> BackupMessage(
+            com.markfoundry.sealedbucket.backup.cloud.CloudWhy.CLOCK -> BackupMessage(
                 BackupMessage.Tone.ERROR, "The date and time do not fit: the phone's, or the server's certificate",
                 before + "The bucket refuses requests from a clock that is minutes out, and a secure connection fails when the dates of the server's certificate do not fit the phone's date and time. " +
                     "It is the phone's date and time or the server's certificate (out of date, or not valid yet). To tell which: the phone's is wrong if its clock shows the wrong time or date, so set the date and time to automatic and back up again. " +
                     "If the clock is right, open the bucket's address in the phone's browser: a warning there about the certificate is the server's, and only its owner can renew it.",
             )
-            com.markfoundry.gallery.backup.cloud.CloudWhy.BAD_REPOSITORY -> BackupMessage(
+            com.markfoundry.sealedbucket.backup.cloud.CloudWhy.BAD_REPOSITORY -> BackupMessage(
                 BackupMessage.Tone.ERROR, "This folder holds something else",
                 "The key file in this folder is not one ${AppInfo.NAME} wrote (it is far too big), so nothing was read or changed. Use another folder in the bucket.",
             )
-            com.markfoundry.gallery.backup.cloud.CloudWhy.UNVERIFIABLE_ETAG -> BackupMessage(
+            com.markfoundry.sealedbucket.backup.cloud.CloudWhy.UNVERIFIABLE_ETAG -> BackupMessage(
                 BackupMessage.Tone.ERROR, "This bucket's answers cannot be checked",
                 before + "${AppInfo.NAME} compares the fingerprint (the ETag) a bucket answers with what it sent. This bucket answered a different one every time for the same bytes, though the copy it holds is the right size, " +
                     "so a damaged copy could not be told from a good one and the backup stopped. The cause is this provider's fingerprint or something on the way that changes the data. " +
                     "Try another endpoint or another provider. The tries may have left copies of the file in the bucket, which your provider bills for: delete them with its own tools.",
             )
-            com.markfoundry.gallery.backup.cloud.CloudWhy.NEWER_FORMAT -> BackupMessage(
+            com.markfoundry.sealedbucket.backup.cloud.CloudWhy.NEWER_FORMAT -> BackupMessage(
                 BackupMessage.Tone.ERROR, "This backup was made by a newer ${AppInfo.NAME}",
                 "Update ${AppInfo.NAME} to read or add to it. Nothing was changed in the bucket.",
             )
-            com.markfoundry.gallery.backup.cloud.CloudWhy.NO_BUCKET -> BackupMessage(
+            com.markfoundry.sealedbucket.backup.cloud.CloudWhy.NO_BUCKET -> BackupMessage(
                 BackupMessage.Tone.ERROR, "There is no bucket with that name",
                 "Check the bucket name and the endpoint, and that the key is for this bucket. Then back up again.",
             )
-            com.markfoundry.gallery.backup.cloud.CloudWhy.NO_CONNECTION -> BackupMessage(
+            com.markfoundry.sealedbucket.backup.cloud.CloudWhy.NO_CONNECTION -> BackupMessage(
                 BackupMessage.Tone.ERROR, "Could not reach the bucket",
                 before + "Check the connection, then try again. A backup goes on from where it stopped.",
             )
-            com.markfoundry.gallery.backup.cloud.CloudWhy.NOT_ALLOWED -> BackupMessage(
+            com.markfoundry.sealedbucket.backup.cloud.CloudWhy.NOT_ALLOWED -> BackupMessage(
                 BackupMessage.Tone.ERROR, "Cloud backup is not allowed",
                 "${AppInfo.NAME} sends nothing to a bucket until you allow it. Allow this bucket in Back up photos, then back up again.",
             )
-            com.markfoundry.gallery.backup.cloud.CloudWhy.FULL -> BackupMessage(
+            com.markfoundry.sealedbucket.backup.cloud.CloudWhy.FULL -> BackupMessage(
                 BackupMessage.Tone.ERROR, "The bucket is full or over its limit",
                 before + "Free up space, or raise the limit in your account with the provider. Then back up again to go on.",
             )
-            com.markfoundry.gallery.backup.cloud.CloudWhy.WRONG_ENDPOINT -> BackupMessage(
+            com.markfoundry.sealedbucket.backup.cloud.CloudWhy.WRONG_ENDPOINT -> BackupMessage(
                 BackupMessage.Tone.ERROR, "The endpoint or the region looks wrong",
                 "The address sent the request somewhere else, or did not accept it. Check the endpoint and the region in Back up photos.",
             )
-            com.markfoundry.gallery.backup.cloud.CloudWhy.WRONG_CODE -> BackupMessage(
+            com.markfoundry.sealedbucket.backup.cloud.CloudWhy.WRONG_CODE -> BackupMessage(
                 BackupMessage.Tone.ERROR, "This bucket holds a different backup",
                 "It does not open with this phone's recovery code, or its marker is gone. Use another folder in the bucket, or set up again with the recovery code of the backup that is there.",
             )

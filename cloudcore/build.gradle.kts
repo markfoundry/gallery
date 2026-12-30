@@ -22,7 +22,7 @@ kotlin {
     // What is marked @SealedBucketInternal is the package's own: a compile error for a host app, which never opts in. This module's code
     // uses it too (the marker also binds the module that declares it), so its main, tests and fixtures opt in; no other source set does.
     sourceSets.matching { it.name in setOf("main", "test", "testFixtures") }.configureEach {
-        languageSettings.optIn("com.markfoundry.gallery.backup.cloud.SealedBucketInternal")
+        languageSettings.optIn("com.markfoundry.sealedbucket.backup.cloud.SealedBucketInternal")
     }
 }
 

@@ -1,5 +1,6 @@
 package com.markfoundry.gallery.net
 
+import com.markfoundry.sealedbucket.net.NetError
 import java.io.EOFException
 import java.io.File
 import java.io.FileOutputStream

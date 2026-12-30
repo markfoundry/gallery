@@ -1,30 +1,30 @@
-@file:OptIn(com.markfoundry.gallery.backup.cloud.SealedBucketInternal::class)
+@file:OptIn(com.markfoundry.sealedbucket.backup.cloud.SealedBucketInternal::class)
 
 package com.markfoundry.gallery.ui.cloudlib
 
-import com.markfoundry.gallery.backup.cloud.CloudEntry
-import com.markfoundry.gallery.backup.cloud.library.LibraryKit
-import com.markfoundry.gallery.backup.cloud.library.MadeLink
-import com.markfoundry.gallery.backup.cloud.library.OpenWhy
-import com.markfoundry.gallery.backup.cloud.library.ShareMaker
-import com.markfoundry.gallery.backup.cloud.share.ServiceFailed
-import com.markfoundry.gallery.backup.cloud.share.ServiceRegistrar
-import com.markfoundry.gallery.backup.cloud.share.ServiceWhy
-import com.markfoundry.gallery.backup.cloud.share.ShareCoreKit
-import com.markfoundry.gallery.backup.cloud.share.ShareCreated
-import com.markfoundry.gallery.backup.cloud.share.ShareExpiry
-import com.markfoundry.gallery.backup.cloud.share.ShareExpiry.Fixed
-import com.markfoundry.gallery.backup.cloud.share.ShareFailed
-import com.markfoundry.gallery.backup.cloud.share.ShareId
-import com.markfoundry.gallery.backup.cloud.share.ShareLink
-import com.markfoundry.gallery.backup.cloud.share.ShareRecord
-import com.markfoundry.gallery.backup.cloud.share.ShareRegistrar
-import com.markfoundry.gallery.backup.cloud.share.ShareRegistrationFailed
-import com.markfoundry.gallery.backup.cloud.share.ShareRequest
-import com.markfoundry.gallery.backup.cloud.share.ShareTier
-import com.markfoundry.gallery.net.FakeShareService
-import com.markfoundry.gallery.net.LoopbackNet
-import com.markfoundry.gallery.net.ShareGateway
+import com.markfoundry.sealedbucket.backup.cloud.CloudEntry
+import com.markfoundry.sealedbucket.backup.cloud.library.LibraryKit
+import com.markfoundry.sealedbucket.backup.cloud.library.MadeLink
+import com.markfoundry.sealedbucket.backup.cloud.library.OpenWhy
+import com.markfoundry.sealedbucket.backup.cloud.library.ShareMaker
+import com.markfoundry.sealedbucket.backup.cloud.share.ServiceFailed
+import com.markfoundry.sealedbucket.backup.cloud.share.ServiceRegistrar
+import com.markfoundry.sealedbucket.backup.cloud.share.ServiceWhy
+import com.markfoundry.sealedbucket.backup.cloud.share.ShareCoreKit
+import com.markfoundry.sealedbucket.backup.cloud.share.ShareCreated
+import com.markfoundry.sealedbucket.backup.cloud.share.ShareExpiry
+import com.markfoundry.sealedbucket.backup.cloud.share.ShareExpiry.Fixed
+import com.markfoundry.sealedbucket.backup.cloud.share.ShareFailed
+import com.markfoundry.sealedbucket.backup.cloud.share.ShareId
+import com.markfoundry.sealedbucket.backup.cloud.share.ShareLink
+import com.markfoundry.sealedbucket.backup.cloud.share.ShareRecord
+import com.markfoundry.sealedbucket.backup.cloud.share.ShareRegistrar
+import com.markfoundry.sealedbucket.backup.cloud.share.ShareRegistrationFailed
+import com.markfoundry.sealedbucket.backup.cloud.share.ShareRequest
+import com.markfoundry.sealedbucket.backup.cloud.share.ShareTier
+import com.markfoundry.sealedbucket.net.FakeShareService
+import com.markfoundry.sealedbucket.net.LoopbackNet
+import com.markfoundry.sealedbucket.net.ShareGateway
 import java.io.IOException
 import java.util.concurrent.CopyOnWriteArrayList
 import kotlinx.coroutines.CoroutineScope

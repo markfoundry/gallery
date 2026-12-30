@@ -26,7 +26,7 @@ class BrandGuardTest {
     @Test
     fun noForbiddenNamesAnywhereInTheSources() {
         val all = SourceScan.modules().flatMap { files(it).toList() }
-        assertTrue("the cloud package's sources are read too", all.any { it.invariantSeparatorsPath == "../cloudcore/src/main/kotlin/com/markfoundry/gallery/net/SigV4.kt" })
+        assertTrue("the cloud package's sources are read too", all.any { it.invariantSeparatorsPath == "../cloudcore/src/main/kotlin/com/markfoundry/sealedbucket/net/SigV4.kt" })
         val hits = all.flatMap { f ->
             f.readLines().withIndex().filter { (_, line) -> phrases.any { it.containsMatchIn(line) } }.map { (i, line) -> "${f.path}:${i + 1}: ${line.trim()}" }
         }

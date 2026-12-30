@@ -1,18 +1,25 @@
-@file:OptIn(com.markfoundry.gallery.backup.cloud.SealedBucketInternal::class)
+@file:OptIn(com.markfoundry.sealedbucket.backup.cloud.SealedBucketInternal::class)
 
 package com.markfoundry.gallery.backup.cloud
 
 import com.markfoundry.gallery.domain.CloudConfig
 import com.markfoundry.gallery.domain.CloudProvider
-import com.markfoundry.gallery.net.BucketGateway
-import com.markfoundry.gallery.net.BucketRequest
-import com.markfoundry.gallery.net.BucketTransport
-import com.markfoundry.gallery.net.FakeS3Server
-import com.markfoundry.gallery.net.HttpResponse
-import com.markfoundry.gallery.net.JdkTransport
-import com.markfoundry.gallery.net.LoopbackNet
-import com.markfoundry.gallery.net.NetError
 import com.markfoundry.gallery.vault.FakeDeviceKey
+import com.markfoundry.sealedbucket.backup.cloud.BucketSetup
+import com.markfoundry.sealedbucket.backup.cloud.CloudRepo
+import com.markfoundry.sealedbucket.backup.cloud.CloudRig
+import com.markfoundry.sealedbucket.backup.cloud.CloudSecrets
+import com.markfoundry.sealedbucket.backup.cloud.CoreKit
+import com.markfoundry.sealedbucket.backup.cloud.Host
+import com.markfoundry.sealedbucket.backup.cloud.S3Client
+import com.markfoundry.sealedbucket.net.BucketGateway
+import com.markfoundry.sealedbucket.net.BucketRequest
+import com.markfoundry.sealedbucket.net.BucketTransport
+import com.markfoundry.sealedbucket.net.FakeS3Server
+import com.markfoundry.sealedbucket.net.HttpResponse
+import com.markfoundry.sealedbucket.net.JdkTransport
+import com.markfoundry.sealedbucket.net.LoopbackNet
+import com.markfoundry.sealedbucket.net.NetError
 import java.io.File
 import java.io.InterruptedIOException
 import java.net.SocketTimeoutException
@@ -147,7 +154,7 @@ class CloudSetupCancelTest {
     fun backIsAnsweredAgainOnceAKeepThatFailedLeftNothingKept() {
         val look = flow.look(form(), consent = true) as CloudSetupFlow.Look.NewRepository
         val pending = flow.newCode(look)
-        inCommit = { throw com.markfoundry.gallery.backup.LedgerFull() }
+        inCommit = { throw com.markfoundry.sealedbucket.backup.LedgerFull() }
         assertTrue(flow.finishNew(pending, pending.code.lastFour) is CloudSetupFlow.Finished.Problem)
         assertTrue("nothing is running and nothing was kept: Back may end it", look.attempt.cancel())
     }
@@ -182,7 +189,7 @@ class CloudSetupCancelTest {
             return runCatching { while (body.read(ByteArray(256)) >= 0) Unit }.exceptionOrNull()
         }
         val cancelled = readsToTheEnd(cancel = true)
-        assertTrue("cancelled: $cancelled", cancelled is com.markfoundry.gallery.net.RequestStopped)
+        assertTrue("cancelled: $cancelled", cancelled is com.markfoundry.sealedbucket.net.RequestStopped)
         val broken = readsToTheEnd(cancel = false)
         assertTrue("not cancelled: $broken", broken is NetError.Unreachable)
     }
@@ -191,8 +198,8 @@ class CloudSetupCancelTest {
     fun aStopInTheMiddleOfABodyIsAStopAndAWriteThatTimesOutIsABrokenConnection() {
         val transport = LoopbackNet.transport()
         val url = "http://127.0.0.1:${rig.server.port}/${rig.server.bucket}/x"
-        fun send(writer: () -> Unit) = runCatching { transport.send(BucketRequest("PUT", url, mapOf("Host" to "127.0.0.1:${rig.server.port}"), com.markfoundry.gallery.net.BucketBody(4) { writer() })) }.exceptionOrNull()
-        val stopped = send { throw com.markfoundry.gallery.net.RequestStopped() }
+        fun send(writer: () -> Unit) = runCatching { transport.send(BucketRequest("PUT", url, mapOf("Host" to "127.0.0.1:${rig.server.port}"), com.markfoundry.sealedbucket.net.BucketBody(4) { writer() })) }.exceptionOrNull()
+        val stopped = send { throw com.markfoundry.sealedbucket.net.RequestStopped() }
         assertTrue("a Stop in a body is a Stop: $stopped", stopped is InterruptedIOException)
         val timedOut = send { throw SocketTimeoutException("write timed out") }
         assertTrue("a socket that timed out is a broken connection: $timedOut", timedOut is NetError.Unreachable)

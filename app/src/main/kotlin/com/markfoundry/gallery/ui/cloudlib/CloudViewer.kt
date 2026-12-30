@@ -92,12 +92,6 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil3.compose.AsyncImage
 import coil3.request.ImageRequest
-import com.markfoundry.gallery.backup.cloud.CloudEntry
-import com.markfoundry.gallery.backup.cloud.library.CloudLibrary
-import com.markfoundry.gallery.backup.cloud.library.LibraryRows
-import com.markfoundry.gallery.backup.cloud.library.OpenResult
-import com.markfoundry.gallery.backup.cloud.library.PhonePlace
-import com.markfoundry.gallery.backup.cloud.library.RestoreQueue
 import com.markfoundry.gallery.settings.ViewerBackground
 import com.markfoundry.gallery.ui.components.BarToolbar
 import com.markfoundry.gallery.ui.components.LocalHaptics
@@ -138,6 +132,12 @@ import com.markfoundry.gallery.ui.viewer.viewerColors
 import com.markfoundry.gallery.ui.viewer.zoomGestures
 import com.markfoundry.gallery.vault.android.VaultSecureWindow
 import com.markfoundry.gallery.vault.sampleSizeFor
+import com.markfoundry.sealedbucket.backup.cloud.CloudEntry
+import com.markfoundry.sealedbucket.backup.cloud.library.CloudLibrary
+import com.markfoundry.sealedbucket.backup.cloud.library.LibraryRows
+import com.markfoundry.sealedbucket.backup.cloud.library.OpenResult
+import com.markfoundry.sealedbucket.backup.cloud.library.PhonePlace
+import com.markfoundry.sealedbucket.backup.cloud.library.RestoreQueue
 import java.nio.ByteBuffer
 import kotlin.math.max
 import kotlinx.coroutines.Dispatchers

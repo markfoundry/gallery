@@ -1,10 +1,10 @@
 package com.markfoundry.gallery.ui.cloudlib
 
-import com.markfoundry.gallery.backup.cloud.CloudWhy
-import com.markfoundry.gallery.backup.cloud.library.LibraryHealth
-import com.markfoundry.gallery.backup.cloud.library.LibraryRows
-import com.markfoundry.gallery.backup.cloud.library.LibraryState
 import com.markfoundry.gallery.ui.components.BannerTone
+import com.markfoundry.sealedbucket.backup.cloud.CloudWhy
+import com.markfoundry.sealedbucket.backup.cloud.library.LibraryHealth
+import com.markfoundry.sealedbucket.backup.cloud.library.LibraryRows
+import com.markfoundry.sealedbucket.backup.cloud.library.LibraryState
 import java.time.ZoneId
 import java.util.Locale
 import org.junit.Assert.assertEquals

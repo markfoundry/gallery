@@ -3,7 +3,6 @@ package com.markfoundry.gallery.ui.albums
 import androidx.compose.material3.SnackbarHostState
 import com.markfoundry.gallery.actions.FolderFiles
 import com.markfoundry.gallery.actions.FolderOutcome
-import com.markfoundry.gallery.backup.BackupRunning
 import com.markfoundry.gallery.convert.AlbumIdJournal
 import com.markfoundry.gallery.convert.AlbumRemap
 import com.markfoundry.gallery.convert.FileId
@@ -18,6 +17,7 @@ import com.markfoundry.gallery.domain.OrganizeFixtures
 import com.markfoundry.gallery.domain.OrganizeFixtures.item
 import com.markfoundry.gallery.domain.VirtualAlbums
 import com.markfoundry.gallery.settings.Look
+import com.markfoundry.sealedbucket.backup.BackupRunning
 import java.io.File
 import java.util.concurrent.Executor
 import kotlinx.coroutines.CompletableDeferred

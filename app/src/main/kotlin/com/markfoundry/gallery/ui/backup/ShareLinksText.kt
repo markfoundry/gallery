@@ -1,11 +1,11 @@
 package com.markfoundry.gallery.ui.backup
 
 import com.markfoundry.gallery.AppInfo
-import com.markfoundry.gallery.backup.cloud.share.ServiceWhy
-import com.markfoundry.gallery.backup.cloud.share.ShareRecord
-import com.markfoundry.gallery.backup.cloud.share.ShareState
-import com.markfoundry.gallery.backup.cloud.share.ShareTier
 import com.markfoundry.gallery.ui.cloudlib.ShareWords
+import com.markfoundry.sealedbucket.backup.cloud.share.ServiceWhy
+import com.markfoundry.sealedbucket.backup.cloud.share.ShareRecord
+import com.markfoundry.sealedbucket.backup.cloud.share.ShareState
+import com.markfoundry.sealedbucket.backup.cloud.share.ShareTier
 import java.time.ZoneId
 import java.util.Locale
 

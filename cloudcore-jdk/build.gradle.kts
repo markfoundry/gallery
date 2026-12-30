@@ -20,7 +20,7 @@ kotlin {
     }
     // What the core marks @SealedBucketInternal: the tests and fixtures here use it (a host app never opts in). Main does not need it.
     sourceSets.matching { it.name in setOf("test", "testFixtures") }.configureEach {
-        languageSettings.optIn("com.markfoundry.gallery.backup.cloud.SealedBucketInternal")
+        languageSettings.optIn("com.markfoundry.sealedbucket.backup.cloud.SealedBucketInternal")
     }
 }
 

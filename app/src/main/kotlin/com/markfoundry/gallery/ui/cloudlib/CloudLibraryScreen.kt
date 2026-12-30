@@ -50,10 +50,10 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.activity.compose.BackHandler
 import coil3.request.CachePolicy
-import com.markfoundry.gallery.backup.cloud.library.CloudLibrary
-import com.markfoundry.gallery.backup.cloud.library.LibraryRows
-import com.markfoundry.gallery.backup.cloud.library.RestoreQueue
-import com.markfoundry.gallery.backup.cloud.library.RestoreStatus
+import com.markfoundry.sealedbucket.backup.cloud.library.CloudLibrary
+import com.markfoundry.sealedbucket.backup.cloud.library.LibraryRows
+import com.markfoundry.sealedbucket.backup.cloud.library.RestoreQueue
+import com.markfoundry.sealedbucket.backup.cloud.library.RestoreStatus
 import com.markfoundry.gallery.settings.AppSettings
 import com.markfoundry.gallery.settings.SortKey
 import com.markfoundry.gallery.ui.albums.BarOrSelection

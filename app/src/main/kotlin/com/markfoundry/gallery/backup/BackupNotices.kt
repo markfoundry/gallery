@@ -1,6 +1,7 @@
 package com.markfoundry.gallery.backup
 
 import com.markfoundry.gallery.domain.SizeFormat
+import com.markfoundry.sealedbucket.backup.BackupProgress
 import java.util.Locale
 
 /**

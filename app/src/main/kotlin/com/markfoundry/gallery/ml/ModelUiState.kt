@@ -1,7 +1,7 @@
 package com.markfoundry.gallery.ml
 
 import com.markfoundry.gallery.net.DownloadFailure
-import com.markfoundry.gallery.net.NetError
+import com.markfoundry.sealedbucket.net.NetError
 
 /** Where a model's download work stands, as WorkManager reports it (the Android adapter maps its states onto these). */
 enum class WorkPhase { QUEUED, RUNNING, SUCCEEDED, FAILED, CANCELLED }

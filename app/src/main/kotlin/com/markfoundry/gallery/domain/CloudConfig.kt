@@ -27,7 +27,7 @@ enum class CloudProvider(val label: String, val exampleHost: String, val example
 
 /**
  * What Back up photos remembers for a cloud destination (`files/cloud.json`): where it is, and the consent the user gave. No key,
- * no secret and no code is here: those are in [com.markfoundry.gallery.backup.cloud.CloudSecrets], sealed. [consentHost] and
+ * no secret and no code is here: those are in [com.markfoundry.sealedbucket.backup.cloud.CloudSecrets], sealed. [consentHost] and
  * [consentBucket] are the host and bucket the user allowed; a request to anything else is refused, and changing either asks again.
  */
 data class CloudConfig(

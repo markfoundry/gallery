@@ -159,6 +159,10 @@ class TreeTest(unittest.TestCase):
         # call: one missing from the list, or held back, is a reading of the sources this script gets wrong. Which imports are the
         # package's is found by a plain text search for top-level declarations, not by the parser under test.
         listed = {d.file.rsplit("/", 1)[0].replace("/", ".") + "." + d.path: d.marked for d in self.decls if not d.path.endswith("()")}
+        # A top-level extension is listed under its receiver (`BackupFinish.shownIfWrittenAt`) and imported by its own name.
+        for d in self.decls:
+            if d.kind in ("fun", "val", "var") and "." in d.path and f" {d.path}" in d.signature:
+                listed.setdefault(d.file.rsplit("/", 1)[0].replace("/", ".") + "." + d.path.rsplit(".", 1)[1], d.marked)
         top = re.compile(r"(?m)^(?:@\S+\s+)*(?:[a-z]+\s+)*(?:class|interface|object|fun|val|var|typealias)\s+(?:<[^>]*>\s*)?(?:[\w?]+\.)?(\w+)")
         tops = set()
         for module in api.MODULES:
@@ -169,7 +173,7 @@ class TreeTest(unittest.TestCase):
         seen, bad = 0, []
         for src in ("app/src/main", "app/src/debug"):
             for f in sorted((api.ROOT / src).rglob("*.kt")):
-                for imp in re.findall(r"(?m)^import\s+(com\.markfoundry\.gallery\.[\w.]+)", f.read_text(encoding="utf-8")):
+                for imp in re.findall(r"(?m)^import\s+(com\.markfoundry\.sealedbucket\.[\w.]+)", f.read_text(encoding="utf-8")):
                     segs = imp.split(".")
                     at = next((i for i in range(len(segs) - 1, 0, -1) if (".".join(segs[:i]), segs[i]) in tops), None)
                     if at is None:

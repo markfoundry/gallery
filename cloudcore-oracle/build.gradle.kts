@@ -1,7 +1,7 @@
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 
 // The ORACLE: the JCA format code of trunk 44c47874 and its text readers (index lines and segments, headers, Content-Range, the object
-// address check), copied by copy.py under com.markfoundry.gallery.oracle (one change, the namespace),
+// address check), copied by copy.py under com.markfoundry.sealedbucket.oracle (one change, the namespace),
 // plus the differential harness (oracle.diff: generators, tamper catalogue, subjects, the runner). Test-only: only test configurations
 // and the app's debug harness take it, never a release build. The copied classes call nothing of this repository (OracleCopyTest), so the
 // oracle cannot call the code it judges; only the harness's Bindings subject compiles against the generated bindings.
@@ -21,11 +21,11 @@ kotlin {
         jvmTarget = JvmTarget.JVM_17
     }
     sourceSets.configureEach {
-        languageSettings.optIn("com.markfoundry.gallery.oracle.backup.cloud.SealedBucketInternal")
+        languageSettings.optIn("com.markfoundry.sealedbucket.oracle.backup.cloud.SealedBucketInternal")
     }
     // The tests also drive the package's own classes (the subject that, after the swap, is Rust through its wrappers).
     sourceSets.matching { it.name == "test" }.configureEach {
-        languageSettings.optIn("com.markfoundry.gallery.backup.cloud.SealedBucketInternal")
+        languageSettings.optIn("com.markfoundry.sealedbucket.backup.cloud.SealedBucketInternal")
     }
 }
 

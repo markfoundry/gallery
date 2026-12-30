@@ -3,11 +3,11 @@ package com.markfoundry.gallery.ui.albums
 import com.markfoundry.gallery.data.MediaItem
 import com.markfoundry.gallery.domain.AlbumPrefs
 import com.markfoundry.gallery.domain.Albums
-import com.markfoundry.gallery.domain.BackupArrangement
 import com.markfoundry.gallery.domain.BackupConfig
 import com.markfoundry.gallery.domain.OrganizeFixtures.item
 import com.markfoundry.gallery.domain.PrivateFolders
 import com.markfoundry.gallery.domain.VirtualAlbums
+import com.markfoundry.sealedbucket.domain.BackupArrangement
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue

@@ -135,7 +135,7 @@ object CloudText {
     /** A drive was chosen while a bucket is the destination: nothing was changed (leaving a bucket removes its key and the only copy of the recovery code, and is asked for in "Stop using"). */
     const val STOP_USING_FIRST = "This backup goes to a bucket. Use Stop using first: it asks before it removes the key and the recovery code from this phone, and only the recovery code you wrote down can open the old backup. Then choose the drive."
 
-    /** The format layer cannot be used in this build or this run ([com.markfoundry.gallery.backup.cloud.CloudWhy.FORMAT_UNAVAILABLE]): nothing was sent, the key and the code are kept. */
+    /** The format layer cannot be used in this build or this run ([com.markfoundry.sealedbucket.backup.cloud.CloudWhy.FORMAT_UNAVAILABLE]): nothing was sent, the key and the code are kept. */
     // Never "install" advice: on Android an older or another build goes on only after an uninstall, which removes the saved key and code.
     const val FORMAT_UNAVAILABLE_TITLE = "Cloud backup is not available in this build"
     const val FORMAT_UNAVAILABLE_BODY = "Nothing was sent. A key and recovery code saved on this phone are kept. Restart the app. Do not uninstall the app or clear its storage: that would remove the saved key and code. Until this is fixed, Stop using and a switch to a drive are refused, so they stay."

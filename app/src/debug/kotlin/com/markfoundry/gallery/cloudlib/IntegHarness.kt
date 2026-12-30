@@ -13,32 +13,32 @@ import android.media.MediaFormat
 import android.media.MediaMuxer
 import android.provider.MediaStore
 import com.markfoundry.gallery.backup.BackupStores
-import com.markfoundry.gallery.backup.BackupTargetIds
 import com.markfoundry.gallery.backup.MediaStoreReader
-import com.markfoundry.gallery.backup.cloud.BucketDoors
-import com.markfoundry.gallery.backup.cloud.CloudCode
-import com.markfoundry.gallery.backup.cloud.CloudEntry
-import com.markfoundry.gallery.backup.cloud.CloudFormat
 import com.markfoundry.gallery.backup.cloud.CloudSession
 import com.markfoundry.gallery.backup.cloud.CloudStores
-import com.markfoundry.gallery.backup.cloud.HarnessKit
-import com.markfoundry.gallery.backup.cloud.LibraryHost
 import com.markfoundry.gallery.backup.cloud.library.CloudCaches
-import com.markfoundry.gallery.backup.cloud.library.Link
 import com.markfoundry.gallery.backup.cloud.restore.AndroidRestorePhone
-import com.markfoundry.gallery.backup.cloud.restore.RestoreJob
 import com.markfoundry.gallery.backup.cloud.restore.RestoreScheduler
 import com.markfoundry.gallery.backup.cloud.restore.RestoreWiring
 import com.markfoundry.gallery.domain.CloudConfig
 import com.markfoundry.gallery.domain.CloudProvider
 import com.markfoundry.gallery.log.Log
-import com.markfoundry.gallery.net.BucketGateway
-import com.markfoundry.gallery.net.BucketPolicy
 import com.markfoundry.gallery.ui.cloudlib.CloudLibraryWiring
 import com.markfoundry.gallery.ui.cloudlib.phoneLibraryHost
 import com.markfoundry.gallery.ui.privacy.PrivateBlur
 import com.markfoundry.gallery.vault.Rng
 import com.markfoundry.gallery.vault.android.KeystoreDeviceKey
+import com.markfoundry.sealedbucket.backup.BackupTargetIds
+import com.markfoundry.sealedbucket.backup.cloud.BucketDoors
+import com.markfoundry.sealedbucket.backup.cloud.CloudCode
+import com.markfoundry.sealedbucket.backup.cloud.CloudEntry
+import com.markfoundry.sealedbucket.backup.cloud.CloudFormat
+import com.markfoundry.sealedbucket.backup.cloud.HarnessKit
+import com.markfoundry.sealedbucket.backup.cloud.LibraryHost
+import com.markfoundry.sealedbucket.backup.cloud.library.Link
+import com.markfoundry.sealedbucket.backup.cloud.restore.RestoreJob
+import com.markfoundry.sealedbucket.net.BucketGateway
+import com.markfoundry.sealedbucket.net.BucketPolicy
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.RandomAccessFile
@@ -46,7 +46,7 @@ import java.security.MessageDigest
 import kotlin.random.Random
 
 /**
- * The integration harness (cloud phase 2, docs/CLOUD_BACKUP.md 13.6): the **real** Cloud library ([com.markfoundry.gallery.backup.cloud.library.LibraryVisit]
+ * The integration harness (cloud phase 2, docs/CLOUD_BACKUP.md 13.6): the **real** Cloud library ([com.markfoundry.sealedbucket.backup.cloud.library.LibraryVisit]
  * with the real index, thumbnails and originals) and the **real** restore (scheduler, worker, engine, phone port) over a bucket of synthetic
  * photos and a video sealed on this phone with the real format ([MemBucket], no network), reached from the real Back up page. [seed] keeps a
  * destination as setup keeps one (a host under `.invalid`, which never resolves, and a key made at run time); while its mark is there the
