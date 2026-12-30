@@ -52,17 +52,21 @@ if top="$(git -C "$base" rev-parse --show-toplevel 2> /dev/null)" && top="$(cd "
   git -C "$top" check-ignore -q --no-index -- "$rel/" 2> /dev/null || fail "$out is a folder git does not ignore (in $top): build into web/dist, or into a folder git ignores"
   [ -z "$(git -C "$top" ls-files --recurse-submodules -- ":(literal)$rel")" ] || fail "git tracks files in $out: not removing it"
 fi
-if [ -d "$dest" ] && [ -n "$(ls -A "$dest")" ]; then
+# An existing folder: read once (one that cannot be read is not taken for an empty one), then the checks of its top, and only then
+# the search below it for a .git, so a stray marker in a big folder never sets off a walk of it.
+entries=""
+if [ -d "$dest" ]; then entries="$(ls -A "$dest")" || fail "could not read $out: not removing it"; fi
+if [ -n "$entries" ]; then
   { [ -f "$dest/$marker" ] && [ ! -L "$dest/$marker" ]; } || fail "$out is not an earlier build of the viewer (no $marker): not removing it"
-  [ -z "$(find "$dest" -name .git -print -prune)" ] || fail "$out holds a git repository (.git): not removing it"
   extra=""
   while IFS= read -r entry; do
     case $entry in
       "$marker" | viewer-config.json | index.html | library.html | sw.js | favicon.ico | favicon.svg | favicon.png | apple-touch-icon.png | app | lib | assets) ;;
       *) extra="$extra $entry" ;;
     esac
-  done <<< "$(ls -A "$dest")"
+  done <<< "$entries"
   [ -z "$extra" ] || fail "$out holds what a build does not write:$extra (not removing it)"
+  [ -z "$(find "$dest" -name .git -print -prune)" ] || fail "$out holds a git repository (.git): not removing it"
 fi
 
 rm -rf "$dest"

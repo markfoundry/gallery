@@ -2,7 +2,7 @@
 // Every case that could remove a folder runs on a copy of the script in a scratch repository, never on the real web/viewer.
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, readlinkSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, readlinkSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
@@ -264,6 +264,40 @@ test('an out that starts with a dash is a folder name, not an option', () => {
     assert.equal(run.status, 0, run.stderr);
     assert.ok(existsSync(join(outs, '-h', MARKER)) && existsSync(join(outs, '-h/index.html')));
   } finally { r.done(); }
+});
+
+test('an unreadable folder is not taken for an empty one, and a stray marker never sets off a search below the folder\'s top', () => {
+  const r = rig();
+  const locked = join(r.root, 'locked');
+  try {
+    mkdirSync(locked);
+    writeFileSync(join(locked, 'keep.txt'), 'x');
+    chmodSync(locked, 0o000);
+    const run = r.build(locked);
+    chmodSync(locked, 0o755);
+    assert.equal(run.status, 1);
+    assert.match(run.stderr, /could not read .*locked: not removing it/);
+    assert.equal(readFileSync(join(locked, 'keep.txt'), 'utf8'), 'x');
+    // A marker at the top of a big folder (a home folder) that holds other things is refused from its top alone: no walk below it.
+    const stray = join(r.root, 'stray');
+    mkdirSync(join(stray, 'deep/deeper'), { recursive: true });
+    writeFileSync(join(stray, MARKER), '');
+    writeFileSync(join(stray, 'notes.txt'), 'mine');
+    const bin = join(r.root, 'bin');
+    const log = join(r.root, 'find.log');
+    mkdirSync(bin);
+    writeFileSync(join(bin, 'find'), `#!/bin/sh\nprintf '%s\\n' "$*" >> "${log}"\nexec /usr/bin/find "$@"\n`);
+    chmodSync(join(bin, 'find'), 0o755);
+    const walk = spawnSync('/bin/bash', [join(r.repo, 'web/build.sh'), stray], { encoding: 'utf8', env: { ...process.env, PATH: `${bin}:${process.env.PATH}` } });
+    assert.equal(walk.status, 1);
+    assert.match(walk.stderr, /holds what a build does not write: deep notes\.txt/);
+    const finds = readFileSync(log, 'utf8');
+    assert.match(finds, /-type f/, 'the shim saw the searches of viewer_files');
+    assert.ok(!finds.includes(stray), `no search of the folder itself:\n${finds}`);
+  } finally {
+    if (existsSync(locked)) chmodSync(locked, 0o755);
+    r.done();
+  }
 });
 
 test('a lib that does not resolve, or a package that is not there, stops the build before an earlier build is removed', () => {
