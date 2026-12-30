@@ -119,6 +119,12 @@ fn case(what: &str, input: &[u8], args: &[&str]) -> String {
             (Some(a), Some(b), Some(n)) => flag(container::content_range_is(s, a, b, n)),
             _ => "?".into(),
         },
+        // `<count>\t<total>`, the total `-` when it is not known.
+        ("starts", Ok(s)) => match (num(args, 0), args.get(1).copied()) {
+            (Some(count), Some("-")) => flag(container::content_range_starts(Some(s), count, None)),
+            (Some(count), Some(_)) => num(args, 1).map_or_else(|| "?".into(), |t| flag(container::content_range_starts(Some(s), count, Some(t)))),
+            _ => "?".into(),
+        },
         _ => "?".into(),
     }
 }

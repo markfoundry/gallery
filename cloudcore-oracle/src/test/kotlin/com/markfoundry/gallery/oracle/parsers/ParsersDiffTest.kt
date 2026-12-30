@@ -9,10 +9,11 @@ import org.junit.Test
 /**
  * Stage 1b's evidence (tmp/rust-wiring-plan.md section 1.1, change 1): the Rust core's text readers against the Kotlin ones, on a seeded corpus,
  * for the index (an entry line, a segment), the share manifest and link, a presigned address, Content-Range and the object header. Three readers
- * answer each case: Kotlin with the JVM's org.json (what the unit tests see), Kotlin with Android's org.json (what the phone runs), and Rust
+ * answer each case: Kotlin with the JVM's org.json (what the unit tests see), Kotlin with Android's org.json (what the phone ran), and Rust
  * through the gcb host. Every difference must be one of [ParserKnown]'s classes; a writer's own output must read back as written on all three.
- * [KotlinParsers] calls the package's readers: once a reader is switched to Rust, point it at the oracle's copy first (CloudEntry, StrictJson,
- * Utf8 and CloudFormat are there; the share readers would need copying), or this compares Rust with itself.
+ * The readers are switched to Rust now, so [KotlinParsers] reads through the oracle's copies of the old Kotlin. A fourth, P, is the package as the
+ * app calls it ([PackageParsers]: the wrappers and the bindings over the same core): it must equal R on every case, and no class explains a
+ * difference of P from R.
  *
  *   cloudcore-oracle/build-host.sh, then ./gradlew :cloudcore-oracle:test --tests '*ParsersDiffTest*' -Poracle.gcb=<path> -Poracle.seeds=1,2,3 -Poracle.cases=2500
  */
@@ -39,6 +40,7 @@ class ParsersDiffTest {
         check(runCatching { javaClass.classLoader.loadClass("org.json.JSON") }.isFailure) { "the tests' org.json is Android's" }
         val android = Kotlin(androidLoader)
         val rust = Rust(File(gcb!!), work)
+        val pkg = PackageParsers()
         val tally = Tally()
         for (seed in seeds) {
             val gen = Gen(seed, jvm, android)
@@ -51,7 +53,7 @@ class ParsersDiffTest {
                     val a = android.answer(chunk)
                     val twins = chunk.filter { it.rustTwin }
                     val rs = rust.answer(twins).iterator()
-                    for ((i, c) in chunk.withIndex()) tally.add(name, seed, c, j[i], a[i], if (c.rustTwin) rs.next() else null)
+                    for ((i, c) in chunk.withIndex()) tally.add(name, seed, c, j[i], a[i], if (c.rustTwin) rs.next() else null, pkg.answer(c))
                 }
             }
         }
@@ -72,6 +74,7 @@ class Tally {
 
     private val cases = LinkedHashMap<String, Int>()
     private val twinless = LinkedHashMap<String, Int>()
+    private val packaged = LinkedHashMap<String, Int>()
     private val written = LinkedHashMap<String, Int>()
     private val verdicts = LinkedHashMap<String, MutableMap<String, Int>>()
     private val groups = LinkedHashMap<String, Group>()
@@ -80,9 +83,21 @@ class Tally {
 
     private val styleTags = Regex("""^(esc-.*|tier[12]|.*-writer|spelling|header|presigned|line|value)$""")
 
-    fun add(parser: String, seed: Long, c: Case, j: String, a: String, r: String?) {
+    fun add(parser: String, seed: Long, c: Case, j: String, a: String, r: String?, p: String? = null) {
         cases.merge(parser, 1, Int::plus)
         if (r == null) twinless.merge(parser, 1, Int::plus)
+        if (p != null && r != null) packaged.merge(parser, 1, Int::plus)
+        // The package (wrappers and bindings) over the same core as the host: any difference is theirs, and nothing explains it.
+        if (p != null && r != null && p != r) {
+            unexplained++
+            val g = groups.getOrPut("$parser | UNEXPLAINED | P != R: the package's wrappers or bindings | ") { Group() }
+            g.count++
+            g.seeds += seed
+            if (g.example == null || size(c) < size(g.example!!)) {
+                g.example = c
+                g.answers = "P: ${p.take(200)}\n      R: ${r.take(200)}"
+            }
+        }
         if (c.expected != null) written.merge(parser, 1, Int::plus)
         verdicts.getOrPut(parser) { sortedMapOf() }.merge(verdict(a), 1, Int::plus)
         // The url corpus also holds ParserKnown's copy of the Rust check to the real one, so class C5 is told by what Rust really does.
@@ -111,7 +126,7 @@ class Tally {
         appendLine("Parsers differential, seeds ${seeds.joinToString(",")}, $perParser cases a parser a seed")
         for ((p, n) in cases) {
             val v = verdicts.getValue(p).entries.joinToString(" ") { "${it.key}=${it.value}" }
-            appendLine("$p: $n cases (no Rust twin: ${twinless[p] ?: 0}, a writer's own output: ${written[p] ?: 0}); Android verdicts $v")
+            appendLine("$p: $n cases (no Rust twin: ${twinless[p] ?: 0}, a writer's own output: ${written[p] ?: 0}, package against Rust: ${packaged[p] ?: 0}); Android verdicts $v")
         }
         appendLine("unexplained: $unexplained")
         for (k in ParserKnown.all) appendLine("  ${k.id} (${k.parsers.joinToString(",")}): ${k.why}")

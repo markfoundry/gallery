@@ -1,24 +1,29 @@
 package com.markfoundry.gallery.oracle.parsers
 
 import com.markfoundry.gallery.backup.cloud.CloudEntry
-import com.markfoundry.gallery.backup.cloud.CloudEntry.Companion.Line
-import com.markfoundry.gallery.backup.cloud.CloudFormat
-import com.markfoundry.gallery.backup.cloud.CloudCryptoException
-import com.markfoundry.gallery.backup.cloud.StrictJson
-import com.markfoundry.gallery.backup.cloud.Utf8
-import com.markfoundry.gallery.backup.cloud.contentRangeIs
-import com.markfoundry.gallery.backup.cloud.contentRangeStarts
 import com.markfoundry.gallery.backup.cloud.share.ShareLink
 import com.markfoundry.gallery.backup.cloud.share.ShareManifest
 import com.markfoundry.gallery.backup.cloud.share.ShareTier
-import com.markfoundry.gallery.net.ShareAddress
+import com.markfoundry.gallery.oracle.backup.cloud.CloudCryptoException
+import com.markfoundry.gallery.oracle.backup.cloud.CloudFormat
+import com.markfoundry.gallery.oracle.backup.cloud.StrictJson
+import com.markfoundry.gallery.oracle.backup.cloud.Utf8
+import com.markfoundry.gallery.oracle.backup.cloud.contentRangeIs
+import com.markfoundry.gallery.oracle.backup.cloud.contentRangeStarts
+import com.markfoundry.gallery.oracle.net.ShareAddress
 import java.security.MessageDigest
 import java.util.Base64
+import com.markfoundry.gallery.oracle.backup.cloud.CloudEntry as OldEntry
 
 /**
- * The package's Kotlin readers and writers, answering in the differential's canonical text (the text rust/host/src/parse.rs prints). Loaded
- * twice: by the tests' class loader (the JVM's org.json jar) and by [AndroidJson]'s (Android's own org.json, what the phone runs). Only
- * strings, byte arrays and numbers cross between the two, so each copy calls its own org.json.
+ * The Kotlin readers the Rust ones replaced in stage 1b, as the oracle's copies of trunk 44c47874 (cloudcore-oracle/copy.py): the index line and
+ * segment, the header, Content-Range, the strict JSON check and the address check. The package's own readers are Rust now, so reading through them
+ * would compare Rust with itself; [PackageParsers] holds those to the host instead. The writers are the package's (still Kotlin): an entry, a
+ * segment. The share manifest and the link are the package's ShareManifest.read and ShareLink.parse, which stay Kotlin and have no copy (they need
+ * ShareSeal and ShareId, so the whole index): their address check is the package's, Rust since 1b, and the url corpus holds that check to the
+ * oracle's. Answers are the differential's canonical text
+ * (the text rust/host/src/parse.rs prints). Loaded twice: by the tests' class loader (the JVM's org.json jar) and by [AndroidJson]'s (Android's own
+ * org.json, what the phone runs). Only strings, byte arrays and numbers cross between the two, so each copy calls its own org.json.
  */
 class KotlinParsers {
     private val b64 = Base64.getUrlEncoder().withoutPadding()
@@ -32,18 +37,18 @@ class KotlinParsers {
 
     private fun sha(text: String): String = MessageDigest.getInstance("SHA-256").digest(text.toByteArray(Charsets.UTF_8)).joinToString("") { "%02x".format(it.toInt() and 0xFF) }
 
-    private fun entry(e: CloudEntry): String = listOf(
+    private fun entry(e: OldEntry): String = listOf(
         "E", e.id, t(e.name), t(e.folder), t(e.mime), e.size, e.modifiedMs, e.takenMs, e.width, e.height, bit(e.privateFolder), dash(e.sha256), bit(e.thumbnail), e.atMs, bit(e.rebuilt),
     ).joinToString(" ")
 
-    fun line(text: String): String = when (val l = CloudEntry.parseLine(text)) {
-        is Line.Entry -> entry(l.entry)
-        Line.Newer -> "N"
-        Line.Malformed -> "D"
+    fun line(text: String): String = when (val l = OldEntry.parseLine(text)) {
+        is OldEntry.Companion.Line.Entry -> entry(l.entry)
+        OldEntry.Companion.Line.Newer -> "N"
+        OldEntry.Companion.Line.Malformed -> "D"
     }
 
     fun segment(plain: ByteArray): String {
-        val s = CloudEntry.parseSegment(plain) ?: return "U"
+        val s = OldEntry.parseSegment(plain) ?: return "U"
         val all = s.entries.map(::entry)
         val r = if (s.replaces.isEmpty()) "-" else s.replaces.joinToString(",")
         return "S ${s.seq} $r ${s.malformed} ${all.size} ${sha(all.joinToString("\n"))}"

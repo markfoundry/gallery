@@ -9,7 +9,8 @@ import org.junit.Test
 
 /**
  * One smallest input per difference class of [ParserKnown], and the inputs on either side of each class's edge, with what each of the three
- * readers says (J: Kotlin on the JVM's org.json, A: Kotlin on Android's, R: Rust). The report quotes these; a change in any reader turns one red.
+ * readers says (J: Kotlin on the JVM's org.json, A: Kotlin on Android's, both the oracle's copies of the old readers; R: Rust). The report quotes
+ * these; a change in any reader turns one red.
  */
 class ParserClassesTest {
     private val work = File(System.getProperty("oracle.work") ?: "build/oracle-work", "parser-classes")
@@ -82,18 +83,36 @@ class ParserClassesTest {
         check(listOf(link(4096) to "L L L", link(4097) to "L L X"))
     }
 
+    /** Before stage 1b Rust took the five refused here (F F T); its check now refuses what java.net.URI refuses. */
     @Test
-    fun c5AddressesJavaNetUriRefusesPassRust() = check(
+    fun c5AddressesJavaNetUriRefusesAreRefusedByRustToo() = check(
         listOf(
             url("https://h.example.org/b/o/$id?X-Amz-Signature=00") to "T T T",
-            url("https://h_x.example.org/b/o/$id") to "F F T",
-            url("https://h.example.org/%zz/o/$id") to "F F T",
-            url("https://h.example.org/a|b/o/$id") to "F F T",
-            url("https://h\u00e9.org/b/o/$id") to "F F T",
-            url("https://h.example.org:abc/b/o/$id") to "F F T",
+            url("https://h_x.example.org/b/o/$id") to "F F F",
+            url("https://h.example.org/%zz/o/$id") to "F F F",
+            url("https://h.example.org/a|b/o/$id") to "F F F",
+            url("https://h\u00e9.org/b/o/$id") to "F F F",
+            url("https://h.example.org:abc/b/o/$id") to "F F F",
             url("https://h.example.org/a b/o/$id") to "F F F",
             url("https://h.example.org/b/o/$id#f") to "F F F",
             url("https://u@h.example.org/b/o/$id") to "F F F",
+        ),
+    )
+
+    /** What is left of C5: the three forms only java.net.URI takes, beside the edges where both agree (an IPv4 host, ports, a last label of a digit). */
+    @Test
+    fun c5RustIsStricterOnlyOnFormsNoPresignerWrites() = check(
+        listOf(
+            url("https://[::1]/b/o/$id") to "T T F",
+            url("https://h.example.org/b\u00e9/o/$id") to "T T F",
+            url("https://h.example.org/b/o/$id?a=[1]") to "T T F",
+            url("https://127.0.0.1:4000/b/o/$id") to "T T T",
+            url("https://h.example.org:/b/o/$id") to "T T T",
+            url("https://h.example.org:2147483647/b/o/$id") to "T T T",
+            url("https://h.example.org:2147483648/b/o/$id") to "F F F",
+            url("https://x.1y/b/o/$id") to "F F F",
+            url("https://1.2.3.256/b/o/$id") to "F F F",
+            url("https://h.example.org./b/o/$id") to "T T T",
         ),
     )
 

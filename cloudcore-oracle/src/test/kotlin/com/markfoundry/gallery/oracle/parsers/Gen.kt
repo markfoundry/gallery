@@ -426,7 +426,7 @@ class Gen(seed: Long, private val jvm: Kotlin, private val android: Kotlin?) {
         return Case("range", utf8(text), listOf("$a", "$b", "$n"), tags)
     }
 
-    /** contentRangeStarts: `bytes 0-(count-1)/total`; a null total (any) and a count of 0 have no Rust twin. */
+    /** contentRangeStarts: `bytes 0-(count-1)/total`, against gcb_core's content_range_starts (a null total, any, is `-` for the host; a count of 0 is a twin too). */
     fun starts(): Case {
         val tags = mutableListOf<String>()
         val count = p.pick(listOf(1, 24, 2088, 64, 1 + r.nextInt(5000), 0))
@@ -434,9 +434,8 @@ class Gen(seed: Long, private val jvm: Kotlin, private val android: Kotlin?) {
         val n = if (count > 0) count + r.nextLong(0, 1L shl 33) else 1 + r.nextLong(0, 100)
         val (text, tag) = spell("0", "${count - 1}", if (p.chance(0.8)) "$n" else "${n + 1}")
         tags += tag
-        val twin = known && count > 0
-        if (!twin) tags += if (count == 0) "count0" else "anytotal"
-        return Case("starts", utf8(text), listOf("$count", if (known) "$n" else "-1"), tags, rustWhat = "range", rustArgs = listOf("0", "${count - 1}", "$n"), rustTwin = twin)
+        if (count == 0) tags += "count0" else if (!known) tags += "anytotal"
+        return Case("starts", utf8(text), listOf("$count", if (known) "$n" else "-1"), tags, rustArgs = listOf("$count", if (known) "$n" else "-"))
     }
 
     // ---- object headers -------------------------------------------------------------------------------------------------------------

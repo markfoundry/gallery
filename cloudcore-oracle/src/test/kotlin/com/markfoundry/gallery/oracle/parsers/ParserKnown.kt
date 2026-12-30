@@ -1,6 +1,6 @@
 package com.markfoundry.gallery.oracle.parsers
 
-import com.markfoundry.gallery.net.ShareAddress
+import com.markfoundry.gallery.oracle.net.ShareAddress
 import java.util.Base64
 import org.json.JSONObject
 
@@ -27,8 +27,10 @@ object ParserKnown {
         Known("C4 address over 4,096 bytes", setOf("link"), "Rust (and the JS viewer) cap a link's address at 4,096 bytes and its fragment at 8,192; Kotlin has no cap") { c, j, a, r ->
             j == a && j.startsWith("L") && r == "X" && overCap(c)
         },
-        Known("C5 address java.net.URI refuses", setOf("url", "link", "manifest"), "Rust's address check is a prefix and suffix test; Kotlin's goes through java.net.URI, which refuses characters, escapes and hosts no presigner writes") { c, j, a, r ->
-            j == a && refused(j) && r != null && !refused(r) && addressesOf(c).any { (u, name) -> !ShareAddress.isObjectUrl(u, name) && rustIsObjectUrl(u, name) }
+        // Fixed in Rust for stage 1b: what java.net.URI refuses, Rust refuses too (an address Kotlin refuses and Rust takes is unexplained). What is left
+        // is the other way: java.net.URI takes three forms RFC 3986 and a server's host rule do not, and no presigner writes one.
+        Known("C5 address only java.net.URI takes", setOf("url", "link", "manifest"), "Rust's check is RFC 3986 characters and a server host (a DNS name or dotted IPv4); java.net.URI also takes a bracketed IPv6 host, characters outside ASCII and a bracket in the query, which no presigner writes") { c, j, a, r ->
+            j == a && !refused(j) && r != null && refused(r) && addressesOf(c).any { (u, name) -> ShareAddress.isObjectUrl(u, name) && !rustIsObjectUrl(u, name) && onlyUriTakes(u) }
         },
         Known("C6 unknown expected kind", setOf("header"), "a kind outside 1 to 5 asked by the caller: Kotlin throws IllegalArgumentException, Rust says damaged") { c, j, a, r ->
             c.args[0].toInt() !in 1..5 && j == "XI" && a == "XI" && r == "X"
@@ -130,15 +132,55 @@ object ParserKnown {
         }.getOrDefault(emptyList())
     }
 
+    /** The three forms of class C5: a bracketed host, a character outside ASCII, a bracket in the query. */
+    fun onlyUriTakes(url: String): Boolean = url.removePrefix("https://").startsWith("[") || url.any { it.code > 0x7e } || url.substringAfter('?', "").any { it == '[' || it == ']' }
+
     /** rust/core/src/share.rs is_object_url, line for line (the url corpus checks this copy against the real one). */
     fun rustIsObjectUrl(url: String, name: String): Boolean {
         if (!url.startsWith("https://")) return false
-        val bytes = url.toByteArray(Charsets.UTF_8)
-        if (bytes.any { (it.toInt() and 0xFF) <= 0x20 || it.toInt() == 0x7f || it == '#'.code.toByte() }) return false
         val rest = url.removePrefix("https://")
-        val slash = rest.indexOf('/').let { if (it < 0) rest.length else it }
-        val authority = rest.substring(0, slash)
-        val path = rest.substring(slash).substringBefore('?')
-        return authority.isNotEmpty() && '@' !in authority && '?' !in authority && path.endsWith(name) && path.removeSuffix(name).endsWith("/")
+        if (!isRfc3986(rest)) return false
+        val end = rest.indexOfFirst { it == '/' || it == '?' }.let { if (it < 0) rest.length else it }
+        val authority = rest.substring(0, end)
+        val path = rest.substring(end).substringBefore('?')
+        return isServer(authority) && path.endsWith(name) && path.removeSuffix(name).endsWith("/")
+    }
+
+    private fun hex(c: Char) = c in '0'..'9' || c in 'a'..'f' || c in 'A'..'F'
+
+    private fun isRfc3986(text: String): Boolean {
+        var i = 0
+        while (i < text.length) {
+            val c = text[i]
+            if (c == '%') {
+                if (i + 2 >= text.length || !hex(text[i + 1]) || !hex(text[i + 2])) return false
+                i += 3
+            } else if (c in 'a'..'z' || c in 'A'..'Z' || c in '0'..'9' || c in "-._~!$&'()*+,;=:@/?") {
+                i++
+            } else {
+                return false
+            }
+        }
+        return true
+    }
+
+    private fun isServer(authority: String): Boolean {
+        val host = authority.substringBefore(':')
+        val port = if (':' in authority) authority.substringAfter(':') else ""
+        val portOk = port.all { it in '0'..'9' } && (port.isEmpty() || port.toIntOrNull() != null)
+        return portOk && (isIpv4(host) || isDnsName(host))
+    }
+
+    private fun isIpv4(host: String): Boolean {
+        val parts = host.split('.')
+        return parts.size == 4 && parts.all { p -> p.isNotEmpty() && p.all { it in '0'..'9' } && (p.toLongOrNull()?.let { it <= 255 } ?: false) }
+    }
+
+    private fun isDnsName(host: String): Boolean {
+        val labels = host.removeSuffix(".").split('.')
+        fun alnum(c: Char) = c in 'a'..'z' || c in 'A'..'Z' || c in '0'..'9'
+        val label = { l: String -> l.isNotEmpty() && alnum(l.first()) && alnum(l.last()) && l.all { alnum(it) || it == '-' } }
+        val lastOk = labels.size == 1 || labels.last().firstOrNull()?.let { it in 'a'..'z' || it in 'A'..'Z' } == true
+        return labels.all(label) && lastOk
     }
 }

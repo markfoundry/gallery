@@ -65,7 +65,17 @@ object AndroidJson {
             .map { File(it.protectionDomain.codeSource.location.toURI()) }
         val path = (System.getProperty("java.class.path").split(File.pathSeparator).map(::File) + anchors)
             .distinct().filterNot { it.name.startsWith("json-") && it.name.endsWith(".jar") }
-        return URLClassLoader((listOf(dir) + path).map { it.toURI().toURL() }.toTypedArray(), ClassLoader.getPlatformClassLoader())
+        return Shared((listOf(dir) + path).map { it.toURI().toURL() }.toTypedArray(), KotlinParsers::class.java.classLoader)
+    }
+
+    /**
+     * The Rust door (the package's ShareManifest.read and ShareLink.parse check addresses there), its bindings and JNA come from the tests' own loader: one library
+     * and one gate in the process, and none of them reads org.json.
+     */
+    private class Shared(urls: Array<java.net.URL>, private val tests: ClassLoader) : URLClassLoader(urls, ClassLoader.getPlatformClassLoader()) {
+        private val shared = listOf("com.markfoundry.gallery.backup.cloud.rust.", "com.markfoundry.sealedbucket.", "com.sun.jna.")
+
+        override fun loadClass(name: String, resolve: Boolean): Class<*> = if (shared.any(name::startsWith)) tests.loadClass(name) else super.loadClass(name, resolve)
     }
 }
 
