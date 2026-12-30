@@ -83,7 +83,7 @@ As landed (feat/rust-s2):
 Not ported (S2):
 
 - `SealedStore`'s per-object reads, writes and leases (and `SealedStoreTest`, `SavedCopiesTest`): `Store` has no write at an offset.
-  `LibraryCaches` counts, sweeps and clears the saved copies at index level only.
+  `LibraryCaches` counts, sweeps and clears the saved copies from the index and the files there (S4, review B).
 - `RepositoryLibraryTest`, and `RepositoryTest`'s run cases (S3's `back_up`).
 - `vault/RecoveryCode.kt` (Vault only); `CloudCrypto`'s GCM (S3, S5) and HKDF (inside `gcb_core`).
 - A Kotlin read of a Rust-written bucket: needs gradle.
@@ -592,7 +592,8 @@ Left, with the reason:
 - P3-6 (panics): see below.
 - P3-8, the rest: `load`'s parsed `Value` tree and `CloudCode::text`'s `String` are not wiped (`gcb_core::json` and the
   host's text); stack copies of `code.secret()`.
-- P3-10 (saved copies at index level): `SealedStore` per object is not ported (above). P3-11 (U+2028): an owner decision.
+- P3-10: S4 made `LibraryCaches` count a saved copy only with its data and map files, and remove files no index line names
+  (as Kotlin's `SealedStore.load`); the per-object store itself is not ported (above). P3-11 (U+2028): an owner decision.
 
 Panics in the shipped library. `rust/Cargo.toml`'s release profile is `panic = "abort"` (wasm, iOS, the host binary,
 `checks/toolchain.sh`). The Android library is built by `rust/build-libs.sh` (R1, `feat/rust-ffi`, `split/rust-wire`), which sets
