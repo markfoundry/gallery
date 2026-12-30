@@ -1,4 +1,6 @@
 //! CLOUD_BACKUP.md section 5: one file's metadata line, and an index segment (its first line, entries, damaged lines counted).
+//! A line holding a lone surrogate escape (`"\ud800"`) is damage here, counted and shown like any other damage, where the
+//! Kotlin reader kept it: no writer makes one (a writer puts characters as they are, and UTF-8 has no lone surrogate).
 
 use crate::json::{self, Value};
 use crate::{Error, Result};
