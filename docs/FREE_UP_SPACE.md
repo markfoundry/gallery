@@ -8,7 +8,7 @@ Paths are under `app/src/main/kotlin/com/markfoundry/gallery/` unless they start
 
 **Status.** The engine and the phone's side are in `freeup/`, with JVM unit tests on fakes, guard tests and a mutation pass
 (section 9). The screens are in `ui/freeup/` on branch `feat/freeup-ui` (section 13): the Free up space flow, Freed up, the
-Cleanup card, the Back up page row (for a drive backup only), the routes `freeup` and `freed` and the Settings search words. The
+Cleanup card, the Back up page row (for a drive backup, and since F1 a bucket: section 14), the routes `freeup` and `freed` and the Settings search words. The
 "Stop using" warnings are not built. Three unknowns were measured on the emulator (section 10). None of it has run against a real
 drive, a memory card or a Samsung phone (section 11). Round 2 (27 Dec, after the review: 1 P1, 8 P2, 12 P3) is in sections 2 to
 9 and listed with its interface changes in section 8.1; round 3 (27 Dec, after the second review: 1 P1, 6 P2 and P3s) likewise, its
@@ -614,7 +614,7 @@ cannot read and a batch read leaves out, as on the phone; a drive over `FakeDocu
 | one filter for the delete note (review 6 P3 7) | `FreeUpCountsTest.theNoteVouchesOnlyForRowsStillAsFreeUpSpaceLeftThem` (through `trashNote`); the service's use by `FreeUpGuardsTest.everyPermanentDeleteOfAnItemItMovedAsksWithWhenItsCopyWasChecked` only |
 | the viewer's Delete permanently | `TrashDeleteGuardTest.theViewersDeletePermanentlyTakesThePhotoOnlyWhileItIsStillInTheTrash` only (Compose wiring) |
 | a check held back by a waiting one (review 5 P3 11) | `FreeUpRulesTest.aCheckStartsOnlyUnderTheChoicesTheMoveWillUse` (`replacesCheck`); the wiring by `FreeUpGuardsTest.aCheckStartsOnlyWhenTheStoreKeepsItsChoices`, `aCheckThatFindsTheEngineHeldRunsAgainAndTheChoicesAreSavedOffTheMainThread` only |
-| 1, 2, 16 the cloud | not built here |
+| 1, 2, 16 the cloud | built by F1 (the bucket): its guards, tests and mutation table are in section 14 |
 
 Also: double start (`aSecondCheckWhileOneRunsDoesNothing`, `aSecondMoveWhileOneRunsAndAStoreThatCannotBeWrittenMoveNothing`,
 `recoveryWaitsForARunningJob`), the age floor and both dates (`theAgeIsNeverUnderSevenDays`,
@@ -1767,7 +1767,7 @@ through the cloud package's facade: a later switch of that engine to Rust change
 destination the refusal page is replaced by the flow; `FreeUpUi.bucket` gives the screens the words of `BucketText` (13.2).
 
 **The pieces.**
-- The package's half, `backup/cloud/library/CopyCheck.kt` (`Repository.copyCheck`, `copyCheckRefusal`): one read-only session that opens on an
+- The package's half, `backup/cloud/library/CopyCheck.kt` (`CopyCheck.of`, `CopyCheck.refusalOf`): one read-only session that opens on an
   unmetered network only, reads `repo.json` and `k`, then every index segment fetched now (no cache); `verify` (guards 3 to 6) and `look`.
 - `freeup/BucketCopies.kt`, the only Free up space file that names the cloud package (`BucketReadOnlyTest` holds that): the destination's
   stamp (`place`, from the saved secrets, no request), the probe for `refusal()` (marker and `k`, no index), and sessions (`open`) behind
@@ -1779,11 +1779,15 @@ destination the refusal page is replaced by the flow; `FreeUpUi.bucket` gives th
   (`BUCKET_LIST_DAMAGED`, kept on the page until Try again, as `NOT_CONNECTED` is).
 - Rules that differ from a drive's: no volume rules, no `COPY_JUST_WRITTEN` (a bucket's copy is not read back from the phone's memory), a
   file whose row is of another size or time is `CHANGED_SINCE_BACKUP`, an entry without a checksum is `NO_CHECKSUM`, "Back up again" is
-  not offered, and the Trash screen's permanent delete note does not look at the bucket.
+  not offered, and the Trash screen's permanent delete note does not look at the bucket: it says "They were verified against their
+  copies in your bucket on <date>. Your bucket is not looked at for this." (`FreeUpTrashNote.bucket`, never "Looking at" or "not
+  connected").
 - The move: a session of its own; before each batch the new segments and a `HEAD` of each object with the checked size and hash; after
   each batch the same look, and a photo whose copy is gone or changed is filed under `<move>/gone` (`FreeUpMover.goneBatchOf`). The journal
   counts them (`FreeUpSummary.copyGone`), so "Put them back" for exactly those (`FreeUpAction.PUT_BACK_GONE`) is offered on every page, after
-  a restart too, and the page does not invite emptying Trash while they stand.
+  a restart too, and the page does not invite emptying Trash while they stand. The Cleanup card says so too ("2 photos in Trash are no
+  longer in your bucket. Open to put them back."), and a put back's line for a deleted one says its only copy is "in your bucket, as last
+  verified".
 
 **Tests.** `CopyCheckTest` (cloudcore-jdk, 34), `BucketCopyReaderTest`, `BucketRulesTest`, `BucketMoverTest`, `BucketEndToEndTest` (the real
 session over a fake bucket on loopback, the real checker and mover over the fake library; the bucket sees GET and HEAD only),
