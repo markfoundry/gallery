@@ -9,6 +9,7 @@ import com.markfoundry.gallery.freeup.BucketCopies
 import com.markfoundry.gallery.freeup.CheckEnd
 import com.markfoundry.gallery.freeup.FreeUpOptions
 import com.markfoundry.gallery.freeup.FreeUpRefusal
+import com.markfoundry.gallery.freeup.FreeUpTrashText
 import com.markfoundry.gallery.freeup.FreeUpWhy
 import com.markfoundry.gallery.freeup.KeptReason
 import com.markfoundry.gallery.freeup.MoveEnd
@@ -291,12 +292,23 @@ object BucketText {
     fun freedOnlyCopy(checked: LongRange?, zone: ZoneId = ZoneId.systemDefault(), locale: Locale = Locale.getDefault(), notLookedAfter: Int = 0): String {
         val on = onDays(checked, zone, locale)
         // Some whose copy could not be looked at after their move: a past check is all that is said, never "they are in your bucket".
-        if (notLookedAfter > 0) {
-            val since = if (notLookedAfter == 1) "The copy of 1 of them could not be looked at after its move." else "The copies of ${n(notLookedAfter, locale)} of them could not be looked at after their move."
-            return "They were verified in your bucket$on. $since $RECOVERY_CODE"
-        }
+        if (notLookedAfter > 0) return "They were verified in your bucket$on. ${notLookedSince(notLookedAfter, locale)} $RECOVERY_CODE"
         return "They are in your bucket${if (on.isEmpty()) "" else ", verified$on"}. $RECOVERY_CODE"
     }
+
+    private fun notLookedSince(count: Int, locale: Locale): String =
+        if (count == 1) "The copy of 1 of them could not be looked at after its move." else "The copies of ${n(count, locale)} of them could not be looked at after their move."
+
+    /** Freed up's line for photos freed against the backup's bucket when it cannot be used now ([refusal], why): a past check there, and that. */
+    fun freedRefused(checked: LongRange?, refusal: FreeUpRefusal, zone: ZoneId = ZoneId.systemDefault(), locale: Locale = Locale.getDefault(), notLookedAfter: Int = 0): String =
+        listOfNotNull(
+            "They were verified in your bucket${onDays(checked, zone, locale)}.",
+            notLookedSince(notLookedAfter, locale).takeIf { notLookedAfter > 0 },
+            FreeUpTrashText.bucketCannotBeUsed(refusal),
+        ).joinToString(" ")
+
+    const val FREED_REFUSED_HOW =
+        "A photo still in Trash comes back with Restore in Trash. A photo already emptied from Trash comes back from the Cloud library once your bucket can be used again: pick it and use Restore."
 
     const val FREED_GONE_SECTION = "Not in your bucket"
 

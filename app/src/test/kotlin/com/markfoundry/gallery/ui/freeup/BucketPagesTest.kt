@@ -2,13 +2,16 @@ package com.markfoundry.gallery.ui.freeup
 
 import com.markfoundry.gallery.AppInfo
 import com.markfoundry.gallery.freeup.CheckEnd
+import com.markfoundry.gallery.freeup.FreeUpCounts
 import com.markfoundry.gallery.freeup.FreeUpDestination
 import com.markfoundry.gallery.freeup.FreeUpMover
+import com.markfoundry.gallery.freeup.FreeUpRecord
 import com.markfoundry.gallery.freeup.FreeUpRefusal
 import com.markfoundry.gallery.freeup.FreeUpWhy
 import com.markfoundry.gallery.freeup.KeptReason
 import com.markfoundry.gallery.freeup.MoveEnd
 import com.markfoundry.gallery.freeup.MoveResult
+import com.markfoundry.gallery.freeup.RefusedBucket
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -343,6 +346,39 @@ class BucketPagesTest {
         val line = unlooked.sections.single().onlyCopy
         assertTrue(line, line.startsWith("They were verified in your bucket on ") && line.contains("The copy of 1 of them could not be looked at after its move."))
         assertFalse(line.contains("They are in your bucket"))
+    }
+
+    @Test
+    fun freedUpForTheBackupsBucketThatCannotBeUsedNowSaysYourBucketAndThatItCannotBeUsed() {
+        val records = (1L..3L).map { record(it, target = bucket.target, stamp = bucket.stamp, verifiedAt = 1_799_000_000_000L).copy(lookedAfter = true) }
+        fun section(refused: RefusedBucket, of: List<FreeUpRecord> = records) = FreedList.page(of, null, "", UTC, US, refused).sections
+        // Consent off: still "your bucket", that it cannot be used now with the fix, and the Cloud library once it can be.
+        val off = section(RefusedBucket(bucket.target, FreeUpRefusal.BUCKET_NO_CONSENT)).single()
+        assertEquals("In your bucket", off.title)
+        assertTrue(off.onlyCopy, off.onlyCopy.startsWith("They were verified in your bucket on "))
+        assertTrue(off.onlyCopy, off.onlyCopy.endsWith(" Your bucket cannot be used now: cloud backup is not allowed. Allow this bucket in Back up photos."))
+        assertFalse(off.onlyCopy, off.onlyCopy.contains("no longer uses") || off.onlyCopy.contains("They are in"))
+        assertEquals(
+            "A photo still in Trash comes back with Restore in Trash. A photo already emptied from Trash comes back from the Cloud library once your bucket can be used again: pick it and use Restore.",
+            off.howToGetBack,
+        )
+        assertFalse(off.current)
+        assertTrue(off.months.flatMap { it.rows }.all { it.copy.isEmpty() && it.open == null })
+        // The saved key, a newer format, the place: where to see why.
+        val key = section(RefusedBucket(bucket.target, FreeUpRefusal.BUCKET_WRONG_KEY)).single()
+        assertTrue(key.onlyCopy, key.onlyCopy.endsWith(" Your bucket cannot be used now. Open Back up to see why."))
+        // One whose copy could not be looked at after its move: a past check, and that.
+        val unlooked = section(RefusedBucket(bucket.target, FreeUpRefusal.BUCKET_NO_CONSENT), records + record(6, target = bucket.target, stamp = bucket.stamp, verifiedAt = 1_799_000_000_000L)).single()
+        assertTrue(unlooked.onlyCopy, unlooked.onlyCopy.contains("The copy of 1 of them could not be looked at after its move."))
+        // First, before a drive's freed later; and a refused bucket they were not moved against is as with no backup.
+        val withDrive = section(RefusedBucket(bucket.target, FreeUpRefusal.BUCKET_NO_CONSENT), records + record(9, freedAt = 1_900_000_000_000L))
+        assertEquals("In your bucket", withDrive.first().title)
+        val other = section(RefusedBucket(FreeUpDestination.BUCKET_PREFIX + "s3.example.invalid/other/", FreeUpRefusal.BUCKET_NO_CONSENT)).single()
+        assertEquals(BucketText.FREED_OTHER_SECTION, other.title)
+        // The summary carries it to the screen, only when there is no destination.
+        val refused = RefusedBucket(bucket.target, FreeUpRefusal.BUCKET_NO_CONSENT)
+        assertEquals(refused, FreeUpCounts.summary(records, null, 0L, refused).refusedBucket)
+        assertEquals(null, FreeUpCounts.summary(records, bucket, 0L, refused).refusedBucket)
     }
 
     @Test

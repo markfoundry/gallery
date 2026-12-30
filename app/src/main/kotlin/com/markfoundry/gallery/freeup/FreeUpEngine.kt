@@ -306,6 +306,8 @@ data class FreeUpSummary(
     val copyGone: Int = 0,
     val goneBatches: List<String> = emptyList(),
     val notLookedAfter: Int = 0,
+    /** With no [destination]: the backup's bucket when it cannot be used now, whose photos are still "your bucket"'s. */
+    val refusedBucket: RefusedBucket? = null,
 )
 
 /**

@@ -238,7 +238,10 @@ internal class FreeUpService(private val app: Context) : FreeUpEngine {
 
     override fun checkState(): Flow<FreeUpCheckState> = FreeUpScheduler.state(app)
 
-    override suspend fun summary(): FreeUpSummary = withContext(Dispatchers.IO) { FreeUpCounts.summary(store.all(), destination().first, now) }
+    override suspend fun summary(): FreeUpSummary = withContext(Dispatchers.IO) {
+        val (dest, refused) = placeNow()
+        FreeUpCounts.summary(store.all(), dest, now, refused)
+    }
 
     /** The reader of [dest]'s copies when none is read: a drive's (it reads only when asked), or none for a bucket (its session is opened by [move]). */
     private fun readerOf(dest: FreeUpDestination): CopyReader = if (dest.isBucket) NoCopies(dest) else DriveCopies.reader(app, dest)

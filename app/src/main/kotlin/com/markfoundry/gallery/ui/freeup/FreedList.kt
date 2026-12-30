@@ -1,8 +1,11 @@
 package com.markfoundry.gallery.ui.freeup
 
+import com.markfoundry.gallery.freeup.FreeUpCounts
 import com.markfoundry.gallery.freeup.FreeUpDestination
 import com.markfoundry.gallery.freeup.FreeUpMover
 import com.markfoundry.gallery.freeup.FreeUpRecord
+import com.markfoundry.gallery.freeup.FreeUpRefusal
+import com.markfoundry.gallery.freeup.RefusedBucket
 import java.time.Instant
 import java.time.ZoneId
 import java.util.Locale
@@ -60,6 +63,7 @@ object FreedList {
     /**
      * The page: records are grouped by the drive they were freed against ([FreeUpRecord.target] and [FreeUpRecord.stamp]), the current
      * drive first, the others by their latest freeing. [driveName] is the current drive's name and is used for its records only.
+     * [refused]: the backup's bucket when it cannot be used now, whose photos are still "your bucket"'s (and first).
      */
     fun page(
         freed: List<FreeUpRecord>,
@@ -67,14 +71,19 @@ object FreedList {
         driveName: String,
         zone: ZoneId = ZoneId.systemDefault(),
         locale: Locale = Locale.getDefault(),
+        refused: RefusedBucket? = null,
     ): FreedPage {
         // A bucket's photos whose copy was not found after their move are a section of their own: never "in your bucket".
         val groups = freed.groupBy { Triple(it.target, it.stamp, isBucket(it) && FreeUpMover.isGoneBatch(it.batch)) }.values.sortedWith(
-            compareByDescending<List<FreeUpRecord>> { isCurrent(it.first(), destination) }.thenByDescending { g -> g.maxOf { it.freedAt } },
+            compareByDescending<List<FreeUpRecord>> { !FreeUpCounts.elsewhere(it.first(), destination, refused) }.thenByDescending { g -> g.maxOf { it.freedAt } },
         )
         val sections = groups.map { items ->
             val current = isCurrent(items.first(), destination)
-            if (isBucket(items.first())) return@map if (FreeUpMover.isGoneBatch(items.first().batch)) goneSection(items, zone, locale) else bucketSection(items, current, zone, locale)
+            if (isBucket(items.first())) {
+                if (FreeUpMover.isGoneBatch(items.first().batch)) return@map goneSection(items, zone, locale)
+                val refusedNow = refused?.refusal?.takeIf { !current && !FreeUpCounts.elsewhere(items.first(), destination, refused) }
+                return@map bucketSection(items, current, refusedNow, zone, locale)
+            }
             // The drive's name as the backup showed it when these were checked (their own record); a record from before names none, and
             // then only the drive that is the backup drive now is named, by its name now, and any other is "the drive they were backed up to".
             val name = nameOf(items) ?: driveName.takeIf { current }
@@ -99,13 +108,22 @@ object FreedList {
      * A bucket's part of Freed up: where they are and how to get one back (the Cloud library's Restore). Its rows name no copy: an object's
      * name in the bucket says nothing to a person, and no drive opens it.
      */
-    private fun bucketSection(items: List<FreeUpRecord>, current: Boolean, zone: ZoneId, locale: Locale): FreedSection = FreedSection(
+    private fun bucketSection(items: List<FreeUpRecord>, current: Boolean, refusedNow: FreeUpRefusal?, zone: ZoneId, locale: Locale): FreedSection = FreedSection(
         current = current,
         // A bucket or key the backup no longer uses: named as the one they were backed up to, with no way through the Cloud library.
-        title = if (current) BucketText.FREED_SECTION else BucketText.FREED_OTHER_SECTION,
+        // The backup's own that cannot be used now ([refusedNow], why): still "your bucket", and the Cloud library once it can be.
+        title = if (current || refusedNow != null) BucketText.FREED_SECTION else BucketText.FREED_OTHER_SECTION,
         line = FreeUpText.monthLine(items.size, items.sumOf { it.sizeBytes }, locale),
-        onlyCopy = if (current) BucketText.freedOnlyCopy(checked(items), zone, locale, notLookedAfter = items.count { !it.lookedAfter }) else BucketText.freedElsewhere(checked(items), zone, locale),
-        howToGetBack = if (current) BucketText.FREED_HOW_TO_GET_BACK else BucketText.FREED_OTHER_HOW,
+        onlyCopy = when {
+            current -> BucketText.freedOnlyCopy(checked(items), zone, locale, notLookedAfter = items.count { !it.lookedAfter })
+            refusedNow != null -> BucketText.freedRefused(checked(items), refusedNow, zone, locale, notLookedAfter = items.count { !it.lookedAfter })
+            else -> BucketText.freedElsewhere(checked(items), zone, locale)
+        },
+        howToGetBack = when {
+            current -> BucketText.FREED_HOW_TO_GET_BACK
+            refusedNow != null -> BucketText.FREED_REFUSED_HOW
+            else -> BucketText.FREED_OTHER_HOW
+        },
         months = months(items, zone, locale).map { m -> m.copy(rows = m.rows.map { it.copy(copy = "", open = null) }) },
     )
 

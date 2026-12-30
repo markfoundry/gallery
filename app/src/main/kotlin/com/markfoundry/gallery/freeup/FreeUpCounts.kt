@@ -2,14 +2,17 @@ package com.markfoundry.gallery.freeup
 
 /** The store counted for the screens (pure, so the counts are tests). Every count is of records, which are settled from MediaStore. */
 object FreeUpCounts {
-    /** The Ready, Result and card numbers for [destination] at [nowMs]: only what can really move counts as checked. */
-    fun summary(records: List<FreeUpRecord>, destination: FreeUpDestination?, nowMs: Long): FreeUpSummary {
+    /**
+     * The Ready, Result and card numbers for [destination] at [nowMs]: only what can really move counts as checked. [refused]: the
+     * backup's bucket when it cannot be used now (then there is no [destination]).
+     */
+    fun summary(records: List<FreeUpRecord>, destination: FreeUpDestination?, nowMs: Long, refused: RefusedBucket? = null): FreeUpSummary {
         // Said whatever the backup goes to now (none, another bucket, a drive): photos in Trash whose bucket copy was gone after their
         // move, with the batches that put exactly those back, and those whose copy has not been looked at since.
         val gone = records.filter { it.state == FreeUpState.IN_TRASH && FreeUpMover.isGoneBatch(it.batch) }
         val goneBatches = gone.map { it.batch }.distinct().sorted()
         val notLooked = AfterMoveLook.pending(records).size
-        if (destination == null) return FreeUpSummary(destination = null, copyGone = gone.size, goneBatches = goneBatches, notLookedAfter = notLooked)
+        if (destination == null) return FreeUpSummary(destination = null, copyGone = gone.size, goneBatches = goneBatches, notLookedAfter = notLooked, refusedBucket = refused)
         val here = records.filter { it.target == destination.target }
         val movable = FreeUpRules.batches(here, destination, nowMs).flatten()
         val noMatch = here.filter { it.state == FreeUpState.NO_MATCH && it.stamp == destination.stamp }
