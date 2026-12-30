@@ -14,11 +14,21 @@ import com.markfoundry.gallery.backup.cloud.CoreLog
 import com.markfoundry.gallery.backup.cloud.Destination
 import com.markfoundry.gallery.backup.cloud.Host
 import com.markfoundry.gallery.backup.cloud.JcaKit
+import com.markfoundry.gallery.backup.cloud.LibraryHost
+import com.markfoundry.gallery.backup.cloud.library.RestoreStatus
+import com.markfoundry.gallery.backup.cloud.library.RestoreWhy
+import com.markfoundry.gallery.backup.cloud.restore.FakeRestorePhone
+import com.markfoundry.gallery.backup.cloud.restore.RestoreJob
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import com.markfoundry.gallery.backup.cloud.Repository
 import com.markfoundry.gallery.backup.cloud.SecretWrap
 import com.markfoundry.gallery.backup.cloud.library.Link
 import com.markfoundry.gallery.net.BucketConsent
 import com.markfoundry.gallery.net.BucketGateway
+import com.markfoundry.gallery.net.BucketPolicy
 import com.markfoundry.gallery.net.BucketRequest
 import com.markfoundry.gallery.net.BucketTransport
 import com.markfoundry.gallery.net.FakeS3Server
@@ -131,6 +141,22 @@ class EngineRoundtripTest {
         }
         assertEquals(listOf(idHex), entries.map { it.id })
         assertArrayEquals(photo, openOriginal(master, id, server.objects.getValue(PREFIX + "o/" + idHex).bytes))
+
+        // Kotlin's restore of the Rust-written run, over the Kotlin gateway: its session checks the bucket's own list and the phone gets the bytes.
+        val phone = FakeRestorePhone()
+        val job = Repository(kotlinHost()) { to }.restore(LibraryHost({ Link.UNMETERED }, { phone }, MemoryLedger(), { "" }))
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        try {
+            // A second id the list does not name: missing, so the list Rust wrote is what Kotlin read.
+            assertTrue(job.begin(listOf(idHex to photo.size.toLong(), "f".repeat(64) to 10L), allowMetered = false) { phone })
+            val restored = (job.run(scope, { null }) as RestoreJob.Run.Ended).state
+            assertEquals(RestoreStatus.DONE, restored.status)
+            assertEquals(1, restored.restored)
+            assertEquals(mapOf(RestoreWhy.MISSING to 1), restored.failed)
+            assertArrayEquals(photo, phone.publishes.single())
+        } finally {
+            scope.cancel()
+        }
 
         assertTrue("every request signed as S3 checks it", server.requests.isNotEmpty() && server.requests.all { it.signatureOk })
         assertTrue("every request named the destination as its Host", server.requests.all { it.headers["host"] == HOST })
@@ -264,6 +290,13 @@ class EngineRoundtripTest {
     private fun assertCarriesNothingPrivate(thrown: Throwable?) {
         val text = thrown?.message.orEmpty()
         for (secret in listOf(PRIVATE_PATH, PRIVATE_WORD, "IllegalStateException", "EngineRoundtripTest")) assertTrue("$secret in: $text", secret !in text)
+    }
+
+    /** The same folders with the Kotlin package's doors (its own gateway signing for the destination's name), for Kotlin's reads of what Rust wrote. */
+    private fun kotlinHost(): Host {
+        val consent = BucketConsent { _, _ -> true }
+        val doors = BucketDoors { to, access -> BucketPolicy.forDestination(to.host, to.bucket)?.let { BucketGateway(it, Loopback(server.port, mutableSetOf()), consent, access, to.region) } }
+        return Host(File(dir, "keep"), File(dir, "cache-kotlin"), XorWrap, doors, consent, CoreLog.None)
     }
 
     private fun host(consent: BucketConsent = BucketConsent { _, _ -> true }) =
