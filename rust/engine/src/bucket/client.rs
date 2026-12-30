@@ -224,8 +224,10 @@ impl S3Client {
         format!("{}{name}", self.prefix)
     }
 
+    /// A call whose answer the host reads no more of than an XML answer's cap ([`MAX_XML`] and one byte): a listing, a HEAD, a PUT or
+    /// a DELETE never has the host hold a body without end. A read of an object sets its own cap ([`capped_at`]).
     fn call(&self, method: Method, name: Option<&str>, query: &[(&str, &str)], headers: &[(&str, &str)], body: Option<Vec<u8>>) -> Call {
-        let mut c = Call::new(method, name.map(|n| self.key(n)).as_deref());
+        let mut c = capped_at(Call::new(method, name.map(|n| self.key(n)).as_deref()), MAX_XML);
         c.query = query.iter().map(|(k, v)| ((*k).to_owned(), (*v).to_owned())).collect();
         c.headers = headers.iter().map(|(k, v)| Header::new(k, v)).collect();
         if let Some(b) = body {

@@ -108,3 +108,27 @@ fn a_listing_that_comes_round_to_a_token_it_gave_before_is_a_bad_answer_not_a_lo
     let client = S3Client::new(bucket.door(), "", Arc::new(ManualClock::new(bucket.now_ms())), Arc::new(NoLog), Cancel::new()).with_tries(1);
     assert_eq!(client.list("o/").map(|l| l.len()), Err(CloudError::BadAnswer("a listing that goes round")));
 }
+
+#[test]
+fn every_call_the_client_makes_caps_the_body_the_host_reads() {
+    let net = Net::new();
+    let client = net.client(net.wire.clone());
+    client.check_bucket().unwrap();
+    client.list_page("o/", 10, None).unwrap();
+    client.list("o/").unwrap();
+    client.list_uploads("").unwrap();
+    client.head("o/video").unwrap();
+    client.put("o/small", vec![1, 2, 3], &[]).unwrap();
+    client.delete("o/small").unwrap();
+    let id = client.create_upload("o/big", &[]).unwrap();
+    let part = client.put_part("o/big", &id, 1, vec![9; 1000]).unwrap();
+    assert_eq!(client.list_parts("o/big", &id).unwrap().len(), 1);
+    // The fake refuses a one-part upload this small; the call is still made, and that is what is checked.
+    let _ = client.complete_upload("o/big", &id, &[(1, part.etag.unwrap())]);
+    let other = client.create_upload("o/left", &[]).unwrap();
+    client.abort_upload("o/left", &other).unwrap();
+    let seen = net.wire.seen();
+    assert!(seen.len() >= 13, "{}", seen.len());
+    let open: Vec<String> = seen.iter().filter(|w| w.max_body != Some(8 * 1024 * 1024 + 1)).map(|w| format!("{:?} {}?{} {:?}", w.method, w.path, w.query, w.max_body)).collect();
+    assert!(open.is_empty(), "calls whose answer the host may read whole: {open:?}");
+}
