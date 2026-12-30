@@ -24,6 +24,7 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.getAndUpdate
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runInterruptible
@@ -119,7 +120,7 @@ sealed interface SendStep {
 
     /**
      * The reader needs a request and the phone is on mobile data, which this send was not allowed: asked with the most that would be fetched ([bytes]:
-     * the items not ready yet that are not this phone's own; what Saved copies keeps of them is not fetched). No request was made on mobile data.
+     * every item that is not this phone's own; what Saved copies keeps of them is not fetched). No request was made on mobile data.
      */
     data class AskMobileData(val bytes: Long) : SendStep
 
@@ -214,11 +215,13 @@ class CloudSendModel(
         val running = job
         job = null
         running?.cancel()
-        val now = _step.value
-        // At once, off the caller's thread: a photo's request in flight ends by itself (one window at most), and its bytes are then written nowhere.
-        val gone = listOfNotNull(working, (now as? SendStep.Ready)?.folder)
-        if (gone.isNotEmpty()) Thread({ gone.forEach(CloudSendFiles::delete) }, "cloud-send-cancel").apply { isDaemon = true }.start()
-        _step.value = end(now)
+        // The step this stop replaced, in one step: a Ready that a run sets at the same moment is either seen here (and deleted) or refused by [say].
+        val now = _step.getAndUpdate(end)
+        // Whole copies that were not handed over go before this returns (30 small folders at most): nothing can be offered from them after.
+        (now as? SendStep.Ready)?.let { CloudSendFiles.delete(it.folder) }
+        // What is being written goes at once, off the caller's thread: a photo's request in flight ends by itself (one window at most), and its
+        // bytes are then written nowhere.
+        working?.let { w -> Thread({ CloudSendFiles.delete(w) }, "cloud-send-cancel").apply { isDaemon = true }.start() }
     }
 
     /** What a run says: never over a stop (a progress line or an end that comes in after it changes nothing). */
@@ -255,8 +258,11 @@ class CloudSendModel(
     private suspend fun run(allowMetered: Boolean): SendStep {
         val items = choice.items
         if (items.isEmpty()) return SendStep.Said(CloudSendText.nothing(choice))
-        if (items.size > limit.items || choice.bytes > limit.bytes) return SendStep.Said(CloudSendText.overLimit(choice, limit))
-        if (!allowMetered) for (item in items) originals.onPhone(item.id)?.let { onPhone[item.id] = it }
+        // No request: asked of the phone only. (Past the limit nothing is sent, so no more are asked than can tell one item from many.)
+        if (!allowMetered) for (item in items.take(limit.items + 1)) originals.onPhone(item.id)?.let { onPhone[item.id] = it }
+        if (items.size > limit.items || choice.bytes > limit.bytes) {
+            return SendStep.Said(CloudSendText.overLimit(choice, limit, onPhone = items.size == 1 && onPhone.containsKey(items[0].id)))
+        }
         val need = choice.bytes + limit.reserveBytes - withContext(io) { phone.freeBytes() }
         if (need > 0) return SendStep.Said(CloudSendText.noRoom(need, items.size))
         return make(items, allowMetered)
@@ -292,9 +298,11 @@ class CloudSendModel(
                 try {
                     fetch(item, file, allowMetered, progress)
                 } catch (e: SendFailure) {
-                    // The reader refuses before a request on mobile data: what is ready so far came with no request. The question, with the rest.
-                    if (e.why != OpenWhy.NEEDS_METERED || allowMetered) throw e
-                    throw NeedsMobileData(items.drop(n).filter { !onPhone.containsKey(it.id) }.sumOf { it.sizeBytes })
+                    // The reader refuses a request on mobile data before it is made. "Send anyway" starts the send again from its first item (an
+                    // earlier one may have been fetched on Wi-Fi a moment ago), so the question counts every item that is not this phone's own:
+                    // the most that can be fetched. What Saved copies keeps of them is not, hence "Up to".
+                    if (e.why != OpenWhy.NEEDS_METERED) throw e
+                    throw NeedsMobileData(items.filter { !onPhone.containsKey(it.id) }.sumOf { it.sizeBytes })
                 }
                 if (phone.stripLocation) went += withContext(io) { SharePreparer.stripCopy(file) { phone.platformSaysNoLocation(it, item.isVideo) } } to item.isVideo
                 made += SentFile(file, mime, item.isVideo)

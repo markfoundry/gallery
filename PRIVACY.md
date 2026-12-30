@@ -180,7 +180,7 @@ Making a link reads the headers of the chosen files from the bucket, then writes
 
 | File | Folder | What it holds |
 |---|---|---|
-| `share` | cache | Copies made to share without location, or a cut-out PNG, or the log file, or what Send from the cloud backup got ready, decrypted; any over a day old is removed at the next share and the next time you open the app, and Clear log removes the log's |
+| `share` | cache | Copies made to share without location, or a cut-out PNG, or the log file, or what Send from the cloud backup got ready, decrypted; any over a day old is removed the next time you open the app, and Clear log removes the log's |
 | `motion` | cache | Motion Photo clips while they play, only the latest few |
 | `edit-save-*` | cache | An edit while it is saved, as a copy or over the original |
 | `originals` | no_backup | Exact copies of originals you replaced, or wrote a date or location change into, so Undo can put them back. Each is deleted after an hour, at the next start, or once a date change has checked out |

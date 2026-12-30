@@ -32,6 +32,11 @@ class CloudSendTextTest {
             CloudSendText.overLimit(SendChoice(listOf(SendItem(testId(1), true, 600_000_000))), CLOUD_SEND_LIMIT, uk),
         )
         assertTrue(CloudSendText.overLimit(SendChoice(listOf(SendItem(testId(1), false, 600_000_000))), CLOUD_SEND_LIMIT, uk).contains("this photo is 600 MB"))
+        // A file that is on this phone already has nothing to restore.
+        assertEquals(
+            "One send takes up to 500 MB, and this video is 600 MB. It is on this phone: share it from Photos.",
+            CloudSendText.overLimit(SendChoice(listOf(SendItem(testId(1), true, 600_000_000))), CLOUD_SEND_LIMIT, uk, onPhone = true),
+        )
     }
 
     @Test
@@ -44,7 +49,7 @@ class CloudSendTextTest {
         assertEquals(CloudSendText.DAMAGED_MANY, say(OpenWhy.DAMAGED, count = 2))
         assertEquals(CloudSendText.MISSING_ONE, say(OpenWhy.MISSING))
         assertEquals(CloudSendText.MISSING_MANY, say(OpenWhy.MISSING, count = 2))
-        assertEquals(CloudSendText.MOBILE_NOT_ALLOWED, say(OpenWhy.NEEDS_METERED))
+        assertEquals("never said (the model asks the question): the plain refusal, so the answer is whole", CloudSendText.REFUSED, say(OpenWhy.NEEDS_METERED))
         assertEquals(CloudSendText.LEFT, say(OpenWhy.CLOSED))
         assertEquals(CloudSendText.REFUSED, say(OpenWhy.REFUSED))
         assertEquals(CloudSendText.WRONG_CODE, say(OpenWhy.REFUSED, CloudWhy.WRONG_CODE))
@@ -57,7 +62,9 @@ class CloudSendTextTest {
             assertTrue(text, text.endsWith(CloudSendText.NOTHING_SENT))
             assertFalse(text, text.contains(".."))
         }
-        assertEquals("no two reasons of the reader share a sentence", OpenWhy.entries.size, OpenWhy.entries.map { say(it) }.toSet().size)
+        val said = OpenWhy.entries - OpenWhy.NEEDS_METERED
+        assertEquals("no two reasons of the reader share a sentence", said.size, said.map { say(it) }.toSet().size)
+        assertEquals("The app left the screen before the share sheet opened. Nothing was sent.", CloudSendText.LEFT)
     }
 
     @Test
@@ -132,6 +139,13 @@ class CloudSendTextTest {
         }
     }
 
+    /** The original is asked for only when photo locations may be read; otherwise the address goes as it is. */
+    @Test
+    fun aFileToShareIsReadAsTheOriginalOnlyWithLocationAccess() {
+        assertEquals("original:content://x/1", ShareOut.readUri(true, "content://x/1") { "original:$it" })
+        assertEquals("content://x/1", ShareOut.readUri(false, "content://x/1") { "original:$it" })
+    }
+
     /** Settings > Privacy lists both folders a send uses, where they are, that they hold decrypted copies and when those go. */
     @Test
     fun thePrivacyReportListsTheCopiesOfASendAndWhenTheyGo() {
@@ -143,6 +157,7 @@ class CloudSendTextTest {
         val share = rows.getValue(CloudSendFiles.SHARE_DIR)
         assertEquals(PrivacyReport.Folder.CACHE, share.folder)
         for (word in listOf("Send from the cloud backup", "decrypted", "over a day old", "the next time you open the app")) assertTrue(word, share.what.contains(word))
+        assertFalse("a share from Photos does not always clean the folder", share.what.contains("next share"))
         val words = File("../docs/CLOUD_SEND.md").readText().substringAfter("## Words for sign-off").replace(Regex("""\s+"""), " ")
         assertTrue(words.contains(work.what))
         assertTrue(words.contains(share.what))
@@ -161,7 +176,7 @@ class CloudSendTextTest {
         val out = code("actions/ShareOut.kt")
         for (needed in listOf(
             "Intent.ACTION_SEND_MULTIPLE", "Intent.ACTION_SEND", "Intent.EXTRA_STREAM", "addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)",
-            "clipData = clipOf(uris, { ClipData.newUri(context.contentResolver, null, it) }) { clip, uri -> clip.addItem(ClipData.Item(uri)) }",
+            "clipData = clipOf(uris, { ClipData.newUri(context.contentResolver, null, it) }) { clip, uri -> clip.addItem(context.contentResolver, ClipData.Item(uri)) }",
         )) assertTrue(needed, out.contains(needed))
         // The phone's own file is read as a share from Photos reads it: the original bytes, location and all.
         assertTrue(code("ui/cloudlib/CloudSendSheet.kt").contains("openInputStream(ShareOut.readUri(app, Uri.parse(uri)))"))
@@ -171,7 +186,10 @@ class CloudSendTextTest {
         // Leaving the app stops a send, and the share sheet opens only over what the model hands over at that moment.
         val sheet = code("ui/cloudlib/CloudSendSheet.kt")
         assertTrue(sheet.contains("LifecycleEventEffect(Lifecycle.Event.ON_STOP) { model.left() }"))
-        assertTrue(sheet.contains("val ready = model.handOver() ?: return@LaunchedEffect\n        if (openSendSheet(context, ready)) {"))
+        // And only from a resumed activity: one paused on its way out waits, and finds the send ended.
+        assertTrue(sheet.contains("lifecycle.withResumed {\n            val ready = model.handOver() ?: return@withResumed\n            if (openSendSheet(context, ready)) {"))
+        assertEquals("the model is asked in that one place", 1, sheet.split("handOver()").size - 1)
+        assertTrue(code("actions/ShareOut.kt").contains("readUri(context.checkSelfPermission(Manifest.permission.ACCESS_MEDIA_LOCATION) == PackageManager.PERMISSION_GRANTED, uri, MediaStore::setRequireOriginal)"))
         assertEquals("the one place the share sheet is opened from", 2, sheet.split("openSendSheet(").size - 1)
         assertTrue(code("ui/cloudlib/CloudSendSheet.kt").contains("ShareOut.chooser(context, uris, CloudSendFiles.mimeOf(ready.files), ready.note)"))
         assertTrue(code("actions/MediaActions.kt").contains("ShareOut.chooser("))

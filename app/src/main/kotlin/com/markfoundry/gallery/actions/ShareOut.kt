@@ -32,7 +32,10 @@ internal object ShareOut {
      * hands out a copy with the location taken out, whatever "Remove location when sharing" says), else the address as it is.
      */
     fun readUri(context: Context, uri: Uri): Uri =
-        if (context.checkSelfPermission(Manifest.permission.ACCESS_MEDIA_LOCATION) == PackageManager.PERMISSION_GRANTED) MediaStore.setRequireOriginal(uri) else uri
+        readUri(context.checkSelfPermission(Manifest.permission.ACCESS_MEDIA_LOCATION) == PackageManager.PERMISSION_GRANTED, uri, MediaStore::setRequireOriginal)
+
+    /** The rule of [readUri] with no Android type: the [original] of [uri] only when photo locations may be read ([granted]). */
+    fun <T> readUri(granted: Boolean, uri: T, original: (T) -> T): T = if (granted) original(uri) else uri
 
     /**
      * One clip that holds every one of [items]: the first makes it ([first]), each of the others is added ([add]). No Android type, so a test can
@@ -42,7 +45,7 @@ internal object ShareOut {
 
     /**
      * The chooser over [uris] of [mime]: one item is a plain send, several a multiple one. The read grant is the flag over the intent's clip, and
-     * the clip names every address. The platform would make the same clip from the stream extra when the activity starts; it is set here so the
+     * the clip names every address and, added through the resolver, every type (photos and a video). The platform would make the same clip from the stream extra when the activity starts; it is set here so the
      * grant does not rest on that.
      */
     fun chooser(context: Context, uris: List<Uri>, mime: String, title: String?): Intent {
@@ -50,7 +53,7 @@ internal object ShareOut {
         val send = Intent(if (single) Intent.ACTION_SEND else Intent.ACTION_SEND_MULTIPLE).apply {
             type = mime
             if (single) putExtra(Intent.EXTRA_STREAM, uris[0]) else putParcelableArrayListExtra(Intent.EXTRA_STREAM, ArrayList(uris))
-            clipData = clipOf(uris, { ClipData.newUri(context.contentResolver, null, it) }) { clip, uri -> clip.addItem(ClipData.Item(uri)) }
+            clipData = clipOf(uris, { ClipData.newUri(context.contentResolver, null, it) }) { clip, uri -> clip.addItem(context.contentResolver, ClipData.Item(uri)) }
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }
         return Intent.createChooser(send, title)

@@ -259,7 +259,7 @@ internal fun storedSummary(group: PrivacyReport.StoreGroup): String = when (grou
             "backup folders, and where the cloud backup goes (never its keys)"
     PrivacyReport.StoreGroup.TEMPORARY ->
         "Copies and notes kept while a share, an edit, a conversion or a backup is under way, or so Undo can put a change back. " +
-            "Most are removed when the work is done. Some stay longer, such as a shared copy until a later share, or the next time you open the app, removes it (once it is a day old), an original " +
+            "Most are removed when the work is done. Some stay longer, such as a shared copy until the next time you open the app once it is a day old, an original " +
             "kept for Undo until its change can be settled, or 30 days when the photo cannot be read, the cloud backup's notes for as long as it runs, and the " +
             "cloud library's saved copies of what you opened, still encrypted, until you next open the app a day (or a week) after you last opened them"
     else -> (storedItems(group).map { it.what } + listOfNotNull(PrivacyReport.groupNote(group))).joinToString(". ")

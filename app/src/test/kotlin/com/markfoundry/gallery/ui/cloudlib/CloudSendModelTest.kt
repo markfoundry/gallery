@@ -336,7 +336,8 @@ class CloudSendModelTest {
         val phone = Phone()
         val m = model(opener, phone, listOf(item(1), item(2), item(3)))
         m.start()
-        assertEquals("the first came from Saved copies with no request: only the rest is in the question", SendStep.AskMobileData(6_000), settled(m))
+        assertEquals("the most that can be fetched: what is saved is not known here, so the words are Up to", SendStep.AskMobileData(9_000), settled(m))
+        assertEquals("the saved one came with no request; the next was refused before one", listOf(testId(1) to false, testId(2) to false), opener.asked.toList())
         nothingLeft(phone)
         opener.saved += listOf(testId(2), testId(3))
         val all = model(opener, phone, listOf(item(1), item(2), item(3)))
@@ -366,16 +367,37 @@ class CloudSendModelTest {
     }
 
     @Test
-    fun aRefusalAfterMobileDataWasAllowedIsSaidAsItIs() {
-        val opener = Opener().apply { photos[testId(1)] = OpenResult.Failed(OpenWhy.NEEDS_METERED) }
-        opener.metered = true
-        val phone = Phone()
-        val m = model(opener, phone, listOf(item(1)))
+    fun aNetworkThatBecameMobileDataMidWayAsksForEveryItemThatIsNotOnThePhone() {
+        val opener = Opener().apply {
+            photos[testId(1)] = OpenResult.InMemory(bytesOf(1))
+            photos[testId(2)] = OpenResult.InMemory(bytesOf(2))
+            photos[testId(3)] = OpenResult.InMemory(bytesOf(3))
+            phone[testId(3)] = "content://media/3"
+            // The first is fetched on Wi-Fi; the phone is on mobile data by the second.
+            beforePhoto = { id -> if (id == testId(2)) metered = true }
+        }
+        val phone = Phone().apply { phoneFiles["content://media/3"] = bytesOf(3) }
+        val m = model(opener, phone, listOf(item(1), item(2), item(3)))
         m.start()
-        assertTrue(settled(m) is SendStep.AskMobileData)
-        m.sendOnMobileData()
-        assertEquals(SendStep.Said(CloudSendText.MOBILE_NOT_ALLOWED), settled(m))
+        // "Send anyway" starts again at the first item, which may then be fetched on mobile data too: it is in the "Up to".
+        assertEquals(SendStep.AskMobileData(6_000), settled(m))
         nothingLeft(phone)
+        m.sendOnMobileData()
+        assertTrue(settled(m) is SendStep.Ready)
+        assertEquals(listOf(testId(1) to false, testId(2) to false, testId(1) to true, testId(2) to true), opener.asked.toList())
+    }
+
+    @Test
+    fun oneItemOverTheSizeThatIsOnThisPhoneIsNotToldToRestoreIt() {
+        val limit = SendLimit(items = 30, bytes = 1_000, reserveBytes = 0)
+        val opener = Opener().apply { phone[testId(1)] = "content://media/1" }
+        val here = model(opener, Phone(), listOf(item(1)), limit)
+        here.start()
+        assertEquals(SendStep.Said(CloudSendText.overLimit(SendChoice(listOf(item(1))), limit, onPhone = true)), settled(here))
+        val away = model(opener, Phone(), listOf(item(2)), limit)
+        away.start()
+        assertEquals(SendStep.Said(CloudSendText.overLimit(SendChoice(listOf(item(2))), limit, onPhone = false)), settled(away))
+        assertTrue(opener.asked.isEmpty())
     }
 
     // ------------------------------------------------------------------------------------------------------------- the app leaves the screen
@@ -441,6 +463,7 @@ class CloudSendModelTest {
         assertTrue(settled(m) is SendStep.Ready)
         // The app is back: the sheet draws the reason, and there is nothing to open a share sheet over.
         m.left()
+        assertTrue("the whole copies are gone before the stop returns, not a moment later", filesUnder(phone.shareDir).isEmpty())
         assertEquals(SendStep.Said(CloudSendText.LEFT), m.step.value)
         assertNull("no share sheet on return", m.handOver())
         nothingLeft(phone)

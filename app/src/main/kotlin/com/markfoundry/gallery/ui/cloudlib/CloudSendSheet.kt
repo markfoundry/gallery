@@ -34,7 +34,9 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.withResumed
 import com.markfoundry.gallery.actions.ShareOut
 import com.markfoundry.gallery.log.Log
 import com.markfoundry.gallery.ui.components.dot.LinearProgressIndicator
@@ -98,18 +100,23 @@ fun CloudSendSheet(library: CloudLibrary, choice: SendChoice, stripLocation: Boo
     // The app left the screen (Home, another app, the screen off): the send stops and its copies go, unless the share sheet has them already.
     // A page that was shown is covered again by the time the app is back, so nothing made meanwhile may be offered then.
     LifecycleEventEffect(Lifecycle.Event.ON_STOP) { model.left() }
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
     LaunchedEffect(step) {
         if (step !is SendStep.Ready) return@LaunchedEffect
-        // Asked of the model at the moment of the hand-over, not of the step drawn: null when the app left meanwhile.
-        val ready = model.handOver() ?: return@LaunchedEffect
-        if (openSendSheet(context, ready)) {
-            // A toast shows over the share sheet, where the sheet's own words would be hidden.
-            val said = listOfNotNull(ready.note, choice.privateLeftOut.takeIf { it > 0 }?.let(CloudSendText::privateLeftOut))
-            if (said.isNotEmpty()) Toast.makeText(context, said.joinToString(". "), Toast.LENGTH_LONG).show()
-            onSent()
-            onDismiss()
-        } else {
-            model.notTaken()
+        // Only from a resumed activity: one that is paused on its way out (the step is still collected until it stops) waits here, and when
+        // the pause ends in a stop the model has ended the send by the time this runs, so there is nothing to hand over. The model is asked at
+        // that moment, not the step drawn.
+        lifecycle.withResumed {
+            val ready = model.handOver() ?: return@withResumed
+            if (openSendSheet(context, ready)) {
+                // A toast shows over the share sheet, where the sheet's own words would be hidden.
+                val said = listOfNotNull(ready.note, choice.privateLeftOut.takeIf { it > 0 }?.let(CloudSendText::privateLeftOut))
+                if (said.isNotEmpty()) Toast.makeText(context, said.joinToString(". "), Toast.LENGTH_LONG).show()
+                onSent()
+                onDismiss()
+            } else {
+                model.notTaken()
+            }
         }
     }
     val working = step is SendStep.Getting

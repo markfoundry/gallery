@@ -18,8 +18,7 @@ object CloudSendText {
     const val OFFLINE_ONE = "The phone is offline. Connect to the internet to send this. $NOTHING_SENT"
     const val OFFLINE_MANY = "The phone is offline. Connect to the internet to send these. $NOTHING_SENT"
     const val UNREACHABLE = "Could not reach the bucket. $NOTHING_SENT"
-    const val MOBILE_NOT_ALLOWED = "Mobile data was not allowed for this send. $NOTHING_SENT"
-    const val LEFT = "The app left the screen before this was ready. $NOTHING_SENT"
+    const val LEFT = "The app left the screen before the share sheet opened. $NOTHING_SENT"
     const val REFUSED = "The bucket cannot be used now. Open Back up to see why. $NOTHING_SENT"
     const val WRONG_CODE = "This does not open with the recovery code on this phone: the bucket holds another backup. $NOTHING_SENT"
     const val DAMAGED_ONE = "This copy does not pass its check. It may be damaged, or not from this backup. $NOTHING_SENT"
@@ -70,10 +69,12 @@ object CloudSendText {
      * Over the limit of one send: nothing is fetched. The numbers are what the send would hold (private and missing items are left out before
      * it is counted, so it is not called what was chosen). One item over the size has nothing fewer to choose: it is restored and shared from Photos.
      */
-    fun overLimit(choice: SendChoice, limit: SendLimit, locale: Locale = Locale.getDefault()): String {
+    fun overLimit(choice: SendChoice, limit: SendLimit, locale: Locale = Locale.getDefault(), onPhone: Boolean = false): String {
         val one = choice.items.singleOrNull()
         return if (one != null) {
-            "One send takes up to ${SizeFormat.bytes(limit.bytes, locale)}, and this ${if (one.isVideo) "video" else "photo"} is ${SizeFormat.bytes(one.sizeBytes, locale)}. Restore it to this phone and share it from there."
+            // [onPhone]: the same file is on this phone already, so there is nothing to restore.
+            "One send takes up to ${SizeFormat.bytes(limit.bytes, locale)}, and this ${if (one.isVideo) "video" else "photo"} is ${SizeFormat.bytes(one.sizeBytes, locale)}. " +
+                if (onPhone) "It is on this phone: share it from Photos." else "Restore it to this phone and share it from there."
         } else {
             "One send takes up to ${limit.items} items and ${SizeFormat.bytes(limit.bytes, locale)}. This one would be ${choice.items.size} items, ${SizeFormat.bytes(choice.bytes, locale)}. Choose fewer and send again."
         }
@@ -104,8 +105,8 @@ object CloudSendText {
     /** [count]: how many items it was making ready. */
     fun failed(why: OpenWhy, refused: CloudWhy?, needBytes: Long, count: Int, locale: Locale = Locale.getDefault()): String = when (why) {
         OpenWhy.OFFLINE -> if (count == 1) OFFLINE_ONE else OFFLINE_MANY
-        // The model asks the mobile data question for this one; here only if the reader refuses after the answer was yes.
-        OpenWhy.NEEDS_METERED -> MOBILE_NOT_ALLOWED
+        // Never said: the model asks the mobile data question for this one ([SendStep.AskMobileData]). Here so the answer is whole.
+        OpenWhy.NEEDS_METERED -> REFUSED
         OpenWhy.UNREACHABLE -> UNREACHABLE
         OpenWhy.DAMAGED -> if (count == 1) DAMAGED_ONE else DAMAGED_MANY
         OpenWhy.MISSING -> if (count == 1) MISSING_ONE else MISSING_MANY

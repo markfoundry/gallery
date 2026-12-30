@@ -157,8 +157,8 @@ class CloudSendReadOnlyTest {
         assertTrue(send(listOf(saved.entry.id)) is SendStep.Ready)
         link = Link.METERED
         val gets = originalGets()
-        // The saved one first: it comes with no request, so only the other is in the question.
-        assertEquals(SendStep.AskMobileData(5_000), send(listOf(saved.entry.id, fresh.entry.id)))
+        // The saved one comes with no request; the question is the most that can be fetched (it cannot know what is saved).
+        assertEquals(SendStep.AskMobileData(75_000), send(listOf(saved.entry.id, fresh.entry.id)))
         assertEquals("no request of an original on mobile data before the answer", gets, originalGets())
         assertTrue("a send of what is saved asks nothing", send(listOf(saved.entry.id)) is SendStep.Ready)
         assertEquals(gets, originalGets())
