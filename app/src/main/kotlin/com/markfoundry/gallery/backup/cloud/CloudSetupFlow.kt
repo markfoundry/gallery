@@ -410,7 +410,7 @@ class CloudSetupFlow(
          */
         val KEY_STORE_FAILED = Finished.Problem(
             "Could not keep the key on this phone",
-            "This phone's key store did not answer. Restart the phone and set up again. The recovery code you wrote down opens this backup. The backup that was running was stopped: Back up now starts it again.",
+            "This phone's key store did not answer, so the key was not kept. Restarting the phone may help. If it does not, this phone cannot keep a backup key for now. The recovery code you wrote down opens this backup, here later or on another phone. The backup that was running was stopped: Back up now starts it again.",
         )
 
         /** The words for a keep that failed with [e]: the key store's own failure is told from a file that could not be written. */

@@ -498,7 +498,8 @@ class CloudSetupFlowTest {
         val r = flow.finishNew(pending, pending.code.lastFour) as CloudSetupFlow.Finished.Problem
         assertEquals(CloudSetupFlow.KEY_STORE_FAILED, r)
         assertFalse("freeing space does not mend a key store", "space" in r.body)
-        assertTrue(r.body, "Restart the phone" in r.body)
+        assertTrue(r.body, "Restarting the phone may help" in r.body)
+        assertFalse("a key that stays unreadable fails every setup: the words never promise that setting up again works", "set up again" in r.body)
         assertTrue("the words for a disk that is full stay about space", "Free up some space" in CloudSetupFlow.COULD_NOT_KEEP.body)
         assertEquals(CloudSetupFlow.COULD_NOT_KEEP, CloudSetupFlow.couldNotKeep(java.io.IOException("could not save the secrets")))
         assertEquals(CloudSetupFlow.KEY_STORE_FAILED, CloudSetupFlow.couldNotKeep(java.io.IOException("could not seal", java.security.KeyStoreException("unreadable"))))

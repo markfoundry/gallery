@@ -15,7 +15,9 @@ words that are new (for the owner to sign off), and what was decided. The recove
 4. When such files were found the banner says how many, and that the next backup adds them to the list. The next backup run does that
    in its own check, which that finding makes due at once instead of within a week.
 5. When the comparison could not be finished (no network, mobile data not allowed, the bucket stopped answering, more files than one visit
-   reads) the banner says so with Try again, the footer says "listed so far" and no total. When another try would read the same files again
+   reads) the banner says so with Try again, the footer says "listed so far" and no total. **With no item to show, "Nothing in the bucket yet" is
+   said only when the bucket's own files were compared, none is left out and no part of the list is unread**; otherwise the page says "No
+   items to show yet" with the banner's words and its Try again, and "Checking your library" while the comparison goes on. When another try would read the same files again
    (more than 20,000 files in no part of the list, or no room on the phone to keep what was read) there is no Try again, and the banner
    says the next backups add them.
 6. A part of the list that cannot be read is said only while a file may be missing with it. Once every file of the bucket is on the screen,
@@ -38,6 +40,7 @@ bucket any more" only when the bucket was listed to its end and does not hold it
 | Cloud library, banner with no Try again, files that another visit would not show either (one) | 1 item in your bucket is not shown here yet. It is not gone. The next backups add it to the list. |
 | The same, several | 310 items in your bucket are not shown here yet. They are not gone. The next backups add them to the list. |
 | Cloud library, banner with Try again, the comparison could not be finished | Could not check everything in your bucket. Some items may be missing here; they are not gone. |
+| Cloud library, no item to show and the bucket not known to be empty, title (the text under it is the banner's own words, with Try again when the banner has it) | No items to show yet |
 | Cloud library, footer while the list is not known to be whole | 31 items, 48.4 MB listed so far. |
 
 Words that did not change and now show in fewer cases: "Part of the list cannot be read ..." (only while a file may be missing with it).
@@ -80,9 +83,9 @@ Nothing is changed in the strings that already existed (Show the recovery code r
 | Field label | Last 4 characters or all of the code |
 | Buttons | Check, and Cancel (existing word) |
 | Wrong answer, under the field | That is not the recovery code. Look at your copy again. |
-| No code on the phone to compare with, under the field | The recovery code saved on this phone cannot be read, so it cannot be checked here. To check your copy, set up the backup again with Change and type the whole code. |
+| No code on the phone to compare with, under the field | The recovery code saved on this phone cannot be read, so it cannot be checked here. Keep the copy you wrote down safe. Setting the backup up again with the whole code checks it, once this phone can keep a key again. |
 | Setup, the phone's key store did not answer (`CloudSetupFlow.KEY_STORE_FAILED`), title | Could not keep the key on this phone |
-| The same, body | This phone's key store did not answer. Restart the phone and set up again. The recovery code you wrote down opens this backup. The backup that was running was stopped: Back up now starts it again. |
+| The same, body | This phone's key store did not answer, so the key was not kept. Restarting the phone may help. If it does not, this phone cannot keep a backup key for now. The recovery code you wrote down opens this backup, here later or on another phone. The backup that was running was stopped: Back up now starts it again. |
 
 On a phone with no screen lock the check opens straight at the dialog (no prompt). Showing the code there still says the existing "Set a screen lock on this phone to see the recovery code again."
 
@@ -138,7 +141,7 @@ Keep this sheet private. Anyone who has it and a key for the bucket can open the
 ## 5. Not seen
 
 No screen was looked at on a phone for this. The states have debug scenarios in `DemoCloudLibrary` (`ready-checking`, `ready-repairing`,
-`ready-not-shown`, `ready-not-shown-for-now`, `ready-could-not-check`, `ready-gaps-whole`).
+`ready-not-shown`, `ready-not-shown-for-now`, `ready-could-not-check`, `ready-gaps-whole`, `empty-not-read`).
 
 ## 6. Still open (for the owner)
 
@@ -147,7 +150,12 @@ No screen was looked at on a phone for this. The states have debug scenarios in 
   shown. Only the Android app has the new rules.
 - **Read-back is off** (section 3): a second upload after a lost part of the list is back, by choice, until the copy check accepts it.
 - **Free up space after a lost middle part** stays paused (section 3). Its words are on its own branch and were not changed here.
-- **A key that is there and cannot be read** fails every setup, now with its own words. Stop using removes the file, never the key.
+- **A key that is there and cannot be read** fails every setup, now with its own words, which no longer promise that setting up again
+  works. Stop using removes the file, never the key. What mends such a key on a real phone is not known here.
+- **A file in the bucket whose length is not the one its listing gave** is left alone and does not keep the list "not complete", as a
+  file that does not open: nothing could restore it. The other way: count it as not shown, for ever.
+- **More than 2,000 files under `o/` that are not this backup's**, sorting before its own, would hide its own unlisted files from every
+  visit (LIBRARY_CHECK.md section 7). No bucket the app wrote is like that.
 - **The reminder card after the phone's key was lost** stays until the backup is set up again with the whole code (the words now say so).
 - **Save as a file after the app was killed behind the picker** leaves an empty file (it is removed when the place allows it): the
   picker's result comes back to a dialog that is not rebuilt. Moving the picker to the page was not done.
