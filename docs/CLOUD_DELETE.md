@@ -4,7 +4,7 @@ Written 30 Dec 2026 (branch `feat/delete-spec`), revised the same night after a 
 The format 2 readers (the viewer, the iPhone core, Rust) are being built on their own branches; none is on the trunk yet, and nothing that writes a tombstone is built.
 Free up space for the bucket (F1, section 11) is built on branch `feat/free-up-bucket`, in Kotlin through the cloud package's facade (`CopyCheck`), against today's version 1
 index: it writes nothing to the bucket, reads no tombstone and pauses on any line of a newer format (a tombstone line is one), so "Deleted from backup" is not reached yet.
-A review round (31 Dec) made the look after a move never silent, looked again right before each dialog, and kept every surface from vouching for a copy gone since.
+A review round (30 Dec) made the look after a move never silent, looked again right before each dialog, and kept every surface from vouching for a copy gone since.
 It adds to the version 1 format of [CLOUD_BACKUP.md](CLOUD_BACKUP.md) and changes none of its bytes: a bucket nobody deletes from stays a version 1 bucket.
 The owner's decisions D1 to D13 (section 17) are settled; section 17 also keeps the questions this spec raised, each with where it is now answered.
 

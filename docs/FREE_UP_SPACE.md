@@ -1836,7 +1836,7 @@ gone and not-looked-at counts (a drive's record from before is never one to look
 | 6 | no `HEAD` in a look | `CopyCheckTest.aLookHeadsEachObjectWithItsExactLength` |
 | 7 | batches over 200 | `BucketMoverTest.guard7_...` |
 
-The review round of 31 Dec (each fix with a test that fails without it; plants in `tmp/progress.md`, each restored by editing and its hash compared):
+The review round of 30 Dec (each fix with a test that fails without it; plants in `tmp/progress.md`, each restored by editing and its hash compared):
 
 | Finding | Plant | Caught by |
 |---|---|---|
@@ -1869,7 +1869,7 @@ the phone, their copies in the harness bucket and the ledger rows, with the cloc
 same file, no checksum), Move 6 through Android's own Trash dialog, Put them back through its Restore dialog; then a second move with every
 object erased while the dialog was up: "6 of these are no longer in your bucket", still offered after Done and opening the screen again, and
 put back. That walk found "Back up again" in a bucket's kept list and the Trash note inviting a delete while copies were gone; both are
-fixed. The review round's walks (31 Dec): with every object erased during the dialog, Trash's permanent delete confirm for one of them read
+fixed. The review round's walks (30 Dec): with every object erased during the dialog, Trash's permanent delete confirm for one of them read
 "1 of these has no copy in your bucket: it was not found there after Free up space moved it here. Deleting it is permanent, and nothing can
 bring it back."; with the harness bucket made unreachable during the dialog, the Done page said the 6 could not be looked at, with no
 invitation to delete, and Trash's confirm said "Its copy could not be looked at in your bucket after the move."; Look again with the bucket
