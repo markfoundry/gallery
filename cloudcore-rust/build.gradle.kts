@@ -52,9 +52,10 @@ abstract class BuildRustLib : DefaultTask() {
 }
 
 val rust = rootProject.layout.projectDirectory.dir("rust")
-// What cargo compiles into the library. A test, a README or a bench changes nothing in it.
+// What cargo compiles into the library (gcb-ffi takes the engine). A test, a README or a bench changes nothing in it.
 val rustSources = files(
     fileTree(rust.dir("core")) { include("src/**", "Cargo.toml") },
+    fileTree(rust.dir("engine")) { include("src/**", "Cargo.toml") },
     fileTree(rust.dir("ffi")) { include("src/**", "Cargo.toml", "uniffi.toml") },
     rust.file("Cargo.toml"),
     rust.file("Cargo.lock"),
