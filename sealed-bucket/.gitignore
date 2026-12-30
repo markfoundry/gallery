@@ -1,0 +1,21 @@
+tmp/
+build/
+.gradle/
+.kotlin/
+.idea/
+local.properties
+.build/
+.swiftpm/
+xcuserdata/
+DerivedData/
+node_modules/
+target/
+# deploy.sh work folder (secrets live here for a moment)
+service/.work.*/
+*.jks
+*.keystore
+*.p12
+*.pfx
+keystore.properties
+.env
+*.env
