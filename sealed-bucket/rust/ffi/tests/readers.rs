@@ -78,7 +78,7 @@ fn a_header_is_refused_by_the_check_that_failed() {
     for v in [0u8, 2, 0x81] {
         assert_eq!(parse_header(header([b'G', b'C', b'B', v, 2, 16, 0, 0]), 2), HeaderRead::OtherVersion, "version {v}");
     }
-    for (b, kind) in [(*b"GCB\x01\x02\x10\x00\x00", 3), (*b"GCB\x01\x02\x14\x00\x00", 2), (*b"GCB\x01\x02\x10\x01\x00", 2), (*b"GCB\x01\x02\x10\x00\x01", 2), (*b"GCB\x01\x06\x10\x00\x00", 6)] {
+    for (b, kind) in [(*b"GCB\x01\x02\x10\x00\x00", 3), (*b"GCB\x01\x02\x14\x00\x00", 2), (*b"GCB\x01\x02\x10\x01\x00", 2), (*b"GCB\x01\x02\x10\x00\x01", 2), (*b"GCB\x01\x07\x10\x00\x00", 7)] {
         assert_eq!(parse_header(header(b), kind), HeaderRead::OtherKind, "{b:?} as {kind}");
     }
 }

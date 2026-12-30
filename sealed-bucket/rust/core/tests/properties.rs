@@ -1,6 +1,6 @@
 //! Properties of the parsers: no input makes one panic, and what a writer makes reads back the same.
 
-use gcb_core::format::{self, KIND_INDEX, KIND_KEY, KIND_ORIGINAL, KIND_SHARE, KIND_THUMB};
+use gcb_core::format::{self, KIND_INDEX, KIND_KEY, KIND_ORIGINAL, KIND_SHARE, KIND_THUMB, KIND_USER_DATA};
 use gcb_core::share::{Link, Manifest, Tier};
 use gcb_core::{b64, code, container, from_hex, index, json, repo, sigv4, to_hex, view};
 use proptest::prelude::*;
@@ -79,7 +79,7 @@ proptest! {
     }
 
     #[test]
-    fn lengths_and_their_inverse_agree(kind in prop_oneof![Just(KIND_THUMB), Just(KIND_INDEX), Just(KIND_KEY), Just(KIND_SHARE)], plain in 0u64..1 << 40, length in any::<u64>()) {
+    fn lengths_and_their_inverse_agree(kind in prop_oneof![Just(KIND_THUMB), Just(KIND_INDEX), Just(KIND_KEY), Just(KIND_SHARE), Just(KIND_USER_DATA)], plain in 0u64..1 << 40, length in any::<u64>()) {
         let l = format::object_length(kind, plain).unwrap();
         prop_assert_eq!(format::plain_length(kind, l), Ok(plain));
         if let Ok(p) = format::plain_length(kind, length) {

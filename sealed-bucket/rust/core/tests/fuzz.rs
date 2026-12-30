@@ -5,7 +5,7 @@ mod common;
 
 use common::Rng;
 use gcb_core::container::{self, Opener};
-use gcb_core::format::{self, KIND_INDEX, KIND_KEY, KIND_ORIGINAL, KIND_SHARE, KIND_THUMB, NO_ID};
+use gcb_core::format::{self, KIND_INDEX, KIND_KEY, KIND_ORIGINAL, KIND_SHARE, KIND_THUMB, KIND_USER_DATA, NO_ID};
 use gcb_core::share::{self, Manifest, Tier};
 use gcb_core::{index, keys};
 
@@ -37,6 +37,7 @@ fn cases(r: &mut Rng) -> Vec<Case> {
         Case { kind: KIND_INDEX, ikm: m.to_vec(), id: seg, sealed: container::seal(&m, KIND_INDEX, &seg, segment.as_bytes(), None).unwrap() },
         Case { kind: KIND_KEY, ikm: code.to_vec(), id: NO_ID, sealed: container::seal_key_object(&code, &m).unwrap() },
         Case { kind: KIND_SHARE, ikm: s.clone(), id: seg, sealed: container::seal(&s, KIND_SHARE, &seg, manifest.as_bytes(), None).unwrap() },
+        Case { kind: KIND_USER_DATA, ikm: m.to_vec(), id: seg, sealed: container::seal(&m, KIND_USER_DATA, &seg, &fill(70_001), None).unwrap() },
     ]
 }
 
