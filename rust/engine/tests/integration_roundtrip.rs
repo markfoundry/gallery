@@ -405,3 +405,26 @@ fn a_files_end_in_the_run_notes_names_its_media_id_not_its_place_in_the_plan() {
     ids.sort_unstable();
     assert_eq!(ids, vec![41, 57], "Kotlin's mediaId, which the host maps back to its row");
 }
+
+/// A worker's control whose host code throws (a UniFFI callback that throws becomes a panic in the shipped library).
+struct Throws;
+
+impl Control for Throws {
+    fn progress(&self, _: Progress) {
+        panic!("the host's progress callback threw");
+    }
+}
+
+#[test]
+fn a_run_that_panics_leaves_the_run_flag_so_the_next_backup_and_restore_go() {
+    let _one = ONE_AT_A_TIME.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let d = Device::over(&MemBucket::new("s3.example.test", "photos-test"));
+    d.set_up();
+    let a = d.camera.add(1, 3000);
+    let backer = d.backer(vec![a.clone()]);
+    let thrown = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| backer(Arc::new(Throws))));
+    assert!(thrown.is_err(), "the panic reached the caller (UniFFI's catch in the shipped library)");
+    assert!(d.repo.run_idle(0), "the flag was left on the way out");
+    assert!(d.repo.try_enter_run().is_some());
+    assert_eq!(d.back_up(&[a]).end, BackupEnd::Complete, "the next run goes, not None for the life of the process");
+}
