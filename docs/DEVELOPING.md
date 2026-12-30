@@ -62,5 +62,8 @@ Only Apache-2.0, MIT and BSD libraries. A new dependency needs:
 | [PERFORMANCE.md](PERFORMANCE.md) | How the release build is measured, results, open items |
 | [DEVICE-CHECKLIST.md](DEVICE-CHECKLIST.md) | What to try first on a real phone |
 | [REVIEW-1225.md](REVIEW-1225.md), [REVIEW-1225b.md](REVIEW-1225b.md) | Code review rounds and their fixes |
+| [DATA_LOCATIONS.md](DATA_LOCATIONS.md) | Every store the app keeps on the phone, what rebuilds and what is only there |
+| [REBUILD_DRILL.md](REBUILD_DRILL.md) | The drill on an emulator: a kill, cleared data, a lost segment, a lost key, with the request counts |
+| [USER_DATA_SYNC.md](USER_DATA_SYNC.md) | Design only: tags, albums and choices in the bucket |
 
 User-facing documents: [README](../README.md), [PRIVACY.md](../PRIVACY.md), [NOTICE](../NOTICE), and the local landing page `site/index.html` (one self-contained file, no external requests).
