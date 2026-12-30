@@ -202,9 +202,12 @@ test('a marker that travelled with a copy does not make a folder a build: anythi
     assert.equal(spawnSync('/bin/cp', ['-R', `${one}/.`, site]).status, 0);
     writeFileSync(join(site, 'CNAME'), 'photos.example.org');
     writeFileSync(join(site, 'notes.txt'), 'mine');
+    // Names that are part of allowed ones (index of index.html, js of sw.js) are still foreign: the match is by whole name.
+    writeFileSync(join(site, 'index'), 'mine');
+    mkdirSync(join(site, 'js'));
     const extra = r.build(site);
     assert.equal(extra.status, 1);
-    assert.match(extra.stderr, /holds what a build does not write: CNAME notes\.txt/);
+    assert.match(extra.stderr, /holds what a build does not write: CNAME index js notes\.txt/);
     assert.equal(readFileSync(join(site, 'CNAME'), 'utf8'), 'photos.example.org');
     const nested = join(outs, 'nested');
     mkdirSync(nested);
