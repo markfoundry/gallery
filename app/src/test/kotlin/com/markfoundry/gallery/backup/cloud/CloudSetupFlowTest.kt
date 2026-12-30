@@ -666,7 +666,7 @@ class CloudSetupFlowTest {
     fun aFolderNamedLikeTheBackupsOwnTopLevelNamesIsRefusedAndOthersAreNot() {
         fun problem(prefix: String) = (CloudFormCheck.check(CloudForm(host = "s3.example.com", region = "r1", bucket = "bkt", keyId = "id", secret = "sk", prefix = prefix)) as? CloudFormCheck.Problems)?.byField?.get(CloudField.PREFIX)
         for (name in listOf("o", "t/", "/x/", "k", "s", "repo.json", "o/phone", "k/a/b", "phone/o/", "phone/s/", "a/s/b", "a/repo.json", "a/b/x", "phone/k/photos")) assertTrue("$name is refused in the form with words", problem(name)?.contains("Choose another folder name") == true)
-        // The share manifests' folder (docs/WEB_SHARING.md section 3) is named in the words with the others.
+        // The share manifests' folder (sealed-bucket/spec/WEB_SHARING.md section 3) is named in the words with the others.
         assertTrue(problem("s")!!.contains("o, t, x, k, s, repo.json"))
         for (name in listOf("", "phone", "O", "S", "other", "tt/", "xk", "ss", "phone/photos/", "repo.json2", "a/ox/b", "a/shares/b")) assertNull("$name is a fine folder", problem(name))
     }

@@ -27,7 +27,7 @@ import org.junit.Test
 import org.junit.rules.TemporaryFolder
 
 /**
- * Share links (docs/WEB_SHARING.md section 7) over a real sealed list and the fake share service: a cancel is marked only once the service said 204,
+ * Share links (sealed-bucket/spec/WEB_SHARING.md section 7) over a real sealed list and the fake share service: a cancel is marked only once the service said 204,
  * Cancel all marks only this service's links, a tier 1 link or one of another host sends nothing, Remove takes it off the list, newest first.
  */
 class ShareLinksModelTest {

@@ -169,7 +169,7 @@ object BackupMessages {
         return m?.copy(body = m.body + " " + skipped) ?: BackupMessage(BackupMessage.Tone.INFO, "Backed up", skipped)
     }
 
-    /** "3 files were already in the bucket and were skipped (4.2 MB).", or null when none were (docs/DEDUP.md section 5). */
+    /** "3 files were already in the bucket and were skipped (4.2 MB).", or null when none were (sealed-bucket/spec/DEDUP.md section 5). */
     fun duplicates(r: BackupResult, locale: Locale = Locale.getDefault()): String? = when {
         r.duplicates <= 0 -> null
         r.duplicates == 1 -> "1 file was already in the bucket and was skipped (${SizeFormat.bytes(r.duplicateBytes, locale)})."

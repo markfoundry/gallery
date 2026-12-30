@@ -55,19 +55,20 @@ wait_quiet() {
 
 gradle() { nice -n 15 ./gradlew --offline -q --max-workers=2 "$@"; }
 
-# 1. The three Kotlin suites, every task run again; then the counts of the XML this run wrote, against the baseline.
+# 1. The three Kotlin suites (the package's two run in its own build, sealed-bucket/kotlin, which this one includes), every task run
+# again; then the counts of the XML this run wrote, against the baseline.
 if [ $cheap -eq 0 ]; then
   wait_quiet
   stamp="$logs/suites.stamp"
   touch "$stamp"
   sleep 1
-  gradle --rerun-tasks --continue :cloudcore:test :cloudcore-jdk:test :app:testDebugUnitTest > "$logs/suites.log" 2>&1
+  gradle --rerun-tasks --continue :sealed-bucket:core:test :sealed-bucket:transport-jdk:test :app:testDebugUnitTest > "$logs/suites.log" 2>&1
   rc=$?
   if [ $rc -eq 0 ]; then record "kotlin suites" PASS "gradle rc 0"; else record "kotlin suites" FAIL "gradle rc $rc, see suites.log"; fi
   python3 -I - "$stamp" "$baseline" > "$logs/counts.txt" 2>&1 <<'EOF'
 import os, sys, xml.etree.ElementTree as ET
 stamp, baseline = os.path.getmtime(sys.argv[1]), sys.argv[2]
-dirs = {"app": "app/build/test-results/testDebugUnitTest", "cloudcore": "cloudcore/build/test-results/test", "cloudcore-jdk": "cloudcore-jdk/build/test-results/test"}
+dirs = {"app": "app/build/test-results/testDebugUnitTest", "core": "sealed-bucket/kotlin/core/build/test-results/test", "transport-jdk": "sealed-bucket/kotlin/transport-jdk/build/test-results/test"}
 base = {}
 for line in open(baseline, encoding="utf-8"):
     if line.strip() and not line.startswith("#"):
@@ -116,10 +117,10 @@ else
 fi
 
 # 3. The API page is what the sources say, and the page's tool passes its own tests.
-python3 -I -B tools/package-api/package_api.py --check > "$logs/api-check.log" 2>&1
+python3 -I -B sealed-bucket/tools/package-api/package_api.py --check > "$logs/api-check.log" 2>&1
 rc=$?
 if [ $rc -eq 0 ]; then record "package_api --check" PASS "page current"; else record "package_api --check" FAIL "rc $rc, see api-check.log"; fi
-python3 -I -B tools/package-api/test_package_api.py > "$logs/api-tests.log" 2>&1
+python3 -I -B sealed-bucket/tools/package-api/test_package_api.py > "$logs/api-tests.log" 2>&1
 rc=$?
 said=$(grep -E "^Ran [0-9]+ tests" "$logs/api-tests.log" | tail -1)
 if [ $rc -eq 0 ]; then record "package_api tests" PASS "$said"; else record "package_api tests" FAIL "rc $rc, $said"; fi
@@ -129,7 +130,7 @@ if [ $cheap -eq 0 ]; then
   tries=0
   while :; do
     wait_quiet
-    tools/vectors/check.sh > "$logs/vectors.log" 2>&1
+    sealed-bucket/tools/vectors/check.sh > "$logs/vectors.log" 2>&1
     rc=$?
     tries=$((tries + 1))
     if [ $rc -ne 2 ] || [ $tries -ge 5 ]; then break; fi
@@ -141,7 +142,7 @@ else
 fi
 
 # 5. The node suites, as their READMEs run them (no npm, no dependency).
-for suite in web/test web/service/test tools/b2-check/test; do
+for suite in web/test sealed-bucket/js/test sealed-bucket/service/test sealed-bucket/tools/b2-check/test; do
   log="$logs/node-$(echo "$suite" | tr / -).log"
   node --test --test-reporter=tap "$suite/*.test.mjs" > "$log" 2>&1
   rc=$?
@@ -149,9 +150,9 @@ for suite in web/test web/service/test tools/b2-check/test; do
   if [ $rc -eq 0 ]; then record "node $suite" PASS "$said"; else record "node $suite" FAIL "rc $rc, $said"; fi
 done
 
-# 6. The iPhone core's tests.
+# 6. The iPhone core's tests (the package's Package.swift).
 if [ $cheap -eq 0 ]; then
-  (cd ios/GalleryCore && swift test) > "$logs/swift.log" 2>&1
+  (cd sealed-bucket && swift test) > "$logs/swift.log" 2>&1
   rc=$?
   said="$(grep -E "Executed [0-9]+ tests" "$logs/swift.log" | tail -1 | sed -E 's/^[[:space:]]*//' | cut -c1-60)"
   if [ $rc -eq 0 ]; then record "swift test" PASS "$said"; else record "swift test" FAIL "rc $rc, $said"; fi

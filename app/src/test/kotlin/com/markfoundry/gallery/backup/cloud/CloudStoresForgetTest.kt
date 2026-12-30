@@ -92,7 +92,7 @@ class CloudStoresForgetTest {
         assertTrue(stores.contains("const val LIBRARY_DIR = \"cloud-library\""))
     }
 
-    /** The share site and the list of links (docs/WEB_SHARING.md section 7) are the destination's: they go with Stop using and with a new destination. */
+    /** The share site and the list of links (sealed-bucket/spec/WEB_SHARING.md section 7) are the destination's: they go with Stop using and with a new destination. */
     @Test
     fun theShareSiteAndTheListOfLinksGoWithTheDestination() {
         // The app's links are the phone's repository's: its no-backup folder (BackupExclusionTest) and its device key.

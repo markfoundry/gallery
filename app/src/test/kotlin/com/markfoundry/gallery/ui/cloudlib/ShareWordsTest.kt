@@ -17,7 +17,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * The share sheet's words (docs/WEB_SHARING.md section 7, read line by line): the exact end in the phone's time zone, the sentence of what a holder gets
+ * The share sheet's words (sealed-bucket/spec/WEB_SHARING.md section 7, read line by line): the exact end in the phone's time zone, the sentence of what a holder gets
  * word for word as the design has it, what a tier 1 link shows its holder, the plain failures, and the clipboard's sensitive mark. Compose does not run on
  * the JVM: the wiring is read from the source.
  */
@@ -39,7 +39,7 @@ class ShareWordsTest {
 
     @Test
     fun theSheetSaysWhatTheDesignSaysAHolderGetsWordForWord() {
-        val design = File("../docs/WEB_SHARING.md").readText().replace(Regex("""\s+"""), " ")
+        val design = File("../sealed-bucket/spec/WEB_SHARING.md").readText().replace(Regex("""\s+"""), " ")
         assertTrue("section 7's line", design.contains("\"${ShareWords.WHO_GETS}\""))
         assertTrue(ShareWords.WHO_GETS.contains("the place it was taken"))
         // Sections 3 and 4: anyone with the whole link can open and forward it; a tier 1 address shows the bucket, folder and key ID, and cannot be cancelled.

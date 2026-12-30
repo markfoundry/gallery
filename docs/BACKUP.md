@@ -322,7 +322,7 @@ and Settings > Privacy name `drives.json`, `backup.json`, `backup-ledger.db`, th
 | Screens | `ui/drives/*` (list, browser, thumbnails, `DriveCopier`, `DriveCopyJob`, `DriveCopyWorker`, Library card, `StoreState` for reading store files off the main thread), `ui/backup/*` (page, folders sheet, words) |
 
 `BackupLayout.kt`, `BackupPlan.kt`, the engine and its contracts, `BackupRunning.kt` and `DrivePresence.kt` are built in the cloud package's core module
-(`cloudcore/src/main/kotlin/com/markfoundry/sealedbucket/`, the same paths under the package's namespace `com.markfoundry.sealedbucket`); the rest of the table, `BackupConfig.kt` too, is in `app/`.
+(`sealed-bucket/kotlin/core/src/main/kotlin/com/markfoundry/sealedbucket/`, the same paths under the package's namespace `com.markfoundry.sealedbucket`); the rest of the table, `BackupConfig.kt` too, is in `app/`.
 
 The engine takes a `BackupTarget`. Tests use `FileBackupTarget` (plain `java.io.File`, in `BackupFixtures.kt` of the core's test fixtures, with the
 rules of production: no modified time kept); the app uses `SafBackupTarget`, which is tested against `FakeDocumentProvider`

@@ -158,9 +158,9 @@ chunks: n = max(1, ceil(P / C)) chunks of AES-256-GCM, every one C plaintext byt
 - **A stream that is closed before it is finished is poisoned** (a `use { }` that ends early, an error path): it can never
   produce a last chunk, and finishing it checks that exactly the promised number of plaintext bytes went in. A short or
   long object therefore never comes out valid and authenticated.
-- Every object, key, id, tag and stamp of this section is made by the Rust format layer (`rust/core`, through `:cloudcore-rust`:
+- Every object, key, id, tag and stamp of this section is made by the Rust format layer (`sealed-bucket/rust/core`, through `:rust-bridge`:
   RustCrypto AES-GCM, HMAC and HKDF), behind the same Kotlin classes; it loads at the first use and checks itself once against a
-  committed object before anything is sealed. The old JCA code is kept only as the test oracle (`:cloudcore-oracle`). The
+  committed object before anything is sealed. The old JCA code is kept only as the test oracle (`:oracle`). The
   phone's own files (journal, share list) and the vault still use the JCA (`CloudCrypto`).
 - **The readers of what a bucket sends are Rust too** (stage 1b, through `RustReaders`): an index line and a whole segment
   (`CloudEntry.parseLine` and `parseSegment`, one call a segment), an object's header (`CloudFormat.parseHeader`), `Content-Range`
@@ -544,7 +544,7 @@ the consent stops the very next request. It signs with AWS Signature Version 4 (
 `ShareGateway`, with the same rules for the share site's host (13.13).
 
 The pure part of `net/` (`SigV4` with `BucketCredentials`, `NetError`, `BucketEndpoint`, `ShareAddress`, the transport and door
-interfaces) is built in the package module `cloudcore/` (package `com.markfoundry.sealedbucket.net`, `cloudcore/src/main/kotlin/com/markfoundry/sealedbucket/net/`),
+interfaces) is built in the package module `sealed-bucket/kotlin/core/` (package `com.markfoundry.sealedbucket.net`, `sealed-bucket/kotlin/core/src/main/kotlin/com/markfoundry/sealedbucket/net/`),
 with its tests. So is the format layer (`CloudFormat`, `CloudEntry`, `CloudCode`, `ContentIds`, `StrictJson`, `Utf8`, the cloud copy
 of AES-GCM, HKDF and random bytes, `Fingerprint`, `SecretWrap`, `CoreLog`, in `backup/cloud/`) and the Vault's `RecoveryCode` (`vault/`).
 So are the upload engine and what it runs against (`BackupEngine`, `BackupTarget` with the ledger and source contracts, `KeyedUploads`,
@@ -558,22 +558,22 @@ setup flow stay in the app. Its test fixtures (`CoreKit`, `HarnessKit`, `Recordi
 a release: `CoreFixturesGuardTest` keeps them out of the app's main code. That module opens no socket: `NoNetworkInCoreTest` fails if its sources or fixtures name a class
 `NetworkOnlyInNetTest` forbids, and the app's guards that read every source (network, brand, privacy claims, log, spelling) read it too.
 Only the transport opens a connection: `JdkTransport`, `BucketPolicy`, `BucketGateway`, `SharePolicy`, `ShareGateway` and the
-`@TestOnlyNetworkHook` marker are built in the second package module `cloudcore-jdk/` (package `com.markfoundry.sealedbucket.net`,
-`cloudcore-jdk/src/main/kotlin/com/markfoundry/sealedbucket/net/`), with their tests; `NetworkOnlyInNetTest` fails if anything but its
+`@TestOnlyNetworkHook` marker are built in the second package module `sealed-bucket/kotlin/transport-jdk/` (package `com.markfoundry.sealedbucket.net`,
+`sealed-bucket/kotlin/transport-jdk/src/main/kotlin/com/markfoundry/sealedbucket/net/`), with their tests; `NetworkOnlyInNetTest` fails if anything but its
 `JdkTransport` opens a connection. The plain-http hooks for a local test server stay `internal` to that module: tests and the model download
 harness reach them only through `LoopbackNet` in its test fixtures (with the fake bucket and share service, and `CloudRig`, `NoBucket` and
 `LibraryBucket`, which wire the core to them), and `NetworkOnlyInNetTest` keeps
 those fixtures out of the app's main code and allows `LoopbackNet` in debug code only in `ml/ModelDownloadHarnessActivity.kt`.
 
 The share links' code (every file of `backup/cloud/share/`: the creator and its header reads, the manifest and its seal, the link, the
-list, the site and the share service's registrar) is built in `cloudcore/` too, with `ShareLinks` over them; the app's `ShareStores` (a
-`Context` and the gateway) is its doors and its links over the phone's repository. The share code's tests run in `cloudcore/`, and in
-`cloudcore-jdk/` where they need the fake bucket or the fake share service. What they read of
+list, the site and the share service's registrar) is built in `sealed-bucket/kotlin/core/` too, with `ShareLinks` over them; the app's `ShareStores` (a
+`Context` and the gateway) is its doors and its links over the phone's repository. The share code's tests run in `sealed-bucket/kotlin/core/`, and in
+`sealed-bucket/kotlin/transport-jdk/` where they need the fake bucket or the fake share service. What they read of
 its internals goes through `ShareCoreKit` (core fixtures); `ShareKit` (jdk fixtures) puts sealed items in the fake bucket and opens a
 share as the viewer does. The same two guards keep both out of the app's main code.
 
 What a host app may call is what the two modules make public without `@SealedBucketInternal`: [PACKAGE_API.md](PACKAGE_API.md) lists it,
-made from the sources by `tools/package-api/package_api.py`. The marker holds back what only the package uses across its own modules: the
+made from the sources by `sealed-bucket/tools/package-api/package_api.py`. The marker holds back what only the package uses across its own modules: the
 cloud copy of AES-GCM and HKDF, `CloudSeal`, the metadata block's seal, the chunk primitives, a reader's keys, the strict UTF-8 and JSON
 readers, the `Content-Range` checks; since step 8 stage F also the bucket client (`S3Client` and its results and errors), a run's target
 (`BucketBackupTarget`, `CloudDestination`), the failure classes, the opening stream, ranged answers, the index read and the content ids; a
@@ -585,7 +585,7 @@ the repository's key object and `repo.json` (`CloudRepo`), the index (`CloudInde
 (`ShareCreator`, `ShareSigning`, `ShareTools`, the item headers, a `ShareList`'s constructor and `add`, `ServiceRegistrar`'s constructor).
 Using it is a compile error unless a source set opts in, and only the package's own do, with the app's unit tests file by file (a test opt-in
 ships nothing; `OptInGuardTest` keeps the app's main and debug code and its build files from naming it, and the debug harnesses reach what
-they need through `HarnessKit`). What has no user outside `cloudcore/` is plain `internal` (`Repository.whyNot`, the constructors of
+they need through `HarnessKit`). What has no user outside `sealed-bucket/kotlin/core/` is plain `internal` (`Repository.whyNot`, the constructors of
 `RestoreSession` and `RestoreOpen.Ready`, `PhoneCopies`, `QueueGone`, `HeadMayBeOld`, `ShareListUnreadable`).
 
 **What a host may call**, in short: the facades `BucketSetup` (with `SetupAttempt` and `SetupKeys`), `Repository` (`cannotStart`, `stamp`,
@@ -603,7 +603,7 @@ the recovery code and the key's presence), `CloudState` (the backup status's los
 and what the restore harness builds its own engine from (`BucketReader`, `RestoreEngine`, `RestoreQueueFile` and its data, `LedgerOf`,
 `ChunkedObject`, `CloudChunks`). The package keeps its rules in its
 own tests too, with no app file read: `PackageLogTest` (a `CoreLog` line carries counts, ids and reasons, read whole, past any comma),
-`PackageTextTest` (no em or en dash, UK spelling, no part of the phone maker's brand, no person's name) and, in `cloudcore-jdk/`,
+`PackageTextTest` (no em or en dash, UK spelling, no part of the phone maker's brand, no person's name) and, in `sealed-bucket/kotlin/transport-jdk/`,
 `JdkNetworkGuardTest` (only `JdkTransport` opens a connection, the plain-http hooks stay `internal` and only `LoopbackNet` reaches them).
 
 **A second host** (a desktop tool, a test) makes a run's target the way the app does, through three types in `backup/cloud/Host.kt` and
@@ -651,7 +651,7 @@ reading the token for each one is the door's duty**: the package cannot see what
 would let a withdrawn consent through. The app's doors are `ShareStores.doors` (`SharePolicy.forSite`, a `ShareGateway`, a `JdkTransport`
 and the app's user agent), which ask both on every request. The package does not check that a door goes to the host it was opened for (a
 test's door to the fake service on 127.0.0.1 is opened for the site's host): that is the door's duty too. `ShareLinksTest` (7, in
-`cloudcore-jdk/`) holds all of this against the fake share service.
+`sealed-bucket/kotlin/transport-jdk/`) holds all of this against the fake share service.
 
 **Forget (Stop using, a new destination) for a second host.** The host stops its own restore first and clears its own ledger rows of the
 destination (the step that can fail on a full device goes first), then calls `Repository.forgetKeys()`, which removes the secrets file and
@@ -744,13 +744,13 @@ which writes `cloud.json`), the foreground sweep trigger and Stop using.
   `prefix` and `max-keys`) were reproduced with an independent implementation before they were used as known-answer
   tests, and a fifth, non-AWS vector (region `us-west-004`, an encoded path and query) was computed independently too.
 
-**`tools/b2-check` checks the B2 behaviours of this list that one bucket can show** (ranges, the payload hash, metadata on `HEAD`, `If-None-Match`, multipart, hiding by name; not the cap codes, two close `PUT`s or the signing region). Its README says how to run it.
+**`sealed-bucket/tools/b2-check` checks the B2 behaviours of this list that one bucket can show** (ranges, the payload hash, metadata on `HEAD`, `If-None-Match`, multipart, hiding by name; not the cap codes, two close `PUT`s or the signing region). Its README says how to run it.
 
-**The same bytes in every port.** `vectors/` (its README says how each file is used) holds known answers that the Kotlin tests make
+**The same bytes in every port.** `sealed-bucket/vectors/` (its README says how each file is used) holds known answers that the Kotlin tests make
 (`WebFixturesTest`, `WebShareFixturesTest`, `VectorsTest`) and fail on when the code makes other bytes: a repository and a share as the bucket
 holds them, 14 SigV4 requests (the four AWS examples above, the fifth vector, three presigned ones, six of the app's own) and recovery codes with
-every verdict. The viewer, the share service, `tools/b2-check`, the iPhone core and the Rust crate read the same files. `tools/vectors/check.sh`
-(offline, about 20 seconds once the app is built) has Kotlin, Swift, JS and Rust (when `rust/` is in the tree) seal 7 objects with fresh salts,
+every verdict. The viewer, the share service, `sealed-bucket/tools/b2-check`, the iPhone core and the Rust crate read the same files. `sealed-bucket/tools/vectors/check.sh`
+(offline, about 20 seconds once the app is built) has Kotlin, Swift, JS and Rust (when `sealed-bucket/rust/` is in the tree) seal 7 objects with fresh salts,
 open every other port's, refuse one changed byte and sign the 14 requests; it prints the matrix and exits 1 on any red cell. One divergence is
 known and left out of the vectors: a Vault code pasted with a line end is a mistyped code to the app and the iPhone, a Vault code to the viewer.
 
@@ -1667,7 +1667,7 @@ zero after a cut (section 11).
 
 ### 13.12 Share core
 
-The phone's half of web sharing, without screens. The design is `docs/WEB_SHARING.md` (sections 3, 4 and 7 for this part); this section records what
+The phone's half of web sharing, without screens. The design is `sealed-bucket/spec/WEB_SHARING.md` (sections 3, 4 and 7 for this part); this section records what
 was built and checked. The code is `backup/cloud/share/` and two files in `net/`; nothing in the app calls it yet (the sheet, the links page, the
 share site setting, its gateway and consent are P5's).
 
@@ -1696,7 +1696,7 @@ share site setting, its gateway and consent are P5's).
   the id, `S`, the tier, the times, the counts of photos and videos, the cancelled flag; never a file name.
 - **The fake bucket checks presigned requests** on its own (its own encoder and signer): a changed address, a life outside 1 second to 7 days,
   a header and a query signature together, and a request past `X-Amz-Date` plus `X-Amz-Expires` on its `presignClockMs` are refused.
-- **Share vectors** (`vectors/share/`, by `WebShareFixturesTest`): an original of 2,448 bytes (one chunk) and its thumbnail as the bucket
+- **Share vectors** (`sealed-bucket/vectors/share/`, by `WebShareFixturesTest`): an original of 2,448 bytes (one chunk) and its thumbnail as the bucket
   holds them, both manifests (tier 1 on the host `fixture.invalid`, tier 2 without `u`), both link texts and `expected.json` (the plaintext hashes, the
   keys, the salts, the manifests' exact plaintext). They are made by the real creator from a fixed master key, salts, ids, `S` and clock, and the
   test fails with how to make them again when a file differs. The manifests are kept in `expected.json` as base64url, because a presigned address
@@ -1778,7 +1778,7 @@ the work done.
 
 ### 13.13 Share on the phone
 
-P5 of `docs/WEB_SHARING.md` (sections 6 and 7): the share service client, the share site, the sheet, the links page and the privacy words. This
+P5 of `sealed-bucket/spec/WEB_SHARING.md` (sections 6 and 7): the share service client, the share site, the sheet, the links page and the privacy words. This
 section records what was built, what the JVM tests check and what was not seen.
 
 **What was built**
@@ -1870,7 +1870,7 @@ and `ModelGateway` still name the app in their user agents with a fixed word (th
 
 ### 13.14 Duplicates by content hash
 
-The design is `docs/DEDUP.md`; this is what was built, how it was checked, and what was not seen. A file whose exact bytes the bucket holds
+The design is `sealed-bucket/spec/DEDUP.md`; this is what was built, how it was checked, and what was not seen. A file whose exact bytes the bucket holds
 already (the same photo copied to a new phone, or in two folders of one phone) has another id (section 3), so until now it was uploaded again. A
 run to a bucket now **hashes each file before it is uploaded and, when the bucket's list names an object with those bytes, records the file as
 held by that object and sends nothing of it**. Nothing of the format changes: no new object kind, no new field, the ids, the container and the
@@ -2117,7 +2117,7 @@ folder, and a night's run are untested by sight; nothing about how long a real 7
 A second reader of this format, in the browser (`web/viewer/`, plain ES modules, no dependency, no build step; its README has the module map).
 It is the core only: the recovery code, `repo.json` and `k`, the listing and merge of `x/`, thumbnails and ranged reads of originals, Signature V4
 over WebCrypto. It reads and never writes, and keeps every secret in memory only (WebCrypto keys that cannot be read back; the raw bytes are
-zeroed once imported). Its pages, share mode and service worker come later (`docs/WEB_SHARING.md`).
+zeroed once imported). Its pages, share mode and service worker come later (`sealed-bucket/spec/WEB_SHARING.md`).
 
 - **It reads exactly what the phone reads.** The rules of sections 1 to 5 are ported from `CloudFormat`, `CloudEntry`, `StrictJson`, `CloudRepo`,
   `CloudCode`, `IndexMerge` and `LibraryIndex`: the headers a kind may have (the chunk size from the kind, never the object), canonical lengths,
@@ -2126,7 +2126,7 @@ zeroed once imported). Its pages, share mode and service worker come later (`doc
   listing caps (10,000 segments, 1,000 a page, 20,000 objects, a token given before or over 1 KiB), and a ranged read that must be a `206` with
   exactly the `Content-Range` of section 12. A segment whose body is not its listed size is unreadable, as a saved copy is on the phone.
 - **Known answers come from the app's own code.** `WebFixturesTest` seals a small repository with a fixed key, code and salts (an original of
-  three chunks, its thumbnail, two segments with damaged, newer and rebuilt lines, a gap) into `vectors/repo`, with the merged rows and
+  three chunks, its thumbnail, two segments with damaged, newer and rebuilt lines, a gap) into `sealed-bucket/vectors/repo`, with the merged rows and
   range hashes the Kotlin code reads back, and fails when the committed files differ from what the code makes now; the node tests decrypt them.
   An in-process bucket checks the Signature V4 of every request on its own.
 - **Where a browser differs.** A reader in a page cannot read a response's `Date` (it is not a header CORS exposes by default), so it does not

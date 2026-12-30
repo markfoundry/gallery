@@ -84,7 +84,7 @@ data class SiteState(
 )
 
 /**
- * Back up photos > Share links > Share site (docs/WEB_SHARING.md section 7): the address (https, a DNS name, no path or query) and the optional owner
+ * Back up photos > Share links > Share site (sealed-bucket/spec/WEB_SHARING.md section 7): the address (https, a DNS name, no path or query) and the optional owner
  * token, sealed for the destination set up now. Nothing is sent to the share service before the consent sheet that names its exact host: a saved
  * token on a host not allowed yet asks, and Test connection asks first when it was not. Changing the address to another host asks again
  * ([ShareSite.withViewer]); turning the service off saves at once, which stops the next request. Every call is on [io].

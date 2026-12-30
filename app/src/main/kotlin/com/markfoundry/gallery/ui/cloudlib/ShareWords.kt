@@ -13,7 +13,7 @@ import java.time.format.DateTimeFormatter
 import java.util.Locale
 
 /**
- * The words of the share sheet and of Your links (docs/WEB_SHARING.md sections 3, 4 and 7, read line by line). Pure, so the wording is tested: it makes
+ * The words of the share sheet and of Your links (sealed-bucket/spec/WEB_SHARING.md sections 3, 4 and 7, read line by line). Pure, so the wording is tested: it makes
  * promises about what a link gives away and to whom.
  */
 object ShareWords {

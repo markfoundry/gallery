@@ -6,8 +6,8 @@ import { randomBytes } from 'node:crypto';
 import { test } from 'node:test';
 
 import { Element, all, installDom, until } from './dom-shim.mjs';
-import { FakeS3 } from './fake-s3.mjs';
-import { expected, loadBucket } from './helpers.mjs';
+import { FakeS3 } from '../../sealed-bucket/js/test/helpers/fake-s3.mjs';
+import { expected, loadBucket } from '../../sealed-bucket/js/test/helpers/helpers.mjs';
 
 const listeners = [];
 const sw = {

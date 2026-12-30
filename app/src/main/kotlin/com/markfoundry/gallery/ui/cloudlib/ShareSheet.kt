@@ -74,7 +74,7 @@ fun phoneShareParts(context: Context, maker: ShareMaker): ShareSheetParts {
 }
 
 /**
- * A link on the clipboard and in Android's own share sheet (docs/WEB_SHARING.md section 7). The clip is marked sensitive, so Android hides it from the
+ * A link on the clipboard and in Android's own share sheet (sealed-bucket/spec/WEB_SHARING.md section 7). The clip is marked sensitive, so Android hides it from the
  * clipboard preview and keyboard suggestions ([ClipDescription.EXTRA_IS_SENSITIVE] from Android 13, its compat name before; minSdk 30). It is not cleared
  * later: a link is made to be pasted. Share hands the text to the system's sheet: the OS passes it on, the app makes no connection.
  */
@@ -99,7 +99,7 @@ internal object ShareClip {
 }
 
 /**
- * "Share link" (docs/WEB_SHARING.md section 7) over the chosen [ids] of the Cloud library: the steps of [ShareSheetModel] in plain words. The sheet is a
+ * "Share link" (sealed-bucket/spec/WEB_SHARING.md section 7) over the chosen [ids] of the Cloud library: the steps of [ShareSheetModel] in plain words. The sheet is a
  * secure window (no screenshot, a blank Recents card): the link it shows carries the keys of what it shares. [onOpenBackup]: "set up your share site".
  */
 @OptIn(ExperimentalMaterial3Api::class)

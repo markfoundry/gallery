@@ -65,7 +65,7 @@ fun phoneLinksParts(context: Context): LinksParts {
 }
 
 /**
- * Back up photos > Share links (docs/WEB_SHARING.md section 7): the list newest first; Cancel link only for a live tier 2 link of the service consented now
+ * Back up photos > Share links (sealed-bucket/spec/WEB_SHARING.md section 7): the list newest first; Cancel link only for a live tier 2 link of the service consented now
  * ([ShareLinksText.canCancel]), marked cancelled only once the service said 204; Cancel all links, which marks this list's links of that service cancelled;
  * Remove from list; Start a new list when the list cannot be read. Every call is on [io].
  */

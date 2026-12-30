@@ -1,4 +1,4 @@
-// How a file is shown or saved, as decisions (docs/WEB_SHARING.md section 5): the service worker streams when there is one; without it
+// How a file is shown or saved, as decisions (sealed-bucket/spec/WEB_SHARING.md section 5): the service worker streams when there is one; without it
 // a photo, or a video or download of up to 200 MB, is decrypted into a Blob; a bigger one says it needs a browser that can.
 
 /** The most that is decrypted into memory as a Blob. */

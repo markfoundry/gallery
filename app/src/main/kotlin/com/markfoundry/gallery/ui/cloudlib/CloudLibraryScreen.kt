@@ -113,7 +113,7 @@ fun CloudLibraryScreen(
     meteredAllowed: Boolean = false,
     // The tiles and the chip this visit showed last, for the first frame after the viewer.
     lastTiles: LastTiles? = null,
-    // Share link (docs/WEB_SHARING.md section 7) over the selection; null where links cannot be made.
+    // Share link (sealed-bucket/spec/WEB_SHARING.md section 7) over the selection; null where links cannot be made.
     sharing: ShareSheetParts? = null,
 ) {
     val scope = rememberCoroutineScope()

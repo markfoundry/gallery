@@ -70,7 +70,7 @@ sealed interface SheetStep {
 }
 
 /**
- * The share sheet's steps (docs/WEB_SHARING.md section 7): the site first (none: "set up your share site"), the chosen items that are in the bucket (more
+ * The share sheet's steps (sealed-bucket/spec/WEB_SHARING.md section 7): the site first (none: "set up your share site"), the chosen items that are in the bucket (more
  * than 500: said plainly), the private-folder question with a count, the choices of the tier (tier 2 when the service is set up and allowed), "Create link"
  * with progress and Stop, the link, or a plain failure. A tier 2 registration that fails **offers** a tier 1 link of up to 7 days, saying it cannot be
  * cancelled early; it is made only when the owner taps it. Every request runs on [io]; nothing here touches Android.

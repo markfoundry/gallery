@@ -7,9 +7,9 @@ import { randomBytes } from 'node:crypto';
 import { mock, test } from 'node:test';
 
 import { Element, all, installDom, settle, until } from './dom-shim.mjs';
-import { FakeS3 } from './fake-s3.mjs';
-import { expected, loadBucket } from './helpers.mjs';
-import { makeWorld } from './share-kit.mjs';
+import { FakeS3 } from '../../sealed-bucket/js/test/helpers/fake-s3.mjs';
+import { expected, loadBucket } from '../../sealed-bucket/js/test/helpers/helpers.mjs';
+import { makeWorld } from '../../sealed-bucket/js/test/helpers/share-kit.mjs';
 
 // The page lets go of a saved file's address after a minute: a timer the test must not wait for.
 mock.timers.enable({ apis: ['setTimeout'] });
@@ -164,7 +164,7 @@ test('share mode: a thumbnail that fails its check shows that tile as a placehol
 
 for (const tier of [1, 2]) {
   test(`share mode, tier ${tier}: an item erased from the bucket (deleted from the backup) is not shown, only said to be gone; the rest of the link works`, async () => {
-    // docs/CLOUD_DELETE.md section 8: a link cannot be cancelled by a delete; once the hold is over the item's objects answer 404.
+    // sealed-bucket/spec/CLOUD_DELETE.md section 8: a link cannot be cancelled by a delete; once the hold is over the item's objects answer 404.
     const world = makeWorld({ tier, items: sample() });
     for (const kind of ['o', 't']) world.s3.objects.delete(`${world.prefix}${kind}/${world.made[1].id}`);
     globalThis.fetch = routed(world);
@@ -352,7 +352,7 @@ test('library mode: a failure marks the field it is about and gives it the keybo
   }
 });
 
-test('library mode: a damaged deletion is not called a missing file, and the rest of the damage keeps its words (docs/CLOUD_DELETE.md section 13.1)', () => {
+test('library mode: a damaged deletion is not called a missing file, and the rest of the damage keeps its words (sealed-bucket/spec/CLOUD_DELETE.md section 13.1)', () => {
   const whole = { cut: false, unreadable: 0, gaps: 0, badLines: 0, damagedTombstones: 0, newer: 0 };
   assert.equal(damageNote(whole), '');
   assert.equal(damageNote({ ...whole, newer: 3 }), '', 'a line of a later format is not damage');

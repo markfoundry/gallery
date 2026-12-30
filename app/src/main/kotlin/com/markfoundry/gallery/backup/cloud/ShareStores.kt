@@ -9,7 +9,7 @@ import com.markfoundry.sealedbucket.net.ShareGateway
 import com.markfoundry.sealedbucket.net.SharePolicy
 
 /**
- * The share links of the destination set up now: the package's [ShareLinks] (the sealed list and site, docs/WEB_SHARING.md section 7) over the
+ * The share links of the destination set up now: the package's [ShareLinks] (the sealed list and site, sealed-bucket/spec/WEB_SHARING.md section 7) over the
  * phone's repository. **The one place in the app that builds a [ShareGateway]** ([doors]); `NetworkOnlyInNetTest` pins it.
  */
 object ShareStores {

@@ -42,7 +42,7 @@ import org.junit.Test
 import org.junit.rules.TemporaryFolder
 
 /**
- * A link made over a real visit of the Cloud library (docs/WEB_SHARING.md section 7): the visit's session reads the headers, writes `s/<id>` through its
+ * A link made over a real visit of the Cloud library (sealed-bucket/spec/WEB_SHARING.md section 7): the visit's session reads the headers, writes `s/<id>` through its
  * share tools and keeps the record in the list of links of that destination's stamp; a visit with no screen on makes nothing.
  */
 class ShareMakerTest {

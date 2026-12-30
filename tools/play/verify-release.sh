@@ -40,9 +40,9 @@ aapt2="$tools_dir/aapt2"
 keytool="$JAVA_HOME/bin/keytool"
 bundletool() { "$here/bundletool.sh" "$@" 2>&1 | grep -v -e '^WARNING' -e '^INFO'; return "${PIPESTATUS[0]}"; }
 
-# The Rust format layer's native library, built from rust/ by Gradle (:cloudcore-rust) and packed by the app.
-rust_script="$root/rust/build-libs.sh"
-rust_built="$root/rust/target/libs/android/arm64-v8a/libgcb_ffi.so"   # where the script puts it without --out
+# The Rust format layer's native library, built from sealed-bucket/rust/ by Gradle (:rust-bridge) and packed by the app.
+rust_script="$root/sealed-bucket/rust/build-libs.sh"
+rust_built="$root/sealed-bucket/rust/target/libs/android/arm64-v8a/libgcb_ffi.so"   # where the script puts it without --out
 rust_name="lib/arm64-v8a/libgcb_ffi.so"
 aab="$root/app/build/outputs/bundle/release/app-release.aab"
 apk="$root/app/build/outputs/apk/release/app-release.apk"
@@ -124,7 +124,7 @@ if [ -f "$aab" ] && [ -f "$apk" ]; then
     elif ! "$rust_script" android > "$fresh_log" 2>&1; then
       fail "RUST LIB" "a fresh build of the library failed, see tmp/verify/rust-fresh.log"
     elif [ "$(shasum -a 256 "$rust_built" | cut -d' ' -f1)" != "$shipped_sha" ]; then
-      fail "RUST LIB" "the library in the apk (SHA-256 $shipped_sha) is not the one rust/ builds now ($(shasum -a 256 "$rust_built" | cut -d' ' -f1))"
+      fail "RUST LIB" "the library in the apk (SHA-256 $shipped_sha) is not the one sealed-bucket/rust/ builds now ($(shasum -a 256 "$rust_built" | cut -d' ' -f1))"
     else
       pass "RUST LIB" "one libgcb_ffi.so, $(size_of "$work/libgcb_ffi.so") bytes, aligned, no socket import, equals a fresh build: SHA-256 $shipped_sha"
     fi
@@ -180,7 +180,7 @@ if [ -f "$aab" ] && [ -f "$apk" ]; then
     fail "MAPPING" "mapping.txt missing or not in the aab: R8 did not run"
   fi
   if [ -s "$symbols" ]; then
-    # libgcb_ffi.so is built strip = true (rust/Cargo.toml), so the zip has no symbols for it and a crash frame inside it has no function name.
+    # libgcb_ffi.so is built strip = true (sealed-bucket/rust/Cargo.toml), so the zip has no symbols for it and a crash frame inside it has no function name.
     syms="$(unzip -Z1 "$symbols")"
     if grep -q 'libgcb_ffi.so.sym' <<<"$syms"; then rust_syms="libgcb_ffi.so has its symbols too"; else rust_syms="none for libgcb_ffi.so (cargo strips it): a crash inside it shows no function names"; fi
     pass "NATIVE SYMBOLS" "native-debug-symbols.zip made ($(grep -c '\.sym$' <<<"$syms") symbol files; $rust_syms)"

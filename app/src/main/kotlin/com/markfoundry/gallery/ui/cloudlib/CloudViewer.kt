@@ -181,7 +181,7 @@ fun CloudViewerScreen(
     doubleTapPercent: Int = 250,
     // The object id of the page the pager settled on: the shell keeps it (only the id) so the viewer comes back on it after the process ended.
     onShown: (String) -> Unit = {},
-    // Share link (docs/WEB_SHARING.md section 7) for the page shown; null where links cannot be made.
+    // Share link (sealed-bucket/spec/WEB_SHARING.md section 7) for the page shown; null where links cannot be made.
     sharing: ShareSheetParts? = null,
 ) {
     val context = LocalContext.current

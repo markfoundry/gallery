@@ -93,7 +93,7 @@ object CloudText {
         "${AppInfo.NAME} will connect to $host and use the bucket $bucket. Every photo and video is encrypted on this phone before it leaves it. $WHAT_GOES_WITH_THEM " +
             "$WHAT_READING_SHOWS $WHAT_SHARING_WRITES Nothing is sent or read until you allow this."
 
-    /** Share links (docs/WEB_SHARING.md section 7) write to the bucket under the same switch: the sheet says so, and what a link gives. */
+    /** Share links (sealed-bucket/spec/WEB_SHARING.md section 7) write to the bucket under the same switch: the sheet says so, and what a link gives. */
     const val WHAT_SHARING_WRITES = "It also lets you make share links in the Cloud library: each puts one more file in the bucket, encrypted on this phone, " +
         "and gives whoever has the link the original files it holds."
 
@@ -155,7 +155,7 @@ object CloudText {
     const val CHARGING_TITLE = "Only while charging"
     const val CHARGING_SUMMARY = "Cloud backups wait for an unmetered network (usually Wi-Fi) and for the charger. Turn this off to back up on battery as well."
 
-    /** docs/DEDUP.md section 5: on by default, and only exact copies are skipped. */
+    /** sealed-bucket/spec/DEDUP.md section 5: on by default, and only exact copies are skipped. */
     const val DUPLICATES_TITLE = "Skip files already backed up"
     const val DUPLICATES_SUMMARY = "Only identical files are skipped: one whose exact bytes are in the bucket already is not sent again."
 

@@ -38,7 +38,7 @@ import org.junit.Test
 import org.junit.rules.TemporaryFolder
 
 /**
- * The phone's share stores (docs/WEB_SHARING.md section 7) as the app runs them, through the package's links over the app's repository: the list
+ * The phone's share stores (sealed-bucket/spec/WEB_SHARING.md section 7) as the app runs them, through the package's links over the app's repository: the list
  * opens from what is on the phone alone (the bucket's switch off too, so the owner can still copy and cancel), its live count for Stop using, the
  * registrar's consent and token, read from the sealed site again for every request, and the app's own doors to the service.
  */

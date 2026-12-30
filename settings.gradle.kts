@@ -16,8 +16,7 @@ dependencyResolutionManagement {
 
 rootProject.name = "gallery"
 include(":app")
-// The cloud backup package, built in place until it has a repository of its own: the pure core, the JDK transport with the gateways, and
-// the door to the Rust format layer (the generated bindings, and the tasks that build the native libraries).
-include(":cloudcore", ":cloudcore-jdk", ":cloudcore-rust")
-// Test-only: the old JCA format code and Kotlin readers as the oracle the Rust layer is held to (never in a release build).
-include(":cloudcore-oracle")
+// The cloud backup package (sealed-bucket/, the package's own Gradle build in sealed-bucket/kotlin): the pure core, the JDK transport with
+// the gateways, the door to the Rust format layer, and the test-only oracle. A composite build: the app names them by their coordinates
+// (com.markfoundry.sealedbucket:core and the rest), and Gradle builds them from these sources.
+includeBuild("sealed-bucket/kotlin") { name = "sealed-bucket" }

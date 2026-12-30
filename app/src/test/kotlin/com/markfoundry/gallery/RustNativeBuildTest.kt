@@ -17,22 +17,26 @@ class RustNativeBuildTest {
 
     @Test
     fun theAppPacksTheLibraryTheRustModuleBuilds() {
-        assertTrue(build.contains("""jniLibs.srcDir("../cloudcore-rust/build/jniLibs")"""))
+        assertTrue(build.contains("""jniLibs.srcDir("../sealed-bucket/kotlin/rust-bridge/build/jniLibs")"""))
         // Built before anything is packed: the folder is a source folder, so no task output wires the dependency by itself.
-        assertTrue(Regex("""tasks\.named\("preBuild"\)\s*\{\s*dependsOn\([^)]*":cloudcore-rust:androidLib"""").containsMatchIn(build))
+        assertTrue(Regex("""tasks\.named\("preBuild"\)\s*\{\s*dependsOn\(gradle\.includedBuild\("sealed-bucket"\)\.task\(":rust-bridge:androidLib"\)\)""").containsMatchIn(build))
         assertTrue(build.contains("""ndk { abiFilters += "arm64-v8a" }"""))
-        // The shipped file is the one rust/ builds (verify-release.sh compares them), so AGP must not strip it again.
+        // The shipped file is the one sealed-bucket/rust/ builds (verify-release.sh compares them), so AGP must not strip it again.
         assertTrue(build.contains("""keepDebugSymbols += "**/libgcb_ffi.so""""))
     }
 
     @Test
     fun theLibraryAndItsTestJvmAreBuiltByTheRustModule() {
-        val rust = File("../cloudcore-rust/build.gradle.kts").readText()
+        val rust = File("../sealed-bucket/kotlin/rust-bridge/build.gradle.kts").readText()
         for (task in listOf("hostLib", "androidLib")) assertTrue(task, rust.contains("""register<BuildRustLib>("$task")"""))
-        assertTrue(File("../settings.gradle.kts").readText().contains("\":cloudcore-rust\""))
-        // Every module that runs a test against the library takes the same path setup.
-        for (module in listOf("app", "cloudcore", "cloudcore-jdk", "cloudcore-rust")) {
-            val file = File(if (module == "app") "build.gradle.kts" else "../$module/build.gradle.kts").readText()
+        // The package is a build of its own, which this one includes under the name the preBuild line uses.
+        assertTrue(File("../settings.gradle.kts").readText().contains("""includeBuild("sealed-bucket/kotlin") { name = "sealed-bucket" }"""))
+        assertTrue(File("../sealed-bucket/kotlin/settings.gradle.kts").readText().contains("\":rust-bridge\""))
+        // Every module that runs a test against the library takes the same path setup: the package's one copy, the app's by its path.
+        assertTrue(build.contains("""apply(from = rootProject.file("sealed-bucket/kotlin/gradle/rust-tests.gradle.kts"))"""))
+        assertTrue("one copy, in the package", !File("../gradle/rust-tests.gradle.kts").exists())
+        for (module in listOf("core", "transport-jdk", "rust-bridge", "oracle")) {
+            val file = File("../sealed-bucket/kotlin/$module/build.gradle.kts").readText()
             assertTrue(module, file.contains("""apply(from = rootProject.file("gradle/rust-tests.gradle.kts"))"""))
         }
     }
@@ -61,19 +65,19 @@ class RustNativeBuildTest {
 
     @Test
     fun noReleaseBuildHoldsTheFormatOracle() {
-        val builds = listOf("build.gradle.kts", "../cloudcore/build.gradle.kts", "../cloudcore-jdk/build.gradle.kts", "../cloudcore-rust/build.gradle.kts")
+        val builds = listOf("build.gradle.kts", "../sealed-bucket/kotlin/core/build.gradle.kts", "../sealed-bucket/kotlin/transport-jdk/build.gradle.kts", "../sealed-bucket/kotlin/rust-bridge/build.gradle.kts")
         for (file in builds) assertEquals(file, emptyList<String>(), oracleInRelease(File(file).readText()))
         // The scan sees the lines it should.
-        assertEquals(1, oracleInRelease("    implementation(project(\":cloudcore-oracle\"))").size)
-        assertEquals(1, oracleInRelease("    api(project(\":cloudcore-oracle\"))").size)
-        assertEquals(1, oracleInRelease("    releaseImplementation(project(\":cloudcore-oracle\"))").size)
-        assertEquals(0, oracleInRelease("    testImplementation(project(\":cloudcore-oracle\"))\n    debugImplementation(project(\":cloudcore-oracle\"))\n    // :cloudcore-oracle").size)
+        assertEquals(1, oracleInRelease("    implementation(project(\":oracle\"))").size)
+        assertEquals(1, oracleInRelease("    api(project(\":oracle\"))").size)
+        assertEquals(1, oracleInRelease("    releaseImplementation(project(\":oracle\"))").size)
+        assertEquals(0, oracleInRelease("    testImplementation(project(\":oracle\"))\n    debugImplementation(project(\":oracle\"))\n    // :oracle").size)
     }
 
     /** Lines that name the old format code (a test-only module) other than as a test or debug dependency, or in a comment. */
     private fun oracleInRelease(text: String): List<String> = text.lines().filter { line ->
         val t = line.trim()
-        "cloudcore-oracle" in t && !t.startsWith("//") && !t.startsWith("*") && !t.startsWith("testImplementation") && !t.startsWith("debugImplementation")
+        ("\":oracle\"" in t || "sealedbucket:oracle" in t) && !t.startsWith("//") && !t.startsWith("*") && !t.startsWith("testImplementation") && !t.startsWith("debugImplementation")
     }
 
     @Test

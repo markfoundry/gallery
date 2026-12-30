@@ -1,4 +1,4 @@
-// The one test-only switch (docs/WEB_SHARING.md section 9): on a page served from 127.0.0.1 or localhost, a request to a name under the reserved
+// The one test-only switch (sealed-bucket/spec/WEB_SHARING.md section 9): on a page served from 127.0.0.1 or localhost, a request to a name under the reserved
 // `.invalid` (which can never be a real host) is sent to the local fake bucket named in `viewer-config.json`. On any other page it does nothing.
 
 import { isLoopback } from '../lib/config.js';

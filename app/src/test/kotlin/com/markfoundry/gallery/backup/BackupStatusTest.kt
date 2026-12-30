@@ -66,7 +66,7 @@ class BackupStatusTest {
 
     @Test
     fun filesRecordedAsHeldByOneObjectAreBackedUpWhileItIsAndNotOnceTheCheckFindsItLost() {
-        // docs/DEDUP.md: two copies of one photo, the second recorded as held by the first's object (no upload of its own).
+        // sealed-bucket/spec/DEDUP.md: two copies of one photo, the second recorded as held by the first's object (no upload of its own).
         val ledger = camera.take(2).associate { it.relativePath + it.name to record(it).copy(destPath = "o/id-shared") }
         assertEquals(3, BackupStatus.overview(configured, camera, ledger, null).pending)
         assertEquals(3, BackupStatus.overview(configured, camera, ledger, null, isOnDrive = BackupStatus.cloudPresence(setOf("id-other"))!!).pending)

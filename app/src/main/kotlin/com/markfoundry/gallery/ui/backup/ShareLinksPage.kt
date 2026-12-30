@@ -60,7 +60,7 @@ import java.time.ZoneId
 import java.util.Locale
 
 /**
- * Back up photos > Share links (docs/WEB_SHARING.md section 7): the share site row, then the links made on this phone for the destination, newest first,
+ * Back up photos > Share links (sealed-bucket/spec/WEB_SHARING.md section 7): the share site row, then the links made on this phone for the destination, newest first,
  * each with what it holds, its state, when it was made and when it ends, and Copy link, Cancel link (a live tier 2 link of the service allowed now) and
  * Remove from list. Cancel all links shows once the share service is ready. Every change asks first.
  */

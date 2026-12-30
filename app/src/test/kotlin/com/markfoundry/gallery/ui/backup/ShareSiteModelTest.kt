@@ -26,7 +26,7 @@ import org.junit.Test
 import org.junit.rules.TemporaryFolder
 
 /**
- * The share site page's rules (docs/WEB_SHARING.md section 7): the address is the site's own origin and a token has the service's shape; nothing is
+ * The share site page's rules (sealed-bucket/spec/WEB_SHARING.md section 7): the address is the site's own origin and a token has the service's shape; nothing is
  * sent to the share service before the consent sheet that names its exact host; Test connection asks first; another host asks again; off is saved
  * at once. The registrar is real and talks to the fake service, gated as the phone gates it (the saved site's consent and token, read per request).
  */

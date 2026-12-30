@@ -11,7 +11,7 @@
     public static int d(...);
 }
 
-# The Rust format layer reaches its native library through JNA (:cloudcore-rust). JNA's native side finds com.sun.jna classes and fields by
+# The Rust format layer reaches its native library through JNA (:rust-bridge). JNA's native side finds com.sun.jna classes and fields by
 # name, and reads the bindings' structures (@Structure.FieldOrder), callbacks and native methods by reflection and by name: renamed or
 # stripped, the first call on a phone fails, and a debug build is not shrunk, so only a release build on a device would show it.
 -dontwarn java.awt.**

@@ -13,7 +13,7 @@ import java.util.Locale
 data class SiteFacts(val viewer: String, val host: String, val hasToken: Boolean, val serviceReady: Boolean)
 
 /**
- * The words and rules of Back up photos > Share links and its share site (docs/WEB_SHARING.md section 7). Pure, so the wording and what can be cancelled are
+ * The words and rules of Back up photos > Share links and its share site (sealed-bucket/spec/WEB_SHARING.md section 7). Pure, so the wording and what can be cancelled are
  * tested: a tier 1 link cannot be cancelled early, and a tier 2 one only through the service it was registered with, consented now.
  */
 object ShareLinksText {
@@ -46,7 +46,7 @@ object ShareLinksText {
     const val STOP = "Stop"
     const val REMOVE_TITLE = "Remove from list?"
     const val CANCEL_ONE_TITLE = "Cancel this link?"
-    /** The service refuses every new open at once; a URL it handed out a moment ago works until its ten minutes end (docs/WEB_SHARING.md section 4). */
+    /** The service refuses every new open at once; a URL it handed out a moment ago works until its ten minutes end (sealed-bucket/spec/WEB_SHARING.md section 4). */
     const val CANCEL_ONE_BODY = "It stops working for anyone who opens it from now on. A page that is already open may keep working for a few minutes. This cannot be undone."
 
     fun siteSummary(site: SiteFacts?): String = when {

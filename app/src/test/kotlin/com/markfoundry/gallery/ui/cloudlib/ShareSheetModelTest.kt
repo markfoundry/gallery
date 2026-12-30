@@ -39,7 +39,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * The share sheet's steps (docs/WEB_SHARING.md section 7) on fakes: the site first, the items in the bucket, more than 500 said plainly, private
+ * The share sheet's steps (sealed-bucket/spec/WEB_SHARING.md section 7) on fakes: the site first, the items in the bucket, more than 500 said plainly, private
  * folders asked with a count, the tier's choices and custom bounds, the request "Create link" makes, a failed registration that offers (never makes) a
  * tier 1 link with a new id, a stop, and mobile data. Everything runs on the caller's thread ([Dispatchers.Unconfined]).
  */

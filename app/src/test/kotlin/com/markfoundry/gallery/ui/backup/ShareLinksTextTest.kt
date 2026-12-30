@@ -15,7 +15,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * Share links' words and rules (docs/WEB_SHARING.md section 7): what a row says, that a tier 1 link is never offered Cancel link and says so with its
+ * Share links' words and rules (sealed-bucket/spec/WEB_SHARING.md section 7): what a row says, that a tier 1 link is never offered Cancel link and says so with its
  * end, that a tier 2 link is offered it only through the service allowed now at its own host, Remove's and Cancel all's questions, Stop using's count,
  * and the consent sheet's exact words. Then the wiring of the pages, read from the source.
  */

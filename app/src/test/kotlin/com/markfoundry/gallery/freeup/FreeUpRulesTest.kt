@@ -190,7 +190,7 @@ class FreeUpRulesTest {
 
     @Test
     fun aBucketIsRefusedBeforeAnyLedgerRowIsReadSoARowHeldByAnotherFilesObjectNeverFreesAPhoto() {
-        // A bucket's rows (an uploaded file's, or one recorded as held by another file's object, docs/DEDUP.md) are filed under its cloud id. Free up space
+        // A bucket's rows (an uploaded file's, or one recorded as held by another file's object, sealed-bucket/spec/DEDUP.md) are filed under its cloud id. Free up space
         // refuses a bucket before it has a destination, and every destination it can have reads a drive's rows.
         val bucket = BackupConfig().withCloud(BackupTargetIds.cloud("s3.example.com", "photos", ""), "photos on s3.example.com")
         val (d, why) = FreeUpRules.destinationOf(bucket)
