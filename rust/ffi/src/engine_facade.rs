@@ -9,7 +9,8 @@ use crate::engine_ports as m;
 use gcb_engine::bucket::gateway::{AccessKeys, GatewayDoors};
 use gcb_engine::ports as p;
 use gcb_engine::repository::{BackupOptions, BackupParts, Host, Repository};
-use gcb_engine::setup::bucket_setup::{BucketSetup, SetupAttempt, SetupKeys};
+use gcb_engine::setup::bucket_setup::{BucketSetup, Held, Opened, SetupAttempt, SetupKeys};
+use gcb_engine::setup::code::{CloudCode, Parsed};
 use gcb_engine::setup::cloud_setup::{Created, Probe};
 use std::sync::Arc;
 use zeroize::Zeroizing;
@@ -63,6 +64,40 @@ impl From<Created> for SetupCreated {
             Created::Occupied => SetupCreated::Occupied,
             Created::Cancelled => SetupCreated::Cancelled,
             Created::EmptyKey => SetupCreated::EmptyKey,
+        }
+    }
+}
+
+/// What a typed code made of the key object of a backup that is there (the engine's `Opened`).
+#[derive(Debug)]
+#[cfg_attr(feature = "uniffi", derive(uniffi::Enum))]
+pub enum SetupOpened {
+    /// The keys hold a copy of the code and the key, which never leaves the engine.
+    Ok { keys: Arc<EngineSetupKeys> },
+    /// The text is not the code of a cloud backup (its length, a character, its checksum, a Vault code): nothing was read.
+    NotACode,
+    WrongCode,
+    Failed { why: Option<m::CloudWhy> },
+}
+
+/// What this device holds now against a setup's keys (the engine's `Held`): another key's records belong to another backup,
+/// the same key's at another place to that place.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(feature = "uniffi", derive(uniffi::Enum))]
+pub enum SetupHeld {
+    None,
+    OtherKey,
+    SameKeyOtherPlace,
+    SameKeySamePlace,
+}
+
+impl From<Held> for SetupHeld {
+    fn from(v: Held) -> SetupHeld {
+        match v {
+            Held::None => SetupHeld::None,
+            Held::OtherKey => SetupHeld::OtherKey,
+            Held::SameKeyOtherPlace => SetupHeld::SameKeyOtherPlace,
+            Held::SameKeySamePlace => SetupHeld::SameKeySamePlace,
         }
     }
 }
@@ -233,7 +268,7 @@ impl EngineSetupAttempt {
         self.0.probe().into()
     }
 
-    /// A new recovery code and master key, drawn from the host's randomness.
+    /// A new recovery code and master key, drawn from the system's randomness in this library.
     pub fn new_keys(&self) -> Result<Arc<EngineSetupKeys>, m::HostError> {
         self.0.new_keys().map(|k| Arc::new(EngineSetupKeys(k))).map_err(Into::into)
     }
@@ -246,6 +281,29 @@ impl EngineSetupAttempt {
     /// Keeps the keys on this device (the secrets file, sealed by the device key).
     pub fn keep(&self, keys: Arc<EngineSetupKeys>) -> Result<(), m::HostError> {
         self.0.keep(&keys.0).map_err(Into::into)
+    }
+
+    /// Opens the folder's key object with `code` as it was typed or pasted: parsed here, the text and the parsed code wiped after.
+    pub fn open(&self, code: String) -> SetupOpened {
+        let text = Zeroizing::new(code);
+        let Parsed::Ok(mut parsed) = CloudCode::parse(&text) else { return SetupOpened::NotACode };
+        let opened = self.0.open(&parsed);
+        parsed.wipe();
+        match opened {
+            Opened::Ok(keys) => SetupOpened::Ok { keys: Arc::new(EngineSetupKeys(keys)) },
+            Opened::WrongCode => SetupOpened::WrongCode,
+            Opened::Failed(why) => SetupOpened::Failed { why: why.map(Into::into) },
+        }
+    }
+
+    /// Writes only the marker (`repo.json`) for keys `open` gave, as a key object without one is finished.
+    pub fn write_marker(&self, keys: Arc<EngineSetupKeys>) -> SetupCreated {
+        self.0.write_marker(&keys.0, &|| true).into()
+    }
+
+    /// What this device holds now against `keys`, before they are kept over it.
+    pub fn held_before(&self, keys: Arc<EngineSetupKeys>) -> SetupHeld {
+        self.0.held_before(&keys.0).into()
     }
 }
 

@@ -1501,11 +1501,17 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_gcb_ffi_checksum_method_enginesetupattempt_create(
     ): Int
+    external fun uniffi_gcb_ffi_checksum_method_enginesetupattempt_held_before(
+    ): Int
     external fun uniffi_gcb_ffi_checksum_method_enginesetupattempt_keep(
     ): Int
     external fun uniffi_gcb_ffi_checksum_method_enginesetupattempt_new_keys(
     ): Int
+    external fun uniffi_gcb_ffi_checksum_method_enginesetupattempt_open(
+    ): Int
     external fun uniffi_gcb_ffi_checksum_method_enginesetupattempt_probe(
+    ): Int
+    external fun uniffi_gcb_ffi_checksum_method_enginesetupattempt_write_marker(
     ): Int
     external fun uniffi_gcb_ffi_checksum_method_enginesetupkeys_code_text(
     ): Int
@@ -1766,11 +1772,17 @@ internal object UniffiLib {
     ): Unit
     external fun uniffi_gcb_ffi_fn_method_enginesetupattempt_create(`ptr`: Long,`keys`: Long,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
+    external fun uniffi_gcb_ffi_fn_method_enginesetupattempt_held_before(`ptr`: Long,`keys`: Long,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
     external fun uniffi_gcb_ffi_fn_method_enginesetupattempt_keep(`ptr`: Long,`keys`: Long,uniffi_out_err: Pointer, 
     ): Unit
     external fun uniffi_gcb_ffi_fn_method_enginesetupattempt_new_keys(`ptr`: Long,uniffi_out_err: Pointer, 
     ): Long
+    external fun uniffi_gcb_ffi_fn_method_enginesetupattempt_open(`ptr`: Long,`code`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
     external fun uniffi_gcb_ffi_fn_method_enginesetupattempt_probe(`ptr`: Long,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_gcb_ffi_fn_method_enginesetupattempt_write_marker(`ptr`: Long,`keys`: Long,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
     external fun uniffi_gcb_ffi_fn_clone_enginesetupkeys(`handle`: Long,uniffi_out_err: Pointer, 
     ): Long
@@ -2356,13 +2368,22 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_gcb_ffi_checksum_method_enginesetupattempt_create() and 0xFFFF) != 37722) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if ((lib.uniffi_gcb_ffi_checksum_method_enginesetupattempt_held_before() and 0xFFFF) != 60949) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if ((lib.uniffi_gcb_ffi_checksum_method_enginesetupattempt_keep() and 0xFFFF) != 40611) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_gcb_ffi_checksum_method_enginesetupattempt_new_keys() and 0xFFFF) != 40415) {
+    if ((lib.uniffi_gcb_ffi_checksum_method_enginesetupattempt_new_keys() and 0xFFFF) != 48539) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_gcb_ffi_checksum_method_enginesetupattempt_open() and 0xFFFF) != 46472) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_gcb_ffi_checksum_method_enginesetupattempt_probe() and 0xFFFF) != 39922) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_gcb_ffi_checksum_method_enginesetupattempt_write_marker() and 0xFFFF) != 20937) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_gcb_ffi_checksum_method_enginesetupkeys_code_text() and 0xFFFF) != 41308) {
@@ -5276,16 +5297,31 @@ public interface EngineSetupAttemptInterface {
     fun `create`(`keys`: EngineSetupKeys): SetupCreated
     
     /**
+     * What this device holds now against `keys`, before they are kept over it.
+     */
+    fun `heldBefore`(`keys`: EngineSetupKeys): SetupHeld
+    
+    /**
      * Keeps the keys on this device (the secrets file, sealed by the device key).
      */
     fun `keep`(`keys`: EngineSetupKeys)
     
     /**
-     * A new recovery code and master key, drawn from the host's randomness.
+     * A new recovery code and master key, drawn from the system's randomness in this library.
      */
     fun `newKeys`(): EngineSetupKeys
     
+    /**
+     * Opens the folder's key object with `code` as it was typed or pasted: parsed here, the text and the parsed code wiped after.
+     */
+    fun `open`(`code`: kotlin.String): SetupOpened
+    
     fun `probe`(): SetupProbe
+    
+    /**
+     * Writes only the marker (`repo.json`) for keys `open` gave, as a key object without one is finished.
+     */
+    fun `writeMarker`(`keys`: EngineSetupKeys): SetupCreated
     
     companion object
 }
@@ -5430,6 +5466,23 @@ open class EngineSetupAttempt: Disposable, AutoCloseable, EngineSetupAttemptInte
 
     
     /**
+     * What this device holds now against `keys`, before they are kept over it.
+     */override fun `heldBefore`(`keys`: EngineSetupKeys): SetupHeld {
+            return FfiConverterTypeSetupHeld.lift(
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_gcb_ffi_fn_method_enginesetupattempt_held_before(
+        it,
+        
+        FfiConverterTypeEngineSetupKeys.lower(`keys`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
      * Keeps the keys on this device (the secrets file, sealed by the device key).
      */
     @Throws(HostException::class)override fun `keep`(`keys`: EngineSetupKeys)
@@ -5447,7 +5500,7 @@ open class EngineSetupAttempt: Disposable, AutoCloseable, EngineSetupAttemptInte
 
     
     /**
-     * A new recovery code and master key, drawn from the host's randomness.
+     * A new recovery code and master key, drawn from the system's randomness in this library.
      */
     @Throws(HostException::class)override fun `newKeys`(): EngineSetupKeys {
             return FfiConverterTypeEngineSetupKeys.lift(
@@ -5462,6 +5515,23 @@ open class EngineSetupAttempt: Disposable, AutoCloseable, EngineSetupAttemptInte
     }
     
 
+    
+    /**
+     * Opens the folder's key object with `code` as it was typed or pasted: parsed here, the text and the parsed code wiped after.
+     */override fun `open`(`code`: kotlin.String): SetupOpened {
+            return FfiConverterTypeSetupOpened.lift(
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_gcb_ffi_fn_method_enginesetupattempt_open(
+        it,
+        
+        FfiConverterString.lower(`code`),_status)
+}
+    }
+    )
+    }
+    
+
     override fun `probe`(): SetupProbe {
             return FfiConverterTypeSetupProbe.lift(
     callWithHandle {
@@ -5469,6 +5539,23 @@ open class EngineSetupAttempt: Disposable, AutoCloseable, EngineSetupAttemptInte
     UniffiLib.uniffi_gcb_ffi_fn_method_enginesetupattempt_probe(
         it,
         _status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
+     * Writes only the marker (`repo.json`) for keys `open` gave, as a key object without one is finished.
+     */override fun `writeMarker`(`keys`: EngineSetupKeys): SetupCreated {
+            return FfiConverterTypeSetupCreated.lift(
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_gcb_ffi_fn_method_enginesetupattempt_write_marker(
+        it,
+        
+        FfiConverterTypeEngineSetupKeys.lower(`keys`),_status)
 }
     }
     )
@@ -16831,6 +16918,190 @@ public object FfiConverterTypeSetupCreated : FfiConverterRustBuffer<SetupCreated
             }
             is SetupCreated.EmptyKey -> {
                 buf.putInt(5)
+                Unit
+            }
+        }.let { /* this makes the `when` an expression, which ensures it is exhaustive */ }
+    }
+}
+
+
+
+
+
+/**
+ * What this device holds now against a setup's keys (the engine's `Held`): another key's records belong to another backup,
+ * the same key's at another place to that place.
+ */
+
+enum class SetupHeld {
+    
+    NONE,
+    OTHER_KEY,
+    SAME_KEY_OTHER_PLACE,
+    SAME_KEY_SAME_PLACE;
+
+    
+
+
+    companion object
+}
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeSetupHeld: FfiConverterRustBuffer<SetupHeld> {
+    override fun read(buf: ByteBuffer) = try {
+        SetupHeld.values()[buf.getInt() - 1]
+    } catch (e: IndexOutOfBoundsException) {
+        throw RuntimeException("invalid enum value, something is very wrong!!", e)
+    }
+
+    override fun allocationSize(value: SetupHeld) = 4UL
+
+    override fun write(value: SetupHeld, buf: ByteBuffer) {
+        buf.putInt(value.ordinal + 1)
+    }
+}
+
+
+
+
+
+/**
+ * What a typed code made of the key object of a backup that is there (the engine's `Opened`).
+ */
+sealed class SetupOpened: Disposable  {
+    
+    /**
+     * The keys hold a copy of the code and the key, which never leaves the engine.
+     */
+    data class Ok(
+        val `keys`: com.markfoundry.sealedbucket.ffi.EngineSetupKeys) : SetupOpened()
+        
+    {
+        
+
+        companion object
+    }
+    
+    /**
+     * The text is not the code of a cloud backup (its length, a character, its checksum, a Vault code): nothing was read.
+     */
+    object NotACode : SetupOpened()
+    
+    
+    object WrongCode : SetupOpened()
+    
+    
+    data class Failed(
+        val `why`: com.markfoundry.sealedbucket.ffi.CloudWhy?) : SetupOpened()
+        
+    {
+        
+
+        companion object
+    }
+    
+
+    
+    @Suppress("UNNECESSARY_SAFE_CALL") // codegen is much simpler if we unconditionally emit safe calls here
+    override fun destroy() {
+        when(this) {
+            is SetupOpened.Ok -> {
+                
+    Disposable.destroy(
+        this.`keys`
+    )
+                
+            }
+            is SetupOpened.NotACode -> {// Nothing to destroy
+            }
+            is SetupOpened.WrongCode -> {// Nothing to destroy
+            }
+            is SetupOpened.Failed -> {
+                
+    Disposable.destroy(
+        this.`why`
+    )
+                
+            }
+        }.let { /* this makes the `when` an expression, which ensures it is exhaustive */ }
+    }
+    
+
+    
+    
+
+
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeSetupOpened : FfiConverterRustBuffer<SetupOpened>{
+    override fun read(buf: ByteBuffer): SetupOpened {
+        return when(buf.getInt()) {
+            1 -> SetupOpened.Ok(
+                FfiConverterTypeEngineSetupKeys.read(buf),
+                )
+            2 -> SetupOpened.NotACode
+            3 -> SetupOpened.WrongCode
+            4 -> SetupOpened.Failed(
+                FfiConverterOptionalTypeCloudWhy.read(buf),
+                )
+            else -> throw RuntimeException("invalid enum value, something is very wrong!!")
+        }
+    }
+
+    override fun allocationSize(value: SetupOpened): ULong = when(value) {
+        is SetupOpened.Ok -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterTypeEngineSetupKeys.allocationSize(value.`keys`)
+            )
+        }
+        is SetupOpened.NotACode -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+            )
+        }
+        is SetupOpened.WrongCode -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+            )
+        }
+        is SetupOpened.Failed -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterOptionalTypeCloudWhy.allocationSize(value.`why`)
+            )
+        }
+    }
+
+    override fun write(value: SetupOpened, buf: ByteBuffer) {
+        when(value) {
+            is SetupOpened.Ok -> {
+                buf.putInt(1)
+                FfiConverterTypeEngineSetupKeys.write(value.`keys`, buf)
+                Unit
+            }
+            is SetupOpened.NotACode -> {
+                buf.putInt(2)
+                Unit
+            }
+            is SetupOpened.WrongCode -> {
+                buf.putInt(3)
+                Unit
+            }
+            is SetupOpened.Failed -> {
+                buf.putInt(4)
+                FfiConverterOptionalTypeCloudWhy.write(value.`why`, buf)
                 Unit
             }
         }.let { /* this makes the `when` an expression, which ensures it is exhaustive */ }

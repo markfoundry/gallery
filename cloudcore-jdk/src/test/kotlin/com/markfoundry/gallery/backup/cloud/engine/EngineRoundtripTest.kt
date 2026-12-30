@@ -35,6 +35,8 @@ import com.markfoundry.sealedbucket.ffi.FileStat
 import com.markfoundry.sealedbucket.ffi.PauseKind
 import com.markfoundry.sealedbucket.ffi.RunNotesPort
 import com.markfoundry.sealedbucket.ffi.SetupCreated
+import com.markfoundry.sealedbucket.ffi.SetupHeld
+import com.markfoundry.sealedbucket.ffi.SetupOpened
 import com.markfoundry.sealedbucket.ffi.SetupProbe
 import com.markfoundry.sealedbucket.ffi.SourceReaderPort
 import com.markfoundry.sealedbucket.ffi.ThumbnailMakerPort
@@ -159,6 +161,42 @@ class EngineRoundtripTest {
         assertEquals(1, result.copied)
         assertTrue("writes and reads both went", server.requests.any { it.method == "PUT" } && server.requests.any { it.method == "GET" })
         assertTrue("every request signed as S3 checks it: ${server.requests.filter { !it.signatureOk }}", server.requests.isNotEmpty() && server.requests.all { it.signatureOk })
+    }
+
+    @Test
+    fun aBackupThatIsThereOpensWithItsCodeOnAnotherDeviceAndOneLeftWithoutItsMarkerIsFinished() {
+        val first = engine()
+        val made = checkNotNull(EngineHost.setup(first, form).attempt(to.engine(), server.credentials.keyId, server.credentials.secret))
+        val keys = made.newKeys()
+        assertEquals(SetupCreated.Done, made.create(keys))
+        made.keep(keys)
+        val code = keys.codeText()
+        keys.discard()
+        val marker = server.objects.getValue(PREFIX + "repo.json").bytes
+
+        // Another device: its own folders, the same bucket.
+        val other = EngineHost.repository(Host(File(dir, "keep2"), File(dir, "cache2"), XorWrap, BucketDoors { _, _ -> null }, BucketConsent { _, _ -> true }, CoreLog.None), { Loopback(server.port, sentNames) }) { to }
+        val attempt = checkNotNull(EngineHost.setup(other, form).attempt(to.engine(), server.credentials.keyId, server.credentials.secret))
+        assertTrue("${attempt.probe()}", attempt.probe() is SetupProbe.Existing)
+        assertEquals(SetupOpened.NotACode, attempt.open("not a code"))
+        val wrong = CloudCode.generate().text
+        assertEquals(SetupOpened.WrongCode, attempt.open(wrong))
+        val opened = attempt.open(code.lowercase().replace("-", " ")) as SetupOpened.Ok
+        assertEquals("nothing kept on this device yet", SetupHeld.NONE, attempt.heldBefore(opened.keys))
+        attempt.keep(opened.keys)
+        assertNull(other.cannotStart())
+        assertEquals("the same key at the same place", first.stamp(), other.stamp())
+
+        // The first device's own records are the same key's at this place.
+        val again = checkNotNull(EngineHost.setup(first, form).attempt(to.engine(), server.credentials.keyId, server.credentials.secret))
+        assertEquals(SetupHeld.SAME_KEY_SAME_PLACE, again.heldBefore((again.open(code) as SetupOpened.Ok).keys))
+
+        // A key object without its marker (a setup killed between the two writes): the code finishes it with the same marker.
+        server.objects.remove(PREFIX + "repo.json")
+        val partial = checkNotNull(EngineHost.setup(other, form).attempt(to.engine(), server.credentials.keyId, server.credentials.secret))
+        assertEquals(SetupProbe.Partial, partial.probe())
+        assertEquals(SetupCreated.Done, partial.writeMarker((partial.open(code) as SetupOpened.Ok).keys))
+        assertArrayEquals(marker, server.objects.getValue(PREFIX + "repo.json").bytes)
     }
 
     @Test
