@@ -165,6 +165,80 @@ next slice (section 1), for as long as the phone charges on Wi-Fi. A file too bi
 section 7. With Unrestricted it runs in the foreground, up to six hours a day. INFERRED, all of it: Android's documented behaviour, not
 seen on the S24.
 
+## 4. Telling the truth when nobody is looking
+
+**One channel, one id, never a stream.** Every status notice goes to the channel "Backup status" (`photo_backup_status`, default
+importance) under the one id 4130: a new notice replaces the one before it, they never stack. The same kind is posted at most once in 24
+hours (`BackupAlerts.mayPost`, kept in `files/backup-watch.json`). A notice is posted only when no screen of the app shows
+(`BackupAlerts.tells`): with one up, the page says it. A tap opens Back up photos (`AppLaunch.ROUTE_BACKUP`). A run that ends complete
+with nothing left takes an older notice down. Notices carry counts and reasons only, never a name, and a drive's own name is left out.
+Tests: `BackupAlertsTest`, `NotificationIdsTest`.
+
+| Kind | When | Title / text |
+|---|---|---|
+| `TIME_LIMIT` | section 1 | "Backup paused by Android after 6 hours" / "It continues on its own." |
+| `FAILED` | a run ends in a way the page shows as a warning or an error: files not copied, or a reason that needs the user. Not for the user's own Stop | the page's own title for that ending (for example "3 files could not be copied", "The bucket refused the key", "Could not reach the bucket" after the six retries) / "Open Back up photos to see what to do." |
+| `PAUSED_BATTERY_SAVER` | the pacer defers a start or ends a run for battery saver | "Backup paused: battery saver is on" / "It continues when battery saver is off." |
+| `PAUSED_LOW_BATTERY` | the same for a low battery, or WorkManager stops the work for it | "Backup paused: the battery is low" / "It continues when the phone is charging." |
+| `PAUSED_NO_NETWORK` | WorkManager stops a run because the unmetered network went, with files left | "Backup paused: no Wi-Fi" / "It continues when the phone is on Wi-Fi or another unmetered network." |
+| `PAUSED_MEMORY` | the pacer defers or ends a run for memory | "Backup paused: the phone is short of memory" / "It continues on its own." |
+| `STALE` | files have waited more than a day and no run copied a file in that day | "N files have waited more than a day for backup" / the first thing in the way and "Open Back up photos to see what to do.", or "Open Back up photos to see why." |
+| `ERROR` | section 6, G6 | "Backup stopped by an error" / "It tries again on its own." |
+
+Not told: heat (it passes in minutes), unplugging (the user's own act), a Stop. The midnight pause of 30 Dec (`why=battery
+detail=battery_saver`) is now `PAUSED_BATTERY_SAVER`: `BackupPass.deferral` hands the reason to `BackupTell.paused`.
+
+**Stale.** `BackupTruth.pendingSince` keeps the first time files were seen waiting until the count is zero again, and `stale` is true
+after 24 hours unless a run copied a file in the last 24 (a first backup of days that copies every night is going, not stale). The count
+is taken by the automatic look (section 3) and by a look of its own, twice a day, by work that waits for nothing
+(`photo-backup-watch`, `CloudWatchLook`): a phone that is never on the charger at home is the one whose backup goes stale. It exists
+for every bucket, also with the automatic switch off. It reads the library and the ledger and sends nothing. Tests: `BackupTruthTest`,
+`CloudAutoLookTest` (three), `CloudAutoWorkTest`.
+
+**On the page** (`BackupTruth.lines`, a banner under the status card, for a bucket):
+
+- "N files have waited more than a day." and the first thing in the way, when stale and no run is going;
+- "Android's daily limit for long transfers was reached. The backup goes on in short turns. Tap Back up now to run it at full speed."
+  for 24 hours after the limit, while files are left. (A press is a transfer job, section 2, so "full speed" is true on Android 14+.)
+
+## 5. "Keep backups going"
+
+A group on the Back up page, for a bucket (`ui/backup/KeepGoing.kt` pure, `KeepGoingCard.kt` reads the phone each time the page comes
+to the front). One line says how many things are in the way; each is a row that opens the system screen where it is changed. **The app
+never asks Android for the battery exemption itself** (that needs a permission Play restricts; `KeepGoingTest` fails if
+`REQUEST_IGNORE_BATTERY_OPTIMIZATIONS` appears anywhere).
+
+| Row | Read from | Words | Opens |
+|---|---|---|---|
+| Battery saver | `PowerManager.isPowerSaveMode` | "Battery saver is on" / "A backup waits while battery saver is on." | Battery saver settings |
+| Mobile data only | `DeviceConditions.connection` | "The phone is on mobile data" / "A backup waits for Wi-Fi or another unmetered network." | Wi-Fi settings |
+| Not Unrestricted | `PowerManager.isIgnoringBatteryOptimizations` | "Battery use is not Unrestricted" / "Android may stop a long backup in the background, and an automatic backup then runs only in short turns. In the app's settings, open Battery and choose Unrestricted." | the app's settings page |
+| Notifications off | `NotificationManagerCompat.areNotificationsEnabled` | "Notifications are off" / "The app cannot tell you when a backup is paused or has failed." | the app's notification settings |
+
+With none: "No setting on this phone is holding backups back." On a Samsung phone (`Build.MANUFACTURER`) one more line, in words only, since
+Samsung's list of sleeping apps cannot be read or opened by an app: "On a Samsung phone, also open Settings > Battery > Background usage
+limits > Never sleeping apps and add this app." INFERRED: the menu names on One UI 9 (taken from the brief, not seen on the S24).
+
+Why Unrestricted matters twice: Android lets an app that is exempt from battery optimisation start a foreground service from the
+background, so an automatic run gets the foreground (up to six hours a day) instead of ten-minute slices. INFERRED from the Android pages.
+
+## 6. Five ways a run died or lied (the resilience audit's G3, G4, G5, G6, G10)
+
+| Gap | What happened | What happens now | Tests |
+|---|---|---|---|
+| G6 | An exception that was no IOException (a media provider answers some rows that way) ended the work as FAILED: no ending saved, no retry, and the file that threw blocked every file behind it | In the package, an open that throws what a provider is known to throw (`IllegalStateException`, `IllegalArgumentException`, `UnsupportedOperationException`, `NullPointerException`: the list of the restore's `LocalMatch`, plus the last) is **one failed file** (`SourceOpens.orNull`, used by the engine and the hasher). In the app, `BackupRun.guarded` catches whatever still gets out: one log line (`doWork: stopped by an error, why=error kind=<class> errors=<n>`, the class name only), the "Backup stopped by an error" notice, and the work is run again. After three in a row it stops asking (`RunGuard.failed`); the automatic backup's next look, or a press, starts it again | `BackupEngineTest.aFileWhoseOpenThrowsOddlyIsOneFailedFileAndTheRunGoesOn`, `anErrorThatIsNoProvidersAnswerStillEndsTheRun`, `BucketBackupEngineTest.aFileWhoseOpenThrowsOddlyIsOneFailedFileAndTheOthersAreUploaded`, `RunGuardTest` |
+| G5 | Backup work that came due while a restore held the run flag returned success: the chain ended with no message | It asks to be run again when a restore is queued or going (`RunGuard.whenBusy`); only a second **backup** run still ends at once. Continue and Try again of a restore were left as they are: a restore the user asked for goes first, and the backup now waits for it instead of dying | `RunGuardTest` |
+| G10 | The retry budget for a library that cannot be read was WorkManager's attempt count, which counts every slice: after three slices one MediaStore hiccup ended a long backup as "cannot read your photos" | The run counts its own failures in a row (`BackupWatchState.libraryFails`, reset by a read that works): four in a row end it, whatever the slice number | `RunGuardTest`, `BackupWatchStateTest` |
+| G3 | With "Selected photos" (or photos without videos) the run backed up what it could see and the page said "Everything is backed up" / the card "Up to date" | The overview carries `partial` (`MediaAccess.current == PARTIAL`). The page then says "The photos <app> can see are backed up" in place of "Everything is backed up", the card "Sees only some photos" in place of "Up to date", and a warning banner with an "App settings" button says why. The run logs it once | `BackupStatusTest`, `BackupPageTextTest`, `RunGuardTest` |
+| G4 | A cloud backup without the Photo locations permission stored every copy with its place blanked and said nothing (the banner was for drives only) | The banner shows for a bucket too, with words of its own and an "Allow" button that asks Android for the permission (and opens the app's settings when Android will not ask again). The run logs it once. **Not done**: marking such copies and sending them again once the permission is given: that needs a flag in the ledger row and in the index entry (package and format work) | `BackupPageTextTest`, `RunGuardTest` |
+
+## 7. Resumable uploads: stopped at the design
+
+Not built. `docs/RESUMABLE_UPLOAD.md` says why (the object key comes from a salt that only the Rust format layer may draw, and a resume
+needs a second sealer for a salt that was used before: unsafe unless every chunk's plaintext is proven the same), the design that makes it
+safe, the tests to write first and four decisions for the owner. Until then a file that needs more than one ten-minute slice is uploaded
+only by a run that has the foreground: a press of "Back up now", or an automatic run on a phone where battery use is Unrestricted.
+
 ## 8. Words for sign-off
 
 | Where | Words | Section |
@@ -173,12 +247,22 @@ seen on the S24.
 | Back up page, switch | "Back up automatically while charging on Wi-Fi" | 3 |
 | Its line, on | "Starts by itself when the phone is charging on an unmetered network (usually Wi-Fi) and there are new photos. It looks about every six hours, and soon after new photos arrive." | 3 |
 | Its line, off | "Off. A backup starts only when you tap Back up now." | 3 |
-| Privacy page, stored file `backup-watch.json` | "What the backup remembers so it does not repeat itself: when it last told you of a pause or a failure and when it last started by itself. Times only" | 4 |
+| Privacy page, stored file `backup-watch.json` | "What the backup remembers so it does not repeat itself: when it last told you of a pause or a failure and when it last started by itself. Times and counts only" | 4 |
 | Privacy page, stored file `cloud.json` (changed) | "... the charging rule, whether it backs up automatically and how much room ..." | 3 |
+| Notifications of a pause, a failure, stale files, an error | the eight rows of the table in section 4 | 4 |
+| Back up page, stale line | "N files have waited more than a day." (and the first thing in the way) | 4 |
+| Back up page, daily limit line | "Android's daily limit for long transfers was reached. The backup goes on in short turns. Tap Back up now to run it at full speed." | 4 |
+| Back up page, group | "Keep backups going", its summary lines, the four rows and the Samsung line: all in section 5 | 5 |
+| Back up page, partial access, in place of "Everything is backed up" | "The photos <app> can see are backed up" | 6 |
+| Utilities card, partial access, in place of "Up to date" | "Sees only some photos" | 6 |
+| Back up page, partial access banner | "<app> can see only some of your photos and videos, so only those are backed up. Allow all of them in the app's settings." Button: "App settings" | 6 |
+| Back up page, places banner for a bucket | "Android hides where a photo was taken unless <app> has the Photo locations permission. Copies made without it have no place, and they are not sent again when you allow it later." Button: "Allow" | 6 |
+| Back up page, after an error | "The last backup was stopped by an error. Tap Back up now to try again." | 6 |
+| Notification, error | "Backup stopped by an error" / "It tries again on its own." and, after three in a row, "Open Back up photos to see what to do." | 6 |
 | Notification, six-hour limit | "Backup paused by Android after 6 hours" / "It continues on its own." | 1 |
 
 ## 9. Not verified
 
-- Nothing here ran on a real phone. The six-hour stop, the ten-minute slices and the fresh request were not seen on the S24.
+- None of this ran on a real phone. The six-hour stop, the ten-minute slices and the fresh request were not seen on the S24.
 - The transfer job (section 2) was never run against a real bucket. What Android does with it over many hours, after a pause, and
   whether Samsung's One UI treats it like stock Android are all INFERRED.
