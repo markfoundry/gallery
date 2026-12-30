@@ -88,6 +88,7 @@ object Perf {
     val status: ScanStatusHub get() = runner.status
 
     private var cached: DeviceState? = null
+    private var memoryReadFailing = false
     private var cachedAt = 0L
 
     /** Called once from `Application.onCreate`: counts visible activities and hears touches; nothing else. */
@@ -152,10 +153,12 @@ object Perf {
         val percent = battery?.getIntExtra(BatteryManager.EXTRA_LEVEL, -1)?.takeIf { it >= 0 }?.let { it * 100 / scale } ?: 100
         val plugged = (battery?.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) ?: 0) != 0
         val reading = try {
-            memory.read()
+            memory.read().also { memoryReadFailing = false }
         } catch (e: Exception) {
-            Log.w(TAG, "deviceState: memory not readable", e)
-            MemoryReading.NONE
+            // The stack once per failing stretch, not once per sample (one every 1.5 s for as long as the phone cannot be read).
+            if (!memoryReadFailing) Log.w(TAG, "deviceState: memory not readable", e)
+            memoryReadFailing = true
+            memory.unreadable()
         }
         val fresh = DeviceState(
             thermalStatus = thermal.status,

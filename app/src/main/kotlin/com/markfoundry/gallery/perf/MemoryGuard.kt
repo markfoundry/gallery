@@ -19,7 +19,7 @@ class MemoryGuard(context: Context) {
     private val judges = MemoryJudges()
     private val releasers = CopyOnWriteArrayList<() -> Unit>()
 
-    /** The last reading [pressure] took, for the log line of a pause for memory ([MemoryPolicy.describe]); null before the first. */
+    /** The last reading [read] took, for the log line of a pause for memory ([MemoryPolicy.describe]); null before the first. */
     @Volatile
     var lastSample: MemorySample? = null
         private set
@@ -54,6 +54,9 @@ class MemoryGuard(context: Context) {
         }
     }
 
+    /** What a failed [read] counts as: nothing short, and the narrowing the uploads had kept ([MemoryJudges.unreadable]). */
+    fun unreadable(): MemoryReading = judges.unreadable()
+
     /** The phone's memory now, judged for scans and for uploads from the same reading. */
     fun read(): MemoryReading {
         val info = ActivityManager.MemoryInfo()
@@ -70,7 +73,8 @@ class MemoryGuard(context: Context) {
         lastSample = sample
         val trim = trims.level(SystemClock.elapsedRealtime())
         lastTrim = trim
-        return judges.judge(sample, trim)
+        // Without /proc/meminfo the swap of the sample is 0 because it is unknown, not because it is empty.
+        return judges.judge(sample, trim, swapKnown = proc != null)
     }
 
     private companion object {

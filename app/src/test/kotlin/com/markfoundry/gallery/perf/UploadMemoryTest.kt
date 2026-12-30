@@ -122,4 +122,29 @@ class UploadMemoryTest {
         assertNotEquals(MemoryPressure.CRITICAL, back.light)
         assertEquals("the scanners are held: swap over 90% with under two lines free", MemoryPressure.CRITICAL, back.scan)
     }
+
+    // --- A reading that could not be taken never widens the uploads ---
+
+    @Test
+    fun swapThatCouldNotBeReadKeepsTheNarrowingTheLastReadingHad() {
+        val judges = MemoryJudges()
+        assertFalse("nothing known yet: the usual count", judges.judge(s24(3_000, 0), swapKnown = false).swapSqueezed)
+        assertTrue(judges.judge(s24(1_482, 94)).swapSqueezed)
+        // /proc/meminfo is unreadable: the sample says swap 0, and that is not "swap is fine".
+        assertTrue(judges.judge(s24(1_482, 0), swapKnown = false).swapSqueezed)
+        assertTrue(judges.judge(s24(3_000, 0), swapKnown = false).swapSqueezed)
+        // A reading that does know says so, and the count goes up.
+        assertFalse(judges.judge(s24(3_000, 0)).swapSqueezed)
+        assertFalse(judges.judge(s24(1_482, 0), swapKnown = false).swapSqueezed)
+    }
+
+    @Test
+    fun aMemoryThatCouldNotBeReadAtAllIsNothingShortAsBeforeAndKeepsTheNarrowing() {
+        val judges = MemoryJudges()
+        assertEquals(MemoryReading(MemoryPressure.NONE, MemoryPressure.NONE, false), judges.unreadable())
+        judges.judge(s24(1_482, 94))
+        assertEquals(MemoryReading(MemoryPressure.NONE, MemoryPressure.NONE, true), judges.unreadable())
+        judges.judge(s24(3_000, 0))
+        assertEquals(MemoryReading(MemoryPressure.NONE, MemoryPressure.NONE, false), judges.unreadable())
+    }
 }

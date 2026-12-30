@@ -153,20 +153,27 @@ class MemoryJudge(private val rule: MemoryRule = MemoryRule.SCAN) {
 }
 
 /** One reading judged for both kinds of work: [scan] for the scanners, [light] for uploads, and whether swap alone narrows the uploads ([MemoryPolicy.swapSqueezed]). */
-data class MemoryReading(val scan: MemoryPressure, val light: MemoryPressure, val swapSqueezed: Boolean) {
-    companion object {
-        val NONE = MemoryReading(MemoryPressure.NONE, MemoryPressure.NONE, false)
-    }
-}
+data class MemoryReading(val scan: MemoryPressure, val light: MemoryPressure, val swapSqueezed: Boolean)
 
-/** The two [MemoryJudge]s, one per rule, both fed every sample (a latch that is not fed forgets how the phone was). Thread-safe. */
+/**
+ * The two [MemoryJudge]s, one per rule, both fed every sample (a latch that is not fed forgets how the phone was). Thread-safe. What cannot be read
+ * never widens the uploads: [swapSqueezed] keeps the last answer while swap is unknown ([judge] with `swapKnown` false: `/proc/meminfo` was unreadable, so
+ * the sample's swap of 0 says nothing) and when the whole reading failed ([unreadable]).
+ */
 class MemoryJudges {
     private val scan = MemoryJudge(MemoryRule.SCAN)
     private val light = MemoryJudge(MemoryRule.LIGHT)
+    private var swapSqueezed = false
 
     @Synchronized
-    fun judge(sample: MemorySample, trimLevel: Int = 0): MemoryReading =
-        MemoryReading(scan.judge(sample, trimLevel), light.judge(sample, trimLevel), MemoryPolicy.swapSqueezed(sample))
+    fun judge(sample: MemorySample, trimLevel: Int = 0, swapKnown: Boolean = true): MemoryReading {
+        if (swapKnown) swapSqueezed = MemoryPolicy.swapSqueezed(sample)
+        return MemoryReading(scan.judge(sample, trimLevel), light.judge(sample, trimLevel), swapSqueezed)
+    }
+
+    /** The reading when memory could not be read at all: nothing is short as far as anyone can tell (as before), and the uploads keep the narrowing they had. */
+    @Synchronized
+    fun unreadable(): MemoryReading = MemoryReading(MemoryPressure.NONE, MemoryPressure.NONE, swapSqueezed)
 }
 
 /**
