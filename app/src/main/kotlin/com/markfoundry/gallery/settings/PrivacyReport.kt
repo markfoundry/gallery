@@ -302,6 +302,7 @@ object PrivacyReport {
             "Free up space: which photos and videos were checked against their copy, moved to Trash or freed, and where their copy is (with the drive's name): names, folders, sizes, dates and fingerprints, no photos",
         ),
         Stored(StoreGroup.TEMPORARY, Folder.NO_BACKUP, "drive-copy-request.json", "The names of the photos and videos a Copy to phone is copying, until it is done"),
+        Stored(StoreGroup.TEMPORARY, Folder.NO_BACKUP, "backup-selected.log", "The photos and videos you chose with Back up that are not backed up yet: names, folders, sizes and dates, no photos"),
         // Model downloads (owner decision 12-25): the other models, and which downloads you allowed.
         Stored(
             StoreGroup.MODELS, Folder.NO_BACKUP, "models",
