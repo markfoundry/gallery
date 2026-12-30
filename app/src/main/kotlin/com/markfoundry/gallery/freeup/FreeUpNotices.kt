@@ -99,14 +99,15 @@ object FreeUpTrashText {
             one -> "1 of these was freed up."
             else -> "${nf.format(note.count)} of these were freed up."
         }
+        // A bucket's photo whose copy could not be looked at after its move, alone or among a drive's.
+        val notLooked = when {
+            note.notLookedAfter <= 0 -> null
+            one -> "Its copy could not be looked at in your bucket after the move."
+            else -> "${nf.format(note.notLookedAfter)} of them could not be looked at in your bucket after the move."
+        }
         // A bucket is never looked at for a confirm: when they were verified there, and that it is not looked at now (never "not connected").
         if (note.bucket) {
             val verified = if (one) "It was verified against its copy in your bucket$`when`." else "They were verified against their copies in your bucket$`when`."
-            val notLooked = when {
-                note.notLookedAfter <= 0 -> null
-                one -> "Its copy could not be looked at in your bucket after the move."
-                else -> "${nf.format(note.notLookedAfter)} of them could not be looked at in your bucket after the move."
-            }
             return listOfNotNull(freed, verified, notLooked, BUCKET_NOT_LOOKED)
         }
         val checked = if (one) "It was checked against its copy on $drive$`when`." else "They were checked against their copies on $drive$`when`."
@@ -122,7 +123,7 @@ object FreeUpTrashText {
                 if (note.notListed > 0) (if (one) "The copy could not be looked at." else "${nf.format(note.notListed)} of the copies could not be looked at.") else null,
             )
         }
-        return listOf(freed, checked) + now
+        return listOf(freed, checked) + now + listOfNotNull(notLooked)
     }
 
     /** Photos in Trash whose copy was not found in the bucket after their move: said plainly, first, and what a delete means for them. */

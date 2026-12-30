@@ -190,6 +190,14 @@ class FreeUpCountsTest {
             "3 of these were freed up. They were checked against their copies on the drive or bucket they were backed up to on 27 Dec 2026. The copies were not looked at now.",
             FreeUpTrashText.confirmLine(mixed, Locale.UK, utc),
         )
+        // With a bucket's whose copy could not be looked at after its move: said among a drive's too.
+        val unlooked = listOf(records[0].copy(lookedAfter = false), records[1], drive)
+        val mixedUnlooked = FreeUpCounts.trashNote(unlooked, listOf(1L, 2L, 3L), dest, mapOf("p3" to CopyLook.THERE), unlooked.associate { it.mediaId to trashedRow(it) })!!
+        assertEquals(
+            "3 of these were freed up. They were checked against their copies on the drive or bucket they were backed up to on 27 Dec 2026. The copies were not looked at now. " +
+                "1 of them could not be looked at in your bucket after the move.",
+            FreeUpTrashText.confirmLine(mixedUnlooked, Locale.UK, utc),
+        )
     }
 
     @Test
