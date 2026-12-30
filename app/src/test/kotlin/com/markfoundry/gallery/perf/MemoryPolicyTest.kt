@@ -19,12 +19,35 @@ class MemoryPolicyTest {
     @Test
     fun theLogSaysTheNumbersAPauseForMemoryWasDecidedOn() {
         // The owner's phone while Android was killing apps: 1,700 MB available, the system's line at 500 MB (ours at 1,000 MB), swap 93% full.
-        assertEquals("availMb=1700 thresholdMb=500 lineMb=1000 swapUsedPct=93 systemLow=no trimLevel=0", MemoryPolicy.describe(s24(availMb = 1_700, swapUsedPercent = 93)))
+        assertEquals("availMb=1700 thresholdMb=500 lineMb=1000 swapUsedPct=93.0 systemLow=no trimLevel=0", MemoryPolicy.describe(swapMb(1_700, 3_720)))
         // A pause that came from Android's trim alone has healthy numbers and says which level it was.
-        assertEquals("availMb=3000 thresholdMb=500 lineMb=1000 swapUsedPct=0 systemLow=no trimLevel=15", MemoryPolicy.describe(s24(availMb = 3_000), trimLevel = MemoryPolicy.TRIM_RUNNING_CRITICAL))
+        assertEquals("availMb=3000 thresholdMb=500 lineMb=1000 swapUsedPct=0.0 systemLow=no trimLevel=15", MemoryPolicy.describe(s24(availMb = 3_000), trimLevel = MemoryPolicy.TRIM_RUNNING_CRITICAL))
         // No swap to speak of reads 0%, and the system's own flag is said.
         val noSwap = MemoryPolicy.describe(s24(availMb = 300, low = true).copy(swapTotalBytes = 0, swapFreeBytes = 0))
-        assertEquals("availMb=300 thresholdMb=500 lineMb=1000 swapUsedPct=0 systemLow=yes trimLevel=0", noSwap)
+        assertEquals("availMb=300 thresholdMb=500 lineMb=1000 swapUsedPct=0.0 systemLow=yes trimLevel=0", noSwap)
+    }
+
+    /** [s24] with [usedMb] of a 4,000 MB swap in use: 3,600 is 90% to the bit. */
+    private fun swapMb(availMb: Long, usedMb: Long) = s24(availMb).copy(swapTotalBytes = 4_000 * mb, swapFreeBytes = (4_000 - usedMb) * mb)
+
+    @Test
+    fun theLogSaysSwapToATenthRoundedUpSoOverNinetyNeverReadsAsNinety() {
+        // The rules ask "over 90%" (and "over 85%"): a whole number cut short said 90 for 90.4, on a line that says the uploads were narrowed for it.
+        fun said(usedMb: Long) = Regex("swapUsedPct=(\\S+)").find(MemoryPolicy.describe(swapMb(1_500, usedMb)))!!.groupValues[1]
+        assertEquals("exactly 90%: not over it", "90.0", said(3_600))
+        assertEquals("a megabyte over 90% reads as over 90", "90.1", said(3_601))
+        assertEquals("90.4", said(3_616))
+        assertEquals("90.5", said(3_617))
+        assertEquals("a megabyte under 90% does not read as over it", "90.0", said(3_599))
+        assertEquals("85.0", said(3_400))
+        assertEquals("85.1", said(3_401))
+        assertEquals("100.0", said(4_000))
+        assertEquals("0.0", said(0))
+        // What is printed as over 90 is what narrows the uploads, and the other way round.
+        for (used in listOf(3_590L, 3_599L, 3_600L, 3_601L, 3_640L)) {
+            assertEquals("used $used MB", MemoryPolicy.swapSqueezed(swapMb(1_500, used)), said(used).toDouble() > 90.0)
+        }
+        assertEquals("a swap too small to mean anything reads 0, as the rule reads it", "0.0", Regex("swapUsedPct=(\\S+)").find(MemoryPolicy.describe(s24(1_500).copy(swapTotalBytes = 64 * mb, swapFreeBytes = 1 * mb)))!!.groupValues[1])
     }
 
     @Test

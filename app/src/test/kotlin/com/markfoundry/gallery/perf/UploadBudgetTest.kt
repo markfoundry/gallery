@@ -55,7 +55,7 @@ class UploadBudgetTest {
 
     @Test
     fun uploadsRunUnnarrowedAtTheS24sNumbersOfThirtyDecemberAndNarrowOnlyOverNinetyPercentUnderTwoLines() {
-        // 30 Dec: swap 83 to 89%, 1,557 to 1,995 MB available, threshold 390 MB, line 780 MB.
+        // The evening run of 30 Dec: swap 83 to 89%, 1,557 to 1,995 MB available, threshold 390 MB, line 780 MB.
         val judges = MemoryJudges()
         for (swap in 83..89) {
             for (avail in listOf(1_557L, 1_560L, 1_995L)) {
