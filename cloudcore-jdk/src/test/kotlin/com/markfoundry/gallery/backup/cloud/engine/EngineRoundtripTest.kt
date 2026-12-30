@@ -14,9 +14,11 @@ import com.markfoundry.gallery.backup.cloud.CoreLog
 import com.markfoundry.gallery.backup.cloud.Destination
 import com.markfoundry.gallery.backup.cloud.Host
 import com.markfoundry.gallery.backup.cloud.JcaKit
+import com.markfoundry.gallery.backup.cloud.Repository
 import com.markfoundry.gallery.backup.cloud.SecretWrap
 import com.markfoundry.gallery.backup.cloud.library.Link
 import com.markfoundry.gallery.net.BucketConsent
+import com.markfoundry.gallery.net.BucketGateway
 import com.markfoundry.gallery.net.BucketRequest
 import com.markfoundry.gallery.net.BucketTransport
 import com.markfoundry.gallery.net.FakeS3Server
@@ -65,6 +67,8 @@ class EngineRoundtripTest {
     private val dir: File = Files.createTempDirectory("engine-roundtrip").toFile()
     private val to = Destination(HOST, server.bucket, PREFIX, server.region)
     private val targetId = "cloud:$HOST/${server.bucket}/$PREFIX"
+    /** The header names the engine handed the transport, in lower case. */
+    private val sentNames: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
 
     @After
     fun close() {
@@ -91,6 +95,10 @@ class EngineRoundtripTest {
         val master = CloudRepo.unwrapMaster(code, server.objects.getValue(PREFIX + "k").bytes)
         val kotlinKeys = CloudKeys(master)
         assertEquals(kotlinKeys.stamp(targetId), engine.stamp())
+        // The keys file Rust kept is the one the Kotlin package opens (what a rollback to it reads): a run can start, with the same stamp.
+        val kotlin = Repository(host()) { to }
+        assertNull(kotlin.cannotStart())
+        assertEquals(engine.stamp(), kotlin.stamp())
 
         // One run of one file, the run's ledger the package's port over the app's kind of ledger.
         val photo = ByteArray(300_000) { (it * 31 + 7).toByte() }
@@ -122,6 +130,10 @@ class EngineRoundtripTest {
         assertTrue("every request signed as S3 checks it", server.requests.isNotEmpty() && server.requests.all { it.signatureOk })
         assertTrue("every request named the destination as its Host", server.requests.all { it.headers["host"] == HOST })
         assertTrue("the setup's keys are kept on this device", File(dir, "keep").walkTopDown().any { it.isFile })
+        // JdkTransport sets each header it is handed and the JDK drops restricted ones (Host, Content-Length, Connection...) without a word:
+        // the engine hands over only the names the Kotlin gateway hands it today.
+        val kotlinAdds = setOf("x-amz-date", "x-amz-content-sha256", "authorization", "user-agent")
+        assertTrue("$sentNames", sentNames.containsAll(kotlinAdds) && sentNames.all { it in kotlinAdds || BucketGateway.allowed(it) })
     }
 
     @Test
@@ -162,10 +174,11 @@ class EngineRoundtripTest {
         assertEquals(setOf("DCIM/b.jpg"), ledger.records(targetId).keys)
     }
 
-    private fun engine(consent: BucketConsent = BucketConsent { _, _ -> true }): EngineRepository {
-        val host = Host(File(dir, "keep"), File(dir, "cache"), XorWrap, BucketDoors { _, _ -> null }, consent, CoreLog.None)
-        return EngineHost.repository(host, { Loopback(server.port) }) { to }
-    }
+    private fun host(consent: BucketConsent = BucketConsent { _, _ -> true }) =
+        Host(File(dir, "keep"), File(dir, "cache"), XorWrap, BucketDoors { _, _ -> null }, consent, CoreLog.None)
+
+    private fun engine(consent: BucketConsent = BucketConsent { _, _ -> true }): EngineRepository =
+        EngineHost.repository(host(consent), { Loopback(server.port, sentNames) }) { to }
 
     private fun backUp(engine: EngineRepository, ledger: com.markfoundry.gallery.backup.BackupLedger, source: BackupSource?, bytes: ByteArray) = engine.backUp(
         thumbnails = object : ThumbnailMakerPort {
@@ -231,8 +244,9 @@ class EngineRoundtripTest {
      * Plain HTTP/1.1 to the fake bucket on this machine for the `https://<destination>/...` address the engine made: the same method, path,
      * query, headers and body, with the destination's name as the Host the engine signed. One request a connection, as the server answers.
      */
-    private class Loopback(private val port: Int) : BucketTransport {
+    private class Loopback(private val port: Int, private val names: MutableSet<String>) : BucketTransport {
         override fun send(request: BucketRequest): HttpResponse {
+            request.headers.keys.mapTo(names) { it.lowercase() }
             val url = URI(request.url)
             if (url.scheme != "https") throw NetError.InsecureUrl(url.scheme)
             val body = request.body?.let { b -> ByteArrayOutputStream().also { b.writeTo(it) }.toByteArray() }
