@@ -1,4 +1,4 @@
-import com.markfoundry.gallery.net.FakeS3Server;
+import com.markfoundry.sealedbucket.net.FakeS3Server;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;

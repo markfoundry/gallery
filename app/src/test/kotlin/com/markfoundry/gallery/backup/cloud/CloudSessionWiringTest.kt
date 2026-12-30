@@ -1,6 +1,7 @@
 package com.markfoundry.gallery.backup.cloud
 
 import com.markfoundry.gallery.SourceScan
+import com.markfoundry.sealedbucket.backup.cloud.BucketDoors
 import com.markfoundry.sealedbucket.backup.cloud.CoreKit
 import com.markfoundry.sealedbucket.backup.cloud.Destination
 import com.markfoundry.sealedbucket.net.BucketCredentials

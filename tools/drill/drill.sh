@@ -2,7 +2,7 @@
 # The rebuild drill's helper (docs/REBUILD_DRILL.md). Emulator only: every adb call names emulator-5556 and is refused unless its
 # AVD is stax_test, so a phone that is plugged in is never touched. The bucket is the package's fake S3 server on this computer.
 #
-#   tools/drill/drill.sh bucket            start the fake bucket (foreground; needs a built :cloudcore-jdk, as assembleDebug leaves it)
+#   tools/drill/drill.sh bucket            start the fake bucket (foreground; needs the package's transport-jdk built, as assembleDebug leaves it)
 #   tools/drill/drill.sh ask <command>     mark | stats | ls | rm <key> | quit, answered by the running bucket
 #   tools/drill/drill.sh probe <name> [am extras...]   start the drill harness with one probe (arm adds the bucket's port itself)
 #   tools/drill/drill.sh setup [code]      the app's setup against the bucket: a new repository, or the one there with its code
@@ -32,8 +32,9 @@ case "${1:-}" in
     java_home="${JAVA_HOME:-/Applications/Android Studio.app/Contents/jbr/Contents/Home}"
     stdlib=$(find "$HOME/.gradle/caches/modules-2" -name 'kotlin-stdlib-2*.jar' | sort | tail -1)
     [ -n "$stdlib" ] || { echo "drill.sh: no kotlin-stdlib jar in the Gradle cache" >&2; exit 1; }
-    cp="$root/cloudcore-jdk/build/classes/kotlin/testFixtures:$root/cloudcore-jdk/build/classes/kotlin/main:$root/cloudcore/build/classes/kotlin/main:$stdlib"
-    [ -d "$root/cloudcore-jdk/build/classes/kotlin/testFixtures" ] || { echo "drill.sh: build first (./gradlew :app:assembleDebug)" >&2; exit 1; }
+    pk="$root/sealed-bucket/kotlin"
+    cp="$pk/transport-jdk/build/classes/kotlin/testFixtures:$pk/transport-jdk/build/classes/kotlin/main:$pk/core/build/classes/kotlin/main:$stdlib"
+    [ -d "$pk/transport-jdk/build/classes/kotlin/testFixtures" ] || { echo "drill.sh: build first (./gradlew :app:assembleDebug)" >&2; exit 1; }
     mkdir -p "$control"
     exec "$java_home/bin/java" -Xmx1g -cp "$cp" "$root/tools/drill/DrillBucket.java" "$bucket" "$region" "$key_id" "$key_secret" "$control"
     ;;

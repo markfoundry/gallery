@@ -143,7 +143,7 @@ steps touch only the files named.
    already holds two facts that give it away, and either should make the check due at once and the list say "N parts are missing": the
    phone's own `nextSeq` (it wrote segment 2, the bucket's highest is 1), and its saved list (`SegmentCache` had a segment the listing no
    longer has). For readers without either, compare the number of entries with a count of `o/` (one list request per 1,000 objects) and say
-   how many files are in the bucket and not in its list. This is package code (`cloudcore`), which is being split out, so it is left as a
+   how many files are in the bucket and not in its list. This is package code (`sealed-bucket/kotlin/core`), so it is left as a
    proposal.
 2. **After the rebuild the list is whole and is called incomplete for good** (`gaps=1`), and every run says `damaged 1`. *Proposal:* once a
    check has found an entry for every object in `o/`, write a segment whose `replaces` names the missing numbers. Version 1 readers already
