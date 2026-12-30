@@ -45,9 +45,12 @@ internal object BackupTruth {
 
     const val ERROR = "The last backup was stopped by an error. Tap Back up now to try again."
 
-    /** What is remembered after a run that copied [copied] files. [nothingLeft]: it ended complete with nothing failed and nothing left. */
-    fun afterRun(state: BackupWatchState, copied: Int, nothingLeft: Boolean, nowMs: Long): BackupWatchState {
+    /**
+     * What is remembered after a run that copied [copied] files. [nothingLeft]: it ended complete with nothing failed and nothing left.
+     * [wholePlan]: the run was for everything the backup covers; a run for a few chosen files says nothing of what else waits.
+     */
+    fun afterRun(state: BackupWatchState, copied: Int, nothingLeft: Boolean, nowMs: Long, wholePlan: Boolean = true): BackupWatchState {
         val s = if (copied > 0) state.copy(lastCopiedAtMs = nowMs) else state
-        return if (nothingLeft) s.copy(pendingSinceMs = 0) else s
+        return if (nothingLeft && wholePlan) s.copy(pendingSinceMs = 0) else s
     }
 }

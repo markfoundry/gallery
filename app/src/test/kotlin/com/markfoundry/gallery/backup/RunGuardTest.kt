@@ -16,6 +16,9 @@ class RunGuardTest {
     fun workThatFindsARestoreInItsWayIsRunAgainAndASecondBackupRunEndsAtOnce() {
         assertEquals("a restore: the backup waits for it", RunNext.AGAIN, RunGuard.whenBusy(restoreActive = true))
         assertEquals("another backup run: this one has nothing to do", RunNext.DONE, RunGuard.whenBusy(restoreActive = false))
+        // Work that carries files of its own (a run for chosen files) is never dropped because another run is going: its files are in no other run.
+        assertEquals(RunNext.AGAIN, RunGuard.whenBusy(restoreActive = false, ownFiles = true))
+        assertEquals(RunNext.AGAIN, RunGuard.whenBusy(restoreActive = true, ownFiles = true))
     }
 
     // ---- the library does not answer

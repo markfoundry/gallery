@@ -43,6 +43,15 @@ class BackupTruthTest {
     }
 
     @Test
+    fun aRunOfAFewChosenFilesSaysNothingOfWhatElseWaits() {
+        val now = 1_800_000_000_000L
+        val waiting = BackupWatchState(pendingSinceMs = now - 5)
+        // It copied its files and has none left, and the library's other files still wait: only the time of the copy is remembered.
+        assertEquals(waiting.copy(lastCopiedAtMs = now), BackupTruth.afterRun(waiting, copied = 3, nothingLeft = true, nowMs = now, wholePlan = false))
+        assertEquals(waiting.copy(lastCopiedAtMs = now, pendingSinceMs = 0), BackupTruth.afterRun(waiting, copied = 3, nothingLeft = true, nowMs = now))
+    }
+
+    @Test
     fun thePageSaysWhatWaitsAndWhy() {
         val state = BackupWatchState(pendingSinceMs = now - 30 * hour)
         assertEquals(
