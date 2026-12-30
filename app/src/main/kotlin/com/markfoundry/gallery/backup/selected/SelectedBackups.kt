@@ -2,7 +2,6 @@ package com.markfoundry.gallery.backup.selected
 
 import android.content.Context
 import android.database.sqlite.SQLiteException
-import androidx.work.Data
 import androidx.work.WorkInfo
 import androidx.work.WorkManager
 import com.markfoundry.gallery.backup.BackupScheduler
@@ -15,10 +14,8 @@ import com.markfoundry.gallery.backup.cloud.restore.RestoreScheduler
 import com.markfoundry.gallery.data.MediaItem
 import com.markfoundry.gallery.domain.BackupConfig
 import com.markfoundry.gallery.log.Log
-import com.markfoundry.sealedbucket.backup.BackupLedger
 import com.markfoundry.sealedbucket.backup.LedgerFull
 import com.markfoundry.sealedbucket.backup.cloud.library.RestoreStatus
-import com.markfoundry.sealedbucket.domain.BackupSource
 import java.io.File
 import java.util.UUID
 import kotlinx.coroutines.flow.Flow
@@ -50,8 +47,10 @@ object SelectedBackups {
 
     /**
      * A tap on "Back up" for [chosen]. [library]: the whole library, as the screen has it. [covered]: the item is blurred and not shown now.
-     * [mobileData]: the answer to [AskPlan.MobileData], null before it was asked. A selection that goes ([AskPlan.Go]) is in the set and its work
-     * is queued when this returns. Blocking: off the main thread.
+     * [mobileData]: the answer to [AskPlan.MobileData], null before it was asked. A selection that goes ([AskPlan.Go]) is in the set, on disk, when
+     * this returns, and its work has been handed to WorkManager, which queues it on its own thread a moment later: a kill in between leaves a set
+     * without work, which [onAppOpened] queues again. [library] may be the screen's kept list: "already backed up" is judged on the size and
+     * modified time it has there, and the run reads the library again. Blocking: off the main thread.
      */
     fun ask(context: Context, chosen: List<MediaItem>, library: List<MediaItem>, covered: (MediaItem) -> Boolean, mobileData: Boolean? = null): Answer {
         val app = context.applicationContext
@@ -72,7 +71,7 @@ object SelectedBackups {
         val request = SelectedRequest(UUID.randomUUID().toString(), target, plan.sorted.items.size, plan.sorted.already.size, plan.mobileData, System.currentTimeMillis())
         if (!store.add(request, plan.sorted.items)) return Answer(AskPlan.PhoneFull)
         Log.i(TAG, "ask: ${plan.sorted.items.size} selected files to back up, ${plan.sorted.already.size} backed up already, ${plan.sorted.refused.size} left out, queued=${plan.queued}, mobileData=${plan.mobileData}")
-        queue(app, target)
+        queue(app).queue(target)
         return Answer(plan, request.id)
     }
 
@@ -103,16 +102,29 @@ object SelectedBackups {
     private fun runGoing(app: Context): Boolean = workStates(app, BackupScheduler.TAG).any { it == WorkInfo.State.RUNNING }
 
     /**
-     * The app came to the front: a set that waits with no work queued for it (a kill came between writing a request and queueing its work, or its
-     * work was cancelled with the rest when the bucket's rules changed) is started again, unless the user stopped it. Blocking: off the main thread.
+     * The app came to the front: a set that waits with no work queued for it (a kill came between writing a request and queueing its work) is
+     * started again, unless the user stopped it ([SelectedQueue.onAppOpened]). Blocking: off the main thread.
      */
     fun onAppOpened(context: Context) {
         val app = context.applicationContext
         val target = BackupScheduler.destinationOf(BackupStores.config(app).flow.value) ?: return
-        if (!store(app).set.value.resumesOnOpen(target, BackupScheduler.anyActive(workStates(app, BackupScheduler.TAG_SELECTED)))) return
-        Log.i(TAG, "onAppOpened: selected files wait with no work queued, starting it again")
-        queue(app, target)
+        if (queue(app).onAppOpened(target, BackupScheduler.anyActive(workStates(app, BackupScheduler.TAG_SELECTED)))) {
+            Log.i(TAG, "onAppOpened: selected files wait with no work queued, starting it again")
+        }
     }
+
+    @Volatile private var queue: SelectedQueue? = null
+
+    /** The rules of [SelectedQueue] over the phone's set and WorkManager, one per process. */
+    private fun queue(app: Context): SelectedQueue = queue ?: synchronized(this) {
+        queue ?: SelectedQueue(store(app), { target, mobileData -> BackupScheduler.startSelected(app, target, mobileData) }).also { queue = it }
+    }
+
+    /** The bucket's rules changed and the selection's work was cancelled with the rest ([wasActive]): queued again under the new rules. Blocking. */
+    internal fun afterRulesChanged(context: Context, target: String, wasActive: Boolean) = queue(context.applicationContext).afterRulesChanged(target, wasActive)
+
+    /** The destination [target] is forgotten ("Stop using"): so is everything that waited or failed for it, and what its finished requests kept. Blocking. */
+    fun forgetDestination(context: Context, target: String) = store(context).forget(target)
 
     /** Stop was pressed (the page's, the notification's): the set of the destination chosen now waits for "Back up" on its card. Blocking. */
     fun stopped(context: Context) {
@@ -131,25 +143,14 @@ object SelectedBackups {
     fun retry(context: Context) {
         val app = context.applicationContext
         val target = BackupScheduler.destinationOf(BackupStores.config(app).flow.value) ?: return
-        store(app).retry(target)
-        queue(app, target)
+        queue(app).retry(target)
     }
 
     /** "Back up" on the card after a Stop: what waits of the destination chosen now is queued again. Blocking. */
     fun resume(context: Context) {
         val app = context.applicationContext
         val target = BackupScheduler.destinationOf(BackupStores.config(app).flow.value) ?: return
-        store(app).release(target)
-        queue(app, target)
-    }
-
-    /** Queues the work for what waits of [target]: one piece for the requests that wait for an unmetered network, one for those that may use mobile data. */
-    private fun queue(app: Context, target: String) {
-        val set = store(app).set.value
-        val wifi = set.requests.filter { it.target == target && !it.mobileData }.mapTo(HashSet()) { it.id }
-        val waiting = set.rowsOf(target).filter { it.failure == null }
-        if (waiting.any { it.requestId in wifi }) BackupScheduler.startSelected(app, target, mobileData = false)
-        if (waiting.any { it.requestId !in wifi }) BackupScheduler.startSelected(app, target, mobileData = true)
+        queue(app).resume(target)
     }
 
     /** "Remove from list": what is not backed up of the destination chosen now is forgotten. Nothing is deleted anywhere. Blocking. */
@@ -158,26 +159,4 @@ object SelectedBackups {
         val target = BackupScheduler.destinationOf(BackupStores.config(app).flow.value) ?: return
         store(app).forget(target)
     }
-}
-
-/** The seam between the backup worker and the set: what the worker asks when its work is for a selection. */
-internal object SelectedWork {
-    /** In the work's input: [WIFI] or [MOBILE] for a run over the set, absent for a run over the chosen folders. */
-    const val KEY = "selected"
-    const val WIFI = "wifi"
-    const val MOBILE = "mobile"
-
-    fun kindOf(mobileData: Boolean): String = if (mobileData) MOBILE else WIFI
-
-    fun isSelected(data: Data): Boolean = data.getString(KEY) != null
-
-    /** The run over the set for [target], or null for work that is not for a selection. */
-    fun runFor(context: Context, data: Data, target: String, bucket: Boolean): SelectedRun? {
-        val kind = data.getString(KEY) ?: return null
-        return SelectedRun.of(SelectedBackups.store(context), target, mobileDataOnly = kind == MOBILE, bucket = bucket)
-    }
-
-    /** The files of this run, or null while an import into the Vault is unfinished (as for a run over the folders: `BackupPreflight.sources`). */
-    fun sources(run: SelectedRun, config: BackupConfig, items: List<MediaItem>, vaultDir: File, ledger: BackupLedger): List<BackupSource>? =
-        if (VaultImportHold.isOpen(vaultDir)) null else run.sources(items, config.folderOnThisPhone, ledger)
 }

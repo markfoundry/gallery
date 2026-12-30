@@ -1,5 +1,6 @@
 package com.markfoundry.gallery.backup.cloud
 
+import com.markfoundry.gallery.backup.selected.SelectedBackups
 import android.content.Context
 import android.content.ContentResolver
 import android.graphics.Bitmap
@@ -134,6 +135,8 @@ object CloudStores {
         }
         CloudSession.phoneRepository(app).forgetKeys()
         clearLocal(app)
+        // The selections that waited for this bucket go with it: their list names files and the bucket, and must not start again if the same place is set up later.
+        targetId?.let { SelectedBackups.forgetDestination(app, it) }
         return ForgetEnd.DONE
     }
 

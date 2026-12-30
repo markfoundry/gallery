@@ -89,12 +89,8 @@ class BackupWorker(context: Context, params: WorkerParameters) : CoroutineWorker
         // that finds a run going ends at once, so a press can never cancel a run that has just begun.
         if (!BackupRunning.global.tryEnter()) {
             // A selection waits its turn behind the run that is going (docs/BACKUP_SELECTED.md): its work is tried again after the back-off, never dropped.
-            if (SelectedWork.isSelected(inputData)) {
-                Log.i(TAG, "doWork: a run is going already, the selection waits behind it")
-                return@withContext Result.retry()
-            }
-            Log.i(TAG, "doWork: a run is going already, this one has nothing to do")
-            return@withContext Result.success()
+            Log.i(TAG, "doWork: a run is going already, " + if (SelectedWork.isSelected(inputData)) "the selection waits behind it" else "this one has nothing to do")
+            return@withContext SelectedWork.whenARunIsGoing(inputData)
         }
         try {
             runBackup()
@@ -138,7 +134,8 @@ class BackupWorker(context: Context, params: WorkerParameters) : CoroutineWorker
         fun ended(result: BackupResult, freeAtEnd: Long? = null) {
             BackupOutcomes.finished(app, targetId, result, freeAtEnd)
             // A retry still waiting out its delay was for a run that has ended for good now: it would say "could not reach the bucket" over this ending.
-            BackupScheduler.dropWaitingRetry(app)
+            if (picked == null) BackupScheduler.dropWaitingRetry(app)
+            // Not at the end of a selection's run: the retry that waits is the folders' run's, and this ending says nothing of it.
         }
         fun nothing(end: BackupEnd) = ended(BackupResult(end, 0, 0, 0, 0, 0))
 
@@ -154,7 +151,9 @@ class BackupWorker(context: Context, params: WorkerParameters) : CoroutineWorker
         }
         val items = (MediaSource.read(app) as? MediaRead.Items)?.items
         if (items == null) {
-            if (runAttemptCount < MAX_LIBRARY_TRIES) {
+            // A selection's work counts its own failed reads: its attempt count also grows with every wait behind a run.
+            val tries = if (picked != null) SelectedWork.libraryMisses.missed() else runAttemptCount
+            if (tries < MAX_LIBRARY_TRIES) {
                 Log.w(TAG, "doWork: the library could not be read, retrying later, attempt=$runAttemptCount")
                 return Result.retry()
             }
@@ -162,6 +161,7 @@ class BackupWorker(context: Context, params: WorkerParameters) : CoroutineWorker
             nothing(BackupEnd.NoLibraryAccess)
             return Result.success()
         }
+        if (picked != null) SelectedWork.libraryMisses.read()
         val vaultDir = VaultImportHold.dir(app)
         val sources = (if (picked != null) SelectedWork.sources(picked, config, items, vaultDir, BackupStores.ledger(app)) else BackupPreflight.sources(config, items, vaultDir)) ?: run {
             Log.i(TAG, "doWork: an import into the Vault is not finished, nothing is copied")
@@ -611,14 +611,27 @@ object BackupScheduler {
             val wm = WorkManager.getInstance(app)
             val infos = wm.getWorkInfosByTag(TAG).get()
             val target = BackupStores.config(app).flow.value.cloudTarget ?: return@launch
-            when (reapplyPlan(infos.map { it.state }, stricter)) {
+            val plan = reapplyPlan(infos.map { it.state }, stricter)
+            // What is about to be cancelled, by kind: only a kind that was active is started again, so a selection's work never becomes a run over the folders.
+            val again = reapplyStarts(plan, infos.filterNot { TAG_SELECTED in it.tags }.map { it.state }, infos.filter { TAG_SELECTED in it.tags }.map { it.state })
+            when (plan) {
                 ReapplyPlan.NOTHING -> return@launch
                 ReapplyPlan.STOP_ALL -> stopAndWait(app)
                 ReapplyPlan.CANCEL_WAITING -> infos.filter { waiting(listOf(it.state)) }.forEach { wm.cancelWorkById(it.id).result.get() }
             }
             if (!startsAfterReapply(stopsSeen, stops.get(), target, BackupStores.config(app).flow.value.cloudTarget)) return@launch
-            start(app, forTarget = target)
+            if (again.folders) start(app, forTarget = target)
+            SelectedBackups.afterRulesChanged(app, target, again.selection)
         }
+    }
+
+    /** Which kinds of work are started again after the rules were re-applied: each only if its own work was cancelled by [plan]. */
+    internal class ReapplyStarts(val folders: Boolean, val selection: Boolean)
+
+    internal fun reapplyStarts(plan: ReapplyPlan, folders: List<WorkInfo.State>, selection: List<WorkInfo.State>): ReapplyStarts = when (plan) {
+        ReapplyPlan.NOTHING -> ReapplyStarts(folders = false, selection = false)
+        ReapplyPlan.STOP_ALL -> ReapplyStarts(anyActive(folders), anyActive(selection))
+        ReapplyPlan.CANCEL_WAITING -> ReapplyStarts(waiting(folders), waiting(selection))
     }
 
     /** What re-applying the rules does to the work in [states]. */
@@ -651,8 +664,12 @@ object BackupScheduler {
     fun stop(context: Context) {
         stopCounted { WorkManager.getInstance(context).cancelAllWorkByTag(TAG) }
         // A selection that was waiting or running stays in its set, stopped: only "Back up" on its card starts it again (docs/BACKUP_SELECTED.md).
-        val app = context.applicationContext
-        scope.launch { SelectedBackups.stopped(app) }
+        // Written down before this returns (one short line): a process that dies right after Stop must not find the set free to start at the next open.
+        try {
+            SelectedBackups.stopped(context.applicationContext)
+        } catch (e: RuntimeException) {
+            Log.w("PhotoBackup", "stop: the selection could not be marked stopped, ${e.javaClass.simpleName}")
+        }
         // A "Paused: ..." line left by a deferred start says nothing once nothing will run.
         Perf.status.clear(BackupPass.JOB)
     }

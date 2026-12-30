@@ -738,6 +738,7 @@ private fun BackupPage(
                 TextButton(onClick = {
                     forget = false
                     val old = config.treeUri
+                    val oldTarget = targetId
                     val wasCloud = isCloud
                     val cloudTarget = config.cloudTarget
                     scope.launch {
@@ -775,6 +776,8 @@ private fun BackupPage(
                         }
                         configState?.update { it.withoutDestination() }
                         withContext(Dispatchers.IO) { BackupScheduler.cancelRetries(context) }
+                        // The selections that waited for the destination go with it (a bucket's went with its key, above): a list of file names is not kept for a place that is forgotten.
+                        if (oldTarget != null) withContext(Dispatchers.IO) { SelectedBackups.forgetDestination(context, oldTarget) }
                         // A drive that is also in "Drives and folders" keeps its permission.
                         if (old != null && DriveGrants.canRelease(old, drives, null)) withContext(Dispatchers.IO) { SafGrants.release(context, old) }
                         BackupOutcomes.consumed(context)
