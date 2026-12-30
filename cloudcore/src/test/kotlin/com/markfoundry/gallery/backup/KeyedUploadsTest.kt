@@ -235,15 +235,27 @@ class KeyedUploadsTest {
         assertEquals(listOf(true, false), target.halts)
     }
 
-    /** Runs nine files that each take a moment, with [allowed] as the host's limit; counts the most that were in flight while [wide] said the limit was lifted. */
-    private fun peaks(target: Scripted, allowed: () -> Int, wide: () -> Boolean): Pair<Int, Int> {
+    /**
+     * Runs nine files with [allowed] as the host's limit; counts the most that were in flight while [wide] said the limit was lifted. The first
+     * [together] files that start while it is lifted wait for each other (up to 5 s), so a slow machine cannot make the wide phase look narrower.
+     */
+    private fun peaks(target: Scripted, allowed: () -> Int, wide: () -> Boolean, together: Int = 0): Pair<Int, Int> {
         val running = AtomicInteger()
         val narrowPeak = AtomicInteger()
         val widePeak = AtomicInteger()
+        val barrier = CountDownLatch(together)
         val end = uploads(target, BackupControl(uploadsAllowed = allowed)) { _, _ ->
             val now = running.incrementAndGet()
-            (if (wide()) widePeak else narrowPeak).accumulateAndGet(now) { a, b -> maxOf(a, b) }
-            Thread.sleep(40)
+            val isWide = wide()
+            (if (isWide) widePeak else narrowPeak).accumulateAndGet(now) { a, b -> maxOf(a, b) }
+            if (isWide) {
+                barrier.countDown()
+                barrier.await(5, TimeUnit.SECONDS)
+            } else {
+                Thread.sleep(40)
+            }
+            // The peak is read again once the others of the phase are in: an upload that began before them is not the last to count.
+            (if (isWide) widePeak else narrowPeak).accumulateAndGet(running.get()) { a, b -> maxOf(a, b) }
             running.decrementAndGet()
             Attempt.Copied(1)
         }.run((1L..9L).map { phone.add(it) })
@@ -255,14 +267,14 @@ class KeyedUploadsTest {
     @Test
     fun theHostCanNarrowTheUploadsAtOnceAndLetThemGoBackUpWhenItEnds() {
         // The target allows three; the host says one until three files are done, then lifts it.
-        val (narrow, wide) = peaks(Scripted(3), allowed = { if (recorded.size >= 3) 3 else 1 }, wide = { recorded.size >= 3 })
+        val (narrow, wide) = peaks(Scripted(3), allowed = { if (recorded.size >= 3) 3 else 1 }, wide = { recorded.size >= 3 }, together = 3)
         assertEquals("one at a time while the host narrows it", 1, narrow)
         assertEquals("the full three again once it does not", 3, wide)
     }
 
     @Test
     fun theHostNeverRaisesTheTargetsOwnCount() {
-        assertEquals("a limit over the target's own changes nothing", 2, peaks(Scripted(2), allowed = { 99 }, wide = { true }).second)
+        assertEquals("a limit over the target's own changes nothing", 2, peaks(Scripted(2), allowed = { 99 }, wide = { true }, together = 2).second)
     }
 
     @Test

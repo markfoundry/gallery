@@ -74,6 +74,25 @@ class BackupMemoryTest {
     }
 
     @Test
+    fun aRunUnderwayGoesOnAtTheLoggedSamplesAndEndsAtRealLowMemoryAtTheNextFile() {
+        // The log's "pause: why=memory ... availMb=1482" came from the pacer's check after a file, not from the start of a run.
+        for (job in listOf(auto, now)) {
+            judges = MemoryJudges()
+            runner.paced(job, { false }) { pacing ->
+                for ((avail, swap) in logged) {
+                    phone(s24(avail, swap))
+                    assertTrue("${job.priority} goes on at $avail MB, swap $swap%", pacing.between())
+                    assertNull(pacing.deferredFor)
+                }
+                phone(s24(500, 95))
+                assertFalse("${job.priority} ends at the next file at 500 MB", pacing.between())
+                assertEquals(Reason.LOW_MEMORY, pacing.deferredFor)
+                assertEquals("the uploads in flight end with it", PauseKind.END_UPLOADS, pacing.deferredFor?.let(PacerPause::kind))
+            }
+        }
+    }
+
+    @Test
     fun theScannersAreStillDeferredAtTheSameSamples() {
         for ((avail, swap) in logged) {
             phone(s24(avail, swap))
