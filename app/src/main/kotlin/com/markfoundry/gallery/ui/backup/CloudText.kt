@@ -136,11 +136,15 @@ object CloudText {
     const val STOP_USING_FIRST = "This backup goes to a bucket. Use Stop using first: it asks before it removes the key and the recovery code from this phone, and only the recovery code you wrote down can open the old backup. Then choose the drive."
 
     /** The format layer cannot be used in this build or this run ([com.markfoundry.gallery.backup.cloud.CloudWhy.FORMAT_UNAVAILABLE]): nothing was sent, the key and the code are kept. */
+    // Never "install" advice: on Android an older or another build goes on only after an uninstall, which removes the saved key and code.
     const val FORMAT_UNAVAILABLE_TITLE = "Cloud backup is not available in this build"
-    const val FORMAT_UNAVAILABLE_BODY = "Nothing was sent, and the bucket's key and recovery code are kept on this phone. Restart the app. If this stays, install the previous version: the backup is as it was."
+    const val FORMAT_UNAVAILABLE_BODY = "Nothing was sent. A key and recovery code saved on this phone are kept. Restart the app. Do not uninstall the app or clear its storage: that would remove the saved key and code. Until this is fixed, Stop using and a switch to a drive are refused, so they stay."
+
+    /** Test connection when the format layer cannot be used: nothing was sent and nothing was saved. */
+    const val FORMAT_UNAVAILABLE_SETUP_BODY = "Nothing was sent and nothing was saved. Restart the app and try again. If this stays, an update will fix it."
 
     /** Stop using while the format layer cannot be used: nothing was forgotten, as the key would then look lost. */
-    const val FORGET_UNAVAILABLE = "Cloud backup is not available in this build, so the bucket's key and recovery code stay on this phone. Restart the app and try again."
+    const val FORGET_UNAVAILABLE = "Cloud backup is not available in this build, so Stop using is refused and the key and recovery code stay on this phone. Restart the app. Do not uninstall the app or clear its storage: that would remove them."
 
     /** The phone had no room for the one write that forgetting a bucket needs: nothing was forgotten. */
     const val COULD_NOT_FORGET = "Could not forget the bucket: the phone has no room. Free up some space and try again."

@@ -275,8 +275,7 @@ object BackupMessages {
             )
             // Never "set up again": the key and the code are on the phone, and setting up or Stop using would only lose them.
             com.markfoundry.gallery.backup.cloud.CloudWhy.FORMAT_UNAVAILABLE -> BackupMessage(
-                BackupMessage.Tone.ERROR, "Cloud backup is not available in this build",
-                "Nothing was sent, and the bucket's key and recovery code are kept on this phone. Restart the app. If this stays, install the previous version: the backup is as it was.",
+                BackupMessage.Tone.ERROR, com.markfoundry.gallery.ui.backup.CloudText.FORMAT_UNAVAILABLE_TITLE, com.markfoundry.gallery.ui.backup.CloudText.FORMAT_UNAVAILABLE_BODY,
             )
             com.markfoundry.gallery.backup.cloud.CloudWhy.NO_SECRETS -> BackupMessage(
                 BackupMessage.Tone.ERROR, "The saved key cannot be used",

@@ -181,7 +181,7 @@ class CloudSetupFlow(
         val to = Destination(config.host, config.bucket, config.prefix, config.region)
         val bucketSetup = setupFor { host, bucket -> host == config.host && bucket == config.bucket }
         // A build whose format layer cannot be used sets nothing up: its words, never a connection problem.
-        if (!bucketSetup.formatUsable()) return Look.Stop(CloudText.FORMAT_UNAVAILABLE_TITLE, CloudText.FORMAT_UNAVAILABLE_BODY)
+        if (!bucketSetup.formatUsable()) return Look.Stop(CloudText.FORMAT_UNAVAILABLE_TITLE, CloudText.FORMAT_UNAVAILABLE_SETUP_BODY)
         val setup = bucketSetup.attempt(to, credentials, cancel::isCancelled)
             ?: return Look.Stop("The endpoint or the bucket looks wrong", "Check the endpoint and the bucket name.")
         cancel.closeWith { setup.cancel() }
