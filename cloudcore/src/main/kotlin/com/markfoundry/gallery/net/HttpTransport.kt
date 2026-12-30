@@ -18,6 +18,9 @@ class HttpResponse(
 
     fun header(name: String): String? = headers.entries.firstOrNull { it.key.equals(name, ignoreCase = true) }?.value
 
+    /** Every header as the transport read it (the first value of each, in its order): the Rust engine's transport port hands all of them on. */
+    internal fun fields(): Map<String, String> = headers
+
     /** Whether the answer has any header whose name starts with [prefix] (matched without case). */
     fun hasHeaderStartingWith(prefix: String): Boolean = headers.keys.any { it.startsWith(prefix, ignoreCase = true) }
 
