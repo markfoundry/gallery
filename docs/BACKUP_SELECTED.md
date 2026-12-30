@@ -23,8 +23,11 @@ Until now a backup only took whole folders (`BackupSelection.sources`). The fold
 9. **Not during a restore.** While a restore from the bucket goes, "Back up" says "Restoring from the bucket. Back up when it ends." and queues nothing.
 10. **It survives the process.** The set is one small file (`no_backup/backup-selected.log`): a request is written and forced to disk before its work is queued, each change is one appended line, and a line cut short by a kill is passed over. After a kill WorkManager runs the work again and it goes on from the set; a file whose ledger row was written just before the kill leaves the set without a second copy.
 11. **A failed item stays, with its reason.** After a run that went through every file, each file it could not record stays in the set as failed: could not be copied, too big for this destination, or no longer on this phone. **Retry** makes them wait again and queues the work. A run that was stopped or lost the destination fails nothing: the rest waits.
-12. **Stop.** "Stop" on Back up photos stops the selection's work with every other backup work. What was copied stays; the card then offers **Back up** (go on) and **Remove from list** (forget what is not backed up; nothing is deleted anywhere).
+12. **Stop.** "Stop" (the page's or the notification's) stops the selection's work with every other backup work. What was copied stays; the set is marked stopped, so nothing starts it again by itself, and the card offers **Back up** (go on) and **Remove from list** (forget what is not backed up; nothing is deleted anywhere). A new selection or Retry also lets it go on.
 13. **A changed destination.** A set that was made for another destination cannot run any more and is dropped the next time a selection is asked for or its work runs.
+
+14. **A file sent to a bucket is done only when the bucket's index lists it.** An uploaded object whose index entry is still only in this phone's journal cannot be found by a restore or another phone. So a file recorded in a run to a bucket stays in the set as "uploaded, not listed"; after the run has put its index down the worker asks the destination (`KeyedTarget.listed`, which looks at the bucket and tries once more to store the journal) and only a yes makes those files done. A no is loud: the request ends with `flushFailed`, each such file answers `NotListed`, the log says how many, and the card says "sent, but the bucket's list of files could not be updated" with **Retry**. The next run for the selection (Retry, the next selection, or the app coming to the front) copies nothing again and asks the index again. A drive has no index: its file is done at the ledger write.
+15. **A request never waits without work.** If the process is killed after a request was written and before its work was queued, or the work was cancelled with the rest when the bucket's rules changed, the app queues it again when it comes to the front, unless the user stopped it (rule 12).
 
 ## How it runs
 
@@ -45,10 +48,13 @@ when (val plan = answer.plan) {
 }
 // plan.sorted: items (in the set), already, tooBig, refused (by library id, with the reason).
 
-SelectedBackups.progress(context, requestId)     // Flow<SelectedProgress?>: total, done, pending, failed; null once forgotten
-val end = SelectedBackups.await(context, requestId) // returns when every file is backed up or has failed
-end?.outcomeOf(mediaId)                          // Done, Pending or Failed(reason), for a file that was put into this request
+SelectedBackups.progress(context, requestId)     // Flow<SelectedProgress?>: total, done, pending, failed, notListed; null once forgotten
+val end = SelectedBackups.await(context, requestId) // returns when no file of it waits to be copied
+end?.flushFailed                                 // true: files were uploaded and the bucket's index does not list them
+end?.outcomeOf(mediaId)                          // Done, Pending, NotListed or Failed(reason), for a file that was put into this request
 ```
+
+Only `Done` is "uploaded and listed". `NotListed` is "uploaded, the index flush is pending or failed": never check or remove a phone copy for it. It becomes `Done` in a later run; follow `progress` to see it.
 
 A finished request stays known until eight newer ones have finished. The items of `sorted.already` were not copied by this request: a caller that is about to remove the phone's copy must check each copy itself, for those too.
 
@@ -58,6 +64,8 @@ A finished request stays known until eight newer ones have finished. The items o
 - The card counts; it does not list the failed items or open them.
 - The selection is cleared when "Back up" is tapped, also when the answer is that some items were left out.
 - Nothing here removes anything from the phone, the drive or the bucket.
+- "Already backed up" at the tap is the ledger's word; it does not say the bucket's index lists that older file. "Move to cloud" must check those copies itself.
+- The package gained one function, `KeyedTarget.listed()` (default true; the bucket target answers from its journal after trying to store it).
 
 ## Words for owner sign-off
 
@@ -104,5 +112,7 @@ The card on Back up photos (it starts with "Your selection."):
 | After a Stop | Your selection. 5 selected items are not backed up yet | Back up, Remove from list |
 | Some failed | Your selection. 3 selected items were not backed up: 1 could not be copied, 2 are no longer on this phone | Retry, Remove from list |
 | Too big | Your selection. 1 selected item was not backed up: 1 is too big for this destination | Retry, Remove from list |
+| The bucket's index could not be updated | Your selection. 3 selected items were sent, but the bucket's list of files could not be updated. Not backed up yet: a restore would not find them. | Retry, Remove from list |
+| The index is being tried again | Your selection. Updating the bucket's list for 3 selected items | none |
 
 The notification and the main card of Back up photos are those of every backup: "Backing up photos", "5 of 12 files, 20.1 MB of 48.0 MB", Stop.
