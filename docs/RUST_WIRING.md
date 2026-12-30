@@ -57,7 +57,8 @@ port, so the app's own classes do not change.
   in the host's clock on that thread then ends as a stop, and so does every later wait while the thread keeps its flag.
 - Port methods are called on the engine's threads: the run's thread, up to 4 upload workers (`thread::scope`), a visit's index
   thread, the caller's thread for a restore. Every Kotlin port must be thread safe. JNA attaches each Rust thread to the JVM on its
-  first callback; the cost per callback on ART is UNVERIFIED (measure on the emulator in W1).
+  first callback. On ART (emulator, R8 build, 30 Dec) a `cannotStart`, which makes three callbacks (the destination, the secrets
+  read, the unseal) and opens the secrets, takes 100 to 400 us: under 130 us a callback, crypto included.
 - A port method never calls back into the facade (no `Repository`, visit or job call from inside a callback).
 - A port method without a `Result` must never throw. They are: `TransportPort.cancelAll`, `TransportsPort.openTransport`,
   `ShareDoorsPort.openDoor`, `PlacesPort.destination`, `ConsentPort.allows`, `ClockPort.nowMs`/`sleepMs`, `LogPort.d/i/w`,
@@ -167,8 +168,19 @@ JVM and each module's test classes run one at a time (no `maxParallelForks` in t
 
 **Emulator** (arm64 AVD `stax_test`, `tmp/emu-lock.sh`): the Mac never runs the Android `.so`. Per stage: the debug harness
 activities (`CloudIntegHarnessActivity`, `CloudLibraryHarnessActivity`, `RestoreHarnessActivity`) on a fake bucket through the
-Rust path; first-use time on ART; one throwing callback (`ThumbnailMaker`, `Ledger`, `Clock`) ends its call with an error and no
-crash (RUST_CORE.md, panics; not yet tested anywhere).
+Rust path; first-use time on ART; one throwing callback ends its call with an error and no crash.
+
+`EngineHarnessActivity` (debug, `adb shell am start -n com.markfoundry.gallery/.EngineHarnessActivity`, tag `EngineHarness`) runs
+`EngineHarnessKit` (cloudcore test fixtures; the same probes run on the host library in `EngineHarnessKitTest`): in a fresh process
+the library's first use (load, the 116 checksums, the 18 callback tables, all registered at load), a setup and a backup of one file
+to a bucket in memory through the package's real ports and guards, the callback cost, and a ledger read that throws with a path in
+its text. **Done 30 Dec on `stax_test`** (Android 15, API 35, arm64 image), twice: the debug build, and the same build through R8 with the
+release rules and `isDebuggable = false` (a local change to the build file, not committed; dex 10.7 MB as the release's). Both:
+setup `New`/`Done`, backup `Complete` with 1 copied and 5 objects (22 requests), the throw ends `backUp` with `InternalException`
+whose message has neither the path nor the class, the run flag is free and the next run copies its file (the Android `.so` built
+with `panic = "unwind"` unwinds through JNA). No `UnsatisfiedLinkError`, `NoClassDefFoundError`, `NoSuchMethodError` or
+registration error in logcat. First use: R8 build 12.7 to 18.7 ms (4 fresh processes), debuggable build 137 to 412 ms (the first
+after install the slowest). Not measured on ART: main's first use, for a before and after.
 
 **Real bucket** (owner only, after W3+W4, plan 4.4): a new folder first, read back by an independent reader (`tools/recovery`,
 `tools/b2-check`); then the real library: restore an old photo, back up new ones, restore one, share one. Free up space only after.
@@ -198,8 +210,8 @@ crash (RUST_CORE.md, panics; not yet tested anywhere).
 The growth is UniFFI's scaffolding for 18 foreign traits and their records plus the engine code those reach; most of the engine is
 not reachable yet. **The W0 numbers are lower bounds**: LTO drops the engine code nothing reaches. The W1 column has the engine
 reachable through the first part of the facade: the library is 2.5 times main's, and W2 to W4 add the rest of the facade. The cost
-lands on today's path too: stage 1a's first format call loads this library and checks every UniFFI checksum. First use on ART is
-UNVERIFIED (emulator, W1). Load stays lazy: at the first `Repository` use off the main thread, never at app start.
+lands on today's path too: stage 1a's first format call loads this library and checks every UniFFI checksum. First use on ART
+(emulator, R8 build): 12.7 to 18.7 ms (section 7); main's on ART was not measured. Load stays lazy: at the first `Repository` use off the main thread, never at app start.
 
 **Proposal, not decided:** while no production path calls the engine, main need not carry it. (a) Keep `feat/rust-wire` off main
 until the first stage that ships (W2) (simplest); (b) a Cargo feature `engine` on `gcb-ffi` (optional `gcb-engine`, `engine_ports` behind it) with
