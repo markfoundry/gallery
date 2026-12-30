@@ -412,6 +412,26 @@ test('a file reached through .. is not a folder either: it is kept', () => {
   } finally { r.done(); }
 });
 
+test('a folder below the build that the search for a .git cannot read stops the build', () => {
+  const r = rig();
+  const locked = join(r.root, 'outs/one/app/locked');
+  try {
+    const one = join(r.root, 'outs/one');
+    mkdirSync(join(r.root, 'outs'));
+    assert.equal(r.build(one).status, 0);
+    mkdirSync(join(locked, '.git'), { recursive: true });
+    chmodSync(locked, 0o333); // write and search, no read: find cannot list it, so cannot tell whether a .git is there
+    const run = r.build(one);
+    chmodSync(locked, 0o755);
+    assert.equal(run.status, 1);
+    assert.match(run.stderr, /could not read all of .*one: not removing it/);
+    assert.ok(existsSync(join(one, 'index.html')) && existsSync(join(locked, '.git')), 'nothing was removed');
+  } finally {
+    if (existsSync(locked)) chmodSync(locked, 0o755);
+    r.done();
+  }
+});
+
 test('a lib that does not resolve, or a package that is not there, stops the build before an earlier build is removed', () => {
   const r = rig();
   try {

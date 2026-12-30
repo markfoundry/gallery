@@ -77,7 +77,8 @@ if [ -n "$entries" ]; then
     case "$tops" in *"$nl$entry$nl"*) ;; *) extra="$extra $entry" ;; esac
   done <<< "$entries"
   [ -z "$extra" ] || fail "$out holds what a build does not write:$extra (not removing it)"
-  [ -z "$(find "$dest" -name .git -print -prune)" ] || fail "$out holds a git repository (.git): not removing it"
+  gits="$(find "$dest" -name .git -print -prune)" || fail "could not read all of $out: not removing it"
+  [ -z "$gits" ] || fail "$out holds a git repository (.git): not removing it"
 fi
 
 rm -rf "$dest"
