@@ -1,5 +1,6 @@
 package com.markfoundry.gallery.backup.selected
 
+import com.markfoundry.sealedbucket.domain.BackupRecord
 import java.io.File
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -35,8 +36,67 @@ class SelectedSetTest {
         assertEquals(2, p.pending)
         assertEquals(2, p.request.already)
         assertFalse(p.finished)
-        assertEquals(SelectedOutcome.Done, p.outcomeOf(2))
+        assertEquals(SelectedOutcome.Done(null), p.outcomeOf(2))
         assertEquals(SelectedOutcome.Pending, p.outcomeOf(1))
+    }
+
+    private fun copyOf(id: Long) = item(id).let { BackupRecord(it.key, it.sizeBytes, it.modifiedMs, "2026/12/IMG_$id.jpg", 1_800_000_000_500L + id) }
+
+    @Test
+    fun anIdThatWasNeverPutIntoTheRequestIsNotInItWhateverTheRequestsState() {
+        val f = file()
+        val store = FileSelectedStore(f, compactEvery = 4)
+        store.add(request("r1", 3, already = 2), listOf(item(1), item(2), item(3)))
+        store.add(request("r2", 1), listOf(item(7)))
+        fun check(set: SelectedSet, state: String) {
+            val p = set.progress("r1")!!
+            assertEquals(state, setOf(1L, 2L, 3L), p.request.members)
+            for (stranger in listOf(999L, 0L, -21L, 4L)) assertEquals("$state, id $stranger", SelectedOutcome.NotInRequest, p.outcomeOf(stranger))
+            assertEquals("$state: a file of another request", SelectedOutcome.NotInRequest, p.outcomeOf(7))
+            assertEquals(SelectedOutcome.NotInRequest, set.progress("r2")!!.outcomeOf(1))
+        }
+        check(store.set.value, "while all wait")
+        check(stored(f).set.value, "read back")
+        store.done(drive, listOf(1L))
+        store.failed(drive, 2, SelectedFailure.GONE)
+        check(store.set.value, "part done")
+        store.done(drive, listOf(3L, 7L))
+        store.retry(drive)
+        store.done(drive, listOf(2L))
+        assertTrue("the file was written small again meanwhile", f.readLines().size <= 5)
+        check(store.set.value, "finished")
+        check(stored(f).set.value, "finished, read back from the small file")
+        assertTrue(stored(f).set.value.progress("r1")!!.finished)
+        for (id in 1L..3L) assertTrue(stored(f).set.value.progress("r1")!!.outcomeOf(id) is SelectedOutcome.Done)
+    }
+
+    @Test
+    fun doneCarriesTheLedgerRowOfTheCopyAndItIsKeptPastTheProcessAndTheSmallFile() {
+        val f = file()
+        val store = FileSelectedStore(f, compactEvery = 6)
+        store.add(request("r1", 3), listOf(item(1), item(2), item(3)))
+        store.copied(drive, 1, copyOf(1))
+        store.done(drive, listOf(1L))
+        assertEquals(SelectedOutcome.Done(copyOf(1)), store.set.value.progress("r1")!!.outcomeOf(1))
+        assertEquals(SelectedOutcome.Done(copyOf(1)), stored(f).set.value.progress("r1")!!.outcomeOf(1))
+        // A file that is copied and not done yet (a bucket's, not listed) is not done because its row is known.
+        store.copied(drive, 2, copyOf(2))
+        store.uploaded(drive, listOf(2L))
+        assertEquals(SelectedOutcome.NotListed, store.set.value.progress("r1")!!.outcomeOf(2))
+        assertEquals(SelectedOutcome.Pending, store.set.value.progress("r1")!!.outcomeOf(3))
+        store.listed(drive)
+        // A later copy of the same file (it was edited and backed up again) replaces the row.
+        val newer = copyOf(2).copy(sizeBytes = 9_999, atMs = 1_800_000_009_000L)
+        store.copied(drive, 2, newer)
+        store.done(drive, listOf(3L))
+        assertTrue("the file was written small again", f.readLines().size <= 6)
+        val back = stored(f).set.value
+        assertEquals(store.set.value, back)
+        assertEquals(SelectedOutcome.Done(copyOf(1)), back.progress("r1")!!.outcomeOf(1))
+        assertEquals(SelectedOutcome.Done(newer), back.progress("r1")!!.outcomeOf(2))
+        assertEquals("done without a row kept: the ledger is asked", SelectedOutcome.Done(null), back.progress("r1")!!.outcomeOf(3))
+        assertEquals("a row for a file that is not of the request is not kept", emptyMap<Long, BackupRecord>(), store.apply { copied(drive, 999, copyOf(9)) }.set.value.progress("r1")!!.request.copies.filterKeys { it == 999L })
+        assertEquals("nor one for another destination", copyOf(1), store.apply { copied(other, 1, copyOf(5)) }.set.value.progress("r1")!!.request.copies[1])
     }
 
     @Test
@@ -65,7 +125,7 @@ class SelectedSetTest {
             failed(drive, 3, SelectedFailure.TOO_BIG)
         }
         val back = stored(f).set.value
-        assertEquals(listOf(request("r1", 3, mobileData = true)), back.requests)
+        assertEquals(listOf(request("r1", 3, mobileData = true).copy(members = setOf(1L, 2L, 3L))), back.requests)
         assertEquals(listOf(SelectedRow("r1", item(2)), SelectedRow("r1", item(3), SelectedFailure.TOO_BIG)), back.rows)
     }
 
@@ -170,7 +230,7 @@ class SelectedSetTest {
         val done = store.set.value.progress("r1")!!
         assertFalse(done.flushFailed)
         assertEquals(3, done.done)
-        assertEquals(SelectedOutcome.Done, done.outcomeOf(1))
+        assertEquals(SelectedOutcome.Done(null), done.outcomeOf(1))
         assertTrue(stored(f).set.value.rows.isEmpty())
     }
 
@@ -184,6 +244,27 @@ class SelectedSetTest {
         assertTrue(store.set.value.rows.isEmpty())
         assertNull(store.set.value.progress("r1"))
         assertTrue(stored(f).set.value.requests.isEmpty())
+    }
+
+    @Test
+    fun whatIsForgottenIsTakenOutOfTheFileAtOnceNotAtTheNextRewrite() {
+        val f = file()
+        val store = stored(f)
+        store.add(request("r1", 2), listOf(item(1), item(2)))
+        store.copied(drive, 1, copyOf(1))
+        store.done(drive, listOf(1L))
+        assertTrue(f.readText().contains("IMG_1.jpg") && f.readText().contains(drive))
+        store.forget(drive)
+        assertFalse("no name of a forgotten file is left in the file", f.readText().contains("IMG_"))
+        assertFalse("nor its destination", f.readText().contains(drive))
+        // A set made for another destination goes the same way when it is dropped.
+        store.add(request("r2", 1, target = other), listOf(item(3)))
+        store.add(request("r3", 1), listOf(item(4)))
+        store.keepOnly(drive)
+        assertFalse(f.readText().contains("IMG_3") || f.readText().contains(other))
+        assertTrue(f.readText().contains("IMG_4"))
+        assertEquals(store.set.value, stored(f).set.value)
+        assertEquals(listOf(4L), stored(f).set.value.rows.map { it.item.mediaId })
     }
 
     @Test

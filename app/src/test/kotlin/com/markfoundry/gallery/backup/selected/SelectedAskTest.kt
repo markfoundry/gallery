@@ -100,6 +100,36 @@ class SelectedAskTest {
     }
 
     @Test
+    fun everyChosenItemThatWasLeftOutIsNotInTheRequestAndNeverDone() {
+        val trashed = testItem(20).copy(expiresSec = 1_900_000_000)
+        val handed = testItem(21).copy(id = -21)
+        val copy = testItem(22).copy(relativePath = "Download/Photos backup/2026/")
+        val onPhone = BackupConfig(treeUri = "content://com.android.externalstorage.documents/tree/primary%3ADownload", destName = "Download")
+        val all = library + listOf(trashed, handed, copy)
+        // Chosen: 1 and 6 go; 2 is blurred, 3 backed up already, 4 too big for the drive, and three that are refused outright.
+        val picked = listOf(library[0], library[1], library[2], library[3], library[5], trashed, handed, copy)
+        val plan = go(SelectedAsk.plan(picked, facts(config = onPhone, library = all, covered = setOf(2), backedUp = listOf(3), tooBig = listOf(4)), mobileData = null))
+        assertEquals(listOf(1L, 6L), plan.sorted.items.map { it.mediaId })
+        val leftOut = mapOf(2L to "blurred", 3L to "already backed up", 4L to "too big", 20L to "in the Trash", -21L to "not in the library", 22L to "in the backup's folder", 999L to "never chosen")
+        assertEquals("every chosen item is either taken or left out", picked.map { it.id }.toSet(), plan.sorted.items.map { it.mediaId }.toSet() + (leftOut.keys - 999L))
+
+        val store = MemorySelectedStore()
+        assertTrue(store.add(SelectedRequest("r1", "saf:drive", plan.sorted.items.size, plan.sorted.already.size, plan.mobileData, 1), plan.sorted.items))
+        fun check(state: String) {
+            val p = store.set.value.progress("r1")!!
+            for ((id, why) in leftOut) assertEquals("$state: $why", SelectedOutcome.NotInRequest, p.outcomeOf(id))
+        }
+        check("while the two wait")
+        assertEquals(SelectedOutcome.Pending, store.set.value.progress("r1")!!.outcomeOf(1))
+        store.done("saf:drive", listOf(1L, 6L))
+        val p = store.set.value.progress("r1")!!
+        assertTrue(p.finished)
+        assertEquals(2, p.done)
+        check("when the request has finished")
+        assertEquals(SelectedOutcome.Done(null), p.outcomeOf(1))
+    }
+
+    @Test
     fun theTrashAFileOfAnotherAppAndTheBackupsOwnFolderAreRefusedWithTheirReason() {
         val trashed = testItem(20).copy(expiresSec = 1_900_000_000)
         val handed = testItem(21).copy(id = -21)

@@ -127,6 +127,9 @@ class SelectedCloudTest {
         val p = store.set.value.progress("r1")!!
         assertEquals(4, p.done)
         assertEquals(2, p.request.already)
+        // The two that were there already were not put into the set: this request does not answer for them, nor for the rest of the album.
+        for (id in listOf(2L, 3L, 8L, 12L, 999L)) assertEquals(SelectedOutcome.NotInRequest, p.outcomeOf(id))
+        assertEquals(SelectedOutcome.Failed(SelectedFailure.NOT_COPIED), p.outcomeOf(5))
         assertEquals(mapOf(5L to SelectedFailure.NOT_COPIED), p.failed)
         assertEquals("1 selected item was not backed up: 1 could not be copied", SelectedText.card(store.set.value, rig.targetId, running = false, queued = false, locale = Locale.UK)!!.line)
         assertNull("nothing runs again until Retry", run())
@@ -180,7 +183,10 @@ class SelectedCloudTest {
         val done = store.set.value.progress("r1")!!
         assertFalse(done.flushFailed)
         assertEquals(3, done.done)
-        for (id in 1L..3L) assertEquals(SelectedOutcome.Done, done.outcomeOf(id))
+        // Done says which copy: the ledger's own row for it, the object in the bucket.
+        for (id in 1L..3L) assertEquals(SelectedOutcome.Done(ledger.records(rig.targetId).getValue(sourceOf(id).key)), done.outcomeOf(id))
+        assertEquals("o/" + rig.idOf(sourceOf(1)), (done.outcomeOf(1) as SelectedOutcome.Done).copy!!.destPath)
+        for (id in 4L..12L) assertEquals("a file of the album that was not chosen", SelectedOutcome.NotInRequest, done.outcomeOf(id))
         assertTrue(store.set.value.rows.isEmpty())
     }
 

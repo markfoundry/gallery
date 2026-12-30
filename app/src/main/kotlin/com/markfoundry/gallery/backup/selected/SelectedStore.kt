@@ -1,6 +1,7 @@
 package com.markfoundry.gallery.backup.selected
 
 import com.markfoundry.gallery.log.Log
+import com.markfoundry.sealedbucket.domain.BackupRecord
 import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
@@ -20,6 +21,9 @@ interface SelectedStore {
     /** A new request with its files. False when it could not be written down: nothing of it is kept, and nothing must be started for it. */
     fun add(request: SelectedRequest, items: List<SelectedItem>): Boolean
     fun done(target: String, mediaIds: Collection<Long>)
+
+    /** The ledger row that was written for [mediaId]: what was backed up and where ([SelectedSet.copied]). Told before [done] or [uploaded]. */
+    fun copied(target: String, mediaId: Long, record: BackupRecord)
 
     /** In the bucket and the ledger, not in the bucket's index yet ([SelectedSet.uploaded]). */
     fun uploaded(target: String, mediaIds: Collection<Long>)
@@ -59,6 +63,14 @@ class FileSelectedStore(private val file: File, private val compactEvery: Int = 
         change(JSONObject().put(EVENT, DONE).put(TARGET, target).put(IDS, JSONArray(mediaIds))) { it.done(target, mediaIds) }
     }
 
+    override fun copied(target: String, mediaId: Long, record: BackupRecord) {
+        change(JSONObject().put(EVENT, COPY).put(TARGET, target).put(ID, mediaId).put(ROW, rowOf(record))) { it.copied(target, mediaId, record) }
+    }
+
+    private fun rowOf(r: BackupRecord): JSONArray = JSONArray().put(r.key).put(r.sizeBytes).put(r.modifiedMs).put(r.destPath).put(r.atMs)
+
+    private fun recordOf(a: JSONArray) = BackupRecord(a.getString(0), a.getLong(1), a.getLong(2), a.getString(3), a.getLong(4))
+
     override fun uploaded(target: String, mediaIds: Collection<Long>) {
         if (mediaIds.isEmpty()) return
         change(JSONObject().put(EVENT, UP).put(TARGET, target).put(IDS, JSONArray(mediaIds))) { it.uploaded(target, mediaIds) }
@@ -88,16 +100,20 @@ class FileSelectedStore(private val file: File, private val compactEvery: Int = 
     }
 
     override fun forget(target: String) {
-        change(JSONObject().put(EVENT, FORGET).put(TARGET, target)) { it.forgotten(target) }
+        change(JSONObject().put(EVENT, FORGET).put(TARGET, target), rewrite = true) { it.forgotten(target) }
     }
 
     override fun keepOnly(target: String) {
         if (state.value.requests.all { it.target == target }) return
-        change(JSONObject().put(EVENT, KEEP).put(TARGET, target)) { it.keptOnly(target) }
+        change(JSONObject().put(EVENT, KEEP).put(TARGET, target), rewrite = true) { it.keptOnly(target) }
     }
 
-    /** Writes [line], then applies [step]. A change that cannot be written is still applied, except one that must be kept ([force]): the ledger repairs the others. */
-    private fun change(line: JSONObject, force: Boolean = false, step: (SelectedSet) -> SelectedSet): Boolean = synchronized(lock) {
+    /**
+     * Writes [line], then applies [step]. A change that cannot be written is still applied, except one that must be kept ([force]): the ledger
+     * repairs the others. [rewrite]: the change forgets files, so the file is written again at once as what is left: no name of a forgotten file
+     * waits in it for the next rewrite.
+     */
+    private fun change(line: JSONObject, force: Boolean = false, rewrite: Boolean = false, step: (SelectedSet) -> SelectedSet): Boolean = synchronized(lock) {
         val written = try {
             append(line.toString(), force)
             true
@@ -107,7 +123,7 @@ class FileSelectedStore(private val file: File, private val compactEvery: Int = 
         }
         if (force && !written) return false
         state.value = step(state.value)
-        if (written && lines >= compactEvery) compact()
+        if (rewrite || (written && lines >= compactEvery)) compact()
         written
     }
 
@@ -191,10 +207,14 @@ class FileSelectedStore(private val file: File, private val compactEvery: Int = 
         return when (o.getString(EVENT)) {
             ADD -> {
                 val items = o.getJSONArray(ITEMS)
-                val request = SelectedRequest(o.getString(ID), target, o.getInt(TOTAL), o.getInt(ALREADY), o.getBoolean(MOBILE), o.getLong(AT))
-                set.added(request, (0 until items.length()).map { i -> items.getJSONArray(i).let { SelectedItem(it.getLong(0), it.getString(1), it.getLong(2), it.getLong(3)) } })
+                val rows = (0 until items.length()).map { i -> items.getJSONArray(i).let { SelectedItem(it.getLong(0), it.getString(1), it.getLong(2), it.getLong(3)) } }
+                // The members are written with the request; a line of the file's first form has none, and its files are its members.
+                val members = o.optJSONArray(MEMBERS)?.let { m -> (0 until m.length()).mapTo(LinkedHashSet()) { m.getLong(it) } } ?: rows.mapTo(LinkedHashSet()) { it.mediaId }
+                val copies = o.optJSONArray(COPIES)?.let { c -> (0 until c.length()).associate { i -> c.getJSONArray(i).let { it.getLong(0) to recordOf(it.getJSONArray(1)) } } }.orEmpty()
+                set.added(SelectedRequest(o.getString(ID), target, o.getInt(TOTAL), o.getInt(ALREADY), o.getBoolean(MOBILE), o.getLong(AT), members, copies), rows)
             }
             DONE -> o.getJSONArray(IDS).let { ids -> set.done(target, (0 until ids.length()).map(ids::getLong)) }
+            COPY -> set.copied(target, o.getLong(ID), recordOf(o.getJSONArray(ROW)))
             UP -> o.getJSONArray(IDS).let { ids -> set.uploaded(target, (0 until ids.length()).map(ids::getLong)) }
             LISTED -> set.listed(target)
             FAIL -> set.failed(target, o.getLong(ID), SelectedFailure.valueOf(o.getString(WHY)))
@@ -210,6 +230,8 @@ class FileSelectedStore(private val file: File, private val compactEvery: Int = 
     private fun addLine(r: SelectedRequest, items: List<SelectedItem>): JSONObject = JSONObject()
         .put(EVENT, ADD).put(ID, r.id).put(TARGET, r.target).put(TOTAL, r.total).put(ALREADY, r.already).put(MOBILE, r.mobileData).put(AT, r.atMs)
         .put(ITEMS, JSONArray().also { a -> for (i in items) a.put(JSONArray().put(i.mediaId).put(i.key).put(i.sizeBytes).put(i.modifiedMs)) })
+        .put(MEMBERS, JSONArray(r.members.ifEmpty { items.map { it.mediaId } }))
+        .also { o -> if (r.copies.isNotEmpty()) o.put(COPIES, JSONArray().also { a -> for ((id, row) in r.copies) a.put(JSONArray().put(id).put(rowOf(row))) }) }
 
     private companion object {
         const val TAG = "BackupSelected"
@@ -228,6 +250,10 @@ class FileSelectedStore(private val file: File, private val compactEvery: Int = 
         const val ADD = "add"
         const val DONE = "done"
         const val UP = "up"
+        const val COPY = "copy"
+        const val ROW = "row"
+        const val MEMBERS = "members"
+        const val COPIES = "copies"
         const val LISTED = "listed"
         const val FAIL = "fail"
         const val RETRY = "retry"

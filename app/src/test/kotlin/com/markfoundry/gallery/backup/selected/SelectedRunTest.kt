@@ -144,6 +144,54 @@ class SelectedRunTest {
     }
 
     @Test
+    fun aFileEditedSinceItsBackupThatCannotBeCopiedNowIsNotDoneOnTheOldCopy() {
+        // Backed up as it was, by an earlier run: the ledger has the row and the drive has the copy.
+        val old = BackupSelection.explicit(library, setOf(6L)).single()
+        assertEquals(1, BackupEngine(target(), ledger, phone, BackupArrangement.BY_DATE, ZoneId.of("UTC")) { clock++ }.run(listOf(old)).copied)
+        val oldRow = ledger.records(target().id).getValue(old.key)
+        assertTrue("the old copy is still on the drive", DrivePresence(target()).isThere(oldRow))
+        for ((what, edit) in listOf<Pair<String, (MediaItem) -> MediaItem>>(
+            "a new size" to { it.copy(sizeBytes = 500) },
+            "a new modified time only" to { it.copy(modifiedSec = it.modifiedSec + 60) },
+        )) {
+            restartTheProcess()
+            setFile.delete()
+            val before = library
+            library = library.map { if (it.id == 6L) edit(it) else it }
+            select("r1", 6)
+            phone.unreadable = setOf(6L)
+            val r = run()!!
+            assertEquals(what, BackupEnd.Complete, r.end)
+            assertEquals(what, 0, r.copied)
+            assertEquals("$what: the copy on the drive is of the file as it was, not as it was chosen", SelectedOutcome.Failed(SelectedFailure.NOT_COPIED), progress("r1").outcomeOf(6))
+            assertEquals(what, oldRow, ledger.records(target().id).getValue(old.key))
+            phone.unreadable = emptySet()
+            library = before
+        }
+    }
+
+    @Test
+    fun doneNamesTheLedgerRowOfTheCopyForAFileCopiedNowAndForOneFoundThere() {
+        select("r1", 1, 2)
+        val one = BackupSelection.explicit(library, setOf(1L)).single()
+        // File 1 was copied and its row written just before a kill: this run finds it there. File 2 is copied by it.
+        assertEquals(1, BackupEngine(target(), ledger, phone, BackupArrangement.BY_DATE, ZoneId.of("UTC")) { clock++ }.run(listOf(one)).copied)
+        run()!!
+        val rows = ledger.records(target().id)
+        for (id in 1L..2L) {
+            val src = BackupSelection.explicit(library, setOf(id)).single()
+            val copy = (progress("r1").outcomeOf(id) as SelectedOutcome.Done).copy!!
+            assertEquals(rows.getValue(src.key), copy)
+            assertEquals(src.sizeBytes, copy.sizeBytes)
+            assertEquals(src.modifiedMs, copy.modifiedMs)
+            assertTrue(File(root, copy.destPath).isFile)
+        }
+        restartTheProcess()
+        assertEquals(rows.getValue(one.key), (progress("r1").outcomeOf(1) as SelectedOutcome.Done).copy)
+        assertEquals(SelectedOutcome.NotInRequest, progress("r1").outcomeOf(3))
+    }
+
+    @Test
     fun aFileThatCannotBeCopiedStaysInTheSetWithItsReasonAndRetryCopiesIt() {
         select("r1", 3, 4, 5)
         phone.unreadable = setOf(4L)

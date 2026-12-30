@@ -67,6 +67,7 @@ class SelectedRun private constructor(private val store: SelectedStore, private 
                 inner.record(target, record)
                 val id = given[record.key]?.mediaId ?: return
                 recorded += id
+                store.copied(this@SelectedRun.target, id, record)
                 // A bucket's file is done only once the bucket's index lists it ([ended]); a drive's copy is where a restore reads it.
                 if (bucket) store.uploaded(this@SelectedRun.target, listOf(id)) else store.done(this@SelectedRun.target, listOf(id))
             }
@@ -120,7 +121,12 @@ class SelectedRun private constructor(private val store: SelectedStore, private 
                 // A provider that fails oddly cannot say either; settling the set must never end the worker.
                 continue
             }
-            if (present) there += s.mediaId else store.failed(target, s.mediaId, if (s.mediaId in refusedForSize) SelectedFailure.TOO_BIG else SelectedFailure.NOT_COPIED)
+            if (present) {
+                store.copied(target, s.mediaId, row!!)
+                there += s.mediaId
+            } else {
+                store.failed(target, s.mediaId, if (s.mediaId in refusedForSize) SelectedFailure.TOO_BIG else SelectedFailure.NOT_COPIED)
+            }
         }
         if (bucket) store.uploaded(target, there) else store.done(target, there)
     }

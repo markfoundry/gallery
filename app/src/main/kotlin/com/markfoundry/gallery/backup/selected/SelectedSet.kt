@@ -1,5 +1,7 @@
 package com.markfoundry.gallery.backup.selected
 
+import com.markfoundry.sealedbucket.domain.BackupRecord
+
 /** One file of a selection that is to be backed up: its library id, and the ledger key, size and modified time it had when it was chosen. */
 data class SelectedItem(val mediaId: Long, val key: String, val sizeBytes: Long, val modifiedMs: Long)
 
@@ -31,8 +33,22 @@ enum class SelectedRefusal {
 /**
  * One "Back up" of a selection. [total] is how many files went into the set, [already] how many more of the chosen ones the ledger had at that
  * moment. [mobileData]: the user allowed mobile data for this one. [id] is what a caller waits on.
+ *
+ * [members]: the library ids of the files that went into the set, kept for as long as the request is known: a row goes when its file is done, so
+ * only this says whether an id was ever part of the request ([SelectedProgress.outcomeOf]). [copies]: for each file of it that reached the
+ * destination, the ledger row that was written for it (the key, size and modified time that were backed up, and where the copy is), so a caller
+ * can check that very copy again.
  */
-data class SelectedRequest(val id: String, val target: String, val total: Int, val already: Int, val mobileData: Boolean, val atMs: Long)
+data class SelectedRequest(
+    val id: String,
+    val target: String,
+    val total: Int,
+    val already: Int,
+    val mobileData: Boolean,
+    val atMs: Long,
+    val members: Set<Long> = emptySet(),
+    val copies: Map<Long, BackupRecord> = emptyMap(),
+)
 
 /**
  * A file of [requestId] that is not backed up yet: waiting, or failed with its reason. [uploaded]: it is in the bucket and the ledger has it, but
@@ -40,10 +56,21 @@ data class SelectedRequest(val id: String, val target: String, val total: Int, v
  */
 data class SelectedRow(val requestId: String, val item: SelectedItem, val failure: SelectedFailure? = null, val uploaded: Boolean = false)
 
-/** How one file of a request ended. */
+/** How one file of a request ended. Only [Done] is backed up; every other answer, [NotInRequest] first of all, means nothing may be done to the phone's copy. */
 sealed interface SelectedOutcome {
-    data object Done : SelectedOutcome
+    /**
+     * Backed up by this request's runs, or found backed up by them. [copy]: the ledger row of the copy (what was backed up: key, size, modified
+     * time; where: the drive's path or the bucket's object), or null when it was not kept: then the ledger must be asked. The file may have been
+     * edited since: a caller that is about to rely on the copy compares it with the file as it is now.
+     */
+    data class Done(val copy: BackupRecord?) : SelectedOutcome
     data object Pending : SelectedOutcome
+
+    /**
+     * The id was never put into this request's set: it was left out at the tap (blurred, in the Trash, too big, not in the library, already
+     * backed up) or belongs to another request. This request says nothing about it.
+     */
+    data object NotInRequest : SelectedOutcome
 
     /** In the bucket, and the bucket's index could not be updated: not listed, so not to be relied on (nothing of the phone's copy may be removed for it). */
     data object NotListed : SelectedOutcome
@@ -62,17 +89,22 @@ data class SelectedProgress(val request: SelectedRequest, val pendingIds: Set<Lo
     /** The bucket's index was not updated for some files of this request: they are uploaded and not done. */
     val flushFailed: Boolean get() = notListed.isNotEmpty()
 
-    /** For a file that was put into this request's set. */
+    /**
+     * How the file with the library id [mediaId] ended in this request. **An id that was not put into this request's set is
+     * [SelectedOutcome.NotInRequest], never done**: [SelectedOutcome.Done] is answered only for a member that neither waits, nor failed, nor is
+     * unlisted.
+     */
     fun outcomeOf(mediaId: Long): SelectedOutcome = when {
+        mediaId !in request.members -> SelectedOutcome.NotInRequest
         mediaId in pendingIds -> SelectedOutcome.Pending
         mediaId in notListed -> SelectedOutcome.NotListed
-        else -> failed[mediaId]?.let(SelectedOutcome::Failed) ?: SelectedOutcome.Done
+        else -> failed[mediaId]?.let(SelectedOutcome::Failed) ?: SelectedOutcome.Done(request.copies[mediaId])
     }
 }
 
 /**
- * Every selection that was asked to be backed up and is not finished and forgotten: the requests, and one row per file still to do. A file leaves
- * the set the moment the ledger has it. Pure and immutable: [SelectedStore] keeps one and writes each change down.
+ * Every selection that was asked to be backed up and is not finished and forgotten: the requests, and one row per file still to do. A file's row
+ * goes the moment the ledger has it (a drive) or the bucket's index lists it (a bucket). Pure and immutable: [SelectedStore] keeps one and writes each change down.
  */
 data class SelectedSet(
     val requests: List<SelectedRequest> = emptyList(),
@@ -119,9 +151,12 @@ data class SelectedSet(
      */
     fun resumesOnOpen(target: String, workActive: Boolean): Boolean = !workActive && target !in held && waits(target)
 
-    /** A new request also lets a stopped set of its destination go on: the user asked for a backup again. */
+    /**
+     * A new request also lets a stopped set of its destination go on: the user asked for a backup again. Its members are [items], unless the request
+     * brings them (one read back from the file, whose finished rows are gone).
+     */
     fun added(request: SelectedRequest, items: List<SelectedItem>): SelectedSet = copy(
-        requests = requests.filterNot { it.id == request.id } + request,
+        requests = requests.filterNot { it.id == request.id } + if (request.members.isEmpty()) request.copy(members = items.mapTo(LinkedHashSet()) { it.mediaId }) else request,
         rows = rows.filterNot { it.requestId == request.id } + items.map { SelectedRow(request.id, it) },
         held = held - request.target,
     ).pruned()
@@ -137,6 +172,10 @@ data class SelectedSet(
         val gone = mediaIds.toHashSet()
         return copy(rows = rows.filterNot { it.item.mediaId in gone && targetOf(it) == target }).pruned()
     }
+
+    /** The ledger row [record] was written for the file [mediaId] of [target]: kept with every request it is a member of. */
+    fun copied(target: String, mediaId: Long, record: BackupRecord): SelectedSet =
+        copy(requests = requests.map { if (it.target == target && mediaId in it.members) it.copy(copies = it.copies + (mediaId to record)) else it })
 
     /** [mediaIds] are in the bucket of [target] and in the ledger, and not in the bucket's index yet: kept, marked, until [listed]. */
     fun uploaded(target: String, mediaIds: Collection<Long>): SelectedSet {
