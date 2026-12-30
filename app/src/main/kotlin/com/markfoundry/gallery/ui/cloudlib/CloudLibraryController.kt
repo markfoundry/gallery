@@ -113,6 +113,8 @@ object CloudLibraryPage {
                 if (h.lost > 0) CloudLibraryText.partialAndLost(h.unreadable, h.lost, locale) else if (h.unreadable > 0) CloudLibraryText.unreadableParts(h.unreadable, locale) else CloudLibraryText.INCOMPLETE_LIST,
                 BannerTone.WARNING,
             )
+            // Try again is offered only when it can show more: past what one visit keeps, the same ones would be read again.
+            h.hidden > 0 && !h.moreToRead && h.objects == ObjectsCheck.CHECKED -> PageBanner(CloudLibraryText.notShownForNow(h.hidden, locale), BannerTone.WARNING)
             h.hidden > 0 -> PageBanner(CloudLibraryText.notShown(h.hidden, locale), BannerTone.WARNING, action = PageAction.TRY_AGAIN)
             h.objects == ObjectsCheck.PARTIAL -> PageBanner(CloudLibraryText.COULD_NOT_CHECK, BannerTone.WARNING, action = PageAction.TRY_AGAIN)
             !s.fresh -> PageBanner(CloudLibraryText.notFresh(s.savedAtMs, zone, locale), BannerTone.NEUTRAL, action = PageAction.TRY_AGAIN)

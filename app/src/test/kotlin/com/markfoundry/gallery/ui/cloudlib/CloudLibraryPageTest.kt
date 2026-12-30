@@ -195,10 +195,17 @@ class CloudLibraryPageTest {
         assertEquals(BannerTone.WARNING, partial.banner?.tone)
         assertEquals(PageAction.TRY_AGAIN, partial.banner?.action)
         assertTrue(partial.footer!!.endsWith("listed so far."))
-        val hidden = page(LibraryState.Ready(list, LibraryHealth(objects = ObjectsCheck.CHECKED, unlisted = 2000, hidden = 310), saved, fresh = true))
+        val hidden = page(LibraryState.Ready(list, LibraryHealth(objects = ObjectsCheck.CHECKED, unlisted = 2000, hidden = 310, moreToRead = true), saved, fresh = true))
         assertEquals("310 items in your bucket are not shown here yet. They are not gone. Try again to read more.", hidden.banner?.text)
         assertEquals(PageAction.TRY_AGAIN, hidden.banner?.action)
         assertTrue(hidden.footer!!.endsWith("listed so far."))
+        // Past what one visit keeps, another visit would read the same ones: no Try again, and the words say what does add them.
+        val forNow = page(LibraryState.Ready(list, LibraryHealth(objects = ObjectsCheck.CHECKED, unlisted = 2000, hidden = 310), saved, fresh = true))
+        assertEquals("310 items in your bucket are not shown here yet. They are not gone. The next backups add them to the list.", forNow.banner?.text)
+        assertNull(forNow.banner?.action)
+        assertTrue(forNow.footer!!.endsWith("listed so far."))
+        // A look that failed part way keeps Try again whatever it says of more.
+        assertEquals(PageAction.TRY_AGAIN, page(LibraryState.Ready(list, LibraryHealth(objects = ObjectsCheck.PARTIAL, hidden = 5), saved, fresh = true)).banner?.action)
         // A damaged part with files that may be missing is still the most urgent thing to say.
         val damaged = page(LibraryState.Ready(list, LibraryHealth(unreadable = 1, objects = ObjectsCheck.PARTIAL), saved, fresh = true))
         assertTrue(damaged.banner!!.text.startsWith("Part of the list cannot be read (1 part)."))

@@ -47,6 +47,12 @@ object CloudLibraryText {
     fun notShown(count: Int, locale: Locale = Locale.getDefault()): String =
         "${SizeFormat.count(count, locale)} ${if (count == 1) "item in your bucket is" else "items in your bucket are"} not shown here yet. " +
             "${if (count == 1) "It is" else "They are"} not gone. Try again to read more."
+
+    /** The same, when another visit would read the same ones again (more than one look keeps, or no room to keep what was read): the backup's own check adds them. */
+    fun notShownForNow(count: Int, locale: Locale = Locale.getDefault()): String =
+        "${SizeFormat.count(count, locale)} ${if (count == 1) "item in your bucket is" else "items in your bucket are"} not shown here yet. " +
+            "${if (count == 1) "It is" else "They are"} not gone. The next backups add ${if (count == 1) "it" else "them"} to the list."
+
     const val WORKING_TITLE = "Reading the list of the bucket"
     const val USE_MOBILE_DATA = "Use mobile data this time"
     const val OPEN_BACKUP = "Open Back up"
