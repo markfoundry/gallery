@@ -11,7 +11,9 @@ byte compatible; Google Drive comes later as a Rust door in the same package.
 ## 1. Where W0 leaves it
 
 - `feat/rust-wire` = main + `feat/rust-e1` (the engine, `gcb-ffi`'s `engine_ports`, the five streams, reviews A and B). The
-  bindings are regenerated: `gcb_ffi.kt` has the 18 port traits, `Cancel`, `RunGuard` and `run_idle` (16,288 lines, was 3,950).
+  bindings are regenerated: `gcb_ffi.kt` has the 18 port traits, `Cancel`, `RunGuard` and `run_idle` (16,298 lines, was 3,950). No port method is named `open`
+  (`TransportsPort.openTransport`, `ShareDoorsPort.openDoor`, `SecretWrapPort.unseal`): UniFFI 0.33's Swift header quotes that
+  keyword inside a C struct and the iPhone bindings did not compile (`rust/checks/toolchain.sh` failed on the plain merge).
 - **No production path calls the engine, and none can yet.** No exported function or constructor takes a port: the ffi crate
   exports the port traits and records, but not the facade (`Repository`, `BucketSetup`, `LibraryVisit`, `RestoreJob`,
   `ShareLinks`), and nothing returns a `RunGuard` (`try_enter_run` is on the Rust `Repository`, which is not exported). Zero
@@ -27,7 +29,7 @@ port, so the app's own classes do not change.
 
 | Port (ffi) | Engine use | Kotlin today | W-stage, what to write |
 |---|---|---|---|
-| `TransportPort`, `TransportsPort` | every bucket and share request (already signed by the engine's gateway) | `JdkTransport` (`cloudcore-jdk`, a `BucketTransport`) | W1: adapter over `JdkTransport` only. NOT over `BucketGateway`: the engine's `bucket::gateway` signs and applies `BucketPolicy` itself. Must honour `max_body` (read at most n body bytes, never fail on length), follow no 3xx, map `RequestStopped` to `NetworkError.Stopped`, 4 KiB error body. One transport per `open()`. |
+| `TransportPort`, `TransportsPort` | every bucket and share request (already signed by the engine's gateway) | `JdkTransport` (`cloudcore-jdk`, a `BucketTransport`) | W1: adapter over `JdkTransport` only. NOT over `BucketGateway`: the engine's `bucket::gateway` signs and applies `BucketPolicy` itself. Must honour `max_body` (read at most n body bytes, never fail on length), follow no 3xx, map `RequestStopped` to `NetworkError.Stopped`, 4 KiB error body. One transport per `openTransport()`. |
 | `ConsentPort` | before every request, and when a run, session or list is made | `BucketConsent` lambda in `CloudSession.repository` | W1: adapter |
 | `ClockPort` | `now_ms`, back-off waits | `System.currentTimeMillis`, `Thread.sleep` | W1: new `SystemClock`. `sleep_ms` must poll `cancel.isCancelled()` (about every 50 ms): `Cancel` has no waiter across the boundary |
 | `RngPort` | every key, salt, code and upload order | `SecureRandom` | W1: new `SecureRng` |
@@ -57,6 +59,10 @@ port, so the app's own classes do not change.
   `ThumbnailMakerPort`, `StorePort.freeBytes`/`locate`, `PhoneSidePort`'s plain methods, `TransportPort.cancelAll`. A throw there
   becomes UniFFI's `InternalException` for the whole facade call (the library is built with `panic = "unwind"`). Adapters catch
   and answer the safe value (no thumbnail, `true` for `hasRoom`, nothing logged).
+- One exception, on purpose: the ledger's reads (`records`, `skipped`, `lastRun`, `lastFinish`) let a failure through, so the
+  call ends instead of reading an empty ledger (with duplicates not skipped, that would upload everything again). It relies on the
+  unwind path, which no test drives yet; a panic while a `Mutex` is held poisons it (the run flag, the queue-lock map), and whether
+  the engine recovers from that is UNVERIFIED. W1(a) adds the test; the better fix is a `Result` on those reads in `ports.rs`.
 - Declared errors cross typed (`HostException.Full/Gone/Failed/NoLocationAccess`, `NetworkException.*`); any other exception in a
   `Result` method becomes `Failed` or `Unreachable`. Nothing in an error carries a key, a name or a path.
 - `Cancel` is an engine object the host keeps and presses from any thread; it ends the doors it watches at once.
@@ -77,7 +83,7 @@ Where "unchanged" cannot fully hold (each is an owner question, section 10):
 | `Repository.backupTarget()` returns a `KeyedTarget` the app's `BackupEngine` drives file by file | `back_up` runs the whole run (uploads, journal, finish) | add `Repository.backUp(parts, options, control, sources, ledger, reader): BackupResult?` (null: a run is going); `BackupWorker`'s cloud branch calls it. `backupTarget` and `BackupEngine` stay for the drive path and the oracle |
 | `BackupParts.isPrivate: (BackupSource) -> Boolean` | `private_folders: Vec<String>` | an ffi change: a per-file port like `PrivateFolderPort` (keeps the Kotlin API), or the app passes the list |
 | `LibraryHost.savedCap: () -> Long` read at every write; `phone: () -> PhoneSide` lazy; `uriOf` | `saved_cap: u64` fixed per session; `phone` given at once; the phone's address through `SessionPhone::uri_of` | lazy `PhoneSidePort` wrapper (no change); `savedCap` read once per session (a new cap applies from the next session) or an ffi change; how Rust gets `uriOf` is UNVERIFIED |
-| `ShareDoors` gives a Kotlin `ShareDoor` | `ShareDoorsPort.open(host)` gives a raw transport | same as `doors`: a transport-giving variant |
+| `ShareDoors` gives a Kotlin `ShareDoor` | `ShareDoorsPort.openDoor(host)` gives a raw transport | same as `doors`: a transport-giving variant |
 | `RestoreQueue.state: StateFlow` | `RestoreJob` state read from a `Mutex` | Kotlin polls or the ffi adds a listener port (W3) |
 
 ## 5. The run flag and the restore queue lock
@@ -134,7 +140,7 @@ About 22,000 lines of Kotlin tests sit in `cloudcore` (8,683) and `cloudcore-jdk
 
 The app's suite (about 5,700 tests, 17 files with `FakeS3Server` or `CloudSession`) runs as it is; the process's one run flag is per
 JVM and each module's test classes run one at a time (no `maxParallelForks` in the build). Gates per stage: `cargo test --workspace`,
-`rust/check-no-net.sh`, `rust/checks/bindings.sh`, the four Kotlin suites with counts not below the baseline,
+`rust/check-no-net.sh`, `rust/checks/bindings.sh`, `rust/checks/toolchain.sh` (Swift and Kotlin drivers, iOS, wasm), the four Kotlin suites with counts not below the baseline,
 `tools/vectors/check.sh`, `tools/split/final-audit.sh`, `tools/play/verify-release.sh`.
 
 **Emulator** (arm64 AVD `stax_test`, `tmp/emu-lock.sh`): the Mac never runs the Android `.so`. Per stage: the debug harness
@@ -159,17 +165,18 @@ crash (RUST_CORE.md, panics; not yet tested anywhere).
 
 | | main 9ba97219 | `feat/rust-wire` (engine linked, unused) | delta |
 |---|---|---|---|
-| `libgcb_ffi.so`, arm64-v8a (the only shipped ABI) | 643,704 | 944,352 | +300,648 (+47 %) |
-| `libgcb_ffi.dylib`, macOS arm64 (tests only) | 629,888 | 872,192 | +242,304 |
+| `libgcb_ffi.so`, arm64-v8a (the only shipped ABI) | 643,704 | 944,672 | +300,968 (+47 %) |
+| `libgcb_ffi.dylib`, macOS arm64 (tests only) | 629,888 | 872,288 | +242,400 |
 | exported symbols (dylib) | 198 | 529 | +331 |
-| `gcb_ffi.kt` lines / UniFFI checksums checked at load | 3,950 / 42 | 16,288 / 116 | |
+| `gcb_ffi.kt` lines / UniFFI checksums checked at load | 3,950 / 42 | 16,298 / 116 | |
 | first use on the Mac JVM (`uniffiEnsureInitialized`, median of 6 warm runs) | 334 ms | 366 ms | +32 ms |
 | release APK (debug key; `tools/play/verify-release.sh`) | 40,103,474 | 40,726,066 | +622,592 |
-| `classes.dex` (R8 keeps `ffi.**` whole) | 10,145,768 | 10,470,312 | +324,544 |
+| `classes.dex` (R8 keeps `ffi.**` whole) | 10,145,768 | 10,470,456 | +324,688 |
 
 The growth is UniFFI's scaffolding for 18 foreign traits and their records plus the engine code those reach; most of the engine is
-not reachable yet. First use on ART is UNVERIFIED (emulator, W1). Load stays lazy: at the first `Repository` use off the main
-thread, never at app start.
+not reachable yet. **These are lower bounds**: LTO drops the engine code nothing reaches, and the library grows again once
+W1(a) exports the facade (W1 measures it again). Choose between (a), (b) and (c) below with that in mind. First use on ART
+is UNVERIFIED (emulator, W1). Load stays lazy: at the first `Repository` use off the main thread, never at app start.
 
 **Proposal, not decided:** while the engine is unreachable, main need not carry it. (a) Keep `feat/rust-wire` off main until W1(a)
 exports the facade (simplest); (b) a Cargo feature `engine` on `gcb-ffi` (optional `gcb-engine`, `engine_ports` behind it) with
@@ -184,5 +191,8 @@ flag in `build-libs.sh`; (c) accept about +0.3 MB of library now.
 3. W2 alone, or with W3+W4 (section 5).
 4. The Kotlin engine after sign-off: into `:cloudcore-oracle`, or deleted (D10).
 5. UniFFI's licence: the regenerated `gcb_ffi.kt` is still unmodified UniFFI 0.33.0 output, and the shipped tree adds no crate but
-   our `gcb-engine` (`uniffi` and `uniffi_core` 0.33.0 as before, already in `NOTICE` with `licenses/MPL-2.0-UniFFI.txt`). How
-   the MPL-2.0 text is shown remains the owner's call; W0 changes nothing there.
+   our `gcb-engine` (`uniffi` and `uniffi_core` 0.33.0 as before, already in `NOTICE` with `licenses/MPL-2.0-UniFFI.txt`). What
+   grows is the template-made code in the shipped dex: 16,298 lines of it, kept whole by `-keep ffi.**` (it was 3,950). Whether
+   MPL-2.0 section 3.2 (the Source Code Form made available) reaches this generated file, and whether `NOTICE`'s link to the
+   uniffi-rs templates meets it while the app's repository is private, is UNVERIFIED and part of the owner's call on the MPL text.
+6. The ledger's reads: a `Result` in the engine's `Ledger` port (section 3), or keep the throw.
