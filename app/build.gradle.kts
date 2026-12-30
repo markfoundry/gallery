@@ -151,6 +151,11 @@ tasks.named("preBuild") { dependsOn(":cloudcore-rust:androidLib") }
 val jnaMissingOk = providers.gradleProperty("jna.missing.ok").map { it == "true" }.orElse(false)
 tasks.matching { it.name.startsWith("merge") && it.name.endsWith("NativeLibs") }.configureEach {
     val missingOk = jnaMissingOk
+    // The check runs on every build: the property is an input, and the task is never up to date or taken from the cache (a flagged build's
+    // result must not let an unflagged one through).
+    inputs.property("jnaMissingOk", missingOk)
+    outputs.upToDateWhen { false }
+    outputs.cacheIf { false }
     doLast {
         val packed = outputs.files.asFileTree.files.map { it.name }.toSet()
         if ("libgcb_ffi.so" in packed && "libjnidispatch.so" !in packed) {
