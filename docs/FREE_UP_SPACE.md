@@ -434,7 +434,7 @@ Words the screens need:
   they are."; with `busy`: "Free up space is busy. Try again in a moment."
 - `IN_ANDROID_FOLDER`: "This backup folder is inside Android/ on the drive, which Android empties with the app it belongs to.
   Choose another folder for the backup."
-- `CLOUD_DESTINATION`: "Free up space works with a drive backup for now."
+- `CLOUD_DESTINATION`: "Your bucket cannot be used now. Open Back up to see why." (since F1; the bucket's own refusals are in section 14).
 - The Freed up list, a record with `destName` `""` (checked before round 3): "on the drive it was backed up to".
 
 ### 8.1 Interface changes in round 2 (off 950ca831)
