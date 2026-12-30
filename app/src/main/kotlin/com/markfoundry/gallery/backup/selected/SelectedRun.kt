@@ -92,6 +92,8 @@ class SelectedRun private constructor(private val store: SelectedStore, private 
     fun ended(result: BackupResult, isThere: (BackupRecord) -> Boolean, listed: () -> Boolean) {
         if (result.end == BackupEnd.Complete) settleUnrecorded(isThere)
         if (!bucket) return
+        if (store.set.value.rowsOf(target).none { it.uploaded }) return
+        if (!vouchedFor()) return
         val waiting = store.set.value.rowsOf(target).count { it.uploaded }
         if (waiting == 0) return
         if (listed()) {
@@ -99,6 +101,31 @@ class SelectedRun private constructor(private val store: SelectedStore, private 
         } else {
             Log.w(TAG, "ended: the bucket's index could not be updated, $waiting selected files are uploaded and not listed: not done")
         }
+    }
+
+    /**
+     * Before the index is asked: a file marked as sent is listed only if the ledger still has the very row that was recorded for it (the same
+     * object). When the bucket was set up again or its records were cleared, the ledger's rows and this phone's journal went, and an empty journal
+     * answers "everything is listed": such a file is not done, it waits to be sent again. False when the ledger cannot say now: nothing is listed.
+     */
+    private fun vouchedFor(): Boolean {
+        val rows = try {
+            written?.records(target) ?: return false
+        } catch (e: LedgerFull) {
+            return false
+        }
+        val set = store.set.value
+        val copies = set.requests.filter { it.target == target }.associate { it.id to it.copies }
+        val stale = set.rowsOf(target).filter { it.uploaded }.filter { row ->
+            val copy = copies[row.requestId]?.get(row.item.mediaId)
+            val now = rows[row.item.key]
+            copy == null || now == null || now.destPath != copy.destPath || now.sizeBytes != copy.sizeBytes || now.modifiedMs != copy.modifiedMs
+        }
+        if (stale.isNotEmpty()) {
+            Log.w(TAG, "ended: ${stale.size} selected files were marked as sent and the backup's list no longer has their copy: they wait to be sent again")
+            store.resend(target, stale.mapTo(LinkedHashSet()) { it.item.mediaId })
+        }
+        return true
     }
 
     private fun settleUnrecorded(isThere: (BackupRecord) -> Boolean) {

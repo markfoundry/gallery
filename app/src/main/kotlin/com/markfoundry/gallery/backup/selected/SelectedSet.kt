@@ -173,9 +173,28 @@ data class SelectedSet(
         return copy(rows = rows.filterNot { it.item.mediaId in gone && targetOf(it) == target }).pruned()
     }
 
-    /** The ledger row [record] was written for the file [mediaId] of [target]: kept with every request it is a member of. */
+    /**
+     * The ledger row [record] was written for the file [mediaId] of [target]: kept with every request that still has a row for it (waiting,
+     * failed or sent). **Never with a request in which the file is done already**: that request's copy is the one it was done on, and a later
+     * upload of the file (edited since, and perhaps not listed yet) is another request's business.
+     */
     fun copied(target: String, mediaId: Long, record: BackupRecord): SelectedSet =
-        copy(requests = requests.map { if (it.target == target && mediaId in it.members) it.copy(copies = it.copies + (mediaId to record)) else it })
+        copy(requests = requests.map { r -> if (r.target == target && rows.any { it.requestId == r.id && it.item.mediaId == mediaId }) r.copy(copies = r.copies + (mediaId to record)) else r })
+
+    /**
+     * [mediaIds] of [target] were marked as sent ([uploaded]) and their copy cannot be vouched for any more (the ledger no longer has the row that
+     * was recorded for it: the bucket was set up again, or its records were cleared): they wait to be sent again, and the row kept for them goes.
+     */
+    fun unsent(target: String, mediaIds: Collection<Long>): SelectedSet {
+        val back = mediaIds.toHashSet()
+        val mine = rows.filter { it.uploaded && it.item.mediaId in back && targetOf(it) == target }
+        if (mine.isEmpty()) return this
+        val byRequest = mine.groupBy({ it.requestId }, { it.item.mediaId })
+        return copy(
+            rows = rows.map { if (it.uploaded && it.item.mediaId in back && targetOf(it) == target) it.copy(uploaded = false) else it },
+            requests = requests.map { r -> byRequest[r.id]?.let { ids -> r.copy(copies = r.copies - ids.toSet()) } ?: r },
+        )
+    }
 
     /** [mediaIds] are in the bucket of [target] and in the ledger, and not in the bucket's index yet: kept, marked, until [listed]. */
     fun uploaded(target: String, mediaIds: Collection<Long>): SelectedSet {

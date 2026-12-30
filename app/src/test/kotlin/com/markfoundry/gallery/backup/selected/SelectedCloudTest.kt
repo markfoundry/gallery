@@ -209,6 +209,61 @@ class SelectedCloudTest {
         assertFalse(p.finished)
     }
 
+    /** A run that is stopped before it looks at any file: only its ending is told to the set. */
+    private fun stoppedRun(): BackupResult {
+        val picked = SelectedRun.of(store, rig.targetId, mobileDataOnly = false, bucket = true)
+        val target = rig.target(uploads = 1)
+        val r = BackupEngine(target, picked.ledger(ledger), reader, BackupArrangement.BY_DATE, ZoneId.of("UTC")) { clock++ }
+            .run(picked.sources(library, null, ledger), BackupControl(stop = { true }))
+        picked.ended(r, target::isThere, listed = target::listed)
+        assertEquals(BackupEnd.Stopped, r.end)
+        return r
+    }
+
+    /** Two files of a selection sent to the bucket whose index could not be stored: marked as sent, not listed. */
+    private fun twoSentAndNotListed() {
+        accept("r1", ask(listOf(1L, 2L)) as AskPlan.Go)
+        var refusing = true
+        rig.server.inject(times = 10_000, fault = Fault.Status(500, "InternalError")) { refusing && it.method == "PUT" && it.key.startsWith("x/") }
+        assertEquals(2, run()!!.copied)
+        refusing = false
+        assertEquals(setOf(1L, 2L), store.set.value.progress("r1")!!.notListed)
+    }
+
+    @Test
+    fun filesSentAndNeverListedAreNotDoneAfterTheBucketsRecordsWereClearedOnThisPhone() {
+        twoSentAndNotListed()
+        // The same place is set up again (or "Stop using" was cut short): the ledger's rows and this phone's journal are gone, the set was not told.
+        ledger.clear(rig.targetId)
+        assertTrue(rig.journal.delete())
+        assertTrue("an empty journal says everything is listed", rig.target().listed())
+        assertEquals(0, stoppedRun().copied)
+        val p = store.set.value.progress("r1")!!
+        for (id in 1L..2L) assertEquals("file $id: no index lists it", SelectedOutcome.Pending, p.outcomeOf(id))
+        assertEquals(0, p.done)
+        assertTrue(p.request.copies.isEmpty())
+        assertTrue(rig.segmentEntries().isEmpty())
+        // The run that is let through sends them again, and only then are they done, each listed.
+        val r = run()!!
+        assertEquals(BackupEnd.Complete, r.end)
+        val done = store.set.value.progress("r1")!!
+        for (id in 1L..2L) assertEquals(SelectedOutcome.Done(ledger.records(rig.targetId).getValue(sourceOf(id).key)), done.outcomeOf(id))
+        assertEquals((1L..2L).map { rig.idOf(sourceOf(it)) }.sorted(), rig.segmentEntries().map { it.id }.distinct().sorted())
+    }
+
+    @Test
+    fun aFileMarkedAsSentWhoseLedgerRowNowNamesAnotherCopyIsNotListedOnTheOldOne() {
+        twoSentAndNotListed()
+        // File 1 has a row for another object now (recorded again since); file 2's row is the one that was recorded.
+        val row = ledger.records(rig.targetId).getValue(sourceOf(1).key)
+        ledger.record(rig.targetId, row.copy(destPath = "o/" + "0".repeat(row.destPath.length - 2)))
+        stoppedRun()
+        assertEquals("the index was stored by the question", 2, rig.segmentEntries().size)
+        val p = store.set.value.progress("r1")!!
+        assertEquals(SelectedOutcome.Pending, p.outcomeOf(1))
+        assertEquals("the one the ledger still vouches for follows the index", SelectedOutcome.Done(ledger.records(rig.targetId).getValue(sourceOf(2).key)), p.outcomeOf(2))
+    }
+
     @Test
     fun anAlbumRunAfterTheSelectionUploadsOnlyWhatIsLeft() {
         accept("r1", ask(listOf(1L, 2L, 3L)) as AskPlan.Go)

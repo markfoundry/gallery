@@ -28,6 +28,9 @@ interface SelectedStore {
     /** In the bucket and the ledger, not in the bucket's index yet ([SelectedSet.uploaded]). */
     fun uploaded(target: String, mediaIds: Collection<Long>)
 
+    /** Files marked as sent whose copy cannot be vouched for any more wait to be sent again ([SelectedSet.unsent]). */
+    fun resend(target: String, mediaIds: Collection<Long>)
+
     /** The bucket's index of [target] is up to date: its uploaded files are done. */
     fun listed(target: String)
     fun failed(target: String, mediaId: Long, why: SelectedFailure)
@@ -76,6 +79,11 @@ class FileSelectedStore(private val file: File, private val compactEvery: Int = 
         change(JSONObject().put(EVENT, UP).put(TARGET, target).put(IDS, JSONArray(mediaIds))) { it.uploaded(target, mediaIds) }
     }
 
+    override fun resend(target: String, mediaIds: Collection<Long>) {
+        if (mediaIds.isEmpty()) return
+        change(JSONObject().put(EVENT, UNSENT).put(TARGET, target).put(IDS, JSONArray(mediaIds))) { it.unsent(target, mediaIds) }
+    }
+
     override fun listed(target: String) {
         if (state.value.rowsOf(target).none { it.uploaded }) return
         change(JSONObject().put(EVENT, LISTED).put(TARGET, target)) { it.listed(target) }
@@ -91,7 +99,8 @@ class FileSelectedStore(private val file: File, private val compactEvery: Int = 
 
     override fun stop(target: String) {
         if (!state.value.waits(target) || target in state.value.held) return
-        change(JSONObject().put(EVENT, STOP).put(TARGET, target)) { it.stopped(target) }
+        // Stop is pressed on the main thread: one short appended line, never the rewrite of the whole file.
+        change(JSONObject().put(EVENT, STOP).put(TARGET, target), light = true) { it.stopped(target) }
     }
 
     override fun release(target: String) {
@@ -111,9 +120,9 @@ class FileSelectedStore(private val file: File, private val compactEvery: Int = 
     /**
      * Writes [line], then applies [step]. A change that cannot be written is still applied, except one that must be kept ([force]): the ledger
      * repairs the others. [rewrite]: the change forgets files, so the file is written again at once as what is left: no name of a forgotten file
-     * waits in it for the next rewrite.
+     * waits in it for the next rewrite. [light]: no rewrite now, however long the file is (the next change does it).
      */
-    private fun change(line: JSONObject, force: Boolean = false, rewrite: Boolean = false, step: (SelectedSet) -> SelectedSet): Boolean = synchronized(lock) {
+    private fun change(line: JSONObject, force: Boolean = false, rewrite: Boolean = false, light: Boolean = false, step: (SelectedSet) -> SelectedSet): Boolean = synchronized(lock) {
         val written = try {
             append(line.toString(), force)
             true
@@ -123,7 +132,7 @@ class FileSelectedStore(private val file: File, private val compactEvery: Int = 
         }
         if (force && !written) return false
         state.value = step(state.value)
-        if (rewrite || (written && lines >= compactEvery)) compact()
+        if (rewrite || (written && !light && lines >= compactEvery)) compact()
         written
     }
 
@@ -216,6 +225,7 @@ class FileSelectedStore(private val file: File, private val compactEvery: Int = 
             DONE -> o.getJSONArray(IDS).let { ids -> set.done(target, (0 until ids.length()).map(ids::getLong)) }
             COPY -> set.copied(target, o.getLong(ID), recordOf(o.getJSONArray(ROW)))
             UP -> o.getJSONArray(IDS).let { ids -> set.uploaded(target, (0 until ids.length()).map(ids::getLong)) }
+            UNSENT -> o.getJSONArray(IDS).let { ids -> set.unsent(target, (0 until ids.length()).map(ids::getLong)) }
             LISTED -> set.listed(target)
             FAIL -> set.failed(target, o.getLong(ID), SelectedFailure.valueOf(o.getString(WHY)))
             RETRY -> set.retried(target)
@@ -251,6 +261,7 @@ class FileSelectedStore(private val file: File, private val compactEvery: Int = 
         const val DONE = "done"
         const val UP = "up"
         const val COPY = "copy"
+        const val UNSENT = "unsent"
         const val ROW = "row"
         const val MEMBERS = "members"
         const val COPIES = "copies"

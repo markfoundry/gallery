@@ -21,6 +21,7 @@ class MemorySelectedStore : SelectedStore {
     override fun done(target: String, mediaIds: Collection<Long>) = change { it.done(target, mediaIds) }
     override fun copied(target: String, mediaId: Long, record: BackupRecord) = change { it.copied(target, mediaId, record) }
     override fun uploaded(target: String, mediaIds: Collection<Long>) = change { it.uploaded(target, mediaIds) }
+    override fun resend(target: String, mediaIds: Collection<Long>) = change { it.unsent(target, mediaIds) }
     override fun listed(target: String) = change { it.listed(target) }
     override fun failed(target: String, mediaId: Long, why: SelectedFailure) = change { it.failed(target, mediaId, why) }
     override fun retry(target: String) = change { it.retried(target) }

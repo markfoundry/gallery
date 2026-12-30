@@ -85,9 +85,9 @@ class SelectedSetTest {
         assertEquals(SelectedOutcome.NotListed, store.set.value.progress("r1")!!.outcomeOf(2))
         assertEquals(SelectedOutcome.Pending, store.set.value.progress("r1")!!.outcomeOf(3))
         store.listed(drive)
-        // A later copy of the same file (it was edited and backed up again) replaces the row.
-        val newer = copyOf(2).copy(sizeBytes = 9_999, atMs = 1_800_000_009_000L)
-        store.copied(drive, 2, newer)
+        // A later copy of a file that is done in this request (edited and sent again by another) does not replace the row it was done on.
+        store.copied(drive, 2, copyOf(2).copy(sizeBytes = 9_999, atMs = 1_800_000_009_000L))
+        val newer = copyOf(2)
         store.done(drive, listOf(3L))
         assertTrue("the file was written small again", f.readLines().size <= 6)
         val back = stored(f).set.value
@@ -97,6 +97,91 @@ class SelectedSetTest {
         assertEquals("done without a row kept: the ledger is asked", SelectedOutcome.Done(null), back.progress("r1")!!.outcomeOf(3))
         assertEquals("a row for a file that is not of the request is not kept", emptyMap<Long, BackupRecord>(), store.apply { copied(drive, 999, copyOf(9)) }.set.value.progress("r1")!!.request.copies.filterKeys { it == 999L })
         assertEquals("nor one for another destination", copyOf(1), store.apply { copied(other, 1, copyOf(5)) }.set.value.progress("r1")!!.request.copies[1])
+    }
+
+    @Test
+    fun aFinishedRequestKeepsTheCopyItWasDoneOnWhenALaterRequestSendsTheFileAgain() {
+        val f = file()
+        val store = stored(f)
+        store.add(request("a", 1), listOf(item(1)))
+        store.copied(drive, 1, copyOf(1))
+        store.uploaded(drive, listOf(1L))
+        store.listed(drive)
+        assertEquals(SelectedOutcome.Done(copyOf(1)), store.set.value.progress("a")!!.outcomeOf(1))
+        // The file is edited and chosen again: the new version is sent, and the index does not list it yet.
+        val edited = item(1).copy(sizeBytes = 9_999, modifiedMs = 1_800_000_000_000L)
+        val v2 = BackupRecord(edited.key, edited.sizeBytes, edited.modifiedMs, "o/second", 1_800_000_100_000L)
+        store.add(request("b", 1), listOf(edited))
+        store.copied(drive, 1, v2)
+        store.uploaded(drive, listOf(1L))
+        fun check(set: SelectedSet, state: String) {
+            assertEquals("$state: the first request still names the copy it was done on", SelectedOutcome.Done(copyOf(1)), set.progress("a")!!.outcomeOf(1))
+        }
+        check(store.set.value, "sent, not listed")
+        assertEquals(SelectedOutcome.NotListed, store.set.value.progress("b")!!.outcomeOf(1))
+        check(stored(f).set.value, "read back")
+        store.failed(drive, 1, SelectedFailure.NOT_COPIED)
+        check(store.set.value, "the second failed")
+        assertEquals(SelectedOutcome.Failed(SelectedFailure.NOT_COPIED), store.set.value.progress("b")!!.outcomeOf(1))
+        store.retry(drive)
+        store.copied(drive, 1, v2)
+        store.uploaded(drive, listOf(1L))
+        store.listed(drive)
+        check(store.set.value, "the second is done")
+        assertEquals(SelectedOutcome.Done(v2), store.set.value.progress("b")!!.outcomeOf(1))
+    }
+
+    @Test
+    fun aFileMarkedAsSentThatMustBeSentAgainWaitsAgainWithoutItsCopy() {
+        val f = file()
+        val store = stored(f)
+        store.add(request("r1", 3), listOf(item(1), item(2), item(3)))
+        for (id in 1L..2L) {
+            store.copied(drive, id, copyOf(id))
+            store.uploaded(drive, listOf(id))
+        }
+        store.resend(drive, listOf(1L, 3L, 999L))
+        fun check(set: SelectedSet) {
+            val p = set.progress("r1")!!
+            assertEquals(SelectedOutcome.Pending, p.outcomeOf(1))
+            assertEquals(SelectedOutcome.NotListed, p.outcomeOf(2))
+            assertEquals("it was never sent: nothing changes for it", SelectedOutcome.Pending, p.outcomeOf(3))
+            assertEquals(setOf(2L), p.request.copies.keys)
+        }
+        check(store.set.value)
+        check(stored(f).set.value)
+        store.listed(drive)
+        assertEquals("only what is still marked as sent is done", SelectedOutcome.Pending, store.set.value.progress("r1")!!.outcomeOf(1))
+        assertEquals(SelectedOutcome.Done(copyOf(2)), store.set.value.progress("r1")!!.outcomeOf(2))
+        store.resend(other, listOf(3L))
+        assertEquals(store.set.value, stored(f).set.value)
+    }
+
+    @Test
+    fun stopIsOneAppendedLineHoweverLongTheFileIsAndTheNextChangeWritesItSmall() {
+        val f = file()
+        val store = FileSelectedStore(f, compactEvery = 4)
+        store.add(request("r1", 6), (1L..6L).map(::item))
+        store.done(drive, listOf(1L))
+        store.done(drive, listOf(2L))
+        assertEquals(3, f.readLines().size)
+        store.stop(drive)
+        assertEquals("Stop did not write the whole file again", 4, f.readLines().size)
+        assertTrue(drive in stored(f).set.value.held)
+        store.done(drive, listOf(3L))
+        assertTrue(f.readLines().size <= 3)
+        assertTrue("and it is still stopped", drive in stored(f).set.value.held)
+    }
+
+    @Test
+    fun whenNoDestinationIsChosenNothingIsKept() {
+        val f = file()
+        val store = stored(f)
+        store.add(request("r1", 1), listOf(item(1)))
+        store.add(request("r2", 1, target = other), listOf(item(2)))
+        store.keepOnly("")
+        assertTrue(store.set.value.requests.isEmpty() && store.set.value.rows.isEmpty())
+        assertFalse(f.readText().contains("IMG_") || f.readText().contains(drive) || f.readText().contains(other))
     }
 
     @Test
