@@ -11,7 +11,7 @@ designed from facts. It is not that design.
   override is listed where it is the package's). A constructor row is one a host can call; a property row of a class with a
   constructor list is one of its `val`/`var` parameters, and a property row shows its type only. A string in a signature reads `"..."`.
 
-1293 declarations a host may call (1266 in `kotlin/core`, 27 in `kotlin/transport-jdk`); 394 held back.
+1300 declarations a host may call (1273 in `kotlin/core`, 27 in `kotlin/transport-jdk`); 394 held back.
 
 ## What a host may call
 
@@ -709,6 +709,13 @@ designed from facts. It is not that design.
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/library/CopyCheck.kt` | `BucketCopy.NoHash` | data object | `object NoHash : BucketCopy` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/library/CopyCheck.kt` | `BucketCopy.NotChecked` | data object | `object NotChecked : BucketCopy` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/library/CopyCheck.kt` | `BucketLook` | enum class | `class BucketLook` |
+| `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/library/CopyCheck.kt` | `CopyReadBack` | data class | `class CopyReadBack(...)` |
+| `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/library/CopyCheck.kt` | `CopyReadBack()` | constructor | `CopyReadBack(val wholeUpTo: Long = WHOLE_UP_TO, val inFull: Boolean = false)` |
+| `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/library/CopyCheck.kt` | `CopyReadBack.wholeUpTo` | val | `Long` |
+| `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/library/CopyCheck.kt` | `CopyReadBack.inFull` | val | `Boolean` |
+| `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/library/CopyCheck.kt` | `CopyReadBack.spotChecks` | fun | `fun spotChecks(size: Long): Boolean` |
+| `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/library/CopyCheck.kt` | `CopyReadBack.bytesFor` | fun | `fun bytesFor(size: Long): Long` |
+| `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/library/CopyCheck.kt` | `CopyReadBack.WHOLE_UP_TO` | const val | `Long` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/library/CopyCheck.kt` | `CopyCheckWhy` | enum class | `class CopyCheckWhy` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/library/CopyCheck.kt` | `CopyCheck` | class | `class CopyCheck internal constructor(...)` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/library/CopyCheck.kt` | `CopyCheck.Open` | sealed interface | `interface Open` |
@@ -725,7 +732,7 @@ designed from facts. It is not that design.
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/library/CopyCheck.kt` | `CopyCheck.look` | fun | `fun look(expected: Map<String, BucketCopy.Whole>): Map<String, BucketLook>` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/library/CopyCheck.kt` | `CopyCheck.lookAfter` | fun | `fun lookAfter(expected: Map<String, BucketCopy.Whole>): Map<String, BucketLook>` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/library/CopyCheck.kt` | `CopyCheck.close` | fun | `fun close()` |
-| `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/library/CopyCheck.kt` | `CopyCheck.of` | fun | `fun of(repository: Repository, scope: CoroutineScope, link: () -> Link, wanted: Collection<String>? = null, log: CoreLog = CoreLog.None): Open` |
+| `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/library/CopyCheck.kt` | `CopyCheck.of` | fun | `fun of(repository: Repository, scope: CoroutineScope, link: () -> Link, wanted: Collection<String>? = null, log: CoreLog = CoreLog.None, readBack: CopyReadBa...` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/library/CopyCheck.kt` | `CopyCheck.refusalOf` | fun | `fun refusalOf(repository: Repository, scope: CoroutineScope, link: () -> Link, log: CoreLog = CoreLog.None): Open.Cannot?` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/library/LibraryVisit.kt` | `MarksPending` | class | `class MarksPending(...) : LibraryRows` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/library/LibraryVisit.kt` | `MarksPending()` | constructor | `MarksPending(private val rows: LibraryRows)` |

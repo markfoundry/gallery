@@ -13,6 +13,7 @@ import com.markfoundry.sealedbucket.backup.cloud.S3Error
 import com.markfoundry.sealedbucket.backup.cloud.Utf8
 import java.io.IOException
 import java.io.InterruptedIOException
+import java.security.MessageDigest
 import kotlinx.coroutines.CoroutineScope
 
 /** What [CopyCheck.verify] found for one object. Only [Whole] can let a photo leave the phone, and only when its size and hash are the original's. */
@@ -38,6 +39,30 @@ sealed interface BucketCopy {
 
 /** What [CopyCheck.look] found for one object right before or after a move. Only [THERE] lets it go on. */
 enum class BucketLook { THERE, MISSING, OTHER_SIZE, NOT_CHECKED }
+
+/**
+ * How much of an object [CopyCheck.verify] reads back (docs/CLOUD_DELETE.md 12.1, guard 5): an object of up to [wholeUpTo] content bytes is read
+ * whole, every chunk opened, and its bytes' SHA-256 must be the entry's; a bigger one (a video) is spot-checked, its first and last chunk opened
+ * (the last carries the last counter and the last flag: the object is whole, of one write, under this key), unless [inFull].
+ */
+data class CopyReadBack(val wholeUpTo: Long = WHOLE_UP_TO, val inFull: Boolean = false) {
+    /** An object of [size] content bytes is spot-checked (its first and last chunk), not read whole. */
+    fun spotChecks(size: Long): Boolean = !inFull && size > wholeUpTo
+
+    /** The bytes [CopyCheck.verify] downloads for an object of [size] content bytes: all of it, or its head, first chunk and last chunk. */
+    fun bytesFor(size: Long): Long {
+        val kind = CloudFormat.KIND_ORIGINAL
+        val length = CloudFormat.objectLength(kind, size)
+        if (!spotChecks(size)) return length
+        val n = CloudFormat.chunkCount(size, CloudChunks.CHUNK)
+        return CloudChunks.HEAD + (CloudFormat.chunkStart(kind, 1) - CloudFormat.chunkStart(kind, 0)) + (length - CloudFormat.chunkStart(kind, n - 1))
+    }
+
+    companion object {
+        /** 32 MiB: every photo is read whole. */
+        const val WHOLE_UP_TO: Long = 32L shl 20
+    }
+}
 
 /** Why a [CopyCheck] could not be made. */
 enum class CopyCheckWhy {
@@ -84,6 +109,7 @@ class CopyCheck internal constructor(
     private val reader: CloudReader,
     private val wanted: Set<String>?,
     private val log: CoreLog = CoreLog.None,
+    private val readBack: CopyReadBack = CopyReadBack(),
 ) {
     sealed interface Open {
         class Ready(val check: CopyCheck) : Open
@@ -304,8 +330,10 @@ class CopyCheck internal constructor(
         val fetch = RangeFetch { from, to -> reader.reads.getRanged(objectPath, from, to) }
         return try {
             // Read now, never the phone's kept head: the store is not given.
-            CloudChunks.head(reader, id, size, fetch, store = null)
-            BucketCopy.Whole(entry.size, hash)
+            val obj = CloudChunks.head(reader, id, size, fetch, store = null)
+            // The bytes read must be the entry's: the caller compares that hash with the file's own, read fresh on the phone.
+            val read = contentHash(obj, fetch)
+            if (read != null && !read.equals(hash, ignoreCase = true)) BucketCopy.NotSame else BucketCopy.Whole(entry.size, read ?: hash)
         } catch (e: ChunkRefused) {
             if (e.why == OpenWhy.DAMAGED) BucketCopy.NotSame else BucketCopy.NotChecked
         } catch (e: S3Error) {
@@ -313,6 +341,35 @@ class CopyCheck internal constructor(
         } catch (e: IOException) {
             BucketCopy.NotChecked
         }
+    }
+
+    /**
+     * Guard 5's read-back of [obj], every byte from the bucket now (no store): read whole up to [CopyReadBack.wholeUpTo] (or [CopyReadBack.inFull]),
+     * every chunk opened with its own counter and tag, and the SHA-256 of the plain bytes is returned (lower-case hex); a bigger object is
+     * spot-checked, its first and last chunk opened, and null is returned (nothing of the whole was hashed). Off an unmetered network, a chunk that
+     * does not open, or an answer that cannot be used throws [ChunkRefused]; a failed request throws as it failed.
+     */
+    private fun contentHash(obj: ChunkedObject, fetch: RangeFetch): String? {
+        val n = obj.chunkCount
+        if (!readBack.spotChecks(obj.size)) {
+            val digest = MessageDigest.getInstance("SHA-256")
+            var first = 0L
+            while (first < n) {
+                stillUnmetered()
+                CloudChunks.window(reader, obj, first, CloudChunks.PHOTO_WINDOW, fetch) { _, plain, length -> digest.update(plain, 0, length) }
+                first += CloudChunks.PHOTO_WINDOW
+            }
+            return digest.digest().joinToString("") { "%02x".format(it.toInt() and 0xFF) }
+        }
+        for (i in listOf(0L, n - 1)) {
+            stillUnmetered()
+            CloudChunks.window(reader, obj, i, 1, fetch) { _, _, _ -> }
+        }
+        return null
+    }
+
+    private fun stillUnmetered() {
+        if (reader.gate(allowMetered = false) != null) throw ChunkRefused(OpenWhy.OFFLINE, "not on an unmetered network")
     }
 
     /**
@@ -416,13 +473,21 @@ class CopyCheck internal constructor(
         /**
          * A [CopyCheck] of [repository] now (docs/CLOUD_DELETE.md section 11), over a read-only session of it ([Repository.checkReader], which
          * has no way to write) that is **closed when [scope] ends** (or by [CopyCheck.close]). Unmetered only. Reads `repo.json`, `k` and every
-         * index segment: blocking, off the main thread. [wanted]: the object paths the caller will ask about (null: all).
+         * index segment: blocking, off the main thread. [wanted]: the object paths the caller will ask about (null: all). [readBack]: how much of
+         * each object [verify] reads back.
          */
-        fun of(repository: Repository, scope: CoroutineScope, link: () -> Link, wanted: Collection<String>? = null, log: CoreLog = CoreLog.None): Open =
+        fun of(
+            repository: Repository,
+            scope: CoroutineScope,
+            link: () -> Link,
+            wanted: Collection<String>? = null,
+            log: CoreLog = CoreLog.None,
+            readBack: CopyReadBack = CopyReadBack(),
+        ): Open =
             when (val made = repository.checkReader(scope, link)) {
                 is Repository.CheckReader.Cannot -> Open.Cannot(CopyCheckWhy.REFUSED, made.why)
                 is Repository.CheckReader.Ready -> {
-                    val check = CopyCheck(made.reader, wanted?.toHashSet(), log)
+                    val check = CopyCheck(made.reader, wanted?.toHashSet(), log, readBack)
                     val cannot = try {
                         check.open()
                     } catch (t: Throwable) {

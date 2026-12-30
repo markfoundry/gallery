@@ -103,6 +103,131 @@ class CopyCheckTest {
 
     private fun cannot(wanted: Collection<String>? = null): CopyCheck.Open.Cannot = open(wanted) as CopyCheck.Open.Cannot
 
+    // ---- Guard 5's read-back: the content read now, every chunk opened, its bytes' hash the entry's ----
+
+    private val chunk = CloudChunks.CHUNK
+
+    private fun backed(readBack: CopyReadBack): CopyCheck = (CopyCheck.of(repository(), scope(), { link }, null, readBack = readBack) as CopyCheck.Open.Ready).check
+
+    /** The stored object of photo [n], changed by [edit]. */
+    private fun stored(n: Int, edit: (ByteArray) -> ByteArray) {
+        val key = path(n)
+        rig.server.objects[key] = Stored(edit(rig.server.objects.getValue(key).bytes.copyOf()), emptyMap())
+    }
+
+    /** Where chunk [i] of an original starts in its object. */
+    private fun at(i: Long) = CloudFormat.chunkStart(CloudFormat.KIND_ORIGINAL, i).toInt()
+
+    /** The byte ranges the bucket was asked for of photo [n], in order. */
+    private fun ranges(n: Int) = rig.server.requests.filter { it.method == "GET" && it.key == path(n) }.mapNotNull { it.headers["range"] }
+
+    @Test
+    fun aCopyIsReadBackWholeAndItsHashIsTheBytesRead() {
+        val (plain, e) = original(1, size = 2 * chunk + 5)
+        segment(1, e)
+        assertEquals(BucketCopy.Whole(plain.size.toLong(), sha(plain)), ready().verify(path(1), plain.size.toLong()))
+        // The head, then every chunk to the object's last byte.
+        val last = CloudFormat.objectLength(CloudFormat.KIND_ORIGINAL, plain.size.toLong()) - 1
+        assertTrue(ranges(1).toString(), ranges(1).any { it.endsWith("-$last") })
+        assertTrue("nothing but reads", rig.server.requests.all { it.method == "GET" || it.method == "HEAD" })
+    }
+
+    @Test
+    fun aByteFlippedInTheMiddleOfAChunkOrInTheLastChunkKeepsThePhoto() {
+        val (plain, e) = original(1, size = 2 * chunk + 5)
+        val (plain2, e2) = original(2, size = 2 * chunk + 5)
+        segment(1, e, e2)
+        stored(1) { it.also { b -> b[at(1) + chunk / 2] = (b[at(1) + chunk / 2].toInt() xor 1).toByte() } }
+        stored(2) { it.also { b -> b[b.size - 20] = (b[b.size - 20].toInt() xor 0x40).toByte() } }
+        val check = ready()
+        assertEquals(BucketCopy.NotSame, check.verify(path(1), plain.size.toLong()))
+        assertEquals(BucketCopy.NotSame, check.verify(path(2), plain2.size.toLong()))
+    }
+
+    @Test
+    fun anObjectOfOtherBytesOfTheSameLengthSealedRightKeepsThePhoto() {
+        // A stale or wrong object under the same id and key, every tag good: only the hash of what is read tells it from the file.
+        val (plain, e) = original(1, size = chunk + 7)
+        segment(1, e)
+        rig.server.objects[path(1)] = Stored(OriginalKit.seal(rig.master, id(1), Random(99).nextBytes(plain.size)), emptyMap())
+        assertEquals(BucketCopy.NotSame, ready().verify(path(1), plain.size.toLong()))
+    }
+
+    @Test
+    fun chunksOfAnotherKeyBehindTheRightHeadKeepThePhoto() {
+        val (plain, e) = original(1, size = chunk + 7)
+        segment(1, e)
+        val other = OriginalKit.seal(CloudRepo.newMaster(), id(1), plain)
+        stored(1) { b -> b.copyOf(CloudChunks.HEAD) + other.copyOfRange(CloudChunks.HEAD, other.size) }
+        assertEquals(BucketCopy.NotSame, ready().verify(path(1), plain.size.toLong()))
+    }
+
+    @Test
+    fun anObjectCutShortARangeAnsweredWholeOrAWholeObjectOfAnotherKeyKeepsThePhoto() {
+        val (plain, e) = original(1, size = chunk + 7)
+        val (plain2, e2) = original(2, size = chunk + 7)
+        val (plain3, e3) = original(3, size = chunk + 7)
+        segment(1, e, e2, e3)
+        stored(1) { it.copyOf(it.size - 1) }
+        rig.server.objects[path(3)] = Stored(OriginalKit.seal(CloudRepo.newMaster(), id(3), plain3), emptyMap())
+        val check = ready()
+        assertEquals(BucketCopy.NotSame, check.verify(path(1), plain.size.toLong()))
+        assertEquals(BucketCopy.NotSame, check.verify(path(3), plain3.size.toLong()))
+        rig.server.ignoresRange = true
+        assertEquals(BucketCopy.NotChecked, check.verify(path(2), plain2.size.toLong()))
+    }
+
+    @Test
+    fun leavingTheUnmeteredNetworkDuringTheReadBackVouchesForNothing() {
+        val (plain, e) = original(1, size = chunk + 7)
+        segment(1, e)
+        val check = ready()
+        // Off Wi-Fi once the head was read: no chunk is asked for, and the copy is not checked.
+        rig.server.onRequest = { if (it.key == path(1) && it.headers["range"] == "bytes=0-${CloudChunks.HEAD - 1}") link = Link.METERED }
+        assertEquals(BucketCopy.NotChecked, check.verify(path(1), plain.size.toLong()))
+        assertEquals(1, ranges(1).size)
+    }
+
+    @Test
+    fun anEmptyFileIsReadBackToo() {
+        val (plain, e) = original(1, size = 0)
+        segment(1, e)
+        assertEquals(BucketCopy.Whole(0, sha(plain)), ready().verify(path(1), 0))
+        assertEquals(2, ranges(1).size)
+    }
+
+    @Test
+    fun aVideoOverTheLimitIsSpotCheckedByItsFirstAndLastChunkAndReadWholeWhenAsked() {
+        val limit = 2L * chunk
+        // At the limit: read whole. One byte over: the head, the first chunk and the last only.
+        val (atLimit, e1) = original(1, size = limit.toInt())
+        val (over, e2) = original(2, size = 3 * chunk + 1)
+        segment(1, e1, e2)
+        val spot = backed(CopyReadBack(wholeUpTo = limit))
+        assertEquals(BucketCopy.Whole(atLimit.size.toLong(), sha(atLimit)), spot.verify(path(1), limit))
+        assertEquals(2, ranges(1).size)
+        assertEquals(BucketCopy.Whole(over.size.toLong(), sha(over)), spot.verify(path(2), over.size.toLong()))
+        val n = CloudFormat.chunkCount(over.size.toLong(), chunk)
+        val end = CloudFormat.objectLength(CloudFormat.KIND_ORIGINAL, over.size.toLong()) - 1
+        assertEquals(
+            listOf("bytes=0-${CloudChunks.HEAD - 1}", "bytes=${at(0)}-${at(1) - 1}", "bytes=${at(n - 1)}-$end"),
+            ranges(2),
+        )
+        // What the screens say will be downloaded is what was asked for.
+        fun asked(n: Int) = ranges(n).sumOf { r -> r.removePrefix("bytes=").split('-').let { it[1].toLong() - it[0].toLong() + 1 } }
+        assertEquals(asked(2), CopyReadBack(wholeUpTo = limit).bytesFor(over.size.toLong()))
+        assertEquals(asked(1), CopyReadBack(wholeUpTo = limit).bytesFor(limit))
+        assertTrue(CopyReadBack(wholeUpTo = limit).spotChecks(limit + 1) && !CopyReadBack(wholeUpTo = limit).spotChecks(limit))
+        assertFalse(CopyReadBack(wholeUpTo = limit, inFull = true).spotChecks(limit + 1))
+        // A flip in a middle chunk is not seen by a spot check (its honest limit), and is with the videos read in full.
+        stored(2) { it.also { b -> b[at(1) + 3] = (b[at(1) + 3].toInt() xor 1).toByte() } }
+        assertEquals(BucketCopy.Whole(over.size.toLong(), sha(over)), spot.verify(path(2), over.size.toLong()))
+        assertEquals(BucketCopy.NotSame, backed(CopyReadBack(wholeUpTo = limit, inFull = true)).verify(path(2), over.size.toLong()))
+        // A flip in the last chunk (its one content byte and its tag) is seen by both.
+        stored(2) { it.also { b -> b[b.size - 17] = (b[b.size - 17].toInt() xor 1).toByte() } }
+        assertEquals(BucketCopy.NotSame, spot.verify(path(2), over.size.toLong()))
+    }
+
     private fun path(n: Int) = "o/" + id(n)
 
     // ---- Guard 3: the live entry, with a hash, not rebuilt, of the file's size ----
