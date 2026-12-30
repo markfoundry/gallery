@@ -28,6 +28,7 @@ class PrivacyReportTest {
         "android.permission.FOREGROUND_SERVICE",
         "android.permission.FOREGROUND_SERVICE_DATA_SYNC",
         "android.permission.FOREGROUND_SERVICE_MEDIA_PROCESSING",
+        "android.permission.RUN_USER_INITIATED_JOBS",
         "android.permission.POST_NOTIFICATIONS",
         "android.permission.WAKE_LOCK",
         "android.permission.READ_MEDIA_AUDIO",
@@ -262,7 +263,7 @@ class PrivacyReportTest {
         // The foreground service, its type and the wake lock WorkManager holds are one row with one reason.
         val background = rows.single { it.kind == PrivacyReport.Kind.BACKGROUND }
         assertEquals(
-            setOf("android.permission.FOREGROUND_SERVICE", "android.permission.FOREGROUND_SERVICE_DATA_SYNC", "android.permission.FOREGROUND_SERVICE_MEDIA_PROCESSING", "android.permission.WAKE_LOCK"),
+            setOf("android.permission.FOREGROUND_SERVICE", "android.permission.FOREGROUND_SERVICE_DATA_SYNC", "android.permission.FOREGROUND_SERVICE_MEDIA_PROCESSING", "android.permission.RUN_USER_INITIATED_JOBS", "android.permission.WAKE_LOCK"),
             background.permissions.toSet(),
         )
         assertFalse(background.other)
