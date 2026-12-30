@@ -30,8 +30,9 @@ import kotlinx.coroutines.flow.map
  * ([FileSelectedStore]) and run by the backup worker ([SelectedWork]) under the rules of "Back up now": one run at a time, the battery, heat
  * and memory rules, an unmetered network for a bucket unless mobile data was allowed for the request.
  *
- * For a caller that waits on a request ("Move to cloud"): [ask] gives its id, [progress] follows it, [await] returns once every file of it is
- * backed up or has failed, and [SelectedProgress.outcomeOf] says how each ended.
+ * For a caller that waits on a request ("Move to cloud"): [ask] gives its id, [progress] follows it, [await] returns once no file of it waits
+ * to be copied, and [SelectedProgress.outcomeOf] says how each ended. Only [SelectedOutcome.Done] is backed up: a file sent to a bucket whose
+ * index could not be updated is [SelectedOutcome.NotListed] ([SelectedProgress.flushFailed]) and must not be relied on.
  */
 object SelectedBackups {
     private const val TAG = "BackupSelected"
@@ -71,7 +72,7 @@ object SelectedBackups {
         val request = SelectedRequest(UUID.randomUUID().toString(), target, plan.sorted.items.size, plan.sorted.already.size, plan.mobileData, System.currentTimeMillis())
         if (!store.add(request, plan.sorted.items)) return Answer(AskPlan.PhoneFull)
         Log.i(TAG, "ask: ${plan.sorted.items.size} selected files to back up, ${plan.sorted.already.size} backed up already, ${plan.sorted.refused.size} left out, queued=${plan.queued}, mobileData=${plan.mobileData}")
-        BackupScheduler.startSelected(app, target, plan.mobileData)
+        queue(app, target)
         return Answer(plan, request.id)
     }
 
@@ -93,16 +94,37 @@ object SelectedBackups {
         )
     }
 
-    private fun runGoing(app: Context): Boolean = try {
-        WorkManager.getInstance(app).getWorkInfosByTag(BackupScheduler.TAG).get().any { it.state == WorkInfo.State.RUNNING }
+    private fun workStates(app: Context, tag: String): List<WorkInfo.State> = try {
+        WorkManager.getInstance(app).getWorkInfosByTag(tag).get().map { it.state }
     } catch (e: Exception) {
-        false
+        emptyList()
+    }
+
+    private fun runGoing(app: Context): Boolean = workStates(app, BackupScheduler.TAG).any { it == WorkInfo.State.RUNNING }
+
+    /**
+     * The app came to the front: a set that waits with no work queued for it (a kill came between writing a request and queueing its work, or its
+     * work was cancelled with the rest when the bucket's rules changed) is started again, unless the user stopped it. Blocking: off the main thread.
+     */
+    fun onAppOpened(context: Context) {
+        val app = context.applicationContext
+        val target = BackupScheduler.destinationOf(BackupStores.config(app).flow.value) ?: return
+        if (!store(app).set.value.resumesOnOpen(target, BackupScheduler.anyActive(workStates(app, BackupScheduler.TAG_SELECTED)))) return
+        Log.i(TAG, "onAppOpened: selected files wait with no work queued, starting it again")
+        queue(app, target)
+    }
+
+    /** Stop was pressed (the page's, the notification's): the set of the destination chosen now waits for "Back up" on its card. Blocking. */
+    fun stopped(context: Context) {
+        val app = context.applicationContext
+        val target = BackupScheduler.destinationOf(BackupStores.config(app).flow.value) ?: return
+        store(app).stop(target)
     }
 
     /** Where the request [requestId] stands, at every change; null once it is not known (forgotten, or long finished). */
     fun progress(context: Context, requestId: String): Flow<SelectedProgress?> = store(context).set.map { it.progress(requestId) }
 
-    /** Returns when every file of [requestId] is backed up or has failed (null: the request is not known). It waits as long as the run does. */
+    /** Returns when no file of [requestId] waits to be copied: each is done, failed, or uploaded and not listed (null: the request is not known). It waits as long as the run does. */
     suspend fun await(context: Context, requestId: String): SelectedProgress? = progress(context, requestId).first { it == null || it.finished }
 
     /** Retry: the failed files of the destination chosen now wait again, and their work is queued. Blocking. */
@@ -110,13 +132,19 @@ object SelectedBackups {
         val app = context.applicationContext
         val target = BackupScheduler.destinationOf(BackupStores.config(app).flow.value) ?: return
         store(app).retry(target)
-        resume(app)
+        queue(app, target)
     }
 
-    /** Queues the work for what waits in the set (after a Stop, or Retry). Blocking. */
+    /** "Back up" on the card after a Stop: what waits of the destination chosen now is queued again. Blocking. */
     fun resume(context: Context) {
         val app = context.applicationContext
         val target = BackupScheduler.destinationOf(BackupStores.config(app).flow.value) ?: return
+        store(app).release(target)
+        queue(app, target)
+    }
+
+    /** Queues the work for what waits of [target]: one piece for the requests that wait for an unmetered network, one for those that may use mobile data. */
+    private fun queue(app: Context, target: String) {
         val set = store(app).set.value
         val wifi = set.requests.filter { it.target == target && !it.mobileData }.mapTo(HashSet()) { it.id }
         val waiting = set.rowsOf(target).filter { it.failure == null }
@@ -144,9 +172,9 @@ internal object SelectedWork {
     fun isSelected(data: Data): Boolean = data.getString(KEY) != null
 
     /** The run over the set for [target], or null for work that is not for a selection. */
-    fun runFor(context: Context, data: Data, target: String): SelectedRun? {
+    fun runFor(context: Context, data: Data, target: String, bucket: Boolean): SelectedRun? {
         val kind = data.getString(KEY) ?: return null
-        return SelectedRun.of(SelectedBackups.store(context), target, mobileDataOnly = kind == MOBILE)
+        return SelectedRun.of(SelectedBackups.store(context), target, mobileDataOnly = kind == MOBILE, bucket = bucket)
     }
 
     /** The files of this run, or null while an import into the Vault is unfinished (as for a run over the folders: `BackupPreflight.sources`). */

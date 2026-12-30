@@ -336,6 +336,11 @@ fun AppRoot(
     val albumHub = rememberAlbumHub(vm, actions, messages)
     // "Back up" for a selection or the viewer's item: one line in the shell's snackbar, with the way to the Back up page.
     val backUpSelected = rememberBackUpSelected(vm, messages, onOpenBackup = { nav.navigate(Route.BACKUP) { launchSingleTop = true } })
+    // A selection whose work was lost to a kill goes on when the app comes to the front (not one the user stopped).
+    LifecycleResumeEffect(backUpSelected) {
+        backUpSelected.onAppOpened()
+        onPauseOrDispose {}
+    }
     rememberTagReconcile(vm) // tags: keeps tags with their photos after a rebuilt library, forgets what has been gone 30 days
     val backStack by nav.currentBackStackEntryAsState()
     val route = backStack?.destination?.route

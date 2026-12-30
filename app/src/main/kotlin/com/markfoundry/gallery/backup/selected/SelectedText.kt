@@ -89,15 +89,24 @@ object SelectedText {
      */
     fun card(set: SelectedSet, target: String, running: Boolean, queued: Boolean, locale: Locale = Locale.getDefault()): Card? {
         val rows = set.rowsOf(target)
-        val waiting = rows.filter { it.failure == null }.map { it.item.mediaId }.distinct().size
+        val waiting = rows.filter { it.failure == null && !it.uploaded }.map { it.item.mediaId }.distinct().size
+        val notListed = rows.filter { it.uploaded }.map { it.item.mediaId }.distinct().size
         val failed = rows.filter { it.failure != null }.distinctBy { it.item.mediaId }
-        if (waiting == 0 && failed.isEmpty()) return null
+        if (waiting == 0 && failed.isEmpty() && notListed == 0) return null
         fun items(n: Int) = "${count(n, locale)} selected ${if (n == 1) "item" else "items"}"
         if (waiting > 0) {
             return when {
                 running -> Card("Backing up your selection: ${count(waiting, locale)} to go", null)
                 queued -> Card("${items(waiting)} ${isAre(waiting)} waiting to be backed up", null)
                 else -> Card("${items(waiting)} ${isAre(waiting)} not backed up yet", BACK_UP)
+            }
+        }
+        if (notListed > 0) {
+            // Said before the failures: these are in the bucket and look backed up, and are not.
+            return if (running || queued) {
+                Card("Updating the bucket's list for ${items(notListed)}", null)
+            } else {
+                Card("${items(notListed)} ${wasWere(notListed)} sent, but the bucket's list of files could not be updated. Not backed up yet: a restore would not find ${if (notListed == 1) "it" else "them"}.", RETRY)
             }
         }
         val reasons = SelectedFailure.entries.mapNotNull { why ->

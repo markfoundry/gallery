@@ -55,12 +55,12 @@ class SelectedRunTest {
 
     /** One run of the selection work, in the worker's order; null when it has nothing to do. */
     private fun run(target: BackupTarget = target(), control: BackupControl = BackupControl(), mobileDataOnly: Boolean = false): BackupResult? {
-        val picked = SelectedRun.of(store.value, target.id, mobileDataOnly)
+        val picked = SelectedRun.of(store.value, target.id, mobileDataOnly, bucket = false)
         if (picked.isEmpty()) return null
         val sources = picked.sources(library, null, ledger)
         if (sources.isEmpty()) return null
         val result = BackupEngine(target, picked.ledger(ledger), phone, BackupArrangement.BY_DATE, ZoneId.of("UTC")) { clock++ }.run(sources, control)
-        picked.ended(result, DrivePresence(target)::isThere)
+        picked.ended(result, DrivePresence(target)::isThere, listed = { true })
         return result
     }
 

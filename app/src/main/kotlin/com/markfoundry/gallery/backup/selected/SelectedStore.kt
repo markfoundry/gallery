@@ -20,8 +20,20 @@ interface SelectedStore {
     /** A new request with its files. False when it could not be written down: nothing of it is kept, and nothing must be started for it. */
     fun add(request: SelectedRequest, items: List<SelectedItem>): Boolean
     fun done(target: String, mediaIds: Collection<Long>)
+
+    /** In the bucket and the ledger, not in the bucket's index yet ([SelectedSet.uploaded]). */
+    fun uploaded(target: String, mediaIds: Collection<Long>)
+
+    /** The bucket's index of [target] is up to date: its uploaded files are done. */
+    fun listed(target: String)
     fun failed(target: String, mediaId: Long, why: SelectedFailure)
     fun retry(target: String)
+
+    /** Stop was pressed: what waits of [target] is not started again by itself. */
+    fun stop(target: String)
+
+    /** What waits of [target] may run again ("Back up" on the card). */
+    fun release(target: String)
     fun forget(target: String)
     fun keepOnly(target: String)
 }
@@ -47,12 +59,32 @@ class FileSelectedStore(private val file: File, private val compactEvery: Int = 
         change(JSONObject().put(EVENT, DONE).put(TARGET, target).put(IDS, JSONArray(mediaIds))) { it.done(target, mediaIds) }
     }
 
+    override fun uploaded(target: String, mediaIds: Collection<Long>) {
+        if (mediaIds.isEmpty()) return
+        change(JSONObject().put(EVENT, UP).put(TARGET, target).put(IDS, JSONArray(mediaIds))) { it.uploaded(target, mediaIds) }
+    }
+
+    override fun listed(target: String) {
+        if (state.value.rowsOf(target).none { it.uploaded }) return
+        change(JSONObject().put(EVENT, LISTED).put(TARGET, target)) { it.listed(target) }
+    }
+
     override fun failed(target: String, mediaId: Long, why: SelectedFailure) {
         change(JSONObject().put(EVENT, FAIL).put(TARGET, target).put(ID, mediaId).put(WHY, why.name)) { it.failed(target, mediaId, why) }
     }
 
     override fun retry(target: String) {
         change(JSONObject().put(EVENT, RETRY).put(TARGET, target)) { it.retried(target) }
+    }
+
+    override fun stop(target: String) {
+        if (!state.value.waits(target) || target in state.value.held) return
+        change(JSONObject().put(EVENT, STOP).put(TARGET, target)) { it.stopped(target) }
+    }
+
+    override fun release(target: String) {
+        if (target !in state.value.held) return
+        change(JSONObject().put(EVENT, RELEASE).put(TARGET, target)) { it.released(target) }
     }
 
     override fun forget(target: String) {
@@ -106,6 +138,15 @@ class FileSelectedStore(private val file: File, private val compactEvery: Int = 
                     text.append(JSONObject().put(EVENT, FAIL).put(TARGET, r.target).put(ID, row.item.mediaId).put(WHY, row.failure.name)).append('\n')
                     count++
                 }
+                val up = rows.filter { it.uploaded }.map { it.item.mediaId }
+                if (up.isNotEmpty()) {
+                    text.append(JSONObject().put(EVENT, UP).put(TARGET, r.target).put(IDS, JSONArray(up))).append('\n')
+                    count++
+                }
+            }
+            for (t in now.held) {
+                text.append(JSONObject().put(EVENT, STOP).put(TARGET, t)).append('\n')
+                count++
             }
             FileOutputStream(fresh).use { out ->
                 out.write(text.toString().toByteArray())
@@ -154,8 +195,12 @@ class FileSelectedStore(private val file: File, private val compactEvery: Int = 
                 set.added(request, (0 until items.length()).map { i -> items.getJSONArray(i).let { SelectedItem(it.getLong(0), it.getString(1), it.getLong(2), it.getLong(3)) } })
             }
             DONE -> o.getJSONArray(IDS).let { ids -> set.done(target, (0 until ids.length()).map(ids::getLong)) }
+            UP -> o.getJSONArray(IDS).let { ids -> set.uploaded(target, (0 until ids.length()).map(ids::getLong)) }
+            LISTED -> set.listed(target)
             FAIL -> set.failed(target, o.getLong(ID), SelectedFailure.valueOf(o.getString(WHY)))
             RETRY -> set.retried(target)
+            STOP -> set.stopped(target)
+            RELEASE -> set.released(target)
             FORGET -> set.forgotten(target)
             KEEP -> set.keptOnly(target)
             else -> set
@@ -182,8 +227,12 @@ class FileSelectedStore(private val file: File, private val compactEvery: Int = 
         const val ITEMS = "items"
         const val ADD = "add"
         const val DONE = "done"
+        const val UP = "up"
+        const val LISTED = "listed"
         const val FAIL = "fail"
         const val RETRY = "retry"
+        const val STOP = "stop"
+        const val RELEASE = "release"
         const val FORGET = "forget"
         const val KEEP = "keep"
     }

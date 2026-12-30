@@ -69,6 +69,11 @@ class BackUpSelected internal constructor(
         ask(chosen, covered, mobileData = null)
     }
 
+    /** The app came to the front: a set that waits with no work queued is started again, unless the user stopped it ([SelectedBackups.onAppOpened]). */
+    fun onAppOpened() {
+        scope.launch(Dispatchers.IO) { SelectedBackups.onAppOpened(context) }
+    }
+
     internal fun answerMobileData(use: Boolean) {
         val a = asking ?: return
         asking = null

@@ -72,14 +72,14 @@ class SelectedCloudTest {
     private val seen = ArrayList<BackupProgress>()
 
     private fun run(): BackupResult? {
-        val picked = SelectedRun.of(store, rig.targetId, mobileDataOnly = false)
+        val picked = SelectedRun.of(store, rig.targetId, mobileDataOnly = false, bucket = true)
         if (picked.isEmpty()) return null
         val sources = picked.sources(library, null, ledger)
         if (sources.isEmpty()) return null
         seen.clear()
         val target = rig.target()
         val result = BackupEngine(target, picked.ledger(ledger), reader, BackupArrangement.BY_DATE, ZoneId.of("UTC")) { clock++ }.run(sources, BackupControl(progress = { seen += it }))
-        picked.ended(result, target::isThere)
+        picked.ended(result, target::isThere, listed = target::listed)
         return result
     }
 
@@ -141,6 +141,66 @@ class SelectedCloudTest {
         assertEquals(5, store.set.value.progress("r1")!!.done)
         assertEquals(7, ledger.records(rig.targetId).size)
         assertEquals(7, rig.server.objects.keys.count { it.startsWith("o/") })
+    }
+
+    @Test
+    fun aFileIsNotDoneWhileTheBucketsIndexDoesNotListItAndTheRequestSaysTheFlushFailed() {
+        accept("r1", ask(listOf(1L, 2L, 3L)) as AskPlan.Go)
+        // Every write of an index segment fails: the originals go up, their entries stay in this phone's journal.
+        var refusing = true
+        rig.server.inject(times = 10_000, fault = Fault.Status(500, "InternalError")) { refusing && it.method == "PUT" && it.key.startsWith("x/") }
+
+        val r = run()!!
+        assertEquals("the engine's own ending knows nothing of the index", BackupEnd.Complete, r.end)
+        assertEquals(3, r.copied)
+        assertTrue((1L..3L).all(::inBucket))
+        assertTrue("no segment was stored", rig.segments().isEmpty())
+        assertEquals(3, rig.journalEntries().size)
+
+        // What a caller that waits on the request sees: finished, nothing done, the flush failed.
+        val p = store.set.value.progress("r1")!!
+        assertTrue("no file waits to be copied", p.finished)
+        assertTrue(p.flushFailed)
+        assertEquals(0, p.done)
+        assertEquals(setOf(1L, 2L, 3L), p.notListed)
+        for (id in 1L..3L) assertEquals(SelectedOutcome.NotListed, p.outcomeOf(id))
+        assertEquals(3, store.set.value.rows.count { it.uploaded })
+        val card = SelectedText.card(store.set.value, rig.targetId, running = false, queued = false, locale = Locale.UK)!!
+        assertEquals("3 selected items were sent, but the bucket's list of files could not be updated. Not backed up yet: a restore would not find them.", card.line)
+        assertEquals(SelectedText.RETRY, card.action)
+        assertTrue("it is kept past the process", FileSelectedStore(File(tmp.root, "selected.log")).set.value.progress("r1")!!.flushFailed)
+
+        // The next run copies nothing again, stores the index, and only then are the files done.
+        refusing = false
+        val objects = rig.server.objects.keys.count { it.startsWith("o/") }
+        val again = run()!!
+        assertEquals(0, again.copied)
+        assertEquals(objects, rig.server.objects.keys.count { it.startsWith("o/") })
+        assertEquals((1L..3L).map { rig.idOf(sourceOf(it)) }.sorted(), rig.segmentEntries().map { it.id }.sorted())
+        val done = store.set.value.progress("r1")!!
+        assertFalse(done.flushFailed)
+        assertEquals(3, done.done)
+        for (id in 1L..3L) assertEquals(SelectedOutcome.Done, done.outcomeOf(id))
+        assertTrue(store.set.value.rows.isEmpty())
+    }
+
+    @Test
+    fun aRunThatIsStoppedStillAsksTheIndexBeforeItsUploadedFilesAreDone() {
+        accept("r1", ask(listOf(1L, 2L)) as AskPlan.Go)
+        var refusing = true
+        rig.server.inject(times = 10_000, fault = Fault.Status(500, "InternalError")) { refusing && it.method == "PUT" && it.key.startsWith("x/") }
+        val picked = SelectedRun.of(store, rig.targetId, mobileDataOnly = false, bucket = true)
+        val target = rig.target(uploads = 1)
+        var files = 0
+        val r = BackupEngine(target, picked.ledger(ledger), reader, BackupArrangement.BY_DATE, ZoneId.of("UTC")) { clock++ }
+            .run(picked.sources(library, null, ledger), BackupControl(between = { ++files < 1 }))
+        picked.ended(r, target::isThere, listed = target::listed)
+        assertEquals(BackupEnd.Stopped, r.end)
+        val p = store.set.value.progress("r1")!!
+        assertEquals(1, p.pending)
+        assertEquals(1, p.notListed.size)
+        assertEquals(0, p.done)
+        assertFalse(p.finished)
     }
 
     @Test

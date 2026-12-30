@@ -57,7 +57,7 @@ class SelectedWiringTest {
 
     @Test
     fun theWorkerRunsTheSetThroughTheSameEngineTargetAndLedgerAsEveryRun() {
-        assertTrue(runBackup.contains("val picked = SelectedWork.runFor(app, inputData,"))
+        assertTrue(runBackup.contains("val picked = SelectedWork.runFor(app, inputData, cloud ?: BackupTargetIds.saf(tree!!), bucket = cloud != null)"))
         assertTrue("work with nothing waiting leaves no trace", runBackup.contains("if (picked != null && picked.isEmpty()) return Result.success()"))
         assertTrue(
             "the set's files in place of the folders', and the Vault hold for both",
@@ -65,7 +65,7 @@ class SelectedWiringTest {
         )
         assertEquals("one engine for both kinds of run", 1, Regex("BackupEngine\\(").findAll(runBackup).count())
         assertTrue(runBackup.contains("BackupEngine(target, picked?.ledger(BackupStores.ledger(app)) ?: BackupStores.ledger(app), MediaStoreReader(app), config.arrangement)"))
-        assertTrue("the set is told how the run ended, right after it", runBackup.substringAfter("engine.run(").substringBefore("val changed =").contains("picked?.ended(result, keyed?.let { it::isThere } ?: DrivePresence(target)::isThere)"))
+        assertTrue("the set is told how the run ended, right after it", runBackup.substringAfter("engine.run(").substringBefore("val changed =").contains("picked?.ended(result, keyed?.let { it::isThere } ?: DrivePresence(target)::isThere, listed = { keyed?.listed() ?: true })"))
         assertTrue("its ending is saved and shown as any run's", runBackup.contains("ended(result, free)"))
     }
 
@@ -77,6 +77,19 @@ class SelectedWiringTest {
         assertTrue(retry.contains("selectedRetry(kind), ExistingWorkPolicy.REPLACE") && retry.contains("selected = kind"))
         val cancel = scheduler.substringAfter("fun cancelRetries(").substringBefore("\n    }\n")
         assertTrue("a change of destination cancels it too", cancel.contains("wm.cancelUniqueWork(selectedRetry(kind))"))
+    }
+
+    @Test
+    fun stopKeepsTheSetStoppedAndTheAppStartsAnOrphanedOneAgainWhenItOpens() {
+        val stop = scheduler.substringAfter("    fun stop(context: Context) {").substringBefore("\n    }\n")
+        assertTrue("the page's and the notification's Stop both go through here", stop.contains("cancelAllWorkByTag(TAG)") && stop.contains("scope.launch { SelectedBackups.stopped(app) }"))
+        val facade = code("backup/selected/SelectedBackups.kt")
+        val opened = facade.substringAfter("fun onAppOpened(context: Context) {").substringBefore("\n    }\n")
+        assertTrue(opened.contains("if (!store(app).set.value.resumesOnOpen(target, BackupScheduler.anyActive(workStates(app, BackupScheduler.TAG_SELECTED)))) return"))
+        assertTrue(opened.contains("queue(app, target)"))
+        assertTrue("Back up on the card lets a stopped set go on", facade.substringAfter("fun resume(context: Context) {").substringBefore("\n    }\n").let { it.contains("store(app).release(target)") && it.contains("queue(app, target)") })
+        val root = code("ui/AppRoot.kt")
+        assertTrue(root.substringAfter("LifecycleResumeEffect(backUpSelected) {").substringBefore("onPauseOrDispose").contains("backUpSelected.onAppOpened()"))
     }
 
     @Test

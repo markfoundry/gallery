@@ -102,6 +102,79 @@ class SelectedSetTest {
     }
 
     @Test
+    fun aSetTheUserStoppedWaitsForHimAndAnyOtherThatWaitsWithoutWorkGoesOnWhenTheAppOpens() {
+        val f = file()
+        val store = stored(f)
+        store.add(request("r1", 2), listOf(item(1), item(2)))
+        // A kill came after the request was written and before its work was queued: the app starts it again when it opens.
+        assertTrue(store.set.value.resumesOnOpen(drive, workActive = false))
+        assertFalse("not while its work is queued or running", store.set.value.resumesOnOpen(drive, workActive = true))
+        assertFalse("nor for another destination", store.set.value.resumesOnOpen(other, workActive = false))
+        store.stop(drive)
+        assertFalse("Stop is kept: nothing starts by itself", store.set.value.resumesOnOpen(drive, workActive = false))
+        assertFalse("after a restart of the process too", stored(f).set.value.resumesOnOpen(drive, workActive = false))
+        store.release(drive)
+        assertTrue(store.set.value.resumesOnOpen(drive, workActive = false))
+        assertTrue(stored(f).set.value.resumesOnOpen(drive, workActive = false))
+    }
+
+    @Test
+    fun aNewSelectionOrRetryLetsAStoppedSetGoOnAndAStopWithNothingWaitingIsNotKept() {
+        val store = stored()
+        store.stop(drive)
+        assertTrue("nothing waits: nothing to hold", store.set.value.held.isEmpty())
+        store.add(request("r1", 1), listOf(item(1)))
+        store.stop(drive)
+        store.add(request("r2", 1), listOf(item(2)))
+        assertTrue(store.set.value.resumesOnOpen(drive, workActive = false))
+        store.stop(drive)
+        store.failed(drive, 1, SelectedFailure.NOT_COPIED)
+        store.retry(drive)
+        assertTrue(store.set.value.held.isEmpty())
+        store.stop(drive)
+        store.done(drive, listOf(1L, 2L))
+        assertFalse("nothing waits any more", store.set.value.resumesOnOpen(drive, workActive = false))
+    }
+
+    @Test
+    fun aStoppedSetIsStillStoppedAfterTheFileWasWrittenSmallAgain() {
+        val f = file()
+        val store = FileSelectedStore(f, compactEvery = 3)
+        store.add(request("r1", 6), (1L..6L).map(::item))
+        store.stop(drive)
+        for (i in 1L..4L) store.done(drive, listOf(i))
+        assertEquals(setOf(drive), stored(f).set.value.held)
+        assertEquals(store.set.value, stored(f).set.value)
+    }
+
+    @Test
+    fun aFileSentToABucketIsNotDoneUntilTheIndexListsItAndThatIsKeptPastTheProcess() {
+        val f = file()
+        val store = FileSelectedStore(f, compactEvery = 4)
+        store.add(request("r1", 3), listOf(item(1), item(2), item(3)))
+        store.uploaded(drive, listOf(1L, 2L))
+        val p = store.set.value.progress("r1")!!
+        assertEquals(setOf(1L, 2L), p.notListed)
+        assertEquals(0, p.done)
+        assertEquals(1, p.pending)
+        assertTrue(p.flushFailed)
+        assertEquals(SelectedOutcome.NotListed, p.outcomeOf(1))
+        assertEquals("a run still takes them, to ask the index again", listOf(1L, 2L, 3L), store.set.value.pendingIds(drive, mobileDataOnly = false))
+        store.done(drive, listOf(3L))
+        store.stop(drive)
+        store.release(drive)
+        assertEquals("after the file was written small again too", store.set.value, stored(f).set.value)
+        assertTrue(stored(f).set.value.progress("r1")!!.flushFailed)
+        assertTrue("what is not listed is started again when the app opens", store.set.value.resumesOnOpen(drive, workActive = false))
+        store.listed(drive)
+        val done = store.set.value.progress("r1")!!
+        assertFalse(done.flushFailed)
+        assertEquals(3, done.done)
+        assertEquals(SelectedOutcome.Done, done.outcomeOf(1))
+        assertTrue(stored(f).set.value.rows.isEmpty())
+    }
+
+    @Test
     fun forgetRemovesWhatIsNotBackedUpAndKeepsNothingOfTheRequest() {
         val f = file()
         val store = stored(f)

@@ -29,6 +29,7 @@ import com.markfoundry.gallery.data.MediaRead
 import com.markfoundry.gallery.data.MediaSource
 import com.markfoundry.gallery.backup.cloud.CloudSession
 import com.markfoundry.gallery.backup.cloud.CloudStores
+import com.markfoundry.gallery.backup.selected.SelectedBackups
 import com.markfoundry.gallery.backup.selected.SelectedWork
 import com.markfoundry.sealedbucket.backup.cloud.CloudWhy
 import com.markfoundry.gallery.data.drive.SafGrants
@@ -115,7 +116,7 @@ class BackupWorker(context: Context, params: WorkerParameters) : CoroutineWorker
             return Result.success()
         }
         // Work for a selection ("Back up" on chosen items) runs over its set and not over the chosen folders; with nothing waiting it leaves no trace.
-        val picked = SelectedWork.runFor(app, inputData, cloud ?: BackupTargetIds.saf(tree!!))
+        val picked = SelectedWork.runFor(app, inputData, cloud ?: BackupTargetIds.saf(tree!!), bucket = cloud != null)
         if (picked != null && picked.isEmpty()) return Result.success()
         val auto = inputData.getBoolean(KEY_AUTO, false)
         // How many times all work was cancelled (Stop, forgetting, a new destination) before this run began: a retry this run asks for is refused if one happened since.
@@ -230,8 +231,9 @@ class BackupWorker(context: Context, params: WorkerParameters) : CoroutineWorker
                 ),
             )
         }
-        // The set is told how its files ended, by the destination's own word on a copy the ledger had (a bucket's check, a drive's folders).
-        picked?.ended(result, keyed?.let { it::isThere } ?: DrivePresence(target)::isThere)
+        // The set is told how its files ended, by the destination's own word on a copy the ledger had (a bucket's check, a drive's folders) and on
+        // whether the bucket's index lists what was sent: a file that is not listed is not done.
+        picked?.ended(result, keyed?.let { it::isThere } ?: DrivePresence(target)::isThere, listed = { keyed?.listed() ?: true })
         val changed = BackupStores.config(app).flow.value.let { it.treeUri != tree || it.cloudTarget != cloud }
         // Why it ended, in the log's words (BackupWhy): the pacer's pause, else what WorkManager says stopped it, else a Stop or a change of destination.
         val stoppedBy = if (isStopped && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) stopReason else null
@@ -648,6 +650,9 @@ object BackupScheduler {
     /** "Stop": what was copied stays, and the next run goes on from there. */
     fun stop(context: Context) {
         stopCounted { WorkManager.getInstance(context).cancelAllWorkByTag(TAG) }
+        // A selection that was waiting or running stays in its set, stopped: only "Back up" on its card starts it again (docs/BACKUP_SELECTED.md).
+        val app = context.applicationContext
+        scope.launch { SelectedBackups.stopped(app) }
         // A "Paused: ..." line left by a deferred start says nothing once nothing will run.
         Perf.status.clear(BackupPass.JOB)
     }

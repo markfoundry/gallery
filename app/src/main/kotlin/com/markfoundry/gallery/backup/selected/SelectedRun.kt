@@ -21,7 +21,7 @@ import java.util.concurrent.ConcurrentHashMap
  * A file leaves the set at the engine's own ledger write ([ledger]), never before. A run that went through every file ([BackupEnd.Complete])
  * leaves each file that is not at the destination in the set as failed, with the reason; a run that ended early leaves them waiting.
  */
-class SelectedRun private constructor(private val store: SelectedStore, private val target: String, private val mobileDataOnly: Boolean) {
+class SelectedRun private constructor(private val store: SelectedStore, private val target: String, private val mobileDataOnly: Boolean, private val bucket: Boolean) {
     /** The files this run was given, by ledger key. */
     private val given = ConcurrentHashMap<String, BackupSource>()
 
@@ -67,7 +67,8 @@ class SelectedRun private constructor(private val store: SelectedStore, private 
                 inner.record(target, record)
                 val id = given[record.key]?.mediaId ?: return
                 recorded += id
-                store.done(this@SelectedRun.target, listOf(id))
+                // A bucket's file is done only once the bucket's index lists it ([ended]); a drive's copy is where a restore reads it.
+                if (bucket) store.uploaded(this@SelectedRun.target, listOf(id)) else store.done(this@SelectedRun.target, listOf(id))
             }
 
             override fun skip(target: String, skip: BackupSkip) {
@@ -82,9 +83,24 @@ class SelectedRun private constructor(private val store: SelectedStore, private 
      * was stopped or lost the destination leaves them waiting. A file with no new row is done when the ledger had it and its copy is still at
      * the destination ([isThere], the destination's own answer: a drive's listing, what a bucket's check found): backed up before, or its row was
      * written just before a kill. Any other has failed, with the reason.
+     *
+     * **A file sent to a bucket is done only when the bucket's index lists it** ([listed], asked after the run has put its index down: the
+     * destination tries once more to store it). While it does not, the files stay in the set as uploaded and not listed, whatever the run's
+     * ending says, and the log says so: an object no index segment lists cannot be found by a restore.
      */
-    fun ended(result: BackupResult, isThere: (BackupRecord) -> Boolean) {
-        if (result.end != BackupEnd.Complete) return
+    fun ended(result: BackupResult, isThere: (BackupRecord) -> Boolean, listed: () -> Boolean) {
+        if (result.end == BackupEnd.Complete) settleUnrecorded(isThere)
+        if (!bucket) return
+        val waiting = store.set.value.rowsOf(target).count { it.uploaded }
+        if (waiting == 0) return
+        if (listed()) {
+            store.listed(target)
+        } else {
+            Log.w(TAG, "ended: the bucket's index could not be updated, $waiting selected files are uploaded and not listed: not done")
+        }
+    }
+
+    private fun settleUnrecorded(isThere: (BackupRecord) -> Boolean) {
         val rest = given.values.filter { it.mediaId !in recorded }
         if (rest.isEmpty()) return
         val rows = try {
@@ -100,19 +116,22 @@ class SelectedRun private constructor(private val store: SelectedStore, private 
             } catch (e: IOException) {
                 // The destination cannot say now (a drive that went away after the run): the file waits for the next run, it has not failed.
                 continue
+            } catch (e: RuntimeException) {
+                // A provider that fails oddly cannot say either; settling the set must never end the worker.
+                continue
             }
             if (present) there += s.mediaId else store.failed(target, s.mediaId, if (s.mediaId in refusedForSize) SelectedFailure.TOO_BIG else SelectedFailure.NOT_COPIED)
         }
-        store.done(target, there)
+        if (bucket) store.uploaded(target, there) else store.done(target, there)
     }
 
     companion object {
         private const val TAG = "BackupSelected"
 
         /** The run for the destination [target]. A set that was made for another destination cannot run any more and is dropped here. */
-        fun of(store: SelectedStore, target: String, mobileDataOnly: Boolean): SelectedRun {
+        fun of(store: SelectedStore, target: String, mobileDataOnly: Boolean, bucket: Boolean): SelectedRun {
             store.keepOnly(target)
-            return SelectedRun(store, target, mobileDataOnly)
+            return SelectedRun(store, target, mobileDataOnly, bucket)
         }
     }
 }
