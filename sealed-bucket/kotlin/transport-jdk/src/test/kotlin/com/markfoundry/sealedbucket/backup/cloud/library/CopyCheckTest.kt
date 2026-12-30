@@ -189,6 +189,19 @@ class CopyCheckTest {
     }
 
     @Test
+    fun aStopDuringTheReadBackEndsItBeforeTheNextWindow() {
+        // Nine chunks: two windows of the read-back. Stop is pressed once the first is asked for.
+        val (plain, e) = original(1, size = 9 * chunk)
+        segment(1, e)
+        val check = ready()
+        val stopped = AtomicBoolean(false)
+        rig.server.onRequest = { if (it.key == path(1) && it.headers["range"]?.startsWith("bytes=${at(0)}-") == true) stopped.set(true) }
+        assertEquals(BucketCopy.NotChecked, check.verify(path(1), plain.size.toLong()) { stopped.get() })
+        assertEquals(listOf("bytes=0-${CloudChunks.HEAD - 1}"), ranges(1).take(1))
+        assertEquals(2, ranges(1).size)
+    }
+
+    @Test
     fun anEmptyFileIsReadBackToo() {
         val (plain, e) = original(1, size = 0)
         segment(1, e)

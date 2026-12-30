@@ -321,7 +321,7 @@ class FakeBucketSession : BucketSession {
     /** Runs once at the next look, before it answers: something that happens in the bucket meanwhile. */
     var onLook: (() -> Unit)? = null
 
-    override fun verify(objectPath: String, size: Long): BucketRead {
+    override fun verify(objectPath: String, size: Long, stop: () -> Boolean): BucketRead {
         verifies += objectPath
         meteredAfterVerifies?.let { if (verifies.size >= it) metered = true }
         answers[objectPath]?.let { return it }

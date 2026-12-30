@@ -728,7 +728,7 @@ designed from facts. It is not that design.
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/library/CopyCheck.kt` | `CopyCheck.Open.Cannot.refused` | val | `CloudWhy?` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/library/CopyCheck.kt` | `CopyCheck.targetId` | val | `String` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/library/CopyCheck.kt` | `CopyCheck.stamp` | val | `String` |
-| `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/library/CopyCheck.kt` | `CopyCheck.verify` | fun | `fun verify(objectPath: String, size: Long): BucketCopy` |
+| `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/library/CopyCheck.kt` | `CopyCheck.verify` | fun | `fun verify(objectPath: String, size: Long, stop: () -> Boolean = { false }): BucketCopy` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/library/CopyCheck.kt` | `CopyCheck.look` | fun | `fun look(expected: Map<String, BucketCopy.Whole>): Map<String, BucketLook>` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/library/CopyCheck.kt` | `CopyCheck.lookAfter` | fun | `fun lookAfter(expected: Map<String, BucketCopy.Whole>): Map<String, BucketLook>` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/library/CopyCheck.kt` | `CopyCheck.close` | fun | `fun close()` |

@@ -1851,18 +1851,22 @@ destination the refusal page is replaced by the flow; `FreeUpUi.bucket` gives th
   chunk opened (the last carries counter `n - 1` and the last flag, so the object is whole, of one write, under this key), unless the new
   Choose switch "Check videos in full" (off by default; `FreeUpOptions.checkVideosInFull`, kept with the choices, a choice saved before it
   reads as off) has it read whole too. A tag that does not pass, other bytes, a short or other answer, or leaving the unmetered network
-  keeps the photo (`NotSame` or `NotChecked`); nothing is trashed on doubt. Unmetered only, as the whole check is. A read-back is not cut
-  inside one copy (up to 32 MiB): Stop ends the check at the next item. The words, for sign-off:
+  keeps the photo (`NotSame` or `NotChecked`); nothing is trashed on doubt. Unmetered only, as the whole check is. Stop, and leaving the
+  unmetered network, are asked before each window of 8 MiB of a read-back: either ends the check there (`STOPPED`, `DESTINATION_GONE`),
+  never files the photo as "Could not be checked". The rule is by size, so an image over 32 MiB (a RAW, a panorama) is spot-checked too, and
+  the words say "item". The words, for sign-off:
   - Choose, under Check with your bucket: "Checking copies in your bucket: about 1.2 GB will be downloaded." (`CopyReadBack.bytesFor` of each
-    item not checked yet: what the read-back asks for) and, when some are spot-checked, "3 videos over <32 MiB in the app's size words> are
+    item not checked yet: what the read-back asks for) and, when some are spot-checked, "3 items over <32 MiB in the app's size words> are
     spot-checked: their first and last parts are read back. Turn on Check videos in full to read them whole."
-  - The switch: "Check videos in full", "Off: a video over <32 MiB> is spot-checked by its first and last parts. On: all of it is read back."
-  - The move's confirm: "Each one was read back from your bucket and matched this phone's file (a large video by its first and last parts),
-    and your bucket is looked at again just before and after each batch."
+  - The switch: "Check videos in full", "Off: an item over <32 MiB> (a video, mostly) is spot-checked by its first and last parts. On: all
+    of it is read back."
+  - The move's confirm: "Each one was read back from your bucket and matched this phone's file (an item over <32 MiB> by its first and last
+    parts), and your bucket is looked at again just before and after each batch."
 - Owner decisions open for the read-back: a mobile data ask with the size (Free up space for the bucket stays unmetered only, as the check
   always was); the read-back repeated per batch right before Android is asked (not done: the look there is still the new segments and a
   `HEAD` of each object, because a second download of up to 200 copies would hold the photos' locks for that long); whether a spot-checked
-  video should also compare its first and last chunk with the phone's bytes.
+  video should also compare its first and last chunk with the phone's bytes; the switch's name, since it is by size (rename it "Check large
+  items in full", or always read images whole).
 - Known clashes for the merge with the library-integrity branch (R2), left as they are: that branch reports no damage once every object has
   an entry, but `CopyCheck.open` still refuses `LIST_DAMAGED` on any gap in the segment numbers (it fails safe: Free up space pauses); and
   an entry rebuilt from an object's own block that gets a hash by a read-back still answers `NoHash` (`entry.rebuilt || hash == null` in
@@ -1873,7 +1877,7 @@ destination the refusal page is replaced by the flow; `FreeUpUi.bucket` gives th
   "the bucket they were backed up to", the expired line, "nothing more was moved" when a move ends after some batches, and the lines
   for the backup's bucket that cannot be used now.
 
-**Tests.** `CopyCheckTest` (sealed-bucket/kotlin/transport-jdk, 49), `BucketCopyReaderTest`, `BucketRulesTest`, `BucketMoverTest`, `BucketEndToEndTest` (the real
+**Tests.** `CopyCheckTest` (sealed-bucket/kotlin/transport-jdk, 50), `BucketCopyReaderTest`, `BucketRulesTest`, `BucketMoverTest`, `BucketEndToEndTest` (the real
 session over a fake bucket on loopback, the real checker and mover over the fake library; the bucket sees GET and HEAD only),
 `BucketReadOnlyTest` (no call in Free up space can put, delete, erase, upload or tombstone, or reach the backup's target, a setup, links or a
 writer; the check's session is `checkReader`'s), `BucketPagesTest`, `BucketControllerTest`, and in `FreeUpCountsTest` and `FreeUpStoreTest` the
@@ -1958,8 +1962,9 @@ Round 4 (31 Dec, the review of cbd8c4e2):
 | P3a | `lookAfter` as the first call does not spoil the check | `CopyCheckTest.aReadOfTheListThatFailedInTheLookAfterAMove...` |
 | P3b | Look again drops the bucket's refusal, or ignores another job's hold | `BucketEndToEndTest.lookAgainPassesTheBucketsRefusalOn...` |
 
-Round 5 (31 Dec, the read-back; the tests were written first: 6 of the 7 new `CopyCheckTest` cases failed before it, the seventh, an object
-cut short, a range answered whole and a whole object of another key, is caught by the head already):
+Round 5 (31 Dec, the read-back; the tests were written first: 6 of the first 7 new `CopyCheckTest` cases failed before it, the seventh, an
+object cut short, a range answered whole and a whole object of another key, is caught by the head already; the metered and the Stop cases
+were written after the read-back, and plants R6 and R8 prove them):
 
 | Guard 5 | Plant | Caught by |
 |---|---|---|
@@ -1969,6 +1974,8 @@ cut short, a range answered whole and a whole object of another key, is caught b
 | read-back | read whole only below the limit (`>=`), or `inFull` ignored | `CopyCheckTest.aVideoOverTheLimitIsSpotChecked...` |
 | read-back | no unmetered check between windows | `CopyCheckTest.leavingTheUnmeteredNetworkDuringTheReadBack...` |
 | read-back | the whole buffer hashed, not the chunk's bytes | `CopyCheckTest` (whole read cases) |
+| read-back | Stop not asked between windows | `CopyCheckTest.aStopDuringTheReadBack...` |
+| read-back | a cut read-back filed as "Could not be checked" | `BucketCopyReaderTest.aStopOrALostNetworkDuringOneReadBack...` |
 | switch | the session or the worker drops it, the store forgets it, the spot line is not said | `FreeUpGuardsTest.theChecksSessionReadsEveryCopyBack...`, `FreeUpStoreTest.checkVideosInFullComesBack...`, `BucketPagesTest.chooseSaysWhatTheCheckDownloads...` |
 
 **Seen on the emulator** (stax_test, Android 15, debug build, no network): the harness screens (`bucket-*` scenarios) in 13.2's words; and

@@ -115,9 +115,9 @@ class BucketCopyReaderTest {
         lib.onOpen[1] = {}
         val before = lib.entries.getValue(1).row
         val checkerWithEdit = FreeUpChecker(store, lib, BucketCopyReader(dest, object : BucketSession by session {
-            override fun verify(objectPath: String, size: Long): BucketRead {
+            override fun verify(objectPath: String, size: Long, stop: () -> Boolean): BucketRead {
                 lib.entries.getValue(1).row = before.copy(generation = before.generation + 1)
-                return session.verify(objectPath, size)
+                return session.verify(objectPath, size, stop)
             }
         }), FreeUpRunning(), clock::now)
         checkerWithEdit.check(listOf(c), CheckControl())
@@ -143,6 +143,25 @@ class BucketCopyReaderTest {
         assertEquals(CheckEnd.DESTINATION_GONE, r.end)
         assertEquals(1, r.verified)
         assertEquals(null, stateOf(2))
+    }
+
+    @Test
+    fun aStopOrALostNetworkDuringOneReadBackEndsTheCheckAndFilesNothingAsNotChecked() {
+        for (lost in listOf(false, true)) {
+            val c = photo(if (lost) 2 else 1)
+            var stopNow = false
+            // The read-back is cut part way: by Stop, or by the phone leaving the unmetered network.
+            val cut = object : BucketSession by session {
+                override fun verify(objectPath: String, size: Long, stop: () -> Boolean): BucketRead {
+                    if (lost) session.metered = true else stopNow = true
+                    return BucketRead.NotChecked
+                }
+            }
+            val r = FreeUpChecker(store, lib, BucketCopyReader(dest, cut), FreeUpRunning(), clock::now).check(listOf(c), CheckControl(stop = { stopNow }))
+            assertEquals("$lost", if (lost) CheckEnd.DESTINATION_GONE else CheckEnd.STOPPED, r.end)
+            assertTrue("$lost", whyOf(c.item.id) != FreeUpWhy.COPY_NOT_CHECKED)
+            session.metered = false
+        }
     }
 
     @Test

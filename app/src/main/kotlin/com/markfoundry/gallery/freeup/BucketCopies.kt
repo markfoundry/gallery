@@ -134,7 +134,7 @@ object BucketCopies {
         dest.isBucket && targetId == dest.target && stamp.isNotBlank() && FreeUpRules.BUCKET_STAMP + stamp == dest.stamp
 
     private class Session(private val check: CopyCheck, private val job: Job, private val unmeteredNow: () -> Boolean) : BucketSession {
-        override fun verify(objectPath: String, size: Long): BucketRead = when (val c = check.verify(objectPath, size)) {
+        override fun verify(objectPath: String, size: Long, stop: () -> Boolean): BucketRead = when (val c = check.verify(objectPath, size, stop)) {
             is BucketCopy.Whole -> BucketRead.Whole(Fingerprint(c.size, c.sha256))
             BucketCopy.Missing -> BucketRead.Missing
             is BucketCopy.OtherSize -> BucketRead.OtherSize(c.size)

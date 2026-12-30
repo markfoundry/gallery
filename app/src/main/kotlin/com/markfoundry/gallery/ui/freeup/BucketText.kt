@@ -43,18 +43,18 @@ object BucketText {
     /** The size over which a video is spot-checked, in the app's own size words. */
     fun wholeUpTo(locale: Locale = Locale.getDefault()): String = SizeFormat.bytes(BucketCopies.readBack(inFull = false).wholeUpTo, locale)
 
-    /** Videos read back by their first and last parts only (Check videos in full is off). */
+    /** Items read back by their first and last parts only (Check videos in full is off): by size, so a big image too. */
     fun spotChecked(count: Int, locale: Locale = Locale.getDefault()): String =
         if (count == 1) {
-            "1 video over ${wholeUpTo(locale)} is spot-checked: its first and last parts are read back. Turn on Check videos in full to read it whole."
+            "1 item over ${wholeUpTo(locale)} is spot-checked: its first and last parts are read back. Turn on Check videos in full to read it whole."
         } else {
-            "${n(count, locale)} videos over ${wholeUpTo(locale)} are spot-checked: their first and last parts are read back. Turn on Check videos in full to read them whole."
+            "${n(count, locale)} items over ${wholeUpTo(locale)} are spot-checked: their first and last parts are read back. Turn on Check videos in full to read them whole."
         }
 
     const val CHECK_VIDEOS_IN_FULL = "Check videos in full"
 
     /** The switch's line: the size is the spot-check's. */
-    val CHECK_VIDEOS_IN_FULL_BODY: String get() = "Off: a video over ${wholeUpTo()} is spot-checked by its first and last parts. On: all of it is read back."
+    val CHECK_VIDEOS_IN_FULL_BODY: String get() = "Off: an item over ${wholeUpTo()} (a video, mostly) is spot-checked by its first and last parts. On: all of it is read back."
 
     /** The age choice: "Older than 30 days" (7, 30, 90 or 365 days; never under 7). */
     fun ageTitle(days: Int): String = "Older than ${FreeUpText.ageLabel(days)}"
@@ -159,7 +159,7 @@ object BucketText {
         "They go to Trash for ${Trash.RETENTION_DAYS} days. Until Trash is emptied you can put them back.",
         "They stay in your backup. $RECOVERY_CODE",
         listOfNotNull(
-            "Each one was read back from your bucket and matched this phone's file (a large video by its first and last parts), and your bucket is looked at again just before and after each batch.",
+            "Each one was read back from your bucket and matched this phone's file (an item over ${wholeUpTo()} by its first and last parts), and your bucket is looked at again just before and after each batch.",
             FreeUpText.includes(checkedWith),
         ).joinToString(" "),
     ).joinToString("\n\n")

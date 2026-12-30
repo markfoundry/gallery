@@ -29,8 +29,8 @@ sealed interface BucketRead {
  * `CopyCheck`: the marker, the key object and the whole index were read when it was made. It never writes to the bucket.
  */
 interface BucketSession {
-    /** The copy at [objectPath] (`o/<id>`) of a file of [size] bytes (guards 3, 5 and 6 of section 12.1). */
-    fun verify(objectPath: String, size: Long): BucketRead
+    /** The copy at [objectPath] (`o/<id>`) of a file of [size] bytes (guards 3, 5 and 6 of section 12.1); [stop] cuts its read-back short. */
+    fun verify(objectPath: String, size: Long, stop: () -> Boolean = { false }): BucketRead
 
     /** The look before a move: the new segments read, then a `HEAD` of each object with the exact length its size makes. */
     fun look(expected: Map<String, Fingerprint>): Map<String, CopyLook>
@@ -59,7 +59,13 @@ class BucketCopyReader(override val destination: FreeUpDestination, private val 
     override fun read(destPath: String, expectedSize: Long, stop: () -> Boolean): CopyRead {
         if (stop()) return CopyRead.Stopped
         if (!session.unmetered()) throw TargetUnavailable("not on an unmetered network")
-        return when (val r = session.verify(destPath, expectedSize)) {
+        val r = session.verify(destPath, expectedSize, stop)
+        if (r == BucketRead.NotChecked) {
+            // A read-back cut short by Stop, or by leaving the unmetered network, ends the check as it would before one.
+            if (stop()) return CopyRead.Stopped
+            if (!session.unmetered()) throw TargetUnavailable("not on an unmetered network")
+        }
+        return when (r) {
             // The name is the object's own (its id), so the record keeps `o/<id>` as its copy's path.
             is BucketRead.Whole -> CopyRead.Read(r.print, destPath.substringAfterLast('/'))
             BucketRead.Missing -> CopyRead.Missing

@@ -315,9 +315,9 @@ class CopyCheck internal constructor(
 
     /**
      * The copy at [objectPath] (`o/<id>`) of a file of [size] bytes: [BucketCopy.Whole] with the entry's hash only when guards 3, 5 and 6 hold. Any doubt is
-     * another answer and keeps the photo. Blocking.
+     * another answer and keeps the photo. [stop] is asked before each window of the read-back: true ends it there, [BucketCopy.NotChecked]. Blocking.
      */
-    fun verify(objectPath: String, size: Long): BucketCopy {
+    fun verify(objectPath: String, size: Long, stop: () -> Boolean = { false }): BucketCopy {
         val id = idOf(objectPath) ?: return BucketCopy.Missing
         if (spoiled || reader.closed) return BucketCopy.NotChecked
         if (wanted != null && objectPath !in wanted) return BucketCopy.NotChecked
@@ -332,7 +332,7 @@ class CopyCheck internal constructor(
             // Read now, never the phone's kept head: the store is not given.
             val obj = CloudChunks.head(reader, id, size, fetch, store = null)
             // The bytes read must be the entry's: the caller compares that hash with the file's own, read fresh on the phone.
-            val read = contentHash(obj, fetch)
+            val read = contentHash(obj, fetch, stop)
             if (read != null && !read.equals(hash, ignoreCase = true)) BucketCopy.NotSame else BucketCopy.Whole(entry.size, read ?: hash)
         } catch (e: ChunkRefused) {
             if (e.why == OpenWhy.DAMAGED) BucketCopy.NotSame else BucketCopy.NotChecked
@@ -349,26 +349,28 @@ class CopyCheck internal constructor(
      * spot-checked, its first and last chunk opened, and null is returned (nothing of the whole was hashed). Off an unmetered network, a chunk that
      * does not open, or an answer that cannot be used throws [ChunkRefused]; a failed request throws as it failed.
      */
-    private fun contentHash(obj: ChunkedObject, fetch: RangeFetch): String? {
+    private fun contentHash(obj: ChunkedObject, fetch: RangeFetch, stop: () -> Boolean): String? {
         val n = obj.chunkCount
         if (!readBack.spotChecks(obj.size)) {
             val digest = MessageDigest.getInstance("SHA-256")
             var first = 0L
             while (first < n) {
-                stillUnmetered()
+                goOn(stop)
                 CloudChunks.window(reader, obj, first, CloudChunks.PHOTO_WINDOW, fetch) { _, plain, length -> digest.update(plain, 0, length) }
                 first += CloudChunks.PHOTO_WINDOW
             }
             return digest.digest().joinToString("") { "%02x".format(it.toInt() and 0xFF) }
         }
         for (i in listOf(0L, n - 1)) {
-            stillUnmetered()
+            goOn(stop)
             CloudChunks.window(reader, obj, i, 1, fetch) { _, _, _ -> }
         }
         return null
     }
 
-    private fun stillUnmetered() {
+    /** Before each window of a read-back: not stopped, and still on an unmetered network. */
+    private fun goOn(stop: () -> Boolean) {
+        if (stop()) throw ChunkRefused(OpenWhy.CLOSED, "stopped")
         if (reader.gate(allowMetered = false) != null) throw ChunkRefused(OpenWhy.OFFLINE, "not on an unmetered network")
     }
 
