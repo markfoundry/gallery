@@ -50,19 +50,28 @@ impl ShareTools {
         };
         let (repo, stop, access) = (repo.clone(), reader.cancel_handle(), saved.access.clone());
         let writer: ShareWriter = Arc::new(move |name: &str, bytes: Vec<u8>| {
-            let client = repo.client(&to, &access, stop.clone(), INTERACTIVE_TRIES).ok_or(CloudError::Unavailable(CloudWhy::WrongEndpoint))?;
-            client.put(name, bytes, &[]).map(|_| ())
+            // A stop of its own, chained to the session's: the door goes once the put has answered (Kotlin's client is
+            // per call too), never held by the session until it closes.
+            let own = Cancel::new();
+            stop.chain(own.clone());
+            let put = repo.client(&to, &access, own.clone(), INTERACTIVE_TRIES).ok_or(CloudError::Unavailable(CloudWhy::WrongEndpoint)).and_then(|c| c.put(name, bytes, &[]).map(|_| ()));
+            own.cancel();
+            put
         });
         Ok(ShareTools { writer, signing })
     }
 }
 
-/// The creator's `ShareBucket` over a session: its reader and its writer.
+/// The run's reads client: the run's `Cancel` it serves, the client, and its own stop.
+type RunReads = (Weak<Cancel>, Arc<dyn ObjectReads>, Arc<Cancel>);
+
+/// The creator's `ShareBucket` over a session: its reader and its writer. The run's reads client ends with the run's stop,
+/// with the session's close, and when this bucket goes (`make`'s end, as Kotlin's `ShareHeaders` cancels it), so the
+/// links of one visit never pile up open clients.
 pub struct SessionShareBucket {
     reader: Arc<CloudReader>,
     writer: ShareWriter,
-    /// The reads client of the run asking now, by its `Cancel`.
-    run: Mutex<Option<(Weak<Cancel>, Arc<dyn ObjectReads>)>>,
+    run: Mutex<Option<RunReads>>,
 }
 
 impl SessionShareBucket {
@@ -73,15 +82,26 @@ impl SessionShareBucket {
     /// The client of `cancel`'s run: made once per run, ended by the run's stop and by the session's close.
     fn reads_for(&self, cancel: &Arc<Cancel>) -> Result<Arc<dyn ObjectReads>, CloudError> {
         let mut run = self.run.lock().unwrap_or_else(PoisonError::into_inner);
-        if let Some((of, reads)) = run.as_ref()
+        if let Some((of, reads, _)) = run.as_ref()
             && of.upgrade().is_some_and(|c| Arc::ptr_eq(&c, cancel))
         {
             return Ok(reads.clone());
         }
         let (reads, own) = self.reader.new_reads().map_err(|_| CloudError::Stopped)?;
-        cancel.chain(own);
-        *run = Some((Arc::downgrade(cancel), reads.clone()));
+        cancel.chain(own.clone());
+        // The run before this one is over: its client goes.
+        if let Some((_, _, before)) = run.replace((Arc::downgrade(cancel), reads.clone(), own)) {
+            before.cancel();
+        }
         Ok(reads)
+    }
+}
+
+impl Drop for SessionShareBucket {
+    fn drop(&mut self) {
+        if let Some((_, _, own)) = self.run.get_mut().unwrap_or_else(PoisonError::into_inner).take() {
+            own.cancel();
+        }
     }
 }
 

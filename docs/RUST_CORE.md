@@ -271,6 +271,21 @@ As landed (feat/rust-s5):
   shown one, which stays (Android does; Clear passes restored files' addresses); `Store::replace` is whole, atomic and durable
   once it answers; `Store::delete` of a missing name is fine. `tests/s5_contracts.rs` holds the fakes to them.
 - `Header`'s `Debug` (05:25, review B S7, ports.rs) prints the name and the value's length, never the value.
+- Review B, fixed (05:45): share calls carry `share::gateway::USER_AGENT` (S1); a list that cannot be sealed is not written
+  (`ListError::NotSealed`, S5) and a kept folder that cannot be read is an error, never an empty list written over (S6); the
+  list's and site's JSON copies are wiped and sized once (`org_json::Wiped`, `Obj::with_capacity`, S7); a link's reads client
+  and manifest writer let their doors go once it is made (S2); a queue the kept folder cannot read pauses the run, a save asks
+  only whether the file is there, Forget always deletes (R7); a read back past what was asked is cut to it and `ChunkBucket`
+  keeps only the head of the file in hand (R8); the resume room check and Kotlin's two missing engine cases are tested (R3, R4).
+- Review B, as left:
+  - S3: after one lane fails, the creator's `thread::scope` waits for the other lanes' reads in flight (up to the tries and
+    the transport's timeout) where Kotlin cancels them at once. Latency only; nothing is written.
+  - S4 (Kotlin has it too): `ShareList`'s lock is per instance and `links.rs`/`session.rs` build one per call, so a `make`
+    beside a `remove` or `mark_cancelled` can lose one change (a lost tier 2 link is then ended only by Cancel all). The fix
+    is a per-file lock through `Store::locate`, as the restore queue has.
+  - S7: not reached are the manifest's base64 key strings (`gcb_core::share`, core), the copies `gcb_core::json` makes while
+    it parses, and the plaintext `SecretWrap::seal` takes by value (the host's copy), as Kotlin's `String`s are not.
+  - R8: `ChunkBucket::id_of` answers `""` after a close where Kotlin throws; no file matches it and the run ends as the stop.
 - Owner decisions (04:00): the PhoneSide changes, `PausedSystem` for a ledger write error and the plain bools of
   `RestoreJob::check` are accepted. `share/org_json.rs` keeps Android's behaviour: U+2028 and U+2029 are written as they are,
   not escaped (S2's entry writer escapes them; every reader takes either spelling).
@@ -281,8 +296,10 @@ Not ported (S5):
 - The ledger-read failure cases of `PhoneCopiesTest`: `Ledger::records` cannot fail.
 - The gateway's 30 s deadline and the JDK socket tests: the socket is the host's.
 - Open across streams:
-  - The library's "already on this phone" marks: S4's `RepoParts::phone_marks` still answers `None`; S5's `SessionPhone`
-    (`restore::local_match`) is the piece to give it, as Kotlin's `LibraryCaches.Parts.match` does.
+  - The library's "already on this phone" marks are wired (review B L5/R2): S4's `RepoParts` keeps one
+    `restore::local_match::SessionPhone` per session (Kotlin `LibraryCaches.Parts.match`), so `RestoreFacts::chosen` reads a
+    real `rows.on_phone` (`tests/s5_restore_job.rs`, the sheet's "already here"). S4 keeps `SessionPhone::new`,
+    `ChunkBucket::new`/`id_of`, `LocalMatch::is_here_cheaply`/`place` and `SessionPhone::uri_of` as they are.
   - Done at integration (section 11): `Repository::back_up` enters `restore::engine::process_running()`; the repro of
     `tests/s5_restore_backup.rs` was the fixture (two `Rig`s draw the same `SeqRng` bytes) and runs, un-ignored.
 
@@ -512,6 +529,12 @@ What the facade gives a host, all over `Repository::new(Arc<Host>, Arc<dyn Place
   and leave with `RunGuard::leave()` (once: a second leave, or the drop after it, lets nothing go). Free up space and the
   worker's stop ask `Repository::run_idle(timeout_ms)`. The app's `BackupRunning.global` must become these calls: an engine run
   never enters Kotlin's flag. Tests that back up through `Repository` run one at a time in their file.
+
+**SHIPPING RULE (review B R1): backup, restore and the restore queue card switch to Rust together, behind one flag.** The run
+flag (`process_running()`) and the queue file's lock (`Store::locate`, restore/queue.rs) live only inside the Rust engine;
+Kotlin has its own (`BackupRunning.global`, RestoreQueue's per-path lock). With one side on Rust and the other on Kotlin, a
+Kotlin backup and a Rust restore run at once, and the card's Kotlin actions interleave with the engine's saves of
+`cloud-restore.json`. Never ship a build where one of the three is on Rust and another on Kotlin (or bridge both flags first).
 
 `tests/integration_roundtrip.rs` drives the whole path through the facade: setup with new keys over an empty folder, a backup
 of a three-chunk file and a small one, the visit's list, a restore of the big one onto a new phone (byte for byte) and a

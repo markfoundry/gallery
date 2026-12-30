@@ -15,8 +15,9 @@ use gcb_engine::destination::Destination;
 use gcb_engine::entry::{repo, CloudEntry};
 use gcb_engine::error::OpenWhy;
 use gcb_engine::library::visit::{LibraryHost, LibraryVisit};
-use gcb_engine::ports::{Link, LinkSource, Method, PortError, Rng, ShareDoor};
-use gcb_engine::repository::{Host, Repository};
+use gcb_engine::ports::{Call, Door, Link, LinkSource, Method, NetError, PortError, Response, Rng, ShareDoor};
+use gcb_engine::repository::{BucketDoors, Host, Repository};
+use std::sync::atomic::{AtomicBool, Ordering};
 use gcb_engine::setup::code::CloudCode;
 use gcb_engine::setup::secrets::CloudSecrets;
 use gcb_engine::share::creator::{CreateError, ShareRequest};
@@ -81,6 +82,59 @@ fn whole(v: &Value, path: &[&str]) -> i64 {
 
 /// A destination of the vectors' bucket facts, ready on this device: its key and code saved, `repo.json` and `k` beside the
 /// objects Kotlin wrote (without Kotlin's manifests), the clock at the vectors' moment.
+/// A door that says whether it was let go (cancelled).
+struct Seen {
+    inner: Arc<dyn Door>,
+    cancelled: AtomicBool,
+}
+
+impl Door for Seen {
+    fn host(&self) -> String {
+        self.inner.host()
+    }
+
+    fn bucket(&self) -> String {
+        self.inner.bucket()
+    }
+
+    fn send(&self, call: Call) -> Result<Response, NetError> {
+        self.inner.send(call)
+    }
+
+    fn now_ms(&self) -> i64 {
+        self.inner.now_ms()
+    }
+
+    fn adjust_clock(&self, server_ms: i64) {
+        self.inner.adjust_clock(server_ms)
+    }
+
+    fn cancel(&self) {
+        self.cancelled.store(true, Ordering::SeqCst);
+        self.inner.cancel();
+    }
+}
+
+/// The rig's doors, each one kept to see whether it is still open.
+struct Watched {
+    inner: Arc<dyn BucketDoors>,
+    opened: Mutex<Vec<Arc<Seen>>>,
+}
+
+impl BucketDoors for Watched {
+    fn open(&self, to: Destination, access: AccessKeys) -> Option<Arc<dyn Door>> {
+        let door = Arc::new(Seen { inner: self.inner.open(to, access)?, cancelled: AtomicBool::new(false) });
+        self.opened.lock().unwrap().push(door.clone());
+        Some(door)
+    }
+}
+
+impl Watched {
+    fn still_open(&self) -> usize {
+        self.opened.lock().unwrap().iter().filter(|d| !d.cancelled.load(Ordering::SeqCst)).count()
+    }
+}
+
 struct World {
     x: Value,
     dir: String,
@@ -88,6 +142,7 @@ struct World {
     rng: Arc<GivenRng>,
     repo: Arc<Repository>,
     visit: Arc<LibraryVisit>,
+    doors: Arc<Watched>,
 }
 
 impl World {
@@ -113,11 +168,12 @@ impl World {
         *rig.spot.0.lock().unwrap() = Some(to.clone());
         rig.clock.set(whole(&x, &["signing", "atMs"]));
         let rng = Arc::new(GivenRng::default());
+        let doors = Arc::new(Watched { inner: rig.doors.clone(), opened: Mutex::new(Vec::new()) });
         let host = Arc::new(Host {
             keep: rig.keep.clone(),
             cache: rig.cache.clone(),
             wrap: rig.wrap.clone(),
-            doors: rig.doors.clone(),
+            doors: doors.clone(),
             consent: rig.consent.clone(),
             clock: rig.clock.clone(),
             rng: rng.clone(),
@@ -128,7 +184,7 @@ impl World {
         let repo = Repository::new(host, rig.spot.clone());
         let visit = repo.library(LibraryHost { link: Arc::new(Wifi), phone: Arc::new(FakePhone::new()), ledger: Arc::new(MemLedger::default()), saved_cap: 0, private_folder: gcb_engine::library::rows::Marks::None });
         visit.screen_started();
-        World { x, dir, bucket, rng, repo, visit }
+        World { x, dir, bucket, rng, repo, visit, doors }
     }
 
     fn item(&self) -> CloudEntry {
@@ -238,4 +294,21 @@ fn no_screen_on_no_link_and_the_visit_says_why() {
         other => panic!("not refused: {other:?}"),
     }
     assert_eq!(w.bucket.requests().iter().filter(|s| s.method == Method::Put).count(), 0);
+}
+
+#[test]
+fn the_clients_a_link_opens_go_when_it_is_made_so_a_visits_links_never_pile_up_open_doors() {
+    let w = World::new();
+    w.give("tier1");
+    let run = Cancel::new();
+    w.visit.make(&w.request(Tier::Presigned, Fixed::Days7), None, None, &none, &run).expect("a link");
+    let open = w.doors.still_open();
+    let opened = w.doors.opened.lock().unwrap().len();
+    // A second link, over the same session while the first run's stop is still held: its reads client and its manifest
+    // writer's door are let go when it is made (review B S2), as Kotlin cancels them.
+    w.give("tier1");
+    w.visit.make(&w.request(Tier::Presigned, Fixed::Days7), None, None, &none, &Cancel::new()).expect("a link");
+    assert!(w.doors.opened.lock().unwrap().len() >= opened + 2, "a reads client and a writer each opened a door");
+    assert_eq!(w.doors.still_open(), open, "every door the second link opened is let go");
+    drop(run);
 }
