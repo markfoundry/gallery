@@ -8,7 +8,7 @@ sealed-bucket	Add the known answers every language is held to	vectors/**	vectors
 sealed-bucket	Add the recovery code and the backup layout	kotlin/core/src/*/kotlin/com/markfoundry/sealedbucket/vault/** kotlin/core/src/*/kotlin/com/markfoundry/sealedbucket/domain/**	cloudcore/src/*/kotlin/com/markfoundry/gallery/vault/** cloudcore/src/*/kotlin/com/markfoundry/gallery/domain/**	
 sealed-bucket	Add SigV4 and the pure network types	kotlin/core/src/*/kotlin/com/markfoundry/sealedbucket/net/**	cloudcore/src/*/kotlin/com/markfoundry/gallery/net/**	
 sealed-bucket	Add the upload engine and its contracts	kotlin/core/src/*/kotlin/com/markfoundry/sealedbucket/backup/*.kt	cloudcore/src/*/kotlin/com/markfoundry/gallery/backup/*.kt	
-sealed-bucket	Add the format layer and the bucket client	kotlin/core/src/*/kotlin/com/markfoundry/sealedbucket/backup/cloud/*.kt	cloudcore/src/*/kotlin/com/markfoundry/gallery/backup/cloud/*.kt	
+sealed-bucket	Add the format layer and the bucket client	kotlin/core/src/*/kotlin/com/markfoundry/sealedbucket/backup/cloud/*.kt kotlin/core/src/*/kotlin/com/markfoundry/sealedbucket/backup/cloud/userdata/**	cloudcore/src/*/kotlin/com/markfoundry/gallery/backup/cloud/*.kt	
 sealed-bucket	Add the cloud library	kotlin/core/src/*/kotlin/com/markfoundry/sealedbucket/backup/cloud/library/**	cloudcore/src/*/kotlin/com/markfoundry/gallery/backup/cloud/library/**	
 sealed-bucket	Add the restore engine and its queue	kotlin/core/src/*/kotlin/com/markfoundry/sealedbucket/backup/cloud/restore/**	cloudcore/src/*/kotlin/com/markfoundry/gallery/backup/cloud/restore/**	
 sealed-bucket	Add the share core	kotlin/core/src/*/kotlin/com/markfoundry/sealedbucket/backup/cloud/share/**	cloudcore/src/*/kotlin/com/markfoundry/gallery/backup/cloud/share/**	
