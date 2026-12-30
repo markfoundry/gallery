@@ -91,7 +91,7 @@ class UploadMemoryTest {
 
     @Test
     fun theBandThatNarrowedBeforeNoLongerDoes() {
-        // Swap over 85% with under three lines (2,340 MB) narrowed until 30 Dec; a third of the speed went to it on a phone that was short of nothing.
+        // Swap over 85% with under three lines (2,340 MB) narrowed until 30 Dec: 1.35 MB/s at one upload against 2.0 to 2.2 at two or three, on a phone that was short of nothing.
         assertFalse(MemoryPolicy.swapSqueezed(s24(2_339, 86)))
         assertFalse(MemoryPolicy.swapSqueezed(s24(1_500, 89)))
         assertFalse(MemoryPolicy.swapSqueezed(s24(1_600, 97)))
@@ -100,7 +100,8 @@ class UploadMemoryTest {
 
     @Test
     fun theS24sNumbersOfThirtyDecemberNeverNarrowTheUploads() {
-        // The log of 30 Dec: swap 83 to 89% all day, 1,557 to 1,995 MB available, the limit flipping 3 to 1 and back around 85%.
+        // The evening run of 30 Dec, where the limit flipped 3 to 1 and back around 85%: swap 83 to 89%, 1,557 to 1,995 MB available. (Earlier that day
+        // swap was 90 to 99%; see the next test for the reading that still narrows.)
         val judges = MemoryJudges()
         for (swap in 83..89) {
             for (avail in listOf(1_557L, 1_559L, 1_560L, 1_700L, 1_995L)) {
@@ -111,6 +112,15 @@ class UploadMemoryTest {
                 assertNotEquals("uploads at $avail MB, swap $swap%", MemoryPressure.CRITICAL, reading.light)
             }
         }
+    }
+
+    @Test
+    fun theReadingOfThatEveningWithSwapFullAndUnderTwoLinesStillNarrows() {
+        // 23:41 on 30 Dec: swap 96%, 1,307 MB available. Under two lines with swap over 90%: one upload at a time, and no pause.
+        val sample = s24(1_307, 96)
+        assertTrue(MemoryPolicy.swapSqueezed(sample))
+        assertTrue(MemoryJudges().judge(sample).swapSqueezed)
+        assertNotEquals(MemoryPressure.CRITICAL, MemoryPolicy.pressure(sample, rule = MemoryRule.LIGHT))
     }
 
     @Test

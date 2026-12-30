@@ -83,7 +83,7 @@ class BackupMemoryTest {
 
     @Test
     fun theS24sNumbersOfThirtyDecemberKeepEveryUploadLane() {
-        // 30 Dec: swap 83 to 89%, 1,557 to 1,995 MB available. The old band (over 85%, under three lines) flipped the limit 3 to 1 all evening.
+        // The evening run of 30 Dec: swap 83 to 89%, 1,557 to 1,995 MB available where the old band (over 85%, under three lines) flipped the limit 3 to 1.
         for (swap in 83..89) {
             for (avail in listOf(1_557L, 1_559L, 1_560L, 1_700L, 1_995L)) {
                 phone(s24(avail, swap))
@@ -106,6 +106,9 @@ class BackupMemoryTest {
         assertEquals(1, PacerPause.uploadsAllowed(device))
         phone(s24(1_560, 91))
         assertEquals(UPLOADS_USUALLY, PacerPause.uploadsAllowed(device))
+        phone(s24(1_307, 96))
+        assertEquals("23:41 on 30 Dec: swap full and under two lines still takes one at a time", 1, PacerPause.uploadsAllowed(device))
+        assertFalse(deferred(auto))
     }
 
     @Test

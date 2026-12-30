@@ -54,12 +54,23 @@ object MemoryPolicy {
 
     /**
      * The numbers a memory pause was decided on, for the log: what is available, Android's own low-memory threshold, the line the policy
-     * measures against ([criticalLine]), swap in use as a percentage, the system's flag, and the last trim level Android sent (0 for none): a pause
+     * measures against ([criticalLine]), swap in use as a percentage ([swapPercent]), the system's flag, and the last trim level Android sent (0 for none): a pause
      * can come from a trim alone, with every number above healthy. Counts only.
      */
     fun describe(sample: MemorySample, trimLevel: Int = 0): String =
         "availMb=${mb(sample.availBytes)} thresholdMb=${mb(sample.thresholdBytes)} lineMb=${mb(criticalLine(sample))} " +
-            "swapUsedPct=${(swapUsed(sample) * 100).toInt()} systemLow=${if (sample.lowMemory) "yes" else "no"} trimLevel=$trimLevel"
+            "swapUsedPct=${swapPercent(sample)} systemLow=${if (sample.lowMemory) "yes" else "no"} trimLevel=$trimLevel"
+
+    /**
+     * Swap in use for the log, to a tenth of a percent and rounded up: the rules ask "over 90%" and "over 85%", and a number cut short said 90 for
+     * 90.4 on a line that says the uploads were narrowed for it. Rounded up, what is over a line reads as over it, and what is not does not.
+     */
+    private fun swapPercent(sample: MemorySample): String {
+        if (sample.swapTotalBytes < SWAP_MIN_BYTES) return "0.0"
+        val used = (sample.swapTotalBytes - sample.swapFreeBytes).coerceIn(0, sample.swapTotalBytes)
+        val tenths = (used / 1024 * 1000 + sample.swapTotalBytes / 1024 - 1) / (sample.swapTotalBytes / 1024)
+        return "${tenths / 10}.${tenths % 10}"
+    }
 
     /** What a log line says in place of the numbers when the last read of the memory failed: the last good sample is older than the line. */
     const val UNREADABLE = "memory=unreadable"
@@ -84,7 +95,7 @@ object MemoryPolicy {
     /**
      * Swap is full (over 90%) with less than twice the critical line available: the band in which swap pauses a [MemoryRule.SCAN]. Light work goes
      * on, with fewer uploads at once, while it lasts. The scan rule's wider band (over 85%, under three lines) narrowed uploads too until the S24
-     * spent two thirds of an evening at one upload with nothing short: one upload is a third slower than three.
+     * spent about 80% of an evening's run at one upload with nothing short: 1.35 MB/s against 2.0 to 2.2 for two or three.
      */
     fun swapSqueezed(sample: MemorySample): Boolean = swapUsed(sample) > SWAP_FULL && sample.availBytes < criticalLine(sample) * 2
 
