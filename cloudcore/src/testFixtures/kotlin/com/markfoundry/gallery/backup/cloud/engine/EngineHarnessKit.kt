@@ -47,14 +47,18 @@ object EngineHarnessKit {
 
     /** The time of the process's first call into the library (load, checksums, the callback tables), then of a second call. */
     fun firstUse(): List<String> {
+        val before = loaded()
         val t0 = System.nanoTime()
         Cancel()
         val first = (System.nanoTime() - t0) / 1e6
         val t1 = System.nanoTime()
         Cancel()
         val second = (System.nanoTime() - t1) / 1e6
-        return listOf("first use: %.1f ms (a second call %.3f ms)".format(first, second))
+        return listOf("first use: %.1f ms (a second call %.3f ms), the library mapped before it: %s".format(first, second, before))
     }
+
+    /** Whether this process has the library mapped already (`/proc/self/maps`, on Linux and Android): "unknown" where there is none. */
+    private fun loaded(): String = File("/proc/self/maps").takeIf { it.isFile }?.let { maps -> maps.useLines { lines -> lines.any { "libgcb_ffi" in it }.toString() } } ?: "unknown"
 
     /** A setup and one run of one file into [dir] (emptied first), then what the bucket holds and the cost of a callback. */
     fun roundtrip(dir: File, log: CoreLog): List<String> {
