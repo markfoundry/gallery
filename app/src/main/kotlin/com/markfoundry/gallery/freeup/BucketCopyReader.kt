@@ -32,8 +32,11 @@ interface BucketSession {
     /** The copy at [objectPath] (`o/<id>`) of a file of [size] bytes (guards 3, 5 and 6 of section 12.1). */
     fun verify(objectPath: String, size: Long): BucketRead
 
-    /** The look before a move and after it: the new segments read, then a `HEAD` of each object with the exact length its size makes. */
+    /** The look before a move: the new segments read, then a `HEAD` of each object with the exact length its size makes. */
     fun look(expected: Map<String, Fingerprint>): Map<String, CopyLook>
+
+    /** The look after a move: a `HEAD` of each object whatever the list says (gone or changed is proved by it alone), the list for "there". */
+    fun lookAfter(expected: Map<String, Fingerprint>): Map<String, CopyLook>
 
     /** The phone is still on an unmetered network (the check uses no other). */
     fun unmetered(): Boolean
@@ -73,6 +76,12 @@ class BucketCopyReader(override val destination: FreeUpDestination, private val 
     override fun lookHashed(copies: Map<String, Fingerprint>): Map<String, CopyLook> {
         if (!session.unmetered()) throw TargetUnavailable("not on an unmetered network")
         val looks = session.look(copies)
+        return copies.keys.associateWith { looks[it] ?: CopyLook.NOT_CHECKED }
+    }
+
+    override fun lookHashedAfter(copies: Map<String, Fingerprint>): Map<String, CopyLook> {
+        if (!session.unmetered()) return copies.mapValues { CopyLook.NOT_CHECKED }
+        val looks = session.lookAfter(copies)
         return copies.keys.associateWith { looks[it] ?: CopyLook.NOT_CHECKED }
     }
 

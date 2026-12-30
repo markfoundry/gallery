@@ -97,7 +97,9 @@ class FreeUpWorker(context: Context, params: WorkerParameters) : CoroutineWorker
         val copies: CopyReader = if (!dest.isBucket) {
             DriveCopies.reader(app, dest)
         } else {
-            when (val opened = BucketCopies.open(app, dest, choice.candidates.map { it.record.destPath }.toSet())) {
+            // Its photos in Trash with no look after their move are looked at by this session too (AfterMoveLook): their copies are wanted.
+            val inTrash = AfterMoveLook.pending(service.store.of(dest.target)).map { it.destPath }
+            when (val opened = BucketCopies.open(app, dest, (choice.candidates.map { it.record.destPath } + inTrash).toSet())) {
                 is BucketCopies.Opened.Refused -> {
                     Log.i(TAG, "doWork: the bucket cannot be checked, ${opened.refusal}")
                     return@withContext Result.success(FreeUpScheduler.ended(CheckEnd.REFUSED, opened.refusal))
@@ -107,7 +109,7 @@ class FreeUpWorker(context: Context, params: WorkerParameters) : CoroutineWorker
         }
         val checker = FreeUpChecker(service.store, service.local, copies, FreeUpRunning.global)
         val result = try {
-            check(checker, choice, job, stop, hold, updates, notifier, foreground)
+            check(checker, choice, job, stop, hold, updates, notifier, foreground).also { lookAfterMoves(service.store, copies) }
         } finally {
             (copies as? AutoCloseable)?.close()
         }
@@ -126,6 +128,22 @@ class FreeUpWorker(context: Context, params: WorkerParameters) : CoroutineWorker
             // Paused by the phone, stopped by Android's limits or held by a backup: it goes on by itself.
             result.end == CheckEnd.PAUSED || result.end == CheckEnd.BACKUP_RUNNING || (result.end == CheckEnd.STOPPED && systemStop) -> Result.retry()
             else -> Result.success(FreeUpScheduler.ended(result.end, null))
+        }
+    }
+
+    /**
+     * A bucket's photos in Trash whose copy has not been looked at since their move (no network then, a late Allow, a kill): looked at with
+     * this check's session, under the engine's hold so no move writes them meanwhile. Busy, or the list full: next time.
+     */
+    private fun lookAfterMoves(store: FreeUpStore, copies: CopyReader) {
+        if (!copies.destination.isBucket || !FreeUpRunning.global.tryEnter()) return
+        try {
+            val count = AfterMoveLook.run(store, copies)
+            if (count.gone + count.there + count.pending > 0) Log.i(TAG, "lookAfterMoves: gone ${count.gone}, there ${count.there}, still not looked at ${count.pending}")
+        } catch (e: FreeUpStoreFull) {
+            Log.w(TAG, "lookAfterMoves: the free-up list could not be written")
+        } finally {
+            FreeUpRunning.global.exit()
         }
     }
 

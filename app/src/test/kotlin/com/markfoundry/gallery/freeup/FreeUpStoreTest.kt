@@ -26,7 +26,7 @@ class FreeUpStoreTest {
     @Test
     fun everyFieldComesBackAfterARestartAndAfterCompaction() {
         val store = storeIn(tmp.root)
-        val a = rec(1, FreeUpState.VERIFIED, "ab").copy(batch = "m1/0", sentAt = 3, trashedAt = 4, expiresSec = 9, freedAt = 7, volume = "external_primary", groupSize = 2, destName = "Stick", firstSentAt = 2)
+        val a = rec(1, FreeUpState.VERIFIED, "ab").copy(batch = "m1/0", sentAt = 3, trashedAt = 4, expiresSec = 9, freedAt = 7, volume = "external_primary", groupSize = 2, destName = "Stick", firstSentAt = 2, lookedAfter = true)
         val b = rec(102, FreeUpState.NO_MATCH)
         store.put(listOf(a, b))
         assertEquals(listOf(a, b), storeIn(tmp.root).all())
@@ -150,6 +150,25 @@ class FreeUpStoreTest {
         assertEquals("", back.volume)
         assertEquals(0, back.groupSize)
         assertEquals("", back.destName) // from before the drive's name was kept: kept, with no name
+    }
+
+    @Test
+    fun aRecordFromBeforeTheLookAfterAMoveWasKeptHasHadNoneAndADrivesCountsAsNothingToLookAt() {
+        val store = storeIn(tmp.root)
+        // A drive's record in Trash from Release 15, and a bucket's of the same shape.
+        val drive = FreeUpStore.encode(rec(3, FreeUpState.IN_TRASH)).apply { remove("lookedAfter") }
+        val bucket = FreeUpStore.encode(rec(4, FreeUpState.IN_TRASH).copy(target = FakeBucketSession.DEST.target, batch = "m1/0")).apply { remove("lookedAfter") }
+        store.dir.mkdirs()
+        File(store.dir, FreeUpStore.JOURNAL).writeText(listOf(drive, bucket).joinToString("") { JSONObject().put("v", 1).put("op", "put").put("r", it).toString() + "\n" })
+        val all = storeIn(tmp.root).all()
+        assertEquals(2, all.size)
+        assertTrue(all.none { it.lookedAfter })
+        // Only the bucket's is one to look at: the drive's has no look after its move, and its page still says how to delete.
+        assertEquals(listOf(4L), AfterMoveLook.pending(all).map { it.mediaId })
+        assertEquals(0, FreeUpCounts.summary(all.filter { it.mediaId == 3L }, dest, FakeClock.NOW).notLookedAfter)
+        // The bucket's is said whatever the backup goes to now.
+        assertEquals(1, FreeUpCounts.summary(all, dest, FakeClock.NOW).notLookedAfter)
+        assertEquals(1, FreeUpCounts.summary(all, null, FakeClock.NOW).notLookedAfter)
     }
 
     @Test

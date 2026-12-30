@@ -315,6 +315,8 @@ class FakeBucketSession : BucketSession {
     var closed = false
     val verifies = mutableListOf<String>()
     val looks = mutableListOf<Map<String, Fingerprint>>()
+    val afterLooks = mutableListOf<Map<String, Fingerprint>>()
+    val lookAfterAnswers = HashMap<String, CopyLook>()
 
     /** Runs once at the next look, before it answers: something that happens in the bucket meanwhile. */
     var onLook: (() -> Unit)? = null
@@ -336,6 +338,19 @@ class FakeBucketSession : BucketSession {
         looks += expected
         return expected.mapValues { (p, want) ->
             lookAnswers[p] ?: when {
+                copies[p] == null -> CopyLook.MISSING
+                Fingerprint.of(ByteArrayInputStream(copies.getValue(p))) != want -> CopyLook.OTHER_SIZE
+                else -> CopyLook.THERE
+            }
+        }
+    }
+
+    /** As the real one: what each `HEAD` proves (gone, changed), whatever [lookAnswers] says of the list; nothing when it cannot be made. */
+    override fun lookAfter(expected: Map<String, Fingerprint>): Map<String, CopyLook> {
+        afterLooks += expected
+        if (metered || closed) return expected.mapValues { CopyLook.NOT_CHECKED }
+        return expected.mapValues { (p, want) ->
+            lookAfterAnswers[p] ?: when {
                 copies[p] == null -> CopyLook.MISSING
                 Fingerprint.of(ByteArrayInputStream(copies.getValue(p))) != want -> CopyLook.OTHER_SIZE
                 else -> CopyLook.THERE

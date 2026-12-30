@@ -39,6 +39,12 @@ interface CopyReader {
  */
 interface HashedLook {
     fun lookHashed(copies: Map<String, Fingerprint>): Map<String, CopyLook>
+
+    /**
+     * The look after the photos reached Trash, which never throws and is never silent: what it can prove of each copy now (gone, changed,
+     * there), and [CopyLook.NOT_CHECKED] only where it could not look at all (no unmetered network, the bucket did not answer).
+     */
+    fun lookHashedAfter(copies: Map<String, Fingerprint>): Map<String, CopyLook>
 }
 
 /** What [CopyReader.read] found. Only [Read] can make an item verified, and only when [Read.print] equals the original's. */

@@ -117,7 +117,9 @@ data class FreeUpDestination(val target: String, val stamp: String, val treeUri:
  * it was kept, which never moves as part of a group). [destName] is the drive's name as the backup showed it at the check (the Freed
  * up list says where each copy is, after a drive change too); "" for a record from before it was kept. Shown, never logged.
  * [firstSentAt] is when its last request was first written, before it went out ([sentAt] is taken again once it is out): a late
- * Allow's window starts there (0 for a record from before it was kept: [sentAt] then).
+ * Allow's window starts there (0 for a record from before it was kept: [sentAt] then). [lookedAfter]: a bucket's only (docs/CLOUD_DELETE.md 12.1,
+ * guard 6): its copy was looked at after the photo reached Trash and was there. False until then (and for every drive record, which has no
+ * such look): a bucket's photo in Trash with it false is looked at again by the next session ([AfterMoveLook]) and said as not looked at.
  */
 data class FreeUpRecord(
     val target: String,
@@ -149,7 +151,11 @@ data class FreeUpRecord(
     val groupSize: Int = 0,
     val destName: String = "",
     val firstSentAt: Long = 0,
+    val lookedAfter: Boolean = false,
 ) {
+    /** Checked against a bucket (its target is a cloud one): only such a record has a look after its move ([lookedAfter]). */
+    val ofBucket: Boolean get() = target.startsWith(FreeUpDestination.BUCKET_PREFIX)
+
     /** A Trash request was sent for it once: if it is ever found in Trash, its bytes there decide whether it is ours. */
     val askedOnce: Boolean get() = sentAt > 0
 

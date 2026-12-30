@@ -299,9 +299,13 @@ data class FreeUpSummary(
     val freed: Int = 0,
     val freedBytes: Long = 0,
     val left: Int = 0,
-    /** A bucket only: photos in Trash whose copy was gone from the bucket after their move ([FreeUpMover.isGoneBatch]), and their batches. */
+    /**
+     * A bucket only, whatever the backup goes to now: photos in Trash whose copy was gone from the bucket after their move
+     * ([FreeUpMover.isGoneBatch]), and their batches; and photos in Trash whose copy has not been looked at since ([AfterMoveLook]).
+     */
     val copyGone: Int = 0,
     val goneBatches: List<String> = emptyList(),
+    val notLookedAfter: Int = 0,
 )
 
 /**
@@ -380,7 +384,10 @@ data class MoveProgress(val moved: Int, val total: Int)
  * Allow landed between the rules' read of the library and the gate, their bytes in Trash the checked ones (in Trash now, not in
  * [moved]); rare, as the rules leave out what is in Trash already. [copyGone] (a bucket only): moved, and the look after the move
  * found their copies gone or changed in the bucket (an erase on another device in between); they are in [moved] and in Trash, and
- * "Put them back" with [goneBatch] takes exactly those out again.
+ * "Put them back" with [goneBatch] takes exactly those out again (one an earlier move left is filed under that move's own). [notLookedAfter]
+ * (a bucket only): photos in Trash whose copy could not be looked at after their move (no unmetered network, the bucket did not
+ * answer): the page says so and does not invite a delete. [expired]: their check was over 24 hours old by the time Android was to be
+ * asked, so they were not moved and need a new check (not in [notMoved], which stay checked).
  */
 data class MoveResult(
     val end: MoveEnd,
@@ -399,6 +406,8 @@ data class MoveResult(
     val landedEarlier: Int = 0,
     val copyGone: Int = 0,
     val goneBatch: String = "",
+    val notLookedAfter: Int = 0,
+    val expired: Int = 0,
 )
 
 /**

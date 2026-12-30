@@ -124,15 +124,20 @@ object BucketCopies {
             BucketCopy.NotChecked -> BucketRead.NotChecked
         }
 
-        override fun look(expected: Map<String, Fingerprint>): Map<String, CopyLook> =
-            check.look(expected.mapValues { (_, f) -> BucketCopy.Whole(f.size, f.sha256) }).mapValues { (_, l) ->
-                when (l) {
-                    BucketLook.THERE -> CopyLook.THERE
-                    BucketLook.MISSING -> CopyLook.MISSING
-                    BucketLook.OTHER_SIZE -> CopyLook.OTHER_SIZE
-                    BucketLook.NOT_CHECKED -> CopyLook.NOT_CHECKED
-                }
+        override fun look(expected: Map<String, Fingerprint>): Map<String, CopyLook> = copyLooks(check.look(wholes(expected)))
+
+        override fun lookAfter(expected: Map<String, Fingerprint>): Map<String, CopyLook> = copyLooks(check.lookAfter(wholes(expected)))
+
+        private fun wholes(expected: Map<String, Fingerprint>) = expected.mapValues { (_, f) -> BucketCopy.Whole(f.size, f.sha256) }
+
+        private fun copyLooks(looks: Map<String, BucketLook>): Map<String, CopyLook> = looks.mapValues { (_, l) ->
+            when (l) {
+                BucketLook.THERE -> CopyLook.THERE
+                BucketLook.MISSING -> CopyLook.MISSING
+                BucketLook.OTHER_SIZE -> CopyLook.OTHER_SIZE
+                BucketLook.NOT_CHECKED -> CopyLook.NOT_CHECKED
             }
+        }
 
         override fun unmetered(): Boolean = unmeteredNow()
 
