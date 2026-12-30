@@ -146,6 +146,32 @@ class BucketMoverTest {
     }
 
     @Test
+    fun guard6_lookAgainLooksAtThisBucketsOwnAndCountsTheRestAsElsewhereWithoutVouching() {
+        checked(1L..3L)
+        requests.onAsk = { session.metered = true }
+        move()
+        session.metered = false
+        // One moved against another key of this bucket: not this session's to speak for.
+        store.put(listOf(store.get(dest.target, 3)!!.copy(stamp = "another-key")))
+        session.copies.remove(path(1))
+        val asked = mutableListOf<Set<String>>()
+        // No session could be opened: nothing is written, and nothing is said of them.
+        assertEquals(null, runBlocking { AfterMoveLook.again(store, dest) { asked += it; null } })
+        assertEquals(3, FreeUpCounts.summary(store.all(), dest, clock.t).notLookedAfter)
+        val r = runBlocking { AfterMoveLook.again(store, dest) { asked += it; AfterMoveLook.run(store, BucketCopyReader(dest, session)) } }
+        assertEquals(AfterLookCount(gone = 1, there = 1, pending = 0, elsewhere = 1), r)
+        assertEquals(listOf(setOf(path(1), path(2)), setOf(path(1), path(2))), asked)
+        assertTrue(FreeUpMover.isGoneBatch(store.get(dest.target, 1)!!.batch))
+        assertFalse(store.get(dest.target, 3)!!.lookedAfter)
+        // The backup goes to a drive now: none can be looked at, and no session is asked for.
+        asked.clear()
+        val drive = FreeUpDestination(target = "saf:tree", stamp = "vol:1", treeUri = "tree", name = "Stick", volumeId = "1")
+        assertEquals(AfterLookCount(elsewhere = 1), runBlocking { AfterMoveLook.again(store, drive) { asked += it; AfterLookCount() } })
+        assertEquals(AfterLookCount(elsewhere = 1), runBlocking { AfterMoveLook.again(store, null) { asked += it; AfterLookCount() } })
+        assertTrue(asked.isEmpty())
+    }
+
+    @Test
     fun guard6_aCopyGoneOrALostNetworkRightBeforeTheDialogKeepsItsPhoto() {
         checked(1L..3L)
         // After the look before the batch and the photos' second read, right before Android is asked: one erased.

@@ -2,8 +2,11 @@ package com.markfoundry.gallery.freeup
 
 import com.markfoundry.gallery.actions.Fingerprint
 
-/** What [AfterMoveLook.run] did: [gone] filed under their move's "gone" batch, [there] marked looked at, [pending] still not looked at. */
-data class AfterLookCount(val gone: Int = 0, val there: Int = 0, val pending: Int = 0)
+/**
+ * What [AfterMoveLook.run] did: [gone] filed under their move's "gone" batch, [there] marked looked at, [pending] still not looked at.
+ * [elsewhere] ([AfterMoveLook.again] only): not looked at because their bucket, or its key, is not the one the backup goes to now.
+ */
+data class AfterLookCount(val gone: Int = 0, val there: Int = 0, val pending: Int = 0, val elsewhere: Int = 0)
 
 /**
  * The look after a move (docs/CLOUD_DELETE.md 12.1, guard 6), never silent: every photo of a bucket in Trash whose copy has not been
@@ -36,5 +39,19 @@ object AfterMoveLook {
         val there = mine.filter { looks[it.destPath] == CopyLook.THERE }
         store.put(gone.map { it.copy(batch = FreeUpMover.goneBatchOf(moveOf(it.batch, moveId)), lookedAfter = true) } + there.map { it.copy(lookedAfter = true) })
         return AfterLookCount(gone = gone.size, there = there.size, pending = all.size - gone.size - there.size)
+    }
+
+    /**
+     * "Look again" ([FreeUpEngine.lookAfterMoves]): every pending photo, whatever bucket it was moved against. Those of [dest] (its bucket
+     * and key) are looked at by [look], over a session opened for their paths that runs [run] (null when none could be opened now: then
+     * nothing is said of them); the others cannot be looked at from here and are counted as [AfterLookCount.elsewhere].
+     */
+    suspend fun again(store: FreeUpStore, dest: FreeUpDestination?, look: suspend (Set<String>) -> AfterLookCount?): AfterLookCount? {
+        val all = pending(store.all())
+        val here = all.filter { dest != null && dest.isBucket && it.target == dest.target && it.stamp == dest.stamp }
+        val elsewhere = all.size - here.size
+        if (here.isEmpty()) return AfterLookCount(elsewhere = elsewhere)
+        val found = look(here.map { it.destPath }.toSet()) ?: return null
+        return AfterLookCount(gone = found.gone, there = found.there, pending = here.size - found.gone - found.there, elsewhere = elsewhere)
     }
 }

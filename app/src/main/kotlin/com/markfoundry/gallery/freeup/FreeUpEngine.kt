@@ -485,6 +485,13 @@ interface FreeUpEngine {
     suspend fun putBack(requests: TrashRequests, batch: String): PutBackResult
 
     /**
+     * "Look again": a bucket's photos in Trash whose copy has not been looked at since their move ([AfterMoveLook]), looked at now over a
+     * session of their own (nothing else need be checked). Null when no look could be made (busy, no unmetered network, the bucket
+     * refused or is not the backup's now). Reads only.
+     */
+    suspend fun lookAfterMoves(): AfterLookCount? = null
+
+    /**
      * Settles what a kill or a late answer left (design 3.3): from MediaStore and the bytes, never by sending a Trash request. With
      * [requests], an item whose bytes in Trash were not the checked ones is put back (Android's Restore dialog may show: say why
      * first, [FreeUpTrashText.changedAtStart]). With null it only settles: no request, no dialog, so a screen may call it on every
