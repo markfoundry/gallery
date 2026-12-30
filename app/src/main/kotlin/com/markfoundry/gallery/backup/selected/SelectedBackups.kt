@@ -126,6 +126,18 @@ object SelectedBackups {
     /** The destination [target] is forgotten ("Stop using"): so is everything that waited or failed for it, and what its finished requests kept. Blocking. */
     fun forgetDestination(context: Context, target: String) = store(context).forget(target)
 
+    /**
+     * The backup's destination was changed (a drive chosen, a bucket set up, "Stop using"): the selections of any other destination can no longer
+     * run and go now, with their file names and that destination's address, not at the next selection. Blocking.
+     */
+    internal fun destinationChanged(context: Context) {
+        val app = context.applicationContext
+        store(app).keepOnly(BackupScheduler.destinationOf(BackupStores.config(app).flow.value) ?: NO_DESTINATION)
+    }
+
+    /** No destination has this id: keeping only its selections keeps none. */
+    private const val NO_DESTINATION = ""
+
     /** Stop was pressed (the page's, the notification's): the set of the destination chosen now waits for "Back up" on its card. Blocking. */
     fun stopped(context: Context) {
         val app = context.applicationContext

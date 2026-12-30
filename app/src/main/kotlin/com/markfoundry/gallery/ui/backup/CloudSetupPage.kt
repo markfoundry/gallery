@@ -69,6 +69,7 @@ import com.markfoundry.gallery.backup.cloud.CloudSetupFlow
 import com.markfoundry.gallery.backup.cloud.CloudStores
 import com.markfoundry.gallery.backup.cloud.RestoreDidNotStop
 import com.markfoundry.gallery.backup.cloud.restore.RestoreScheduler
+import com.markfoundry.gallery.backup.selected.SelectedBackups
 import com.markfoundry.gallery.domain.CloudConfig
 import com.markfoundry.gallery.domain.CloudProvider
 import com.markfoundry.gallery.ui.albums.PushedTopBar
@@ -112,6 +113,7 @@ internal fun CloudSetupPage(initial: CloudConfig, onClose: () -> Unit, onDone: (
             setupFor = { consent -> CloudSession.setup(context, consent) },
             forgetLocal = { CloudStores.forgetLocal(context) },
             forgetLedger = { id -> CloudStores.forgetLedger(context, id) },
+            forgetSelections = { id -> SelectedBackups.forgetDestination(context, id) },
             // A restore from the bucket stops first: it holds the flag the backup's stop waits for (30 s for nothing otherwise). One that did not
             // stop ends the setup before anything is kept or stopped, with its own words (RestoreDidNotStop), so no key is saved under a run that is
             // still writing.

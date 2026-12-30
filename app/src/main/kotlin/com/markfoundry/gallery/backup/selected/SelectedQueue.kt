@@ -106,8 +106,15 @@ internal object SelectedWork {
     class Misses {
         private val count = AtomicInteger()
 
-        /** A read failed: how many failed before it, in a row. */
-        fun missed(): Int = count.getAndIncrement()
+        /**
+         * A read failed. True: try again later (at most [max] times in a row). False: give up, and the count starts again, so the next piece of
+         * work has its own tries.
+         */
+        fun tryAgain(max: Int): Boolean {
+            if (count.incrementAndGet() <= max) return true
+            count.set(0)
+            return false
+        }
 
         fun read() = count.set(0)
     }

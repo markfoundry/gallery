@@ -152,8 +152,8 @@ class BackupWorker(context: Context, params: WorkerParameters) : CoroutineWorker
         val items = (MediaSource.read(app) as? MediaRead.Items)?.items
         if (items == null) {
             // A selection's work counts its own failed reads: its attempt count also grows with every wait behind a run.
-            val tries = if (picked != null) SelectedWork.libraryMisses.missed() else runAttemptCount
-            if (tries < MAX_LIBRARY_TRIES) {
+            val again = if (picked != null) SelectedWork.libraryMisses.tryAgain(MAX_LIBRARY_TRIES) else runAttemptCount < MAX_LIBRARY_TRIES
+            if (again) {
                 Log.w(TAG, "doWork: the library could not be read, retrying later, attempt=$runAttemptCount")
                 return Result.retry()
             }
@@ -560,6 +560,8 @@ object BackupScheduler {
         val wm = WorkManager.getInstance(context.applicationContext)
         retryGate.cancelling { wm.cancelUniqueWork(UNIQUE_RETRY) }.result.get()
         for (kind in listOf(SelectedWork.WIFI, SelectedWork.MOBILE)) wm.cancelUniqueWork(selectedRetry(kind)).result.get()
+        // The selections of a destination that is no longer chosen go with it, now: their list names files and that place.
+        SelectedBackups.destinationChanged(context)
     }
 
     /** What a run waits for before it starts: a drive's run only a battery that is not low (automatic); the cloud's also an unmetered network, and the charger when asked. */

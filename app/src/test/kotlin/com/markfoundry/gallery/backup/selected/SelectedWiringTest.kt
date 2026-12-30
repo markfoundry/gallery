@@ -105,8 +105,8 @@ class SelectedWiringTest {
     @Test
     fun aSelectionCountsItsOwnFailedReadsOfTheLibraryNotItsWaitsBehindARun() {
         val read = runBackup.substringAfter("if (items == null) {").substringBefore("val vaultDir")
-        assertTrue(read.contains("val tries = if (picked != null) SelectedWork.libraryMisses.missed() else runAttemptCount"))
-        assertTrue(read.contains("if (tries < MAX_LIBRARY_TRIES)"))
+        assertTrue(read.contains("val again = if (picked != null) SelectedWork.libraryMisses.tryAgain(MAX_LIBRARY_TRIES) else runAttemptCount < MAX_LIBRARY_TRIES"))
+        assertTrue(read.contains("if (again) {"))
         assertTrue("a good read starts the count again", read.contains("if (picked != null) SelectedWork.libraryMisses.read()"))
     }
 
@@ -124,11 +124,31 @@ class SelectedWiringTest {
     @Test
     fun stopUsingADestinationForgetsItsSelections() {
         val forget = code("backup/cloud/CloudStores.kt").substringAfter("fun forgetNow(context: Context, targetId: String?)").substringBefore("\n    }\n")
-        assertTrue("a bucket's, once its key and files are gone", forget.substringAfter("clearLocal(app)").contains("targetId?.let { SelectedBackups.forgetDestination(app, it) }"))
+        val gone = forget.indexOf("targetId?.let { SelectedBackups.forgetDestination(app, it) }")
+        assertTrue("a bucket's, after its ledger rows", gone > forget.indexOf("BackupStores.ledger(app).clear(it)"))
+        assertTrue("and before its key and its journal: a kill in between leaves no file marked as sent without a journal", gone < forget.indexOf("forgetKeys()") && gone < forget.indexOf("clearLocal(app)"))
+        assertTrue("a setup of the same place tells the set too", code("ui/backup/CloudSetupPage.kt").contains("forgetSelections = { id -> SelectedBackups.forgetDestination(context, id) }"))
         val page = code("ui/backup/BackupEntry.kt")
         assertTrue(page.contains("val oldTarget = targetId"))
         assertTrue("a drive's", page.substringAfter("configState?.update { it.withoutDestination() }").substringBefore("BackupOutcomes.consumed(context)").contains("if (oldTarget != null) withContext(Dispatchers.IO) { SelectedBackups.forgetDestination(context, oldTarget) }"))
         assertTrue(code("backup/selected/SelectedBackups.kt").contains("fun forgetDestination(context: Context, target: String) = store(context).forget(target)"))
+    }
+
+    @Test
+    fun aChangedDestinationDropsTheOldOnesSelectionsAtOnce() {
+        val cancel = scheduler.substringAfter("fun cancelRetries(").substringBefore("\n    }\n")
+        assertTrue("every change of destination ends here, after the change", cancel.contains("SelectedBackups.destinationChanged(context)"))
+        val changed = code("backup/selected/SelectedBackups.kt").substringAfter("fun destinationChanged(context: Context) {").substringBefore("\n    }\n")
+        assertTrue(changed.contains("store(app).keepOnly(BackupScheduler.destinationOf(BackupStores.config(app).flow.value) ?: NO_DESTINATION)"))
+        assertTrue("a drive chosen", code("ui/backup/BackupEntry.kt").substringAfter("store.update { it.withDestination(chosen, name) }").take(120).contains("BackupScheduler.cancelRetries(context)"))
+        assertTrue("a bucket set up", code("backup/cloud/CloudStores.kt").substringAfter("backup.update { it.withCloud(").take(400).contains("BackupScheduler.cancelRetries(app)"))
+    }
+
+    @Test
+    fun stopWritesOneLineOnTheThreadThatPressedIt() {
+        val store = code("backup/selected/SelectedStore.kt")
+        assertTrue(store.contains("change(JSONObject().put(EVENT, STOP).put(TARGET, target), light = true) { it.stopped(target) }"))
+        assertTrue(store.contains("if (rewrite || (written && !light && lines >= compactEvery)) compact()"))
     }
 
     @Test

@@ -1,6 +1,5 @@
 package com.markfoundry.gallery.backup.cloud
 
-import com.markfoundry.gallery.backup.selected.SelectedBackups
 import android.content.Context
 import android.content.ContentResolver
 import android.graphics.Bitmap
@@ -15,6 +14,7 @@ import com.markfoundry.gallery.backup.MediaStoreReader
 import com.markfoundry.gallery.backup.cloud.library.DeviceLink
 import com.markfoundry.gallery.backup.cloud.restore.AndroidRestorePhone
 import com.markfoundry.gallery.backup.cloud.restore.RestoreScheduler
+import com.markfoundry.gallery.backup.selected.SelectedBackups
 import com.markfoundry.gallery.data.JsonFileState
 import com.markfoundry.gallery.data.PrivateFoldersStore
 import com.markfoundry.gallery.data.drive.DriveGrants
@@ -133,10 +133,11 @@ object CloudStores {
         } catch (e: LedgerFull) {
             return ForgetEnd.NO_ROOM
         }
+        // The selections that waited for this bucket go with its rows, before its journal does (clearLocal): a kill in between must not leave files
+        // marked as sent with no journal, which would read as "listed" if the same place is set up later.
+        targetId?.let { SelectedBackups.forgetDestination(app, it) }
         CloudSession.phoneRepository(app).forgetKeys()
         clearLocal(app)
-        // The selections that waited for this bucket go with it: their list names files and the bucket, and must not start again if the same place is set up later.
-        targetId?.let { SelectedBackups.forgetDestination(app, it) }
         return ForgetEnd.DONE
     }
 

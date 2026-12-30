@@ -151,9 +151,12 @@ class SelectedQueueTest {
     @Test
     fun aFailedReadOfTheLibraryIsCountedByItselfAndAGoodOneStartsTheCountAgain() {
         val misses = SelectedWork.Misses()
-        assertEquals(listOf(0, 1, 2), List(3) { misses.missed() })
+        assertEquals("three tries, then it gives up", listOf(true, true, true, false), List(4) { misses.tryAgain(3) })
+        assertEquals("giving up starts the count again: the next work has its own three tries", listOf(true, true, true, false), List(4) { misses.tryAgain(3) })
+        misses.tryAgain(3)
+        misses.tryAgain(3)
         misses.read()
-        assertEquals(0, misses.missed())
+        assertEquals("and so does a good read", listOf(true, true, true, false), List(4) { misses.tryAgain(3) })
     }
 
     @Test
