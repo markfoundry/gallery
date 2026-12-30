@@ -1,0 +1,32 @@
+# The package re-commit (tools/split/README.md, Manifest): repo, subject, new globs (export root = the package), old globs at
+# split-premove, fixed date. Rows made during the split have no old globs and their real dates.
+sealed-bucket	Add the format spec	spec/FORMAT.md	docs/CLOUD_BACKUP.md	
+sealed-bucket	Add the share link spec	spec/WEB_SHARING.md	docs/WEB_SHARING.md	
+sealed-bucket	Add the design for skipping exact copies	spec/DEDUP.md	docs/DEDUP.md	
+sealed-bucket	Add the format 2 spec for deleting from a backup	spec/CLOUD_DELETE.md	docs/CLOUD_DELETE.md	
+sealed-bucket	Add the known answers every language is held to	vectors/**	vectors/**	
+sealed-bucket	Add the recovery code and the backup layout	kotlin/core/src/*/kotlin/com/markfoundry/sealedbucket/vault/** kotlin/core/src/*/kotlin/com/markfoundry/sealedbucket/domain/**	cloudcore/src/*/kotlin/com/markfoundry/gallery/vault/** cloudcore/src/*/kotlin/com/markfoundry/gallery/domain/**	
+sealed-bucket	Add SigV4 and the pure network types	kotlin/core/src/*/kotlin/com/markfoundry/sealedbucket/net/**	cloudcore/src/*/kotlin/com/markfoundry/gallery/net/**	
+sealed-bucket	Add the upload engine and its contracts	kotlin/core/src/*/kotlin/com/markfoundry/sealedbucket/backup/*.kt	cloudcore/src/*/kotlin/com/markfoundry/gallery/backup/*.kt	
+sealed-bucket	Add the format layer and the bucket client	kotlin/core/src/*/kotlin/com/markfoundry/sealedbucket/backup/cloud/*.kt	cloudcore/src/*/kotlin/com/markfoundry/gallery/backup/cloud/*.kt	
+sealed-bucket	Add the cloud library	kotlin/core/src/*/kotlin/com/markfoundry/sealedbucket/backup/cloud/library/**	cloudcore/src/*/kotlin/com/markfoundry/gallery/backup/cloud/library/**	
+sealed-bucket	Add the restore engine and its queue	kotlin/core/src/*/kotlin/com/markfoundry/sealedbucket/backup/cloud/restore/**	cloudcore/src/*/kotlin/com/markfoundry/gallery/backup/cloud/restore/**	
+sealed-bucket	Add the share core	kotlin/core/src/*/kotlin/com/markfoundry/sealedbucket/backup/cloud/share/**	cloudcore/src/*/kotlin/com/markfoundry/gallery/backup/cloud/share/**	
+sealed-bucket	Add the core module's build and the package's guards	kotlin/core/build.gradle.kts kotlin/core/src/test/kotlin/com/markfoundry/sealedbucket/*.kt	cloudcore/build.gradle.kts cloudcore/src/test/kotlin/com/markfoundry/gallery/*.kt	
+sealed-bucket	Add the JDK transport and the gateways	kotlin/transport-jdk/src/*/kotlin/com/markfoundry/sealedbucket/net/**	cloudcore-jdk/src/*/kotlin/com/markfoundry/gallery/net/**	
+sealed-bucket	Add the transport module's build and cloud tests	kotlin/transport-jdk/build.gradle.kts kotlin/transport-jdk/src/*/kotlin/com/markfoundry/sealedbucket/backup/**	cloudcore-jdk/build.gradle.kts cloudcore-jdk/src/*/kotlin/com/markfoundry/gallery/backup/**	
+sealed-bucket	Add the Rust format core	rust/core/** rust/Cargo.toml rust/Cargo.lock rust/.gitignore rust/README.md	rust/core/** rust/Cargo.toml rust/Cargo.lock rust/.gitignore rust/README.md	
+sealed-bucket	Add the Rust library for the JVM and Android	rust/ffi/** rust/bindgen/** rust/build-libs.sh	rust/ffi/** rust/bindgen/** rust/build-libs.sh	
+sealed-bucket	Add the Rust checks, host binary and wasm reader	rust/checks/** rust/host/** rust/wasm/** rust/check-no-net.sh	rust/checks/** rust/host/** rust/wasm/** rust/check-no-net.sh	
+sealed-bucket	Add the Kotlin bridge to the Rust library	kotlin/rust-bridge/** kotlin/gradle/rust-tests.gradle.kts	cloudcore-rust/** gradle/rust-tests.gradle.kts	
+sealed-bucket	Add the format oracle the Rust layer is held to	kotlin/oracle/**	cloudcore-oracle/**	
+sealed-bucket	Add the Swift core	Package.swift swift/Sources/**	ios/GalleryCore/Package.swift ios/GalleryCore/Sources/**	
+sealed-bucket	Add the Swift core's tests	swift/Tests/**	ios/GalleryCore/Tests/**	
+sealed-bucket	Add the format in JavaScript	js/lib/** js/README.md	web/viewer/lib/**	
+sealed-bucket	Add the JavaScript tests and their helpers	js/test/**	web/test/code.test.mjs web/test/codecs.test.mjs web/test/container.test.mjs web/test/entry.test.mjs web/test/fake-s3.mjs web/test/fixtures.test.mjs web/test/helpers.mjs web/test/hygiene.test.mjs web/test/json.test.mjs web/test/library.test.mjs web/test/lines2.test.mjs web/test/link.test.mjs web/test/manifest.test.mjs web/test/merge.test.mjs web/test/pin.test.mjs web/test/prefix.test.mjs web/test/presigned.test.mjs web/test/ranged.test.mjs web/test/repo.test.mjs web/test/s3.test.mjs web/test/seal.mjs web/test/service.test.mjs web/test/share-kit.mjs web/test/share-seal.test.mjs web/test/share.test.mjs web/test/sigv4.test.mjs web/test/stream.test.mjs web/test/xml.test.mjs	
+sealed-bucket	Add the share service	service/**	web/service/**	
+sealed-bucket	Add b2-check, a check of a real B2 bucket	tools/b2-check/**	tools/b2-check/**	
+sealed-bucket	Add the interop matrix check	tools/vectors/**	tools/vectors/**	
+sealed-bucket	Add the API page and the tool that makes it	PACKAGE_API.md tools/package-api/**	docs/PACKAGE_API.md tools/package-api/**	
+sealed-bucket	Add the Kotlin build and its wrapper	kotlin/settings.gradle.kts kotlin/build.gradle.kts kotlin/gradle.properties kotlin/gradlew kotlin/gradlew.bat kotlin/gradle/wrapper/**		2026-12-30T17:20:00+05:30
+sealed-bucket	Add the README, licence, notices and check script	README.md LICENSE NOTICE licenses/** check.sh .gitignore		2026-12-30T18:00:00+05:30
