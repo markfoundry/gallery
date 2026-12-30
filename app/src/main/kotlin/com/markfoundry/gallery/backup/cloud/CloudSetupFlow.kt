@@ -263,7 +263,7 @@ class CloudSetupFlow(
         try {
             return leftIfCancelled(a) { when (val made = a.setup.create(keys, live = { a.live })) {
                 // A repository made now holds none of the files a ledger of the same place remembers.
-                CloudSetup.Created.Done -> keep(a, keys, clearLedger = true, clearLocal = true)
+                CloudSetup.Created.Done -> keep(a, keys, clearLedger = true, clearLocal = true, codeTyped = false)
                 CloudSetup.Created.Cancelled -> Finished.Cancelled
                 CloudSetup.Created.EmptyKey -> EMPTY_KEY
                 CloudSetup.Created.Occupied -> Finished.Problem("This folder is not empty any more", "Something was added to it while you set up. Choose a folder name for the backup and test again.")
@@ -328,7 +328,8 @@ class CloudSetupFlow(
         // it is refused above, and a master that is not usable is not the same key.)
         val held = a.setup.heldBefore(keys)
         val sameKey = held == SetupAttempt.Held.SAME_KEY_OTHER_PLACE || held == SetupAttempt.Held.SAME_KEY_SAME_PLACE
-        return keep(a, keys, clearLedger = !sameKey, clearLocal = held != SetupAttempt.Held.SAME_KEY_SAME_PLACE)
+        // The whole code was typed from the user's own copy a moment ago: that is the check the Back up page asks for after a new repository.
+        return keep(a, keys, clearLedger = !sameKey, clearLocal = held != SetupAttempt.Held.SAME_KEY_SAME_PLACE, codeTyped = true)
     }
 
     private fun targetIdOf(a: Attempt) = BackupTargetIds.cloud(a.config.host, a.config.bucket, a.config.prefix)
@@ -350,9 +351,10 @@ class CloudSetupFlow(
      * Keeps what the setup made: the ledger's rows of this place when they are no longer true ([clearLedger]), then the secrets, then the old index journal and
      * state when they belong to another key or place ([clearLocal]). **In that order, so that a step that fails loses nothing the next one needed:** a phone
      * with no room for the ledger or a Keystore that fails ends in words with the old secrets, journal and state where they were (the journal holds the entries
-     * of files that are already in a bucket and in no segment).
+     * of files that are already in a bucket and in no segment). [codeTyped]: the whole code was typed (an existing backup), so the code check is done; a new repository
+     * shows the code and takes only its last four, which is not a check against the user's own copy.
      */
-    private fun keep(a: Attempt, keys: SetupKeys, clearLedger: Boolean, clearLocal: Boolean): Finished {
+    private fun keep(a: Attempt, keys: SetupKeys, clearLedger: Boolean, clearLocal: Boolean, codeTyped: Boolean): Finished {
         // A key of 32 zero bytes is what a wiped one looks like: it is never kept (a destination that opens nothing).
         if (!keys.usable) {
             keys.discard()
@@ -365,6 +367,7 @@ class CloudSetupFlow(
         }
         // Whether the run's stop got past the restore, which stops first: past it, the backup was stopped too.
         var runStopped = false
+        val done = a.config.withConsent(true).copy(codeConfirmed = codeTyped)
         try {
             if (!a.live) return Finished.Cancelled
             // Done only while the attempt is alive: a page that is gone keeps nothing. This is the point of no return (Back is refused from here), and **the backup that is
@@ -376,7 +379,7 @@ class CloudSetupFlow(
                 if (clearLedger) forgetLedger(targetIdOf(a))
                 a.setup.keep(keys)
                 if (clearLocal) forgetLocal()
-                keepChoices(a.config.withConsent(true))
+                keepChoices(done)
             } ?: return Finished.Cancelled
         } catch (e: RestoreDidNotStop) {
             // Refused by the run's stop: nothing was stopped. Refused by the ledger's own stop after it: the backup was.
@@ -388,7 +391,7 @@ class CloudSetupFlow(
         } finally {
             keys.discard()
         }
-        return Finished.Done(a.config.withConsent(true))
+        return Finished.Done(done)
     }
 
     internal companion object {

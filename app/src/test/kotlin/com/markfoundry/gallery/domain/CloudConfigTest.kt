@@ -13,7 +13,7 @@ class CloudConfigTest {
     fun aConfigRoundTripsAndKeepsNoSecret() {
         val json = config.withConsent(true).toJson()
         assertEquals(config.withConsent(true), CloudConfig.fromJsonObject(JSONObject(json)))
-        assertEquals(setOf("version", "provider", "host", "region", "bucket", "prefix", "consentHost", "consentBucket", "chargingOnly", "savedCapBytes", "skipDuplicates"), JSONObject(json).keys().asSequence().toSet())
+        assertEquals(setOf("version", "provider", "host", "region", "bucket", "prefix", "consentHost", "consentBucket", "chargingOnly", "savedCapBytes", "skipDuplicates", "codeConfirmed"), JSONObject(json).keys().asSequence().toSet())
         assertEquals(CloudConfig(), CloudConfig.fromJsonObject(null))
         assertTrue("charging only is on unless it was turned off", CloudConfig.fromJsonObject(JSONObject("{}")).chargingOnly)
     }
@@ -33,6 +33,38 @@ class CloudConfigTest {
         val off = config.copy(skipDuplicates = false)
         assertEquals(off, CloudConfig.fromJsonObject(JSONObject(off.toJson())))
         assertFalse(CloudConfig.fromJsonObject(JSONObject(off.toJson())).skipDuplicates)
+    }
+
+    @Test
+    fun theCodeCheckIsOffUnlessItWasSavedOnAndRoundTripsWithoutHoldingAnyPartOfTheCode() {
+        assertFalse(CloudConfig().codeConfirmed)
+        assertFalse("a file from before the check has it off, so the reminder shows once", CloudConfig.fromJsonObject(JSONObject("{}")).codeConfirmed)
+        assertFalse(CloudConfig.fromJsonObject(JSONObject("""{"codeConfirmed":"yes"}""")).codeConfirmed)
+        val on = config.copy(codeConfirmed = true)
+        assertEquals(on, CloudConfig.fromJsonObject(JSONObject(on.toJson())))
+        assertEquals("a yes or no and nothing else", true, JSONObject(on.toJson()).get("codeConfirmed"))
+    }
+
+    @Test
+    fun aConfirmationLandsOnlyOnTheDestinationItWasAskedFor() {
+        val place = config.target
+        assertTrue(config.withCodeConfirmedFor(place).codeConfirmed)
+        assertFalse("another bucket by now takes nothing", config.copy(bucket = "another").withCodeConfirmedFor(place).codeConfirmed)
+        assertFalse("another folder takes nothing", config.copy(prefix = "other/").withCodeConfirmedFor(place).codeConfirmed)
+        assertFalse(CloudConfig().withCodeConfirmedFor(place).codeConfirmed)
+    }
+
+    @Test
+    fun aNewSetupKeepsTheUsersRulesForThePhoneButStartsWithoutTheCodeCheck() {
+        val old = config.copy(chargingOnly = false, savedCapBytes = 5L shl 30, skipDuplicates = false, codeConfirmed = true)
+        val made = CloudConfig(CloudProvider.B2, "s3.us-west-004.backblazeb2.com", "us-west-004", "photos-bucket", "phone/").withConsent(true)
+        val kept = made.withRulesOf(old)
+        assertFalse(kept.chargingOnly)
+        assertEquals(5L shl 30, kept.savedCapBytes)
+        assertFalse(kept.skipDuplicates)
+        assertFalse("the check belongs to the destination the setup made, not to the one it replaces", kept.codeConfirmed)
+        assertTrue("an existing backup opened by its whole code arrives confirmed and stays so", made.copy(codeConfirmed = true).withRulesOf(old).codeConfirmed)
+        assertTrue(kept.allowed)
     }
 
     @Test
