@@ -181,9 +181,16 @@ object CloudSession {
      * The app's doors to a bucket: for each client a new gateway with the destination's own policy, a transport of its own (so a cancel closes only that
      * client's connections) and [consent], asked before every request. Null for a host or bucket that is not a valid destination.
      */
-    fun doors(consent: BucketConsent): BucketDoors = BucketDoors { to, access ->
+    fun doors(consent: BucketConsent): BucketDoors = harnessDoors?.invoke(consent) ?: BucketDoors { to, access ->
         BucketPolicy.forDestination(to.host, to.bucket)?.let { BucketGateway(it, JdkTransport(), consent, access, to.region) }
     }
+
+    /**
+     * Doors of a debug harness's own, asked in place of the app's: the rebuild drill's local bucket on an emulator (docs/REBUILD_DRILL.md), so the real
+     * worker, setup and library run against it. Null in every build's own code: only `app/src/debug` sets it, and `CloudSessionWiringTest` pins that
+     * nothing in main does.
+     */
+    @Volatile internal var harnessDoors: ((BucketConsent) -> BucketDoors)? = null
 
     private fun placeOf(config: CloudConfig) = Destination(config.host, config.bucket, config.prefix, config.region)
 
