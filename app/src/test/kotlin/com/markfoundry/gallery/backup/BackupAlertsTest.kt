@@ -1,6 +1,7 @@
 package com.markfoundry.gallery.backup
 
 import androidx.work.WorkInfo
+import com.markfoundry.gallery.SourceScan
 import com.markfoundry.gallery.perf.Reason
 import com.markfoundry.sealedbucket.backup.BackupEnd
 import com.markfoundry.sealedbucket.backup.BackupResult
@@ -88,14 +89,39 @@ class BackupAlertsTest {
     }
 
     @Test
-    fun filesThatWaitedMoreThanADayAreToldWithTheirCountAndTheFirstThingInTheWay() {
-        val one = BackupAlerts.stale(1, null, Locale.UK)
+    fun filesThatWaitedMoreThanADayAreToldWithTheirCountAndNoGuessedReason() {
+        val one = BackupAlerts.stale(1, Locale.UK)
         assertEquals(BackupAlert.Kind.STALE, one.kind)
         assertEquals("1 file has waited more than a day for backup", one.title)
         assertEquals("Open Back up photos to see why.", one.text)
-        val many = BackupAlerts.stale(1234, "Battery saver is on", Locale.UK)
+        val many = BackupAlerts.stale(1234, Locale.UK)
         assertEquals("1,234 files have waited more than a day for backup", many.title)
-        assertEquals("Battery saver is on. Open Back up photos to see what to do.", many.text)
+        assertEquals("Open Back up photos to see why.", many.text)
+    }
+
+    @Test
+    fun aPhoneSetUpBeforeTheAutomaticBackupIsToldOnceThatItIsOn() {
+        val a = BackupAlerts.autoOn()
+        assertEquals(BackupAlert.Kind.AUTO_ON, a.kind)
+        assertEquals("Automatic backup is on", a.title)
+        assertTrue(a.text, a.text.contains("by itself while the phone charges on Wi-Fi") && a.text.contains("turn this off in Back up photos"))
+        assertTrue(BackupAlerts.tellsAutoOn(BackupWatchState(), appVisible = false))
+        assertFalse("with the page up, its switch says it", BackupAlerts.tellsAutoOn(BackupWatchState(), appVisible = true))
+        assertFalse("once", BackupAlerts.tellsAutoOn(BackupWatchState(autoToldAtMs = 5), appVisible = false))
+        // A setup made with this version says it on its last step, and marks it as told; the first automatic start tells the others.
+        val stores = SourceScan.code(SourceScan.files().first { it.first == "backup/cloud/CloudStores.kt" }.second)
+        assertTrue(stores.substringAfter("fun keepNewDestination(").contains("if (it.autoToldAtMs == 0L) it.copy(autoToldAtMs = System.currentTimeMillis()) else it"))
+        val auto = SourceScan.code(SourceScan.files().first { it.first == "backup/CloudAuto.kt" }.second)
+        val start = auto.substringAfter("override fun start(forTarget: String, nowMs: Long) {").substringBefore("override fun sawPending")
+        assertTrue(start.contains("if (tells) BackupAlertPoster.post(app, BackupAlerts.autoOn(), nowMs)"))
+    }
+
+    @Test
+    fun onlyARunOfTheWholeLibraryThatEndedWithNothingLeftTakesANoticeDown() {
+        assertTrue(BackupAlerts.clearsNotice(result(BackupEnd.Complete), wholePlan = true))
+        assertFalse("a few chosen files say nothing of the library", BackupAlerts.clearsNotice(result(BackupEnd.Complete), wholePlan = false))
+        assertFalse(BackupAlerts.clearsNotice(result(BackupEnd.Stopped), wholePlan = true))
+        assertEquals("quiet: a notice at night must not sound", true, SourceScan.code(SourceScan.files().first { it.first == "backup/BackupAlertPoster.kt" }.second).contains("NotificationChannelCompat.Builder(BackupAlerts.CHANNEL_ID, NotificationManagerCompat.IMPORTANCE_LOW)"))
     }
 
     @Test
@@ -119,7 +145,7 @@ class BackupAlertsTest {
     @Test
     fun theWordsHaveNoDashAndNameNoFile() {
         val pauses = listOf(BackupAlert.Kind.PAUSED_BATTERY_SAVER, BackupAlert.Kind.PAUSED_LOW_BATTERY, BackupAlert.Kind.PAUSED_NO_NETWORK, BackupAlert.Kind.PAUSED_MEMORY).map(BackupAlerts::paused)
-        val all = pauses + BackupAlerts.timeLimit() + BackupAlerts.error() + BackupAlerts.stale(3, "Battery saver is on", Locale.UK) +
+        val all = pauses + BackupAlerts.timeLimit() + BackupAlerts.error() + BackupAlerts.autoOn() + BackupAlerts.stale(3, Locale.UK) +
             listOfNotNull(BackupAlerts.ending(result(BackupEnd.Complete, failed = 2), cloud = true), BackupAlerts.ending(result(BackupEnd.Cloud(CloudWhy.FULL)), cloud = true))
         assertEquals("every kind has words", BackupAlert.Kind.entries.toSet(), all.map { it.kind }.toSet())
         val words = all.flatMap { listOf(it.title, it.text) } + BackupAlerts.CHANNEL_NAME + BackupAlerts.CHANNEL_DESCRIPTION

@@ -395,7 +395,7 @@ private fun BackupPage(
                     }
                 }
                 // What the count alone does not say: files that have waited more than a day, and Android's daily limit.
-                val truth = if (isCloud) BackupTruth.lines(watch, overview?.pending ?: 0, work.running, keepGoing?.let(KeepGoing::first), System.currentTimeMillis()) else emptyList()
+                val truth = if (isCloud) BackupTruth.lines(watch, overview?.pending ?: 0, work.running, System.currentTimeMillis(), bigWaiting = overview?.bigWaiting ?: 0) else emptyList()
                 if (truth.isNotEmpty()) {
                     item(key = "truth") {
                         Banner(text = truth.joinToString("\n"), icon = Icons.Outlined.Info, tone = BannerTone.NEUTRAL, modifier = Modifier.padding(top = Spacing.s))
@@ -536,7 +536,8 @@ private fun BackupPage(
                                 cloudState?.update { it.copy(autoBackup = on) }
                                 // The automatic backup's own work comes or goes with the switch, and a run it started that only waits goes with it.
                                 CloudAuto.ensure(context)
-                                if (!on) BackupScheduler.cancelWaitingAutomatic(context)
+                                // Off means off now: a run the app started by itself is stopped too, not left to go on for hours.
+                                if (!on) BackupScheduler.cancelAutomatic(context)
                             },
                             role = Role.Switch,
                             semantics = { toggleableState = ToggleableState(cloud.autoBackup) },
@@ -941,7 +942,7 @@ private fun StatusCard(
                     // A cloud run that could not reach the bucket waits out a short delay of its own: it says so, and "Back up now" tries at once.
                     val retryLine = if (config.isCloud && work.queued) BackupPageText.cloudRetry(retryAt, nowMs) else null
                     Text(
-                        if (config.isCloud && work.queued) BackupPageText.cloudQueuedLine(retryAt, startsAt, nowMs, cloud.chargingOnly) else BackupPageText.progress(work),
+                        if (config.isCloud && work.queued) BackupPageText.cloudQueuedLine(retryAt, startsAt, nowMs, BackupScheduler.needsCharger(work.queuedAuto, cloud.chargingOnly)) else BackupPageText.progress(work),
                         style = MaterialTheme.typography.bodyMedium,
                     )
                     // "Paused: phone is warm", "Slowed: low memory" (perf/ScanBudget): why a run that has begun or is queued is not moving.

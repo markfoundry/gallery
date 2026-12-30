@@ -109,6 +109,8 @@ object BackupAutoRule {
         last: BackupFinish?,
         lastStartMs: Long,
         nowMs: Long,
+        userStopMs: Long = 0,
+        noProgressMs: Long = 0,
     ): CloudNo? = when {
         !on -> CloudNo.OFF
         !setUp -> CloudNo.NOT_SET_UP
@@ -118,6 +120,10 @@ object BackupAutoRule {
         !phone.unmetered -> CloudNo.METERED
         phone.batterySaver -> CloudNo.BATTERY_SAVER
         phone.memoryShort -> CloudNo.MEMORY
+        // The user's Stop, remembered when it was pressed ([BackupStops.user]): also one on work that only waited, which saves no ending.
+        BackupStops.holds(userStopMs, CLOUD_HOLD_MS, nowMs) -> CloudNo.WAITS
+        // The last slice in the background copied nothing before Android ended it: another one now would send the same bytes again.
+        BackupStops.holds(noProgressMs, NO_PROGRESS_HOLD_MS, nowMs) -> CloudNo.WAITS
         active -> CloudNo.ACTIVE
         restoring -> CloudNo.RESTORING
         held -> CloudNo.VAULT_HOLD
@@ -127,12 +133,16 @@ object BackupAutoRule {
         else -> null
     }
 
+    /** After a slice in the background that copied nothing, the automatic backup is not started again for this long. */
+    const val NO_PROGRESS_HOLD_MS = 6 * 60 * 60_000L
+
     /** Whether [last] is an ending that would only repeat, less than [CLOUD_HOLD_MS] ago. A clock that went back holds nothing. */
     internal fun cloudHolds(last: BackupFinish, pending: Int, nowMs: Long): Boolean {
         if (nowMs < last.atMs || nowMs - last.atMs >= CLOUD_HOLD_MS) return false
         val r = last.result
         return when (val end = r.end) {
-            BackupEnd.Stopped, BackupEnd.PhoneFull -> true
+            // A Stop is not read from the ending: it has its own time ([userStopMs] above), and an ending is also saved by a run for a few chosen files.
+            BackupEnd.PhoneFull -> true
             // Nothing copied and only failures, with nothing new since: the same files would fail again.
             BackupEnd.Complete -> r.copied == 0 && r.failed > 0 && pending <= r.failed
             // The connection and the clock pass by themselves; every other reason needs the user (the key, the consent, the room in the bucket).

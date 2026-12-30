@@ -1,0 +1,189 @@
+package com.markfoundry.gallery.backup
+
+import androidx.work.WorkInfo
+import com.markfoundry.gallery.SourceScan
+import com.markfoundry.sealedbucket.domain.BackupSource
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/**
+ * Files too big for a backup in the background: Android ends plain work after ten minutes and a cut upload starts again from its first
+ * byte, so without a rule one large video is sent again in every slice, for ever. The slices here are driven by a fake clock through the
+ * same three steps the run takes: [BigFiles.forRun], [BigFiles.afterSlice], [SliceEnd.afterStop].
+ */
+class BigFilesTest {
+    private val start = 1_800_000_000_000L
+    private val mb = 1_000_000L
+
+    private fun file(id: Long, sizeMb: Long) = BackupSource("DCIM/Camera/F$id", "F$id", "DCIM/Camera/", sizeMb * mb, 1_700_000_000_000L + id, start - id * 1000, id, "video/mp4")
+
+    /** One night on a phone: slices of [sliceSeconds] at [mbPerSecond], three uploads at once sharing the line, newest first. */
+    private inner class Night(val files: List<BackupSource>, val mbPerSecond: Double = 2.5, val sliceSeconds: Long = 600) {
+        var state = BackupWatchState()
+        var now = start
+        val done = LinkedHashSet<Long>()
+        var slices = 0
+        var sentMb = 0.0
+        var last: SliceEnd.Next? = null
+
+        /** One slice, as [BackupRun] runs it. Returns what it does next. */
+        fun slice(background: Boolean): SliceEnd.Next {
+            slices++
+            val taken = BigFiles.forRun(files.filter { it.mediaId !in done }, state, background, now)
+            val copied = HashSet<Long>()
+            val cut = ArrayList<BigFiles.Cut>()
+            // A simple fair share: three in flight, each gets a third of the line; a file that ends hands its place to the next.
+            val queue = ArrayDeque(taken)
+            data class Flight(val s: BackupSource, var leftMb: Double, val since: Double)
+            val flying = ArrayList<Flight>()
+            var t = 0.0
+            val limit = if (background) sliceSeconds.toDouble() else Double.MAX_VALUE
+            while (true) {
+                while (flying.size < 3 && queue.isNotEmpty()) queue.removeFirst().let { flying += Flight(it, it.sizeBytes.toDouble() / mb, t) }
+                if (flying.isEmpty()) break
+                val each = mbPerSecond / flying.size
+                val next = flying.minOf { it.leftMb } / each
+                val step = minOf(next, limit - t)
+                for (f in flying) f.leftMb -= each * step
+                sentMb += mbPerSecond * step
+                t += step
+                flying.filter { it.leftMb <= 1e-6 }.forEach { copied += it.s.mediaId }
+                flying.removeAll { it.leftMb <= 1e-6 }
+                if (t >= limit) break
+            }
+            val timedOut = flying.isNotEmpty()
+            for (f in flying) cut += BigFiles.Cut(f.s.mediaId, f.s.sizeBytes, (t - f.since).toLong())
+            done += copied
+            now += (t * 1000).toLong() + 30_000
+            val code = if (timedOut) WorkInfo.STOP_REASON_TIMEOUT else null
+            val after = BigFiles.afterSlice(state, cut, copied, background, BackupWhy.isTimeLimit(code), now)
+            state = after.state
+            if (!timedOut) return SliceEnd.Next.DONE.also { last = it }
+            return SliceEnd.afterStop(byUser = false, stopCode = code, background = background, copied = copied.size, counted = after.counted).also {
+                if (it == SliceEnd.Next.HOLD) state = state.copy(noProgressAtMs = now)
+                last = it
+            }
+        }
+
+        /** The automatic backup, slice after slice, until it stops going on by itself. */
+        fun runInBackground(max: Int = 200) {
+            while (slices < max && slice(background = true) == SliceEnd.Next.CONTINUE_FRESH) Unit
+        }
+    }
+
+    @Test
+    fun oneLargeVideoDoesNotLoopForEverAndTheSmallFilesAreCopied() {
+        // 2.5 MB/s (20 Mbit/s): a slice moves 1.5 GB. The 4 GB video (the newest file) can never finish in one; the 60 photos can.
+        val video = file(1, 4_000)
+        val photos = (2L..61L).map { file(it, 5) }
+        val night = Night(listOf(video) + photos)
+        night.runInBackground()
+        assertEquals("every small file is copied", photos.map { it.mediaId }.toSet(), night.done)
+        assertEquals("the run ends by itself", SliceEnd.Next.DONE, night.last)
+        assertTrue("in a few slices, not all night: ${night.slices}", night.slices <= 3)
+        assertEquals("the video was cut twice and is left to a run with the foreground", BigFiles.MAX_CUTS, night.state.cuts[1L])
+        assertEquals(1, BigFiles.count(listOf(video), night.state, night.now))
+        assertTrue("what was sent in vain is two slices at most: ${night.sentMb.toLong()} MB", night.sentMb < 2 * 1_500 + 400)
+    }
+
+    @Test
+    fun onlyLargeVideosEndAfterAFewSlicesAndNeverInALoop() {
+        // Nothing here can finish in a slice. Without the rule this is ten minutes of upload, thirty seconds, and again, all night.
+        val videos = (1L..6L).map { file(it, 3_000 + it) }
+        val night = Night(videos)
+        night.runInBackground()
+        assertTrue("it stops going on by itself after a few slices: ${night.slices}", night.slices <= 3)
+        assertEquals("the last slice has nothing it may take", SliceEnd.Next.DONE, night.last)
+        assertTrue(night.done.isEmpty())
+        // The size learnt from the first ones covers the rest: they are not each sent twice to find out.
+        assertEquals(6, BigFiles.count(videos, night.state, night.now))
+        assertTrue(BigFiles.forRun(videos, night.state, background = true, nowMs = night.now).isEmpty())
+    }
+
+    @Test
+    fun aSliceThatCopiedNothingAndProvedNothingIsAHoldAndTheHoldIsSaved() {
+        // Slices so short that no cut counts (Android's limit for a phone it restricts further): nothing is learnt, so going on would
+        // send the same bytes again and again. One slice, then a hold.
+        val night = Night((1L..4L).map { file(it, 3_000) }, sliceSeconds = BigFiles.CUT_SECONDS - 10)
+        night.runInBackground()
+        assertEquals(1, night.slices)
+        assertEquals(SliceEnd.Next.HOLD, night.last)
+        assertTrue("the hold is saved", night.state.noProgressAtMs > 0)
+        assertTrue(night.state.cuts.isEmpty())
+        // The table itself.
+        val timeout = WorkInfo.STOP_REASON_TIMEOUT
+        assertEquals(SliceEnd.Next.HOLD, SliceEnd.afterStop(false, timeout, background = true, copied = 0, counted = false))
+        assertEquals("a file was copied: the next slice has less to do", SliceEnd.Next.CONTINUE_FRESH, SliceEnd.afterStop(false, timeout, background = true, copied = 1, counted = false))
+        assertEquals("a cut was counted: the next slice is nearer to leaving the file out", SliceEnd.Next.CONTINUE_FRESH, SliceEnd.afterStop(false, timeout, background = true, copied = 0, counted = true))
+        assertEquals("with the foreground six hours passed, not ten minutes", SliceEnd.Next.CONTINUE_FRESH, SliceEnd.afterStop(false, WorkInfo.STOP_REASON_FOREGROUND_SERVICE_TIMEOUT, background = false, copied = 0, counted = false))
+        assertEquals("a Stop is a Stop", SliceEnd.Next.DONE, SliceEnd.afterStop(true, timeout, background = true, copied = 0, counted = false))
+        assertEquals("a pause is run again by WorkManager", SliceEnd.Next.RUN_AGAIN, SliceEnd.afterStop(false, WorkInfo.STOP_REASON_CONSTRAINT_CONNECTIVITY, background = true, copied = 0, counted = false))
+    }
+
+    @Test
+    fun aRunWithTheForegroundStillTakesThem() {
+        val video = file(1, 4_000)
+        val night = Night(listOf(video, file(2, 5)))
+        night.runInBackground()
+        assertFalse(1L in night.done)
+        // "Back up now", a transfer job, or battery use Unrestricted: no slices, every file is taken.
+        assertEquals(listOf(video), BigFiles.forRun(listOf(video), night.state, background = false, nowMs = night.now))
+        night.slice(background = false)
+        assertTrue("the manual run copies it", 1L in night.done)
+        assertEquals("and a file that got through is no longer counted", null, night.state.cuts[1L])
+    }
+
+    @Test
+    fun aCutCountsOnlyForATimeLimitInTheBackgroundAfterMinutesInFlight() {
+        val long = listOf(BigFiles.Cut(7, 900 * mb, 500))
+        val s = BackupWatchState()
+        assertEquals(1, BigFiles.afterSlice(s, long, emptySet(), background = true, timeLimit = true, nowMs = start).state.cuts[7L])
+        assertTrue(BigFiles.afterSlice(s, long, emptySet(), background = true, timeLimit = true, nowMs = start).counted)
+        assertEquals("a Stop, a pause or a lost network says nothing of the file", s, BigFiles.afterSlice(s, long, emptySet(), background = true, timeLimit = false, nowMs = start).state)
+        assertEquals("with the foreground the six-hour limit is no proof either", s, BigFiles.afterSlice(s, long, emptySet(), background = false, timeLimit = true, nowMs = start).state)
+        val late = listOf(BigFiles.Cut(7, 900 * mb, BigFiles.CUT_SECONDS - 1))
+        val after = BigFiles.afterSlice(s, late, emptySet(), background = true, timeLimit = true, nowMs = start)
+        assertEquals("a file that began in the slice's last minutes proves nothing", s, after.state)
+        assertFalse(after.counted)
+    }
+
+    @Test
+    fun theSizeLearntIsBelievedForAWeekAndOneCutIsNotEnough() {
+        val once = BigFiles.afterSlice(BackupWatchState(), listOf(BigFiles.Cut(7, 900 * mb, 500)), emptySet(), true, true, start).state
+        assertFalse("cut once: tried once more", BigFiles.waits(7, 900 * mb, once, start))
+        assertEquals(0L, once.bigFromBytes)
+        val twice = BigFiles.afterSlice(once, listOf(BigFiles.Cut(7, 900 * mb, 500)), emptySet(), true, true, start).state
+        assertTrue(BigFiles.waits(7, 900 * mb, twice, start))
+        assertEquals(900 * mb, twice.bigFromBytes)
+        assertTrue("a larger file waits with it", BigFiles.waits(8, 901 * mb, twice, start))
+        assertFalse("a smaller one is tried", BigFiles.waits(9, 899 * mb, twice, start))
+        assertFalse("a week later the size is tried again", BigFiles.waits(8, 901 * mb, twice, start + BigFiles.SIZE_HOLD_MS))
+        assertTrue("the file that was cut twice itself still waits", BigFiles.waits(7, 900 * mb, twice, start + BigFiles.SIZE_HOLD_MS))
+    }
+
+    @Test
+    fun theRunTakesTheSameThreeSteps() {
+        val worker = SourceScan.code(SourceScan.files().first { it.first == "backup/BackupWorker.kt" }.second)
+        val run = worker.substringAfter("private suspend fun runBackup(): RunNext {").substringBefore("internal object SliceEnd")
+        assertTrue(run.contains("val background = !shown"))
+        assertTrue(run.contains("val taken = BigFiles.forRun(sources, watch.flow.value, background, System.currentTimeMillis())"))
+        assertTrue("the engine gets what was taken", Regex("""engine\.run\(\s*taken,""").containsMatchIn(run))
+        assertTrue(run.contains("BigFiles.afterSlice(s, runLog.cut, runLog.copiedIds, background, BackupWhy.isTimeLimit(stoppedBy), System.currentTimeMillis())"))
+        assertTrue(run.contains("SliceEnd.afterStop(byUser, stoppedBy, background, result.copied, cutCounted)"))
+        val hold = run.substringAfter("SliceEnd.Next.HOLD -> {").substringBefore("SliceEnd.Next.RUN_AGAIN")
+        assertTrue("the hold is saved", hold.contains("watch.update { it.copy(noProgressAtMs = System.currentTimeMillis()) }"))
+        assertTrue("and the stopped work is taken out, so WorkManager does not run it again", hold.contains("host.retire()") && hold.contains("RunNext.DONE"))
+        assertFalse("nothing goes on by itself", hold.contains("continueSoon"))
+        assertTrue("files left out are not 'nothing left'", run.contains("result.remaining == 0 && taken.size == sources.size"))
+        // What the run log hands over is what the engine reports of each file.
+        val log = BackupRunLog(log = {})
+        val notes = log.notes { null }
+        notes.fileEnded(5, 900 * mb, 400, com.markfoundry.sealedbucket.backup.BackupRunNotes.FILE_STOPPED)
+        notes.fileEnded(6, 5 * mb, 2, com.markfoundry.sealedbucket.backup.BackupRunNotes.FILE_COPIED)
+        notes.fileEnded(8, 5 * mb, 2, com.markfoundry.sealedbucket.backup.BackupRunNotes.FILE_FAILED)
+        assertEquals(listOf(BigFiles.Cut(5, 900 * mb, 400)), log.cut.toList())
+        assertEquals(setOf(6L), log.copiedIds.toSet())
+    }
+}

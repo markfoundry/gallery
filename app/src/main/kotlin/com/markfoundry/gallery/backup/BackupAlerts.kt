@@ -1,7 +1,9 @@
 package com.markfoundry.gallery.backup
 
 import androidx.work.WorkInfo
+import com.markfoundry.gallery.AppInfo
 import com.markfoundry.gallery.perf.Reason
+import com.markfoundry.sealedbucket.backup.BackupEnd
 import com.markfoundry.sealedbucket.backup.BackupResult
 import java.util.Locale
 
@@ -27,6 +29,9 @@ internal data class BackupAlert(val kind: Kind, val title: String, val text: Str
 
         /** A run ended on an error nobody expected. */
         ERROR,
+
+        /** The app started a backup by itself for the first time on a phone that was set up before it did so. */
+        AUTO_ON,
     }
 }
 
@@ -37,7 +42,7 @@ internal data class BackupAlert(val kind: Kind, val title: String, val text: Str
 internal object BackupAlerts {
     const val CHANNEL_ID = "photo_backup_status"
     const val CHANNEL_NAME = "Backup status"
-    const val CHANNEL_DESCRIPTION = "When a backup is paused, has failed, or has photos waiting for more than a day."
+    const val CHANNEL_DESCRIPTION = "When a backup is paused, has failed, or has photos waiting for more than a day. Silent."
 
     /** One id for every kind (NotificationIdsTest keeps it apart from the other notices). */
     const val NOTIFICATION_ID = 4130
@@ -84,15 +89,25 @@ internal object BackupAlerts {
         else -> throw IllegalArgumentException("not a pause")
     }
 
-    /** [pending] files have waited more than a day. [firstBlocker]: what on the phone is in the way now, in the card's words, or null. */
-    fun stale(pending: Int, firstBlocker: String?, locale: Locale = Locale.getDefault()): BackupAlert = BackupAlert(
-        BackupAlert.Kind.STALE,
-        BackupTruth.waited(pending, locale) + " for backup",
-        if (firstBlocker == null) "Open Back up photos to see why." else "$firstBlocker. $SEE_WHAT",
+    /** [pending] files have waited more than a day. It guesses no reason: the page shows what holds the backup back. */
+    fun stale(pending: Int, locale: Locale = Locale.getDefault()): BackupAlert =
+        BackupAlert(BackupAlert.Kind.STALE, BackupTruth.waited(pending, locale) + " for backup", "Open Back up photos to see why.")
+
+    /** Said once, at the first run the app starts by itself, on a phone that had a bucket before the automatic backup existed. */
+    fun autoOn() = BackupAlert(
+        BackupAlert.Kind.AUTO_ON,
+        "Automatic backup is on",
+        "${AppInfo.NAME} now backs up to your bucket by itself while the phone charges on Wi-Fi. You can turn this off in Back up photos.",
     )
+
+    /** Whether [autoOn] is due: never said, and no screen of the app shows (with one up, the switch on the page says it). */
+    fun tellsAutoOn(state: BackupWatchState, appVisible: Boolean): Boolean = state.autoToldAtMs == 0L && tells(appVisible)
 
     /** An error ended a run. [gaveUp]: it was the third in a row, and the work is not asked for again. */
     fun error(gaveUp: Boolean = false) = BackupAlert(BackupAlert.Kind.ERROR, "Backup stopped by an error", if (gaveUp) SEE_WHAT else "It tries again on its own.")
+
+    /** A run that ended with nothing left takes an older notice down. Not a run for a few chosen files: it says nothing of the library. */
+    fun clearsNotice(result: BackupResult, wholePlan: Boolean): Boolean = wholePlan && result.end == BackupEnd.Complete && result.remaining == 0
 
     /** A notice is posted only when no screen of the app shows: with one up, the page says it. */
     fun tells(appVisible: Boolean): Boolean = !appVisible

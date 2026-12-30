@@ -29,9 +29,9 @@ internal object BackupTell {
     }
 
     /** How a run ended: told when it ended badly, and an older notice is taken down when it ended with nothing left to do. */
-    fun ended(context: Context, result: BackupResult, cloud: Boolean) {
+    fun ended(context: Context, result: BackupResult, cloud: Boolean, wholePlan: Boolean = true) {
         val alert = BackupAlerts.ending(result, cloud)
-        if (alert != null) tell(context, alert) else if (result.end == BackupEnd.Complete && result.remaining == 0) BackupAlertPoster.clear(context)
+        if (alert != null) tell(context, alert) else if (BackupAlerts.clearsNotice(result, wholePlan)) BackupAlertPoster.clear(context)
     }
 }
 
@@ -58,7 +58,7 @@ internal object BackupAlertPoster {
         if (!allowed) return true
         val manager = NotificationManagerCompat.from(app)
         manager.createNotificationChannel(
-            NotificationChannelCompat.Builder(BackupAlerts.CHANNEL_ID, NotificationManagerCompat.IMPORTANCE_DEFAULT)
+            NotificationChannelCompat.Builder(BackupAlerts.CHANNEL_ID, NotificationManagerCompat.IMPORTANCE_LOW)
                 .setName(BackupAlerts.CHANNEL_NAME)
                 .setDescription(BackupAlerts.CHANNEL_DESCRIPTION)
                 .setShowBadge(true)

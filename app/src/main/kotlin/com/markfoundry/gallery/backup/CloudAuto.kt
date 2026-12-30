@@ -26,7 +26,6 @@ import com.markfoundry.gallery.domain.BackupConfig
 import com.markfoundry.gallery.domain.CloudConfig
 import com.markfoundry.gallery.log.Log
 import com.markfoundry.gallery.perf.Perf
-import com.markfoundry.gallery.ui.backup.KeepGoing
 import com.markfoundry.gallery.ui.backup.KeepGoingPhone
 import com.markfoundry.gallery.ui.models.Connection
 import com.markfoundry.gallery.ui.models.DeviceConditions
@@ -65,8 +64,11 @@ internal interface CloudAutoEnv {
     /** A restore from the bucket is queued or going. */
     fun restoring(): Boolean
 
-    /** When this look last started a run (epoch ms), or 0. */
-    fun lastStartMs(): Long
+    /** What the backup remembers ([BackupWatchState]): the last automatic start, a Stop of the user's, a slice that copied nothing, the files a background run leaves out. */
+    fun watch(): BackupWatchState
+
+    /** An automatic run would get the foreground on this phone (battery use is Unrestricted), so no file is too big for it. */
+    fun foreground(): Boolean
 
     /** Starts the automatic run for the bucket [forTarget] and remembers [nowMs] as the last start. */
     fun start(forTarget: String, nowMs: Long)
@@ -96,9 +98,9 @@ internal class CloudAutoLook(private val env: CloudAutoEnv) {
         val phone = env.phone()
         val active = env.active()
         val restoring = env.restoring()
-        val lastStart = env.lastStartMs()
+        val watch = env.watch()
         fun rule(pending: Int, held: Boolean, last: BackupFinish?) =
-            BackupAutoRule.cloudStart(cloud.autoBackup, target != null, cloud.allowed, canRead, phone, pending, active, restoring, held, last, lastStart, nowMs)
+            BackupAutoRule.cloudStart(cloud.autoBackup, target != null, cloud.allowed, canRead, phone, pending, active, restoring, held, last, watch.lastAutoStartMs, nowMs, watch.userStopAtMs, watch.noProgressAtMs)
         // First with what costs nothing: a phone on battery or on mobile data reads no library and no ledger.
         rule(pending = 1, held = false, last = null)?.let { return it }
         target!!
@@ -106,8 +108,10 @@ internal class CloudAutoLook(private val env: CloudAutoEnv) {
             val items = env.items() ?: return CloudNo.NO_PHOTO_ACCESS
             val sources = env.sources(config, items)
             val ledger = env.ledger()
-            val pending = if (sources == null) 0 else BackupPlanner.plan(sources, ledger.records(target), ledger.skipped(target)).pending.size
-            env.sawPending(pending, nowMs)
+            val waiting = if (sources == null) emptyList() else BackupPlanner.plan(sources, ledger.records(target), ledger.skipped(target)).pending
+            env.sawPending(waiting.size, nowMs)
+            // Files that only a run with the foreground can finish do not start a run in the background: it would have nothing it could do.
+            val pending = if (env.foreground()) waiting.size else waiting.size - BigFiles.count(waiting, watch, nowMs)
             rule(pending, held = sources == null, last = ledger.lastFinish(target))?.let { return it }
             Log.i(TAG, "auto: charging on an unmetered network and $pending files are new, starting a backup")
             env.start(target, nowMs)
@@ -239,8 +243,18 @@ object CloudAuto {
         )
     }
 
-    /** One look, on this phone. Blocking. */
-    internal fun lookNow(app: Context, nowMs: Long = System.currentTimeMillis()): CloudNo? {
+    /** A look that new photos asked for reads the whole library: at most one in this long. The six-hourly look is always taken. */
+    internal const val NEW_LOOK_GAP_MS = 15 * 60_000L
+
+    @Volatile private var lastLookMs = 0L
+
+    /** Whether a look is taken now. [forNew]: new photos asked for it. [lastMs]: the last look in this process, 0 for none. */
+    internal fun looks(forNew: Boolean, lastMs: Long, nowMs: Long): Boolean = !forNew || !BackupStops.holds(lastMs, NEW_LOOK_GAP_MS, nowMs)
+
+    /** One look, on this phone, unless [forNew] and one was taken a moment ago. Blocking. */
+    internal fun lookNow(app: Context, nowMs: Long = System.currentTimeMillis(), forNew: Boolean = false): CloudNo? {
+        if (!looks(forNew, lastLookMs, nowMs)) return CloudNo.TOO_SOON
+        lastLookMs = nowMs
         val no = CloudAutoLook(DeviceCloudAutoEnv(app)).look(nowMs)
         if (no != null) {
             val why = no.name.lowercase(Locale.ROOT)
@@ -268,7 +282,7 @@ class CloudAutoWorker(context: Context, params: WorkerParameters) : CoroutineWor
             return@withContext Result.success()
         }
         try {
-            CloudAuto.lookNow(app)
+            CloudAuto.lookNow(app, forNew = inputData.getBoolean(KEY_NEW, false))
         } catch (e: RuntimeException) {
             Log.w("PhotoBackup", "auto: the look could not be taken, ${e.javaClass.simpleName}")
         }
@@ -305,10 +319,15 @@ internal class DeviceCloudAutoEnv(private val app: Context) : CloudAutoEnv {
     override fun ledger(): BackupLedger = BackupStores.ledger(app)
     override fun active(): Boolean = BackupScheduler.activeNow(app)
     override fun restoring(): Boolean = RestoreScheduler.active(app)
-    override fun lastStartMs(): Long = BackupWatch.store(app).flow.value.lastAutoStartMs
+    override fun watch(): BackupWatchState = BackupWatch.store(app).flow.value
+    override fun foreground(): Boolean = KeepGoingPhone.read(app).unrestricted
 
     override fun start(forTarget: String, nowMs: Long) {
-        BackupWatch.store(app).update { it.copy(lastAutoStartMs = nowMs) }
+        val store = BackupWatch.store(app)
+        // A phone that had its bucket before the app started backups by itself is told once that it does now.
+        val tells = BackupAlerts.tellsAutoOn(store.flow.value, Perf.appVisible)
+        if (tells) BackupAlertPoster.post(app, BackupAlerts.autoOn(), nowMs)
+        store.update { it.copy(lastAutoStartMs = nowMs, autoToldAtMs = if (tells) nowMs else it.autoToldAtMs) }
         BackupScheduler.start(app, auto = true, forTarget = forTarget)
     }
 
@@ -323,6 +342,5 @@ internal class DeviceCloudAutoEnv(private val app: Context) : CloudAutoEnv {
 
     override fun running(): Boolean = BackupScheduler.runningNow(app)
 
-    override fun tellStale(pending: Int, nowMs: Long) =
-        BackupTell.tell(app, BackupAlerts.stale(pending, KeepGoing.first(KeepGoingPhone.read(app))), nowMs)
+    override fun tellStale(pending: Int, nowMs: Long) = BackupTell.tell(app, BackupAlerts.stale(pending), nowMs)
 }

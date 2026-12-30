@@ -57,11 +57,23 @@ class BackupJobsTest {
     @Test
     fun theSystemsStopReasonsAreWorkManagersNumbers() {
         // JobParameters' reasons 1 to 15 are the numbers WorkInfo uses: the run's log and its rules read either.
-        assertEquals(WorkInfo.STOP_REASON_CANCELLED_BY_APP, 1)
-        assertEquals(WorkInfo.STOP_REASON_TIMEOUT, 3)
-        assertEquals(WorkInfo.STOP_REASON_CONSTRAINT_CHARGING, 6)
-        assertEquals(WorkInfo.STOP_REASON_CONSTRAINT_CONNECTIVITY, 7)
-        assertEquals(WorkInfo.STOP_REASON_USER, 13)
+        // Compared with the platform's own constants, each by name (they are compile-time numbers, so this needs no phone).
+        assertEquals(android.app.job.JobParameters.STOP_REASON_CANCELLED_BY_APP, WorkInfo.STOP_REASON_CANCELLED_BY_APP)
+        assertEquals(android.app.job.JobParameters.STOP_REASON_PREEMPT, WorkInfo.STOP_REASON_PREEMPT)
+        assertEquals(android.app.job.JobParameters.STOP_REASON_TIMEOUT, WorkInfo.STOP_REASON_TIMEOUT)
+        assertEquals(android.app.job.JobParameters.STOP_REASON_DEVICE_STATE, WorkInfo.STOP_REASON_DEVICE_STATE)
+        assertEquals(android.app.job.JobParameters.STOP_REASON_CONSTRAINT_BATTERY_NOT_LOW, WorkInfo.STOP_REASON_CONSTRAINT_BATTERY_NOT_LOW)
+        assertEquals(android.app.job.JobParameters.STOP_REASON_CONSTRAINT_CHARGING, WorkInfo.STOP_REASON_CONSTRAINT_CHARGING)
+        assertEquals(android.app.job.JobParameters.STOP_REASON_CONSTRAINT_CONNECTIVITY, WorkInfo.STOP_REASON_CONSTRAINT_CONNECTIVITY)
+        assertEquals(android.app.job.JobParameters.STOP_REASON_QUOTA, WorkInfo.STOP_REASON_QUOTA)
+        assertEquals(android.app.job.JobParameters.STOP_REASON_USER, WorkInfo.STOP_REASON_USER)
+        assertEquals(android.app.job.JobParameters.STOP_REASON_SYSTEM_PROCESSING, WorkInfo.STOP_REASON_SYSTEM_PROCESSING)
+        assertEquals(3, WorkInfo.STOP_REASON_TIMEOUT)
+        assertEquals(13, WorkInfo.STOP_REASON_USER)
+        // A job that Android starts again while the run it stopped is still leaving asks to be run again: ended there, it would be gone.
+        val jobs = SourceScan.code(SourceScan.files().first { it.first == "backup/BackupJobs.kt" }.second)
+        assertTrue(jobs.substringAfter("private class JobHost(").contains("override val keepsAsking: Boolean get() = true"))
+        assertEquals(RunNext.AGAIN, RunGuard.whenBusy(restoreActive = false, ownFiles = true))
         assertTrue(BackupJobs.cancelled(WorkInfo.STOP_REASON_CANCELLED_BY_APP))
         assertTrue("Stop in Android's own list of running apps is the user's Stop", BackupJobs.cancelled(WorkInfo.STOP_REASON_USER))
         assertFalse(BackupJobs.cancelled(WorkInfo.STOP_REASON_CONSTRAINT_CONNECTIVITY))

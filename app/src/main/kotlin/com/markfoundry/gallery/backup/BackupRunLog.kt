@@ -83,7 +83,13 @@ internal class BackupRunLog(
         log("heartbeat: done=$done/$total mb=${mb(bytesDone)}/${mb(totalBytes)} avg=${rate(rate)} inflight=$inFlight small=$smallCopied big=$bigCopied")
     }
 
+    /** The files the run was stopped in, and the ids it copied: what [BigFiles] counts after a slice. Filled from the upload threads. */
+    val cut: MutableList<BigFiles.Cut> = java.util.concurrent.CopyOnWriteArrayList()
+    val copiedIds: MutableSet<Long> = java.util.concurrent.ConcurrentHashMap.newKeySet()
+
     fun fileEnded(id: Long, sizeBytes: Long, seconds: Long, outcome: String) {
+        if (outcome == BackupRunNotes.FILE_STOPPED) cut += BigFiles.Cut(id, sizeBytes, seconds)
+        if (outcome == BackupRunNotes.FILE_COPIED) copiedIds += id
         val small = sizeBytes < UploadSlots.SMALL_BELOW
         val ok = outcome == BackupRunNotes.FILE_COPIED || outcome == BackupRunNotes.FILE_ALREADY
         if (ok) if (small) smallCopied++ else bigCopied++

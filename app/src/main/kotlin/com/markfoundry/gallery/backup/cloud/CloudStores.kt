@@ -7,6 +7,7 @@ import android.util.Size
 import com.markfoundry.gallery.backup.BackupOutcomes
 import com.markfoundry.gallery.backup.BackupScheduler
 import com.markfoundry.gallery.backup.BackupStores
+import com.markfoundry.gallery.backup.BackupWatch
 import com.markfoundry.gallery.backup.CloudAuto
 import com.markfoundry.sealedbucket.backup.BackupTargetIds
 import com.markfoundry.sealedbucket.backup.KeyedTarget
@@ -79,6 +80,8 @@ object CloudStores {
         // A retry the old destination's run asked for in its last moments: cancelled now that the choice is made (and refused if it comes later: it is bound to its destination).
         BackupScheduler.cancelRetries(app)
         // The automatic backup's own work exists from now on ("Back up automatically", on unless the user turned it off).
+        // The setup page said that the backup starts by itself: the one-time notice for older setups is not for this phone.
+        BackupWatch.store(app).update { if (it.autoToldAtMs == 0L) it.copy(autoToldAtMs = System.currentTimeMillis()) else it }
         CloudAuto.ensure(app)
         if (old != null && DriveGrants.canRelease(old, DriveStores.grants(app).flow.value, null)) SafGrants.release(app, old)
         BackupOutcomes.consumed(app)

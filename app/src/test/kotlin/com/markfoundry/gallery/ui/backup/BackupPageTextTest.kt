@@ -83,7 +83,7 @@ class BackupPageTextTest {
     fun theCardUsesTheQueuedLineAndIsDrawnAgainFromBothTimes() {
         // The card is a composable: what it calls is read from the source (the lines themselves are pinned above).
         val entry = com.markfoundry.gallery.SourceScan.code(com.markfoundry.gallery.SourceScan.files().first { it.first == "ui/backup/BackupEntry.kt" }.second)
-        assertTrue(entry.contains("BackupPageText.cloudQueuedLine(retryAt, startsAt, nowMs, cloud.chargingOnly)"))
+        assertTrue(entry.contains("BackupPageText.cloudQueuedLine(retryAt, startsAt, nowMs, BackupScheduler.needsCharger(work.queuedAuto, cloud.chargingOnly))"))
         assertTrue(entry.contains("delay(BackupPageText.cloudQueuedRedrawMs(retryAt, startsAt, value) ?: break)"))
         assertTrue("it is drawn again when either time changes", entry.contains("produceState(System.currentTimeMillis(), retryAt, startsAt)"))
         assertFalse("never the network-and-charger line on its own for queued cloud work", entry.contains("BackupPageText.cloudQueued(cloud.chargingOnly)"))

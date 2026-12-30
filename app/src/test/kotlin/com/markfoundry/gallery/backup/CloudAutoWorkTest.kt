@@ -99,7 +99,36 @@ class CloudAutoWorkTest {
         assertEquals(1, Regex("""item\(key = "cloud-auto"\)""").findAll(page).count())
         val row = page.substringAfter("item(key = \"cloud-auto\")").substringBefore("item(key = \"cloud-duplicates\")")
         assertTrue(row.contains("cloudState?.update { it.copy(autoBackup = on) }"))
-        assertTrue(row.indexOf("CloudAuto.ensure(context)") in 0 until row.indexOf("if (!on) BackupScheduler.cancelWaitingAutomatic(context)"))
+        // Off means off now: the run the app started by itself is stopped as well, by the tag every piece of automatic work carries.
+        assertTrue(row.indexOf("CloudAuto.ensure(context)") in 0 until row.indexOf("if (!on) BackupScheduler.cancelAutomatic(context)"))
         assertTrue(row.contains("RowContent(title = CloudText.AUTO_TITLE, supporting = CloudText.autoSummary(cloud.autoBackup))"))
+        val worker = src("backup/BackupWorker.kt")
+        assertTrue(worker.contains("if (auto) it.addTag(TAG_AUTO)"))
+        assertTrue(worker.substringAfter("fun cancelAutomatic(context: Context) {").substringBefore("internal fun restartsAsAuto").contains("retryGate.cancelling { wm.cancelAllWorkByTag(TAG_AUTO) }.result.get()"))
+        assertTrue("the words say what else makes it wait", CloudText.autoSummary(true).contains("waits while battery saver is on") && CloudText.autoSummary(true).contains("after the phone was restarted"))
+        assertTrue(CloudText.STARTS_BY_ITSELF.contains("starts by itself whenever the phone is charging on Wi-Fi, the first one too"))
+        assertEquals("on both last steps of the setup", 2, src("ui/backup/CloudSetupPage.kt").split("Text(CloudText.STARTS_BY_ITSELF,").size - 1)
+    }
+
+    @Test
+    fun aChangeOfTheChargerRulePutsAutomaticWorkBackAsAutomatic() {
+        assertTrue(BackupScheduler.restartsAsAuto(listOf(true), job = false))
+        assertTrue(BackupScheduler.restartsAsAuto(listOf(true, true), job = false))
+        assertFalse("a press was among them", BackupScheduler.restartsAsAuto(listOf(true, false), job = false))
+        assertFalse("a transfer job is a press", BackupScheduler.restartsAsAuto(listOf(true), job = true))
+        assertFalse(BackupScheduler.restartsAsAuto(emptyList(), job = false))
+        assertTrue(src("backup/BackupWorker.kt").contains("start(app, auto = auto, forTarget = target)"))
+        // The page's line for queued work: the app's own work always waits for the charger.
+        assertTrue(src("ui/backup/BackupEntry.kt").contains("BackupScheduler.needsCharger(work.queuedAuto, cloud.chargingOnly)"))
+    }
+
+    @Test
+    fun newPhotosAskForAWholeLookAtMostEveryQuarterOfAnHour() {
+        val now = 1_800_000_000_000L
+        assertTrue("the first", CloudAuto.looks(forNew = true, lastMs = 0, nowMs = now))
+        assertFalse(CloudAuto.looks(forNew = true, lastMs = now - 60_000, nowMs = now))
+        assertTrue(CloudAuto.looks(forNew = true, lastMs = now - CloudAuto.NEW_LOOK_GAP_MS, nowMs = now))
+        assertTrue("the six-hourly look is always taken", CloudAuto.looks(forNew = false, lastMs = now - 1, nowMs = now))
+        assertTrue(src("backup/CloudAuto.kt").contains("CloudAuto.lookNow(app, forNew = inputData.getBoolean(KEY_NEW, false))"))
     }
 }

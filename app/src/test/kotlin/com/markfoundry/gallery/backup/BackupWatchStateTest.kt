@@ -8,7 +8,7 @@ import org.junit.Test
 class BackupWatchStateTest {
     @Test
     fun itComesBackAsItWasWritten() {
-        val s = BackupWatchState(said = mapOf("TIME_LIMIT" to 5L, "FAILED" to 9L), foregroundLimitAtMs = 77L, lastAutoStartMs = 3L, pendingSinceMs = 4L, lastCopiedAtMs = 6L, libraryFails = 2, errors = 1, errorAtMs = 8L)
+        val s = BackupWatchState(said = mapOf("TIME_LIMIT" to 5L, "FAILED" to 9L), foregroundLimitAtMs = 77L, lastAutoStartMs = 3L, pendingSinceMs = 4L, lastCopiedAtMs = 6L, libraryFails = 2, errors = 1, errorAtMs = 8L, userStopAtMs = 9L, noProgressAtMs = 10L, cuts = mapOf(41L to 2, 7L to 1), bigFromBytes = 900L, bigAtMs = 11L, autoToldAtMs = 12L)
         assertEquals(s, BackupWatchState.fromJsonObject(JSONObject(s.toJson())))
     }
 

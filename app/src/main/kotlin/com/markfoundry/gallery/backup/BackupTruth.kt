@@ -33,13 +33,19 @@ internal object BackupTruth {
 
     /**
      * The lines under the page's status card. [running]: a run goes now (its progress says how it is doing, so "waited" is left out).
-     * [firstBlocker]: what on the phone is in the way, in the card's words ([com.markfoundry.gallery.ui.backup.KeepGoing.first]), or null.
+     * Every line that names "Back up now" is left out while a run goes: the card then shows only Stop. No line guesses why files wait: what
+     * holds a backup back is the card below it ("Keep backups going"). [bigWaiting]: files left to a run with the foreground ([BigFiles.count]).
      */
-    fun lines(state: BackupWatchState, pending: Int, running: Boolean, firstBlocker: String?, nowMs: Long, locale: Locale = Locale.getDefault()): List<String> = buildList {
-        if (pending > 0 && state.foregroundLimitAtMs > 0 && nowMs >= state.foregroundLimitAtMs && nowMs - state.foregroundLimitAtMs < LIMIT_SAID_MS) add(DAILY_LIMIT)
-        if (!running && state.errorAtMs > 0 && nowMs >= state.errorAtMs && nowMs - state.errorAtMs < LIMIT_SAID_MS) add(ERROR)
-        if (!running && stale(state, pending, nowMs)) add(waited(pending, locale) + "." + (firstBlocker?.let { " $it." } ?: ""))
+    fun lines(state: BackupWatchState, pending: Int, running: Boolean, nowMs: Long, locale: Locale = Locale.getDefault(), bigWaiting: Int = 0): List<String> = buildList {
+        if (running) return@buildList
+        if (pending > 0 && BackupStops.holds(state.foregroundLimitAtMs, LIMIT_SAID_MS, nowMs)) add(DAILY_LIMIT)
+        if (BackupStops.holds(state.errorAtMs, LIMIT_SAID_MS, nowMs)) add(ERROR)
+        if (pending > 0 && BackupStops.holds(state.noProgressAtMs, BackupAutoRule.NO_PROGRESS_HOLD_MS, nowMs)) add(NO_PROGRESS)
+        if (pending > 0 && bigWaiting > 0) add(BigFiles.line(minOf(bigWaiting, pending), locale))
+        if (stale(state, pending, nowMs)) add(waited(pending, locale) + ".")
     }
+
+    const val NO_PROGRESS = "The backup stopped going on by itself: ten minutes in the background copied nothing. Tap Back up now."
 
     const val DAILY_LIMIT = "Android's daily limit for long transfers was reached. The backup goes on in short turns. Tap Back up now to run it at full speed."
 
@@ -50,7 +56,8 @@ internal object BackupTruth {
      * [wholePlan]: the run was for everything the backup covers; a run for a few chosen files says nothing of what else waits.
      */
     fun afterRun(state: BackupWatchState, copied: Int, nothingLeft: Boolean, nowMs: Long, wholePlan: Boolean = true): BackupWatchState {
-        val s = if (copied > 0) state.copy(lastCopiedAtMs = nowMs) else state
-        return if (nothingLeft && wholePlan) s.copy(pendingSinceMs = 0) else s
+        if (!wholePlan) return state
+        val s = if (copied > 0) state.copy(lastCopiedAtMs = nowMs, noProgressAtMs = 0) else state
+        return if (nothingLeft) s.copy(pendingSinceMs = 0) else s
     }
 }

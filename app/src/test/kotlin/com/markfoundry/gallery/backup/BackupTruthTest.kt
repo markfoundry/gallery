@@ -35,11 +35,11 @@ class BackupTruthTest {
     fun thePageSaysThatTheLastBackupWasStoppedByAnErrorForADayUnlessARunIsGoing() {
         val now = 1_800_000_000_000L
         val s = BackupWatchState(errorAtMs = now - 60_000)
-        assertEquals(listOf(BackupTruth.ERROR), BackupTruth.lines(s, pending = 4, running = false, firstBlocker = null, nowMs = now, locale = Locale.UK))
+        assertEquals(listOf(BackupTruth.ERROR), BackupTruth.lines(s, pending = 4, running = false, nowMs = now, locale = Locale.UK))
         assertEquals("The last backup was stopped by an error. Tap Back up now to try again.", BackupTruth.ERROR)
-        assertEquals("a run that is going is the next try", emptyList<String>(), BackupTruth.lines(s, 4, running = true, firstBlocker = null, nowMs = now, locale = Locale.UK))
-        assertEquals("a day later it is old news", emptyList<String>(), BackupTruth.lines(s, 4, false, null, now + BackupTruth.LIMIT_SAID_MS, Locale.UK))
-        assertEquals("no error, no line", emptyList<String>(), BackupTruth.lines(BackupWatchState(), 4, false, null, now, Locale.UK))
+        assertEquals("a run that is going is the next try", emptyList<String>(), BackupTruth.lines(s, 4, running = true, nowMs = now, locale = Locale.UK))
+        assertEquals("a day later it is old news", emptyList<String>(), BackupTruth.lines(s, 4, false, now + BackupTruth.LIMIT_SAID_MS, Locale.UK))
+        assertEquals("no error, no line", emptyList<String>(), BackupTruth.lines(BackupWatchState(), 4, false, now, Locale.UK))
     }
 
     @Test
@@ -47,30 +47,45 @@ class BackupTruthTest {
         val now = 1_800_000_000_000L
         val waiting = BackupWatchState(pendingSinceMs = now - 5)
         // It copied its files and has none left, and the library's other files still wait: only the time of the copy is remembered.
-        assertEquals(waiting.copy(lastCopiedAtMs = now), BackupTruth.afterRun(waiting, copied = 3, nothingLeft = true, nowMs = now, wholePlan = false))
+        // It copied its files and has none left, and the library's other files still wait: nothing is remembered of it, not even the copy, or a
+        // few chosen files a day would hide for ever that the library's backup has gone stale.
+        assertEquals(waiting, BackupTruth.afterRun(waiting, copied = 3, nothingLeft = true, nowMs = now, wholePlan = false))
+        assertTrue(BackupTruth.stale(BackupTruth.afterRun(waiting.copy(pendingSinceMs = now - 30 * hour), 3, true, now, wholePlan = false), pending = 9, nowMs = now))
         assertEquals(waiting.copy(lastCopiedAtMs = now, pendingSinceMs = 0), BackupTruth.afterRun(waiting, copied = 3, nothingLeft = true, nowMs = now))
     }
 
     @Test
     fun thePageSaysWhatWaitsAndWhy() {
         val state = BackupWatchState(pendingSinceMs = now - 30 * hour)
-        assertEquals(
-            listOf("12 files have waited more than a day. Battery saver is on."),
-            BackupTruth.lines(state, pending = 12, running = false, firstBlocker = "Battery saver is on", nowMs = now, locale = Locale.UK),
-        )
-        assertEquals(listOf("1 file has waited more than a day."), BackupTruth.lines(state, pending = 1, running = false, firstBlocker = null, nowMs = now, locale = Locale.UK))
-        assertEquals("a run that is going says its own progress", emptyList<String>(), BackupTruth.lines(state, pending = 12, running = true, firstBlocker = null, nowMs = now, locale = Locale.UK))
-        assertEquals(emptyList<String>(), BackupTruth.lines(BackupWatchState(), pending = 12, running = false, firstBlocker = null, nowMs = now, locale = Locale.UK))
+        // No reason is guessed: what holds a backup back is the card below the line.
+        assertEquals(listOf("12 files have waited more than a day."), BackupTruth.lines(state, pending = 12, running = false, nowMs = now, locale = Locale.UK))
+        assertEquals(listOf("1 file has waited more than a day."), BackupTruth.lines(state, pending = 1, running = false, nowMs = now, locale = Locale.UK))
+        assertEquals("a run that is going says its own progress", emptyList<String>(), BackupTruth.lines(state, pending = 12, running = true, nowMs = now, locale = Locale.UK))
+        assertEquals(emptyList<String>(), BackupTruth.lines(BackupWatchState(), pending = 12, running = false, nowMs = now, locale = Locale.UK))
     }
 
     @Test
     fun androidsDailyLimitIsSaidForADayWhileFilesAreLeft() {
         val limited = BackupWatchState(foregroundLimitAtMs = now - 2 * hour)
         val line = "Android's daily limit for long transfers was reached. The backup goes on in short turns. Tap Back up now to run it at full speed."
-        assertEquals(listOf(line), BackupTruth.lines(limited, pending = 40, running = false, firstBlocker = null, nowMs = now, locale = Locale.UK))
-        assertEquals("also while a slice runs", listOf(line), BackupTruth.lines(limited, pending = 40, running = true, firstBlocker = null, nowMs = now, locale = Locale.UK))
-        assertEquals("a day later it is over", emptyList<String>(), BackupTruth.lines(limited.copy(foregroundLimitAtMs = now - 24 * hour), pending = 40, running = false, firstBlocker = null, nowMs = now, locale = Locale.UK))
-        assertEquals("nothing left, nothing to say", emptyList<String>(), BackupTruth.lines(limited, pending = 0, running = false, firstBlocker = null, nowMs = now, locale = Locale.UK))
+        assertEquals(listOf(line), BackupTruth.lines(limited, pending = 40, running = false, nowMs = now, locale = Locale.UK))
+        assertEquals("not while a run goes: the card then shows Stop, and no Back up now to tap", emptyList<String>(), BackupTruth.lines(limited, pending = 40, running = true, nowMs = now, locale = Locale.UK))
+        assertEquals("a day later it is over", emptyList<String>(), BackupTruth.lines(limited.copy(foregroundLimitAtMs = now - 24 * hour), pending = 40, running = false, nowMs = now, locale = Locale.UK))
+        assertEquals("nothing left, nothing to say", emptyList<String>(), BackupTruth.lines(limited, pending = 0, running = false, nowMs = now, locale = Locale.UK))
+    }
+
+    @Test
+    fun largeFilesLeftToARunWithTheForegroundAndASliceThatCopiedNothingAreSaid() {
+        val held = BackupWatchState(noProgressAtMs = now - hour)
+        assertEquals(listOf(BackupTruth.NO_PROGRESS), BackupTruth.lines(held, pending = 3, running = false, nowMs = now, locale = Locale.UK))
+        assertEquals("six hours later the automatic backup looks again", emptyList<String>(), BackupTruth.lines(held, 3, false, now + 5 * hour, Locale.UK))
+        assertEquals(emptyList<String>(), BackupTruth.lines(held, 3, running = true, nowMs = now, locale = Locale.UK))
+        val big = BackupTruth.lines(BackupWatchState(), pending = 40, running = false, nowMs = now, locale = Locale.UK, bigWaiting = 3)
+        assertEquals(1, big.size)
+        assertTrue(big[0], big[0].startsWith("3 large files need Back up now or Unrestricted battery use."))
+        assertTrue(BigFiles.line(1, Locale.UK).startsWith("1 large file needs Back up now or Unrestricted battery use."))
+        assertEquals("", BigFiles.line(0, Locale.UK))
+        assertEquals("a copy ends the hold", 0L, BackupTruth.afterRun(held, copied = 1, nothingLeft = false, nowMs = now).noProgressAtMs)
     }
 
     @Test
@@ -83,8 +98,8 @@ class BackupTruthTest {
 
     @Test
     fun theWordsHaveNoDash() {
-        val all = BackupTruth.lines(BackupWatchState(pendingSinceMs = now - 30 * hour, foregroundLimitAtMs = now - hour), 5, false, "Battery saver is on", now, Locale.UK)
-        assertEquals(2, all.size)
+        val all = BackupTruth.lines(BackupWatchState(pendingSinceMs = now - 30 * hour, foregroundLimitAtMs = now - hour, errorAtMs = now - hour, noProgressAtMs = now - hour), 5, false, now, Locale.UK, bigWaiting = 2)
+        assertEquals(5, all.size)
         for (w in all) assertFalse(w, '—' in w || '–' in w)
     }
 }

@@ -28,6 +28,17 @@ internal data class BackupWatchState(
     val errors: Int = 0,
     /** When an error last ended a run (epoch ms), or 0 once a run has ended its own way since. */
     val errorAtMs: Long = 0,
+    /** When the user last stopped the backup (epoch ms), or 0 once they asked for one again ([BackupStops]). */
+    val userStopAtMs: Long = 0,
+    /** When a slice in the background last ended at Android's time limit with nothing copied (epoch ms), or 0 ([SliceEnd.Next.HOLD]). */
+    val noProgressAtMs: Long = 0,
+    /** Library id to how often a time limit cut that file's upload in the background ([BigFiles]). Numbers only. */
+    val cuts: Map<Long, Int> = emptyMap(),
+    /** The size from which files are left to a run with the foreground, learnt at [bigAtMs] ([BigFiles]); 0 for none. */
+    val bigFromBytes: Long = 0,
+    val bigAtMs: Long = 0,
+    /** When the user was told that the automatic backup is on (epoch ms), or 0 ([BackupAlerts.autoOn]). */
+    val autoToldAtMs: Long = 0,
 ) {
     fun toJson(): String = JSONObject()
         .put("version", VERSION)
@@ -39,6 +50,12 @@ internal data class BackupWatchState(
         .put("libraryFails", libraryFails)
         .put("errors", errors)
         .put("errorAt", errorAtMs)
+        .put("userStopAt", userStopAtMs)
+        .put("noProgressAt", noProgressAtMs)
+        .put("cuts", JSONObject().also { o -> cuts.forEach { (k, v) -> o.put(k.toString(), v) } })
+        .put("bigFrom", bigFromBytes)
+        .put("bigAt", bigAtMs)
+        .put("autoToldAt", autoToldAtMs)
         .toString()
 
     companion object {
@@ -47,7 +64,8 @@ internal data class BackupWatchState(
         fun fromJsonObject(o: JSONObject?): BackupWatchState {
             if (o == null) return BackupWatchState()
             val said = o.optJSONObject("said")?.let { s -> s.keys().asSequence().mapNotNull { k -> s.optLong(k, -1).takeIf { it >= 0 }?.let { k to it } }.toMap() }
-            return BackupWatchState(said = said ?: emptyMap(), foregroundLimitAtMs = o.optLong("limitAt", 0), lastAutoStartMs = o.optLong("autoAt", 0), pendingSinceMs = o.optLong("pendingSince", 0), lastCopiedAtMs = o.optLong("copiedAt", 0), libraryFails = o.optInt("libraryFails", 0), errors = o.optInt("errors", 0), errorAtMs = o.optLong("errorAt", 0))
+            val cuts = o.optJSONObject("cuts")?.let { c -> c.keys().asSequence().mapNotNull { k -> k.toLongOrNull()?.let { id -> c.optInt(k, 0).takeIf { it > 0 }?.let { id to it } } }.toMap() }
+            return BackupWatchState(userStopAtMs = o.optLong("userStopAt", 0), noProgressAtMs = o.optLong("noProgressAt", 0), cuts = cuts ?: emptyMap(), bigFromBytes = o.optLong("bigFrom", 0), bigAtMs = o.optLong("bigAt", 0), autoToldAtMs = o.optLong("autoToldAt", 0), said = said ?: emptyMap(), foregroundLimitAtMs = o.optLong("limitAt", 0), lastAutoStartMs = o.optLong("autoAt", 0), pendingSinceMs = o.optLong("pendingSince", 0), lastCopiedAtMs = o.optLong("copiedAt", 0), libraryFails = o.optInt("libraryFails", 0), errors = o.optInt("errors", 0), errorAtMs = o.optLong("errorAt", 0))
         }
     }
 }

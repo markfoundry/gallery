@@ -92,9 +92,15 @@ class CloudAutoRuleTest {
 
     @Test
     fun aStopOfTheUsersHoldsItForADayAndNoLonger() {
-        assertEquals(CloudNo.WAITS, rule(last = ended(BackupEnd.Stopped, agoMs = hour)))
-        assertEquals(CloudNo.WAITS, rule(last = ended(BackupEnd.Stopped, agoMs = 24 * hour - 1)))
-        assertNull("a backup the user stopped once is not off for good", rule(last = ended(BackupEnd.Stopped, agoMs = 24 * hour)))
+        // The Stop's own time, written when it is pressed (CloudAutoLookTest runs it through the code Stop runs): not a saved ending, which a
+        // Stop on work that only waited never writes and which a run for a few chosen files writes too.
+        assertEquals(CloudNo.WAITS, BackupAutoRule.cloudStart(true, true, true, true, good, 5, false, false, false, null, 0, now, userStopMs = now - hour))
+        assertEquals(CloudNo.WAITS, BackupAutoRule.cloudStart(true, true, true, true, good, 5, false, false, false, null, 0, now, userStopMs = now - 24 * hour + 1))
+        assertNull("a backup the user stopped once is not off for good", BackupAutoRule.cloudStart(true, true, true, true, good, 5, false, false, false, null, 0, now, userStopMs = now - 24 * hour))
+        assertNull("a clock that went back holds nothing", BackupAutoRule.cloudStart(true, true, true, true, good, 5, false, false, false, null, 0, now, userStopMs = now + hour))
+        assertNull("a saved Stopped ending alone holds nothing", rule(last = ended(BackupEnd.Stopped, agoMs = hour)))
+        assertEquals(CloudNo.WAITS, BackupAutoRule.cloudStart(true, true, true, true, good, 5, false, false, false, null, 0, now, noProgressMs = now - hour))
+        assertNull(BackupAutoRule.cloudStart(true, true, true, true, good, 5, false, false, false, null, 0, now, noProgressMs = now - 6 * hour))
     }
 
     @Test

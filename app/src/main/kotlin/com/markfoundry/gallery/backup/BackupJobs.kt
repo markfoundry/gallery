@@ -175,6 +175,8 @@ class BackupJobService : JobService() {
     override fun onStopJob(params: JobParameters): Boolean {
         val code = params.stopReason
         host?.stop(code)
+        // Stopped in Android's list of running apps while it waited or ran: the user's Stop, remembered like the page's.
+        if (BackupStops.isUsers(code)) BackupStops.user(BackupWatch.store(applicationContext), System.currentTimeMillis())
         return BackupJobs.reschedulesAfterStop(code)
     }
 
@@ -188,6 +190,7 @@ class BackupJobService : JobService() {
         override val auto: Boolean get() = false
         override val forTarget: String? get() = params.extras.getString(BackupJobs.KEY_FOR_TARGET)
         override val stopped: Boolean get() = code != null
+        override val keepsAsking: Boolean get() = true
 
         /** JobParameters' stop reasons are the numbers WorkManager's are ([BackupJobsTest]). */
         override val stopCode: Int? get() = code
