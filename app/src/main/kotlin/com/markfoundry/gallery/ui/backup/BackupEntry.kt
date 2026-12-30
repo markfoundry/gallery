@@ -776,10 +776,13 @@ private fun RecoveryCodeDialog(cloud: CloudConfig, onDismiss: () -> Unit) {
     val activity = LocalActivity.current
     // Only the code is wanted: the master key that comes with it is zeroed at once, and the code's own bytes go when the dialog does.
     var unusable by remember { mutableStateOf(false) }
+    // Until the read ends nothing is said about the code: "not on this phone" is only for a read that found none.
+    var read by remember { mutableStateOf(false) }
     val code by produceState<com.markfoundry.gallery.backup.cloud.CloudCode?>(null) {
         value = withContext(Dispatchers.IO) { CloudStores.secrets(context).load()?.let { saved -> saved.master.fill(0); saved.code } }
         // No code read: lost, or a format layer that cannot read it (then it is still there, and the words say so).
         if (value == null) unusable = withContext(Dispatchers.IO) { !CloudSession.phoneRepository(context).formatUsable() }
+        read = true
     }
     DisposableEffect(Unit) { onDispose { code?.wipe() } }
     AlertDialog(
@@ -789,7 +792,13 @@ private fun RecoveryCodeDialog(cloud: CloudConfig, onDismiss: () -> Unit) {
             Column(verticalArrangement = Arrangement.spacedBy(Spacing.s)) {
                 val c = code
                 if (c == null) {
-                    Text(if (unusable) CloudText.FORMAT_UNAVAILABLE_TITLE + ". " + CloudText.FORMAT_UNAVAILABLE_BODY else "The code is not on this phone any more. Use the copy you wrote down.")
+                    Text(
+                        when {
+                            !read -> "Opening the saved code."
+                            unusable -> CloudText.FORMAT_UNAVAILABLE_TITLE + ". " + CloudText.FORMAT_UNAVAILABLE_BODY
+                            else -> "The code is not on this phone any more. Use the copy you wrote down."
+                        },
+                    )
                 } else {
                     Text(c.text, style = MaterialTheme.typography.titleMedium.copy(fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace))
                     for ((name, value) in CloudText.detailLines(cloud)) Text("$name: $value", style = MaterialTheme.typography.bodySmall)

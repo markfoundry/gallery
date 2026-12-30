@@ -137,9 +137,12 @@ if [ -f "$aab" ] && [ -f "$apk" ]; then
     jna_problem="libjnidispatch.so must be in the apk and the aab exactly once (apk $n_apk, aab $n_aab)"
   elif ! grep -q "libjnidispatch.so" <<<"$(python3 "$here/check-16kb.py" "$apk" "$aab" 2>&1 | grep '^PASS')"; then
     jna_problem="check-16kb.py does not list libjnidispatch.so as aligned"
-  elif ! [ -s "$mapping" ] || ! grep -q '^com\.sun\.jna\.Native -> ' "$mapping"; then
-    # R8's mapping names every class it wrote into the dex: no line, no com.sun.jna.Native in the app.
-    jna_problem="no com.sun.jna.Native in the release dex (R8's mapping has no line for it)"
+  elif ! [ -s "$mapping" ]; then
+    jna_problem="no R8 mapping to read the kept classes from"
+  elif missing="$(for c in com.sun.jna.Native com.sun.jna.Structure com.markfoundry.sealedbucket.ffi.UniffiLib; do
+      grep -q -F -x "$c -> $c:" "$mapping" || printf '%s ' "$c"; done)"; [ -n "$missing" ]; then
+    # R8 writes "name -> name:" for a class it kept under its own name; JNA and the bindings are found by name, so a renamed one fails on a phone.
+    jna_problem="not kept under their own names in the release dex: $missing"
   else
     jna_problem=""
   fi

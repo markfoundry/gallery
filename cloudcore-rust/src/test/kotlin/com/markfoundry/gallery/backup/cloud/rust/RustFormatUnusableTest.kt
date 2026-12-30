@@ -5,7 +5,6 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
-import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Test
 
@@ -18,12 +17,12 @@ class RustFormatUnusableTest {
     private val master = ByteArray(32) { (it + 1).toByte() }
     private val id = ByteArray(32) { 7 }
 
-    private fun unavailable(what: String, block: () -> Any?) {
+    private fun unavailable(what: String, kind: String, block: () -> Any?) {
         try {
             block()
             fail("$what was answered")
         } catch (e: FormatUnavailable) {
-            assertTrue(what, e.cause is LinkageError)
+            assertEquals(what, kind, RustFormat.kindOf(e))
         }
     }
 
@@ -61,10 +60,28 @@ class RustFormatUnusableTest {
             RustFormat.failingWith(cause) {
                 assertFalse(RustFormat.usable())
                 assertEquals(cause.javaClass.simpleName, RustFormat.unusable())
-                for ((what, door) in doors) unavailable(what, door)
+                for ((what, door) in doors) unavailable(what, cause.javaClass.simpleName, door)
             }
         }
         assertNull("the real gate is back", RustFormat.unusable())
+    }
+
+    @Test
+    fun theLogSaysWhichKindOfFailureItWasAndNothingElse() {
+        for ((cause, kind) in listOf(
+            NoClassDefFoundError("com/sun/jna/Structure") to "NoClassDefFoundError",
+            UnsatisfiedLinkError("gcb_ffi") to "UnsatisfiedLinkError",
+            ExceptionInInitializerError("UniffiLib") to "ExceptionInInitializerError",
+            InternalException("panic") to "panic",
+            IllegalStateException("another id") to "self-test mismatch",
+            OutOfMemoryError() to "other",
+        )) {
+            RustFormat.failingWith(cause) { assertEquals(kind, RustFormat.unusable()) }
+        }
+        // A library that answers otherwise, through the real self-test.
+        val wrong = RustFormat.SelfTestSample.COMMITTED.let { RustFormat.SelfTestSample(it.code, it.check.reversed(), it.wrapped, it.source, it.size, it.modifiedMs, it.id) }
+        val e = runCatching { Gate { RustFormat.selfTest(wrong) }.pass() }.exceptionOrNull()
+        assertEquals("self-test mismatch", RustFormat.kindOf(e as FormatUnavailable))
     }
 
     @Test

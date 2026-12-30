@@ -49,6 +49,17 @@ class RustNativeBuildTest {
     }
 
     @Test
+    fun aBuildWithTheLibraryAndNoJnaFailsEveryTimeUnlessItIsNamedNotInstallable() {
+        val guard = build.substringAfter("tasks.matching { it.name.startsWith(\"merge\") && it.name.endsWith(\"NativeLibs\") }.configureEach {").substringBefore("\n}\n")
+        assertTrue("the guard is there", guard.contains("\"libgcb_ffi.so\" in packed && \"libjnidispatch.so\" !in packed") && guard.contains("throw GradleException("))
+        // A flagged build's result must never let an unflagged one through: the flag is an input, and the check is never skipped as up to date or cached.
+        for (line in listOf("inputs.property(\"jnaMissingOk\", missingOk)", "outputs.upToDateWhen { false }", "outputs.cacheIf { false }")) {
+            assertTrue(line, guard.lines().any { it.trim() == line })
+        }
+        assertTrue(build.contains("providers.gradleProperty(\"jna.missing.ok\").map { it == \"true\" }.orElse(false)"))
+    }
+
+    @Test
     fun noReleaseBuildHoldsTheFormatOracle() {
         val builds = listOf("build.gradle.kts", "../cloudcore/build.gradle.kts", "../cloudcore-jdk/build.gradle.kts", "../cloudcore-rust/build.gradle.kts")
         for (file in builds) assertEquals(file, emptyList<String>(), oracleInRelease(File(file).readText()))
