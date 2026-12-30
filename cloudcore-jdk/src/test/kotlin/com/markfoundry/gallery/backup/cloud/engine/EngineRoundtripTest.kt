@@ -23,6 +23,7 @@ import com.markfoundry.gallery.net.BucketRequest
 import com.markfoundry.gallery.net.BucketTransport
 import com.markfoundry.gallery.net.FakeS3Server
 import com.markfoundry.gallery.net.HttpResponse
+import com.markfoundry.gallery.net.LoopbackNet
 import com.markfoundry.gallery.net.NetError
 import com.markfoundry.sealedbucket.ffi.BackupControlPort
 import com.markfoundry.sealedbucket.ffi.BackupEnd
@@ -139,6 +140,28 @@ class EngineRoundtripTest {
     }
 
     @Test
+    fun theEngineOverTheAppsOwnJdkTransportSetsUpAndBacksUpWithEveryRequestSignedAsS3ChecksIt() {
+        // The phone's transport, the JDK's HttpURLConnection, sent to this machine (plain http to its port); the server checks each
+        // signature for the destination's name, so a header the JDK dropped, added or changed is a refused request.
+        server.signedHost = HOST
+        val engine = engine(transports = { Rewriting(server.port) })
+        val attempt = checkNotNull(EngineHost.setup(engine, form).attempt(to.engine(), server.credentials.keyId, server.credentials.secret))
+        assertEquals(SetupProbe.New, attempt.probe())
+        val keys = attempt.newKeys()
+        assertEquals(SetupCreated.Done, attempt.create(keys))
+        attempt.keep(keys)
+        keys.discard()
+        val photo = ByteArray(300_000) { (it * 17 + 3).toByte() }
+        val source = BackupSource("DCIM/Camera/c.jpg", "c.jpg", "DCIM/Camera/", photo.size.toLong(), 1_700_000_000_000, 1_700_000_000_000, "image/jpeg", 40, 30, "content://media/3", 3, false)
+        val ledger = MemoryLedger()
+        val result = checkNotNull(backUp(engine, ledger, source, photo))
+        assertEquals(BackupEnd.Complete, result.end)
+        assertEquals(1, result.copied)
+        assertTrue("writes and reads both went", server.requests.any { it.method == "PUT" } && server.requests.any { it.method == "GET" })
+        assertTrue("every request signed as S3 checks it: ${server.requests.filter { !it.signatureOk }}", server.requests.isNotEmpty() && server.requests.all { it.signatureOk })
+    }
+
+    @Test
     fun withdrawnConsentEndsTheRunBeforeAnyRequest() {
         var allowed = true
         val engine = engine(BucketConsent { _, _ -> allowed })
@@ -208,8 +231,8 @@ class EngineRoundtripTest {
     private fun host(consent: BucketConsent = BucketConsent { _, _ -> true }) =
         Host(File(dir, "keep"), File(dir, "cache"), XorWrap, BucketDoors { _, _ -> null }, consent, CoreLog.None)
 
-    private fun engine(consent: BucketConsent = BucketConsent { _, _ -> true }): EngineRepository =
-        EngineHost.repository(host(consent), { Loopback(server.port, sentNames) }) { to }
+    private fun engine(consent: BucketConsent = BucketConsent { _, _ -> true }, transports: () -> BucketTransport = { Loopback(server.port, sentNames) }): EngineRepository =
+        EngineHost.repository(host(consent), transports) { to }
 
     private fun reader(bytes: ByteArray) = object : SourceReaderPort {
         override fun read(source: BackupSource, offset: Long, len: Long): ByteArray =
@@ -277,6 +300,16 @@ class EngineRoundtripTest {
             if (sealed.size < ad.size || !sealed.copyOf(ad.size).contentEquals(ad)) throw java.security.GeneralSecurityException("changed")
             return sealed.copyOfRange(ad.size, sealed.size).map { (it - 1).toByte() }.toByteArray()
         }
+    }
+
+    /** The app's [JdkTransport] (the tests' cleartext one) to the fake bucket on this machine: the engine's `https://<destination>` becomes `http://127.0.0.1:<port>`. */
+    private class Rewriting(private val port: Int) : BucketTransport {
+        private val jdk = LoopbackNet.transport()
+
+        override fun send(request: BucketRequest): HttpResponse =
+            jdk.send(BucketRequest(request.method, request.url.replaceFirst("https://$HOST/", "http://127.0.0.1:$port/"), request.headers, request.body))
+
+        override fun cancelAll() = jdk.cancelAll()
     }
 
     /**
