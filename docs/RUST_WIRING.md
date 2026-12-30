@@ -207,6 +207,9 @@ after install the slowest). Not measured on ART: main's first use, for a before 
 | release APK (debug key; `tools/play/verify-release.sh`) | 40,103,474 | 40,726,066 | +622,592 | 41,430,578 (+1,327,104 over main) |
 | `classes.dex` (R8 keeps `ffi.**` whole) | 10,145,768 | 10,470,456 | +324,688 | 10,505,856 |
 
+At 828dc07d (W1 with the review fixes and the setup's existing-backup steps; `verify-release.sh`): `libgcb_ffi.so` 1,621,528
+(+977,824 over main), release APK 41,446,962 (+1,343,488), `classes.dex` 10,514,152, aab 28 MB, arm64 download 19 MB.
+
 The growth is UniFFI's scaffolding for 18 foreign traits and their records plus the engine code those reach; most of the engine is
 not reachable yet. **The W0 numbers are lower bounds**: LTO drops the engine code nothing reaches. The W1 column has the engine
 reachable through the first part of the facade: the library is 2.5 times main's, and W2 to W4 add the rest of the facade. The cost
