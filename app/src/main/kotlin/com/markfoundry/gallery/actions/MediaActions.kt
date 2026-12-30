@@ -5,10 +5,8 @@ import android.app.Activity
 import android.content.ContentResolver
 import android.content.ContentValues
 import android.content.Context
-import android.content.Intent
 import android.content.IntentSender
 import android.content.pm.PackageManager
-import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.os.Bundle
 import android.provider.MediaStore
@@ -29,7 +27,6 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.platform.LocalContext
-import androidx.core.content.FileProvider
 import androidx.exifinterface.media.ExifInterface
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import com.markfoundry.gallery.data.DateOverrideStore
@@ -89,7 +86,7 @@ class MediaActions internal constructor(
         get() = context.checkSelfPermission(Manifest.permission.ACCESS_MEDIA_LOCATION) == PackageManager.PERMISSION_GRANTED
 
     /** The original bytes when the app may read location (else the system hands out a copy without GPS). */
-    private fun readUri(item: MediaItem): Uri = if (canReadLocation) MediaStore.setRequireOriginal(item.uri) else item.uri
+    private fun readUri(item: MediaItem): Uri = ShareOut.readUri(context, item.uri)
 
     private val engine = ActionEngine(
         port = Store(),
@@ -441,25 +438,9 @@ class MediaActions internal constructor(
         }
 
         override fun share(prepared: List<Prepared>) {
-            val uris = ArrayList<Uri>(prepared.size)
-            for (p in prepared) {
-                val copy = p.copy
-                uris += if (copy != null) FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", copy) else p.item.uri
-            }
-            val items = prepared.map { it.item }
-            val single = uris.size == 1
-            val mime = when {
-                items.all { !it.isVideo } -> "image/*"
-                items.all { it.isVideo } -> "video/*"
-                else -> "*/*"
-            }
-            val send = Intent(if (single) Intent.ACTION_SEND else Intent.ACTION_SEND_MULTIPLE).apply {
-                type = mime
-                if (single) putExtra(Intent.EXTRA_STREAM, uris[0]) else putParcelableArrayListExtra(Intent.EXTRA_STREAM, uris)
-                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-            }
+            val uris = prepared.map { p -> p.copy?.let { ShareOut.uriOf(context, it) } ?: p.item.uri }
             val note = ShareText.note(prepared)
-            runCatching { context.startActivity(Intent.createChooser(send, note)) }
+            runCatching { context.startActivity(ShareOut.chooser(context, uris, ShareOut.mimeOf(prepared.map { it.item.isVideo }), note)) }
                 .onFailure { Log.w(TAG, "share: no share sheet", it) }
             // A toast shows over the share sheet, where a snackbar would be hidden.
             if (note != null) Toast.makeText(context, note, Toast.LENGTH_LONG).show()
@@ -475,23 +456,7 @@ class MediaActions internal constructor(
         override fun copy(item: MediaItem, to: File): Boolean =
             resolver.openInputStream(readUri(item))?.use { input -> to.outputStream().use { input.copyTo(it, 256 * 1024) } } != null
 
-        override fun platformSaysNoLocation(item: MediaItem, copy: File): Boolean = try {
-            if (item.isVideo) {
-                MediaMetadataRetriever().run {
-                    try {
-                        setDataSource(copy.path)
-                        extractMetadata(MediaMetadataRetriever.METADATA_KEY_LOCATION) == null
-                    } finally {
-                        release()
-                    }
-                }
-            } else {
-                ExifInterface(copy).latLong == null
-            }
-        } catch (_: Exception) {
-            // A format the platform cannot read for metadata (GIF): LocationStrip's own reading stands.
-            true
-        }
+        override fun platformSaysNoLocation(item: MediaItem, copy: File): Boolean = ShareOut.platformSaysNoLocation(copy, item.isVideo)
 
         override fun freeBytes(): Long = app.cacheDir.usableSpace
     }

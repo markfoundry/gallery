@@ -103,10 +103,7 @@ class SharePreparer(private val port: SharePort, private val dir: File) {
         folder.mkdirs()
         val file = File(folder, "${item.id}-${safeName(item.name)}")
         val ok = try {
-            port.copy(item, file) && run {
-                if (patches.isNotEmpty()) applyPatches(file, patches)
-                FileSource(file).use { LocationStrip.isClean(it) } && port.platformSaysNoLocation(item, file)
-            }
+            port.copy(item, file) && strippedClean(file, patches) { port.platformSaysNoLocation(item, it) }
         } catch (_: Exception) {
             false
         }
@@ -118,16 +115,7 @@ class SharePreparer(private val port: SharePort, private val dir: File) {
     }
 
     /** Deletes share copies older than a day (the receiving app has read them by then), and the folders left empty. */
-    fun cleanOld(nowMs: Long) {
-        for (f in dir.listFiles().orEmpty()) {
-            if (f.isDirectory) {
-                f.listFiles()?.filter { nowMs - it.lastModified() > DAY_MS }?.forEach { it.delete() }
-                if (f.list().isNullOrEmpty()) f.delete()
-            } else if (nowMs - f.lastModified() > DAY_MS) {
-                f.delete()
-            }
-        }
-    }
+    fun cleanOld(nowMs: Long) = cleanOld(dir, nowMs)
 
     companion object {
         const val DAY_MS = 86_400_000L
@@ -137,18 +125,62 @@ class SharePreparer(private val port: SharePort, private val dir: File) {
         const val MARGIN = 64L * 1024 * 1024
 
         fun safeName(name: String): String = name.replace(Regex("""[/\\\u0000]"""), "_").ifEmpty { "item" }
+
+        /**
+         * The share folder's rule, for every copy in [dir] whoever made it: a file over a day old goes, at any depth (a send from the Cloud library
+         * keeps each file in a folder of its own), and so does a folder left empty.
+         */
+        fun cleanOld(dir: File, nowMs: Long) {
+            for (f in dir.listFiles().orEmpty()) {
+                if (f.isDirectory) {
+                    // A folder that is empty before this pass touched it may be one a share made a moment ago and has not written into yet (the
+                    // rule also runs when the app comes to the front): it goes only once it is itself a day old.
+                    val wasEmpty = f.list().isNullOrEmpty()
+                    cleanOld(f, nowMs)
+                    if (f.list().isNullOrEmpty() && (!wasEmpty || nowMs - f.lastModified() > DAY_MS)) f.delete()
+                } else if (nowMs - f.lastModified() > DAY_MS) {
+                    f.delete()
+                }
+            }
+        }
+
+        /**
+         * [patches] written into [file] (a copy made to share, never an original), then the copy read again: true only when it holds no location by
+         * [LocationStrip]'s reading and by the platform's own ([platformClean]).
+         */
+        fun strippedClean(file: File, patches: List<Patch>, platformClean: (File) -> Boolean): Boolean {
+            if (patches.isNotEmpty()) applyPatches(file, patches)
+            return FileSource(file).use { LocationStrip.isClean(it) } && platformClean(file)
+        }
+
+        /**
+         * "Remove location when sharing" for a copy that is already the app's own ([file], whole and original: a send from the Cloud library): the
+         * location is taken out of it in place. [ShareLocation.KEPT] when it could not be (a format not read, a check that did not pass).
+         */
+        fun stripCopy(file: File, platformClean: (File) -> Boolean): ShareLocation = try {
+            when (val plan = FileSource(file).use { LocationStrip.plan(it) }) {
+                is StripPlan.Unsupported -> ShareLocation.KEPT
+                StripPlan.Clean -> ShareLocation.NONE
+                is StripPlan.Strip -> if (strippedClean(file, plan.patches, platformClean)) ShareLocation.REMOVED else ShareLocation.KEPT
+            }
+        } catch (_: Exception) {
+            ShareLocation.KEPT
+        }
     }
 }
 
 /** The one line the user reads about locations after a share (design 5.6, review P1 #5). */
 object ShareText {
-    fun note(prepared: List<Prepared>): String? {
-        val kept = prepared.count { it.location == ShareLocation.KEPT }
-        val removed = prepared.count { it.location == ShareLocation.REMOVED }
+    fun note(prepared: List<Prepared>): String? = noteOf(prepared.map { it.location to it.item.isVideo })
+
+    /** [note] for items that are not the phone's own: how each went, and whether it is a video. */
+    fun noteOf(went: List<Pair<ShareLocation, Boolean>>): String? {
+        val kept = went.count { it.first == ShareLocation.KEPT }
+        val removed = went.count { it.first == ShareLocation.REMOVED }
         return when {
             kept > 0 -> if (kept == 1) "Location kept on 1 item" else "Location kept on $kept items"
             removed > 0 -> {
-                val photos = prepared.filter { it.location == ShareLocation.REMOVED }.all { !it.item.isVideo }
+                val photos = went.filter { it.first == ShareLocation.REMOVED }.all { !it.second }
                 val noun = if (photos) "photo" else "item"
                 if (removed == 1) "Location removed from 1 $noun" else "Location removed from $removed ${noun}s"
             }

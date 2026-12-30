@@ -40,6 +40,7 @@ import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Link
 import androidx.compose.material.icons.outlined.Pause
 import androidx.compose.material.icons.outlined.PlayArrow
+import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -183,6 +184,8 @@ fun CloudViewerScreen(
     onShown: (String) -> Unit = {},
     // Share link (sealed-bucket/spec/WEB_SHARING.md section 7) for the page shown; null where links cannot be made.
     sharing: ShareSheetParts? = null,
+    // "Remove location when sharing" (Settings > Privacy), for Send.
+    stripLocationOnShare: Boolean = false,
 ) {
     val context = LocalContext.current
     val density = LocalDensity.current
@@ -195,6 +198,8 @@ fun CloudViewerScreen(
     var asking by remember { mutableStateOf<List<String>?>(null) }
     // The id a link is being made of.
     var sharingId by remember { mutableStateOf<String?>(null) }
+    // What Send was asked for (docs/CLOUD_SEND.md): the page shown when it was tapped.
+    var sending by remember { mutableStateOf<SendChoice?>(null) }
     var drag by remember { mutableFloatStateOf(0f) }
     var height by remember { mutableFloatStateOf(1f) }
     var crossed by remember { mutableStateOf(false) }
@@ -353,6 +358,8 @@ fun CloudViewerScreen(
                 // A covered page restores nothing: the copy would land sharp where its folder is not marked (Pictures/Restored, another phone),
                 // without the lock, as Copy to folder would (docs/PRIVATE-BLUR.md).
                 ToolbarAction(CloudViewerText.RESTORE, Icons.Outlined.Download, { asking = listOf(id) }, enabled = !currentLost && !currentCovered),
+                // The file itself to another app: off where Restore is off (not in the bucket, or a covered page), and asked again of the page when tapped.
+                ToolbarAction(CloudSendText.SEND, Icons.Outlined.Share, { sending = SendChoice.ofPage(id, currentFacts, currentCovered) }, enabled = !currentLost && !currentCovered),
                 ToolbarAction(CloudViewerText.INFO, Icons.Outlined.Info, { info = id }, enabled = !currentCovered),
             ) + listOfNotNull(
                 // Only an item in the bucket has a link, and a covered page shares nothing until it is shown (as Restore).
@@ -373,6 +380,7 @@ fun CloudViewerScreen(
     }
     asking?.let { chosen -> RestoreSheet(restore, chosen, onDismiss = { asking = null }, onStopBackup = nav.stopBackup, onStarted = { asking = null }) }
     sharingId?.let { id -> if (sharing != null) ShareSheet(sharing, listOf(id), onDismiss = { sharingId = null }, onOpenBackup = nav.openBackup) }
+    sending?.let { choice -> CloudSendSheet(library, choice, stripLocationOnShare, onDismiss = { sending = null }) }
 }
 
 /**
@@ -383,14 +391,15 @@ fun CloudViewerScreen(
 private fun rememberFacts(library: CloudLibrary, rows: LibraryRows?, id: String?): ViewerFacts? {
     val known = remember(rows, id) { if (id == null) ViewerFacts.GONE else ViewerFacts.of(rows, id) }
     if (known != null) return known
-    val read by produceState<EntryRead?>(null, id) { value = EntryRead(id?.let { library.details(it) }) }
+    val read by produceState<EntryRead?>(null, id) { value = EntryRead(id, id?.let { library.details(it) }) }
     // The folders marked private now are read here, in the composition: marking one draws the page again.
     val folders = PrivateBlur.current
-    return read?.let { ViewerFacts.of(it.entry, folders) ?: ViewerFacts.GONE }
+    // Only the answer for this id: after a swipe the last page's answer is still held until this one's comes, and it is not this page's.
+    return read?.takeIf { it.id == id }?.let { ViewerFacts.of(it.entry, folders) ?: ViewerFacts.GONE }
 }
 
 /** What [CloudLibrary.details] answered for a page (null inside: the list does not name it). */
-private class EntryRead(val entry: CloudEntry?)
+private class EntryRead(val id: String?, val entry: CloudEntry?)
 
 /**
  * A page that is still covered ([CloudVeil]): the blurred thumbnail with "Blurred. Tap to show", as the Photos viewer draws one. Nothing of the

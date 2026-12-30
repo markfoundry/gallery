@@ -81,6 +81,7 @@ Each of these may also have a `.tmp` copy while it is saved, and, for the tags d
 | `cloud-shares.json` | no_backup | The share links you made from the cloud library, encrypted with the cloud backup's master key: each whole link (so Copy gives back the same link), when it was made and ends, how many photos and videos it holds and whether it was cancelled, never a file name. Gone with Stop using this bucket, which does not end the links |
 | `share-site.bin` | no_backup | The address of your share site, the host you allowed for your share service and its owner token, sealed with a key held in the Android Keystore. Gone with Stop using this bucket |
 | `cloud-open` | cache | A photo too big to open in memory, open from the cloud backup now, decrypted; deleted when it is closed, at the next start and with Stop using this bucket |
+| `cloud-send` | cache | A photo or video while Send from the cloud backup gets it ready, decrypted; deleted when it is ready, on Cancel, on a failure and at the next start |
 
 **People** (only after you turn it on)
 
@@ -181,7 +182,7 @@ Making a link reads the headers of the chosen files from the bucket, then writes
 
 | File | Folder | What it holds |
 |---|---|---|
-| `share` | cache | Copies made to share without location, or a cut-out PNG, or the log file; the next such share removes any over a day old, and Clear log removes the log's |
+| `share` | cache | Copies made to share without location, or a cut-out PNG, or the log file, or what Send from the cloud backup got ready, decrypted; any over a day old is removed the next time you open the app, and Clear log removes the log's |
 | `motion` | cache | Motion Photo clips while they play, only the latest few |
 | `edit-save-*` | cache | An edit while it is saved, as a copy or over the original |
 | `originals` | no_backup | Exact copies of originals you replaced, or wrote a date or location change into, so Undo can put them back. Each is deleted after an hour, at the next start, or once a date change has checked out |
