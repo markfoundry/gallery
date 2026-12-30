@@ -120,6 +120,6 @@ class UploadMemoryTest {
         assertEquals(MemoryPressure.CRITICAL, judges.judge(s24(1_300, 95)).light)
         val back = judges.judge(s24(1_300, 95))
         assertNotEquals(MemoryPressure.CRITICAL, back.light)
-        assertEquals("the scanners are still held by their doubled line", MemoryPressure.CRITICAL, back.scan)
+        assertEquals("the scanners are held: swap over 90% with under two lines free", MemoryPressure.CRITICAL, back.scan)
     }
 }

@@ -72,6 +72,6 @@ class UploadBudgetTest {
         assertEquals(Verdict.PAUSE, ScanBudget.decide(device(judges, s24(1_300, 95)), uploads).verdict)
         val back = device(judges, s24(1_300, 95))
         assertTrue(ScanBudget.decide(back, uploads).verdict != Verdict.PAUSE)
-        assertEquals("the scanners wait for the doubled line", Verdict.PAUSE, ScanBudget.decide(back, scan).verdict)
+        assertEquals("the scanners are held: swap over 90% with under two lines free", Verdict.PAUSE, ScanBudget.decide(back, scan).verdict)
     }
 }

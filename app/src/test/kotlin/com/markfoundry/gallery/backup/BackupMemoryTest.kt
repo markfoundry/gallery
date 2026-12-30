@@ -126,7 +126,7 @@ class BackupMemoryTest {
         phone(s24(1_300, 95))
         assertFalse("twice: it goes on, with one upload at a time", deferred(auto))
         assertEquals(1, PacerPause.uploadsAllowed(device))
-        assertTrue("the scanners need the doubled line", deferred(scanner))
+        assertTrue("the scanners are held: swap over 90% with under two lines free", deferred(scanner))
     }
 
     @Test
