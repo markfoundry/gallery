@@ -318,6 +318,58 @@ test('the top-level names a rebuild accepts are the ones this build writes: a na
   } finally { r.done(); }
 });
 
+test('a marker that is a link does not make a folder a build', () => {
+  const r = rig();
+  try {
+    const outs = join(r.root, 'outs');
+    mkdirSync(outs);
+    const one = join(outs, 'one');
+    assert.equal(r.build(one).status, 0);
+    rmSync(join(one, MARKER));
+    writeFileSync(join(outs, 'a-marker'), '');
+    symlinkSync('../a-marker', join(one, MARKER));
+    const run = r.build(one);
+    assert.equal(run.status, 1);
+    assert.match(run.stderr, /not an earlier build of the viewer \(no \.viewer-build\)/);
+    assert.ok(existsSync(join(one, 'index.html')));
+  } finally { r.done(); }
+});
+
+test('the cut trailing slash holds on its own: a file named with a slash', () => {
+  const r = rig();
+  try {
+    const outs = join(r.root, 'outs');
+    mkdirSync(outs);
+    // Only the cut slash sees this one: test -e is false for "file/", so the file would pass for a missing folder and be removed.
+    const file = join(outs, 'file');
+    writeFileSync(file, 'keep');
+    const slashed = r.build(`${file}/`);
+    assert.equal(slashed.status, 1);
+    assert.match(slashed.stderr, /is not a folder/);
+    assert.equal(readFileSync(file, 'utf8'), 'keep');
+  } finally { r.done(); }
+});
+
+test('the link check on the path the build works on holds on its own: a link reached through ..', () => {
+  const r = rig();
+  try {
+    const outs = join(r.root, 'outs');
+    mkdirSync(outs);
+    // Only the check of the path the build works on sees this one: the shell reads sym/../link as outs/link (the link), the kernel
+    // as outs/deep/link, where there is nothing.
+    const one = join(outs, 'one');
+    assert.equal(r.build(one).status, 0);
+    mkdirSync(join(outs, 'deep/inner'), { recursive: true });
+    symlinkSync('deep/inner', join(outs, 'sym'));
+    symlinkSync('one', join(outs, 'link'));
+    const through = r.build(`${outs}/sym/../link`);
+    assert.equal(through.status, 1);
+    assert.match(through.stderr, /is a link: name the folder itself/);
+    assert.ok(lstatSync(join(outs, 'link')).isSymbolicLink(), 'the link is still a link');
+    assert.ok(existsSync(join(one, 'index.html')));
+  } finally { r.done(); }
+});
+
 test('a lib that does not resolve, or a package that is not there, stops the build before an earlier build is removed', () => {
   const r = rig();
   try {

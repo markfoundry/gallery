@@ -30,7 +30,9 @@ nl='
 tops="$nl$marker$nl$(printf '%s\n' "$files" | sed 's|/.*||' | LC_ALL=C sort -u)$nl"
 if [ -f "$viewer/viewer-config.json" ]; then tops="${tops}viewer-config.json$nl"; fi
 
-# A trailing slash would make the link check follow a link: cut it off (a lone / stays).
+# Two guards, each with a case of its own (web/test/build.test.mjs): the slash is cut, so the checks of out see its real name
+# (test -e is false for "file/", and -L follows "link/"; a lone / stays); and the link check runs again on dest, the path the
+# build works on, which the shell resolves (cd) where the kernel would not (sym/../link).
 while [ "${#out}" -gt 1 ] && [ "${out%/}" != "$out" ]; do out="${out%/}"; done
 [ ! -L "$out" ] || fail "$out is a link: name the folder itself"
 [ ! -e "$out" ] || [ -d "$out" ] || fail "$out is not a folder"
