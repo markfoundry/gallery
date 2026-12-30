@@ -125,9 +125,10 @@ class BackupSchedulerTest {
     @Test
     fun aStartAskedForABucketDoesNothingWhenAnotherDestinationIsChosenAndStopCountsAsAStop() {
         val worker = com.markfoundry.gallery.SourceScan.code(com.markfoundry.gallery.SourceScan.files().first { it.first == "backup/BackupWorker.kt" }.second)
-        val ask = "if (!BackupScheduler.isAskedFor(inputData.getString(KEY_FOR_TARGET), BackupScheduler.destinationOf(config))) {"
+        val ask = "if (!BackupScheduler.isAskedFor(host.forTarget, BackupScheduler.destinationOf(config))) {"
+        assertTrue("what was asked for is the work's own input", worker.contains("override val forTarget: String? get() = inputData.getString(KEY_FOR_TARGET)"))
         assertTrue("the worker asks before it does anything", worker.contains(ask))
-        assertTrue("a start for another destination ends without a run", worker.substringAfter(ask).substringBefore("val auto = ").contains("return Result.success()"))
+        assertTrue("a start for another destination ends without a run", worker.substringAfter(ask).substringBefore("val auto = ").contains("return RunNext.DONE"))
         assertTrue("the re-application's start is bound to the bucket it was asked for", worker.contains("start(app, forTarget = target)"))
         assertTrue("the check after the stop looks at the stop count and the target again", worker.contains("startsAfterReapply(stopsSeen, stops.get(), target, BackupStores.config(app).flow.value.cloudTarget)"))
     }
@@ -150,7 +151,7 @@ class BackupSchedulerTest {
     @Test
     fun theWorkerRunsAgainACloudRunThatLostItsConnectionWithAFreshWaitOfItsOwnAndShowsNothingUntilTheLastTry() {
         val worker = com.markfoundry.gallery.SourceScan.code(com.markfoundry.gallery.SourceScan.files().first { it.first == "backup/BackupWorker.kt" }.second)
-        val retry = worker.substringAfter("BackupEndings.afterRun(result, retryIn, changed, isStopped)")
+        val retry = worker.substringAfter("BackupEndings.afterRun(result, retryIn, changed, host.stopped)")
         assertTrue("a new request with its own delay, not WorkManager's back-off, bound to this destination", retry.take(600).contains("BackupScheduler.retryIn(app, auto, minutes, forTarget = targetId, cancelsSeen = cancelsAtStart)"))
         assertFalse("nothing is shown while it will be tried again", retry.substringAfter("RunAfter.RETRY_QUEUED ->").substringBefore("RunAfter.RETRY_REFUSED").contains("ended("))
         assertFalse("WorkManager's attempt count (it grows with every start, whatever ended it) decides nothing about the connection", worker.substringAfter("BackupEndings.cloudRetryMinutes").substringBefore("return when (after)").contains("runAttemptCount"))

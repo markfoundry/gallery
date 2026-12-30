@@ -281,7 +281,7 @@ class BackupPassTest {
         val src = code(workerSource)
         val asks = src.indexOf("BackupPass.deferred(")
         val library = src.indexOf("MediaSource.read(")
-        val foreground = src.indexOf("goForeground(notifier)")
+        val foreground = src.indexOf("host.show(BackupNotices.of(null))")
         val run = src.indexOf("BackupPass.run(")
         assertTrue("the worker asks", asks > 0)
         assertTrue("before the library is read", asks < library)
@@ -296,11 +296,12 @@ class BackupPassTest {
     @Test
     fun aDeferredRunIsRetriedNotSucceededAndAnAutomaticStartChecksItsSettingFirst() {
         val src = code(workerSource)
-        assertTrue("a deferred run asks WorkManager to run it again", src.contains("if (BackupPass.deferred(Perf.runner, job, stop)) return if (stop()) Result.success() else Result.retry()"))
+        assertTrue("a deferred run asks WorkManager to run it again", src.contains("if (BackupPass.deferred(Perf.runner, job, stop)) return if (stop()) RunNext.DONE else RunNext.AGAIN"))
+        assertTrue("and that is a retry of the work", src.contains("RunNext.AGAIN -> Result.retry()") && src.contains("RunNext.DONE -> Result.success()"))
         assertTrue("the job is built from the run's own auto flag", src.contains("val job = BackupPass.job(auto)"))
         val check = src.indexOf("if (auto && !config.autoOnOpen)")
         assertTrue("an automatic start whose setting was turned off ends at once", check > 0 && check < src.indexOf("BackupPass.deferred("))
-        assertTrue("a run the system stopped is retried, never reported", src.contains("if (byUser) Result.success() else Result.retry()"))
+        assertTrue("a run the system stopped is retried, never reported", src.contains("SliceEnd.Next.RUN_AGAIN -> RunNext.AGAIN") && src.contains("when (SliceEnd.afterStop(byUser, stoppedBy))"))
     }
 
     @Test

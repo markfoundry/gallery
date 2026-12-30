@@ -3,7 +3,6 @@ package com.markfoundry.gallery.backup
 import android.app.PendingIntent
 import android.content.Context
 import android.content.pm.ServiceInfo
-import android.net.Uri
 import android.os.Build
 import com.markfoundry.gallery.log.Log
 import androidx.core.app.NotificationChannelCompat
@@ -23,31 +22,17 @@ import androidx.work.WorkerParameters
 import androidx.work.workDataOf
 import com.markfoundry.gallery.AppLaunch
 import com.markfoundry.gallery.R
-import com.markfoundry.gallery.data.Access
-import com.markfoundry.gallery.data.MediaAccess
-import com.markfoundry.gallery.data.MediaRead
-import com.markfoundry.gallery.data.MediaSource
-import com.markfoundry.gallery.backup.cloud.CloudSession
 import com.markfoundry.gallery.backup.cloud.CloudStores
-import com.markfoundry.sealedbucket.backup.cloud.CloudWhy
-import com.markfoundry.gallery.data.drive.SafGrants
 import com.markfoundry.gallery.domain.BackupConfig
 import com.markfoundry.gallery.ml.ScanPolicy
 import com.markfoundry.gallery.perf.Perf
-import com.markfoundry.gallery.ui.models.DeviceConditions
-import com.markfoundry.sealedbucket.backup.BackupControl
-import com.markfoundry.sealedbucket.backup.BackupEnd
-import com.markfoundry.sealedbucket.backup.BackupEndings
 import com.markfoundry.sealedbucket.backup.BackupEngine
 import com.markfoundry.sealedbucket.backup.BackupFinish
+import com.markfoundry.sealedbucket.backup.BackupProgress
 import com.markfoundry.sealedbucket.backup.BackupResult
 import com.markfoundry.sealedbucket.backup.BackupRunning
-import com.markfoundry.sealedbucket.backup.BackupTarget
 import com.markfoundry.sealedbucket.backup.BackupTargetIds
-import com.markfoundry.sealedbucket.backup.KeyedTarget
 import com.markfoundry.sealedbucket.backup.LedgerFull
-import com.markfoundry.sealedbucket.backup.UploadSlots
-import java.util.Locale
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -59,6 +44,22 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import android.net.Uri
+import com.markfoundry.gallery.backup.cloud.CloudSession
+import com.markfoundry.gallery.data.Access
+import com.markfoundry.gallery.data.MediaAccess
+import com.markfoundry.gallery.data.MediaRead
+import com.markfoundry.gallery.data.MediaSource
+import com.markfoundry.gallery.data.drive.SafGrants
+import com.markfoundry.gallery.ui.models.DeviceConditions
+import com.markfoundry.sealedbucket.backup.BackupControl
+import com.markfoundry.sealedbucket.backup.BackupEnd
+import com.markfoundry.sealedbucket.backup.BackupEndings
+import com.markfoundry.sealedbucket.backup.BackupTarget
+import com.markfoundry.sealedbucket.backup.KeyedTarget
+import com.markfoundry.sealedbucket.backup.UploadSlots
+import com.markfoundry.sealedbucket.backup.cloud.CloudWhy
+import java.util.Locale
 
 /**
  * One backup run ([BackupEngine]) as WorkManager work, in the foreground with a progress notification: a run can take
@@ -77,52 +78,151 @@ import kotlinx.coroutines.withContext
  * system ends after about ten minutes. That end is a Stopped run too (retried, never shown, never a failure): the ledger is per
  * file, so a long backup goes on in slices.
  */
-class BackupWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
+class BackupWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params), BackupHost {
+    private val notifier by lazy { BackupNotifier(applicationContext) }
+
+    override suspend fun doWork(): Result = withContext(Dispatchers.IO) {
+        when (BackupRun(applicationContext, this@BackupWorker).guarded()) {
+            RunNext.DONE -> Result.success()
+            RunNext.AGAIN -> Result.retry()
+        }
+    }
+
+    override val auto: Boolean get() = inputData.getBoolean(KEY_AUTO, false)
+    override val forTarget: String? get() = inputData.getString(KEY_FOR_TARGET)
+    override val stopped: Boolean get() = isStopped
+    override val stopCode: Int? get() = if (isStopped && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) stopReason else null
+    override val attempt: Int get() = runAttemptCount
+
+    override fun cancelledByUser(): Boolean = try {
+        WorkManager.getInstance(applicationContext).getWorkInfoById(id).get()?.state == WorkInfo.State.CANCELLED
+    } catch (e: Exception) {
+        Log.w(TAG, "cancelledByUser: could not read the work's state, ${e.javaClass.simpleName}")
+        false
+    }
+
+    /** Asked for by WorkManager when it runs this work in the foreground itself (Android 11). */
+    override suspend fun getForegroundInfo(): ForegroundInfo = notifier.info(BackupNotices.of(null))
+
+    /** Android may refuse (the work began in the background, or today's dataSync time is used up): it then runs as plain work. */
+    override suspend fun show(notice: BackupNotice): Boolean = try {
+        setForeground(notifier.info(notice))
+        true
+    } catch (e: IllegalStateException) {
+        Log.w(TAG, "goForeground: not allowed now, backing up in the background, ${e.javaClass.simpleName}")
+        false
+    } catch (e: SecurityException) {
+        Log.w(TAG, "goForeground: refused, backing up in the background, ${e.javaClass.simpleName}")
+        false
+    }
+
+    override fun retire() {
+        WorkManager.getInstance(applicationContext).cancelWorkById(id).result.get()
+    }
+
+    override fun progress(p: BackupProgress, shown: Boolean) {
+        setProgressAsync(workDataOf(KEY_DONE to p.done, KEY_TOTAL to p.total, KEY_BYTES to p.bytesDone, KEY_BYTES_TOTAL to p.bytesTotal))
+        if (shown) setForegroundAsync(notifier.info(BackupNotices.of(p)))
+    }
+
+    companion object {
+        const val KEY_AUTO = "auto"
+
+        /** The destination a start was asked for (the ledger id), or absent for a start that takes whatever is chosen: a start for a destination that is no longer the chosen one does nothing. */
+        const val KEY_FOR_TARGET = "forTarget"
+        const val KEY_DONE = "done"
+        const val KEY_TOTAL = "total"
+        const val KEY_BYTES = "bytes"
+        const val KEY_BYTES_TOTAL = "bytesTotal"
+        private const val TAG = "PhotoBackup"
+    }
+}
+
+/**
+ * What carries one backup run and tells it when to stop: WorkManager work ([BackupWorker]), or another host with the same
+ * duties. The run itself ([BackupRun]) asks nothing else of where it lives.
+ */
+internal interface BackupHost {
+    /** Started by the app itself, not by a press of "Back up now". */
+    val auto: Boolean
+
+    /** The destination the start was asked for (the ledger id), or null for a start that takes whatever is chosen. */
+    val forTarget: String?
+
+    /** Stopped: by the user, by a change, or by the system. */
+    val stopped: Boolean
+
+    /** The system's reason while it has stopped the host, in WorkManager's numbers ([androidx.work.WorkInfo]); else null. */
+    val stopCode: Int?
+
+    /** How many times this piece of work has started before this start. */
+    val attempt: Int
+
+    /** The stop was a cancel (Stop, a change of destination) and not the system's. Blocking. */
+    fun cancelledByUser(): Boolean
+
+    /** Shows the run to the user (in the foreground, with its notification). False: Android refused and it runs unseen. */
+    suspend fun show(notice: BackupNotice): Boolean
+
+    /** How far the run is, for the page and (when [shown]) the notification. Called once a second at most. */
+    fun progress(p: BackupProgress, shown: Boolean)
+
+    /**
+     * The run goes on in a fresh request ([BackupScheduler.continueSoon]): this piece of work, which the system stopped and would run again after
+     * a wait that grows with every start, is taken out of the queue. Blocking.
+     */
+    fun retire()
+}
+
+/** What the host does when the run has left: nothing more, or the same run again soon. */
+internal enum class RunNext { DONE, AGAIN }
+
+/** One backup run for [host], from the checks before it to the ending it writes down ([BackupOutcomes]). */
+internal class BackupRun(private val app: Context, private val host: BackupHost) {
     /** The run's target, when it is one that holds keys: released (zeroed) however the run ends. */
     private var keyed: KeyedTarget? = null
 
-    override suspend fun doWork(): Result = withContext(Dispatchers.IO) {
+    suspend fun guarded(): RunNext {
         // One run at a time. "Back up now" and an automatic start are two pieces of work, and neither replaces the other: one
         // that finds a run going ends at once, so a press can never cancel a run that has just begun.
         if (!BackupRunning.global.tryEnter()) {
             Log.i(TAG, "doWork: a run is going already, this one has nothing to do")
-            return@withContext Result.success()
+            return RunNext.DONE
         }
         try {
-            runBackup()
+            return runBackup()
         } finally {
             keyed?.release()
             BackupRunning.global.exit()
         }
     }
 
-    private suspend fun runBackup(): Result {
-        val app = applicationContext
-        val config = BackupStores.config(app).flow.value
+    private suspend fun runBackup(): RunNext {
+                val config = BackupStores.config(app).flow.value
         val cloud = config.cloudTarget
         val tree = config.treeUri
-        if (tree == null && cloud == null) return Result.success()
+        if (tree == null && cloud == null) return RunNext.DONE
         // A start that was asked for one destination (a charger rule re-applied to the bucket) and finds another chosen now does nothing: nobody asked for it.
-        if (!BackupScheduler.isAskedFor(inputData.getString(KEY_FOR_TARGET), BackupScheduler.destinationOf(config))) {
+        if (!BackupScheduler.isAskedFor(host.forTarget, BackupScheduler.destinationOf(config))) {
             Log.i(TAG, "doWork: the destination changed since this start was asked for, nothing to do")
-            return Result.success()
+            return RunNext.DONE
         }
-        val auto = inputData.getBoolean(KEY_AUTO, false)
+        val auto = host.auto
         // How many times all work was cancelled (Stop, forgetting, a new destination) before this run began: a retry this run asks for is refused if one happened since.
         val cancelsAtStart = BackupScheduler.cancelsSeen()
         // An automatic start that waited for a retry (or for the battery) after the user turned "When I open the app" off.
         if (auto && !config.autoOnOpen) {
             Log.i(TAG, "doWork: automatic backup is off now, nothing to do")
-            return Result.success()
+            return RunNext.DONE
         }
         // Stopped by the user or the system (Android's time limit for this kind of service ends it the same way), or the destination was
         // changed or forgotten under the run.
-        val stop = { isStopped || BackupStores.config(app).flow.value.let { it.treeUri != tree || it.cloudTarget != cloud } }
+        val stop = { host.stopped || BackupStores.config(app).flow.value.let { it.treeUri != tree || it.cloudTarget != cloud } }
         val job = BackupPass.job(auto)
         // A phone that is to be left alone (hot, short of memory, battery saver, a low battery) defers a run, "Back up now" too, before
         // the library is read, the drive listed or a notification shown: WorkManager runs it again after its linear back-off.
         // Nothing sleeps in this job to wait it out.
-        if (BackupPass.deferred(Perf.runner, job, stop)) return if (stop()) Result.success() else Result.retry()
+        if (BackupPass.deferred(Perf.runner, job, stop)) return if (stop()) RunNext.DONE else RunNext.AGAIN
         val targetId = cloud ?: BackupTargetIds.saf(tree!!)
         fun ended(result: BackupResult, freeAtEnd: Long? = null) {
             BackupOutcomes.finished(app, targetId, result, freeAtEnd)
@@ -134,28 +234,29 @@ class BackupWorker(context: Context, params: WorkerParameters) : CoroutineWorker
         if (tree != null && !SafGrants.canWrite(app, tree)) {
             Log.w(TAG, "doWork: the grant for the destination is gone")
             nothing(BackupEnd.NoAccess)
-            return Result.success()
+            return RunNext.DONE
         }
         if (MediaAccess.current(app) == Access.NONE) {
             Log.w(TAG, "doWork: no permission to read photos, not trying again")
             nothing(BackupEnd.NoLibraryAccess)
-            return Result.success()
+            return RunNext.DONE
         }
         val items = (MediaSource.read(app) as? MediaRead.Items)?.items
         if (items == null) {
-            if (runAttemptCount < MAX_LIBRARY_TRIES) {
-                Log.w(TAG, "doWork: the library could not be read, retrying later, attempt=$runAttemptCount")
-                return Result.retry()
+            val attempt = host.attempt
+            if (attempt < MAX_LIBRARY_TRIES) {
+                Log.w(TAG, "doWork: the library could not be read, retrying later, attempt=$attempt")
+                return RunNext.AGAIN
             }
-            Log.w(TAG, "doWork: the library could not be read after $runAttemptCount attempts, giving up")
+            Log.w(TAG, "doWork: the library could not be read after $attempt attempts, giving up")
             nothing(BackupEnd.NoLibraryAccess)
-            return Result.success()
+            return RunNext.DONE
         }
         val vaultDir = VaultImportHold.dir(app)
         val sources = BackupPreflight.sources(config, items, vaultDir) ?: run {
             Log.i(TAG, "doWork: an import into the Vault is not finished, nothing is copied")
             nothing(BackupEnd.Held)
-            return Result.success()
+            return RunNext.DONE
         }
         val target: BackupTarget = if (cloud != null) {
             when (val made = CloudSession.target(app, stop)) {
@@ -163,7 +264,7 @@ class BackupWorker(context: Context, params: WorkerParameters) : CoroutineWorker
                 is CloudSession.Made.Cannot -> {
                     Log.w(TAG, "doWork: the cloud destination cannot be used, why=${made.why}")
                     nothing(BackupEnd.Cloud(made.why))
-                    return Result.success()
+                    return RunNext.DONE
                 }
             }
         } else {
@@ -172,12 +273,11 @@ class BackupWorker(context: Context, params: WorkerParameters) : CoroutineWorker
             } catch (e: RuntimeException) {
                 Log.w(TAG, "doWork: the destination is not a folder tree, ${e.javaClass.simpleName}")
                 nothing(BackupEnd.NoAccess)
-                return Result.success()
+                return RunNext.DONE
             }
         }
 
-        val notifier = BackupNotifier(app)
-        val foreground = goForeground(notifier)
+        val shown = host.show(BackupNotices.of(null))
         val engine = BackupEngine(target, BackupStores.ledger(app), MediaStoreReader(app), config.arrangement)
         val vaultOpen = VaultImportHold.watcher(vaultDir)
         val updates = BackupThrottle(UPDATE_EVERY_MS)
@@ -188,7 +288,7 @@ class BackupWorker(context: Context, params: WorkerParameters) : CoroutineWorker
             network = DeviceConditions.connection(app).name.lowercase(Locale.ROOT),
             charging = if (Perf.isReady) Perf.deviceState().charging else null,
             auto = auto,
-            systemStop = { if (isStopped && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) stopReason else null },
+            systemStop = { host.stopCode },
         )
         // The pacer's stop test is the run's own and the Vault hold: photos moved into the Vault while it sleeps are not copied.
         val result = BackupPass.run(Perf.runner, job, { stop() || vaultOpen() }) { pacing ->
@@ -199,8 +299,7 @@ class BackupWorker(context: Context, params: WorkerParameters) : CoroutineWorker
                     progress = { p ->
                         // The notification and the page follow the run at the same pace, once a second at most.
                         if (updates.due()) {
-                            setProgressAsync(workDataOf(KEY_DONE to p.done, KEY_TOTAL to p.total, KEY_BYTES to p.bytesDone, KEY_BYTES_TOTAL to p.bytesTotal))
-                            if (foreground) setForegroundAsync(notifier.info(BackupNotices.of(p)))
+                            host.progress(p, shown)
                         }
                     },
                     hold = vaultOpen,
@@ -219,8 +318,8 @@ class BackupWorker(context: Context, params: WorkerParameters) : CoroutineWorker
         }
         val changed = BackupStores.config(app).flow.value.let { it.treeUri != tree || it.cloudTarget != cloud }
         // Why it ended, in the log's words (BackupWhy): the pacer's pause, else what WorkManager says stopped it, else a Stop or a change of destination.
-        val stoppedBy = if (isStopped && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) stopReason else null
-        val why = BackupWhy.ending(result.end, runLog.lastPause, stoppedBy, byUser = changed || (result.end == BackupEnd.Stopped && cancelledByUser()))
+        val stoppedBy = host.stopCode
+        val why = BackupWhy.ending(result.end, runLog.lastPause, stoppedBy, byUser = changed || (result.end == BackupEnd.Stopped && host.cancelledByUser()))
         val systemStop = stoppedBy?.let { " systemStop=${BackupWhy.stopReasonName(it)}" }.orEmpty()
         Log.i(TAG, "doWork: ended ${result.end}, copied ${result.copied}, already there ${result.alreadyThere}, duplicates ${result.duplicates}, failed ${result.failed}, too big ${result.skipped}, lost ${result.lost}, damaged ${result.damaged}, remaining ${result.remaining}, why=$why$systemStop, ${runLog.closing(result.bytes)}")
         val free = when (val end = result.end) {
@@ -231,10 +330,10 @@ class BackupWorker(context: Context, params: WorkerParameters) : CoroutineWorker
         // A bucket keeps its own count of runs that could not reach it (reset by one that copied a file): WorkManager's attempt count grows
         // with every start of the work, whatever ended it, and says nothing of that.
         // A run that was stopped while it ended without the bucket says nothing of the bucket: it is not counted as one more that could not reach it.
-        val counted = if (isStopped && result.end == BackupEnd.Cloud(CloudWhy.NO_CONNECTION)) result.copy(end = BackupEnd.Stopped) else result
+        val counted = if (host.stopped && result.end == BackupEnd.Cloud(CloudWhy.NO_CONNECTION)) result.copy(end = BackupEnd.Stopped) else result
         val unreachable = keyed?.noteEnd(counted) ?: 0
         val retryIn = BackupEndings.cloudRetryMinutes(result, unreachable)
-        val after = BackupEndings.afterRun(result, retryIn, changed, isStopped) { minutes ->
+        val after = BackupEndings.afterRun(result, retryIn, changed, host.stopped) { minutes ->
             Log.i(TAG, "doWork: the bucket could not be reached, trying again in $minutes minutes, runs in a row=$unreachable")
             // Bound to this destination, and refused when a Stop or a change of destination came while the run was ending (its journal flush can wait a minute offline).
             BackupScheduler.retryIn(app, auto, minutes, forTarget = targetId, cancelsSeen = cancelsAtStart)
@@ -242,59 +341,77 @@ class BackupWorker(context: Context, params: WorkerParameters) : CoroutineWorker
         return when (after) {
             BackupEndings.RunAfter.STOPPED -> {
                 // A cancelled job has the state CANCELLED already; one the system stopped is still running, and WorkManager runs it again.
-                val byUser = changed || cancelledByUser()
+                val byUser = changed || host.cancelledByUser()
                 BackupEndings.toShow(result.copy(end = BackupEnd.Stopped), byUser)?.let { ended(it) }
-                if (byUser) Result.success() else Result.retry()
+                when (SliceEnd.afterStop(byUser, stoppedBy)) {
+                    SliceEnd.Next.DONE -> RunNext.DONE
+                    SliceEnd.Next.RUN_AGAIN -> RunNext.AGAIN
+                    SliceEnd.Next.CONTINUE_FRESH -> {
+                        // The day's six hours in the foreground are used up: said once, and the run goes on as plain work.
+                        if (BackupWhy.isForegroundLimit(stoppedBy)) BackupLimits.reached(app, result.remaining)
+                        // Android ended this slice for its time. WorkManager would run the same work again after a wait that grows with every start: a fresh
+                        // request with a short fixed wait takes its place, unless a Stop or a change of destination came first.
+                        if (BackupScheduler.continueSoon(app, auto, forTarget = targetId, cancelsSeen = cancelsAtStart)) {
+                            host.retire()
+                            RunNext.DONE
+                        } else {
+                            RunNext.AGAIN
+                        }
+                    }
+                }
             }
-            BackupEndings.RunAfter.RETRY_QUEUED -> Result.success()
+            BackupEndings.RunAfter.RETRY_QUEUED -> RunNext.DONE
             BackupEndings.RunAfter.RETRY_REFUSED -> {
                 Log.i(TAG, "doWork: a Stop or a change came first, no retry is scheduled")
                 BackupEndings.toShow(result.copy(end = BackupEnd.Stopped), cancelledByUser = true)?.let { ended(it) }
-                Result.success()
+                RunNext.DONE
             }
             BackupEndings.RunAfter.SHOW -> {
                 ended(result, free)
-                Result.success()
+                RunNext.DONE
             }
         }
     }
 
-    private fun cancelledByUser(): Boolean = try {
-        WorkManager.getInstance(applicationContext).getWorkInfoById(id).get()?.state == WorkInfo.State.CANCELLED
-    } catch (e: Exception) {
-        Log.w(TAG, "cancelledByUser: could not read the work's state, ${e.javaClass.simpleName}")
-        false
-    }
-
-    /** Asked for by WorkManager when it runs this work in the foreground itself (Android 11). */
-    override suspend fun getForegroundInfo(): ForegroundInfo = BackupNotifier(applicationContext).info(BackupNotices.of(null))
-
-    /** Android may refuse (the work began in the background, or today's dataSync time is used up): it then runs as plain work. */
-    private suspend fun goForeground(notifier: BackupNotifier): Boolean = try {
-        setForeground(notifier.info(BackupNotices.of(null)))
-        true
-    } catch (e: IllegalStateException) {
-        Log.w(TAG, "goForeground: not allowed now, backing up in the background, ${e.javaClass.simpleName}")
-        false
-    } catch (e: SecurityException) {
-        Log.w(TAG, "goForeground: refused, backing up in the background, ${e.javaClass.simpleName}")
-        false
-    }
-
-    companion object {
-        const val KEY_AUTO = "auto"
-
-        /** The destination a start was asked for (the ledger id), or absent for a start that takes whatever is chosen: a start for a destination that is no longer the chosen one does nothing. */
-        const val KEY_FOR_TARGET = "forTarget"
-        const val KEY_DONE = "done"
-        const val KEY_TOTAL = "total"
-        const val KEY_BYTES = "bytes"
-        const val KEY_BYTES_TOTAL = "bytesTotal"
-        private const val TAG = "PhotoBackup"
-        private const val UPDATE_EVERY_MS = 1_000L
+    private companion object {
+        const val TAG = "PhotoBackup"
+        const val UPDATE_EVERY_MS = 1_000L
 
         /** The library may fail to answer while MediaProvider restarts: tried this many times, then reported. */
-        private const val MAX_LIBRARY_TRIES = 3
+        const val MAX_LIBRARY_TRIES = 3
+    }
+}
+
+/**
+ * What a run that ended as Stopped does next. Pure, so the table is a unit test ([SliceEndTest]).
+ */
+internal object SliceEnd {
+    enum class Next {
+        /** The user stopped it, or changed the destination: nothing more. */
+        DONE,
+
+        /** Android ended the slice for its time limit: the run goes on in a fresh request with a short fixed wait. */
+        CONTINUE_FRESH,
+
+        /** The phone said pause, or a constraint no longer holds: WorkManager runs the same work again when it may. */
+        RUN_AGAIN,
+    }
+
+    /** [byUser]: a Stop or a change of destination. [stopCode]: the system's stop reason, null when it did not stop the work. */
+    fun afterStop(byUser: Boolean, stopCode: Int?): Next = when {
+        byUser -> Next.DONE
+        BackupWhy.isTimeLimit(stopCode) -> Next.CONTINUE_FRESH
+        else -> Next.RUN_AGAIN
+    }
+}
+
+/** Android's daily limit for a foreground transfer was reached: remembered for the page, and said once a day. */
+internal object BackupLimits {
+    /** [remaining]: the files the run had left. With none left there is nothing to tell. Blocking. */
+    fun reached(context: Context, remaining: Int, nowMs: Long = System.currentTimeMillis()) {
+        if (remaining <= 0) return
+        BackupWatch.store(context).update { it.copy(foregroundLimitAtMs = nowMs) }
+        BackupAlertPoster.post(context, BackupAlerts.timeLimit(), nowMs)
     }
 }
 
@@ -415,6 +532,7 @@ object BackupScheduler {
     private const val UNIQUE_RETRY = "photo-backup-retry"
     private const val UNIQUE_NOW = "photo-backup-now"
     private const val UNIQUE_AUTO = "photo-backup-auto"
+    private const val UNIQUE_CONTINUE = "photo-backup-continue"
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
@@ -448,7 +566,7 @@ object BackupScheduler {
     /** Whether a start that was asked for [asked] (null: for no destination in particular) may run with [current] chosen. */
     internal fun isAskedFor(asked: String?, current: String?): Boolean = asked == null || asked == current
 
-    private fun request(app: Context, auto: Boolean, delayMinutes: Long = 0, retry: Boolean = false, forTarget: String? = null): OneTimeWorkRequest {
+    private fun request(app: Context, auto: Boolean, delayMinutes: Long = 0, retry: Boolean = false, forTarget: String? = null, delaySeconds: Long = 0): OneTimeWorkRequest {
         val cloud = BackupStores.config(app).flow.value.isCloud
         return OneTimeWorkRequestBuilder<BackupWorker>()
             .setConstraints(constraints(auto, cloud = cloud, chargingOnly = CloudStores.config(app).flow.value.chargingOnly))
@@ -460,6 +578,7 @@ object BackupScheduler {
             .also {
                 if (retry) it.addTag(TAG_RETRY)
                 if (delayMinutes > 0) it.setInitialDelay(delayMinutes, TimeUnit.MINUTES)
+                if (delaySeconds > 0) it.setInitialDelay(delaySeconds, TimeUnit.SECONDS)
             }
             .build()
     }
@@ -484,6 +603,22 @@ object BackupScheduler {
             WorkManager.getInstance(app).enqueueUniqueWork(UNIQUE_RETRY, ExistingWorkPolicy.REPLACE, request(app, auto, minutes, retry = true, forTarget = forTarget))
         }
     }
+
+    /**
+     * A slice Android ended for its time limit (ten minutes of plain work, the day's six hours in the foreground) goes on in a **fresh request with a
+     * short fixed wait** under a name of its own: WorkManager's own re-run of the stopped work waits base x its start count, so the thirtieth slice of
+     * a long first backup would wait a quarter of an hour. Through the same gate as a retry: a Stop or a change of destination that came first wins.
+     * A continuation still waiting is replaced. Blocking.
+     */
+    internal fun continueSoon(context: Context, auto: Boolean, forTarget: String, cancelsSeen: Long): Boolean {
+        val app = context.applicationContext
+        return retryGate.enqueue(cancelsSeen, forTarget, { destinationOf(BackupStores.config(app).flow.value) }) {
+            WorkManager.getInstance(app).enqueueUniqueWork(UNIQUE_CONTINUE, ExistingWorkPolicy.REPLACE, request(app, auto, delaySeconds = CONTINUE_SECONDS, forTarget = forTarget))
+        }
+    }
+
+    /** The wait before a slice that Android ended for its time goes on. */
+    internal const val CONTINUE_SECONDS = 30L
 
     /**
      * What makes a retry unable to beat a Stop: every cancel of the work goes through this gate and is counted, and a retry is queued through it only if no
