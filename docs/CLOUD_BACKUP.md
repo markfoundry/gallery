@@ -1574,7 +1574,11 @@ first byte on the next run, and the same pause could come back before it ever fi
 in flight **end at once** (a hot or starved phone is not left with up to N long uploads running), as for a Stop or the Vault hold (5). The
 pacer says which: the engine is told only the kind of the pause (`BackupControl.pausedFor`, a `PauseKind`: `LET_UPLOADS_FINISH` or
 `END_UPLOADS`), which the app maps from the pacer's `deferredFor` (`PacerPause`, a table test); the log line still says the pacer's own
-reason (13.15). Every backup run is unattended, so a pause always ends it. What it
+reason (13.15). Every backup run is unattended, so a pause always ends it. **Memory is judged for light work** (docs/EFFICIENCY.md): a pause for memory
+is only the system's own signals (its low-memory flag, less than the critical line available, a trim of RUNNING_LOW or worse), and it ends at 1.5 times the
+line twice in a row, whatever the swap is. A phone that sits at 90 to 99% swap all day (RAM Plus) is not paused for it, and a run is not deferred for
+it: while swap is over 85% with less than three times the line available, **one upload at a time** runs (`BackupControl.uploadsAllowed`, asked
+before each file starts: the files in flight finish, none starts above the limit), and the usual count is back as soon as that ends. What it
 measures is the process's CPU time while files are worked on, and the CPU the uploads use while it sleeps falls between two of its windows:
 above one upload the budget is looser than it says (little at 10 Mbit/s up; on fast Wi-Fi the automatic 0.4 of a core can be passed). The
 pacer is shared with the scans, so it is left as it is.

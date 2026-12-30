@@ -14,7 +14,7 @@ the thermal headroom lines, 45 s idle close) are first guesses, not tuned values
 
 | Rule | Where | What it does |
 |---|---|---|
-| One heavy scan at a time | `perf/ScanGate.kt`, `perf/ScanRunner.kt` | Smart search, People, Live Text and Cleanup queue behind one gate. A "Scan now" jumps the queue and asks a running automatic or screen scan to stop at its next photo (it resumes from its checkpoint afterwards). It never pushes out another "Scan now". `ScanRunner` is the one place that takes the gate, the extra lock Smart search needs, the pacer and the status line and gives them all back, whatever happens (cancel while waiting, throw, end). **Places and Backup are not behind the gate**: they are input and output bound and long, so they are only paced (Places on its own thread, `place-index`, like an automatic pass; Backup as automatic for an automatic start and manual for "Back up now", both unattended: a pause ends the run at a file boundary and WorkManager runs it again; a bucket's uploads at once end at a pause for heat or memory and finish at one for the battery, docs/CLOUD_BACKUP.md 13.11), and neither waits for a scan nor pushes one out. |
+| One heavy scan at a time | `perf/ScanGate.kt`, `perf/ScanRunner.kt` | Smart search, People, Live Text and Cleanup queue behind one gate. A "Scan now" jumps the queue and asks a running automatic or screen scan to stop at its next photo (it resumes from its checkpoint afterwards). It never pushes out another "Scan now". `ScanRunner` is the one place that takes the gate, the extra lock Smart search needs, the pacer and the status line and gives them all back, whatever happens (cancel while waiting, throw, end). **Places and Backup are not behind the gate**: they are input and output bound and long, so they are only paced (Places on its own thread, `place-index`, like an automatic pass; Backup as automatic for an automatic start and manual for "Back up now", both unattended: a pause ends the run at a file boundary and WorkManager runs it again; a bucket's uploads at once end at a pause for heat or memory and finish at one for the battery, docs/CLOUD_BACKUP.md 13.11; Backup is **light** for memory: swap alone never pauses it, below), and neither waits for a scan nor pushes one out. |
 | CPU budget | `perf/DutyCycle.kt`, `perf/ScanPacer.kt` | After each photo the scan sleeps so its CPU (all threads of the process, ONNX's pool and the garbage collector included) averages at most 0.4 core for an automatic pass (Smart search, People, Live Text, Places, Backup), 0.6 for a screen the user opened (Cleanup), 0.8 for a "Scan now". Debts under 25 ms are carried, so fast photos run in slices; **a sleep is at most 4 s and a larger debt is dropped, so the budget is approximate**: a heavy unit (a very large People photo, the merge pass, a compaction, a model reopen) can use more than its share once. The 40% figure is an average over a pass, not a ceiling at every instant. **The figures count this process only.** That is the whole cost of Smart search, People and Live Text (ONNX runs inside the app), but **not of Backup**: most of a backup's CPU is in other processes (MediaProvider, the FUSE daemon, the drive's storage provider), which `Process.getElapsedCpuTime` cannot see, so the "0.4 core for Backup" is the budget of the app's own share and the real cost on the phone is higher (the same caveat as ML Kit below; measure it with those pids). |
 | Background priority | `perf/ScanThreads.kt` | Scans run on one thread at `THREAD_PRIORITY_BACKGROUND`. ONNX Runtime creates its pool from that thread, so the pool inherits it. |
 | Pause and slow | `perf/ScanBudget.kt` | See the table below. |
@@ -32,8 +32,8 @@ the thermal headroom lines, 45 s idle close) are first guesses, not tuned values
 | Thermal SEVERE or worse | pause | pause | pause |
 | Thermal MODERATE | pause, but **slow** when charging and `getThermalHeadroom` (10 s forecast) is under 0.85 | pause | pause |
 | Thermal LIGHT, or headroom of 0.9 or more | slow (half budget) | slow | slow |
-| Low memory: the system's flag, available memory under the line (the larger of twice the kill threshold and a tenth of the RAM), swap over 90% with available memory under twice the line, a trim of RUNNING_LOW or worse | pause | pause | pause |
-| Memory squeezed: available under twice the line, swap over 85% with available under three times the line, trim RUNNING_MODERATE | slow | slow | slow |
+| Low memory: the system's flag, available memory under the line (the larger of twice the kill threshold and a tenth of the RAM), swap over 90% with available memory under twice the line (not for Backup), a trim of RUNNING_LOW or worse | pause | pause | pause |
+| Memory squeezed: available under twice the line, swap over 85% with available under three times the line (not for Backup), trim RUNNING_MODERATE | slow | slow | slow |
 | Battery saver on | pause | runs | runs |
 | Unplugged and under 20% | pause | runs | runs |
 | Unplugged, "Only while charging" on | pause | runs | runs |
@@ -41,7 +41,19 @@ the thermal headroom lines, 45 s idle close) are first guesses, not tuned values
 
 Swap alone never signals anything: a phone with swap 93% full and 3 GB free is fine, and one with 1.7 GB free is not (the
 S24 case). Once low memory has been declared, the scan goes on only when available memory is 1.5 times the line for two
-samples in a row (`MemoryJudge`), so a phone hovering at the line does not flip between running and paused.
+samples in a row (`MemoryJudge`), so a phone hovering at the line does not flip between running and paused. While swap is
+over 90% that recovery line is doubled (3 times the line), so a scan that paused with swap full waits for a lot of room.
+
+**Backup is light** (`ScanJob.light`, set once in `BackupPass.job`; `MemoryRule.LIGHT`): an upload holds about 10 MiB, so swap says
+nothing about it. A Samsung with RAM Plus sits at 90 to 99% swap all day, and with 1.5 GB free the scan rule above paused the
+backup for hours (the S24's log: `pause: why=memory ... availMb=1482 thresholdMb=390 lineMb=780 swapUsedPct=94 systemLow=no`, and the
+same numbers deferring every start). For Backup only the system's own signals stop it: its flag, available memory under the line,
+a trim of RUNNING_LOW or worse; the swap clauses are left out of both rows above, and the doubled recovery line is gone (it goes on
+at 1.5 times the line twice in a row, whatever the swap). Swap that would have counted for a scan (over 85% with available under
+three times the line, `MemoryPolicy.swapSqueezed`) only narrows the uploads to one at a time (`PacerPause.uploadsAllowed`, asked
+before each file starts through `BackupControl.uploadsAllowed`); the usual count is back when that ends. The scanners (Smart search,
+People, Live Text, Cleanup, Places, Free up space) keep the rule in the table. Two judges run, one per rule, each fed every
+reading (`MemoryJudges`, so each keeps its own latch), and `DeviceState.withMemory` sets the three fields from one reading.
 
 A scan that waits in the process looks at the phone again after 5 s, then 10, 20, 40 and every 60 s (`Backoff`), in 1 s
 slices that also look for a stop; the time spent paused is not counted as work, and not in "time left". The step is saved in
@@ -196,8 +208,10 @@ which fits. Not proven (no heap dump was taken) and not fixed: there is no safe 
   charging pass on MODERATE), memory lines (twice the kill line or a tenth of the RAM, 1.5 times that to resume), swap 85% and
   90%, 2.5 s of "using the app", 5 s to 60 s backoff, 45 s (in practice 75 s) model idle, 60 s minimum open, 2 min retry.
   None was tuned on a phone.
-- What the S24 does with the memory rules: with 1.7 GB free and swap 93% it should say "low memory" and pause (unit test with
-  those numbers); with 3 GB free and the same swap it should run. Look at the line in Settings during a pass.
+- What the S24 does with the memory rules: with 1.7 GB free and swap 93% a scan should say "low memory" and pause (unit test with
+  those numbers); with 3 GB free and the same swap it should run. Look at the line in Settings during a pass. A cloud backup is light:
+  at 1.5 GB free and swap 94% it should keep uploading, one file at a time (`inflight=1` in the heartbeat), and not pause or defer
+  (unit tests with the numbers of the S24's log; on the phone UNVERIFIED until a run is read in the log).
 - That WorkManager really runs a deferred pass again after about 2 minutes on the phone (the emulator did, section 7), and
   that Android does not hold the retried jobs back longer in Doze or standby buckets.
 - Thermal and low-memory pauses (no sensor and no memory pressure on the emulator): unit tests with fake inputs only.
