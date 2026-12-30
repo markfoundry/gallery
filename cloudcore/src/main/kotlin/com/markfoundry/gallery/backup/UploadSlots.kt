@@ -38,6 +38,9 @@ class UploadSlots internal constructor(private val slots: Int, private val memor
         if (at < 0) lane.addLast(w) else lane.add(at, w)
     }
 
+    /** True while a file waits to start (not counting the ones in flight). */
+    internal fun hasWaiting(): Boolean = small.isNotEmpty() || big.isNotEmpty()
+
     /** The plan position of the file to start now (counted as running from now), or null when none may start. [limit]: at most this many at once, now. */
     fun take(limit: Int = slots): Int? {
         val open = limit.coerceIn(1, slots)

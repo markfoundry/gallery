@@ -26,9 +26,10 @@ data class BackupProgress(val done: Int, val total: Int, val bytesDone: Long, va
  * so far in the ledger and none counted as failed, or as [BackupEnd.Held] when it was the hold that stopped it.
  * [pausedFor] says why the last [between] said false when nobody stopped the run (on the phone, the pacer's reason). With uploads at once
  * (docs/CLOUD_BACKUP.md 13.11) the files in flight finish first when it is [PauseKind.LET_UPLOADS_FINISH]; any other pause, a stop or the
- * hold ends them. [uploadsAllowed] is asked before each file starts: how many may be in flight now. The host narrows it while the phone asks for
- * fewer uploads (on the phone: swap nearly full, nothing short), and lifts it when that ends; files in flight above it finish, none starts
- * until fewer run. It never raises the target's own count, and under one is one.
+ * hold ends them. [uploadsAllowed] says how many may be in flight now. The host narrows it while the phone asks for fewer uploads (on the phone:
+ * swap nearly full, nothing short): at once, at any time; files in flight above it finish, and none starts until fewer run. It is **raised** only where
+ * the pacer was asked: at the start of the run, and right after a file's end for which [between] said to go on, so a rise never starts a file that no
+ * pause check looked at. It never raises the target's own count, and under one is one.
  */
 class BackupControl(
     val stop: () -> Boolean = { false },
@@ -39,6 +40,12 @@ class BackupControl(
     /** What the run says in the log besides its progress (the plan, a heartbeat, a file that took long, a pause); nothing by default. */
     val notes: BackupRunNotes = BackupRunNotes.None,
     val uploadsAllowed: () -> Int = { UploadSlots.MAX },
+    /**
+     * Asked before a file starts, while one waits (about once a second, not only at a file's end): the host's answer to a pause that must not wait for a
+     * file to end (on the phone: memory has run short), as [pausedFor] answers one found at a file's end, or null for none. Treated as a false [between]:
+     * the same [PauseKind] decides whether the uploads in flight end or finish, and no file starts. Must be quick and must not sleep.
+     */
+    val urgentPause: () -> PauseKind? = { null },
 )
 
 /** Why a run ended. */

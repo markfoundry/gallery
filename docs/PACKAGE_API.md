@@ -11,7 +11,7 @@ designed from facts. It is not that design.
   override is listed where it is the package's). A constructor row is one a host can call; a property row of a class with a
   constructor list is one of its `val`/`var` parameters, and a property row shows its type only. A string in a signature reads `"..."`.
 
-1260 declarations a host may call (1233 in `cloudcore`, 27 in `cloudcore-jdk`); 393 held back.
+1262 declarations a host may call (1235 in `cloudcore`, 27 in `cloudcore-jdk`); 393 held back.
 
 ## What a host may call
 
@@ -33,6 +33,7 @@ designed from facts. It is not that design.
 | `cloudcore/com/markfoundry/gallery/backup/BackupEngine.kt` | `BackupControl.pausedFor` | val | `() -> PauseKind?` |
 | `cloudcore/com/markfoundry/gallery/backup/BackupEngine.kt` | `BackupControl.notes` | val | `BackupRunNotes` |
 | `cloudcore/com/markfoundry/gallery/backup/BackupEngine.kt` | `BackupControl.uploadsAllowed` | val | `() -> Int` |
+| `cloudcore/com/markfoundry/gallery/backup/BackupEngine.kt` | `BackupControl.urgentPause` | val | `() -> PauseKind?` |
 | `cloudcore/com/markfoundry/gallery/backup/BackupEngine.kt` | `BackupEnd` | sealed interface | `interface BackupEnd` |
 | `cloudcore/com/markfoundry/gallery/backup/BackupEngine.kt` | `BackupEnd.Complete` | data object | `object Complete : BackupEnd` |
 | `cloudcore/com/markfoundry/gallery/backup/BackupEngine.kt` | `BackupEnd.Stopped` | data object | `object Stopped : BackupEnd` |
@@ -90,6 +91,7 @@ designed from facts. It is not that design.
 | `cloudcore/com/markfoundry/gallery/backup/BackupRunNotes.kt` | `BackupRunNotes.planned` | fun | `fun planned(files: Int, bytes: Long, uploads: Int)` |
 | `cloudcore/com/markfoundry/gallery/backup/BackupRunNotes.kt` | `BackupRunNotes.heartbeat` | fun | `fun heartbeat(done: Int, total: Int, bytesDone: Long, inFlight: Int)` |
 | `cloudcore/com/markfoundry/gallery/backup/BackupRunNotes.kt` | `BackupRunNotes.paused` | fun | `fun paused(kind: PauseKind?, held: Boolean)` |
+| `cloudcore/com/markfoundry/gallery/backup/BackupRunNotes.kt` | `BackupRunNotes.uploadsLimit` | fun | `fun uploadsLimit(allowed: Int, usual: Int)` |
 | `cloudcore/com/markfoundry/gallery/backup/BackupRunNotes.kt` | `BackupRunNotes.fileEnded` | fun | `fun fileEnded(id: Long, sizeBytes: Long, seconds: Long, outcome: String)` |
 | `cloudcore/com/markfoundry/gallery/backup/BackupRunNotes.kt` | `BackupRunNotes.FILE_COPIED` | const val | `(inferred)` |
 | `cloudcore/com/markfoundry/gallery/backup/BackupRunNotes.kt` | `BackupRunNotes.FILE_ALREADY` | const val | `(inferred)` |

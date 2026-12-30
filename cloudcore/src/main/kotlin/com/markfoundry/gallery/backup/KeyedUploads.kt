@@ -119,6 +119,20 @@ internal class KeyedUploads(
         var current = ""
         var reported = 0L
 
+        // The host's limit may go down at any time but goes up only where the pacer was asked: at the start, and right after a file's end for which it
+        // said to go on. A limit that rose between two file ends would start files that no pause check looked at (a long video holds the one lane while
+        // the phone gets hot, or its battery low), and the ones in flight above a pause are not ended by it.
+        var approved = control.uploadsAllowed()
+        var announced = n
+        fun allowedNow(): Int {
+            val now = minOf(control.uploadsAllowed(), approved).coerceIn(1, n)
+            if (now != announced) {
+                announced = now
+                control.notes.uploadsLimit(now, n)
+            }
+            return now
+        }
+
         fun inFlightBytes(): Long = (0 until n).sumOf { partial.get(it) }
 
         fun work(index: Int, slot: Int, s: BackupSource): Ended {
@@ -148,20 +162,28 @@ internal class KeyedUploads(
         // The file waits again in its place in the plan, and is asked for its hash again (kept: no second read) when it starts.
         fun putBack(index: Int) = sources[index].let { slots.putBack(index, it.sizeBytes, target.uploadMemory(it)) }
 
+        // The phone says to leave it alone (the pacer after a file, or the host's urgent pause): what [why] says of the uploads in flight, or the hold, decides the end.
+        fun pausedByPhone(why: PauseKind?) {
+            val held = control.hold()
+            control.notes.paused(why, held)
+            when {
+                why == PauseKind.LET_UPLOADS_FINISH -> paused = true
+                held -> endWith(BackupEnd.Held)
+                else -> endWith(BackupEnd.Stopped)
+            }
+        }
+
         // A file is the unit of work: counted, reported, and then the pacer is asked (but not after the last one).
         fun counted(s: BackupSource, block: () -> Unit) {
             block()
             tally.done++
             current = s.name
             report(s.name, inFlightBytes())
-            if (end == null && failure == null && !paused && tally.done < sources.size && !control.between()) {
-                val why = control.pausedFor()
-                val held = control.hold()
-                control.notes.paused(why, held)
-                when {
-                    why == PauseKind.LET_UPLOADS_FINISH -> paused = true
-                    held -> endWith(BackupEnd.Held)
-                    else -> endWith(BackupEnd.Stopped)
+            if (end == null && failure == null && !paused && tally.done < sources.size) {
+                if (control.between()) {
+                    approved = control.uploadsAllowed()
+                } else {
+                    pausedByPhone(control.pausedFor())
                 }
             }
         }
@@ -232,7 +254,9 @@ internal class KeyedUploads(
                 if (control.hold()) return endWith(BackupEnd.Held)
                 if (control.stop()) return endWith(BackupEnd.Stopped)
                 if (paused) return
-                val index = slots.take(control.uploadsAllowed()) ?: return
+                // A file waits: the host may say now, not at the next file's end, that the phone is to be left alone.
+                if (slots.hasWaiting()) control.urgentPause()?.let { return pausedByPhone(it) }
+                val index = slots.take(allowedNow()) ?: return
                 val slot = free.removeFirst()
                 val s = sources[index]
                 startedAt[index] = clock()
