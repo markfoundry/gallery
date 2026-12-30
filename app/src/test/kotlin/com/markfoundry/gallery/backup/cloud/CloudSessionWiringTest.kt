@@ -77,7 +77,8 @@ class CloudSessionWiringTest {
     fun theWorkerReleasesTheTargetsKeysHoweverTheRunEnds() {
         val worker = SourceScan.code(SourceScan.files().first { it.first == "backup/BackupWorker.kt" }.second)
         assertTrue(worker.contains("is CloudSession.Made.Ready -> made.target.also { keyed = it }"))
-        val finallyBlock = worker.substringAfter("runBackup()\n        } finally {").substringBefore("}")
+        // The run's own try: what it throws is caught on the way (RunGuardTest), and the finally still closes it.
+        val finallyBlock = worker.substringAfter("return runBackup()\n").substringAfter("} finally {").substringBefore("}")
         assertTrue("released in the finally of doWork", finallyBlock.contains("keyed?.release()"))
     }
 

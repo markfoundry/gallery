@@ -32,6 +32,17 @@ class BackupTruthTest {
     }
 
     @Test
+    fun thePageSaysThatTheLastBackupWasStoppedByAnErrorForADayUnlessARunIsGoing() {
+        val now = 1_800_000_000_000L
+        val s = BackupWatchState(errorAtMs = now - 60_000)
+        assertEquals(listOf(BackupTruth.ERROR), BackupTruth.lines(s, pending = 4, running = false, firstBlocker = null, nowMs = now, locale = Locale.UK))
+        assertEquals("The last backup was stopped by an error. Tap Back up now to try again.", BackupTruth.ERROR)
+        assertEquals("a run that is going is the next try", emptyList<String>(), BackupTruth.lines(s, 4, running = true, firstBlocker = null, nowMs = now, locale = Locale.UK))
+        assertEquals("a day later it is old news", emptyList<String>(), BackupTruth.lines(s, 4, false, null, now + BackupTruth.LIMIT_SAID_MS, Locale.UK))
+        assertEquals("no error, no line", emptyList<String>(), BackupTruth.lines(BackupWatchState(), 4, false, null, now, Locale.UK))
+    }
+
+    @Test
     fun thePageSaysWhatWaitsAndWhy() {
         val state = BackupWatchState(pendingSinceMs = now - 30 * hour)
         assertEquals(

@@ -191,7 +191,6 @@ class BackupJobService : JobService() {
 
         /** JobParameters' stop reasons are the numbers WorkManager's are ([BackupJobsTest]). */
         override val stopCode: Int? get() = code
-        override val attempt: Int get() = 0
 
         override fun cancelledByUser(): Boolean = BackupJobs.cancelled(code)
 

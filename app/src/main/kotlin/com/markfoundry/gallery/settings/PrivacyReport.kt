@@ -268,7 +268,7 @@ object PrivacyReport {
         Stored(StoreGroup.CHOICES, Folder.FILES, "backup.json", "Where Back up photos puts copies, which folders it takes and how it arranges them"),
         // Cloud backup (27 Dec 2026, docs/CLOUD_BACKUP.md): the choices, and in no_backup the sealed key, the sealed index journal and the bookkeeping.
         Stored(StoreGroup.CHOICES, Folder.FILES, "cloud.json", "Where the cloud backup goes (endpoint, region, bucket, folder), which bucket you allowed, the charging rule, whether it backs up automatically and how much room the cloud library's saved copies may take. No key and no code"),
-        Stored(StoreGroup.TEMPORARY, Folder.FILES, "backup-watch.json", "What the backup remembers so it does not repeat itself: when it last told you of a pause or a failure and when it last started by itself. Times only"),
+        Stored(StoreGroup.TEMPORARY, Folder.FILES, "backup-watch.json", "What the backup remembers so it does not repeat itself: when it last told you of a pause or a failure and when it last started by itself. Times and counts only"),
         Stored(StoreGroup.VAULT, Folder.NO_BACKUP, "cloud-secrets.bin", "The cloud backup's key ID, application key, recovery code and the master key that opens the backed-up files, sealed with a key that never leaves this phone's secure hardware"),
         Stored(StoreGroup.INDEXES, Folder.NO_BACKUP, "cloud-index.journal", "Entries of files just sent to the cloud backup that are not in its encrypted list yet, each one encrypted"),
         Stored(StoreGroup.TEMPORARY, Folder.NO_BACKUP, "cloud-state.json", "The cloud backup's bookkeeping: unfinished uploads, when its list was last checked against the bucket, files found missing, the next list number. Nothing secret"),

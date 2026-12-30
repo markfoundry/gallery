@@ -23,6 +23,9 @@ internal object BackupWhy {
     const val TIME_LIMIT = "time_limit"
     const val OTHER = "other"
 
+    /** An error nobody expected ended the run ([RunGuard.failed]). */
+    const val ERROR = "error"
+
     /** The phone said to leave it alone ([Reason]). */
     fun of(reason: Reason): String = when (reason) {
         Reason.THERMAL -> HEAT

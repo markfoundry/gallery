@@ -91,7 +91,8 @@ internal object BackupAlerts {
         if (firstBlocker == null) "Open Back up photos to see why." else "$firstBlocker. $SEE_WHAT",
     )
 
-    fun error() = BackupAlert(BackupAlert.Kind.ERROR, "Backup stopped by an error", "It tries again on its own.")
+    /** An error ended a run. [gaveUp]: it was the third in a row, and the work is not asked for again. */
+    fun error(gaveUp: Boolean = false) = BackupAlert(BackupAlert.Kind.ERROR, "Backup stopped by an error", if (gaveUp) SEE_WHAT else "It tries again on its own.")
 
     /** A notice is posted only when no screen of the app shows: with one up, the page says it. */
     fun tells(appVisible: Boolean): Boolean = !appVisible

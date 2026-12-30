@@ -37,10 +37,13 @@ internal object BackupTruth {
      */
     fun lines(state: BackupWatchState, pending: Int, running: Boolean, firstBlocker: String?, nowMs: Long, locale: Locale = Locale.getDefault()): List<String> = buildList {
         if (pending > 0 && state.foregroundLimitAtMs > 0 && nowMs >= state.foregroundLimitAtMs && nowMs - state.foregroundLimitAtMs < LIMIT_SAID_MS) add(DAILY_LIMIT)
+        if (!running && state.errorAtMs > 0 && nowMs >= state.errorAtMs && nowMs - state.errorAtMs < LIMIT_SAID_MS) add(ERROR)
         if (!running && stale(state, pending, nowMs)) add(waited(pending, locale) + "." + (firstBlocker?.let { " $it." } ?: ""))
     }
 
     const val DAILY_LIMIT = "Android's daily limit for long transfers was reached. The backup goes on in short turns. Tap Back up now to run it at full speed."
+
+    const val ERROR = "The last backup was stopped by an error. Tap Back up now to try again."
 
     /** What is remembered after a run that copied [copied] files. [nothingLeft]: it ended complete with nothing failed and nothing left. */
     fun afterRun(state: BackupWatchState, copied: Int, nothingLeft: Boolean, nowMs: Long): BackupWatchState {

@@ -1,14 +1,17 @@
 package com.markfoundry.gallery.backup
 
+import android.Manifest
 import android.app.Notification
 import android.app.PendingIntent
 import android.content.Context
+import android.content.pm.PackageManager
 import android.os.Build
 import com.markfoundry.gallery.ForegroundTypes
 import com.markfoundry.gallery.log.Log
 import androidx.core.app.NotificationChannelCompat
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
+import androidx.core.content.ContextCompat
 import androidx.work.BackoffPolicy
 import androidx.work.Constraints
 import androidx.work.CoroutineWorker
@@ -35,6 +38,7 @@ import com.markfoundry.sealedbucket.backup.BackupRunning
 import com.markfoundry.sealedbucket.backup.BackupTargetIds
 import com.markfoundry.sealedbucket.backup.LedgerFull
 import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -48,6 +52,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import android.net.Uri
 import com.markfoundry.gallery.backup.cloud.CloudSession
+import com.markfoundry.gallery.backup.cloud.restore.RestoreScheduler
 import com.markfoundry.gallery.data.Access
 import com.markfoundry.gallery.data.MediaAccess
 import com.markfoundry.gallery.data.MediaRead
@@ -94,7 +99,6 @@ class BackupWorker(context: Context, params: WorkerParameters) : CoroutineWorker
     override val forTarget: String? get() = inputData.getString(KEY_FOR_TARGET)
     override val stopped: Boolean get() = isStopped
     override val stopCode: Int? get() = if (isStopped && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) stopReason else null
-    override val attempt: Int get() = runAttemptCount
 
     override fun cancelledByUser(): Boolean = try {
         WorkManager.getInstance(applicationContext).getWorkInfoById(id).get()?.state == WorkInfo.State.CANCELLED
@@ -157,9 +161,6 @@ internal interface BackupHost {
     /** The system's reason while it has stopped the host, in WorkManager's numbers ([androidx.work.WorkInfo]); else null. */
     val stopCode: Int?
 
-    /** How many times this piece of work has started before this start. */
-    val attempt: Int
-
     /** The stop was a cancel (Stop, a change of destination) and not the system's. Blocking. */
     fun cancelledByUser(): Boolean
 
@@ -188,15 +189,35 @@ internal class BackupRun(private val app: Context, private val host: BackupHost)
         // One run at a time. "Back up now" and an automatic start are two pieces of work, and neither replaces the other: one
         // that finds a run going ends at once, so a press can never cancel a run that has just begun.
         if (!BackupRunning.global.tryEnter()) {
-            Log.i(TAG, "doWork: a run is going already, this one has nothing to do")
-            return RunNext.DONE
+            // A restore holds the same flag. Work that ended here would end the backup's whole chain with no message: it is run again instead.
+            Log.i(TAG, "doWork: a run is going already, this one waits for a restore or has nothing to do")
+            return RunGuard.whenBusy(restoreActive = RestoreScheduler.active(app))
         }
         try {
             return runBackup()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            // Whatever gets out of a run (a provider that fails oddly, a bug) must not end the work as failed with no ending saved and no retry.
+            return crashed(e.javaClass.simpleName)
+        } catch (e: OutOfMemoryError) {
+            return crashed(e.javaClass.simpleName)
         } finally {
             keyed?.release()
             BackupRunning.global.exit()
         }
+    }
+
+    /** An error ended the run: logged by its kind alone, told once a day when no screen shows, and run again unless it is the third in a row. */
+    private fun crashed(kind: String): RunNext {
+        val now = System.currentTimeMillis()
+        var step: RunGuard.Step? = null
+        BackupWatch.store(app).update { s -> RunGuard.failed(s, now).also { step = it }.state }
+        val done = step ?: return RunNext.AGAIN
+        val errors = if (done.gaveUp) RunGuard.MAX_ERRORS else done.state.errors
+        Log.w(TAG, "doWork: stopped by an error, why=${BackupWhy.ERROR} kind=$kind errors=$errors")
+        BackupTell.tell(app, BackupAlerts.error(done.gaveUp), now)
+        return done.next
     }
 
     private suspend fun runBackup(): RunNext {
@@ -252,15 +273,24 @@ internal class BackupRun(private val app: Context, private val host: BackupHost)
             return RunNext.DONE
         }
         val items = (MediaSource.read(app) as? MediaRead.Items)?.items
+        val watch = BackupWatch.store(app)
         if (items == null) {
-            val attempt = host.attempt
-            if (attempt < MAX_LIBRARY_TRIES) {
-                Log.w(TAG, "doWork: the library could not be read, retrying later, attempt=$attempt")
+            // Counted in a row by the run itself: a long backup in its fortieth slice gets the same tries as a new one.
+            var step: RunGuard.Step? = null
+            watch.update { s -> RunGuard.libraryFailed(s).also { step = it }.state }
+            if (step?.gaveUp != true) {
+                Log.w(TAG, "doWork: the library could not be read, retrying later")
                 return RunNext.AGAIN
             }
-            Log.w(TAG, "doWork: the library could not be read after $attempt attempts, giving up")
+            Log.w(TAG, "doWork: the library could not be read ${RunGuard.MAX_LIBRARY_FAILS + 1} times in a row, giving up")
             nothing(BackupEnd.NoLibraryAccess)
             return RunNext.DONE
+        }
+        if (watch.flow.value.libraryFails != 0) watch.update { RunGuard.libraryRead(it) }
+        // What the run cannot see or keep is said in the log; the page says it to the user (BackupPageText.PARTIAL_ACCESS, placesHidden).
+        if (MediaAccess.current(app) == Access.PARTIAL) Log.i(TAG, "doWork: only some photos and videos can be seen, those are backed up")
+        if (cloud != null && ContextCompat.checkSelfPermission(app, Manifest.permission.ACCESS_MEDIA_LOCATION) != PackageManager.PERMISSION_GRANTED) {
+            Log.i(TAG, "doWork: the Photo locations permission is missing, copies are stored without their place")
         }
         val vaultDir = VaultImportHold.dir(app)
         val sources = BackupPreflight.sources(config, items, vaultDir) ?: run {
@@ -334,7 +364,9 @@ internal class BackupRun(private val app: Context, private val host: BackupHost)
         Log.i(TAG, "doWork: ended ${result.end}, copied ${result.copied}, already there ${result.alreadyThere}, duplicates ${result.duplicates}, failed ${result.failed}, too big ${result.skipped}, lost ${result.lost}, damaged ${result.damaged}, remaining ${result.remaining}, why=$why$systemStop, ${runLog.closing(result.bytes)}")
         // What the page's "waited more than a day" reads: when a file was last copied, and that nothing waits once a run ended with nothing left.
         val nothingLeft = result.end == BackupEnd.Complete && result.failed == 0 && result.remaining == 0
-        if (result.copied > 0 || nothingLeft) BackupWatch.store(app).update { BackupTruth.afterRun(it, result.copied, nothingLeft, System.currentTimeMillis()) }
+        if (result.copied > 0 || nothingLeft) watch.update { BackupTruth.afterRun(it, result.copied, nothingLeft, System.currentTimeMillis()) }
+        // The run ended its own way: an earlier error is old news.
+        if (watch.flow.value.let { it.errors != 0 || it.errorAtMs != 0L }) watch.update { RunGuard.ended(it) }
         val free = when (val end = result.end) {
             is BackupEnd.Refused -> end.free
             BackupEnd.DriveFull -> target.freeBytes()
@@ -393,9 +425,6 @@ internal class BackupRun(private val app: Context, private val host: BackupHost)
     private companion object {
         const val TAG = "PhotoBackup"
         const val UPDATE_EVERY_MS = 1_000L
-
-        /** The library may fail to answer while MediaProvider restarts: tried this many times, then reported. */
-        const val MAX_LIBRARY_TRIES = 3
     }
 }
 

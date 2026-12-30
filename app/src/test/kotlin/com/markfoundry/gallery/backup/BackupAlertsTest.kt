@@ -104,6 +104,10 @@ class BackupAlertsTest {
         assertEquals(BackupAlert.Kind.ERROR, e.kind)
         assertEquals("Backup stopped by an error", e.title)
         assertEquals("It tries again on its own.", e.text)
+        val gaveUp = BackupAlerts.error(gaveUp = true)
+        assertEquals(BackupAlert.Kind.ERROR, gaveUp.kind)
+        assertEquals("Backup stopped by an error", gaveUp.title)
+        assertEquals("three in a row: it does not say it tries again", "Open Back up photos to see what to do.", gaveUp.text)
     }
 
     @Test
