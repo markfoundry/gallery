@@ -66,7 +66,7 @@ class CopyCheckTest {
         return Repository(Host(keep, tmp.newFolder(), wrap, doors, consent)) { place }
     }
 
-    private fun open(wanted: Collection<String>? = null): CopyCheck.Open = repository().copyCheck(scope(), { link }, wanted)
+    private fun open(wanted: Collection<String>? = null): CopyCheck.Open = CopyCheck.of(repository(), scope(), { link }, wanted)
 
     private fun ready(wanted: Collection<String>? = null): CopyCheck = (open(wanted) as CopyCheck.Open.Ready).check
 
@@ -421,12 +421,12 @@ class CopyCheckTest {
     @Test
     fun theProbeReadsNoSegmentAndSaysWhatTheCheckWould() {
         segment(1, original(1).second)
-        assertEquals(null, repository().copyCheckRefusal(scope(), { link }))
+        assertEquals(null, CopyCheck.refusalOf(repository(), scope(), { link }))
         assertTrue("no segment fetched", rig.server.requests.none { it.key.startsWith("x/") })
         rig.server.objects.remove("k")
-        assertEquals(CopyCheckWhy.REPOSITORY_DAMAGED, repository().copyCheckRefusal(scope(), { link })?.why)
+        assertEquals(CopyCheckWhy.REPOSITORY_DAMAGED, CopyCheck.refusalOf(repository(), scope(), { link })?.why)
         link = Link.METERED
-        assertEquals(CopyCheckWhy.METERED, repository().copyCheckRefusal(scope(), { link })?.why)
+        assertEquals(CopyCheckWhy.METERED, CopyCheck.refusalOf(repository(), scope(), { link })?.why)
         assertEquals(emptyList<String>(), rig.server.requests.filter { it.method != "GET" && it.method != "HEAD" }.map { it.toString() })
     }
 }

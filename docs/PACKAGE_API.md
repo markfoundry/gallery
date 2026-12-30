@@ -721,8 +721,8 @@ designed from facts. It is not that design.
 | `cloudcore/com/markfoundry/gallery/backup/cloud/library/CopyCheck.kt` | `CopyCheck.verify` | fun | `fun verify(objectPath: String, size: Long): BucketCopy` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/library/CopyCheck.kt` | `CopyCheck.look` | fun | `fun look(expected: Map<String, BucketCopy.Whole>): Map<String, BucketLook>` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/library/CopyCheck.kt` | `CopyCheck.close` | fun | `fun close()` |
-| `cloudcore/com/markfoundry/gallery/backup/cloud/library/CopyCheck.kt` | `Repository.copyCheck` | fun | `fun Repository.copyCheck(scope: CoroutineScope, link: () -> Link, wanted: Collection<String>? = null, log: CoreLog = CoreLog.None): CopyCheck.Open` |
-| `cloudcore/com/markfoundry/gallery/backup/cloud/library/CopyCheck.kt` | `Repository.copyCheckRefusal` | fun | `fun Repository.copyCheckRefusal(scope: CoroutineScope, link: () -> Link, log: CoreLog = CoreLog.None): CopyCheck.Open.Cannot?` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/library/CopyCheck.kt` | `CopyCheck.of` | fun | `fun of(repository: Repository, scope: CoroutineScope, link: () -> Link, wanted: Collection<String>? = null, log: CoreLog = CoreLog.None): Open` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/library/CopyCheck.kt` | `CopyCheck.refusalOf` | fun | `fun refusalOf(repository: Repository, scope: CoroutineScope, link: () -> Link, log: CoreLog = CoreLog.None): Open.Cannot?` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/library/LibraryVisit.kt` | `MarksPending` | class | `class MarksPending(...) : LibraryRows` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/library/LibraryVisit.kt` | `MarksPending()` | constructor | `MarksPending(private val rows: LibraryRows)` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/library/LibraryVisit.kt` | `LibraryVisit` | class | `class LibraryVisit @SealedBucketInternal constructor(...) : CloudLibrary, ShareMaker` |

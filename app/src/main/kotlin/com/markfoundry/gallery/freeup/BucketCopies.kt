@@ -16,8 +16,6 @@ import com.markfoundry.gallery.backup.cloud.library.CopyCheck
 import com.markfoundry.gallery.backup.cloud.library.CopyCheckWhy
 import com.markfoundry.gallery.backup.cloud.library.DeviceLink
 import com.markfoundry.gallery.backup.cloud.library.Link
-import com.markfoundry.gallery.backup.cloud.library.copyCheck
-import com.markfoundry.gallery.backup.cloud.library.copyCheckRefusal
 import com.markfoundry.gallery.domain.CloudConfig
 import com.markfoundry.gallery.log.AppLog
 import java.io.File
@@ -68,7 +66,7 @@ object BucketCopies {
     fun probe(app: Context): FreeUpRefusal? {
         val job = SupervisorJob()
         return try {
-            repository(app).copyCheckRefusal(CoroutineScope(job + Dispatchers.IO), link(app), AppLog)?.let { refusalOf(it.why, it.refused) }
+            CopyCheck.refusalOf(repository(app), CoroutineScope(job + Dispatchers.IO), link(app), AppLog)?.let { refusalOf(it.why, it.refused) }
         } finally {
             job.cancel()
         }
@@ -89,7 +87,7 @@ object BucketCopies {
     internal fun open(repo: Repository, link: () -> Link, dest: FreeUpDestination, wanted: Collection<String>): Opened {
         val job = SupervisorJob()
         val made = try {
-            repo.copyCheck(CoroutineScope(job + Dispatchers.IO), link, wanted, AppLog)
+            CopyCheck.of(repo, CoroutineScope(job + Dispatchers.IO), link, wanted, AppLog)
         } catch (t: Throwable) {
             job.cancel()
             throw t

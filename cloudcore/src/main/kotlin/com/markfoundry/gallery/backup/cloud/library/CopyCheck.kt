@@ -73,7 +73,7 @@ internal class CopyCheckStats(val segments: Int, val unreadable: Int, val gaps: 
  * Free up space for the bucket (docs/CLOUD_DELETE.md sections 11 and 12.1): one read-only session that proves, object by object, that a whole copy of a
  * file is in the bucket. **It never writes, hides or deletes anything**: it holds only the read-only half of a session ([CloudReader]).
  *
- * Made by [Repository.copyCheck]: the marker accepted (version 1, strict), the key object there and opening to this phone's key, then **the index read
+ * Made by [CopyCheck.of]: the marker accepted (version 1, strict), the key object there and opening to this phone's key, then **the index read
  * whole from the bucket** (every segment fetched now, never the saved list) with no unreadable segment, gap, bad line or newer line. [verify] answers
  * [BucketCopy.Whole] only for a live entry with a hash and the file's size whose object's first 2,088 bytes were read now. [look] is the last look
  * before a move and the look after it: the segments new since the last read, and a `HEAD` of every object with its exact length.
@@ -357,48 +357,48 @@ class CopyCheck internal constructor(
     /** Ends every request of this check at once and for good, and wipes its keys. */
     fun close() = reader.close()
 
-    internal companion object {
+    companion object {
         private const val TAG = "CopyCheck"
         private const val X = "x/"
-        const val OBJECT = "o/"
+        internal const val OBJECT = "o/"
         private const val LIST_PAGE = 1000
         private const val TOO_LARGE = "TooLarge"
+
+        /**
+         * A [CopyCheck] of [repository] now (docs/CLOUD_DELETE.md section 11), over a read-only session of it ([Repository.reader]) that is
+         * **closed when [scope] ends** (or by [CopyCheck.close]). Unmetered only. Reads `repo.json`, `k` and every index segment: blocking, off
+         * the main thread. [wanted]: the object paths the caller will ask about (null: all).
+         */
+        fun of(repository: Repository, scope: CoroutineScope, link: () -> Link, wanted: Collection<String>? = null, log: CoreLog = CoreLog.None): Open =
+            when (val made = repository.reader(scope, link)) {
+                is Repository.Reader.Cannot -> Open.Cannot(CopyCheckWhy.REFUSED, made.why)
+                is Repository.Reader.Ready -> {
+                    val check = CopyCheck(made.reader, wanted?.toHashSet(), log)
+                    val cannot = try {
+                        check.open()
+                    } catch (t: Throwable) {
+                        check.close()
+                        throw t
+                    }
+                    if (cannot == null) Open.Ready(check) else cannot.also { check.close() }
+                }
+            }
+
+        /**
+         * Why a [CopyCheck] of [repository] could not be made now, from `repo.json` and the key object alone (no index is read): what Free
+         * up space asks before it starts. Null when they are this phone's backup and the network is unmetered. Blocking, off the main thread.
+         */
+        fun refusalOf(repository: Repository, scope: CoroutineScope, link: () -> Link, log: CoreLog = CoreLog.None): Open.Cannot? =
+            when (val made = repository.reader(scope, link)) {
+                is Repository.Reader.Cannot -> Open.Cannot(CopyCheckWhy.REFUSED, made.why)
+                is Repository.Reader.Ready -> {
+                    val check = CopyCheck(made.reader, emptySet(), log)
+                    try {
+                        check.probe()
+                    } finally {
+                        check.close()
+                    }
+                }
+            }
     }
 }
-
-/**
- * A [CopyCheck] of the destination now (docs/CLOUD_DELETE.md section 11), over a read-only session of this repository ([Repository.reader]) that is
- * **closed when [scope] ends** (or by [CopyCheck.close]). Unmetered only. Reads `repo.json`, `k` and every index segment: blocking, off the main thread.
- * [wanted]: the object paths the caller will ask about (null: all).
- */
-fun Repository.copyCheck(scope: CoroutineScope, link: () -> Link, wanted: Collection<String>? = null, log: CoreLog = CoreLog.None): CopyCheck.Open =
-    when (val made = reader(scope, link)) {
-        is Repository.Reader.Cannot -> CopyCheck.Open.Cannot(CopyCheckWhy.REFUSED, made.why)
-        is Repository.Reader.Ready -> {
-            val check = CopyCheck(made.reader, wanted?.toHashSet(), log)
-            val cannot = try {
-                check.open()
-            } catch (t: Throwable) {
-                check.close()
-                throw t
-            }
-            if (cannot == null) CopyCheck.Open.Ready(check) else cannot.also { check.close() }
-        }
-    }
-
-/**
- * Why a [CopyCheck] of the destination could not be made now, from `repo.json` and the key object alone (no index is read): what Free up
- * space asks before it starts. Null when they are this phone's backup and the network is unmetered. Blocking, off the main thread.
- */
-fun Repository.copyCheckRefusal(scope: CoroutineScope, link: () -> Link, log: CoreLog = CoreLog.None): CopyCheck.Open.Cannot? =
-    when (val made = reader(scope, link)) {
-        is Repository.Reader.Cannot -> CopyCheck.Open.Cannot(CopyCheckWhy.REFUSED, made.why)
-        is Repository.Reader.Ready -> {
-            val check = CopyCheck(made.reader, emptySet(), log)
-            try {
-                check.probe()
-            } finally {
-                check.close()
-            }
-        }
-    }

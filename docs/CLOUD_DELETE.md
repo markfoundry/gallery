@@ -471,8 +471,8 @@ F1 reuses the drive's Free up space engine (store, states, Trash, Put them back,
   hash against the index entry plus a head read of the object; a full download is an optional later check (D4).
 
 **As built** (branch `feat/free-up-bucket`; the app's side is in docs/FREE_UP_SPACE.md section 14):
-- The package's half is `backup/cloud/library/CopyCheck.kt`: `Repository.copyCheck` opens a read-only session (the gate on an unmetered network, the marker, `k`, then every
-  segment fetched now, no cache), `verify` per object (guards 3 to 6), `look` before and after a batch; `copyCheckRefusal` asks only the marker and `k`. The app names the
+- The package's half is `backup/cloud/library/CopyCheck.kt`: `CopyCheck.of` opens a read-only session (the gate on an unmetered network, the marker, `k`, then every
+  segment fetched now, no cache), `verify` per object (guards 3 to 6), `look` before and after a batch; `CopyCheck.refusalOf` asks only the marker and `k`. The app names the
   package in one file, `freeup/BucketCopies.kt`, behind `BucketSession`; `BucketCopyReader` is the second `CopyReader`.
 - A missing or damaged `repo.json` or `k` pauses F1 too ("your backup's own files in the bucket are missing or damaged"), not only one of a newer format.
 - The drive's rule that a copy must be a day old (`COPY_JUST_WRITTEN`) is not applied to a bucket: its copy is never read back from the phone's memory. "Back up again" is not
