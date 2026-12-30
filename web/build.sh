@@ -23,6 +23,12 @@ common="$repo/sealed-bucket/service/common.sh"
 . "$common"
 files="$(viewer_files "$viewer")"
 lib="$(cd "$viewer/lib" && pwd -P)"
+# What a build writes at its top, one name per line between newlines: the first part of each listed file, the config placeholder
+# when the viewer has one, and the marker. An existing build may hold these names and no others.
+nl='
+'
+tops="$nl$marker$nl$(printf '%s\n' "$files" | sed 's|/.*||' | LC_ALL=C sort -u)$nl"
+if [ -f "$viewer/viewer-config.json" ]; then tops="${tops}viewer-config.json$nl"; fi
 
 # A trailing slash would make the link check follow a link: cut it off (a lone / stays).
 while [ "${#out}" -gt 1 ] && [ "${out%/}" != "$out" ]; do out="${out%/}"; done
@@ -60,10 +66,7 @@ if [ -n "$entries" ]; then
   { [ -f "$dest/$marker" ] && [ ! -L "$dest/$marker" ]; } || fail "$out is not an earlier build of the viewer (no $marker): not removing it"
   extra=""
   while IFS= read -r entry; do
-    case $entry in
-      "$marker" | viewer-config.json | index.html | library.html | sw.js | favicon.ico | favicon.svg | favicon.png | apple-touch-icon.png | app | lib | assets) ;;
-      *) extra="$extra $entry" ;;
-    esac
+    case "$tops" in *"$nl$entry$nl"*) ;; *) extra="$extra $entry" ;; esac
   done <<< "$entries"
   [ -z "$extra" ] || fail "$out holds what a build does not write:$extra (not removing it)"
   [ -z "$(find "$dest" -name .git -print -prune)" ] || fail "$out holds a git repository (.git): not removing it"

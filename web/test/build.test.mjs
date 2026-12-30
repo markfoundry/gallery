@@ -300,6 +300,24 @@ test('an unreadable folder is not taken for an empty one, and a stray marker nev
   }
 });
 
+test('the top-level names a rebuild accepts are the ones this build writes: a name the viewer no longer ships is refused', () => {
+  const r = rig();
+  try {
+    writeFileSync(join(r.viewer, 'favicon.svg'), '<svg/>');
+    const outs = join(r.root, 'outs');
+    mkdirSync(outs);
+    const one = join(outs, 'one');
+    assert.equal(r.build(one).status, 0);
+    assert.ok(existsSync(join(one, 'favicon.svg')));
+    assert.equal(r.build(one).status, 0, 'a name the build writes is accepted');
+    writeFileSync(join(one, 'favicon.png'), 'from an older viewer'); // the viewer has no favicon.png
+    const run = r.build(one);
+    assert.equal(run.status, 1);
+    assert.match(run.stderr, /holds what a build does not write: favicon\.png/);
+    assert.equal(readFileSync(join(one, 'favicon.png'), 'utf8'), 'from an older viewer');
+  } finally { r.done(); }
+});
+
 test('a lib that does not resolve, or a package that is not there, stops the build before an earlier build is removed', () => {
   const r = rig();
   try {
