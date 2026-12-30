@@ -58,6 +58,17 @@ class RustNativeBuildTest {
     }
 
     @Test
+    fun cargoBuildFoldersAreIgnoredWhereCargoPutsThemAndNowhereElse() {
+        // An unanchored target/ would also hide any later folder of that name, sources included. The app's covers rust/target/, left
+        // in a checkout from before the package moved; the package's its own rust/target/.
+        for ((file, wanted) in listOf("../.gitignore" to "/rust/target/", "../sealed-bucket/.gitignore" to "/rust/target/")) {
+            val lines = File(file).readLines().map { it.trim() }
+            assertTrue("$file: $wanted", wanted in lines)
+            assertTrue("$file: no unanchored target", lines.none { it.trimEnd('/').endsWith("target") && !it.startsWith("/") })
+        }
+    }
+
+    @Test
     fun jnaAndTheBindingsKeepTheirNamesInARelease() {
         // JNA's native side finds com.sun.jna classes by name, and the bindings' structures, callbacks and native methods are read by reflection.
         for (rule in listOf(

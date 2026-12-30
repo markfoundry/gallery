@@ -14,11 +14,11 @@ keystore.properties
 # deploy.sh work folder (secrets live here for a moment); the package's own .gitignore says the same once it is a repository of its own
 sealed-bucket/service/.work.*/
 
-# Swift package and Xcode build output, the web build, node's folder, Cargo's (a checkout from before the package moved still has rust/target/)
+# Swift package and Xcode build output, the web build, node's folder, and Cargo's that a checkout from before the package moved still has
 .build/
 .swiftpm/
 xcuserdata/
 DerivedData/
 web/dist/
 node_modules/
-target/
+/rust/target/

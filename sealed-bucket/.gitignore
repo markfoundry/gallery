@@ -9,7 +9,7 @@ local.properties
 xcuserdata/
 DerivedData/
 node_modules/
-target/
+/rust/target/
 # deploy.sh work folder (secrets live here for a moment)
 service/.work.*/
 *.jks
