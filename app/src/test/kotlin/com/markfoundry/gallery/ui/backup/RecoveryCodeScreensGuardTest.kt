@@ -59,6 +59,7 @@ class RecoveryCodeScreensGuardTest {
         // The screens' session is the package's too (stage C): a reason, no door or a throw gives up what it loaded. Its body is the one
         // Repository.session that reader and Free up space's checkReader share.
         assertTrue(repository.contains("fun reader(scope: CoroutineScope, link: () -> Link): Reader = session(scope, link, Reader::Cannot)"))
+        assertTrue(repository.contains("fun checkReader(scope: CoroutineScope, link: () -> Link): CheckReader = session(scope, link, CheckReader::Cannot)"))
         val session = repository.substringAfter("private fun <T> session(", "").substringBefore("\n    }\n")
         assertEquals("a session that cannot open, or that throws, gives up what it loaded", 2, Regex(Regex.escape("saved?.wipe()")).findAll(session).count())
         assertEquals("and so does one with no door to that place", 1, Regex(Regex.escape("saved.wipe()")).findAll(session).count())
