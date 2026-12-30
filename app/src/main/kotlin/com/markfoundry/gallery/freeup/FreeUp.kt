@@ -136,7 +136,7 @@ internal class FreeUpService(private val app: Context) : FreeUpEngine {
         photoAccess = { MediaAccess.current(app) != Access.NONE },
         locationAccess = { local.canReadOriginals },
         vaultOpen = { VaultImportHold.isOpen(app) || VaultInbox.shared.count.value > 0 },
-        busy = { backupRunning() || FreeUpScheduler.restoreWorkRunning(app) },
+        busy = { backupRunning() || BucketCopies.restoreRunning(app) },
         unmetered = { BucketCopies.unmetered(app) },
         probe = if (askBucket) ({ BucketCopies.probe(app) }) else null,
     )

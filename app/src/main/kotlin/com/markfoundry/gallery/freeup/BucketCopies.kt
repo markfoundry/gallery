@@ -1,6 +1,8 @@
 package com.markfoundry.gallery.freeup
 
 import android.content.Context
+import androidx.work.WorkInfo
+import androidx.work.WorkManager
 import com.markfoundry.gallery.actions.Fingerprint
 import com.markfoundry.gallery.backup.BackupEnd
 import com.markfoundry.gallery.backup.BackupMessages
@@ -16,6 +18,7 @@ import com.markfoundry.gallery.backup.cloud.library.CopyCheck
 import com.markfoundry.gallery.backup.cloud.library.CopyCheckWhy
 import com.markfoundry.gallery.backup.cloud.library.DeviceLink
 import com.markfoundry.gallery.backup.cloud.library.Link
+import com.markfoundry.gallery.backup.cloud.restore.RestoreScheduler
 import com.markfoundry.gallery.domain.CloudConfig
 import com.markfoundry.gallery.log.AppLog
 import java.io.File
@@ -108,6 +111,14 @@ object BucketCopies {
                 }
             }
         }
+    }
+
+    /** A restore from the bucket is running: it adds photos to the library while Free up space would read it. Not known is running. */
+    fun restoreRunning(context: Context): Boolean = try {
+        WorkManager.getInstance(context.applicationContext).getWorkInfosByTag(RestoreScheduler.TAG).get()
+            .any { it.state == WorkInfo.State.RUNNING }
+    } catch (e: Exception) {
+        true
     }
 
     /** Guard 1: [dest] is the bucket a session reads ([targetId]) under the repository it holds now ([stamp]). */

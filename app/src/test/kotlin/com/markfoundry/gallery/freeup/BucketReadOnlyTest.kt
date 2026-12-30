@@ -21,7 +21,11 @@ class BucketReadOnlyTest {
     @Test
     fun nothingInFreeUpSpaceCanWriteDeleteOrTombstoneInTheBucket() {
         assertTrue("the check is there", "backup/cloud/library/CopyCheck.kt" in files)
-        val writes = Regex("""\b(putObject|putMarker|putHead|putChunk|uploadPart|uploadMemory|deleteObject|deleteObjects|erase\w*|tombstone\w*|Tombstone\w*|Removals|BucketBackupTarget|CloudSetup|ShareCreator|SealedStore|S3Client|setReconciled|abortFailed)\b""")
+        // Also what could reach a writer: the backup's target, a setup, links and their writer, and the session that carries one.
+        val writes = Regex(
+            """\b(putObject|putMarker|putHead|putChunk|uploadPart|uploadMemory|deleteObject|deleteObjects|erase\w*|tombstone\w*|Tombstone\w*|Removals|BucketBackupTarget|CloudSetup|ShareCreator|SealedStore|S3Client|setReconciled|abortFailed""" +
+                """|backupTarget|ShareTools|ShareSigning|writer|Reader\.Ready)\b|\bCloudSession\.(target|setup)\b|\.links\b|\.share\b""",
+        )
         for (rel in f1) {
             val found = writes.findAll(code(rel)).map { it.value }.toList()
             assertEquals(rel, emptyList<String>(), found)
@@ -38,8 +42,22 @@ class BucketReadOnlyTest {
     }
 
     @Test
+    fun theChecksSessionIsTheOneWithNoWriter() {
+        // The check opens Repository.checkReader, never Repository.reader (whose session carries ShareTools and its PUT writer).
+        val check = code("backup/cloud/library/CopyCheck.kt")
+        assertEquals(2, Regex("""repository\.checkReader\(""").findAll(check).count())
+        assertTrue(Regex("""\.reader\(""").findAll(check).none())
+        val repo = code("backup/cloud/Repository.kt")
+        val checkReader = repo.substring(repo.indexOf("internal fun checkReader("), repo.indexOf("private fun <T> session("))
+        assertTrue(checkReader, Regex("""\b(ShareTools|ShareSigning|writer|put|client)\b""").findAll(checkReader).none())
+        // What the session hands on is the reader, whose public reads are GET and HEAD only (CloudReaderTest).
+        assertTrue(checkReader.contains("CheckReader.Ready(reader)"))
+    }
+
+    @Test
     fun theCloudPackageIsImportedByOneFreeUpFileOnly() {
-        val pkg = Regex("""^import com\.markfoundry\.gallery\.backup\.cloud\.(library\.|Repository|CloudWhy|CloudSession|CloudStores)""", RegexOption.MULTILINE)
+        // Any of it (the package, and the app's own cloud code such as the restore's scheduler): BucketCopies alone names it.
+        val pkg = Regex("""^import com\.markfoundry\.gallery\.backup\.cloud\.""", RegexOption.MULTILINE)
         val importing = files.keys.filter { (it.startsWith("freeup/") || it.startsWith("ui/freeup/")) && pkg.containsMatchIn(code(it)) }
         assertEquals(listOf("freeup/BucketCopies.kt"), importing)
     }

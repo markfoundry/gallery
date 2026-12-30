@@ -26,7 +26,6 @@ import com.markfoundry.gallery.backup.BackupPass
 import com.markfoundry.gallery.backup.BackupStores
 import com.markfoundry.gallery.backup.BackupThrottle
 import com.markfoundry.gallery.backup.VaultImportHold
-import com.markfoundry.gallery.backup.cloud.restore.RestoreScheduler
 import com.markfoundry.gallery.log.Log
 import com.markfoundry.gallery.perf.JobPriority
 import com.markfoundry.gallery.perf.Perf
@@ -341,14 +340,6 @@ object FreeUpScheduler {
             .any { it.state == WorkInfo.State.RUNNING }
     } catch (e: Exception) {
         // Not known: the backup wins.
-        true
-    }
-
-    /** A restore from the bucket is running: it adds photos to the library while Free up space would read it. Not known is running. */
-    internal fun restoreWorkRunning(context: Context): Boolean = try {
-        WorkManager.getInstance(context.applicationContext).getWorkInfosByTag(RestoreScheduler.TAG).get()
-            .any { it.state == WorkInfo.State.RUNNING }
-    } catch (e: Exception) {
         true
     }
 

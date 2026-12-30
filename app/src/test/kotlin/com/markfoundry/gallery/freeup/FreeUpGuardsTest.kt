@@ -152,7 +152,7 @@ class FreeUpGuardsTest {
         }
         // A bucket's refusal is the rules' too, with the same facts and the bucket's own (an unmetered network, the bucket's answer).
         val bucket = service.substring(service.indexOf("private fun bucketRefusalNow"), service.indexOf("private fun volumeNow"))
-        for (fact in listOf("FreeUpRules.bucketRefusalOf(", "locationAccess = { local.canReadOriginals }", "photoAccess = { MediaAccess.current(app) != Access.NONE }", "busy = { backupRunning() || FreeUpScheduler.restoreWorkRunning(app) }", "unmetered = { BucketCopies.unmetered(app) }", "probe = if (askBucket) ({ BucketCopies.probe(app) }) else null")) {
+        for (fact in listOf("FreeUpRules.bucketRefusalOf(", "locationAccess = { local.canReadOriginals }", "photoAccess = { MediaAccess.current(app) != Access.NONE }", "busy = { backupRunning() || BucketCopies.restoreRunning(app) }", "unmetered = { BucketCopies.unmetered(app) }", "probe = if (askBucket) ({ BucketCopies.probe(app) }) else null")) {
             assertTrue(fact, bucket.contains(fact))
         }
         val volume = service.substring(service.indexOf("private fun volumeNow"))
