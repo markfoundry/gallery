@@ -105,11 +105,16 @@ class BucketMoverTest {
         assertEquals(1, r.copyGone)
         assertEquals(FreeUpMover.goneBatchOf(r.batch), r.goneBatch)
         assertEquals(r.goneBatch, store.get(dest.target, 2)!!.batch)
+        // The journal says so after the screen is gone, so the offer is made again until they are back.
+        val counted = FreeUpCounts.summary(store.all(), dest, clock.t)
+        assertEquals(1, counted.copyGone)
+        assertEquals(listOf(r.goneBatch), counted.goneBatches)
         val back = runBlocking { mover().putBack(requests, r.goneBatch) }
         assertEquals(1, back.back)
         assertEquals(listOf(listOf(2L)), requests.restoreCalls)
         assertFalse(lib.trashed(2) == true)
         assertTrue(lib.trashed(1) == true && lib.trashed(3) == true)
+        assertEquals(0, FreeUpCounts.summary(store.all(), dest, clock.t).copyGone)
         // The move's own Put them back still takes the rest.
         runBlocking { mover().putBack(requests, r.batch) }
         assertFalse(lib.trashed(1) == true || lib.trashed(3) == true)

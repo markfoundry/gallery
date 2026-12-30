@@ -470,8 +470,12 @@ class FreeUpMover(
     companion object {
         const val POLL_MS = 500L
 
+        private const val GONE = "/gone"
+
         /** The batch the photos of move [moveId] whose copies were gone after it are filed under ([MoveResult.goneBatch]). */
-        fun goneBatchOf(moveId: String): String = "$moveId/gone"
+        fun goneBatchOf(moveId: String): String = moveId + GONE
+
+        fun isGoneBatch(batch: String): Boolean = batch.endsWith(GONE)
     }
 }
 

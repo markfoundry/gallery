@@ -203,6 +203,15 @@ enum class FreeUpRefusal {
 
     /** No network to the destination now: the Choose numbers (the ledger's) still show, with this note. */
     val offline: Boolean get() = this == NOT_CONNECTED || this == BUCKET_OFFLINE
+
+    /** A refusal of a bucket destination: its words are the bucket's (docs/CLOUD_DELETE.md 13.2). */
+    val isBucket: Boolean get() = this == CLOUD_DESTINATION || name.startsWith("BUCKET_")
+
+    /**
+     * Said until Try again (its button) asks again: the screen's reads of the numbers do not ask the drive's root or the bucket, so they
+     * cannot see it go (a drive plugged back in, Wi-Fi back, a list that reads whole again).
+     */
+    val keptUntilTryAgain: Boolean get() = this == NOT_CONNECTED || this == BUCKET_OFFLINE || this == BUCKET_UNREACHABLE || this == BUCKET_LIST_DAMAGED
 }
 
 /**
@@ -290,6 +299,9 @@ data class FreeUpSummary(
     val freed: Int = 0,
     val freedBytes: Long = 0,
     val left: Int = 0,
+    /** A bucket only: photos in Trash whose copy was gone from the bucket after their move ([FreeUpMover.isGoneBatch]), and their batches. */
+    val copyGone: Int = 0,
+    val goneBatches: List<String> = emptyList(),
 )
 
 /**

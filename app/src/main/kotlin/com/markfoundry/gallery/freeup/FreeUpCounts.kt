@@ -24,6 +24,8 @@ object FreeUpCounts {
             freed = freed.size,
             freedBytes = freed.sumOf { it.sizeBytes },
             left = here.count { it.state == FreeUpState.LEFT },
+            copyGone = inTrash.count { FreeUpMover.isGoneBatch(it.batch) },
+            goneBatches = inTrash.map { it.batch }.filter(FreeUpMover::isGoneBatch).distinct().sorted(),
         )
     }
 
