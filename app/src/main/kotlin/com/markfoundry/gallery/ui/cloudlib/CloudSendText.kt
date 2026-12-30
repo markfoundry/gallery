@@ -51,11 +51,12 @@ object CloudSendText {
         return if (step.count == 1) "Getting this ${if (step.isVideo) "video" else "photo"}: $sizes" else "Getting ${step.index} of ${step.count}: $sizes"
     }
 
-    /** What TalkBack says for the same line: "Getting 2 of 3, 40 percent". */
-    fun gettingSpoken(step: SendStep.Getting): String {
-        val percent = if (step.totalBytes <= 0) 0 else ((step.doneBytes.coerceIn(0, step.totalBytes) * 100) / step.totalBytes).toInt()
-        return if (step.count == 1) "Getting this ${if (step.isVideo) "video" else "photo"}, $percent percent" else "Getting ${step.index} of ${step.count}, $percent percent"
-    }
+    /**
+     * What TalkBack says for the same line: "Getting 2 of 3". It changes only with the item, so it is said once for each and not at every tick; the
+     * bar beside it carries the percent.
+     */
+    fun gettingSpoken(step: SendStep.Getting): String =
+        if (step.count == 1) "Getting this ${if (step.isVideo) "video" else "photo"}" else "Getting ${step.index} of ${step.count}"
 
     /** 0 to 1 for the bar. */
     fun fraction(step: SendStep.Getting): Float = if (step.totalBytes <= 0) 0f else (step.doneBytes.coerceIn(0, step.totalBytes).toFloat() / step.totalBytes)

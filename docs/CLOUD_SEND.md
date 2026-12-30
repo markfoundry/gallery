@@ -93,7 +93,7 @@ real reader above a transport that refuses every write), "Remove location when s
 - **The process killed mid-send**: the one whole copy made so far was still under `cache/cloud-send` and `cache/share` was empty; the next
   start removed the folder.
 - **Not seen**: the mobile data question (the emulator is unmetered: JVM tests only), TalkBack itself (its words were read from the
-  accessibility tree), Dot and dark looks, large font, a video longer than one window, a real receiving app such as a messenger.
+  accessibility tree, and the progress line's spoken words were shortened after this walk: JVM test only), Dot and dark looks, large font, a video longer than one window, a real receiving app such as a messenger.
 
 ## What only a phone can confirm
 
@@ -121,7 +121,7 @@ While it runs:
 - Getting this video: 48.0 MB of 120 MB
 - Getting 2 of 3: 6.0 MB of 12.0 MB
 - Keep the app open until the share sheet shows.
-- TalkBack: Getting this video, 40 percent / Getting 2 of 3, 50 percent
+- TalkBack: Getting this photo / Getting this video / Getting 2 of 3 (said once for each item; the bar carries the percent)
 
 Refused before anything is fetched:
 
@@ -156,7 +156,11 @@ A send that stopped:
 - No app on this phone can take this. Nothing was sent.
 - For the key, connections turned off and the other reasons the bucket refuses: the backup's own title for the reason, then "Nothing was sent."
 
-Settings > Privacy > what is stored (two rows):
+Settings > Privacy, the Temporary copies summary (one clause changed):
+
+- Some stay longer, such as a shared copy until a later share, or the next time you open the app, removes it (once it is a day old), ...
+
+Settings > Privacy > what is stored, and the same two rows of PRIVACY.md:
 
 - share: Copies made to share without location, or a cut-out PNG, or the log file, or what Send from the cloud backup got ready, decrypted; any
   over a day old is removed at the next share and the next time you open the app, and Clear log removes the log's

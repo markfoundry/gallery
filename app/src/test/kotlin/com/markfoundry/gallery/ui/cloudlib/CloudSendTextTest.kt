@@ -75,10 +75,11 @@ class CloudSendTextTest {
         assertEquals("Send", CloudSendText.title(choice(0, 0)))
         val one = SendStep.Getting(1, 1, 48_000_000, 120_000_000, isVideo = true)
         assertEquals("Getting this video: 48.0 MB of 120 MB", CloudSendText.getting(one, uk))
-        assertEquals("Getting this video, 40 percent", CloudSendText.gettingSpoken(one))
+        assertEquals("Getting this video", CloudSendText.gettingSpoken(one))
+        assertEquals("the same words at every tick of one item", CloudSendText.gettingSpoken(one), CloudSendText.gettingSpoken(one.copy(doneBytes = 100_000_000)))
         val many = SendStep.Getting(2, 3, 6_000_000, 12_000_000, isVideo = false)
         assertEquals("Getting 2 of 3: 6.0 MB of 12.0 MB", CloudSendText.getting(many, uk))
-        assertEquals("Getting 2 of 3, 50 percent", CloudSendText.gettingSpoken(many))
+        assertEquals("Getting 2 of 3", CloudSendText.gettingSpoken(many))
         assertEquals(0.5f, CloudSendText.fraction(many), 0.0001f)
         assertEquals(0f, CloudSendText.fraction(SendStep.Getting(1, 1, 0, 0, false)), 0f)
     }

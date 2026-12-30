@@ -137,8 +137,15 @@ fun CloudSendSheet(library: CloudLibrary, choice: SendChoice, stripLocation: Boo
                 }
                 is SendStep.Getting -> {
                     val spoken = CloudSendText.gettingSpoken(s)
-                    // Said once per item, not at every tick: the words TalkBack hears change with the item, the percent is read on demand.
-                    Text(CloudSendText.getting(s, locale), style = MaterialTheme.typography.bodyLarge, modifier = Modifier.semantics { contentDescription = spoken })
+                    // Said once per item, not at every tick: the words TalkBack hears change with the item, and the bar carries the percent.
+                    Text(
+                        CloudSendText.getting(s, locale),
+                        style = MaterialTheme.typography.bodyLarge,
+                        modifier = Modifier.semantics {
+                            contentDescription = spoken
+                            liveRegion = LiveRegionMode.Polite
+                        },
+                    )
                     LinearProgressIndicator(progress = { CloudSendText.fraction(s) }, modifier = Modifier.fillMaxWidth())
                     Text(CloudSendText.KEEP_OPEN, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     OutlinedButton(onClick = close, modifier = Modifier.fillMaxWidth().heightIn(min = Spacing.touchTarget)) { Text(dotCase(CloudSendText.CANCEL)) }
