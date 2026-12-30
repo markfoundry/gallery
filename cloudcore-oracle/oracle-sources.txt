@@ -8,4 +8,9 @@ a2e0dfc0ebd65852bfca26245cca1d516a022901 backup/cloud/CloudEntry.kt
 70412bcc7a7777568ee9df9f29ab3a2a412e2182 backup/cloud/Utf8.kt
 80c89888ed7016ca2f12e93298e328d3195c5612 net/SigV4.kt
 e2da6deb877c173f90ee85cdde4c9c3e0b813fd4 vault/RecoveryCode.kt
+e530560ba7b35981358aacfb4b045150fc87b979 net/ShareAddress.kt
+462534633038680319e392e80b65d059163c37cd net/BucketEndpoint.kt
+e30ceea9eb63dc1f919ffad47187305eb7380302 backup/cloud/share/ShareManifest.kt
+399fab6878d48312c7a3fc23560734ac8ae1e645 backup/cloud/share/ShareText.kt
+120507c2a264937d76bc7cb1a0edf554ba123240 backup/cloud/share/ShareTier.kt
 182fe9e441a91731ef7746a7f6b7205d61e05a66 ../tools/vectors/OracleDriver.java

@@ -18,6 +18,12 @@ FILES = [
     "backup/cloud/Utf8.kt",
     "net/SigV4.kt",
     "vault/RecoveryCode.kt",
+    # Stage 1b: the address check and the share manifest's reader, the Kotlin the parsers differential holds the Rust readers to.
+    "net/ShareAddress.kt",
+    "net/BucketEndpoint.kt",
+    "backup/cloud/share/ShareManifest.kt",
+    "backup/cloud/share/ShareText.kt",
+    "backup/cloud/share/ShareTier.kt",
 ]
 SRC = "cloudcore/src/main/kotlin/com/markfoundry/gallery/"
 FROM, TO = "com.markfoundry.gallery.", "com.markfoundry.gallery.oracle."
