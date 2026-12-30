@@ -154,6 +154,7 @@ fun CloudViewerEntry(entry: NavBackStackEntry, nav: NavController, settings: App
         doubleTapPercent = settings.doubleTapZoomPercent,
         onShown = { entry.savedStateHandle[CLOUD_VIEWER_ID] = it },
         sharing = sharing,
+        stripLocationOnShare = settings.stripLocationOnShare,
     )
 }
 

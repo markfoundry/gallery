@@ -5,6 +5,7 @@ import android.app.Application
 import android.content.Context
 import android.os.Bundle
 import com.markfoundry.gallery.backup.cloud.library.CloudCaches
+import java.io.File
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -27,6 +28,8 @@ object ForegroundSweep {
     fun onForeground(context: Context) {
         val app = context.applicationContext
         run { CloudCaches.sweepNow(app) }
+        // The share copies over a day old go too (a send from the Cloud library can be hundreds of MB: it does not wait for the next share).
+        run { CloudSendFiles.cleanShared(File(app.cacheDir, CloudSendFiles.SHARE_DIR), System.currentTimeMillis()) }
     }
 
     /** [work] on an I/O thread. */
