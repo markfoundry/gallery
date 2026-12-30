@@ -2,9 +2,10 @@
 //! the way the Kotlin app will (over the engine's own fakes, converting every record both ways), hands them to the engine
 //! through the `Foreign*` adapters and drives a real engine path: the bucket client through the gateway, the repository,
 //! the secrets file, the code, the share service, a whole backup with the host's control and notes, the process's run flag,
-//! a restore run and a library session. Keys and claims are made at run time.
+//! a restore run, a library session and a visit's private-folder rule. Keys and claims are made at run time.
 
 use gcb_core::hash::sha256_hex;
+use gcb_core::index::Entry;
 use gcb_engine::bucket::client::S3Client;
 use gcb_engine::bucket::gateway::{AccessKeys, Gateway, GatewayDoors};
 use gcb_engine::cancel::Cancel as EngineCancel;
@@ -12,6 +13,8 @@ use gcb_engine::destination::Destination;
 use gcb_engine::entry::repo;
 use gcb_engine::error::{CloudError, CloudWhy, OpenWhy, RestoreStatus};
 use gcb_engine::library::reader::{CloudReader, ReaderParts, RepoCheck};
+use gcb_engine::library::rows::{LibraryRows, LibraryState};
+use gcb_engine::library::visit::LibraryHost;
 use gcb_engine::ports::{self as p, Clock, Ledger, Log, PhoneSide, PortError, Rng, SecretWrap, SourceReader, Store, Transport};
 use gcb_engine::repository::{BackupOptions, BackupParts, BucketDoors, Repository};
 use gcb_engine::restore::engine::{LedgerOf, RestoreEngine, RunFlag, CHUNK};
@@ -24,7 +27,7 @@ use gcb_engine::share::links::LinkFiles;
 use gcb_engine::share::registrar::ShareRegistrar;
 use gcb_engine::share::site::{ShareSite, ShareSiteStore};
 use gcb_engine::testkit::s3::{MemoryLedger, MemoryPhone};
-use gcb_engine::testkit::s4::{LibRig, mem_reads};
+use gcb_engine::testkit::s4::{LibRig, entry, id, mem_reads, name, plain};
 use gcb_engine::testkit::s5::{FakeBucket, FakePhone, MemLedger, MemList, StopSwitch};
 use gcb_engine::testkit::{Fault, ManualClock, MemBucket, MemStore, MemWrap, Rig, SeqRng, SignedBucket, VecLog};
 use gcb_ffi::engine_ports as m;
@@ -483,6 +486,16 @@ impl m::RunNotesPort for HostRun {
     }
 }
 
+/// The host's private-folder rule: the folders it marked, asked at each look.
+#[derive(Default)]
+struct HostFolders(Mutex<HashSet<String>>);
+
+impl m::PrivateFolderPort for HostFolders {
+    fn is_private(&self, folder: String) -> bool {
+        self.0.lock().unwrap().contains(&folder)
+    }
+}
+
 /// The process has one run flag: a test that backs up or takes it runs alone.
 static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
 
@@ -845,6 +858,42 @@ fn a_library_session_reads_the_hosts_network_before_each_request() {
     assert_eq!(reader.gate(true), None, "the user's tap for mobile data");
     link.set(m::Link::Offline);
     assert_eq!(reader.gate(true), Some(OpenWhy::Offline));
+}
+
+fn ready(rows_of: &gcb_engine::library::visit::LibraryVisit) -> LibraryRows {
+    rows_of.refresh(false);
+    rows_of.settle();
+    match rows_of.state() {
+        LibraryState::Ready { rows, .. } => rows,
+        other => panic!("not ready: {other:?}"),
+    }
+}
+
+#[test]
+fn a_folder_the_host_marks_private_after_its_backup_is_private_at_the_next_look() {
+    let lib = LibRig::new();
+    let rig = Rig::new(&lib.bucket);
+    let place = rig.spot.0.lock().unwrap().clone().unwrap();
+    CloudSecrets::new(rig.keep.clone(), rig.wrap.clone()).save(&access(), &CloudCode::of_secret(&lib.code), &lib.master, &place.target_id()).unwrap();
+    let repo = Repository::new(rig.host.clone(), rig.spot.clone());
+    let hidden: Vec<Entry> = (1..=2).map(|n| Entry { folder: "DCIM/Hidden/".to_owned(), ..entry(n) }).collect();
+    lib.put_segment(&name(1), &plain(1, &hidden, &[], &[]));
+    lib.put_segment(&name(2), &plain(2, &[entry(3)], &[], &[]));
+    let folders = Arc::new(HostFolders::default());
+    let visit = |marks| {
+        let v = repo.library(LibraryHost { link: lib.link.clone(), phone: Arc::new(FakePhone::new()), ledger: Arc::new(MemLedger::default()), saved_cap: 0, private_folder: marks });
+        v.screen_started();
+        v
+    };
+    let v = visit(m::private_marks(Some(folders.clone())));
+    let rows = ready(&v);
+    let private = |n: u32| rows.is_private(rows.index_of(&id(n)) as u32);
+    assert_eq!((1..=3).map(private).collect::<Vec<_>>(), vec![false, false, false]);
+    folders.0.lock().unwrap().insert("DCIM/Hidden/".to_owned());
+    assert_eq!((1..=3).map(private).collect::<Vec<_>>(), vec![true, true, false], "the host's rule as it is now");
+    let none = visit(m::private_marks(None));
+    let rows = ready(&none);
+    assert!(!rows.is_private(rows.index_of(&id(1)) as u32), "no rule: only the backup's own flag counts");
 }
 
 #[test]

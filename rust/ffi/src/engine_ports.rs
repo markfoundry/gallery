@@ -2,8 +2,8 @@
 //! later Swift) implements them: one `XPort` trait a port, records and enums that mirror the engine's field for field (with
 //! `From` both ways), and the adapter `ForeignX(Arc<dyn XPort>)` that is the engine's `X`. The engine's outcome enums
 //! (`CloudError`, `CloudWhy`, `BackupEnd`, ...) are mirrored for the facade calls that return them, and the run's `Cancel`
-//! is an object the host keeps and presses from any thread. So are the parts a backup run takes besides the ports (its control
-//! and notes) and the process's one run flag (`RunGuard`, `run_idle`).
+//! is an object the host keeps and presses from any thread. So are the parts a backup run and a library visit take besides
+//! the ports: the run's control and notes, the private-folder rule, and the process's one run flag (`RunGuard`, `run_idle`).
 //!
 //! Not mirrored, as a host never implements them: `Door` and `BucketDoors` (the engine's gateway over `TransportsPort`) and
 //! `ShareDoor` (the engine's share gateway over the `TransportPort` that `ShareDoorsPort` opens).
@@ -1253,6 +1253,25 @@ impl RunGuard {
 #[cfg_attr(feature = "uniffi", uniffi::export)]
 pub fn run_idle(timeout_ms: i64) -> bool {
     gcb_engine::restore::engine::process_running().await_idle(size(timeout_ms))
+}
+
+// --------------------------------------------------------------------------------------------------------- the library
+
+/// Whether a folder (`DCIM/Camera/`) is private now (Kotlin `LibraryHost.privateFolder`): asked at each look of a row, so a
+/// folder marked private after its backup is blurred at the next draw. Answer from memory: it is asked once per row looked at.
+#[cfg_attr(feature = "uniffi", uniffi::export(with_foreign))]
+pub trait PrivateFolderPort: Send + Sync {
+    fn is_private(&self, folder: String) -> bool;
+}
+
+/// The visit's private-folder rule over the host's answer (`LibraryHost::private_folder`); `None`: only the backup's own
+/// private flag counts.
+pub fn private_marks(port: Option<Arc<dyn PrivateFolderPort>>) -> gcb_engine::library::rows::Marks {
+    use gcb_engine::library::rows::Marks;
+    match port {
+        Some(port) => Marks::Each(Arc::new(move |folder: &str| port.is_private(folder.to_owned()))),
+        None => Marks::None,
+    }
 }
 
 #[cfg(test)]
