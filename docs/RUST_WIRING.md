@@ -171,7 +171,7 @@ activities (`CloudIntegHarnessActivity`, `CloudLibraryHarnessActivity`, `Restore
 Rust path; first-use time on ART; one throwing callback ends its call with an error and no crash.
 
 `EngineHarnessActivity` (debug, `adb shell am start -n com.markfoundry.gallery/.EngineHarnessActivity`, tag `EngineHarness`) runs
-`EngineHarnessKit` (cloudcore test fixtures; the same probes run on the host library in `EngineHarnessKitTest`): in a fresh process
+`HarnessKit.engineProbes` over `EngineHarnessKit` (cloudcore test fixtures; the same probes run on the host library in `EngineHarnessKitTest`): in a fresh process
 the library's first use (load, the 116 checksums, the 18 callback tables, all registered at load), a setup and a backup of one file
 to a bucket in memory through the package's real ports and guards, the callback cost, and a ledger read that throws with a path in
 its text. **Done 30 Dec on `stax_test`** (Android 15, API 35, arm64 image), twice: the debug build, and the same build through R8 with the

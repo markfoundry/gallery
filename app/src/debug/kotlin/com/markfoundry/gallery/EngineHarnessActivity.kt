@@ -3,7 +3,7 @@ package com.markfoundry.gallery
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import com.markfoundry.gallery.backup.cloud.CoreLog
-import com.markfoundry.gallery.backup.cloud.engine.EngineHarnessKit
+import com.markfoundry.gallery.backup.cloud.HarnessKit
 import com.markfoundry.gallery.log.Log
 import java.io.File
 import kotlin.concurrent.thread
@@ -20,9 +20,7 @@ class EngineHarnessActivity : ComponentActivity() {
         thread(name = "engine-harness") {
             try {
                 Log.i(TAG, "start, pid ${android.os.Process.myPid()}")
-                for (line in EngineHarnessKit.firstUse()) Log.i(TAG, line)
-                for (line in EngineHarnessKit.roundtrip(File(dir, "roundtrip"), CoreLog.None)) Log.i(TAG, line)
-                for (line in EngineHarnessKit.throwingPort(File(dir, "throwing"), CoreLog.None)) Log.i(TAG, line)
+                for (line in HarnessKit.engineProbes(dir, CoreLog.None)) Log.i(TAG, line)
                 Log.i(TAG, "end")
             } catch (e: Throwable) {
                 Log.e(TAG, "threw", e)
