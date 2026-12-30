@@ -68,7 +68,8 @@ object FreeUpCounts {
         val current = destination?.takeIf { d -> ours.isNotEmpty() && ours.all { it.target == d.target } }
         val name = current?.name.orEmpty()
         // Freed against a bucket (whatever the backup goes to now): never looked at here, whatever a look says.
-        val bucket = ours.isNotEmpty() && ours.all { it.target.startsWith(FreeUpDestination.BUCKET_PREFIX) }
+        val inBucket = ours.count { it.target.startsWith(FreeUpDestination.BUCKET_PREFIX) }
+        val bucket = ours.isNotEmpty() && inBucket == ours.size
         val seen = if (current != null && !bucket) looks else null
         val found = seen?.let { l -> ours.map { l[it.destPath] ?: CopyLook.NOT_CHECKED } }.orEmpty()
         val checked = ours.map { it.verifiedAt }.filter { it > 0 }
@@ -82,6 +83,7 @@ object FreeUpCounts {
             notListed = if (seen == null) 0 else found.count { it == CopyLook.NOT_CHECKED },
             changed = changed.size,
             bucket = bucket,
+            mixed = inBucket in 1 until ours.size,
         )
     }
 

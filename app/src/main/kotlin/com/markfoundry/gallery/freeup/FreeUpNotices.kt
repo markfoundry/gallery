@@ -77,7 +77,13 @@ object FreeUpTrashText {
     private fun freedLines(note: FreeUpTrashNote, nf: NumberFormat, locale: Locale, zone: TimeZone, ofOne: Boolean, looking: Boolean): List<String> {
         val one = note.count == 1
         val copies = if (one) "copy" else "copies"
-        val drive = note.destination.ifBlank { if (one) "the drive it was backed up to" else "the drive they were backed up to" }
+        val drive = note.destination.ifBlank {
+            when {
+                one -> "the drive it was backed up to"
+                note.mixed -> "the drive or bucket they were backed up to"
+                else -> "the drive they were backed up to"
+            }
+        }
         val dates = DateFormat.getDateInstance(DateFormat.MEDIUM, locale).apply { timeZone = zone }
         val first = dates.format(Date(note.firstCheckedMs))
         val last = dates.format(Date(note.lastCheckedMs))

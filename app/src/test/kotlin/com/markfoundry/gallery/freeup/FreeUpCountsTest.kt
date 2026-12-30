@@ -142,6 +142,15 @@ class FreeUpCountsTest {
         // A drive's note is still worth a look.
         val drive = rec(3, FreeUpState.IN_TRASH)
         assertTrue(DeleteNote.looks(DeleteNote(FreeUpCounts.trashNote(listOf(drive), listOf(3L), dest, rows = mapOf(3L to trashedRow(drive))))))
+        // Some of a drive's and some of a bucket's: neither is named, and neither is looked at.
+        val both = records + drive
+        val mixed = FreeUpCounts.trashNote(both, listOf(1L, 2L, 3L), dest, mapOf("p3" to CopyLook.THERE), both.associate { it.mediaId to trashedRow(it) })!!
+        assertTrue(mixed.mixed)
+        assertFalse(mixed.bucket || mixed.looked)
+        assertEquals(
+            "3 of these were freed up. They were checked against their copies on the drive or bucket they were backed up to on 27 Dec 2026. The copies were not looked at now.",
+            FreeUpTrashText.confirmLine(mixed, Locale.UK, utc),
+        )
     }
 
     @Test
