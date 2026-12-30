@@ -1767,11 +1767,13 @@ through the cloud package's facade: a later switch of that engine to Rust change
 destination the refusal page is replaced by the flow; `FreeUpUi.bucket` gives the screens the words of `BucketText` (13.2).
 
 **The pieces.**
-- The package's half, `backup/cloud/library/CopyCheck.kt` (`CopyCheck.of`, `CopyCheck.refusalOf`): one read-only session that opens on an
-  unmetered network only, reads `repo.json` and `k`, then every index segment fetched now (no cache); `verify` (guards 3 to 6) and `look`.
-- `freeup/BucketCopies.kt`, the only Free up space file that names the cloud package (`BucketReadOnlyTest` holds that): the destination's
-  stamp (`place`, from the saved secrets, no request), the probe for `refusal()` (marker and `k`, no index), and sessions (`open`) behind
-  `BucketSession`. `freeup/BucketCopyReader.kt` is the second `CopyReader`; with `HashedLook` the mover's looks compare the hash too.
+- The package's half, `backup/cloud/library/CopyCheck.kt` (`CopyCheck.of`, `CopyCheck.refusalOf`): one read-only session over
+  `Repository.checkReader` (no share writer in it) that opens on an unmetered network only, reads `repo.json` and `k`, then every index
+  segment fetched now (no cache); `verify` (guards 3 to 6), `look` and `lookAfter` (a `HEAD` of each object whatever the list says).
+- `freeup/BucketCopies.kt`, the only Free up space file that names any cloud code, the package's or the app's own (the restore's scheduler,
+  for `restoreRunning`; `BucketReadOnlyTest` holds that): the destination's stamp (`place`, from the saved secrets, no request), the probe for
+  `refusal()` (marker and `k`, no index), and sessions (`open`) behind `BucketSession`. `freeup/BucketCopyReader.kt` is the second
+  `CopyReader`; with `HashedLook` the mover's looks compare the hash too.
 - `FreeUpDestination` of a bucket: the cloud target id and `repo:<repository stamp>`, no tree, no volume (`FreeUpRules.destinationOf`).
 - Refusals, in 13.2's order (`FreeUpRules.bucketRefusalOf`): no consent (from the destination), photo access, photo locations, the Vault,
   a backup or a restore running, an unmetered network (`BUCKET_OFFLINE`), then the bucket's answer (`BUCKET_WRONG_KEY`, `BUCKET_NEWER_FORMAT`,
@@ -1782,16 +1784,32 @@ destination the refusal page is replaced by the flow; `FreeUpUi.bucket` gives th
   not offered, and the Trash screen's permanent delete note does not look at the bucket: it says "They were verified against their
   copies in your bucket on <date>. Your bucket is not looked at for this." (`FreeUpTrashNote.bucket`, never "Looking at" or "not
   connected").
-- The move: a session of its own; before each batch the new segments and a `HEAD` of each object with the checked size and hash; after
-  each batch the same look, and a photo whose copy is gone or changed is filed under `<move>/gone` (`FreeUpMover.goneBatchOf`). The journal
-  counts them (`FreeUpSummary.copyGone`), so "Put them back" for exactly those (`FreeUpAction.PUT_BACK_GONE`) is offered on every page, after
-  a restart too, and the page does not invite emptying Trash while they stand. The Cleanup card says so too ("2 photos in Trash are no
-  longer in your bucket. Open to put them back."), and a put back's line for a deleted one says its only copy is "in your bucket, as last
-  verified".
+- The move: a session of its own; before each batch the new segments and a `HEAD` of each object with the checked size and hash; the
+  same look again right before Android is asked (after the photos' second read), where the 24 hours of the check are checked again too
+  (a move that crosses them stops sending: "2 were checked more than a day before Android was asked, so they were not moved. Check them
+  again."). After each batch (and before the first) `AfterMoveLook`: a `HEAD` of every photo of the bucket in Trash with no look since it
+  got there (`FreeUpRecord.lookedAfter`: the batch's own, a late Allow's, one a kill left), whatever the list says. One whose copy is gone
+  or changed is filed under its own move's `<move>/gone` (`FreeUpMover.goneBatchOf`). The journal counts them (`FreeUpSummary.copyGone`,
+  whatever the backup goes to now), so "Put them back" for exactly those (`FreeUpAction.PUT_BACK_GONE`) is offered on every page, after a
+  restart and after a switch of the backup too, and no page invites emptying Trash while they stand. The Cleanup card says so too ("2
+  photos in Trash are no longer in your bucket. Open to put them back."), and a put back's line for a deleted one says its only copy is "in
+  your bucket, as last verified".
+- A look after the move that cannot be made (no unmetered network) is never silent: those photos stay pending (`FreeUpSummary.notLookedAfter`),
+  the Done page and the others say "3 photos in Trash could not be looked at in your bucket after their move, so whether their copies are
+  still there is not known. Keep them in Trash for now: the next check with your bucket looks at them.", with no invitation to delete, and
+  the next check's session (`FreeUpWorker`, under the engine's hold) or move looks at them.
+- The Trash screen's permanent delete confirm never vouches for a photo whose copy was not found after its move: "1 of these has no copy in
+  your bucket: it was not found there after Free up space moved it here. Deleting it is permanent, and nothing can bring it back." Freed
+  up lists such photos apart ("Not in your bucket": "They cannot be restored from your bucket or from this phone."), never as in the bucket.
+- Words that are not 13.2's (13.2 has none for them): "Not found in your bucket" (a kept file the ledger counts as backed up whose copy is not
+  there; never "Not backed up yet"), the gone and not-looked-at lines above, the expired line, and "nothing more was moved" when a move ends
+  after some batches.
 
-**Tests.** `CopyCheckTest` (cloudcore-jdk, 34), `BucketCopyReaderTest`, `BucketRulesTest`, `BucketMoverTest`, `BucketEndToEndTest` (the real
+**Tests.** `CopyCheckTest` (cloudcore-jdk, 37), `BucketCopyReaderTest`, `BucketRulesTest`, `BucketMoverTest`, `BucketEndToEndTest` (the real
 session over a fake bucket on loopback, the real checker and mover over the fake library; the bucket sees GET and HEAD only),
-`BucketReadOnlyTest` (no call in Free up space can put, delete, erase, upload or tombstone), `BucketPagesTest`, `BucketControllerTest`.
+`BucketReadOnlyTest` (no call in Free up space can put, delete, erase, upload or tombstone, or reach the backup's target, a setup, links or a
+writer; the check's session is `checkReader`'s), `BucketPagesTest`, `BucketControllerTest`, and in `FreeUpCountsTest` and `FreeUpStoreTest` the
+gone and not-looked-at counts (a drive's record from before is never one to look at).
 
 **Mutation check** (one plant at a time, run against its tests, then the file written back as it was and its hash compared):
 
@@ -1813,6 +1831,25 @@ session over a fake bucket on loopback, the real checker and mover over the fake
 | 6 | no `HEAD` in a look | `CopyCheckTest.aLookHeadsEachObjectWithItsExactLength` |
 | 7 | batches over 200 | `BucketMoverTest.guard7_...` |
 
+The review round of 31 Dec (each fix with a test that fails without it; plants in `tmp/progress.md`, each restored by editing and its hash compared):
+
+| Finding | Plant | Caught by |
+|---|---|---|
+| 1 | gone photos counted as vouched in the Trash confirm | `FreeUpCountsTest.aTrashNoteNeverVouchesFor...` |
+| 1 | gone photos in Freed up's "In your bucket" | `BucketPagesTest.freedUpSaysTheyAreInTheBucket...` |
+| 2 | `lookAfter` silent once the list is spoiled | `CopyCheckTest.theLookAfterAMoveHeadsEveryObject...` |
+| 2 | no page word for a look that could not be made | `BucketPagesTest.aLookAfterTheMoveThatCouldNotBeMade...` |
+| 3 | only the move's own landings looked at | `BucketMoverTest.guard6_photosThatReachedTrashOutsideTheirBatch...`, `guard6_aLookAfterTheMoveThatCannotBeMade...` |
+| 3 | the MOVING write keeps an old `lookedAfter` | `BucketMoverTest.guard6_aPhotoMovedAgainHasNoLookAfter...` |
+| 4 | no look right before the dialog | `BucketMoverTest.guard6_aCopyGoneOrALostNetworkRightBeforeTheDialog...` |
+| 4 | the 24 hours checked once per move | `BucketMoverTest.guard1_aMoveThatCrossesTheTwentyFourHours...` |
+| 5 | "nothing was moved" after batches moved | `BucketPagesTest.aMoveThatEndsAfterSomeBatches...` |
+| 5 | the gone note only with a bucket destination | `BucketPagesTest.oneGoneAfterTheMove...` |
+| 5 | `COPY_MISSING` says "Not backed up yet" | `BucketPagesTest.theKeptReasonsAtChooseAreThoseOf13_2` |
+| 5 | no gone count with no destination | `BucketMoverTest`, `FreeUpStoreTest` |
+| 6 | the check's session given a share writer | `BucketReadOnlyTest.theChecksSessionIsTheOneWithNoWriter` |
+| 6 | a second Free up file names the app's cloud code | `BucketReadOnlyTest.theCloudPackageIsImportedByOneFreeUpFileOnly` |
+
 **Seen on the emulator** (stax_test, Android 15, debug build, no network): the harness screens (`bucket-*` scenarios) in 13.2's words; and
 the real engine over the integration harness's bucket (`CloudIntegHarnessActivity --es probe seed --ez freeup true`, which puts 11 photos on
 the phone, their copies in the harness bucket and the ledger rows, with the clock moved 33 days on so they are old enough): Cleanup's card
@@ -1823,5 +1860,6 @@ still offered after Done and opening the screen again, and put back. That walk f
 note inviting a delete while copies were gone; both are fixed. Not seen: a real bucket, a real phone, TalkBack speaking.
 
 **Not verified.** Against a real provider (B2, R2, S3): the `HEAD` lengths, ranged reads and listing as each answers them. A large library
-(the whole index is read for every check and every move). The check on a metered network that turns unmetered mid-run.
+(the whole index is read for every check and every move). The check on a metered network that turns unmetered mid-run. The photos' locks are
+held across the look right before the dialog (up to 200 `HEAD`s): its time against a real provider.
 
