@@ -88,6 +88,18 @@ class PackedRows internal constructor(
     /** Whether the list names the id whose 32 bytes are [raw], as a row or as an older copy. */
     internal fun holds(raw: ByteArray): Boolean = find(ids, byId, raw) >= 0 || find(olderIds, olderById, raw) >= 0
 
+    /** Whether every id [other] names (its rows and their older copies) is named here too. */
+    internal fun holdsAll(other: PackedRows): Boolean {
+        val raw = ByteArray(ID)
+        for (packed in arrayOf(other.ids, other.olderIds)) {
+            for (at in 0 until packed.size step ID) {
+                packed.copyInto(raw, 0, at, at + ID)
+                if (!holds(raw)) return false
+            }
+        }
+        return true
+    }
+
     private fun find(packed: ByteArray, order: IntArray, raw: ByteArray): Int {
         var lo = 0
         var hi = order.size - 1

@@ -115,12 +115,13 @@ class ReadBackTest {
             assertEquals(sha(phone.content(s.mediaId)), rig.indexEntries().single { it.id == rig.idOf(s) }.sha256)
         }
 
-        // The next change of time costs nothing: the hash is in the list.
+        // The next change of time: the list has the hash, on an entry still marked rebuilt, and the map of what the bucket holds leaves
+        // every rebuilt entry out (a file is never skipped against one on the list's word). So with read-back on the two are sent now.
+        // Turning read-back on for the app means letting that map name them again (spec/LIBRARY_CHECK.md section 4).
         rig.server.requests.clear()
         val third = engine(skipping()).run(next.map(::touched))
-        assertEquals(5, third.duplicates)
-        assertEquals(0, uploads())
-        assertEquals("no object is read back twice", 0, rig.server.requests("GET", "o/").size)
+        assertEquals(3, third.duplicates)
+        assertEquals(2, third.copied)
     }
 
     @Test

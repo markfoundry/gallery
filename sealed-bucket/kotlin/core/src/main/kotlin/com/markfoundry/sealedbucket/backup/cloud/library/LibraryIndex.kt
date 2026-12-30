@@ -440,7 +440,8 @@ class LibraryIndex(
         val answer = try {
             reader.reads.getRanged(O + name, 0, CloudChunks.HEAD - 1L)
         } catch (e: S3Error) {
-            if (e.status == 404 && e.code != "NoSuchBucket") return null
+            // Only the bucket's own word that the key is not there is an object that went since the listing. Any other 404 (a proxy's, a gateway's) is a read that failed.
+            if (e.status == 404 && e.code == "NoSuchKey") return null
             throw e
         }
         try {
@@ -484,7 +485,8 @@ class LibraryIndex(
         val shown = extra.count { built.rows.indexOf(it.id) >= 0 }
         // The objects were set against the visit's rows. A part of the list that was read then and cannot be read again now (its saved copy is gone:
         // another reader's listing dropped it, or the disk failed) takes its files out of these rows, and the look counted them as named.
-        val lost = built.stats.unreadable > last.built.stats.unreadable || built.stats.badLines > last.built.stats.badLines
+        // Told by the files themselves, never by counts: one part lost while another became readable leaves the counts as they were.
+        val lost = built !== last.built && !built.rows.holdsAll(last.built.rows)
         if (lost) log.w(TAG, "checked: a part of the list read in the visit could not be read again")
         val h = health(built, last.keyObjectMissing, last.cut)
         return Checked(built.rows, h.copy(objects = if (lost) ObjectsCheck.PARTIAL else objects, unlisted = shown, hidden = hidden, moreToRead = more), last.savedAtMs)
@@ -606,7 +608,8 @@ class LibraryIndex(
             val byId = CloudEntry.parseSegment(plain)?.entries?.groupBy { it.id } ?: continue
             for (id in ids) {
                 val e = byId[id]?.let(CloudEntry::merge)?.firstOrNull() ?: continue
-                e.sha256?.let { out.add(it, id, e.size) }
+                // An entry made again from a block is never a holder a file is skipped against, with a hash or without ([BucketBackupTarget.holderOf]).
+                if (!e.rebuilt) e.sha256?.let { out.add(it, id, e.size) }
             }
         }
         // What the list has no hash for (rebuilt from an object's block, or found again after a lost ledger): a run may read such an object back.

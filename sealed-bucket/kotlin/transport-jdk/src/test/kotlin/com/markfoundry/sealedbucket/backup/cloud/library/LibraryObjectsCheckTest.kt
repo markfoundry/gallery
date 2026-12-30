@@ -282,6 +282,52 @@ class LibraryObjectsCheckTest {
     }
 
     @Test
+    fun onePartOfTheListLostWhileAnotherBecomesReadableIsStillALookThatLostFiles() {
+        // S1 names three files, S2 two more; two objects are in no segment. At the visit S2 does not open (its bytes are damaged).
+        val s1 = (1..3).map { LibraryKit.entry(it, size = 20, sha = null) }
+        val s2 = (4..5).map { LibraryKit.entry(it, size = 20, sha = null) }
+        (1..7).forEach { rig.putObject(LibraryKit.entry(it, size = 20, sha = null)) }
+        LibraryBucket.put(rig, LibraryKit.name(1), 1, s1)
+        val good = LibraryBucket.put(rig, LibraryKit.name(2), 2, s2)
+        rig.server.objects[rig.prefix + "x/" + LibraryKit.name(2)] = Stored(good.copyOf().also { it[it.size - 1] = (it[it.size - 1] + 1).toByte() }, emptyMap())
+        val lib = library()
+        val v = visited(lib)
+        assertEquals(s1.map { it.id }.toSet(), ids(v.rows))
+        assertEquals(1, v.health.unreadable)
+        // Before the look merges again the saved copy of S2 is whole and the one of S1 is gone: one part cannot be read, as before, and it is another one.
+        assertTrue(caches.last().save(LibraryKit.name(2), good))
+        caches.last().drop(LibraryKit.name(1))
+        val c = checked(lib)
+        assertFalse("the three files of S1 are not in the rows", s1.any { it.id in ids(c.rows) })
+        assertEquals("the count of unreadable parts did not change, the files did", 1, c.health.unreadable)
+        assertEquals(ObjectsCheck.PARTIAL, c.health.objects)
+        assertFalse(c.health.complete)
+    }
+
+    @Test
+    fun aNotFoundThatDoesNotSayTheKeyIsGoneIsAFailedReadAndOnlyNoSuchKeyIsAnObjectThatWent() {
+        val sources = (1L..3L).map { phone.add(it) }
+        runWithoutASegment(sources)
+        val one = rig.idOf(sources[1])
+        var how = "bare"
+        rig.server.inject(times = 100, fault = Fault.Status(404)) { how == "bare" && it.method == "GET" && it.key == "o/$one" }
+        rig.server.inject(times = 100, fault = Fault.Status(404, "NoSuchKey")) { how == "gone" && it.method == "GET" && it.key == "o/$one" }
+        val lib = library()
+        visited(lib)
+        val bare = checked(lib)
+        assertEquals("a 404 a proxy or a gateway made says nothing of the object", ObjectsCheck.PARTIAL, bare.health.objects)
+        assertFalse(bare.health.complete)
+        assertFalse(one in ids(bare.rows))
+        // The bucket itself says the key is not there: deleted since the listing, nothing to show.
+        how = "gone"
+        val gone = checked(lib)
+        assertEquals(ObjectsCheck.CHECKED, gone.health.objects)
+        assertEquals(2, gone.rows.size)
+        how = "there"
+        assertEquals(3, checked(lib).rows.size)
+    }
+
+    @Test
     fun aRecordAnsweredWithTheWholeObjectOrAnotherRangeIsAFailedReadNotAnObjectLeftAlone() {
         val sources = (1L..3L).map { phone.add(it) }
         runWithoutASegment(sources)
@@ -339,7 +385,28 @@ class LibraryObjectsCheckTest {
         val c = checked(lib)
         assertEquals("every unnamed object is counted, the ones past the cap too", n, c.health.hidden)
         assertFalse(c.health.complete)
-        assertFalse("no further look reads the ones past the cap", c.health.moreToRead)
+        assertFalse("a phone that keeps no record would read the same ones again", c.health.moreToRead)
+    }
+
+    @Test
+    fun pastTheNamesOneLookKeepsEveryKeptRecordIsShownAndNoFurtherLookIsOffered() {
+        val n = CoreKit.MAX_UNLISTED + 150
+        for (k in 1..n) rig.putObject(LibraryKit.entry(k, size = 16, sha = null))
+        val root = File(tmp.newFolder(), SegmentCache.ROOT)
+        val lib = library(root, headsAtMost = 8_000)
+        visited(lib)
+        val first = checked(lib)
+        assertEquals(8_000, first.rows.size)
+        assertTrue("records were kept: the next look goes on", first.health.moreToRead)
+        assertTrue(checked(lib).health.moreToRead)
+        val third = checked(lib)
+        assertEquals(CoreKit.MAX_UNLISTED, third.rows.size)
+        assertEquals(LibraryHealth(objects = ObjectsCheck.CHECKED, unlisted = CoreKit.MAX_UNLISTED, hidden = 150), third.health)
+        assertFalse("the 150 past the cap are never read by a look", third.health.moreToRead)
+        assertFalse(third.health.complete)
+        rig.server.requests.clear()
+        checked(lib)
+        assertEquals("and a further look reads no record again", 0, headReads().size)
     }
 
     @Test

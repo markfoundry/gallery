@@ -128,6 +128,9 @@ branch: it costs the upload and the room, and the file gets a full entry with it
 on once the copy check accepts a rebuilt entry with a hash (the hash is of the object's own bytes, stronger than the uploader's word), or
 leave it off. Drill defect 3 (a second upload after a rebuild) is therefore **still there by choice**.
 
+The map of what the bucket holds by content (`LibraryIndex.contents`) leaves **every entry marked rebuilt out, with a hash or without**, so
+no run skips a file against one on the list's word either. Turning read-back on later means letting that map name them again.
+
 **For the format review.** An entry with both `"rb":true` and `"h256"` is new for a writer. FORMAT.md's readers keep "any non-null `h256` of
 the same id", and prefer an entry without `rb` whatever the times, so the merged entry is the full one when there is one, with this hash.
 
@@ -188,5 +191,16 @@ reach the check).
   the copy check of "Free up space" refuses a list with any gap. So after such a loss Back up says all is well and Free up space stays
   paused, and its Try again does not help. It fails safe (nothing is freed). The ways out: write a replacing segment (format review), or
   let the copy check accept a gap once every object it vouches for has an entry it read itself. Neither is built here.
+- **A lost part is told by the files, not by counts.** After the merge every id the visit's rows named must still be named; one part
+  lost while another became readable is a partial look.
+- **Only `NoSuchKey` is an object that went.** A 404 with no such code (a proxy's, a gateway's) is a read that failed.
+- **An object whose length is not the one the listing gave** (its `Content-Range` says another total) is left alone and does not keep the
+  list incomplete, as an object that does not open: nothing could restore it either. For the owner: it could be counted as not shown
+  instead; then one damaged object would keep "not shown" on the screen for ever.
+- **Records of objects that are not ours are not kept.** A bucket with more than 2,000 objects under `o/` that do not open with this key,
+  sorting before ours, makes every look read those 2,000 again and never reach ours. No bucket the app wrote can be in that state (one
+  key, one prefix). Keeping a "not ours" mark for each would end it; not built.
+- **The count of kept records is per cache object** (a library and a restore each hold one): the 20,000 cap can be passed by a few
+  hundred while two write at once. It is a bound on room, nothing reads it as a truth.
 - The look's listing failing leaves the backup's check to its week only when nothing unnamed was seen before it failed.
 - Not seen on a phone or against a real provider: fake bucket only.
