@@ -312,8 +312,8 @@ internal class FreeUpService(private val app: Context) : FreeUpEngine {
     }
 
     override suspend fun lookAfterMoves(): LookAgain = withContext(Dispatchers.IO) {
-        val (now, refused) = placeNow()
-        AfterMoveLook.again(store, now, refused) { dest, paths ->
+        val (where, refused) = placeNow()
+        AfterMoveLook.again(store, where, refused) { dest, paths ->
             AfterMoveLook.lookOnce(store, dest, paths, BucketCopies.unmetered(app), FreeUpRunning.global) { d, p -> BucketCopies.open(app, d, p) }
         }.also { Log.i(TAG, "lookAfterMoves: $it") }
     }
