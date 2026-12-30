@@ -21,7 +21,7 @@ class CloudIntegHarnessActivity : ComponentActivity() {
             try {
                 Log.i(TAG, "probe $probe: start, pid ${android.os.Process.myPid()}")
                 when (probe) {
-                    "seed" -> IntegHarness.seed(app, intent.getIntExtra("photos", 60))
+                    "seed" -> IntegHarness.seed(app, intent.getIntExtra("photos", 60), freeUp = intent.getBooleanExtra("freeup", false))
                     "slow" -> IntegHarness.slow(app, intent.getLongExtra("ms", 0L))
                     "down" -> IntegHarness.down(app, intent.getBooleanExtra("on", true))
                     "blur" -> IntegHarness.blur(app, IntegHarness.FOLDER, intent.getBooleanExtra("on", true))

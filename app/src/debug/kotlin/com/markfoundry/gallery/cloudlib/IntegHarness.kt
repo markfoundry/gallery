@@ -30,7 +30,9 @@ import com.markfoundry.gallery.backup.cloud.restore.RestoreJob
 import com.markfoundry.gallery.backup.cloud.restore.RestoreScheduler
 import com.markfoundry.gallery.backup.cloud.restore.RestoreWiring
 import com.markfoundry.gallery.domain.CloudConfig
+import com.markfoundry.gallery.domain.BackupRecord
 import com.markfoundry.gallery.domain.CloudProvider
+import com.markfoundry.gallery.freeup.BucketCopies
 import com.markfoundry.gallery.log.Log
 import com.markfoundry.gallery.net.BucketGateway
 import com.markfoundry.gallery.net.BucketPolicy
@@ -60,6 +62,7 @@ object IntegHarness {
     private const val REGION = "us-east-1"
     const val FOLDER = "Pictures/IntegHarness/"
     const val FOLDER_HERE = "Pictures/IntegHarnessHere/"
+    const val FOLDER_FREE = "Pictures/IntegHarnessFree/"
     private const val FOLDER_PRIVATE = "Pictures/IntegHarnessPrivate/"
     private const val PER_SEGMENT = 20
     private const val DAY = 24 * 3_600_000L
@@ -78,6 +81,7 @@ object IntegHarness {
     fun install() {
         CloudLibraryWiring.visit = { c -> repository(c.applicationContext).library(phoneLibraryHost(c)) }
         RestoreWiring.open = { c, scope, link -> if (on(c)) restore(c.applicationContext, link).open(scope) else RestoreWiring.openBucket(c, scope, link) }
+        BucketCopies.repository = { c -> repository(c.applicationContext) }
     }
 
     /**
@@ -107,7 +111,7 @@ object IntegHarness {
      * from a folder the backup recorded as blurred, with a private video and a normal photo beside them. Then the destination as setup keeps it,
      * allowed, and the mark.
      */
-    fun seed(c: Context, photos: Int) {
+    fun seed(c: Context, photos: Int, freeUp: Boolean = false) {
         clean(c)
         val app = c.applicationContext
         val code: CloudCode = HarnessKit.newCode()
@@ -158,6 +162,30 @@ object IntegHarness {
         // Beside the private photo in the grid's order, so the viewer swipes from a normal photo onto a private photo and a private video.
         add("IH_beside.jpg", FOLDER, "image/jpeg", jpeg(1200, 900, 44), jpeg(320, 240, 44, 80), base + 7 * DAY, 1200, 900)
         mp4(app, 120)?.let { add("IH_private.mp4", FOLDER_PRIVATE, "video/mp4", it, jpeg(320, 240, 33, 80), base + 8 * DAY, 320, 240, isPrivate = true) }
+
+        // Free up space for the bucket (docs/CLOUD_DELETE.md 11): photos on this phone, each in the bucket with its ledger row as a backup leaves them.
+        // IHF_01 to IHF_06 have a whole copy; IHF_07's copy is of other bytes; IHF_08's entry has no checksum; IHF_09's object is not there; IHF_10 has no
+        // row (not backed up yet); IHF_11's row is of another size (changed since it was backed up). The harness folder is a backed-up folder.
+        if (freeUp) {
+            val bytes = (1..11).associate { n -> "IHF_%02d.jpg".format(n) to jpeg(1200, 900, 200 + n) }
+            for ((name, b) in bytes) libraryFile(app, name, FOLDER_FREE, b)
+            val rows = ArrayList<BackupRecord>()
+            val now = System.currentTimeMillis()
+            for (s in AndroidRestorePhone(app).library().filter { it.relativePath == FOLDER_FREE }.sortedBy { it.name }) {
+                val n = s.name.removePrefix("IHF_").removeSuffix(".jpg").toIntOrNull() ?: continue
+                if (n == 10) continue
+                val plain = if (n == 7) bytes.getValue(s.name).copyOf().also { it[it.size / 2] = (it[it.size / 2] + 1).toByte() } else bytes.getValue(s.name)
+                add(s.name, FOLDER_FREE, "image/jpeg", plain, jpeg(320, 240, 200 + n, 80), s.dateMs.takeIf { it > 0 } ?: s.modifiedMs, 1200, 900, sourceKey = s.key, size = s.sizeBytes, modified = s.modifiedMs)
+                val e = entries.last()
+                if (n == 8) entries[entries.size - 1] = e.copy(sha256 = null)
+                if (n == 9) File(root, "o/${e.id}").delete()
+                rows += BackupRecord(s.key, if (n == 11) s.sizeBytes + 1 else s.sizeBytes, s.modifiedMs, "o/${e.id}", now)
+            }
+            val ledger = BackupStores.ledger(app)
+            for (r in rows) ledger.record(targetId, r)
+            BackupStores.config(app).update { it.copy(albums = it.albums + FOLDER_FREE) }
+            Log.i(TAG, "seed: free up, ${rows.size} ledger rows")
+        }
 
         for ((i, part) in entries.chunked(PER_SEGMENT).withIndex()) {
             val seq = i + 1
@@ -230,6 +258,9 @@ object IntegHarness {
             CloudStores.config(app).update { CloudConfig() }
             config.update { it.withoutDestination() }
         }
+        // What the Free up space seed left: its ledger rows and its folder among the backed-up ones.
+        BackupStores.ledger(app).clear(targetId)
+        if (FOLDER_FREE in config.flow.value.albums) config.update { it.copy(albums = it.albums - FOLDER_FREE) }
         val q = android.os.Bundle().apply {
             putString(android.content.ContentResolver.QUERY_ARG_SQL_SELECTION, "(${MediaStore.MediaColumns.RELATIVE_PATH} LIKE 'Pictures/IntegHarness%' OR ${MediaStore.MediaColumns.RELATIVE_PATH} LIKE 'Pictures/Restored/%') AND ${MediaStore.MediaColumns.OWNER_PACKAGE_NAME} = ?")
             putStringArray(android.content.ContentResolver.QUERY_ARG_SQL_SELECTION_ARGS, arrayOf(app.packageName))
