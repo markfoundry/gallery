@@ -51,6 +51,12 @@
             android:exported="true"
             android:permission="android.permission.DUMP"
             android:theme="@style/Theme.Gallery" />
+        <!-- The rebuild drill: the real setup, worker and library against a fake bucket on the computer (10.0.2.2, debug network config), docs/REBUILD_DRILL.md. Needs DUMP, so only adb's shell can start it. -->
+        <activity
+            android:name=".DrillHarnessActivity"
+            android:exported="true"
+            android:permission="android.permission.DUMP"
+            android:theme="@style/Theme.Gallery" />
         <!-- Puts that harness's parts in place at every start of the process (they read its bucket only while it is seeded). Not exported. -->
         <provider
             android:name=".IntegHarnessInit"
