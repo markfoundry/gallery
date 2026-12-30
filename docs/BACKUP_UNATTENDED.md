@@ -266,3 +266,37 @@ only by a run that has the foreground: a press of "Back up now", or an automatic
 - None of this ran on a real phone. The six-hour stop, the ten-minute slices and the fresh request were not seen on the S24.
 - The transfer job (section 2) was never run against a real bucket. What Android does with it over many hours, after a pause, and
   whether Samsung's One UI treats it like stock Android are all INFERRED.
+- The automatic backup (section 3) was never seen to start by itself on a phone: the periodic work, the start after new photos and
+  the gap between starts are unit tests of the rule and of the request, not a night on a charger.
+- The notices of section 4 and the "Keep backups going" rows were not looked at on a phone, and the settings screens the rows open
+  were not checked on One UI 9.
+- That a media provider throws the exceptions of section 6 (G6) on the S24 is INFERRED: the fix is tested with a reader that throws.
+- "Allow" for Photo locations (G4) was not pressed on a phone. Copies already stored without their place are not sent again.
+- Resumable uploads are a design only (section 7).
+- On the emulator (API 35, `stax_test`) the debug build was installed and opened on the Back up page through the notice's route, with no
+  crash and the two new permissions granted. No destination was set there, so no banner, card or run of this branch was seen on a screen.
+
+## 10. Decisions for the owner
+
+1. **After a restart of the phone nothing runs until the app is opened** (section 3): `RECEIVE_BOOT_COMPLETED` is on the build's
+   list of permissions the app never asks for. Allow it for the backup, or keep the rule.
+2. **A Stop holds the automatic backup for a day** (section 3). Shorter, or until the next charge?
+3. **Scans now declare the `mediaProcessing` service type** (section 1): one more permission and one more line of the Play declaration.
+4. **Two notes of `sealed-bucket/spec/FORMAT.md` were corrected** (automatic start, the dataSync limit): notes, not format.
+5. **A new restore is refused while automatic backup work is queued** until Stop is tapped (existing rule, now met more often).
+6. **Resumable uploads**: the four decisions at the end of `docs/RESUMABLE_UPLOAD.md`.
+
+## 11. When "Back up selected" merges (notes for that merge, `BackupWorker.kt`)
+
+A run for chosen files (branch `feat/back-up-selected`) lands on main first and meets this branch in the runner. Six points must hold
+after the merge; each would build and pass if missed.
+
+1. `RunGuard.whenBusy(restoreActive, ownFiles)`: pass `ownFiles = true` for a selection. A selection that finds another run going is
+   run again, never dropped (`RunGuardTest`).
+2. A selection that Android stops for time must go on **as a selection**: `BackupScheduler.continueSoon` builds a whole-library request
+   and `host.retire()` cancels the stopped work. A selection needs a continuation name of its own, its request must carry the
+   selection's kind, the selections queued behind it must not be cancelled, and `cancelRetries` must cancel that name too.
+3. `BackupHost` gets the selection's field; `BackupJobService`'s host answers it as "not a selection" (a job is "Back up now" only).
+4. `BackupTruth.afterRun(..., wholePlan = false)` for a selection, so three copied files never say that no file waits (`BackupTruthTest`).
+5. "Is a run going" for a selection must be `BackupScheduler.runningNow`, which also sees a "Back up now" that runs as a transfer job.
+6. `BackupScheduler.needsCharger(auto = false, chargingOnly) == chargingOnly`: the charger rules agree as they are.
