@@ -15,17 +15,15 @@ import com.markfoundry.gallery.backup.cloud.Destination
 import com.markfoundry.gallery.backup.cloud.Host
 import com.markfoundry.gallery.backup.cloud.JcaKit
 import com.markfoundry.gallery.backup.cloud.LibraryHost
+import com.markfoundry.gallery.backup.cloud.Repository
+import com.markfoundry.gallery.backup.cloud.SecretWrap
+import com.markfoundry.gallery.backup.cloud.library.LibraryIndex
+import com.markfoundry.gallery.backup.cloud.library.LibraryOpen
+import com.markfoundry.gallery.backup.cloud.library.Link
 import com.markfoundry.gallery.backup.cloud.library.RestoreStatus
 import com.markfoundry.gallery.backup.cloud.library.RestoreWhy
 import com.markfoundry.gallery.backup.cloud.restore.FakeRestorePhone
 import com.markfoundry.gallery.backup.cloud.restore.RestoreJob
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.cancel
-import com.markfoundry.gallery.backup.cloud.Repository
-import com.markfoundry.gallery.backup.cloud.SecretWrap
-import com.markfoundry.gallery.backup.cloud.library.Link
 import com.markfoundry.gallery.net.BucketConsent
 import com.markfoundry.gallery.net.BucketGateway
 import com.markfoundry.gallery.net.BucketPolicy
@@ -58,6 +56,12 @@ import java.net.InetAddress
 import java.net.Socket
 import java.net.URI
 import java.nio.file.Files
+import java.security.MessageDigest
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
@@ -154,6 +158,17 @@ class EngineRoundtripTest {
             assertEquals(1, restored.restored)
             assertEquals(mapOf(RestoreWhy.MISSING to 1), restored.failed)
             assertArrayEquals(photo, phone.publishes.single())
+
+            // Kotlin's library list of the Rust-written run: a visit's index over the Kotlin package's own session.
+            val parts = Repository(kotlinHost()) { to }.libraryParts(LibraryHost({ Link.UNMETERED }, { phone }, MemoryLedger(), { "" }))
+            val index = parts.index((parts.open(scope) as LibraryOpen.Ready).reader)
+            val visit = runBlocking { index.visit(allowMetered = false) }
+            assertTrue("$visit", visit is LibraryIndex.Visit.Done)
+            val listed = checkNotNull(runBlocking { index.entry(idHex) }) { "the list names the file Rust backed up" }
+            assertEquals(listOf("a.jpg", "DCIM/Camera/", "image/jpeg"), listOf(listed.name, listed.folder, listed.mime))
+            assertEquals(photo.size.toLong(), listed.size)
+            assertEquals(MessageDigest.getInstance("SHA-256").digest(photo).joinToString("") { "%02x".format(it) }, listed.sha256)
+            assertNull("and no other", runBlocking { index.entry("f".repeat(64)) })
         } finally {
             scope.cancel()
         }
