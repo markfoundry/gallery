@@ -1,0 +1,377 @@
+package com.markfoundry.gallery.backup.cloud.library
+
+import com.markfoundry.gallery.backup.cloud.CloudCryptoException
+import com.markfoundry.gallery.backup.cloud.CloudEntry
+import com.markfoundry.gallery.backup.cloud.CloudFormat
+import com.markfoundry.gallery.backup.cloud.CloudIndex
+import com.markfoundry.gallery.backup.cloud.CloudKeys
+import com.markfoundry.gallery.backup.cloud.CloudRepo
+import com.markfoundry.gallery.backup.cloud.CloudWhy
+import com.markfoundry.gallery.backup.cloud.CoreLog
+import com.markfoundry.gallery.backup.cloud.Repository
+import com.markfoundry.gallery.backup.cloud.S3Error
+import com.markfoundry.gallery.backup.cloud.Utf8
+import java.io.IOException
+import java.io.InterruptedIOException
+import kotlinx.coroutines.CoroutineScope
+
+/** What [CopyCheck.verify] found for one object. Only [Whole] can let a photo leave the phone, and only when its size and hash are the original's. */
+sealed interface BucketCopy {
+    /** A live entry of the object with this size and hash, not rebuilt, and the object's head read now: 206, the exact length, a block of this key and this id. */
+    data class Whole(val size: Long, val sha256: String) : BucketCopy
+
+    /** No live entry names the object, the object is not there (404), or the last backup check found it missing. */
+    data object Missing : BucketCopy
+
+    /** The entry says another size than the phone's file. */
+    data class OtherSize(val size: Long) : BucketCopy
+
+    /** The object's head is not this file's: another length than the size makes, a block that does not open under this key, or one of another id or size. */
+    data object NotSame : BucketCopy
+
+    /** The entry has no checksum: made again from the object's own block after a lost ledger, or written without one. */
+    data object NoHash : BucketCopy
+
+    /** Not known: the network, a bucket that answers a range with something else, a closed check. */
+    data object NotChecked : BucketCopy
+}
+
+/** What [CopyCheck.look] found for one object right before or after a move. Only [THERE] lets it go on. */
+enum class BucketLook { THERE, MISSING, OTHER_SIZE, NOT_CHECKED }
+
+/** Why a [CopyCheck] could not be made. */
+enum class CopyCheckWhy {
+    /** No network now. */
+    OFFLINE,
+
+    /** On mobile data: Free up space for the bucket uses an unmetered network only. */
+    METERED,
+
+    /** The bucket or the consent refuses (the [CloudWhy] beside it: the key, consent off, a newer format, a different backup ...). */
+    REFUSED,
+
+    /** The bucket did not answer after the client's tries. */
+    UNREACHABLE,
+
+    /** `repo.json` or the key object `k` is missing or damaged: the backup is not proved to be this phone's, so nothing is freed until a backup repairs it. */
+    REPOSITORY_DAMAGED,
+
+    /** The index has an unreadable segment, a gap, a bad line or a line of a newer format (a deletion, say), or its listing could not be read to the end. */
+    LIST_DAMAGED,
+
+    /** The check was closed (its scope ended). */
+    CLOSED,
+}
+
+/** The counts of one read of the index (for the log): never a name. */
+internal class CopyCheckStats(val segments: Int, val unreadable: Int, val gaps: Int, val badLines: Int, val newerLines: Int, val cut: Boolean, val strays: Int, val duplicateSeqs: Int) {
+    /** Damage, or a line this reader cannot read: the check must not free anything against it (docs/CLOUD_DELETE.md section 3.5). */
+    val damaged: Boolean get() = unreadable > 0 || gaps > 0 || badLines > 0 || newerLines > 0 || cut
+}
+
+/**
+ * Free up space for the bucket (docs/CLOUD_DELETE.md sections 11 and 12.1): one read-only session that proves, object by object, that a whole copy of a
+ * file is in the bucket. **It never writes, hides or deletes anything**: it holds only the read-only half of a session ([CloudReader]).
+ *
+ * Made by [Repository.copyCheck]: the marker accepted (version 1, strict), the key object there and opening to this phone's key, then **the index read
+ * whole from the bucket** (every segment fetched now, never the saved list) with no unreadable segment, gap, bad line or newer line. [verify] answers
+ * [BucketCopy.Whole] only for a live entry with a hash and the file's size whose object's first 2,088 bytes were read now. [look] is the last look
+ * before a move and the look after it: the segments new since the last read, and a `HEAD` of every object with its exact length.
+ *
+ * [wanted]: the object paths (`o/<id>`) the caller will ask about; only their entries are kept (every segment is still read and counted). Null keeps all.
+ */
+class CopyCheck internal constructor(
+    private val reader: CloudReader,
+    private val wanted: Set<String>?,
+    private val log: CoreLog = CoreLog.None,
+) {
+    sealed interface Open {
+        class Ready(val check: CopyCheck) : Open
+
+        /** [refused] is the bucket's own reason when [why] is [CopyCheckWhy.REFUSED]. */
+        class Cannot(val why: CopyCheckWhy, val refused: CloudWhy? = null) : Open
+    }
+
+    /** The ledger id of the destination this check reads. */
+    val targetId: String get() = reader.targetId
+
+    /** The stamp of this phone's records of the destination (another key or place: another stamp). */
+    val stamp: String get() = reader.stamp
+
+    /** What the first read of the index counted. */
+    internal lateinit var stats: CopyCheckStats
+        private set
+
+    /** The segments read so far, name to listed size: a look reads only names not among them. */
+    private val seen = HashMap<String, Long>()
+
+    /** The numbers of the segments read, and the numbers they replace. */
+    private val seqs = ArrayList<Int>()
+    private val replaced = HashSet<Int>()
+
+    /** The entries of the wanted ids, by id, in listing order, from every segment read so far. */
+    private val lines = HashMap<String, MutableList<CloudEntry>>()
+
+    /** A damage seen by a later read: every answer after it is "not checked". */
+    @Volatile private var spoiled = false
+
+    private class Fault(val why: CopyCheckWhy, val refused: CloudWhy? = null) : Exception(null, null, false, false)
+
+    /** The marker, the key object, then the whole index. Null when it is fit for checking, else why not. Blocking. */
+    internal fun open(): Open.Cannot? = try {
+        gate()
+        repository()
+        val read = readIndex(first = true)
+        stats = read
+        log.i(TAG, "open: ${read.segments} segments, unreadable ${read.unreadable}, gaps ${read.gaps}, bad lines ${read.badLines}, newer ${read.newerLines}, cut ${read.cut}, strays ${read.strays}")
+        if (read.damaged) Open.Cannot(CopyCheckWhy.LIST_DAMAGED) else null
+    } catch (f: Fault) {
+        log.i(TAG, "open: ${f.why}")
+        Open.Cannot(f.why, f.refused)
+    }
+
+    private fun gate() {
+        when (reader.gate(allowMetered = false)) {
+            null -> Unit
+            OpenWhy.OFFLINE -> throw Fault(CopyCheckWhy.OFFLINE)
+            OpenWhy.NEEDS_METERED -> throw Fault(CopyCheckWhy.METERED)
+            else -> throw Fault(CopyCheckWhy.CLOSED)
+        }
+    }
+
+    /** What a failed request means here. */
+    private fun fault(e: IOException): Fault {
+        val (why, refused) = CloudReader.reasonOf(e, reader.closed)
+        return when (why) {
+            OpenWhy.CLOSED -> Fault(CopyCheckWhy.CLOSED)
+            OpenWhy.REFUSED -> Fault(CopyCheckWhy.REFUSED, refused)
+            else -> Fault(CopyCheckWhy.UNREACHABLE)
+        }
+    }
+
+    /** Guard 4's repository half: `repo.json` strict and of version 1, then `k` there and opening to this phone's key ([CloudReader.check]). */
+    private fun repository() {
+        val marker = try {
+            reader.reads.marker()
+        } catch (e: IOException) {
+            throw fault(e)
+        }
+        if (marker != null && CloudRepo.isNewer(marker)) throw Fault(CopyCheckWhy.REFUSED, CloudWhy.NEWER_FORMAT)
+        // A missing or damaged marker is repaired by the next backup run; until then the bucket is not proved to be a backup of this version.
+        if (marker == null || CloudRepo.parseRepo(marker)?.version != CloudFormat.VERSION) throw Fault(CopyCheckWhy.REPOSITORY_DAMAGED)
+        when (val c = reader.check()) {
+            is CloudReader.RepoCheck.Ok -> if (c.keyObjectMissing) throw Fault(CopyCheckWhy.REPOSITORY_DAMAGED)
+            is CloudReader.RepoCheck.Refused -> throw Fault(CopyCheckWhy.REFUSED, c.why)
+            CloudReader.RepoCheck.Unreachable -> throw Fault(CopyCheckWhy.UNREACHABLE)
+            CloudReader.RepoCheck.Closed -> throw Fault(CopyCheckWhy.CLOSED)
+        }
+    }
+
+    /**
+     * The listing of `x/`, then every segment not read yet, fetched from the bucket now: opened, parsed, counted. With [first] every segment is new.
+     * A segment read before and listed no more, or listed with another size, is damage. Throws [Fault] for a request that failed.
+     */
+    private fun readIndex(first: Boolean): CopyCheckStats {
+        val names = ArrayList<Pair<String, Long>>()
+        var strays = 0
+        var cut = false
+        try {
+            var token: String? = null
+            val tokens = HashSet<String>()
+            var pages = 0
+            var listed = 0
+            listing@ do {
+                gate()
+                val page = reader.reads.list(X, LIST_PAGE, token)
+                if (page.objects.size > LIST_PAGE) cut = true
+                for (k in 0 until minOf(page.objects.size, LIST_PAGE)) {
+                    val o = page.objects[k]
+                    val name = o.key.removePrefix(X)
+                    when {
+                        CloudIndex.segmentId(name) == null -> strays++
+                        names.size < LibraryIndex.MAX_SEGMENTS -> names += name to o.size
+                        else -> {
+                            cut = true
+                            break@listing
+                        }
+                    }
+                }
+                listed += minOf(page.objects.size, LIST_PAGE)
+                token = page.next
+                if (token != null && (token.length > LibraryIndex.MAX_TOKEN || ++pages >= LibraryIndex.MAX_LIST_PAGES || listed >= LibraryIndex.MAX_LISTED || !tokens.add(token))) {
+                    cut = true
+                    token = null
+                }
+            } while (token != null)
+        } catch (e: IOException) {
+            throw fault(e)
+        }
+        val listedNow = names.toMap()
+        // A segment read before that is gone or of another size now: what it held cannot be told any more.
+        var unreadable = seen.count { (name, size) -> listedNow[name] != size }
+        var badLines = 0
+        var newer = 0
+        val fresh = names.distinctBy { it.first }.filter { (name, size) -> first || seen[name] != size }
+        val readNow = ArrayList<Triple<Int, List<Int>, List<CloudEntry>>>()
+        for ((name, size) in fresh) {
+            gate()
+            seen[name] = size
+            val seg = segment(name, size)
+            if (seg == null) {
+                unreadable++
+                continue
+            }
+            badLines += seg.segment.malformed
+            newer += seg.newer
+            readNow += Triple(seg.segment.seq, seg.segment.replaces, seg.segment.entries)
+        }
+        for ((seq, replaces, _) in readNow) {
+            seqs += seq
+            for (n in replaces) if (n != seq) replaced += n
+        }
+        for ((seq, _, entries) in readNow) {
+            // A segment another one replaces is not read for its entries (no compaction writes one yet).
+            if (seq in replaced) continue
+            for (e in entries) if (wanted == null || (OBJECT + e.id) in wanted) lines.getOrPut(e.id) { ArrayList(1) } += e
+        }
+        val max = seqs.maxOrNull() ?: 0
+        val numbers = HashSet<Int>(seqs).also { it += replaced }
+        val gaps = max - numbers.count { it in 1..max }
+        return CopyCheckStats(names.size + strays, unreadable, gaps, badLines, newer, cut, strays, seqs.size - seqs.toSet().size)
+    }
+
+    private class Read(val segment: CloudEntry.Companion.Segment, val newer: Int)
+
+    /** One segment fetched now and opened: null when it is not there, not ours or does not open (unreadable). */
+    private fun segment(name: String, size: Long): Read? {
+        if (size > SegmentCache.MAX_SEGMENT || CloudFormat.plainLength(CloudFormat.KIND_INDEX, size) < 0) return null
+        val sealed = try {
+            reader.reads.get(X + name, limit = SegmentCache.MAX_SEGMENT)
+        } catch (e: IOException) {
+            if (e is S3Error && e.code == TOO_LARGE && !reader.closed) return null
+            throw fault(e)
+        } ?: return null
+        val id = CloudIndex.segmentId(name) ?: return null
+        val plain = try {
+            reader.openSmall(CloudFormat.KIND_INDEX, id, sealed)
+        } catch (_: CloudCryptoException) {
+            return null
+        } catch (_: InterruptedIOException) {
+            throw Fault(CopyCheckWhy.CLOSED)
+        }
+        val seg = CloudEntry.parseSegment(plain) ?: return null
+        val text = Utf8.strict(plain) ?: return null
+        // The parser skips a line of a newer format without a word: its lines, less the header, the entries and the damaged ones, are those.
+        val newer = CloudEntry.nonBlankLines(text).size - 1 - seg.entries.size - seg.malformed
+        if (newer < 0) return null
+        return Read(seg, newer)
+    }
+
+    /** The entry of [id] as version 1 merges it from every segment read so far, or null. */
+    private fun entryOf(id: String): CloudEntry? = lines[id]?.let(CloudEntry::merge)?.firstOrNull()
+
+    /** The id of an object path `o/<64 lower-case hex>`, or null. */
+    private fun idOf(objectPath: String): String? =
+        objectPath.removePrefix(OBJECT).takeIf { objectPath.startsWith(OBJECT) && it.length == 2 * CloudFormat.ID_BYTES && CloudKeys.fromHex(it) != null && it == it.lowercase() }
+
+    /**
+     * The copy at [objectPath] (`o/<id>`) of a file of [size] bytes: [BucketCopy.Whole] with the entry's hash only when guards 3, 5 and 6 hold. Any doubt is
+     * another answer and keeps the photo. Blocking.
+     */
+    fun verify(objectPath: String, size: Long): BucketCopy {
+        val id = idOf(objectPath) ?: return BucketCopy.Missing
+        if (spoiled || reader.closed) return BucketCopy.NotChecked
+        if (wanted != null && objectPath !in wanted) return BucketCopy.NotChecked
+        if (id in reader.lostIds) return BucketCopy.Missing
+        val entry = entryOf(id) ?: return BucketCopy.Missing
+        if (entry.size != size) return BucketCopy.OtherSize(entry.size)
+        val hash = entry.sha256
+        if (entry.rebuilt || hash == null) return BucketCopy.NoHash
+        if (reader.gate(allowMetered = false) != null) return BucketCopy.NotChecked
+        val fetch = RangeFetch { from, to -> reader.reads.getRanged(objectPath, from, to) }
+        return try {
+            // Read now, never the phone's kept head: the store is not given.
+            CloudChunks.head(reader, id, size, fetch, store = null)
+            BucketCopy.Whole(entry.size, hash)
+        } catch (e: ChunkRefused) {
+            if (e.why == OpenWhy.DAMAGED) BucketCopy.NotSame else BucketCopy.NotChecked
+        } catch (e: S3Error) {
+            if (e.status == 404) BucketCopy.Missing else BucketCopy.NotChecked
+        } catch (e: IOException) {
+            BucketCopy.NotChecked
+        }
+    }
+
+    /**
+     * The last look before a move, and the look after it (guard 6): the segments new since the last read (any damage or newer line in them, or a segment
+     * gone, makes every answer [BucketLook.NOT_CHECKED], and so does every later answer of this check), each object's entry still live with [expected]'s
+     * size and hash, and a `HEAD` of it with exactly the length that size makes. [expected]: object path to the size and hash the check verified. Blocking.
+     */
+    fun look(expected: Map<String, BucketCopy.Whole>): Map<String, BucketLook> {
+        val none = expected.mapValues { BucketLook.NOT_CHECKED }
+        if (spoiled || reader.closed) return none
+        val again = try {
+            gate()
+            readIndex(first = false)
+        } catch (f: Fault) {
+            log.i(TAG, "look: ${f.why}")
+            return none
+        }
+        if (again.damaged) {
+            spoiled = true
+            log.i(TAG, "look: the list changed, unreadable ${again.unreadable}, gaps ${again.gaps}, bad lines ${again.badLines}, newer ${again.newerLines}")
+            return none
+        }
+        val out = HashMap<String, BucketLook>()
+        for ((path, want) in expected) {
+            out[path] = lookAt(path, want)
+        }
+        return out
+    }
+
+    private fun lookAt(path: String, want: BucketCopy.Whole): BucketLook {
+        val id = idOf(path) ?: return BucketLook.MISSING
+        if (wanted != null && path !in wanted) return BucketLook.NOT_CHECKED
+        if (id in reader.lostIds) return BucketLook.MISSING
+        val entry = entryOf(id) ?: return BucketLook.MISSING
+        if (entry.size != want.size || entry.rebuilt || entry.sha256 != want.sha256) return BucketLook.OTHER_SIZE
+        if (reader.gate(allowMetered = false) != null) return BucketLook.NOT_CHECKED
+        val head = try {
+            reader.reads.head(path)
+        } catch (e: IOException) {
+            return BucketLook.NOT_CHECKED
+        } ?: return BucketLook.MISSING
+        return if (head.length == CloudFormat.objectLength(CloudFormat.KIND_ORIGINAL, want.size)) BucketLook.THERE else if (head.length < 0) BucketLook.NOT_CHECKED else BucketLook.OTHER_SIZE
+    }
+
+    /** Ends every request of this check at once and for good, and wipes its keys. */
+    fun close() = reader.close()
+
+    internal companion object {
+        private const val TAG = "CopyCheck"
+        private const val X = "x/"
+        const val OBJECT = "o/"
+        private const val LIST_PAGE = 1000
+        private const val TOO_LARGE = "TooLarge"
+    }
+}
+
+/**
+ * A [CopyCheck] of the destination now (docs/CLOUD_DELETE.md section 11), over a read-only session of this repository ([Repository.reader]) that is
+ * **closed when [scope] ends** (or by [CopyCheck.close]). Unmetered only. Reads `repo.json`, `k` and every index segment: blocking, off the main thread.
+ * [wanted]: the object paths the caller will ask about (null: all).
+ */
+fun Repository.copyCheck(scope: CoroutineScope, link: () -> Link, wanted: Collection<String>? = null, log: CoreLog = CoreLog.None): CopyCheck.Open =
+    when (val made = reader(scope, link)) {
+        is Repository.Reader.Cannot -> CopyCheck.Open.Cannot(CopyCheckWhy.REFUSED, made.why)
+        is Repository.Reader.Ready -> {
+            val check = CopyCheck(made.reader, wanted?.toHashSet(), log)
+            val cannot = try {
+                check.open()
+            } catch (t: Throwable) {
+                check.close()
+                throw t
+            }
+            if (cannot == null) CopyCheck.Open.Ready(check) else cannot.also { check.close() }
+        }
+    }

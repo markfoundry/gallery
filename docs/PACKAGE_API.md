@@ -11,7 +11,7 @@ designed from facts. It is not that design.
   override is listed where it is the package's). A constructor row is one a host can call; a property row of a class with a
   constructor list is one of its `val`/`var` parameters, and a property row shows its type only. A string in a signature reads `"..."`.
 
-1259 declarations a host may call (1232 in `cloudcore`, 27 in `cloudcore-jdk`); 393 held back.
+1288 declarations a host may call (1261 in `cloudcore`, 27 in `cloudcore-jdk`); 394 held back.
 
 ## What a host may call
 
@@ -693,6 +693,35 @@ designed from facts. It is not that design.
 | `cloudcore/com/markfoundry/gallery/backup/cloud/library/CloudReader.kt` | `CloudReader.check` | fun | `fun check(): RepoCheck` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/library/CloudReader.kt` | `CloudReader.closeWith` | fun | `fun closeWith(job: Job)` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/library/CloudReader.kt` | `CloudReader.INTERACTIVE_TRIES` | const val | `(inferred)` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/library/CopyCheck.kt` | `BucketCopy` | sealed interface | `interface BucketCopy` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/library/CopyCheck.kt` | `BucketCopy.Whole` | data class | `class Whole(...) : BucketCopy` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/library/CopyCheck.kt` | `BucketCopy.Whole()` | constructor | `Whole(val size: Long, val sha256: String)` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/library/CopyCheck.kt` | `BucketCopy.Whole.size` | val | `Long` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/library/CopyCheck.kt` | `BucketCopy.Whole.sha256` | val | `String` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/library/CopyCheck.kt` | `BucketCopy.Missing` | data object | `object Missing : BucketCopy` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/library/CopyCheck.kt` | `BucketCopy.OtherSize` | data class | `class OtherSize(...) : BucketCopy` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/library/CopyCheck.kt` | `BucketCopy.OtherSize()` | constructor | `OtherSize(val size: Long)` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/library/CopyCheck.kt` | `BucketCopy.OtherSize.size` | val | `Long` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/library/CopyCheck.kt` | `BucketCopy.NotSame` | data object | `object NotSame : BucketCopy` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/library/CopyCheck.kt` | `BucketCopy.NoHash` | data object | `object NoHash : BucketCopy` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/library/CopyCheck.kt` | `BucketCopy.NotChecked` | data object | `object NotChecked : BucketCopy` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/library/CopyCheck.kt` | `BucketLook` | enum class | `class BucketLook` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/library/CopyCheck.kt` | `CopyCheckWhy` | enum class | `class CopyCheckWhy` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/library/CopyCheck.kt` | `CopyCheck` | class | `class CopyCheck internal constructor(...)` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/library/CopyCheck.kt` | `CopyCheck.Open` | sealed interface | `interface Open` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/library/CopyCheck.kt` | `CopyCheck.Open.Ready` | class | `class Ready(...) : Open` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/library/CopyCheck.kt` | `CopyCheck.Open.Ready()` | constructor | `Ready(val check: CopyCheck)` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/library/CopyCheck.kt` | `CopyCheck.Open.Ready.check` | val | `CopyCheck` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/library/CopyCheck.kt` | `CopyCheck.Open.Cannot` | class | `class Cannot(...) : Open` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/library/CopyCheck.kt` | `CopyCheck.Open.Cannot()` | constructor | `Cannot(val why: CopyCheckWhy, val refused: CloudWhy? = null)` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/library/CopyCheck.kt` | `CopyCheck.Open.Cannot.why` | val | `CopyCheckWhy` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/library/CopyCheck.kt` | `CopyCheck.Open.Cannot.refused` | val | `CloudWhy?` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/library/CopyCheck.kt` | `CopyCheck.targetId` | val | `String` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/library/CopyCheck.kt` | `CopyCheck.stamp` | val | `String` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/library/CopyCheck.kt` | `CopyCheck.verify` | fun | `fun verify(objectPath: String, size: Long): BucketCopy` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/library/CopyCheck.kt` | `CopyCheck.look` | fun | `fun look(expected: Map<String, BucketCopy.Whole>): Map<String, BucketLook>` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/library/CopyCheck.kt` | `CopyCheck.close` | fun | `fun close()` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/library/CopyCheck.kt` | `Repository.copyCheck` | fun | `fun Repository.copyCheck(scope: CoroutineScope, link: () -> Link, wanted: Collection<String>? = null, log: CoreLog = CoreLog.None): CopyCheck.Open` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/library/LibraryVisit.kt` | `MarksPending` | class | `class MarksPending(...) : LibraryRows` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/library/LibraryVisit.kt` | `MarksPending()` | constructor | `MarksPending(private val rows: LibraryRows)` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/library/LibraryVisit.kt` | `LibraryVisit` | class | `class LibraryVisit @SealedBucketInternal constructor(...) : CloudLibrary, ShareMaker` |
@@ -1481,6 +1510,7 @@ designed from facts. It is not that design.
 | `cloudcore/com/markfoundry/gallery/backup/cloud/library/CloudReader.kt` | `BucketReads.listAll` | fun | `fun listAll(name: String): List<S3Object>` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/library/CloudReader.kt` | `BucketReads.get` | fun | `fun get(name: String, limit: Int): ByteArray?` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/library/CloudReader.kt` | `BucketReads.getRanged` | fun | `fun getRanged(name: String, from: Long, toInclusive: Long): RangedAnswer` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/library/CloudReader.kt` | `BucketReads.head` | fun | `fun head(name: String): S3Head?` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/library/CloudReader.kt` | `BucketReads.cancel` | fun | `fun cancel()` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/library/CloudReader.kt` | `CloudReader()` | constructor | `CloudReader(private val makeClient: (stop: () -> Boolean, maxTries: Int) -> S3Client, private val keys: CloudKeys, private val code: CloudCode, val stamp: St...` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/library/CloudReader.kt` | `CloudReader.withKeys` | fun | `fun <T> withKeys(block: (CloudKeys) -> T): T` |
