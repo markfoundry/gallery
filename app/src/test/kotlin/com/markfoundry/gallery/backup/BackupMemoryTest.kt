@@ -28,7 +28,8 @@ import org.junit.Test
 /**
  * What the owner's S24 log did to a cloud backup, through the real runner and pacer: `pause: why=memory detail=low_memory availMb=1482 thresholdMb=390
  * lineMb=780 swapUsedPct=94 systemLow=no trimLevel=0`, and `deferred: nothing was started, why=memory` at 1,540 to 1,585 MB with swap at 96 to 99%.
- * Swap alone no longer stops uploads or defers a run: they go on with one upload at a time while it lasts, and a real shortage stops them as before.
+ * Swap alone no longer stops uploads or defers a run: they go on, with one upload at a time while swap is over 90% and under two lines (1,560 MB)
+ * are available, and a real shortage stops them as before.
  */
 class BackupMemoryTest {
     private val mb = 1024L * 1024
@@ -68,15 +69,46 @@ class BackupMemoryTest {
     }
 
     @Test
-    fun noRunIsDeferredAtAnyLoggedSampleAndUploadsTakeOneAtATime() {
+    fun noRunIsDeferredAtAnyLoggedSampleAndUploadsTakeOneAtATimeUnderTwoLines() {
         for ((avail, swap) in logged) {
             phone(s24(avail, swap))
             for (job in listOf(auto, now)) {
                 assertFalse("${job.priority} at $avail MB, swap $swap%", deferred(job))
                 assertNull(deferredFor(job))
             }
-            assertEquals("uploads at $avail MB, swap $swap%", 1, PacerPause.uploadsAllowed(device))
+            // Swap is over 90% in each; the two samples at 1,585 MB have two lines (1,560 MB) of room.
+            assertEquals("uploads at $avail MB, swap $swap%", if (avail < 1_560) 1 else UPLOADS_USUALLY, PacerPause.uploadsAllowed(device))
         }
+    }
+
+    @Test
+    fun theS24sNumbersOfThirtyDecemberKeepEveryUploadLane() {
+        // The evening run of 30 Dec: swap 83 to 89%, 1,557 to 1,995 MB available where the old band (over 85%, under three lines) flipped the limit 3 to 1.
+        for (swap in 83..89) {
+            for (avail in listOf(1_557L, 1_559L, 1_560L, 1_700L, 1_995L)) {
+                phone(s24(avail, swap))
+                assertEquals("uploads at $avail MB, swap $swap%", UPLOADS_USUALLY, PacerPause.uploadsAllowed(device))
+                assertFalse(deferred(auto))
+            }
+        }
+    }
+
+    @Test
+    fun theLimitTurnsAtNinetyPercentSwapAndAtTwoLines() {
+        fun swapMb(availMb: Long, usedMb: Long) = s24(availMb).copy(swapTotalBytes = 4_000 * mb, swapFreeBytes = (4_000 - usedMb) * mb)
+        phone(swapMb(1_559, 3_600))
+        assertEquals("swap at 90%, not over it", UPLOADS_USUALLY, PacerPause.uploadsAllowed(device))
+        phone(swapMb(1_559, 3_640))
+        assertEquals("swap at 91%, a megabyte under two lines", 1, PacerPause.uploadsAllowed(device))
+        phone(swapMb(1_560, 3_640))
+        assertEquals("swap at 91%, two lines of room", UPLOADS_USUALLY, PacerPause.uploadsAllowed(device))
+        phone(s24(1_559, 91))
+        assertEquals(1, PacerPause.uploadsAllowed(device))
+        phone(s24(1_560, 91))
+        assertEquals(UPLOADS_USUALLY, PacerPause.uploadsAllowed(device))
+        phone(s24(1_307, 96))
+        assertEquals("23:41 on 30 Dec: swap full and under two lines still takes one at a time", 1, PacerPause.uploadsAllowed(device))
+        assertFalse(deferred(auto))
     }
 
     @Test
@@ -111,10 +143,12 @@ class BackupMemoryTest {
     fun uploadsTakeTheFullCountWhenSwapPressureEndsWhateverTheSwapStillIs() {
         phone(s24(1_482, 94))
         assertEquals(1, PacerPause.uploadsAllowed(device))
-        phone(s24(2_339, 86))
-        assertEquals("still under three lines", 1, PacerPause.uploadsAllowed(device))
-        phone(s24(2_340, 99))
+        phone(s24(1_559, 91))
+        assertEquals("still under two lines", 1, PacerPause.uploadsAllowed(device))
+        phone(s24(1_560, 99))
         assertEquals("room again, the swap as full as ever", UPLOADS_USUALLY, PacerPause.uploadsAllowed(device))
+        phone(s24(2_339, 86))
+        assertEquals("the band that narrowed before 30 Dec", UPLOADS_USUALLY, PacerPause.uploadsAllowed(device))
         phone(s24(1_500, 70))
         assertEquals("a swap that is not busy", UPLOADS_USUALLY, PacerPause.uploadsAllowed(device))
         phone(s24(1_482, 94))
@@ -196,7 +230,7 @@ class BackupMemoryTest {
         // The limit says "the usual count" in each of these while the pacer says pause: only the engine's rule (a limit goes up only after a file end for
         // which the pacer said to go on, KeyedUploadsTest) keeps the rise from starting a file.
         val cases = listOf(
-            "swap under 85% with 700 MB free" to DeviceState().withMemory(MemoryJudges().judge(s24(700, 50))),
+            "swap under 90% with 700 MB free" to DeviceState().withMemory(MemoryJudges().judge(s24(700, 50))),
             "the system's flag, swap fine" to DeviceState().withMemory(MemoryJudges().judge(s24(3_000, 0, low = true))),
             "RUNNING_LOW, 3 GB free, swap fine" to DeviceState().withMemory(MemoryJudges().judge(s24(3_000, 0), MemoryPolicy.TRIM_RUNNING_LOW)),
             "a hot phone, 3 GB free" to DeviceState(thermalStatus = Thermal.SEVERE).withMemory(MemoryJudges().judge(s24(3_000, 0))),
