@@ -11,7 +11,7 @@ designed from facts. It is not that design.
   override is listed where it is the package's). A constructor row is one a host can call; a property row of a class with a
   constructor list is one of its `val`/`var` parameters, and a property row shows its type only. A string in a signature reads `"..."`.
 
-1262 declarations a host may call (1235 in `kotlin/core`, 27 in `kotlin/transport-jdk`); 393 held back.
+1263 declarations a host may call (1236 in `kotlin/core`, 27 in `kotlin/transport-jdk`); 393 held back.
 
 ## What a host may call
 
@@ -299,6 +299,7 @@ designed from facts. It is not that design.
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/CloudFormat.kt` | `CloudFormat.KIND_INDEX` | const val | `(inferred)` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/CloudFormat.kt` | `CloudFormat.KIND_KEY` | const val | `(inferred)` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/CloudFormat.kt` | `CloudFormat.KIND_SHARE` | const val | `(inferred)` |
+| `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/CloudFormat.kt` | `CloudFormat.KIND_USER_DATA` | const val | `(inferred)` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/CloudFormat.kt` | `CloudFormat.HEADER` | const val | `(inferred)` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/CloudFormat.kt` | `CloudFormat.SALT` | const val | `(inferred)` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/CloudFormat.kt` | `CloudFormat.TAG` | const val | `(inferred)` |
