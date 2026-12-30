@@ -160,3 +160,55 @@ impl Env {
         self.phone.with(|p| p.publishes.iter().all(|b| entries.iter().any(|e| &self.plains[&e.id] == b)))
     }
 }
+
+/// A kept folder over `inner` that counts its whole reads and its ranged reads, and whose reads fail while `fail` is on.
+pub struct Flaky {
+    pub inner: Arc<MemStore>,
+    pub fail: std::sync::atomic::AtomicBool,
+    pub reads: std::sync::atomic::AtomicUsize,
+    pub ranges: std::sync::atomic::AtomicUsize,
+}
+
+impl Flaky {
+    pub fn new(inner: Arc<MemStore>) -> Arc<Flaky> {
+        Arc::new(Flaky { inner, fail: Default::default(), reads: Default::default(), ranges: Default::default() })
+    }
+
+    fn failing(&self) -> Result<(), gcb_engine::ports::PortError> {
+        if self.fail.load(Ordering::SeqCst) { Err(gcb_engine::ports::PortError::Failed { what: "read".to_owned() }) } else { Ok(()) }
+    }
+}
+
+impl gcb_engine::ports::Store for Flaky {
+    fn read(&self, name: String) -> Result<Option<Vec<u8>>, gcb_engine::ports::PortError> {
+        self.reads.fetch_add(1, Ordering::SeqCst);
+        self.failing()?;
+        self.inner.read(name)
+    }
+    fn read_range(&self, name: String, offset: u64, len: u64) -> Result<Option<Vec<u8>>, gcb_engine::ports::PortError> {
+        self.ranges.fetch_add(1, Ordering::SeqCst);
+        self.failing()?;
+        self.inner.read_range(name, offset, len)
+    }
+    fn replace(&self, name: String, bytes: Vec<u8>) -> Result<(), gcb_engine::ports::PortError> {
+        self.inner.replace(name, bytes)
+    }
+    fn append(&self, name: String, bytes: Vec<u8>) -> Result<(), gcb_engine::ports::PortError> {
+        self.inner.append(name, bytes)
+    }
+    fn delete(&self, name: String) -> Result<(), gcb_engine::ports::PortError> {
+        self.inner.delete(name)
+    }
+    fn list(&self, prefix: String) -> Result<Vec<gcb_engine::ports::StoreEntry>, gcb_engine::ports::PortError> {
+        self.inner.list(prefix)
+    }
+    fn touch(&self, name: String) -> Result<(), gcb_engine::ports::PortError> {
+        self.inner.touch(name)
+    }
+    fn free_bytes(&self) -> u64 {
+        u64::MAX
+    }
+    fn locate(&self, _: String) -> Option<String> {
+        None
+    }
+}

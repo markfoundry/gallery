@@ -125,6 +125,16 @@ fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     m.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
+/// Pages of 1,000 a whole listing may take (10 million names): past it the listing is `BadAnswer`.
+pub const MAX_LIST_PAGES: usize = 10_000;
+
+/// `call` with the host told to read no more of the body than one byte past `cap`: a body that long is already more than the
+/// caller takes (`TooLarge`, or a ranged answer that is not read), and a server that ignores `Range` is never read whole.
+fn capped_at(mut call: Call, cap: usize) -> Call {
+    call.max_body = Some((cap as u64).saturating_add(1));
+    call
+}
+
 fn capped(body: &[u8], cap: usize) -> Result<Vec<u8>, Fail> {
     if body.len() > cap { Err(Fail::S3(S3Error::new(200, TOO_LARGE))) } else { Ok(body.to_vec()) }
 }
@@ -372,14 +382,18 @@ impl S3Client {
         Ok(page)
     }
 
-    /// Every key under `prefix` (after the folder prefix), following continuation to the end, ascending.
+    /// Every key under `prefix` (after the folder prefix), following continuation to the end, ascending. A listing that
+    /// comes round to a token it gave before, or runs past `MAX_LIST_PAGES`, is `BadAnswer`: never a loop, never a list
+    /// taken for whole that is not.
     pub fn list(&self, prefix: &str) -> Result<Vec<Listed>, CloudError> {
         let mut out = Vec::new();
         let mut token: Option<String> = None;
+        let mut seen = std::collections::HashSet::new();
         loop {
             let page = self.list_page(prefix, 1000, token.as_deref())?;
             out.extend(page.keys);
             match page.next {
+                Some(t) if seen.len() >= MAX_LIST_PAGES || !seen.insert(t.clone()) => return Err(CloudError::BadAnswer("a listing that goes round")),
                 Some(t) => token = Some(t),
                 None => return Ok(out),
             }
@@ -390,6 +404,7 @@ impl S3Client {
     pub fn list_uploads(&self, prefix: &str) -> Result<Vec<OpenUpload>, CloudError> {
         let full = self.key(prefix);
         let mut out = Vec::new();
+        let mut seen = std::collections::HashSet::new();
         let (mut key_marker, mut id_marker): (Option<String>, Option<String>) = (None, None);
         loop {
             let mut query = vec![("uploads", ""), ("prefix", full.as_str())];
@@ -409,6 +424,9 @@ impl S3Client {
             }));
             if page.next_key.is_none() {
                 return Ok(out);
+            }
+            if seen.len() >= MAX_LIST_PAGES || !seen.insert((page.next_key.clone(), page.next_id.clone())) {
+                return Err(CloudError::BadAnswer("a listing that goes round"));
             }
             (key_marker, id_marker) = (page.next_key, page.next_id);
         }
@@ -430,7 +448,7 @@ impl S3Client {
     /// The whole object, at most `limit` bytes (`CloudError::TooLarge` past it); `CloudError::Missing` on 404.
     pub fn get_capped(&self, key: &str, limit: usize) -> Result<Vec<u8>, CloudError> {
         let r = self
-            .exec(self.call(Method::Get, Some(key), &[], &[], None), How { accept404: true, ..How::default() }, &mut |r: &Response| capped(&r.body, limit).map(drop))
+            .exec(capped_at(self.call(Method::Get, Some(key), &[], &[], None), limit), How { accept404: true, ..How::default() }, &mut |r: &Response| capped(&r.body, limit).map(drop))
             .map_err(|f| Self::class(f, true))?;
         if r.status == 404 {
             // A GET names the bucket in its error text: a missing bucket is not a missing object.
@@ -473,7 +491,7 @@ impl S3Client {
         let want = usize::try_from(to_inclusive.saturating_sub(from) + 1).map_err(|_| CloudError::TooLarge)?;
         let range = format!("bytes={from}-{to_inclusive}");
         let r = self
-            .exec(self.call(Method::Get, Some(key), &[], &[("Range", &range)], None), How::default(), &mut |r: &Response| if r.status == 206 { capped(&r.body, want).map(drop) } else { Ok(()) })
+            .exec(capped_at(self.call(Method::Get, Some(key), &[], &[("Range", &range)], None), want), How::default(), &mut |r: &Response| if r.status == 206 { capped(&r.body, want).map(drop) } else { Ok(()) })
             .map_err(|f| Self::class(f, true))?;
         let bytes = if r.status == 206 { r.body.clone() } else { Vec::new() };
         Ok(RangedAnswer { status: r.status, content_range: r.header("Content-Range").map(str::to_owned), bytes })
@@ -506,7 +524,7 @@ impl S3Client {
         let cap = usize::try_from(count).map_err(|_| CloudError::TooLarge)?;
         let range = format!("bytes=0-{}", count - 1);
         let r = self
-            .exec(self.call(Method::Get, Some(key), &[], &[("Range", &range)], None), How { accept404: true, ..How::default() }, &mut |r: &Response| {
+            .exec(capped_at(self.call(Method::Get, Some(key), &[], &[("Range", &range)], None), cap), How { accept404: true, ..How::default() }, &mut |r: &Response| {
                 if r.status == 206 { capped(&r.body, cap).map(drop) } else { Ok(()) }
             })
             .map_err(|f| Self::class(f, true))?;

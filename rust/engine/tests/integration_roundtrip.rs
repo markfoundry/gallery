@@ -13,7 +13,7 @@ use gcb_engine::error::{BackupEnd, RestoreStatus};
 use gcb_engine::library::rows::LibraryRows;
 use gcb_engine::library::visit::{LibraryHost, LibraryVisit};
 use gcb_engine::ports::{BackupSource, Ledger, Link, LinkSource, Method};
-use gcb_engine::repository::{BackupOptions, BackupParts, Repository};
+use gcb_engine::repository::{BackupOptions, BackupParts, Repository, RunGuard};
 use gcb_engine::restore::engine::{RestoreWatch, CHUNK};
 use gcb_engine::restore::job::{RestoreJob, RestoreRun, RestoreState};
 use gcb_engine::setup::bucket_setup::{BucketSetup, Held, Opened, SetupAttempt};
@@ -73,11 +73,11 @@ impl Device {
     }
 
     fn back_up(&self, sources: &[BackupSource]) -> BackupResult {
-        (self.backer(sources.to_vec()))(Arc::new(NoControl))
+        (self.backer(sources.to_vec()))(Arc::new(NoControl)).expect("no other run is going")
     }
 
     /// The worker's run of `sources`, with the worker's control, callable from another run's callback.
-    fn backer(&self, sources: Vec<BackupSource>) -> impl Fn(Arc<dyn Control>) -> BackupResult + Send + Sync + 'static {
+    fn backer(&self, sources: Vec<BackupSource>) -> impl Fn(Arc<dyn Control>) -> Option<BackupResult> + Send + Sync + 'static {
         let (repo, camera, ledger) = (self.repo.clone(), self.camera.clone(), self.ledger.clone());
         move |control| {
             let parts = BackupParts {
@@ -241,8 +241,8 @@ impl Control for RestoreInside {
 
 /// A restore's watch that asks for a backup run once, from inside the restore run.
 struct BackupInside {
-    back_up: Box<dyn Fn() -> BackupResult + Send + Sync>,
-    seen: Mutex<Option<BackupResult>>,
+    back_up: Box<dyn Fn() -> Option<BackupResult> + Send + Sync>,
+    seen: Mutex<Option<Option<BackupResult>>>,
 }
 
 impl RestoreWatch for BackupInside {
@@ -269,7 +269,7 @@ fn one_run_at_a_time_a_restore_waits_for_a_backup_and_a_backup_for_a_restore() {
     // BackupRunning.global).
     let b = d.camera.add(2, 3000);
     let inside = Arc::new(RestoreInside { job: job.clone(), seen: Mutex::new(None) });
-    let r = (d.backer(vec![a.clone(), b]))(inside.clone());
+    let r = (d.backer(vec![a.clone(), b]))(inside.clone()).expect("no other run is going");
     assert_eq!((r.end, r.copied), (BackupEnd::Complete, 1));
     match inside.seen.lock().unwrap().take() {
         Some(RestoreRun::Ended(s)) => assert_eq!(s.status, RestoreStatus::PausedBackup, "a restore cannot start while a backup runs"),
@@ -285,8 +285,8 @@ fn one_run_at_a_time_a_restore_waits_for_a_backup_and_a_backup_for_a_restore() {
     let watch = Arc::new(BackupInside { back_up: Box::new(move || backer(Arc::new(NoControl))), seen: Mutex::new(None) });
     let RestoreRun::Ended(end) = job.run(Arc::new(StopSwitch::default()), Some(watch.clone())) else { panic!("the run did not end") };
     assert_eq!(end.status, RestoreStatus::Done);
-    let held = watch.seen.lock().unwrap().take().expect("the restore's watch asked for a backup");
-    assert_eq!((held.end, held.copied), (BackupEnd::Held, 0), "a backup cannot start while a restore runs");
+    let busy = watch.seen.lock().unwrap().take().expect("the restore's watch asked for a backup");
+    assert_eq!(busy, None, "a backup cannot start while a restore runs: no outcome at all, not the Vault's Held");
     assert_eq!(d.rig.bucket.count(Method::Put, "o/"), puts, "nothing sent");
     assert_eq!(d.ledger.last_finish(d.place().target_id()), finish, "no ending written");
     assert_eq!(d.restored(&d.camera.content(1)), 1);
@@ -304,4 +304,104 @@ fn the_host_asks_the_engine_whether_a_run_is_going() {
     assert!(!d.repo.run_idle(20), "a run is inside: Free up space waits for it");
     flag.exit();
     assert!(d.repo.run_idle(0));
+}
+
+/// A worker's control that, from inside the backup run, leaves an old guard of the host's again and looks at the flag.
+struct LeaveAgain {
+    guard: Arc<RunGuard>,
+    repo: Arc<Repository>,
+    seen: Mutex<Option<(bool, bool)>>,
+}
+
+impl Control for LeaveAgain {
+    fn progress(&self, _: Progress) {
+        let mut seen = self.seen.lock().unwrap();
+        if seen.is_none() {
+            self.guard.leave();
+            *seen = Some((self.repo.run_idle(0), self.repo.try_enter_run().is_some()));
+        }
+    }
+}
+
+/// A restore's watch that tries the host's own run from inside the restore run.
+struct HostInside {
+    repo: Arc<Repository>,
+    seen: Mutex<Option<bool>>,
+}
+
+impl RestoreWatch for HostInside {
+    fn state(&self, _: RestoreState) {
+        let mut seen = self.seen.lock().unwrap();
+        if seen.is_none() {
+            *seen = Some(self.repo.try_enter_run().is_some());
+        }
+    }
+}
+
+#[test]
+fn the_hosts_own_run_takes_the_one_flag_against_a_backup_and_a_restore_and_leaves_it_once() {
+    let _one = ONE_AT_A_TIME.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let d = Device::over(&MemBucket::new("s3.example.test", "photos-test"));
+    d.set_up();
+    let a = d.camera.add(1, 3000);
+    // An album's move (Kotlin AlbumHub.tryEnter) holds the flag: a backup has nothing to do, a second host run is refused.
+    let album = d.repo.try_enter_run().expect("nothing runs");
+    assert!(d.repo.try_enter_run().is_none(), "one run at a time");
+    assert!(!d.repo.run_idle(0));
+    let before = d.rig.bucket.requests().len();
+    assert_eq!((d.backer(vec![a.clone()]))(Arc::new(NoControl)), None);
+    assert_eq!(d.rig.bucket.requests().len(), before, "nothing asked of the bucket");
+    album.leave();
+    assert!(d.repo.run_idle(0), "left");
+    // A backup runs. The album's guard left again from inside it does not let the backup's entry go.
+    let again = Arc::new(LeaveAgain { guard: album.clone(), repo: d.repo.clone(), seen: Mutex::new(None) });
+    let r = (d.backer(vec![a.clone()]))(again.clone()).expect("no other run is going");
+    assert_eq!(r.copied, 1);
+    assert_eq!(*again.seen.lock().unwrap(), Some((false, false)), "the backup is still inside: not idle, no host run");
+    drop(album);
+    drop(again);
+    assert!(d.repo.run_idle(0), "a guard that left is not left twice at its drop");
+    // A restore inside holds the flag against the host's run (Kotlin RestoreEngine over BackupRunning.global).
+    let job = d.repo.restore(d.host());
+    let (session, reader) = job.open().expect("a session");
+    job.begin_in(&session, &[(d.id_of(&a), a.size_bytes)], false).unwrap().expect("begun");
+    reader.close();
+    let watch = Arc::new(HostInside { repo: d.repo.clone(), seen: Mutex::new(None) });
+    let RestoreRun::Ended(end) = job.run(Arc::new(StopSwitch::default()), Some(watch.clone())) else { panic!("the run did not end") };
+    assert_eq!(end.status, RestoreStatus::Done);
+    assert_eq!(*watch.seen.lock().unwrap(), Some(false), "no album move while a restore publishes");
+    assert!(d.repo.try_enter_run().is_some(), "free again once the restore has left");
+}
+
+/// The run's notes of each file's end.
+#[derive(Default)]
+struct Ended(Mutex<Vec<u64>>);
+
+impl gcb_engine::backup::engine::RunNotes for Ended {
+    fn file_ended(&self, media_id: u64, _: u64, _: u64, _: &str) {
+        self.0.lock().unwrap().push(media_id);
+    }
+}
+
+#[test]
+fn a_files_end_in_the_run_notes_names_its_media_id_not_its_place_in_the_plan() {
+    let _one = ONE_AT_A_TIME.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let d = Device::over(&MemBucket::new("s3.example.test", "photos-test"));
+    d.set_up();
+    let sources = [d.camera.add(41, 2000), d.camera.add(57, 3000)];
+    let ended = Arc::new(Ended::default());
+    let parts = BackupParts {
+        thumbnails: Arc::new(Thumbs(None)),
+        ledger: d.ledger.clone(),
+        reader: d.camera.clone(),
+        sources: sources.to_vec(),
+        private_folders: Vec::new(),
+        link: Arc::new(Wifi),
+        control: Arc::new(NoControl),
+        notes: ended.clone(),
+    };
+    assert_eq!(d.repo.back_up(parts, BackupOptions::default(), Cancel::new()).map(|r| r.copied), Some(2));
+    let mut ids = ended.0.lock().unwrap().clone();
+    ids.sort_unstable();
+    assert_eq!(ids, vec![41, 57], "Kotlin's mediaId, which the host maps back to its row");
 }

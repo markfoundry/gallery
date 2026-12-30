@@ -47,17 +47,11 @@ impl CloudSecrets {
 
     /// Seals and keeps the secrets over what was there; a seal or a write that fails leaves the old file as it was.
     pub fn save(&self, access: &AccessKeys, code: &CloudCode, master: &[u8; 32], target_id: &str) -> Result<(), PortError> {
-        let plain = Zeroizing::new(
-            JsonObject::new()
-                .text("k", &access.key_id)
-                .text("s", &access.sk)
-                .text("c", &code.text())
-                .text("m", &std_b64_encode(&master[..]))
-                .text("t", target_id)
-                .finish()
-                .into_bytes(),
-        );
-        let sealed = self.wrap.seal(plain.to_vec(), AD.to_vec())?;
+        // Every copy of the code and the key made here is wiped (Kotlin zeroes its JSON after sealing); the plaintext goes to
+        // the port without another copy.
+        let (code_text, m) = (Zeroizing::new(code.text()), Zeroizing::new(std_b64_encode(&master[..])));
+        let mut plain = Zeroizing::new(JsonObject::new().text("k", &access.key_id).text("s", &access.sk).text("c", &code_text).text("m", &m).text("t", target_id).finish().into_bytes());
+        let sealed = self.wrap.seal(std::mem::take(&mut *plain), AD.to_vec())?;
         self.keep.replace(FILE.to_owned(), sealed)
     }
 

@@ -7,11 +7,18 @@ use std::sync::Arc;
 
 // ------------------------------------------------------------------------------------------------------------ the bucket
 
-/// One HTTP header (UniFFI has no tuples). Names compare without case.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// One HTTP header (UniFFI has no tuples). Names compare without case. `Debug` shows the name and the value's length only:
+/// a value may be a signature or the share claim.
+#[derive(Clone, PartialEq, Eq)]
 pub struct Header {
     pub name: String,
     pub value: String,
+}
+
+impl std::fmt::Debug for Header {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Header").field("name", &self.name).field("value_bytes", &self.value.len()).finish()
+    }
 }
 
 impl Header {
@@ -36,6 +43,8 @@ pub struct Call {
     /// Whole, so a retry can send it again (a part is at most a few MiB, `UploadSlots` budgets them).
     pub body: Option<Vec<u8>>,
     pub payload_sha256: String,
+    /// The most body bytes the caller reads of the answer (`HttpRequest::max_body`); `None`: the whole body.
+    pub max_body: Option<u64>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -65,7 +74,7 @@ pub const EMPTY_SHA256: &str = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934c
 impl Call {
     /// A call without a body or headers.
     pub fn new(method: Method, key: Option<&str>) -> Call {
-        Call { method, key: key.map(str::to_owned), query: Vec::new(), headers: Vec::new(), body: None, payload_sha256: EMPTY_SHA256.to_owned() }
+        Call { method, key: key.map(str::to_owned), query: Vec::new(), headers: Vec::new(), body: None, payload_sha256: EMPTY_SHA256.to_owned(), max_body: None }
     }
 
     pub fn header(&self, name: &str) -> Option<&str> {
@@ -164,6 +173,11 @@ pub struct HttpRequest {
     pub url: String,
     pub headers: Vec<Header>,
     pub body: Option<Vec<u8>>,
+    /// `Some(n)`: the engine reads at most `n` bytes of this answer's body (a ranged or capped read sets one more than it
+    /// can use, so a server that ignores `Range` and sends a whole video is never held in memory). The `Transport` stops
+    /// reading the body at `n` bytes, closes that connection and answers with those `n` bytes; `None`: the whole body. The
+    /// gateway refuses an answer whose body is longer than `n` (`NetError::BadAnswer`).
+    pub max_body: Option<u64>,
 }
 
 /// The host's network (on Android the `net/` code): the only port that opens a socket.
@@ -278,9 +292,13 @@ pub trait Store: Send + Sync {
     fn read(&self, name: String) -> Result<Option<Vec<u8>>, PortError>;
     /// At most `len` bytes from `offset` (fewer at the end): the caches read a chunk without the whole file.
     fn read_range(&self, name: String, offset: u64, len: u64) -> Result<Option<Vec<u8>>, PortError>;
+    /// **Contract:** `name` holds `bytes` whole, atomically and durably once this answers `Ok` (Kotlin `writeSynced`: written
+    /// beside, synced, then renamed over): a crash after it leaves the new bytes, before it the old ones, never a mix. The
+    /// restore queue's steps rely on it.
     fn replace(&self, name: String, bytes: Vec<u8>) -> Result<(), PortError>;
     /// Adds to the end (the journal): one call is written whole or not at all.
     fn append(&self, name: String, bytes: Vec<u8>) -> Result<(), PortError>;
+    /// A name that is not there is no error.
     fn delete(&self, name: String) -> Result<(), PortError>;
     /// Every name that starts with `prefix`, in no order.
     fn list(&self, prefix: String) -> Result<Vec<StoreEntry>, PortError>;
@@ -506,7 +524,10 @@ pub trait PhoneSide: Send + Sync {
         let _ = uri;
         Err(PortError::Failed { what: "no restore".to_owned() })
     }
-    /// Removes the hidden row of `uri` (one of the restore's own); a row gone already is fine.
+    /// Removes the hidden row of `uri` (one of the restore's own); a row gone already is fine. **Contract:** only a hidden
+    /// row of this app is ever deleted. A row that is shown (published, a file the user can see) or another app's is refused
+    /// with an error and stays, as Android's `AndroidRestorePhone.delete` does: Clear and Stop using pass the addresses of
+    /// restored files too.
     fn delete(&self, uri: String) -> Result<(), PortError> {
         let _ = uri;
         Ok(())
