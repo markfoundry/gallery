@@ -1,0 +1,231 @@
+package com.markfoundry.gallery.ui.freeup
+
+import com.markfoundry.gallery.freeup.CheckEnd
+import com.markfoundry.gallery.freeup.FreeUpDestination
+import com.markfoundry.gallery.freeup.FreeUpRefusal
+import com.markfoundry.gallery.freeup.FreeUpWhy
+import com.markfoundry.gallery.freeup.KeptReason
+import com.markfoundry.gallery.freeup.MoveEnd
+import com.markfoundry.gallery.freeup.MoveResult
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/** The pages of Free up space with a bucket as destination, in the words of docs/CLOUD_DELETE.md 13.2 (UK English, no dashes). */
+class BucketPagesTest {
+    private val bucket = FreeUpDestination(target = "cloud:s3.example.invalid/photos/", stamp = "repo:" + "ab".repeat(32), treeUri = "", name = "Holiday bucket", volumeId = "")
+
+    private fun ui(
+        offer: com.markfoundry.gallery.freeup.FreeUpOffer? = anOffer(count = 1_240, bytes = 18_200_000_000L).copy(destination = bucket),
+        refusal: FreeUpRefusal? = null,
+        summary: com.markfoundry.gallery.freeup.FreeUpSummary = aSummary().copy(destination = bucket),
+    ) = loaded(offer = offer, refusal = refusal, summary = summary).copy(bucket = true, driveName = bucket.name)
+
+    private fun page(u: FreeUpUi) = FreeUpPages.of(u, US, UTC)
+
+    private fun FreeUpPage.texts() = blocks.filterIsInstance<FreeUpBlock.Text>().map { it.text }
+
+    private fun FreeUpPage.actions() = blocks.flatMap { b ->
+        when (b) {
+            is FreeUpBlock.Buttons -> listOfNotNull(b.primary) + b.secondary
+            is FreeUpBlock.Note -> b.actions
+            else -> emptyList()
+        }
+    }
+
+    private fun FreeUpPage.everyText(): List<String> = blocks.flatMap { b ->
+        when (b) {
+            is FreeUpBlock.Headline -> listOfNotNull(b.big, b.sub)
+            is FreeUpBlock.Text -> listOf(b.text)
+            is FreeUpBlock.Note -> listOf(b.text) + b.actions.map { it.label }
+            is FreeUpBlock.Stays -> b.rows
+            is FreeUpBlock.Kept -> listOf(b.title) + b.rows.map { it.label }
+            is FreeUpBlock.Progress -> listOfNotNull(b.line, b.sub)
+            is FreeUpBlock.Buttons -> (listOfNotNull(b.primary) + b.secondary).map { it.label }
+            FreeUpBlock.Choices -> emptyList()
+        }
+    } + listOfNotNull(confirm?.title, confirm?.text)
+
+    @Test
+    fun chooseSaysWhatItDoesHowMuchCanBeCheckedAndHasTheOneButton() {
+        val p = page(ui())
+        assertEquals(FreeUpStep.CHOOSE, p.step)
+        assertTrue(p.texts().contains("Removes photos and videos from this phone that are safely in your bucket. They stay in your backup."))
+        val h = p.blocks.filterIsInstance<FreeUpBlock.Headline>().single()
+        assertEquals("1,240 items, 18.2 GB can be checked", h.sub)
+        val check = p.actions().single { it.action == FreeUpAction.CHECK }
+        assertEquals("Check with your bucket", check.label)
+        assertTrue(p.texts().contains("Uses an unmetered network. Nothing is removed in this step."))
+        assertTrue(p.blocks.contains(FreeUpBlock.Choices))
+        // The drive's lines about the only copy and a memory card are not a bucket's.
+        assertTrue(p.everyText().none { it.contains("memory card") || it.contains("only copy") })
+        val stays = p.blocks.filterIsInstance<FreeUpBlock.Stays>().single().rows
+        assertEquals(listOf("Newer than 30 days: 1,340", "Favourite: 212"), stays)
+    }
+
+    @Test
+    fun theKeptReasonsAtChooseAreThoseOf13_2() {
+        val words = mapOf(
+            KeptReason.NOT_BACKED_UP_AS_NOW to "Not backed up yet",
+            KeptReason.CHANGED_SINCE_BACKUP to "Changed since it was backed up",
+            KeptReason.RECENT to "Newer than 30 days",
+            KeptReason.FAVOURITE to "Favourite",
+            KeptReason.PRIVATE_FOLDER to "In a private folder",
+            KeptReason.ID_DATA to "In an album, tagged or dated in Photos",
+        )
+        for ((r, w) in words) assertEquals(w, BucketText.keptReason(r, 30))
+        assertEquals("The copy in the bucket is not the same file", BucketText.why(FreeUpWhy.COPY_DIFFERENT))
+        assertEquals("Could not be checked with the bucket", BucketText.why(FreeUpWhy.COPY_NOT_CHECKED))
+        assertEquals("Its backup entry has no checksum yet", BucketText.why(FreeUpWhy.NO_CHECKSUM))
+        assertEquals("Not backed up yet", BucketText.why(FreeUpWhy.COPY_MISSING))
+        assertEquals("Deleted from backup", BucketText.DELETED)
+    }
+
+    @Test
+    fun nothingToFreeHasTheEmptyWords() {
+        val p = page(ui(offer = anOffer(count = 0, bytes = 0).copy(destination = bucket)))
+        assertTrue(p.texts().contains("Nothing to free up. Every item on this phone is newer than 30 days, not backed up yet, or kept by your choices."))
+        assertTrue(p.actions().none { it.action == FreeUpAction.CHECK })
+    }
+
+    @Test
+    fun theCheckSaysHowFarWithTheBucket() {
+        val p = page(ui().copy(check = checking(done = 212, total = 1_240)))
+        assertEquals("Checking 212 of 1,240 with your bucket", p.blocks.filterIsInstance<FreeUpBlock.Progress>().single().line)
+        assertEquals(FreeUpAction.STOP_CHECK, p.actions().single().action)
+    }
+
+    @Test
+    fun theResultIsOneSentenceWithKeptRowsTheRecoveryCodeAndMove() {
+        val s = aSummary(verified = 1_198, verifiedBytes = 17_600_000_000L, noMatch = mapOf(FreeUpWhy.COPY_DIFFERENT to 30, FreeUpWhy.NO_CHECKSUM to 12)).copy(destination = bucket)
+        val p = page(ui(summary = s))
+        assertEquals(FreeUpStep.READY, p.step)
+        val h = p.blocks.filterIsInstance<FreeUpBlock.Headline>().single()
+        // The two numbers are one sentence, so a screen reader says them together.
+        assertEquals("1,198 items (17.6 GB) are verified in your bucket.", h.big)
+        assertEquals(null, h.sub)
+        val kept = p.blocks.filterIsInstance<FreeUpBlock.Kept>().single()
+        assertEquals("42 kept", kept.title)
+        assertEquals(listOf("The copy in the bucket is not the same file: 30", "Its backup entry has no checksum yet: 12"), kept.rows.map { it.label })
+        assertEquals(listOf("freeup-kept-copy-different-btn", "freeup-kept-no-checksum-btn"), kept.rows.map { it.tag })
+        assertTrue(p.texts().contains("To see them on a new phone you need your recovery code."))
+        assertEquals("Move 1,198 to Trash", p.actions().single { it.action == FreeUpAction.MOVE }.label)
+        // Back up again is not a bucket's: the same name would be found again.
+        assertTrue(p.actions().none { it.action == FreeUpAction.BACK_UP_AGAIN })
+        val confirm = page(ui(summary = s).copy(confirming = true)).confirm!!
+        assertEquals("Move 1,198 items to Trash?", confirm.title)
+        assertTrue(confirm.text.contains("They stay in your backup."))
+    }
+
+    @Test
+    fun doneSaysTrashEmptiesAfterThirtyDaysAndPutThemBackStays() {
+        val moved = MoveResult(MoveEnd.DONE, moved = 1_198, movedBytes = 17_600_000_000L, trashEndsSec = 1_800_000_000L, batch = "m1")
+        val s = aSummary(inTrash = 1_198, inTrashBytes = 17_600_000_000L, trashEndsSec = 1_800_000_000L).copy(destination = bucket)
+        val p = page(ui(summary = s).copy(result = moved, resultInTrash = 1_198))
+        assertEquals(FreeUpStep.RESULT, p.step)
+        assertTrue(p.texts().contains("Moved to Trash. Android empties Trash after 30 days. To get the space now, delete them in Trash."))
+        assertTrue(p.actions().any { it.action == FreeUpAction.PUT_BACK })
+    }
+
+    @Test
+    fun oneGoneAfterTheMoveIsOfferedBackOnEveryPageUntilItIs() {
+        val moved = MoveResult(MoveEnd.DONE, moved = 3, movedBytes = 3, trashEndsSec = 1_800_000_000L, batch = "m1", copyGone = 1, goneBatch = "m1/gone")
+        val s = aSummary(inTrash = 3, inTrashBytes = 3, trashEndsSec = 1_800_000_000L).copy(destination = bucket, copyGone = 1, goneBatches = listOf("m1/gone"))
+        val result = page(ui(summary = s).copy(result = moved, resultInTrash = 3))
+        val note = result.blocks.filterIsInstance<FreeUpBlock.Note>().single { it.text.startsWith("1 of these") }
+        assertEquals(com.markfoundry.gallery.ui.freeup.NoteTone.WARNING, note.tone)
+        val back = result.actions().single { it.action == FreeUpAction.PUT_BACK_GONE }
+        assertEquals("Put it back", back.label)
+        assertEquals("freeup-put-back-gone-btn", back.action.tag)
+        // After Done, and after a restart: Choose says it too, with the same button.
+        val choose = page(ui(summary = s))
+        assertTrue(choose.actions().any { it.action == FreeUpAction.PUT_BACK_GONE })
+        // Nothing gone: nothing said.
+        assertTrue(page(ui()).actions().none { it.action == FreeUpAction.PUT_BACK_GONE })
+        // A drive never says it.
+        assertTrue(page(ui(summary = s).copy(bucket = false)).actions().none { it.action == FreeUpAction.PUT_BACK_GONE })
+    }
+
+    @Test
+    fun eachRefusalIsAPlainPageWithOneActionInTheWordsOf13_2() {
+        val words = mapOf(
+            FreeUpRefusal.BACKUP_RUNNING to "A backup is running. Try again when it has finished.",
+            FreeUpRefusal.BUCKET_OFFLINE to "Connect to Wi-Fi to check with your bucket",
+            FreeUpRefusal.BUCKET_LIST_DAMAGED to "Free up space is paused: part of your backup's list cannot be read.",
+        )
+        for ((r, w) in words) {
+            val p = page(ui(refusal = r))
+            assertEquals(FreeUpStep.BLOCKED, p.step)
+            val n = p.blocks.filterIsInstance<FreeUpBlock.Note>().first()
+            assertEquals(w, n.text)
+            assertEquals(1, n.actions.size)
+        }
+        for (r in FreeUpRefusal.entries.filter { it.isBucket }) {
+            val n = page(ui(refusal = r)).blocks.filterIsInstance<FreeUpBlock.Note>().first()
+            assertTrue(r.name, n.text.isNotBlank())
+            assertEquals(r.name, 1, n.actions.size)
+        }
+        // Location access and photo access are said as for a drive.
+        assertEquals(FreeUpText.LOCATION_FIRST, page(ui(refusal = FreeUpRefusal.LOCATION_ACCESS_OFF)).blocks.filterIsInstance<FreeUpBlock.Note>().first().text)
+    }
+
+    @Test
+    fun aCheckThatLostTheNetworkOrTheBucketSaysSoAndCanGoOn() {
+        val p = page(ui().copy(check = com.markfoundry.gallery.freeup.FreeUpCheckState(lastEnd = CheckEnd.DESTINATION_GONE)))
+        val n = p.blocks.filterIsInstance<FreeUpBlock.Note>().single()
+        assertTrue(n.text.startsWith("Stopped: the phone left Wi-Fi or your bucket did not answer."))
+        assertEquals(FreeUpAction.GO_ON, n.actions.single().action)
+    }
+
+    @Test
+    fun noWordOfABucketPageHasADashOrAnAmericanSpelling() {
+        val s = aSummary(verified = 5, verifiedBytes = 5, noMatch = FreeUpWhy.entries.associateWith { 1 }, inTrash = 2, inTrashBytes = 2).copy(destination = bucket, copyGone = 2, goneBatches = listOf("m/gone"))
+        val pages = listOf(
+            page(ui(offer = anOffer(kept = KeptReason.entries.associateWith { 1 }).copy(destination = bucket))),
+            page(ui(summary = s)),
+            page(ui(summary = s).copy(confirming = true)),
+            page(ui().copy(check = checking())),
+        ) + FreeUpRefusal.entries.filter { it.isBucket }.map { page(ui(refusal = it)) }
+        val all = pages.flatMap { it.everyText() } + FreeUpWhy.entries.map(BucketText::why) + KeptReason.entries.map { BucketText.keptReason(it, 30) }
+        for (t in all) {
+            assertFalse(t, t.contains('—') || t.contains('–') || t.contains(" - "))
+            assertFalse(t, Regex("""(?i)\b(favorite|color|center|canceled)""").containsMatchIn(t))
+        }
+    }
+
+    @Test
+    fun freedUpSaysTheyAreInTheBucketAndHowToGetOneBackWithNoDriveToOpen() {
+        val records = (1L..3L).map { record(it, target = bucket.target, stamp = bucket.stamp, verifiedAt = 1_799_000_000_000L) }
+        val p = FreedList.page(records, bucket, bucket.name, UTC, US)
+        val s = p.sections.single()
+        assertEquals("In your bucket", s.title)
+        assertTrue(s.onlyCopy.startsWith("They are in your bucket, verified on "))
+        assertTrue(s.onlyCopy.endsWith("To see them on a new phone you need your recovery code."))
+        assertTrue(s.howToGetBack.contains("Cloud library"))
+        // An object's name says nothing to a person, and no drive opens it.
+        assertTrue(s.months.flatMap { it.rows }.all { it.copy.isEmpty() && it.open == null })
+        assertFalse(p.hasDrive)
+        assertEquals(BucketText.FREED_WHAT_IS_LOST, p.whatIsLost)
+        // With a drive's too, the Drives button is there and the drive's section is a drive's.
+        val mixed = FreedList.page(records + record(9), bucket, bucket.name, UTC, US)
+        assertTrue(mixed.hasDrive)
+        assertTrue(mixed.sections.any { it.title.startsWith("On ") })
+    }
+
+    @Test
+    fun theCardSaysWhatIsInTheBucket() {
+        assertEquals("About 18.2 GB is in your bucket. Check it to free the space.", BucketText.cardStatus(null, 0, 0, 18_200_000_000L, US))
+        assertEquals("Checking with your bucket: 212 of 1,240", BucketText.cardStatus(212 to 1_240, 0, 0, 0, US))
+        assertEquals(FreeUpText.cardStatus(null, 5, 0, 0, "", US), BucketText.cardStatus(null, 5, 0, 9, US))
+    }
+
+    @Test
+    fun everyButtonHasItsOwnStableTag() {
+        val tags = FreeUpAction.entries.map { it.tag }
+        assertEquals(tags.size, tags.toSet().size)
+        assertTrue(tags.all { it.startsWith("freeup-") && it.endsWith("-btn") })
+        val kept = FreeUpWhy.entries.map { KeptRow(it, 1, "").tag }
+        assertEquals(kept.size, kept.toSet().size)
+    }
+}

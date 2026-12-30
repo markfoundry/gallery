@@ -8,7 +8,6 @@ import com.markfoundry.gallery.freeup.FreeUpKinds
 import com.markfoundry.gallery.freeup.FreeUpLimits
 import com.markfoundry.gallery.freeup.FreeUpOptions
 import com.markfoundry.gallery.freeup.FreeUpRecord
-import com.markfoundry.gallery.freeup.FreeUpRefusal
 import com.markfoundry.gallery.freeup.FreeUpSummary
 import com.markfoundry.gallery.freeup.MoveEnd
 import com.markfoundry.gallery.freeup.MoveResult
@@ -192,11 +191,12 @@ class FreeUpController(
         val running = state.value.move != null
         // The Choose numbers come from the ledger and the library: the drive is asked only when they cannot be had, or on the Check tap.
         val offer = if (running) state.value.offer else engine.offer(options)
-        val keep = state.value.refusal == FreeUpRefusal.NOT_CONNECTED
+        // What only Try again can see go (a drive unplugged, a bucket offline or its list damaged) stays until it is tapped.
+        val keep = state.value.refusal?.takeIf { it.keptUntilTryAgain }
         val refusal = when {
             running -> state.value.refusal
             offer == null -> engine.refusal()
-            keep -> FreeUpRefusal.NOT_CONNECTED
+            keep != null -> keep
             else -> null
         }
         val summary = engine.summary()
@@ -209,6 +209,7 @@ class FreeUpController(
             keepResult(it, summary).copy(
                 loaded = true,
                 driveName = name,
+                bucket = summary.destination?.isBucket ?: (refusal?.isBucket == true),
                 offer = offer,
                 refusal = refusal,
                 couldNotRead = offer == null && refusal == null,
@@ -527,6 +528,34 @@ class FreeUpController(
     }
 
     /**
+     * "Put them back" for the photos in Trash whose copy was gone from the bucket after their move ([FreeUpSummary.goneBatches]): exactly
+     * those leave Trash again, through the engine, and the page says how many are back.
+     */
+    fun putBackGone() {
+        val s = state.value
+        val batches = s.summary.goneBatches
+        if (batches.isEmpty() || s.busy || s.move != null) return
+        change { it.copy(busy = true, notice = null) }
+        launchSafely("putBackGone") {
+            try {
+                var back = 0
+                var left = 0
+                var busy = false
+                for (batch in batches) {
+                    val r = engine.putBack(forwarding, batch)
+                    back += r.back
+                    left += r.stillInTrash
+                    busy = busy || r.busy
+                }
+                loadQuietly()
+                change { it.copy(notice = BucketText.goneBack(back, left, busy)) }
+            } finally {
+                change { it.copy(busy = false) }
+            }
+        }
+    }
+
+    /**
      * The answer of Android's permission dialog for photo locations (asked from "Allow photo locations"). Granted: ask the engine again,
      * and let go of a result that ended because the access was gone, unless it holds photos in Trash (then it stays, with Put them back,
      * until Done). Not granted: the next button is the phone's settings page.
@@ -594,6 +623,7 @@ class FreeUpController(
             FreeUpAction.CANCEL_MOVE -> cancelMove()
             FreeUpAction.STOP_MOVE -> requestStop()
             FreeUpAction.PUT_BACK -> putBack()
+            FreeUpAction.PUT_BACK_GONE -> putBackGone()
             FreeUpAction.BACK_UP_AGAIN -> backUpAgain()
             FreeUpAction.CHOOSE_AGAIN -> chooseAgain()
             FreeUpAction.SEE_CHECKED -> seeChecked()

@@ -117,7 +117,7 @@ fun FreedScreen(
                         free?.let { Text(FreeUpText.phoneFree(it), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant) }
                     }
                 }
-                item(key = "drives") {
+                if (page.hasDrive) item(key = "drives") {
                     OutlinedButton(onClick = onOpenDrives, modifier = Modifier.fillMaxWidth().testTag(FreeUpAction.DRIVES.tag)) {
                         Text(dotCase(FreeUpText.actionLabel(FreeUpAction.DRIVES)))
                     }

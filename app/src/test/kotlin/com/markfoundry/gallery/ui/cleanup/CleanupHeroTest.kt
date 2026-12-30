@@ -139,14 +139,15 @@ class CleanupHeroTest {
     // ---- the Free up space card (backup2-4) ----
 
     @Test
-    fun theFreeUpCardSaysItNeedsADriveBackupOnlyWhenTheBackupIsReadAndHasNoDrive() {
+    fun theFreeUpCardSaysItNeedsADriveBackupOnlyWhenTheBackupIsReadAndHasNoDestination() {
         val none = BackupConfig()
         val ext = "content://com.android.externalstorage.documents"
         val drive = BackupConfig(treeUri = "$ext/tree/1234-ABCD%3ABackup")
         val onThePhone = BackupConfig(treeUri = "$ext/tree/primary%3ADCIM")
         val bucket = BackupConfig(cloudTarget = "b2:bucket")
         assertEquals("Needs a drive backup first", CleanupOverview.freeUpLine(null, none))
-        assertEquals("a bucket is not a drive", "Needs a drive backup first", CleanupOverview.freeUpLine(null, bucket))
+        // A bucket has Free up space of its own (docs/CLOUD_DELETE.md section 11): the card has its own line, or none.
+        assertNull("a bucket needs no drive", CleanupOverview.freeUpLine(null, bucket))
         assertNull("the backup is not read yet: nothing rather than a line that may change", CleanupOverview.freeUpLine(null, null))
         assertNull("a card is chosen and the card has nothing to say: not our line", CleanupOverview.freeUpLine(null, drive))
         assertEquals("a folder on this phone is refused, and the card says so", "Needs a drive or card, not this phone", CleanupOverview.freeUpLine(null, onThePhone))

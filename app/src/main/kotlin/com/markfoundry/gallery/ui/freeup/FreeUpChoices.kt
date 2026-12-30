@@ -35,6 +35,7 @@ import com.markfoundry.gallery.domain.SizeFormat
 import com.markfoundry.gallery.freeup.FreeUpKinds
 import com.markfoundry.gallery.freeup.FreeUpLimits
 import com.markfoundry.gallery.freeup.FreeUpRecord
+import com.markfoundry.gallery.freeup.FreeUpWhy
 import com.markfoundry.gallery.ui.components.dot.Checkbox
 import com.markfoundry.gallery.ui.components.dot.ModalBottomSheet
 import com.markfoundry.gallery.ui.components.dot.dotCase
@@ -68,7 +69,8 @@ private const val CHOICE_ROWS = 5
 
 /**
  * The five choices of the Choose screen (design 2.1): how old, photos or videos, which folders, and the two things that stay unless
- * the user says otherwise. Every change reads the numbers again; nothing here touches the drive or a photo.
+ * the user says otherwise. Every change reads the numbers again; nothing here touches the drive or a photo. For a bucket the same
+ * choices have 13.2's words: "Older than", and the two switches say "Include" and are off until turned on.
  */
 @Composable
 internal fun ChoicesGroup(ui: FreeUpUi, controller: FreeUpController, onFolders: () -> Unit) {
@@ -79,12 +81,13 @@ internal fun ChoicesGroup(ui: FreeUpUi, controller: FreeUpController, onFolders:
         Column(verticalArrangement = Arrangement.spacedBy(Spacing.groupItemGap)) {
             RowSurface(segmentShape(0, CHOICE_ROWS), Modifier.testTag("freeup-age-pick")) {
                 Column(Modifier.padding(horizontal = Spacing.listItemHorizontal, vertical = Spacing.listItemVertical)) {
-                    Text(FreeUpText.ageTitle(o.effectiveAgeDays), style = MaterialTheme.typography.bodyLarge)
+                    val ageTitle = if (ui.bucket) BucketText.ageTitle(o.effectiveAgeDays) else FreeUpText.ageTitle(o.effectiveAgeDays)
+                    Text(ageTitle, style = MaterialTheme.typography.bodyLarge)
                     SegmentedChoice(
                         labels = ages.map(FreeUpText::ageLabel),
                         selected = ages.indexOf(o.effectiveAgeDays),
                         onSelect = { controller.setAge(ages[it]) },
-                        description = FreeUpText.ageTitle(o.effectiveAgeDays),
+                        description = ageTitle,
                         modifier = Modifier.padding(top = Spacing.s),
                     )
                 }
@@ -109,26 +112,36 @@ internal fun ChoicesGroup(ui: FreeUpUi, controller: FreeUpController, onFolders:
                 modifier = Modifier.testTag("freeup-folders-open-btn"),
                 icon = Icons.Outlined.Folder,
             )
-            KeepRow(FreeUpText.KEEP_FAVORITES, FreeUpText.KEEP_FAVORITES_BODY, !o.includeFavourites, segmentShape(3, CHOICE_ROWS), "freeup-keep-favorites-switch") {
-                controller.setIncludeFavourites(!it)
-            }
-            KeepRow(FreeUpText.KEEP_PRIVATE, FreeUpText.KEEP_PRIVATE_BODY, !o.includePrivate, segmentShape(4, CHOICE_ROWS), "freeup-keep-private-switch") {
-                controller.setIncludePrivate(!it)
+            if (ui.bucket) {
+                KeepRow(BucketText.INCLUDE_FAVOURITES, BucketText.INCLUDE_FAVOURITES_BODY, o.includeFavourites, segmentShape(3, CHOICE_ROWS), "freeup-include-favourites-switch") {
+                    controller.setIncludeFavourites(it)
+                }
+                KeepRow(BucketText.INCLUDE_PRIVATE, BucketText.INCLUDE_PRIVATE_BODY, o.includePrivate, segmentShape(4, CHOICE_ROWS), "freeup-include-private-switch") {
+                    controller.setIncludePrivate(it)
+                }
+            } else {
+                KeepRow(FreeUpText.KEEP_FAVORITES, FreeUpText.KEEP_FAVORITES_BODY, !o.includeFavourites, segmentShape(3, CHOICE_ROWS), "freeup-keep-favorites-switch") {
+                    controller.setIncludeFavourites(!it)
+                }
+                KeepRow(FreeUpText.KEEP_PRIVATE, FreeUpText.KEEP_PRIVATE_BODY, !o.includePrivate, segmentShape(4, CHOICE_ROWS), "freeup-keep-private-switch") {
+                    controller.setIncludePrivate(!it)
+                }
             }
         }
     }
 }
 
+/** A switch row: [on] is what the switch shows (keep for a drive, include for a bucket). */
 @Composable
-private fun KeepRow(title: String, body: String, keep: Boolean, shape: androidx.compose.ui.graphics.Shape, tag: String, onChange: (Boolean) -> Unit) {
+private fun KeepRow(title: String, body: String, on: Boolean, shape: androidx.compose.ui.graphics.Shape, tag: String, onChange: (Boolean) -> Unit) {
     RowSurface(
         shape,
         Modifier.testTag(tag),
-        onClick = { onChange(!keep) },
+        onClick = { onChange(!on) },
         role = Role.Switch,
-        semantics = { toggleableState = ToggleableState(keep) },
+        semantics = { toggleableState = ToggleableState(on) },
     ) {
-        RowContent(title = title, supporting = body) { SettingSwitch(keep, enabled = true, onChange = null) }
+        RowContent(title = title, supporting = body) { SettingSwitch(on, enabled = true, onChange = null) }
     }
 }
 
@@ -170,20 +183,31 @@ internal fun FreeUpFoldersSheet(folders: List<FolderChoice>, chosen: Set<String>
     }
 }
 
-/** "Show them": the photos whose copy did not match, each with the reason, and Back up again when that can fix it. */
+/**
+ * "Show them": the photos whose copy did not match, each with the reason, and Back up again when that can fix it. For a bucket, the
+ * photos its check kept, with 13.2's words, and [only] one reason when a kept row opened it.
+ */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-internal fun NoMatchSheet(controller: FreeUpController, drive: String, canBackUpAgain: Boolean, onBackUpAgain: () -> Unit, onDismiss: () -> Unit) {
+internal fun NoMatchSheet(
+    controller: FreeUpController,
+    drive: String,
+    canBackUpAgain: Boolean,
+    onBackUpAgain: () -> Unit,
+    onDismiss: () -> Unit,
+    bucket: Boolean = false,
+    only: FreeUpWhy? = null,
+) {
     val read by produceState<ListRead?>(null) { value = ListRead(controller.noMatches()) }
-    val rows = read?.rows
+    val rows = read?.rows?.filter { only == null || it.why == only }
     ModalBottomSheet(onDismissRequest = onDismiss) {
         Text(
-            FreeUpText.NO_MATCH_TITLE,
+            if (bucket) BucketText.KEPT_TITLE else FreeUpText.NO_MATCH_TITLE,
             style = MaterialTheme.typography.titleLarge,
             modifier = Modifier.padding(horizontal = Spacing.screenMargin, vertical = Spacing.s),
         )
         Text(
-            FreeUpText.NO_MATCH_BODY,
+            if (bucket) BucketText.KEPT_BODY else FreeUpText.NO_MATCH_BODY,
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.padding(horizontal = Spacing.screenMargin),
@@ -200,7 +224,7 @@ internal fun NoMatchSheet(controller: FreeUpController, drive: String, canBackUp
             items(rows.orEmpty(), key = { it.storeKey }) { r ->
                 Column(Modifier.fillMaxWidth().heightIn(min = Spacing.touchTarget).padding(horizontal = Spacing.screenMargin, vertical = Spacing.xs)) {
                     Text(r.name, style = MaterialTheme.typography.bodyLarge)
-                    Text(r.why?.let { FreeUpText.why(it, drive) }.orEmpty(), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(r.why?.let { if (bucket) BucketText.why(it) else FreeUpText.why(it, drive) }.orEmpty(), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
         }

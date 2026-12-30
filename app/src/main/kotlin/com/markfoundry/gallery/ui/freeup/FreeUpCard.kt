@@ -45,13 +45,18 @@ internal fun rememberFreeUpCardStatus(enabled: Boolean = true, engine: FreeUpEng
     }
     return rememberUpdatedState(
         facts?.let { f ->
-            FreeUpText.cardStatus(
-                checking = if (check.active && check.total > 0) check.done to check.total else null,
-                checkedBytes = f.summary.verifiedBytes,
-                inTrashBytes = f.summary.inTrashBytes,
-                offerBytes = f.offer?.bytes ?: 0L,
-                drive = f.offer?.destination?.name ?: f.summary.destination?.name.orEmpty(),
-            )
+            val checking = if (check.active && check.total > 0) check.done to check.total else null
+            if ((f.offer?.destination ?: f.summary.destination)?.isBucket == true) {
+                BucketText.cardStatus(checking, f.summary.verifiedBytes, f.summary.inTrashBytes, f.offer?.bytes ?: 0L)
+            } else {
+                FreeUpText.cardStatus(
+                    checking = checking,
+                    checkedBytes = f.summary.verifiedBytes,
+                    inTrashBytes = f.summary.inTrashBytes,
+                    offerBytes = f.offer?.bytes ?: 0L,
+                    drive = f.offer?.destination?.name ?: f.summary.destination?.name.orEmpty(),
+                )
+            }
         },
     )
 }

@@ -1,0 +1,100 @@
+package com.markfoundry.gallery.ui.freeup
+
+import com.markfoundry.gallery.freeup.CheckEnd
+import com.markfoundry.gallery.freeup.FreeUpCheckState
+import com.markfoundry.gallery.freeup.FreeUpDestination
+import com.markfoundry.gallery.freeup.FreeUpRefusal
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/** What the screens do for a bucket, with an engine that only records: its words, the refusals Try again clears, and the gone put back. */
+class BucketControllerTest {
+    private val bucket = FreeUpDestination(target = "cloud:s3.example.invalid/photos/", stamp = "repo:" + "ab".repeat(32), treeUri = "", name = "Holiday bucket", volumeId = "")
+    private val engine = FakeFreeUpEngine().apply {
+        offerAnswer = anOffer().copy(destination = bucket)
+        summaryAnswer = aSummary().copy(destination = bucket)
+    }
+    private val c = controller(engine)
+
+    @Test
+    fun aBucketDestinationGivesTheBucketsPagesAndADriveDoesNot() {
+        c.open()
+        waitFor("the first read") { c.ui.value.loaded }
+        assertTrue(c.ui.value.bucket)
+        val drive = controller(FakeFreeUpEngine())
+        drive.open()
+        waitFor("the drive's read") { drive.ui.value.loaded }
+        assertFalse(drive.ui.value.bucket)
+        // A bucket that cannot be used has no destination: its refusal says it is a bucket's.
+        val refused = FakeFreeUpEngine().apply {
+            offerAnswer = null
+            refusalAnswer = FreeUpRefusal.BUCKET_NO_CONSENT
+            summaryAnswer = aSummary().copy(destination = null)
+        }
+        val r = controller(refused)
+        r.open()
+        waitFor("the refusal") { r.ui.value.refusal == FreeUpRefusal.BUCKET_NO_CONSENT }
+        assertTrue(r.ui.value.bucket)
+    }
+
+    @Test
+    fun offlineStaysUntilTryAgainFindsItGone() {
+        c.open()
+        waitFor("the first read") { c.ui.value.loaded }
+        engine.refusalAnswer = FreeUpRefusal.BUCKET_OFFLINE
+        c.check()
+        waitFor("the refusal") { c.ui.value.refusal == FreeUpRefusal.BUCKET_OFFLINE }
+        assertEquals(0, engine.count("startCheck"))
+        // A read of the numbers cannot see Wi-Fi come back: the page stays as it is.
+        c.refresh()
+        Thread.sleep(50)
+        assertEquals(FreeUpRefusal.BUCKET_OFFLINE, c.ui.value.refusal)
+        engine.refusalAnswer = null
+        c.perform(FreeUpAction.TRY_AGAIN)
+        waitFor("Try again") { c.ui.value.refusal == null && !c.ui.value.busy }
+        assertEquals(FreeUpStep.CHOOSE, c.step)
+    }
+
+    @Test
+    fun aListFoundDamagedByTheCheckIsSaidAndStays() {
+        c.open()
+        waitFor("the first read") { c.ui.value.loaded }
+        engine.check.value = checking()
+        engine.check.value = FreeUpCheckState(lastEnd = CheckEnd.REFUSED, refusal = FreeUpRefusal.BUCKET_LIST_DAMAGED)
+        waitFor("the refusal") { c.ui.value.refusal == FreeUpRefusal.BUCKET_LIST_DAMAGED }
+        // The refresh after the check does not take it away.
+        Thread.sleep(100)
+        assertEquals(FreeUpRefusal.BUCKET_LIST_DAMAGED, c.ui.value.refusal)
+        assertEquals(FreeUpStep.BLOCKED, c.step)
+        assertEquals("Free up space is paused: part of your backup's list cannot be read.", FreeUpPages.of(c.ui.value, US, UTC).blocks.filterIsInstance<FreeUpBlock.Note>().first().text)
+    }
+
+    @Test
+    fun putThemBackForTheGoneTakesExactlyTheirBatchesAndSaysHowMany() {
+        engine.summaryAnswer = aSummary(inTrash = 5, inTrashBytes = 5).copy(destination = bucket, copyGone = 2, goneBatches = listOf("m1/gone", "m2/gone"))
+        c.open()
+        waitFor("the first read") { c.ui.value.loaded }
+        engine.putBackAnswer = 1
+        engine.onPutBack = { engine.summaryAnswer = aSummary(inTrash = 3, inTrashBytes = 3).copy(destination = bucket) }
+        assertTrue(c.perform(FreeUpAction.PUT_BACK_GONE))
+        waitFor("the put back") { c.ui.value.notice != null && !c.ui.value.busy }
+        assertEquals(listOf("putBack:m1/gone", "putBack:m2/gone"), engine.calls.filter { it.startsWith("putBack") })
+        assertEquals("2 are back on this phone.", c.ui.value.notice)
+        assertEquals(0, c.ui.value.summary.copyGone)
+        // Nothing gone any more: a tap does nothing.
+        c.putBackGone()
+        Thread.sleep(50)
+        assertEquals(2, engine.calls.count { it.startsWith("putBack") })
+        assertNull(c.ui.value.result)
+    }
+
+    @Test
+    fun theGonePutBackSaysWhatIsStillInTrash() {
+        assertEquals("1 put back. 1 is still in Trash: tap again, or Restore it in Trash.", BucketText.goneBack(1, 1, false, US))
+        assertEquals("Free up space is busy. Try again in a moment.", BucketText.goneBack(0, 0, true, US))
+        assertEquals("1 is back on this phone.", BucketText.goneBack(1, 0, false, US))
+    }
+}

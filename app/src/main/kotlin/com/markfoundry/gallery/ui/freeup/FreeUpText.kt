@@ -232,6 +232,7 @@ object FreeUpText {
         FreeUpAction.CONFIRM_MOVE -> "Move to Trash"
         FreeUpAction.CANCEL_MOVE -> "Cancel"
         FreeUpAction.PUT_BACK -> "Put them back"
+        FreeUpAction.PUT_BACK_GONE -> if (count == 1) "Put it back" else "Put them back"
         FreeUpAction.OPEN_TRASH -> "Open Trash"
         FreeUpAction.BACK_UP_AGAIN -> "Back up again"
         FreeUpAction.SHOW_THEM -> "Show them"
@@ -323,6 +324,15 @@ object FreeUpText {
         return "$sends ${Trash.RETENTION_DAYS} days and you can put ${if (one) "it" else "them"} back. When Trash is emptied, ${drive(drive)} holds the only copy. Keep it safe."
     }
 
+    /** What the move takes that a person may not expect, from the choices of the check ([checkedWith] null: not known in this process). */
+    internal fun includes(checkedWith: FreeUpOptions?): String? = when {
+        checkedWith == null -> "Favourites and photos in private folders are moved too if you chose to check them."
+        checkedWith.includeFavourites && checkedWith.includePrivate -> "This includes favourites and photos in private folders."
+        checkedWith.includeFavourites -> "This includes favourites."
+        checkedWith.includePrivate -> "This includes photos in private folders."
+        else -> null
+    }
+
     fun checkedUntil(untilMs: Long, zone: ZoneId = ZoneId.systemDefault(), locale: Locale = Locale.getDefault()): String =
         "Checked until ${day(untilMs / 1000, zone, locale)}, ${time(untilMs, zone, locale)}. After that, check them again before moving."
 
@@ -334,13 +344,7 @@ object FreeUpText {
      */
     fun moveBody(drive: String, checkedWith: FreeUpOptions? = null): String {
         val d = drive(drive)
-        val includes = when {
-            checkedWith == null -> "Favourites and photos in private folders are moved too if you chose to check them."
-            checkedWith.includeFavourites && checkedWith.includePrivate -> "This includes favourites and photos in private folders."
-            checkedWith.includeFavourites -> "This includes favourites."
-            checkedWith.includePrivate -> "This includes photos in private folders."
-            else -> null
-        }
+        val includes = includes(checkedWith)
         // Three short paragraphs: what happens and how to undo it, what it costs, then what was checked.
         return listOf(
             "They go to Trash for ${Trash.RETENTION_DAYS} days. Until Trash is emptied you can put them back.",

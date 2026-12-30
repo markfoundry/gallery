@@ -1,12 +1,16 @@
 package com.markfoundry.gallery.ui.freeup
 
 import com.markfoundry.gallery.domain.SizeFormat
+import com.markfoundry.gallery.domain.Trash
 import com.markfoundry.gallery.freeup.BucketCopies
 import com.markfoundry.gallery.freeup.CheckEnd
+import com.markfoundry.gallery.freeup.FreeUpOptions
 import com.markfoundry.gallery.freeup.FreeUpRefusal
 import com.markfoundry.gallery.freeup.FreeUpWhy
 import com.markfoundry.gallery.freeup.KeptReason
 import com.markfoundry.gallery.freeup.MoveEnd
+import com.markfoundry.gallery.freeup.MoveResult
+import java.time.ZoneId
 import java.util.Locale
 
 /**
@@ -121,9 +125,19 @@ object BucketText {
 
     const val NOTHING_VERIFIED = "No item could be verified in your bucket, so nothing can be moved."
 
-    fun moveBody(): String =
-        "They leave this phone and stay in your backup. Android keeps them in Trash for 30 days, and Put them back brings them back. " +
-            "Your bucket is looked at again just before and after each batch of 200."
+    /** The confirm: where they go and how to undo it, where they stay, then what was checked ([checkedWith] as for a drive). */
+    fun moveBody(checkedWith: FreeUpOptions? = null): String = listOf(
+        "They go to Trash for ${Trash.RETENTION_DAYS} days. Until Trash is emptied you can put them back.",
+        "They stay in your backup. $RECOVERY_CODE",
+        listOfNotNull("Each one was verified in your bucket, and your bucket is looked at again just before and after each batch.", FreeUpText.includes(checkedWith)).joinToString(" "),
+    ).joinToString("\n\n")
+
+    /** The counts of what a move left alone, as a drive's ([FreeUpText.leftLines]), with a bucket's words for a copy gone at the last look. */
+    fun leftLines(r: MoveResult, locale: Locale = Locale.getDefault()): List<String> = buildList {
+        addAll(FreeUpText.leftLines(r.copy(copyMissing = 0), "", locale))
+        val n = r.copyMissing
+        if (n > 0) add("${n(n, locale)} ${if (n == 1) "was" else "were"} not in your bucket as checked at the last look and ${if (n == 1) "stays" else "stay"} on this phone.")
+    }
 
     // ---- 4. Done ----
 
@@ -137,12 +151,60 @@ object BucketText {
             "${n(count, locale)} of these are no longer in your bucket as they were checked, so they have no copy there now. Put them back on this phone."
         }
 
+    /** What "Put them back" for the photos whose copy was gone did: how many are back, and what is still in Trash. */
+    fun goneBack(back: Int, left: Int, busy: Boolean, locale: Locale = Locale.getDefault()): String = when {
+        busy -> "Free up space is busy. Try again in a moment."
+        left > 0 -> "${n(back, locale)} put back. ${n(left, locale)} ${if (left == 1) "is" else "are"} still in Trash: tap again, or Restore ${if (left == 1) "it" else "them"} in Trash."
+        back == 1 -> "1 is back on this phone."
+        else -> "${n(back, locale)} are back on this phone."
+    }
+
     /** How a move that ended on the bucket's account reads; null for the ends a drive and a bucket share. */
     fun moveEnded(end: MoveEnd): String? = when (end) {
         MoveEnd.DESTINATION_GONE -> "Your bucket could not be reached over Wi-Fi just now, so nothing more was moved."
         MoveEnd.DESTINATION_CHANGED -> "Your bucket cannot be checked now, so nothing was moved. Check again to see why."
         else -> null
     }
+
+    // ---- The list of what was kept ("Show them") ----
+
+    const val KEPT_TITLE = "Kept on this phone"
+
+    /** A kept row's button words ("Show them" says the same of the whole list). */
+    const val KEPT_OPEN = "Show"
+    const val KEPT_BODY = "These stay on this phone. Free up space moves only what it verified in your bucket."
+
+    // ---- The Cleanup card ----
+
+    /** The card's line for a bucket: a drive's, but for the check and for what can be checked. */
+    fun cardStatus(checking: Pair<Int, Int>?, checkedBytes: Long, inTrashBytes: Long, offerBytes: Long, locale: Locale = Locale.getDefault()): String? = when {
+        checking != null -> "Checking with your bucket: ${n(checking.first, locale)} of ${n(checking.second, locale)}"
+        checkedBytes <= 0 && inTrashBytes <= 0 && offerBytes > 0 -> "About ${SizeFormat.bytes(offerBytes, locale)} is in your bucket. Check it to free the space."
+        else -> FreeUpText.cardStatus(null, checkedBytes, inTrashBytes, 0L, "", locale)
+    }
+
+    // ---- Freed up ----
+
+    const val FREED_SECTION = "In your bucket"
+
+    /** Where the photos freed against a bucket are: in it, as last verified, and what a new phone needs. */
+    fun freedOnlyCopy(checked: LongRange?, zone: ZoneId = ZoneId.systemDefault(), locale: Locale = Locale.getDefault()): String {
+        val first = checked?.let { FreeUpText.dayYear(it.first / 1000, zone, locale) }
+        val last = checked?.let { FreeUpText.dayYear(it.last / 1000, zone, locale) }
+        val on = when {
+            first == null -> ""
+            first == last -> ", verified on $first"
+            else -> ", verified between $first and $last"
+        }
+        return "They are in your bucket$on. $RECOVERY_CODE"
+    }
+
+    const val FREED_HOW_TO_GET_BACK =
+        "A photo still in Trash comes back with Restore in Trash. A photo already emptied from Trash comes back from the Cloud library: pick it and use Restore."
+
+    const val FREED_WHAT_IS_LOST =
+        "A restored photo goes back to the folder it came from as a new item. The picture, and the date and place saved inside the file, are the same. " +
+            "It is not in its old albums, has no tags and is not a favourite."
 
     // ---- Refusals before anything starts ----
 

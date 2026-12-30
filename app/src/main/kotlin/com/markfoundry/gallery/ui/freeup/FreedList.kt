@@ -35,8 +35,11 @@ data class FreedSection(
     val months: List<FreedMonth>,
 )
 
-/** What Freed up draws: the total, and one section for each drive the freed photos were backed up to. */
-data class FreedPage(val headline: String, val whatIsLost: String, val sections: List<FreedSection>)
+/**
+ * What Freed up draws: the total, and one section for each drive (or bucket) the freed photos were backed up to. [hasDrive]: some were
+ * freed against a drive, so the way to the Drives browser is shown.
+ */
+data class FreedPage(val headline: String, val whatIsLost: String, val sections: List<FreedSection>, val hasDrive: Boolean = true)
 
 /** The Freed up list (design 2.3, screen 6): what left this phone, by drive and month, from the free-up store's own record. */
 object FreedList {
@@ -69,6 +72,7 @@ object FreedList {
         )
         val sections = groups.map { items ->
             val current = isCurrent(items.first(), destination)
+            if (isBucket(items.first())) return@map bucketSection(items, current, zone, locale)
             // The drive's name as the backup showed it when these were checked (their own record); a record from before names none, and
             // then only the drive that is the backup drive now is named, by its name now, and any other is "the drive they were backed up to".
             val name = nameOf(items) ?: driveName.takeIf { current }
@@ -81,8 +85,26 @@ object FreedList {
                 months = months(items, zone, locale, name),
             )
         }
-        return FreedPage(FreeUpText.freedHeadline(freed.size, freed.sumOf { it.sizeBytes }, locale), FreeUpText.FREED_WHAT_IS_LOST, sections)
+        // What a copy brought back is not, said for the kind of the first section (the one it is drawn under).
+        val lost = if (groups.firstOrNull()?.first()?.let(::isBucket) == true) BucketText.FREED_WHAT_IS_LOST else FreeUpText.FREED_WHAT_IS_LOST
+        return FreedPage(FreeUpText.freedHeadline(freed.size, freed.sumOf { it.sizeBytes }, locale), lost, sections, hasDrive = groups.any { !isBucket(it.first()) })
     }
+
+    /** Whether [r] was freed against a bucket (its target is a cloud one). */
+    fun isBucket(r: FreeUpRecord): Boolean = r.target.startsWith(FreeUpDestination.BUCKET_PREFIX)
+
+    /**
+     * A bucket's part of Freed up: where they are and how to get one back (the Cloud library's Restore). Its rows name no copy: an object's
+     * name in the bucket says nothing to a person, and no drive opens it.
+     */
+    private fun bucketSection(items: List<FreeUpRecord>, current: Boolean, zone: ZoneId, locale: Locale): FreedSection = FreedSection(
+        current = current,
+        title = BucketText.FREED_SECTION,
+        line = FreeUpText.monthLine(items.size, items.sumOf { it.sizeBytes }, locale),
+        onlyCopy = BucketText.freedOnlyCopy(checked(items), zone, locale),
+        howToGetBack = BucketText.FREED_HOW_TO_GET_BACK,
+        months = months(items, zone, locale).map { m -> m.copy(rows = m.rows.map { it.copy(copy = "", open = null) }) },
+    )
 
     /** The backup tree a record's target names (`saf:<tree>`), or null for a target this screen cannot open. */
     fun treeOf(r: FreeUpRecord): String? = r.target.removePrefix(SAF).takeIf { r.target.startsWith(SAF) && it.isNotEmpty() }
