@@ -1,0 +1,167 @@
+@file:OptIn(com.markfoundry.sealedbucket.backup.cloud.SealedBucketInternal::class)
+
+package com.markfoundry.gallery.backup.selected
+
+import com.markfoundry.gallery.backup.BackupNotices
+import com.markfoundry.gallery.data.MediaItem
+import com.markfoundry.gallery.domain.BackupConfig
+import com.markfoundry.gallery.domain.BackupSelection
+import com.markfoundry.gallery.testItem
+import com.markfoundry.sealedbucket.backup.BackupControl
+import com.markfoundry.sealedbucket.backup.BackupEnd
+import com.markfoundry.sealedbucket.backup.BackupEngine
+import com.markfoundry.sealedbucket.backup.BackupLedger
+import com.markfoundry.sealedbucket.backup.BackupProgress
+import com.markfoundry.sealedbucket.backup.BackupResult
+import com.markfoundry.sealedbucket.backup.MemoryLedger
+import com.markfoundry.sealedbucket.backup.MemoryPhone
+import com.markfoundry.sealedbucket.backup.SourceReader
+import com.markfoundry.sealedbucket.backup.cloud.CloudRig
+import com.markfoundry.sealedbucket.backup.cloud.library.Link
+import com.markfoundry.sealedbucket.domain.BackupArrangement
+import com.markfoundry.sealedbucket.domain.BackupSource
+import com.markfoundry.sealedbucket.net.FakeS3Server.Fault
+import java.io.File
+import java.time.ZoneId
+import java.util.Locale
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+
+/**
+ * "Back up" of a selection to a bucket, end to end over the fake S3 server: the ask ([SelectedAsk]), the set ([FileSelectedStore]), the run
+ * ([SelectedRun]) and the engine and target every album run uses. Seven chosen of twelve in the Camera folder, two of them in the bucket already
+ * and one the bucket refuses.
+ */
+class SelectedCloudTest {
+    @get:Rule val tmp = TemporaryFolder()
+
+    private val rig by lazy { CloudRig(tmp.newFolder()).also { it.writeRepo() } }
+    private val phone = MemoryPhone()
+    private val reader = SourceReader { s -> synchronized(phone) { phone.open(s) } }
+    private val ledger = MemoryLedger()
+    private var clock = 1_800_000_000_000L
+    private val store by lazy { FileSelectedStore(File(tmp.root, "selected.log")) }
+    private val library: List<MediaItem> = (1L..12L).map { id -> testItem(id, sizeBytes = 2_000 + 37 * id).also { phone.put(id, ByteArray(2_000 + 37 * id.toInt()) { (it * 7 + id).toByte() }) } }
+    private val config by lazy { BackupConfig(cloudTarget = rig.targetId, destName = "bucket") }
+
+    @After
+    fun stop() = rig.close()
+
+    private fun engine(l: BackupLedger = ledger) = BackupEngine(rig.target(), l, reader, BackupArrangement.BY_DATE, ZoneId.of("UTC")) { clock++ }
+
+    private fun sourceOf(id: Long): BackupSource = BackupSelection.explicit(library, setOf(id)).single()
+
+    private fun inBucket(id: Long): Boolean = ("o/" + rig.idOf(sourceOf(id))) in rig.server.objects.keys
+
+    private fun ask(ids: List<Long>, link: Link = Link.UNMETERED, mobileData: Boolean? = null): AskPlan {
+        val facts = AskFacts(
+            config = config, library = library, covered = { false }, records = ledger.records(rig.targetId), skipped = ledger.skipped(rig.targetId),
+            link = link, restoring = false, vaultImport = false, runGoing = false,
+        )
+        return SelectedAsk.plan(ids.map { id -> library.first { it.id == id } }, facts, mobileData)
+    }
+
+    private fun accept(id: String, go: AskPlan.Go) = assertTrue(store.add(SelectedRequest(id, rig.targetId, go.sorted.items.size, go.sorted.already.size, go.mobileData, clock), go.sorted.items))
+
+    private val seen = ArrayList<BackupProgress>()
+
+    private fun run(): BackupResult? {
+        val picked = SelectedRun.of(store, rig.targetId, mobileDataOnly = false)
+        if (picked.isEmpty()) return null
+        val sources = picked.sources(library, null, ledger)
+        if (sources.isEmpty()) return null
+        seen.clear()
+        val target = rig.target()
+        val result = BackupEngine(target, picked.ledger(ledger), reader, BackupArrangement.BY_DATE, ZoneId.of("UTC")) { clock++ }.run(sources, BackupControl(progress = { seen += it }))
+        picked.ended(result, target::isThere)
+        return result
+    }
+
+    @Test
+    fun sevenChosenTwoThereAlreadyOneRefusedByTheBucket() {
+        // Two of the seven went up in an earlier run.
+        assertEquals(2, engine().run(BackupSelection.explicit(library, setOf(2L, 3L))).copied)
+        val chosen = listOf(1L, 2L, 3L, 4L, 5L, 6L, 7L)
+        val go = ask(chosen) as AskPlan.Go
+        assertEquals(listOf(2L, 3L), go.sorted.already)
+        assertEquals("Backing up 5 photos. 2 were already backed up.", SelectedText.started(go, Locale.UK))
+        accept("r1", go)
+        // The bucket answers 500 to every write of one file.
+        val refusedKey = "o/" + rig.idOf(sourceOf(5))
+        var refusing = true
+        rig.server.inject(times = 1_000, fault = Fault.Status(500, "InternalError")) { refusing && it.method != "GET" && it.method != "HEAD" && it.key == refusedKey }
+
+        val r = run()!!
+        assertEquals(BackupEnd.Complete, r.end)
+        assertEquals(4, r.copied)
+        assertEquals(1, r.failed)
+        assertEquals(0, r.alreadyThere)
+
+        // The ledger: the two from before and the four of this run, under the keys an album run uses; nothing for the failed file or the rest of the album.
+        assertEquals(listOf(1L, 2L, 3L, 4L, 6L, 7L).map { sourceOf(it).key }.toSet(), ledger.records(rig.targetId).keys)
+        for (id in listOf(1L, 4L, 6L, 7L)) assertEquals("o/" + rig.idOf(sourceOf(id)), ledger.records(rig.targetId).getValue(sourceOf(id).key).destPath)
+
+        // The bucket: six originals, and the index lists exactly those six.
+        assertEquals(listOf(1L, 2L, 3L, 4L, 6L, 7L).map { rig.idOf(sourceOf(it)) }.sorted(), rig.indexEntries().map { it.id }.sorted())
+        assertEquals("the run's entries reached a segment in the bucket", rig.indexEntries().map { it.id }.sorted(), rig.segmentEntries().map { it.id }.distinct().sorted())
+        assertEquals(6, rig.server.objects.keys.count { it.startsWith("o/") })
+        assertFalse("the refused file is not in the bucket", inBucket(5))
+        for (other in 8L..12L) assertFalse("a file of the album that was not chosen stayed on the phone only", inBucket(other))
+        assertTrue("and was never opened", phone.opens.none { it >= 8L })
+
+        // The notification counts the files of the selection, as for any run: N of M, no name.
+        val last = BackupNotices.of(seen.last(), Locale.UK)
+        assertEquals(5, last.total)
+        assertEquals(5, last.done)
+        assertTrue(last.text, last.text.startsWith("5 of 5 files"))
+        assertEquals((1..5).toList(), seen.map { it.done }.distinct())
+        for (item in library) assertFalse(item.name in last.title + last.text)
+
+        // The set: four gone from it, the failed one kept with its reason.
+        val p = store.set.value.progress("r1")!!
+        assertEquals(4, p.done)
+        assertEquals(2, p.request.already)
+        assertEquals(mapOf(5L to SelectedFailure.NOT_COPIED), p.failed)
+        assertEquals("1 selected item was not backed up: 1 could not be copied", SelectedText.card(store.set.value, rig.targetId, running = false, queued = false, locale = Locale.UK)!!.line)
+        assertNull("nothing runs again until Retry", run())
+
+        // Retry once the bucket takes it.
+        refusing = false
+        store.retry(rig.targetId)
+        val again = run()!!
+        assertEquals(1, again.copied)
+        assertTrue(inBucket(5))
+        assertTrue(store.set.value.rows.isEmpty())
+        assertEquals(5, store.set.value.progress("r1")!!.done)
+        assertEquals(7, ledger.records(rig.targetId).size)
+        assertEquals(7, rig.server.objects.keys.count { it.startsWith("o/") })
+    }
+
+    @Test
+    fun anAlbumRunAfterTheSelectionUploadsOnlyWhatIsLeft() {
+        accept("r1", ask(listOf(1L, 2L, 3L)) as AskPlan.Go)
+        assertEquals(3, run()!!.copied)
+        val album = engine().run(BackupSelection.sources(library, BackupSelection.DEFAULT_ALBUMS))
+        assertEquals(9, album.copied)
+        assertEquals(0, album.alreadyThere + album.duplicates)
+        assertEquals(12, rig.server.objects.keys.count { it.startsWith("o/") })
+    }
+
+    @Test
+    fun onMobileDataTheQuestionIsAskedBeforeAnythingIsSentOrKept() {
+        val asked = ask(listOf(1L, 2L), link = Link.METERED)
+        assertTrue(asked is AskPlan.MobileData)
+        assertTrue(store.set.value.requests.isEmpty())
+        assertEquals(0, rig.server.requests.size)
+        val go = ask(listOf(1L, 2L), link = Link.METERED, mobileData = true) as AskPlan.Go
+        assertTrue(go.mobileData)
+        accept("r1", go)
+        assertEquals(listOf(1L, 2L), store.set.value.pendingIds(rig.targetId, mobileDataOnly = true))
+    }
+}
