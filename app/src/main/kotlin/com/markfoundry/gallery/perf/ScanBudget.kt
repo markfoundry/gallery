@@ -52,7 +52,7 @@ data class DeviceState(
     val memory: MemoryPressure = MemoryPressure.NONE,
     /** The same reading as light work is judged ([MemoryRule.LIGHT]): swap never counts. */
     val lightMemory: MemoryPressure = MemoryPressure.NONE,
-    /** Swap is nearly full and the available memory is under three critical lines ([MemoryPolicy.swapSqueezed]): uploads take fewer at once, they are not paused. */
+    /** Swap is over 90% and the available memory is under two critical lines ([MemoryPolicy.swapSqueezed]): uploads take fewer at once, they are not paused. */
     val swapSqueezed: Boolean = false,
     val batterySaver: Boolean = false,
     val batteryPercent: Int = 100,

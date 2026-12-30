@@ -977,7 +977,7 @@ pacer says which: the engine is told only the kind of the pause (`BackupControl.
 reason (13.15). Every backup run is unattended, so a pause always ends it. **Memory is judged for light work** (docs/EFFICIENCY.md): a pause for memory
 is only the system's own signals (its low-memory flag, less than the critical line available, a trim of RUNNING_LOW or worse), and it ends at 1.5 times the
 line twice in a row, whatever the swap is. A phone that sits at 90 to 99% swap all day (RAM Plus) is not paused for it, and a run is not deferred for
-it: while swap is over 85% with less than three times the line available, **one upload at a time** runs (`BackupControl.uploadsAllowed`: the files in
+it: while swap is over 90% with less than twice the line available (1,560 MB on the S24: its line is 780 MB; over 85% with less than three times the line until 30 Dec, which cost that phone a third of its speed with nothing short, docs/EFFICIENCY.md), **one upload at a time** runs (`BackupControl.uploadsAllowed`: the files in
 flight finish, none starts above the limit). The limit goes down at once and goes up only where the pacer was asked, at the start and right after a
 file's end for which it said to go on, so a rise starts a file only after a pause check, except a twin's give-back (13.14: a file that waited for the twin with its hash frees its slot with no file end and no check), and the approval at the start is the deferral check taken before the library was read, not a check at the moment of the first start; the usual count is back at the end of the next file
 after the swap pressure ends. A memory that cannot be read keeps the narrowing. A real shortage (memory only) is not left until a file ends: the engine

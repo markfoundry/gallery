@@ -49,9 +49,12 @@ nothing about it. A Samsung with RAM Plus sits at 90 to 99% swap all day, and wi
 backup for hours (the S24's log: `pause: why=memory ... availMb=1482 thresholdMb=390 lineMb=780 swapUsedPct=94 systemLow=no`, and the
 same numbers deferring every start). For Backup only the system's own signals stop it: its flag, available memory under the line,
 a trim of RUNNING_LOW or worse; the swap clauses are left out of both rows above, and the doubled recovery line is gone (it goes on
-at 1.5 times the line twice in a row, whatever the swap). Swap that would have counted for a scan (over 85% with available under
-three times the line, `MemoryPolicy.swapSqueezed`) only narrows the uploads to one at a time (`PacerPause.uploadsAllowed`, asked
-before each file starts through `BackupControl.uploadsAllowed`). The narrowing is made at once and lifted only where the pacer was asked: at the end of
+at 1.5 times the line twice in a row, whatever the swap). Swap that would have paused a scan (over 90% with available under
+twice the line, `MemoryPolicy.swapSqueezed`: 1,560 MB on the S24, whose line is 780 MB) only narrows the uploads to one at a time
+(`PacerPause.uploadsAllowed`, asked before each file starts through `BackupControl.uploadsAllowed`). The scan rule's wider band (over 85%
+with under three times the line) narrowed them too until 30 Dec: that day the S24 sat at 83 to 89% swap with 1.5 to 2.0 GB available,
+the limit flipped between 3 and 1 around the 85% line and was 1 about 65% of the time, and one upload measured 1.46 MB/s against
+about 2.2 MB/s for two or three, with nothing stopped or killed for memory. In that band the uploads now keep the usual count. The narrowing is made at once and lifted only where the pacer was asked: at the end of
 the next file that finished with the pacer saying to go on, so a lifted limit starts a file only after a pause check (heat, battery, memory), except a twin's give-back (a file that waited for the twin with its hash frees its slot with no file end and no check). The approval at the start of a run is the deferral check taken before the library was read, not a check at the moment of the first start.
 A memory that cannot be read (an exception, or `/proc/meminfo` unreadable) keeps the narrowing it had. A real shortage is acted on at the next look of
 the run (about a second, `BackupControl.urgentPause`, `PacerPause.memoryShort`), not at the next file's end: no file starts and the uploads in flight end. The scanners (Smart search,

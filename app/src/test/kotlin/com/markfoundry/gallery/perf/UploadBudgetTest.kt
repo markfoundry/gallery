@@ -54,6 +54,26 @@ class UploadBudgetTest {
     }
 
     @Test
+    fun uploadsRunUnnarrowedAtTheS24sNumbersOfThirtyDecemberAndNarrowOnlyOverNinetyPercentUnderTwoLines() {
+        // 30 Dec: swap 83 to 89%, 1,557 to 1,995 MB available, threshold 390 MB, line 780 MB.
+        val judges = MemoryJudges()
+        for (swap in 83..89) {
+            for (avail in listOf(1_557L, 1_560L, 1_995L)) {
+                val state = device(judges, s24(avail, swap))
+                assertFalse("at $avail MB, swap $swap%", state.swapSqueezed)
+                assertTrue(ScanBudget.decide(state, uploads).verdict != Verdict.PAUSE)
+            }
+        }
+        assertTrue("swap 91%, a megabyte under two lines", device(judges, s24(1_559, 91)).swapSqueezed)
+        assertFalse("swap 91%, two lines (1,560 MB) of room", device(judges, s24(1_560, 91)).swapSqueezed)
+        val ninety = s24(1_559).copy(swapTotalBytes = 4_000 * mb, swapFreeBytes = 400 * mb)
+        assertFalse("swap at 90%, not over it", device(judges, ninety).swapSqueezed)
+        assertTrue("swap at 91%", device(judges, ninety.copy(swapFreeBytes = 360 * mb)).swapSqueezed)
+        // Narrowed or not, the run goes on: the narrowing is never a pause.
+        assertTrue(ScanBudget.decide(device(judges, s24(1_559, 91)), uploads).verdict != Verdict.PAUSE)
+    }
+
+    @Test
     fun realLowMemoryPausesUploadsForLowMemoryAsItAlwaysDid() {
         val paused = Decision(Verdict.PAUSE, Reason.LOW_MEMORY, 0f)
         assertEquals("the system's flag", paused, ScanBudget.decide(device(MemoryJudges(), s24(3_000, 0, low = true)), uploads))

@@ -82,10 +82,11 @@ object MemoryPolicy {
         criticalLine(sample) * (if (rule == MemoryRule.SCAN && swapUsed(sample) > SWAP_FULL) 2 else 1)
 
     /**
-     * Swap is nearly full (over 85%) with less than three times the critical line available: the band in which the [MemoryRule.SCAN] rule says
-     * anything because of swap. Light work goes on, with fewer uploads at once, while it lasts.
+     * Swap is full (over 90%) with less than twice the critical line available: the band in which swap pauses a [MemoryRule.SCAN]. Light work goes
+     * on, with fewer uploads at once, while it lasts. The scan rule's wider band (over 85%, under three lines) narrowed uploads too until the S24
+     * spent two thirds of an evening at one upload with nothing short: one upload is a third slower than three.
      */
-    fun swapSqueezed(sample: MemorySample): Boolean = swapUsed(sample) > SWAP_SQUEEZED && sample.availBytes < criticalLine(sample) * 3
+    fun swapSqueezed(sample: MemorySample): Boolean = swapUsed(sample) > SWAP_FULL && sample.availBytes < criticalLine(sample) * 2
 
     /**
      * CRITICAL: the system's own low-memory flag, less than the critical line available, swap over 90% with less than
