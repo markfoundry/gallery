@@ -158,6 +158,14 @@ object BucketText {
             "${n(count, locale)} of these are no longer in your bucket as they were checked, so they have no copy there now. Put them back on this phone."
         }
 
+    /** [goneAfterMove] on a page with no move's list above it. */
+    fun goneInTrash(count: Int, locale: Locale = Locale.getDefault()): String =
+        if (count == 1) {
+            "1 photo in Trash is no longer in your bucket as it was checked, so it has no copy there now. Put it back on this phone."
+        } else {
+            "${n(count, locale)} photos in Trash are no longer in your bucket as they were checked, so they have no copy there now. Put them back on this phone."
+        }
+
     /** What "Put them back" for the photos whose copy was gone did: how many are back, and what is still in Trash. */
     fun goneBack(back: Int, left: Int, busy: Boolean, locale: Locale = Locale.getDefault()): String = when {
         busy -> "Free up space is busy. Try again in a moment."

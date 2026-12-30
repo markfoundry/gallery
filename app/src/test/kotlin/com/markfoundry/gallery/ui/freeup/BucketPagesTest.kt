@@ -146,6 +146,9 @@ class BucketPagesTest {
         // After Done, and after a restart: Choose says it too, with the same button.
         val choose = page(ui(summary = s))
         assertTrue(choose.actions().any { it.action == FreeUpAction.PUT_BACK_GONE })
+        // With no move's list above it, never "of these".
+        assertTrue(choose.everyText().any { it == "1 photo in Trash is no longer in your bucket as it was checked, so it has no copy there now. Put it back on this phone." })
+        assertTrue(choose.everyText().none { it.startsWith("1 of these") })
         assertTrue(choose.everyText().none { it.contains("delete those photos in Trash") })
         // Nothing gone: nothing said.
         assertTrue(page(ui()).actions().none { it.action == FreeUpAction.PUT_BACK_GONE })
@@ -154,7 +157,7 @@ class BucketPagesTest {
         for (u in listOf(ui(summary = s.copy(destination = drive)).copy(bucket = false, driveName = "Stick"), ui(summary = s.copy(destination = null), refusal = FreeUpRefusal.NO_DESTINATION).copy(bucket = false))) {
             val other = page(u)
             assertTrue(other.step.toString(), other.actions().any { it.action == FreeUpAction.PUT_BACK_GONE })
-            assertTrue(other.everyText().any { it.startsWith("1 of these is no longer in your bucket") })
+            assertTrue(other.everyText().any { it.startsWith("1 photo in Trash is no longer in your bucket") })
             assertTrue(other.everyText().none { it.contains("delete those photos in Trash") })
         }
     }

@@ -196,7 +196,7 @@ object FreeUpPages {
     /** What is in Trash and what was freed, at the top of the pages that are not busy: the state the engine's journal holds. */
     private fun standing(ui: FreeUpUi, locale: Locale, zone: ZoneId): List<FreeUpBlock> = buildList {
         val s = ui.summary
-        addAll(gone(ui, locale))
+        addAll(gone(ui, locale, ofResult = false))
         // The way to Trash is this note's button unless the Trash note below has it (photos in Trash too).
         if (s.moving > 0) add(FreeUpBlock.Note(FreeUpText.stillMoving(s.moving, locale), NoteTone.WARNING, if (s.inTrash == 0) listOf(act(FreeUpAction.OPEN_TRASH, locale = locale)) else emptyList()))
         if (s.inTrash > 0) {
@@ -226,11 +226,12 @@ object FreeUpPages {
      * Photos in Trash whose copy was gone from the bucket after their move (an erase on another device in between): said first on every
      * page that is not busy, with the one button that takes exactly those out of Trash again, until they are.
      */
-    private fun gone(ui: FreeUpUi, locale: Locale): List<FreeUpBlock> = buildList {
+    /** [ofResult]: under a move's result, whose photos "these" are; any other page has no list, so it says "photos in Trash". */
+    private fun gone(ui: FreeUpUi, locale: Locale, ofResult: Boolean): List<FreeUpBlock> = buildList {
         // Whatever the backup goes to now (none, another bucket, a drive): a bucket's journal said it, and Put them back needs no copy.
         val n = ui.summary.copyGone
         if (n > 0) {
-            add(FreeUpBlock.Note(BucketText.goneAfterMove(n, locale), NoteTone.WARNING))
+            add(FreeUpBlock.Note(if (ofResult) BucketText.goneAfterMove(n, locale) else BucketText.goneInTrash(n, locale), NoteTone.WARNING))
             add(FreeUpBlock.Buttons(act(FreeUpAction.PUT_BACK_GONE, n, locale, enabled = !ui.busy && ui.move == null)))
         }
         // And those whose copy could not be looked at after their move: not known, so not a delete either.
@@ -537,7 +538,7 @@ object FreeUpPages {
         // in the page's loudest tone, and the page does not invite emptying Trash while it stands.
         if (r.changed > 0) add(FreeUpBlock.Note(FreeUpText.changedAfterCheck(r.changed, locale), NoteTone.WARNING))
         // A copy gone from the bucket after the move is as loud, with its own Put them back.
-        addAll(gone(ui, locale))
+        addAll(gone(ui, locale, ofResult = true))
         // What "Put them back" said when some are still in Trash (the result stays, with its button, for the rest).
         val inTrashNow = !ui.moveFailed && r.moved + r.landedEarlier > 0
         // A changed photo that was moved before its change was seen, and whose Restore was declined, is in Trash with no checked copy.
