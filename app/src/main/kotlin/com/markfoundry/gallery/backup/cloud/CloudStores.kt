@@ -7,6 +7,7 @@ import android.util.Size
 import com.markfoundry.gallery.backup.BackupOutcomes
 import com.markfoundry.gallery.backup.BackupScheduler
 import com.markfoundry.gallery.backup.BackupStores
+import com.markfoundry.gallery.backup.CloudAuto
 import com.markfoundry.sealedbucket.backup.BackupTargetIds
 import com.markfoundry.sealedbucket.backup.KeyedTarget
 import com.markfoundry.sealedbucket.backup.LedgerFull
@@ -73,10 +74,12 @@ object CloudStores {
         val app = context.applicationContext
         val backup = BackupStores.config(app)
         val old = backup.flow.value.treeUri
-        config(app).update { done.copy(chargingOnly = it.chargingOnly, savedCapBytes = it.savedCapBytes, skipDuplicates = it.skipDuplicates) }
+        config(app).update { done.copy(chargingOnly = it.chargingOnly, savedCapBytes = it.savedCapBytes, skipDuplicates = it.skipDuplicates, autoBackup = it.autoBackup) }
         backup.update { it.withCloud(BackupTargetIds.cloud(done.host, done.bucket, done.prefix), done.displayName) }
         // A retry the old destination's run asked for in its last moments: cancelled now that the choice is made (and refused if it comes later: it is bound to its destination).
         BackupScheduler.cancelRetries(app)
+        // The automatic backup's own work exists from now on ("Back up automatically", on unless the user turned it off).
+        CloudAuto.ensure(app)
         if (old != null && DriveGrants.canRelease(old, DriveStores.grants(app).flow.value, null)) SafGrants.release(app, old)
         BackupOutcomes.consumed(app)
     }

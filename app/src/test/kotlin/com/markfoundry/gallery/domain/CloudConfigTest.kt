@@ -13,7 +13,7 @@ class CloudConfigTest {
     fun aConfigRoundTripsAndKeepsNoSecret() {
         val json = config.withConsent(true).toJson()
         assertEquals(config.withConsent(true), CloudConfig.fromJsonObject(JSONObject(json)))
-        assertEquals(setOf("version", "provider", "host", "region", "bucket", "prefix", "consentHost", "consentBucket", "chargingOnly", "savedCapBytes", "skipDuplicates"), JSONObject(json).keys().asSequence().toSet())
+        assertEquals(setOf("version", "provider", "host", "region", "bucket", "prefix", "consentHost", "consentBucket", "chargingOnly", "savedCapBytes", "skipDuplicates", "autoBackup"), JSONObject(json).keys().asSequence().toSet())
         assertEquals(CloudConfig(), CloudConfig.fromJsonObject(null))
         assertTrue("charging only is on unless it was turned off", CloudConfig.fromJsonObject(JSONObject("{}")).chargingOnly)
     }

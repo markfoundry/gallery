@@ -212,8 +212,9 @@ internal class BackupRun(private val app: Context, private val host: BackupHost)
         val auto = host.auto
         // How many times all work was cancelled (Stop, forgetting, a new destination) before this run began: a retry this run asks for is refused if one happened since.
         val cancelsAtStart = BackupScheduler.cancelsSeen()
-        // An automatic start that waited for a retry (or for the battery) after the user turned "When I open the app" off.
-        if (auto && !config.autoOnOpen) {
+        // An automatic start that waited (for a retry, the battery, the charger) after the user turned its switch off: a drive's "When I open the app",
+        // a bucket's "Back up automatically".
+        if (auto && !BackupScheduler.autoStillOn(config.isCloud, config.autoOnOpen) { CloudStores.config(app).flow.value.autoBackup }) {
             Log.i(TAG, "doWork: automatic backup is off now, nothing to do")
             return RunNext.DONE
         }
@@ -580,7 +581,7 @@ object BackupScheduler {
     private fun request(app: Context, auto: Boolean, delayMinutes: Long = 0, retry: Boolean = false, forTarget: String? = null, delaySeconds: Long = 0): OneTimeWorkRequest {
         val cloud = BackupStores.config(app).flow.value.isCloud
         return OneTimeWorkRequestBuilder<BackupWorker>()
-            .setConstraints(constraints(auto, cloud = cloud, chargingOnly = CloudStores.config(app).flow.value.chargingOnly))
+            .setConstraints(constraints(auto, cloud = cloud, chargingOnly = needsCharger(auto, CloudStores.config(app).flow.value.chargingOnly)))
             .setInputData(workDataOf(BackupWorker.KEY_AUTO to auto, BackupWorker.KEY_FOR_TARGET to forTarget))
             // A run that stopped early (the phone said pause, the library did not answer, the system ended a slice) is tried again after this
             // long, then 2x, 3x (linear), not after WorkManager's default of 30 s doubling toward hours. Fine here: the request does not need an idle phone.
@@ -649,6 +650,12 @@ object BackupScheduler {
         val wm = WorkManager.getInstance(context.applicationContext)
         retryGate.cancelling { wm.cancelUniqueWork(UNIQUE_RETRY) }.result.get()
     }
+
+    /** A cloud run the app started by itself always waits for the charger; a press only when "Only while charging" is on. */
+    internal fun needsCharger(auto: Boolean, chargingOnly: Boolean): Boolean = auto || chargingOnly
+
+    /** Whether an automatic start may still run: its own switch is on (a drive's "When I open the app", a bucket's "Back up automatically"). */
+    internal fun autoStillOn(cloud: Boolean, driveSwitch: Boolean, cloudSwitch: () -> Boolean): Boolean = if (cloud) cloudSwitch() else driveSwitch
 
     /** What a run waits for before it starts: a drive's run only a battery that is not low (automatic); the cloud's also an unmetered network, and the charger when asked. */
     internal fun constraints(auto: Boolean, cloud: Boolean, chargingOnly: Boolean): Constraints = Constraints.Builder()

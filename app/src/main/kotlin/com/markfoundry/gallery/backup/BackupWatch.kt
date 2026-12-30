@@ -8,18 +8,22 @@ import org.json.JSONObject
 
 /**
  * What the backup remembers between runs so it can tell the truth later (`files/backup-watch.json`): when each kind of alert was last
- * said ([BackupAlerts]), and when Android's daily limit last ended a run's foreground time. Times and counts only.
+ * said ([BackupAlerts]), when Android's daily limit last ended a run's foreground time, and when the automatic backup last started a run. Times
+ * and counts only.
  */
 internal data class BackupWatchState(
     /** [BackupAlert.Kind] name to the time it was last said (epoch ms). */
     val said: Map<String, Long> = emptyMap(),
     /** When Android's daily limit for a foreground transfer last stopped a run (epoch ms), or 0. */
     val foregroundLimitAtMs: Long = 0,
+    /** When the automatic cloud backup last started a run (epoch ms), or 0: the gap that keeps new photos from starting run after run. */
+    val lastAutoStartMs: Long = 0,
 ) {
     fun toJson(): String = JSONObject()
         .put("version", VERSION)
         .put("said", JSONObject().also { o -> said.forEach { (k, v) -> o.put(k, v) } })
         .put("limitAt", foregroundLimitAtMs)
+        .put("autoAt", lastAutoStartMs)
         .toString()
 
     companion object {
@@ -28,7 +32,7 @@ internal data class BackupWatchState(
         fun fromJsonObject(o: JSONObject?): BackupWatchState {
             if (o == null) return BackupWatchState()
             val said = o.optJSONObject("said")?.let { s -> s.keys().asSequence().mapNotNull { k -> s.optLong(k, -1).takeIf { it >= 0 }?.let { k to it } }.toMap() }
-            return BackupWatchState(said = said ?: emptyMap(), foregroundLimitAtMs = o.optLong("limitAt", 0))
+            return BackupWatchState(said = said ?: emptyMap(), foregroundLimitAtMs = o.optLong("limitAt", 0), lastAutoStartMs = o.optLong("autoAt", 0))
         }
     }
 }

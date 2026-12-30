@@ -152,6 +152,13 @@ object CloudText {
     /** Stop using under a restore from the bucket that did not stop when asked: nothing was stopped further or forgotten. */
     const val RESTORE_DID_NOT_STOP = "The restore did not stop. Try again."
 
+    /** The switch of the automatic cloud backup ([com.markfoundry.gallery.backup.BackupAutoRule.cloudStart]): on unless the user turns it off. */
+    const val AUTO_TITLE = "Back up automatically while charging on Wi-Fi"
+    private const val AUTO_ON = "Starts by itself when the phone is charging on an unmetered network (usually Wi-Fi) and there are new photos. It looks about every six hours, and soon after new photos arrive."
+    private const val AUTO_OFF = "Off. A backup starts only when you tap Back up now."
+
+    fun autoSummary(on: Boolean): String = if (on) AUTO_ON else AUTO_OFF
+
     const val CHARGING_TITLE = "Only while charging"
     const val CHARGING_SUMMARY = "Cloud backups wait for an unmetered network (usually Wi-Fi) and for the charger. Turn this off to back up on battery as well."
 

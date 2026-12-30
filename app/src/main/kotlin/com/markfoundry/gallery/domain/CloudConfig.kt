@@ -42,6 +42,8 @@ data class CloudConfig(
     val chargingOnly: Boolean = true,
     /** At most how much the cloud library's saved copies take on this phone (1, 2, 5 or 10 GB); 0, or anything else: the default, 2 GB (`CachePolicy.capOrDefault`). */
     val savedCapBytes: Long = 0,
+    /** "Back up automatically while charging on Wi-Fi" (on by default, also for a bucket set up before the switch existed): [com.markfoundry.gallery.backup.BackupAutoRule.cloudStart]. */
+    val autoBackup: Boolean = true,
     /** "Skip files already backed up" (on by default): a file whose exact bytes the bucket holds is not uploaded again (sealed-bucket/spec/DEDUP.md). */
     val skipDuplicates: Boolean = true,
 ) {
@@ -69,6 +71,7 @@ data class CloudConfig(
         .put("chargingOnly", chargingOnly)
         .put("savedCapBytes", savedCapBytes)
         .put("skipDuplicates", skipDuplicates)
+        .put("autoBackup", autoBackup)
         .toString()
 
     companion object {
@@ -87,6 +90,7 @@ data class CloudConfig(
                 chargingOnly = o.optBoolean("chargingOnly", true),
                 savedCapBytes = o.optLong("savedCapBytes", 0),
                 skipDuplicates = o.optBoolean("skipDuplicates", true),
+                autoBackup = o.optBoolean("autoBackup", true),
             )
         }
     }

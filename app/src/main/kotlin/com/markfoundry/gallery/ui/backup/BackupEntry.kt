@@ -87,6 +87,7 @@ import com.markfoundry.gallery.backup.BackupStatus
 import com.markfoundry.gallery.backup.BackupStores
 import com.markfoundry.sealedbucket.backup.BackupTargetIds
 import com.markfoundry.gallery.backup.BackupWorkState
+import com.markfoundry.gallery.backup.CloudAuto
 import com.markfoundry.gallery.backup.SafBackupTarget
 import com.markfoundry.gallery.backup.cloud.CloudSession
 import com.markfoundry.gallery.backup.cloud.CloudStores
@@ -492,10 +493,26 @@ private fun BackupPage(
                             RowContent(title = CloudText.CHARGING_TITLE, supporting = CloudText.CHARGING_SUMMARY) { SettingSwitch(cloud.chargingOnly, enabled = true, onChange = null) }
                         }
                     }
+                    item(key = "cloud-auto") {
+                        RowSurface(
+                            segmentShape(3 + below, cloudRows),
+                            onClick = {
+                                val on = !cloud.autoBackup
+                                cloudState?.update { it.copy(autoBackup = on) }
+                                // The automatic backup's own work comes or goes with the switch, and a run it started that only waits goes with it.
+                                CloudAuto.ensure(context)
+                                if (!on) BackupScheduler.cancelWaitingAutomatic(context)
+                            },
+                            role = Role.Switch,
+                            semantics = { toggleableState = ToggleableState(cloud.autoBackup) },
+                        ) {
+                            RowContent(title = CloudText.AUTO_TITLE, supporting = CloudText.autoSummary(cloud.autoBackup)) { SettingSwitch(cloud.autoBackup, enabled = true, onChange = null) }
+                        }
+                    }
                     item(key = "cloud-duplicates") {
                         // Read by the next run: one that is going keeps what it started with.
                         RowSurface(
-                            segmentShape(3 + below, cloudRows),
+                            segmentShape(4 + below, cloudRows),
                             onClick = { cloudState?.update { it.copy(skipDuplicates = !it.skipDuplicates) } },
                             role = Role.Switch,
                             semantics = { toggleableState = ToggleableState(cloud.skipDuplicates) },
@@ -507,7 +524,7 @@ private fun BackupPage(
                         NavRow(
                             title = CloudText.SHOW_CODE_ROW,
                             summary = CloudText.SHOW_CODE_SUMMARY,
-                            shape = segmentShape(4 + below, cloudRows),
+                            shape = segmentShape(5 + below, cloudRows),
                             onClick = {
                                 val km = context.getSystemService(KeyguardManager::class.java)
                                 val intent = km?.takeIf { it.isDeviceSecure }?.createConfirmDeviceCredentialIntent(CloudText.LOCK_PROMPT_TITLE, CloudText.LOCK_PROMPT_TEXT)
@@ -520,7 +537,7 @@ private fun BackupPage(
                         NavRow(
                             title = CloudText.FORGET_TITLE,
                             summary = CloudText.FORGET_SUMMARY,
-                            shape = segmentShape(5 + below, cloudRows),
+                            shape = segmentShape(6 + below, cloudRows),
                             onClick = {
                                 scope.launch {
                                     forgetLinks = ShareLinksText.stopUsingLine(withContext(Dispatchers.IO) { ShareStores.liveLinks(context) })
@@ -745,6 +762,8 @@ private fun BackupPage(
                                 return@launch
                             }
                             cloudState?.update { CloudConfig() }
+                            // No bucket any more: the automatic backup's own work goes too.
+                            CloudAuto.ensure(context)
                         }
                         configState?.update { it.withoutDestination() }
                         withContext(Dispatchers.IO) { BackupScheduler.cancelRetries(context) }
@@ -759,7 +778,7 @@ private fun BackupPage(
     }
 }
 
-private const val CLOUD_ROWS = 7
+private const val CLOUD_ROWS = 8
 
 /** The Cloud library's rows under the Destination when it is shown: the library, its Saved copies and Share links. */
 private const val LIBRARY_ROWS = 3

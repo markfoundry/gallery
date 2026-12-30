@@ -299,7 +299,7 @@ class BackupPassTest {
         assertTrue("a deferred run asks WorkManager to run it again", src.contains("if (BackupPass.deferred(Perf.runner, job, stop)) return if (stop()) RunNext.DONE else RunNext.AGAIN"))
         assertTrue("and that is a retry of the work", src.contains("RunNext.AGAIN -> Result.retry()") && src.contains("RunNext.DONE -> Result.success()"))
         assertTrue("the job is built from the run's own auto flag", src.contains("val job = BackupPass.job(auto)"))
-        val check = src.indexOf("if (auto && !config.autoOnOpen)")
+        val check = src.indexOf("if (auto && !BackupScheduler.autoStillOn(config.isCloud, config.autoOnOpen) { CloudStores.config(app).flow.value.autoBackup })")
         assertTrue("an automatic start whose setting was turned off ends at once", check > 0 && check < src.indexOf("BackupPass.deferred("))
         assertTrue("a run the system stopped is retried, never reported", src.contains("SliceEnd.Next.RUN_AGAIN -> RunNext.AGAIN") && src.contains("when (SliceEnd.afterStop(byUser, stoppedBy))"))
     }

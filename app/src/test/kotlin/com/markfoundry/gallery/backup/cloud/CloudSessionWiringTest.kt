@@ -103,8 +103,8 @@ class CloudSessionWiringTest {
         assertTrue(pick.substring(refusal).take(200).contains("CloudText.STOP_USING_FIRST"))
         assertFalse("the key and the code are only ever removed by Stop using, after its confirmation", pick.contains("CloudStores.forget") || pick.contains("CloudConfig()"))
         assertTrue(
-            "Change does not turn \"Only while charging\" back on, nor the saved copies' cap back to its default, nor \"Skip files already backed up\" back on",
-            session.contains("config(app).update { done.copy(chargingOnly = it.chargingOnly, savedCapBytes = it.savedCapBytes, skipDuplicates = it.skipDuplicates) }"),
+            "Change does not turn \"Only while charging\" back on, nor the saved copies' cap back to its default, nor \"Skip files already backed up\" back on, nor the automatic backup back on",
+            session.contains("config(app).update { done.copy(chargingOnly = it.chargingOnly, savedCapBytes = it.savedCapBytes, skipDuplicates = it.skipDuplicates, autoBackup = it.autoBackup) }"),
         )
     }
 
