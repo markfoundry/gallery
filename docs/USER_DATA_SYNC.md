@@ -1,265 +1,375 @@
-# The user's own data in the bucket (design only)
+# The user's own data in the bucket
 
-Written 30 Dec 2026 on `feat/rebuild-drill`. **Nothing here is built, and no format code exists for it.** It is a proposal for a design
-review to judge before anyone writes a writer or a reader. It follows from two documents of the same branch:
-[DATA_LOCATIONS.md](DATA_LOCATIONS.md) (what the app keeps only on the phone) and [REBUILD_DRILL.md](REBUILD_DRILL.md) (what a cleared phone
-gets back today: the backup, and none of the user's own work).
+Written 30 Dec 2026, revised 31 Dec 2026 after the design review (its findings B1 to B7 are answered in section 15) and after the owner
+approved "Move to cloud" ([MOVE_TO_CLOUD.md](MOVE_TO_CLOUD.md), on a branch of its own). **Built so far: slice 0 only**, the format layer
+of section 2: kind 6 in every port's table, the reader's limits, the health value of `u/`, sealed vectors and the proof that today's readers
+do not see `u/`. **No record is written or read by the app, and there is no screen for it.** Sections 3 to 11 are still a proposal; section
+14 is what the owner has to decide before slice 1.
+
+It follows from [DATA_LOCATIONS.md](DATA_LOCATIONS.md) (what the app keeps only on the phone) and [REBUILD_DRILL.md](REBUILD_DRILL.md) (what
+a cleared phone gets back today: the backup, and none of the user's own work). The bucket format is `sealed-bucket/spec/FORMAT.md`; format 2
+(delete) is `sealed-bucket/spec/CLOUD_DELETE.md`.
 
 ## 1. What it is for
 
-Tags, ratings, colour labels, dates set in the app, the user's albums, album choices, blurred folders and a few more choices live in the app's
-storage only. Clear storage, an uninstall or a new phone loses them, and two phones never agree. The goal: **a phone that has the recovery code
-gets them back from the bucket, and two phones on one bucket converge**, with nothing readable by the provider and no change to any byte a
-version 1 or format 2 reader reads.
+Tags, ratings, colour labels, dates set in the app, the user's albums, album choices and blurred folders live in the app's storage only.
+Clear storage, an uninstall or a new phone loses them, two phones never agree, and an item moved to the cloud has no row on the phone to hang
+them on. The goal: **a phone that has the recovery code gets them back from the bucket, two phones on one bucket converge, and an item keeps
+them whether its file is on the phone or only in the bucket**, with nothing readable by the provider and no change to any byte a version 1
+or format 2 reader reads.
 
-Out of scope, each for the owner to decide separately (section 12): the Vault, people's names and faces, a way out for users with no bucket.
+**In the first version:** tags (name, colour, which files), star ratings, colour labels, dates set "In Photos only", the user's albums (name,
+members, cover), blurred folders, album choices (pinned, hidden, renamed, the view of one album).
 
-## 2. Where it goes: a new prefix `u/`, a new kind 6
+**Out, decided by the review:** the order of the albums row, settings, favourites (MediaStore's own column), share links, the free-up record,
+memories' choices, people's names (they belong to face vectors, which would be biometric data in the bucket), the Vault (a feature of its
+own, never sealed with `M`), and the recovery code (it is never put under `u/`, in any form).
+
+## 2. Where it goes: a new prefix `u/`, a new kind 6 (slice 0, built)
 
 | Object key | Kind | What it is |
 |---|---|---|
 | `u/<name>` | sealed, kind 6 | One **batch** of user-data records, written once and never changed. `<name>` is 32 lower-case hex characters, random |
 
-- **The container is the one of CLOUD_BACKUP.md section 4, unchanged**: the 24-byte header (`GCB`, version 1, kind byte 6, chunk exponent 16,
+- **The container is the one of FORMAT.md section 4, unchanged**: the 24-byte header (`GCB`, version 1, kind byte 6, chunk exponent 16,
   two zero bytes, a fresh random 16-byte salt), then the plaintext in chunks of 64 KiB (the chunk size of kinds 2 to 5), AES-256-GCM with
   the counter nonce, the authenticated data `"gcb1" || header || id`.
 - **The key is per object, as the spec makes every key**: `HKDF-SHA256(ikm = M, salt = the header salt, info = "gcb1/obj" || 0x06 || id)`,
   where `id` is the 16 bytes of the name followed by 16 zero bytes, exactly as a segment (kind 3) and a share manifest (kind 5) use their
   names. The same `id` is in the authenticated data, so a batch copied to another name, or two swapped, does not open.
-- **Nothing is in plaintext and nothing is in a header** beyond what every object's header holds (the kind and the chunk size). The key
-  says `u/` and 32 random hex characters. No `x-amz-meta-*` header (only `o/`
-  objects carry one), `Content-Type: application/octet-stream`. No device id, count, date or kind of record is outside the sealed chunks.
+- **Nothing is in plaintext and nothing is in a header** beyond what every object's header holds (the kind and the chunk size). No
+  `x-amz-meta-*` header, `Content-Type: application/octet-stream`. No device id, count, date or kind of record is outside the sealed chunks.
 - **`repo.json` does not change and `gcb` is not raised.** A bucket with `u/` objects is still a version 1 bucket (or a format 2 one, if it
   holds tombstones). Raising `gcb` would lock every older reader out of the photos for the sake of data they do not read.
 
-### 2.1 What every existing reader does with it (read in the source at `9ba97219`)
+**What slice 0 added to the code** (table rows only; no caller):
+
+| Port | Where | What |
+|---|---|---|
+| Rust | `rust/core/src/format.rs` | `KIND_USER_DATA = 6`, exponent 16 |
+| Kotlin | `CloudFormat.KIND_USER_DATA`, `userdata/UserDataSeal.kt` | the kind; `seal`, `open`, the name rule and the limits below; `UserDataHealth`; `UserDataLook.plan` (a listing sorted into fetch and leave, no request) |
+| The oracle (the frozen JCA copy) | its `CloudFormat` | the one row; `OracleCopyTest` undoes exactly that row before it compares the copy with the trunk blob, so nothing else can ride along |
+| JS | `js/lib/container.js` | `KIND.USER_DATA`, exponent 16 |
+| Swift | `Container.swift` | `kindUserData` |
+
+Before this, every port answered "another kind of object" for kind 6 (class C6 of FORMAT.md section 5). C6 now starts at kind 7; the parsers
+differential pins both sides (a kind 6 header opens as kind 6 in all three readers, as any other kind in none).
+
+### 2.1 What every existing reader does with it
+
+The review confirmed this table for the Kotlin readers of R18 to R22, the Swift core, the JS viewer, the Rust core, `b2-check` and the purge.
+Slice 0 turns it into a test (section 2.4).
 
 | Reader | What it lists or opens | So `u/` is |
 |---|---|---|
-| Android R20b, R21, R22 (Kotlin core, Rust readers) | `ListObjectsV2` of `o/`, `t/`, `x/`; of the bare prefix with `max-keys` 1 or 3 (Test connection, the setup's look); `GET` of `repo.json`, `k`, named `o/`, `t/`, `x/` (`BucketBackupTarget`, `CloudIndex`, `LibraryIndex`, `CloudSetup`) | never listed, never read. Not a stray: strays are counted under `x/`, `o/` and `t/` only |
-| The setup's look at a folder | The first 3 keys of the folder | unchanged: `u/` sorts after `k`, `o/`, `repo.json`, `s/`, `t/`, so it never pushes one of them out of those 3. A folder that holds only `u/` objects (its `repo.json` and `k` gone) is "This folder already holds files", as for any leftover |
+| Android (Kotlin core, Rust readers) | `ListObjectsV2` of `o/`, `t/`, `x/`; of the bare prefix with `max-keys` 1 or 3 (Test connection, the setup's look); `GET` of `repo.json`, `k`, named `o/`, `t/`, `x/` | never listed, never read. Not a stray: strays are counted under `x/`, `o/` and `t/` only |
+| The setup's look at a folder | The first 3 keys of the folder | unchanged: `u/` sorts after `k`, `o/`, `repo.json`, `s/`, `t/`. A folder that holds only `u/` objects is "This folder already holds files", as for any leftover |
 | The weekly check (reconcile) | `o/`, `t/`, `x/` | untouched. It never adopts or counts a `u/` object |
-| iPhone core (Swift) | `bucket.list("o/")`, `("t/")`, `("x/")` (`Engine`, `WeeklyCheck`, `Journal`) | never listed |
-| The web viewer (JS) | `x/` (`web/viewer/lib/index.js`), named objects, `s/<shareId>` | never listed |
-| The share service (`web/service`) | Makes no list request (none in its source); signs addresses of named `o/` and `t/` objects | not involved |
-| Rust core | Opens what it is handed; asked for a kind it does not have, it answers "another kind of object" (class C6 of CLOUD_BACKUP.md section 5) | never handed one by an old caller |
-| Format 2's purge (CLOUD_DELETE.md 6.1) | Builds names from a kind `o` or `t` and an id only; "`k`, `repo.json`, `x/` and `s/` cannot be reached by this code" | cannot be reached either. A `u/` object is not an index line, so it is never a "newer line" and **never pauses the purge or Free up space** |
-| Format 2's tombstones and marker | Index lines and `repo.json` | not involved |
+| iPhone core (Swift) | `o/`, `t/`, `x/` | never listed |
+| The web viewer (JS) | `x/`, named objects, `s/<shareId>` | never listed |
+| The share service | Makes no list request; signs addresses of named `o/` and `t/` objects | not involved |
+| Format 2's purge | Builds names from a kind `o` or `t` and an id only | cannot be reached. A `u/` object is not an index line, so it is never a "newer line" and **never pauses the purge or Free up space** |
 
-This is why the data is **not** put in the index (a line of a new kind is "newer" to format 2 and pauses its purge, and is skipped but
-counted by version 1), **not** under `x/` (every reader would count an object it cannot open as an unreadable segment and warn for ever), and
-**not** in an object's own metadata block (written once with the photo, never updated).
+This is why the data is **not** put in the index (a line of a new kind is "newer" to format 2 and pauses its purge), **not** under `x/` (every
+reader would count an object it cannot open as an unreadable segment and warn for ever), and **not** in an object's own metadata block
+(written once with the photo, never updated).
 
-### 2.2 The one rule that touches old data: the folder name
+### 2.2 The folder name
 
 `CloudFormat.TOP_NAMES` (`o`, `t`, `x`, `k`, `s`, `repo.json`) may not be a part of the folder prefix, and a saved prefix that has one is
-refused when it is loaded. Adding `u` there would refuse a backup whose folder already has a part named `u`. It is not needed for safety: a
-repository in `phone/u/` puts `phone/u/o/...` and `phone/u/k` under the `u/` of `phone/`, and a `u/` reader takes only names of exactly 32
-lower-case hex characters, so they are strays to it and are left alone; and the repository of `phone/u/` lists only its own `o/`, `t/`, `x/`.
-**Proposed:** the setup form refuses `u` as a part for **new** setups only; a saved prefix is never refused for it.
+refused when it is loaded. `u` is **not** added there: that would refuse a backup whose folder already has a part named `u`. It is not needed
+for safety (a repository in `phone/u/` puts `phone/u/o/...` under the `u/` of `phone/`, and a `u/` reader takes only names of exactly 32
+lower-case hex characters, so they are strays to it). **Proposed for slice 1:** the setup form refuses `u` as a part for new setups only.
 
-### 2.3 Vectors: additive only
+### 2.3 The reader's limits and the health of `u/`
 
-- `vectors/repo/`, `vectors/share/`, `vectors/sigv4/`, `vectors/code/`, `vectors/lines2/`: **not one byte changes.**
-- New, plaintext, written by hand like `lines2/`: `vectors/userdata/records.json` (line verdicts), `merge.json` (states from sets of batches),
-  `locators.json` (file locators from folder, name and size).
-- New, sealed, made by the Kotlin tests once a writer exists: `vectors/repo-ud/`, the bytes of `vectors/repo/bucket` plus three `u/` objects.
-- A test in every port: **`vectors/repo-ud/` read by today's reader code gives exactly `vectors/repo/expected.json`**. That is the proof that
-  the addition is invisible to version 1, and it must be written before the writer.
+All checked **before anything is fetched or opened** (`UserDataLook.plan`, `UserDataSeal.open`):
 
-## 3. The records
+| Limit | Value | Past it |
+|---|---|---|
+| A batch's plaintext | 1 MiB (16 chunks) | a writer starts another batch; an object listed as longer than the sealed length of 1 MiB is never fetched (`tooLong`) |
+| A listed length the format cannot make | | never fetched (`unreadable`) |
+| A name that is not 32 lower-case hex | | a stray: left alone, never fetched, not counted against the read |
+| Batches taken from one listing | 10,000 | the rest are not looked at and the read says it was `cut` |
 
-A batch's plaintext is strict UTF-8 and strict JSON, one object a line, lines ended by `\n` (the index's rules, CLOUD_BACKUP.md section 5: no
-lenient spelling, a key twice is damage, types are never coerced; the Rust strict reader is reused).
+`UserDataHealth` (`unreadable`, `tooLong`, `strays`, `cut`) **is a value of its own: neither it nor `LibraryHealth` holds or extends the other**. Damage
+under `u/` says nothing about the list of photos: it never marks the library incomplete, never pauses a purge, never blocks Free up space.
+Tests hold that the two types stay apart and that no other file of the package names `u/` or kind 6 yet.
 
-**First line:** `{"ud":1,"dev":"<16 hex>","seq":<N>,"base":{...}}`
+A cache of batches on the phone goes in a folder of its own (`no_backup/cloud-userdata/`), **never in the segment cache's folder**: that
+cache removes every file whose name is not in the listing of `x/`.
+
+### 2.4 Vectors and the proof: additive only
+
+- `sealed-bucket/vectors/repo/`, `share/`, `sigv4/`, `code/`, `lines2/`: **not one byte changed.** The tree gained files, and its README one
+  line (a test requires the README to name every folder).
+- New: `sealed-bucket/vectors/userdata/`: three sealed batches (`bucket/u/<name>`: empty, small, two chunks) under the master key of
+  `vectors/repo`, so `repo/bucket` and `userdata/bucket` laid over each other are one repository, and `expected.json` (names, salts, sizes,
+  hashes). Made by `UserDataFixturesTest`, which fails when the committed bytes are not what the code makes. Their plaintext is filler: the
+  record format of section 4 is not built, and no reader may take meaning from it yet.
+- Rust, JS and Swift open the three batches and refuse them under any other kind or name; the live interop check (`tools/vectors/check.sh`)
+  seals a batch in every port and opens it in every other. The JS viewer's own read of `vectors/repo` is held equal with `u/` present.
+- **The proof** (`UserDataInvisibleTest`, Kotlin, against `FakeS3Server`): a repository made by a real backup run is read by today's readers
+  (the setup's look, the library, the weekly check, a backup run, a restore), then read again with `u/` holding three batches, a stray, an
+  object that is not a container and one past the size limit. Every answer is equal, the lists of requests are equal, and no request names `u/`. So that the
+  test can fail: the same four objects put under `x/` instead do change the answers, and the test requires that they do.
+
+## 3. Which item a record is about: the hash of its bytes
+
+**A record about a file names it by the SHA-256 of the file's bytes, 64 lower-case hex characters.** It is the value an index entry already
+carries as `h256` and the ledger keeps for every uploaded file. Nothing else is part of the identity: not a MediaStore id (it means nothing on
+another phone and is gone when the file is moved to the cloud), not a path or name (a moved or renamed file is the same item), not the
+bucket's object id (it changes when a file's modified time does).
+
+- **Two records are about the same item when their hashes are equal.** One value, compared whole: the relation is transitive, which the first
+  draft's two-part locator was not (B1).
+- **Moved, renamed, restored, moved to the cloud, restored from it:** the bytes are the same, so the item is the same and nothing has to
+  be done to the records.
+- **Changed bytes are another item.** When the app itself makes the new bytes (its editor saving over a file, a conversion, a date written
+  into the file), the save is the user's action: it writes ordinary records for the new hash with the values the old one has at that moment
+  (what `TagStore.remap` does on the phone today). When another app changes a file, nothing is written: the phone keeps showing its own
+  values on its own row, and the bucket's records stay on the old bytes. Owner decision 3.
+- **A file that has never been hashed** (not backed up, or an entry "found again" with no hash) is hashed when its first record is uploaded,
+  not when the user taps: one read of the file, during the run. A record whose file is gone before it could be hashed is not uploaded; it is
+  counted and said. A record line may carry `z`, the file's length, as a hint: a reading phone hashes only its unhashed files of that length
+  to look for the item. `z` is never compared as identity.
+- **Move to cloud needs the hash first.** An item may be moved only when its entry has an `h256` that was checked against the phone's bytes
+  in that run; an entry without one is hashed and re-entered first. That is a requirement on MOVE_TO_CLOUD.md, not a choice here.
+
+Folders (blurred folders, a folder album's choices) are named by their relative path, as today. They are not files and nothing above applies.
+
+## 4. The records
+
+A batch's plaintext is strict UTF-8 and strict JSON, one object a line, lines ended by `\n` (the index's rules, FORMAT.md section 5: a key
+twice is damage, types are never coerced; the Rust strict reader is reused). Blank lines are skipped.
+
+**First line:** `{"ud":1,"dev":"<16 hex>","seq":<N>}`
 
 - `ud`: the record format, 1. A batch whose `ud` is above 1 is **newer**: not read, counted, never damage.
-- `dev`: the writer's device id, 64 random bits made when the feature is first used on an install. Not made from any hardware value. It
-  breaks ties and lets a reader see that one of a device's batches is missing.
-- `seq`: 1, 2, 3 ... per `dev`. A number a device's batches skip is a **gap** and is said ("some changes from another phone cannot be read").
-- `base` (optional): `{"<dev>":<seq>, ...}`. This batch, together with the others that carry the same `base` and the same `dev` and
-  consecutive `seq`, holds the **whole merged state** up to those numbers. A reader that finds a base need not fetch the batches it covers.
+- `dev`: the writer's device id, 64 random bits made when the switch is first turned on in an install. Not made from any hardware value.
+  Every record of the batch is that device's.
+- `seq`: 1, 2, 3 ... per `dev`. A number a device's batches skip is a **gap**, and is said.
 
-**A record line:** `{"k":"<kind>","s":"<subject>","f":"<field>","v":<value or null>,"at":<ms>,"dev":"<16 hex>"}`
+**A record line:** `{"k":"<kind>","s":"<subject>","f":"<field>","v":<value or null>,"at":<ms>}`, and `"z":<bytes>` on a `file` line.
 
 | `k` | Subject `s` | Fields `f` and their values |
 |---|---|---|
-| `file` | A file locator (section 4) | `stars` 0 to 5; `label` 0 to 6; `date` ms, `date.est` bool (a date set in the app); `fav` bool; `tag:<tag uid>` bool; `in:<album uid>` ms added, or null |
-| `tag` | Tag uid (16 hex, made when the tag is created) | `name` string, `colour` int. `name` null: the tag is deleted |
-| `album` | The album's own id (`VirtualAlbum.id`) | `name`, `created` ms, `cover` (a file locator or null). `name` null: deleted |
-| `albumpref` | An album key (a folder's relative path, or an album uid) | `pinned` bool, `hidden` bool, `rename` string or null, `view` string |
-| `list` | `pinned`, `row` or `sort` | `order`: a JSON array of album keys (the whole order as one value); for `sort`, the albums' sort as a string |
-| `folder` | A folder's relative path | `blur` bool (blurred folders) |
-| `memory` | A memory's id | `hidden` bool, `cover` (a file locator or null) |
-| `setting` | A setting's key (`SettingsBackup.backedUp`) | `v`: the setting's JSON value |
-| `link` | A share id | `text` (the whole link), `made`, `ends`, `photos`, `videos`, `cancelled` (owner decision, section 12) |
+| `file` | The item's hash (section 3) | `stars` 0 to 5; `label` 0 to 6; `date` ms, `date.est` bool; `tag:<tag uid>` bool; `in:<album uid>` ms added, or null |
+| `tag` | Tag uid (16 hex, random, made with the tag) | `name` string, `colour` int, `gone` true, `to` a tag uid (section 5.3) |
+| `album` | Album uid (`VirtualAlbum.id`) | `name`, `created` ms, `cover` (an item's hash or null), `gone` true |
+| `albumpref` | A folder's relative path, or an album uid | `pinned` bool, `hidden` bool, `rename` string or null, `view` string |
+| `folder` | A folder's relative path | `blur` bool |
 
-`v` null is a **tombstone** for that field and is kept, never dropped, so a phone that was offline cannot bring the value back. Unknown `k`,
-unknown `f` and unknown fields of a line are **kept as they are and merged by the same rule**, so an older build never drops what a newer one
-wrote; a line that is not strict JSON, or lacks `k`, `s`, `f`, `at` or `dev`, or has a field of the wrong type, is damage: counted, skipped.
-
-## 4. Which file a record is about
-
-Today the stores find a file by its MediaStore id and its print: folder, name and size (`SameFile`). An id means nothing on another phone, and
-the bucket's object id moves when a file's modified time does. A record names a file by a **locator** with two parts, both keyed hashes:
-
-- `p` = the first 16 bytes of `HMAC-SHA256(udKey, "gcb1/ud-print" || u16(len(folder)) || folder || u16(len(name)) || name || u64(size))`, in hex,
-  with `udKey = HKDF(M, salt = 32 zero bytes, info = "gcb1/ud", 32)`. Always present. It is what `SameFile.byPrint` compares, as one value.
-- `h` = the file's `h256` (the SHA-256 of its bytes, as in an index entry), when the writer knows it: after the file was uploaded or restored
-  in that process, or found by its bytes. Optional.
-
-The subject is the string `p` or `p.h`. **Two records are about the same file when their `h` are equal, or, when either has none, when
-their `p` are equal.** A phone resolves a locator to its own files by `p` first (no file is read: folder, name and size come from MediaStore),
-and by `h` for files whose size matches a waiting record (only those are hashed). So a restore that puts a file back in its folder under its
-name finds its tags with no hashing, and a file that was renamed or moved finds them by its bytes. No file name is stored, sealed or not.
-
-**Limit, said plainly:** a file that was renamed or moved **and** was never hashed on the phone that tagged it (not backed up, or backed up as
-a file "found again", whose entry has no hash) is not found on another phone. The drill measured how common entries without a hash become
-after a lost segment (REBUILD_DRILL.md section 5); the proposal there (hash on rebuild) helps here too.
+`v` null is a **tombstone** for that field and is kept. Unknown `k`, unknown `f` and unknown members of a line are **kept as they are and
+merged by the same rule**, so an older build never drops what a newer one wrote. A line that is not strict JSON, lacks `k`, `s`, `f` or `at`,
+has a member of the wrong type, or has an `at` outside section 5.2 is damage: counted, skipped, the rest of the batch read.
 
 ## 5. How two phones converge
 
-- **Every (`k`, `s`, `f`) is one last-writer-wins register.** The record with the greatest `at` wins; equal `at`, the greater `dev`. A set
-  (a file's tags, an album's members) is one register per member, so adding on one phone and removing on another are two writes of one
-  register and the later one wins; two phones adding different tags both keep theirs.
-- **The merge is a pure function of the set of records**: any order, any number of times, the same result (commutative, associative,
-  idempotent). A batch uploaded twice after a kill changes nothing.
-- **Two tags with one name are one tag.** Names are compared as `tags.db` compares them (Unicode NFC, case folded). When two uids carry the same
-  name, the smaller uid stands for both, and a link to either counts. The same rule merges two phones that each made "Beach" before they met.
-- **Two files that turn out to be one** (the same `h`, different `p`): their registers are merged field by field by the same rule.
-- **`at`, the clock.** A hybrid of two things the format already has: the **bucket clock** of CLOUD_DELETE.md section 2.1 (the bucket's
-  `Date` plus elapsed time), and a logical step. A phone stamps an edit with `max(its best time, the largest at it has ever read or
-  written + 1)`, its best time being its own clock plus the last offset it learned from the bucket (kept on the phone; zero before the first
-  answer). So an edit made offline is ordered after everything that phone had seen, a phone whose clock is days wrong is corrected at its
-  first request, and no rule trusts a phone's clock alone.
-- **What a wrong clock can still do:** a phone that edits offline with a clock far ahead, before it has ever heard the bucket, wins its
-  conflicts until the others have read its batch (they then step past it). It loses nothing; one side of a real conflict is overwritten, as
-  with any last-writer rule. For the owner: whether a date-ordered "which phone changed it last" is good enough, or whether conflicts on
-  ratings and dates should be shown.
+### 5.1 The rule
 
-## 6. Writing: when, how much
+- **Every (`k`, `s`, `f`) is one last-writer-wins register**, except the two set-once fields of 5.3. The record with the greatest effective
+  `at` wins; equal, the greater `dev`; equal again (one device, one millisecond), the greater `seq`, then the later line.
+- A set (a file's tags, an album's members) is one register per member: adding on one phone and removing on another are two writes of one
+  register; two phones adding different tags both keep theirs.
+- **The merge is a pure function of the set of batches**: any order, any number of times, the same result. A batch uploaded twice changes nothing.
+
+### 5.2 `at` is bounded (B6)
+
+- A writer stamps an edit with `max(its best time, the largest effective at it has read or written + 1)`, its best time being its own clock
+  plus the last offset it learned from the bucket's `Date`.
+- **A reader caps it:** the effective `at` of a record is `min(at, the batch object's LastModified + 1 day)`. `LastModified` is the
+  provider's clock, from the listing, and is kept with the cached batch. So a phone whose clock is a year ahead wins conflicts for at most a
+  day after its upload, not for a year, and the `+ 1` step of every other phone starts from the capped value, so one bad clock cannot drag
+  the rest forward.
+- **`at` must be an integer from 0 to 2^53 - 3.** A line with `at` of 2^53 - 2 or more, or below 0, is damage. The step can therefore never
+  reach a value a JSON reader cannot hold.
+- `at` 0 is kept for seeded records (section 6.2). No edit is stamped 0.
+- What this trusts: the provider's `LastModified`. The provider can already withhold or delete any object; it gains the power to order two
+  conflicting edits made within a day of each other, and nothing else. A bucket copied to another provider gets later dates: caps only loosen.
+
+### 5.3 Tags and albums: `gone` and `to` are set once (B7)
+
+- **`gone`.** Deleting a tag or an album writes `gone` true. It is not a register: **once any batch holds it, it holds for ever**, whatever
+  the `at` of anything else. A gone tag's links and a gone album's members are ignored and its other fields are no longer applied. The uid is
+  never used again; making "Beach" again makes a new tag. So a late write from an offline phone cannot bring a deleted tag back half alive,
+  and a delete cannot be undone by a rename that raced it.
+- **`to`, an alias.** `tags.db` holds one tag per name (NFC, case folded). When a phone has read two live tags with one name, it writes
+  `{"k":"tag","s":"<greater uid>","f":"to","v":"<smaller uid>"}`. From then on the greater uid **is** the smaller one: links to either count
+  for the root, and `name` and `colour` are one register across both. It is set once: if two different `to` exist for one uid, the smaller
+  target stands, and a chain is followed to its end (a loop cannot form: a `to` always points at a smaller uid, and one that does not is
+  damage). Names are compared only to decide whether to write an alias; **the merged state never depends on the current names**, so a later
+  rename of either tag renames the one tag and cannot split it. Every phone that sees the pair writes the same line, so it is idempotent.
+- Albums may share a name today and are never joined.
+
+## 6. What writes a record
+
+### 6.1 Only what the user does (B3)
+
+**A record is written by the code path of a user's action, at the call site, and by nothing else**: add or remove a tag, rate, label, set
+or clear a date, make, rename or delete an album or a tag, add to or remove from an album, set a cover, pin, hide, rename or change the view
+of an album, blur or unblur a folder, and the app's own save of changed bytes (section 3).
+
+**No record is ever made by comparing a store with the bucket, and none by a store's own housekeeping.** `TagStore.reconcile` (which drops
+what belonged to files gone from the phone and Trash for 30 days), the albums' and dates' pruning, `SameFile` re-attachment after a restore,
+and Clear storage write nothing. So a phone that forgets something locally never turns that into a delete on every other phone; what it
+forgot is still in the bucket and is attached again when the file returns. A source test holds the rule: the outbox's append has a fixed
+list of callers, and no store's reconcile or prune is among them.
+
+### 6.2 The first time on a phone that already has data (B2)
+
+Turning the switch on does three things, in this order:
+
+1. Read `u/` and merge it.
+2. **Show a preview before anything is written or applied:** how many tags, albums, ratings, dates and choices the backup holds; how many
+   this phone would add; and each place where both have a different value for one thing, with the backup's value marked as the one that will
+   be kept. Cancel leaves both sides untouched and the switch off.
+3. On confirm: every local value **for which the bucket has no record at all** is written as a seed record with **`at` 0**. Nothing is
+   written for a register the bucket already has. Sets are united (a member only this phone has is seeded; a member the bucket has removed
+   stays removed). **A seed never writes a tombstone**: what this phone lacks is not a statement that it should be gone.
+
+Since any real edit has an `at` above 0, a seed loses to every edit ever made anywhere, including one uploaded later by a phone that was
+offline. A near-empty tablet joining a bucket with years of choices can add what only it has and can overwrite nothing. Two phones seeding
+at once and differing: the greater `dev` stands, the same on both.
+
+## 7. Writing: when, how much
 
 - **An edit is written at once to a local outbox**, `no_backup/cloud-userdata.journal`, each record sealed as the index journal seals an
-  entry (a key from `M` with its own label, the stamp of the destination in the authenticated data). The app's own stores stay the source of
-  what the screens show; the outbox is only what has not reached the bucket.
-- **A batch is uploaded with a backup run**, after the index segment, and at most once a run: one `PUT u/<name>`. A run that has nothing to
-  copy and an empty outbox still makes **no request** (today's rule). With only user-data changes waiting, a run is one `PUT` after the usual
-  two reads of `repo.json` and `k`. Uploading with the run, not at each edit, also keeps the time of an edit from showing in the bucket.
+  entry. The app's own stores stay the source of what the screens show; the outbox is only what has not reached the bucket. An outbox line
+  names its file by the phone's own row and, when known, the hash; the hash is filled in at upload (section 3).
+- **A backup run uploads the whole outbox (B4).** As many batches as it takes, each up to 1 MiB of plaintext (about 7,000 records), one
+  `PUT` and one `HEAD` each, in `seq` order, after the index segment. There is no "one batch a run" rule: a seed of 60,000 records is nine
+  batches in one run. A run with nothing to copy and an empty outbox still makes **no request**.
 - **Without a run for a day** and with the outbox not empty, the same work is queued under the backup's own network and charger rules.
-- **Size.** A record is 110 to 170 bytes. One tagging session is a few KB. A library of 20,000 files with a rating and two tags each is about
-  60,000 records, 8 MB as a base. A batch holds at most 2,000 records (about 300 KB, five chunks).
-- **Bases.** When a device has written more than 50 batches since the last base it read, its next upload is a base. Old batches are **not
-  deleted** (version 1 deletes nothing, and the purge cannot reach `u/`); they are simply no longer fetched. After two years of daily use a
-  bucket holds on the order of a thousand small `u/` objects per phone, a few MB.
-- **The outbox is cleared only after the `PUT` and a `HEAD` of the right length**, the order of a segment. A kill in between sends the same
-  records again under a new name: harmless.
+- **An outbox entry is cleared only after its batch's `PUT` and a `HEAD` of the right length.** A kill in between sends the same records
+  again under a new name and a new `seq`: harmless.
+- **There are no bases and nothing is compacted (B5).** Every batch is a plain list of records and every reader reads every batch once
+  (cached, still sealed, in `no_backup/cloud-userdata/`). Nothing claims to stand for other batches, so there is nothing a reader has to
+  take on trust and nothing that is rewritten whole. The cost: a record is 110 to 170 bytes; a phone that edits on most days writes about
+  365 small objects a year; a new phone fetches them all once (one list request per 1,000, one `GET` each). The limit of 10,000 batches is
+  about 27 years of that for one phone, 9 for three. Shrinking history needs a `DELETE` under `u/`, which format 2 allows exactly one caller
+  of; it is left for a later slice and an owner decision (13).
 
-## 7. Reading, and what a new phone restores
+## 8. Reading, and what a new phone restores
 
-Reading is one `ListObjectsV2` of `u/` (a request per 1,000 objects) and a `GET` of each batch not yet seen; the batches are cached still
-sealed beside the index's (`no_backup/cloud-library`), so a visit fetches only new ones. It happens with the index read of a backup run and
-of the cloud library.
+One `ListObjectsV2` of `u/` and a `GET` of each batch not yet cached, with the index read of a backup run and of the cloud library.
 
-**A new phone, after the recovery code, in this order:**
+**A new phone, after the recovery code and the switch, in this order:**
 
-1. `folder` records (blurred folders) **before any thumbnail is shown**, local or from the cloud library: a folder the user blurred must not
-   flash unblurred on the new phone.
-2. `setting` records, if the owner wants settings to follow (section 12).
-3. `tag`, `album`, `albumpref`, `list`, `memory`: they need no file.
-4. `file` records wait in a table of their own, keyed by locator, and are attached as files appear: at once for files already on the phone
-   (copied by a transfer), and as each file is restored from the bucket. The cloud library can show a tag or a rating on an item that is not on
-   the phone, since an entry's folder, name and size give its `p`.
-5. `fav` needs MediaStore's own consent dialog for files the app does not own (`createFavoriteRequest`); it is offered once, as a batch.
+1. `folder` records (blurred folders) **before any thumbnail is shown**, local or from the cloud library.
+2. `tag`, `album`, `albumpref`: they need no file.
+3. `file` records are kept in a table keyed by hash and shown wherever that hash is: on a local row (section 9), and **on a cloud-only item,
+   whose entry carries its `h256`**. No file has to be on the phone for its tags, rating or albums to show in the cloud library.
 
-**The first time on a phone that already has data** (the owner's phone today): everything local is written as records stamped with the time
-of that first use, after the bucket's records were read. Where both have a value for one register, **the bucket's stands** (an older phone's
-unsynced state does not overwrite what is already shared); sets are united. For the owner to confirm.
+## 9. The phone's own tables: keyed by the item, not the row
 
-## 8. Deleting
+Today `tags.db` (`media_prints`), `date_overrides.json` and the members and covers of `virtual_albums.json` name a file by its MediaStore id
+and a print (folder, name, size). That stays the way a **local** file is found. What changes:
+
+- **Each per-file row gains the item's hash**, empty until it is known (after an upload, a restore, or the hashing of section 3).
+- **When an item becomes cloud-only** (Move to cloud has checked the upload and is about to remove the local file): in one write, before the
+  file is removed, every row of that MediaStore id is re-keyed to the hash: the id is cleared, the hash is required (Move to cloud refuses an
+  item whose rows cannot be given one). The row is then found by hash from the cloud library's entry. If the move stops before the file is
+  removed, the row still has both and nothing is lost.
+- **When an item comes back** (restore, or the same bytes copied onto the phone): the row with that hash is given the new MediaStore id.
+- **Housekeeping skips cloud-only rows.** `TagStore.reconcile` and the other prunes drop rows whose file left the phone; a row with a hash and
+  no MediaStore id is not "a file that left" and is never pruned by them. It goes only by the user's action, or when the item is erased from
+  the backup (decision 12).
+- Covers and album members are re-keyed the same way; an album may then hold items that are only in the cloud.
+
+This table change is needed by Move to cloud **even with the switch off**: without it, moving a tagged item orphans its tags on the one phone
+that has them.
+
+## 10. Deleting
 
 - Removing a tag from a photo, a photo from an album, a rename, a cleared date: a tombstone (`v` null), ordered like any write.
-- Deleting a tag or an album: its `name` becomes null; readers drop its links and members. The uid is never used again.
-- A photo deleted from the phone: its records stay. It may come back from Trash or from the bucket, and should find its tags.
-- **"Delete from backup" (format 2) and the purge do not touch `u/`.** So after an item is erased from the bucket its records remain: a keyed
-  hash of its folder, name and size, its hash, and its tags. They name no file in clear and open only with `M`. Whether an erase should also
-  write tombstones for that file's records is for the owner (section 12).
-- **Erasing history** (the batches a base covers) would be the first code that sends a `DELETE` under `u/`. Format 2 allows exactly one
-  caller of the erase request and a source scan holds that. This design does **not** ask for it.
+- Deleting a tag or an album: `gone` (section 5.3).
+- A photo deleted from the phone: its records stay. It may come back from Trash or from the bucket, and finds them by its bytes.
+- **"Delete from backup" (format 2) and the purge do not touch `u/`.** After an item is erased from the bucket its records remain: its hash
+  and what was said about it, sealed. Decision 12.
 
-## 9. Privacy
+## 11. Privacy
 
 - The provider sees: that `u/` exists, how many objects it has, each one's size and time. From that: roughly how much organising happens and
-  on which days a backup carried some. It cannot see a tag, an album's name, a folder, a date, which files are tagged, or how many devices
-  write. **Sizes are exact** in version 1; for these small objects padding the plaintext to a multiple of 4 KiB with blank lines (which a
-  reader ignores) is cheap and is proposed.
-- Tag and album names can be as private as the photos. They are only ever inside sealed chunks, in the sealed outbox, and in the app's own
-  stores where they are today. They are never in a log (`LogHygieneTest` gains the new record types), a notification or an object key.
-- Blurred-folder names leave the phone for the first time (sealed). The per-file flag `p` already does, in each entry.
-- The consent sheet for a bucket says what is sent. It gains one line, and **the sync is a switch of its own, off until the user turns it
-  on**: "Also keep my tags, albums and choices in the backup". PRIVACY.md, the README and both policies say the same.
-- Share links (`link`) carry each link's secret. A holder of `M` can already open every object, so nothing new is exposed to them; it is
-  still a list of live links in one more place. Owner decision.
-- **The Vault is not part of this.** Its promise is that it never leaves the phone, and its keys are its own. See section 12.
+  on which days. It cannot see a tag, an album's name, a folder, a date, or which files are tagged. Padding a batch's plaintext to a multiple
+  of 4 KiB with blank lines is cheap and is proposed.
+- Tag and album names can be as private as the photos. They are only inside sealed chunks, in the sealed outbox and cache, and in the app's
+  own stores where they are today. Never in a log, a notification or an object key.
+- Blurred-folder names leave the phone for the first time (sealed).
+- A file's hash is already in its index entry. A record adds it for files that were **tagged but never backed up**: the bucket then holds,
+  sealed, the hash of a file it does not hold.
+- **The sync is a switch of its own, off until the user turns it on**, with its own line on the consent sheet. PRIVACY.md, the README and
+  both policies say the same.
 
-## 10. Failure modes
+## 12. Failure modes
 
 | What goes wrong | What happens |
 |---|---|
-| A batch does not open, or is not strict text | Counted as damage and said; its records are missing until the writer's next base. Every other batch is read |
-| A device's `seq` has a gap | Said; a base from that device, or from any device that had read the missing batch, closes it |
-| The base is lost | The batches it covered are still in the bucket (nothing is deleted); a reader that finds a gap below the oldest base it has reads them |
-| A kill between the `PUT` and clearing the outbox | The records are sent again in another batch. Merging is idempotent |
+| A batch does not open, is too long, or is not strict text | Counted in the health of `u/` and said on the Backup page; its records are missing. Every other batch is read. The library, the purge and Free up space are not affected |
+| A device's `seq` has a gap | Said. Nothing else can stand in for the missing batch |
+| A kill between the `PUT` and clearing the outbox | The records are sent again. Merging is idempotent |
 | The outbox is lost (`pm clear`) | Edits made since the last upload are lost. Everything uploaded comes back |
-| Two phones edit one thing offline | The later `at` wins; the other value is gone (section 5) |
-| A phone with a clock far ahead | Wins conflicts until read; corrected at its first request |
+| Two phones edit one thing offline | The later effective `at` wins; the other value is gone |
+| A phone with a clock far ahead | Wins conflicts made within a day of its upload, no longer (5.2) |
+| A near-empty phone joins | It can add; it cannot overwrite or delete (6.2) |
+| A phone prunes rows for files it no longer has | Nothing is written. The bucket still has them (6.1) |
 | A reader of a newer record format | Skips batches with `ud` above 1, keeps unknown kinds and fields, says that part is newer |
-| An old phone (R20b to R22) on the same bucket | Reads and writes photos as before; its own tags stay on it; nothing it does harms `u/` |
+| An old phone on the same bucket | Reads and writes photos as before; nothing it does touches `u/` (2.4) |
 | The recovery code is lost | Nothing here helps: the user data is sealed with `M` like everything else |
-| The hash of a file is unknown and it was renamed | Its records wait unattached (section 4). Shown as a count in the page, not silently dropped |
-| `u/` objects in a bucket whose backup is stopped and set up again as new | A new repository needs an empty folder, so they cannot be mixed with another key's |
+| A file changed by another app | Its records stay on the old bytes; the phone that had them keeps showing its own (section 3) |
+| More than 10,000 batches | The read is `cut` and says so |
 
-## 11. Test plan
+## 13. Slices and tests
 
-1. **The compatibility proof first** (section 2.3): every existing reader, unchanged, on `vectors/repo-ud/`, equals `vectors/repo/expected.json`;
-   the setup's look, the weekly check's stray counts and `vectors/lines2/purge.json` give the same answers with `u/` objects present.
-2. **Records and merge** (plaintext vectors, every port): line verdicts; the merge as a property test (any order, any duplication, the same
-   state); ties on `at`; tombstones against late writes; two tags with one name; two locators that are one file; unknown kinds kept.
-3. **Locators**: `p` from folder, name and size in every port; the `SameFile` cases (case of a folder, a blank recorded folder) decided and pinned.
-4. **Writer**: the order `PUT`, `HEAD`, clear; a kill at each step; a base after 50 batches; the cap of 2,000 records; no request when
-   nothing waits; nothing but sealed bytes in the outbox and the object (a scan of both for a known tag name).
-5. **Stores**: each store (`tags.db`, dates, albums, album choices, blurred folders, memories, settings) round-trips through records and
-   back, including what a store cannot hold yet (a record for a file not on the phone).
-6. **The drill, extended** (REBUILD_DRILL.md's rig, which already seeds a tag, a date, an album, a hidden album and a blurred folder):
-   back up, `pm clear`, set up with the code, and require the five stores to hold what they held, with the requests counted; then the same
-   with a second install as the second phone (edit on both while apart, bring them together, require one state on both); a lost batch; a lost
-   base; a kill during the upload; a blurred folder restored before the first thumbnail.
-7. **A real bucket**, once: the object count, sizes and request counts against the numbers of section 6.
+| Slice | What | Its tests |
+|---|---|---|
+| 0 (built) | Section 2 | Kind 6 seals and opens in Kotlin, the oracle, Rust, JS, Swift; refusals; the limits; the vectors; the health types apart; the parsers differential; the proof of 2.4 |
+| 1 | Records and merge, no app: line verdicts, the merge, the `at` cap, `gone`, `to`, plaintext vectors in every port | The merge as a property test (any order, any duplication, one state); each of B2, B3, B6, B7 as a named case |
+| 2 | The phone's tables keyed by item (section 9), with the switch still absent | Each store through a move to the cloud and back; the prunes skip cloud-only rows |
+| 3 | The outbox, the writer, the reader, the cache | `PUT`, `HEAD`, clear, a kill at each step; the whole outbox in one run; no request when nothing waits; the fixed list of callers (6.1) |
+| 4 | The switch, the preview, the Backup page's line | The drill of REBUILD_DRILL.md extended: `pm clear`, the code, and the stores hold what they held; a second install as a second phone |
 
-## 12. For the owner to decide
+## 14. For the owner to decide
 
-1. **The name and kind**: `u/` and kind 6, and the folder-name rule of section 2.2 (new setups only).
-2. **What is in scope for the first version.** Proposed: tags, ratings, labels, dates, albums, album choices, blurred folders. Open:
-   settings (a phone and a tablet may want different ones), memories' choices, favourites (needs a consent dialog on restore), share links
-   (their secrets), the free-up record (where a freed file's only copy is).
-3. **The Vault.** Not in this design. If it should survive a lost phone without a manual export, the safe shape is a separate feature: the
-   Vault's own export file (already encrypted with the Vault's recovery code or a passphrase, never with `M`) stored as an opaque object, so
-   the bucket's code alone never opens it. It changes what the Vault promises and its size is the Vault's size. A decision of its own.
-4. **People's names.** A name belongs to a cluster of face vectors that only exists on one phone. Syncing names means syncing vectors, which
-   is biometric data in the bucket. Not proposed.
-5. **Conflicts**: last writer wins everywhere, or show a conflict for ratings and dates.
-6. **The first use on a phone that already has data**: the bucket's value stands where both have one (proposed), or the phone's.
-7. **After an erase (format 2)**: keep the file's records (proposed, they are small and sealed), or tombstone them.
-8. **History**: keep every batch for ever (proposed), or add a guarded erase under `u/` later.
-9. **Padding** of batches to 4 KiB, and whether the switch is off by default (proposed) or on.
-10. **Users without a bucket**: the same batches could be written to a drive backup's folder or to an export file. Not designed here.
-11. **The recovery code.** This design does not remove the single point of failure the drill showed: the phone's only copy of the code is in
-    the file that is lost with the phone's storage. A reminder to confirm the code is written down is a separate, small change.
+Each with the recommended default. Slice 1 needs 3, 6, 7, 8, 9, 10; slice 2 needs 4, 5; the rest can wait for slice 3 or 4.
 
-## 13. What this design has not checked
+| # | Decision | Recommended |
+|---|---|---|
+| 1 | The name and kind: `u/`, kind 6, no `gcb` change; `u` refused as a folder part for new setups only | As built |
+| 2 | Scope of the first version: the list of section 1, with the out list as the review set it | Confirm |
+| 3 | A file whose bytes change: the app's own edits and conversions carry the tags, rating, label, date and albums to the new bytes; a change by another app does not | Yes. The alternative (follow the MediaStore row) cannot work for a cloud-only item |
+| 4 | A tagged file that was never backed up is hashed (read once) at the next run so its record can be written | Yes |
+| 5 | Move to cloud re-keys the phone's rows to the item's hash and refuses an item that has no checked hash; done even with the switch off | Yes |
+| 6 | First use on a phone with data: a preview, then only what the backup lacks is added, at `at` 0; the backup's values stand; no deletes | Yes |
+| 7 | Conflicts: the later edit wins silently, for every field | Yes for the first version; no conflict screen |
+| 8 | The clock cap: an edit counts as made no later than a day after the bucket received it | 1 day |
+| 9 | Deleting a tag or an album is for ever and everywhere; making it again makes a new one | Yes |
+| 10 | Two phones that each made a tag with one name: joined automatically and for good | Yes: the phone's store cannot hold two tags of one name |
+| 11 | What a phone cleans up by itself (rows of files gone 30 days) is never sent as a delete; the backup keeps them | Yes |
+| 12 | After "Delete from backup" erases an item: keep its records (small, sealed), or write tombstones | Keep in the first version |
+| 13 | History: every batch kept, nothing compacted, no `DELETE` under `u/`; a limit of 10,000 batches | Keep; revisit when a bucket passes 2,000 |
+| 14 | The switch is off by default with its own consent line; batches padded to 4 KiB | Off; pad |
+| 15 | Where trouble under `u/` is shown: a line of its own on the Backup page, never the library's "incomplete" warning, never a pause of the purge or Free up space | Yes |
 
-- No reader or writer was built, so every size and request count here is arithmetic, not a measurement.
-- The table of section 2.1 was read from the Kotlin, Swift and JS sources at `9ba97219` and from CLOUD_DELETE.md; the format 2 readers are
-  on branches of their own and were read only as their spec. The compatibility proof of section 11 is what would settle it.
-- Whether `p` should fold the folder's case as `SameFile` does (Android's shared storage does not tell `DCIM/camera/` from `DCIM/Camera/`).
-- How a tablet or the iPhone app, whose folders and names differ, should resolve a locator: by `h` only, in practice.
+## 15. The review's findings and where they are answered
+
+| Finding | Answer |
+|---|---|
+| The bucket side is safe; needs the table rows, C6, a health value of its own, the cache out of the segments' folder, additive vectors, a proof that can fail | Section 2, built |
+| B1 File identity is not transitive and does not survive move, convert, edit | Section 3: one value, the hash of the bytes; the app's own saves copy the values to the new bytes |
+| B2 First use lets a near-empty phone overwrite years of choices | 6.2: preview, seeds at `at` 0, only where the bucket has nothing, no tombstones |
+| B3 A store's own reconcile would become deletes everywhere | 6.1: records only at the call sites of user actions; a source test on the outbox's callers |
+| B4 The write budget contradicts itself | Section 7: the whole outbox in one run, as many batches as needed |
+| B5 A base of several batches cannot be checked and grows | Section 7: no bases at all; the cost is stated; compaction deferred |
+| B6 `at` is unbounded | 5.2: capped by `LastModified` + 1 day; 2^53 - 2 and above refused |
+| B7 Tag merge and delete are unstable | 5.3: `gone` and `to` are set once and do not depend on current names |
+
+## 16. What has not been checked
+
+- Sections 3 to 11 are a design. No record, merge, outbox or table change is built; every size and request count there is arithmetic.
+- The proof of 2.4 runs the Kotlin readers of this tree. The Swift and JS readers were read in the source (they list `o/`, `t/`, `x/` and
+  named objects) and open the kind 6 vectors, but were not run against a bucket holding `u/`. Released builds R18 to R22 were not run; the
+  review read their sources.
+- Whether the provider's `LastModified` is as steady on every S3-compatible service as on B2 (5.2 leans on it).
+- The time to hash a large video at upload (decision 4) was not measured.
+- How the iPhone app resolves an item: by hash only, which is what section 3 asks for; not tried.
