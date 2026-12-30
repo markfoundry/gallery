@@ -12,6 +12,28 @@ import androidx.core.content.ContextCompat
 import com.markfoundry.gallery.AppLaunch
 import com.markfoundry.gallery.R
 import com.markfoundry.gallery.log.Log
+import com.markfoundry.gallery.perf.Perf
+import com.markfoundry.gallery.perf.Reason
+import com.markfoundry.sealedbucket.backup.BackupEnd
+import com.markfoundry.sealedbucket.backup.BackupResult
+
+/** What a run tells the user of itself, when no screen of the app shows ([BackupAlerts.tells]). Blocking: off the main thread. */
+internal object BackupTell {
+    fun tell(context: Context, alert: BackupAlert, nowMs: Long = System.currentTimeMillis()) {
+        if (BackupAlerts.tells(Perf.appVisible)) BackupAlertPoster.post(context, alert, nowMs)
+    }
+
+    /** A pause for the phone's state ([reason]) or one WorkManager made ([stopCode]), when it is one worth telling. */
+    fun paused(context: Context, reason: Reason?, stopCode: Int?) {
+        BackupAlerts.pausedKind(reason, stopCode)?.let { tell(context, BackupAlerts.paused(it)) }
+    }
+
+    /** How a run ended: told when it ended badly, and an older notice is taken down when it ended with nothing left to do. */
+    fun ended(context: Context, result: BackupResult, cloud: Boolean) {
+        val alert = BackupAlerts.ending(result, cloud)
+        if (alert != null) tell(context, alert) else if (result.end == BackupEnd.Complete && result.remaining == 0) BackupAlertPoster.clear(context)
+    }
+}
 
 /**
  * Posts a [BackupAlert]: one channel, one id (a new alert replaces the old one), a tap opens Back up photos. The rule that keeps them

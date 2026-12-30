@@ -1,7 +1,14 @@
 package com.markfoundry.gallery.backup
 
+import androidx.work.WorkInfo
+import com.markfoundry.gallery.perf.Reason
+import com.markfoundry.sealedbucket.backup.BackupEnd
+import com.markfoundry.sealedbucket.backup.BackupResult
+import com.markfoundry.sealedbucket.backup.cloud.CloudWhy
+import java.util.Locale
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -37,9 +44,81 @@ class BackupAlertsTest {
         assertTrue(BackupAlerts.CHANNEL_ID != BackupNotices.CHANNEL_ID)
     }
 
+    private fun result(end: BackupEnd, copied: Int = 0, failed: Int = 0, remaining: Int = 0, lost: Int = 0, duplicates: Int = 0) =
+        BackupResult(end, copied, 0, failed, 0, remaining, lost = lost, duplicates = duplicates)
+
+    @Test
+    fun aRunThatEndedBadlyIsToldAndOneThatEndedWellOrWasStoppedByTheUserIsNot() {
+        assertNull("all copied", BackupAlerts.ending(result(BackupEnd.Complete, copied = 9), cloud = true))
+        assertNull("Stopped is the user's own doing", BackupAlerts.ending(result(BackupEnd.Stopped, copied = 2), cloud = true))
+        assertNull("skipped duplicates are not a failure", BackupAlerts.ending(result(BackupEnd.Complete, copied = 1, duplicates = 4), cloud = true))
+        val failed = BackupAlerts.ending(result(BackupEnd.Complete, copied = 5, failed = 3), cloud = true)!!
+        assertEquals(BackupAlert.Kind.FAILED, failed.kind)
+        assertEquals("3 files could not be copied", failed.title)
+        assertEquals("Open Back up photos to see what to do.", failed.text)
+        assertEquals("The bucket refused the key", BackupAlerts.ending(result(BackupEnd.Cloud(CloudWhy.WRONG_KEY)), cloud = true)!!.title)
+        assertEquals("Could not reach the bucket", BackupAlerts.ending(result(BackupEnd.Cloud(CloudWhy.NO_CONNECTION)), cloud = true)!!.title)
+        assertEquals("Not enough room on this phone", BackupAlerts.ending(result(BackupEnd.PhoneFull), cloud = true)!!.title)
+        assertEquals("2 files in the bucket are missing or unreadable", BackupAlerts.ending(result(BackupEnd.Complete, lost = 2), cloud = true)!!.title)
+        // A drive's name is the user's own text: the notice says "the drive".
+        assertEquals("The drive is full", BackupAlerts.ending(result(BackupEnd.DriveFull), cloud = false)!!.title)
+    }
+
+    @Test
+    fun aPauseIsToldForBatterySaverALowBatteryNoNetworkAndMemoryAndForNothingElse() {
+        assertEquals(BackupAlert.Kind.PAUSED_BATTERY_SAVER, BackupAlerts.pausedKind(Reason.BATTERY_SAVER, null))
+        assertEquals(BackupAlert.Kind.PAUSED_LOW_BATTERY, BackupAlerts.pausedKind(Reason.LOW_BATTERY, null))
+        assertEquals(BackupAlert.Kind.PAUSED_MEMORY, BackupAlerts.pausedKind(Reason.LOW_MEMORY, null))
+        assertEquals("the network went and WorkManager stopped the run", BackupAlert.Kind.PAUSED_NO_NETWORK, BackupAlerts.pausedKind(null, WorkInfo.STOP_REASON_CONSTRAINT_CONNECTIVITY))
+        assertEquals(BackupAlert.Kind.PAUSED_LOW_BATTERY, BackupAlerts.pausedKind(null, WorkInfo.STOP_REASON_CONSTRAINT_BATTERY_NOT_LOW))
+        // The pacer's reason comes first: it is why the run ended.
+        assertEquals(BackupAlert.Kind.PAUSED_BATTERY_SAVER, BackupAlerts.pausedKind(Reason.BATTERY_SAVER, WorkInfo.STOP_REASON_CONSTRAINT_CONNECTIVITY))
+        // Heat passes in minutes, unplugging is the user's own act, a Stop is a Stop, and the time limit has its own notice.
+        for (r in listOf(Reason.THERMAL, Reason.NOT_CHARGING, Reason.USING_APP)) assertNull(r.name, BackupAlerts.pausedKind(r, null))
+        for (c in listOf(null, WorkInfo.STOP_REASON_CONSTRAINT_CHARGING, WorkInfo.STOP_REASON_CANCELLED_BY_APP, WorkInfo.STOP_REASON_TIMEOUT, WorkInfo.STOP_REASON_FOREGROUND_SERVICE_TIMEOUT)) assertNull("$c", BackupAlerts.pausedKind(null, c))
+    }
+
+    @Test
+    fun eachPauseSaysWhyAndWhatEndsIt() {
+        fun words(k: BackupAlert.Kind) = BackupAlerts.paused(k).let { it.title to it.text }
+        assertEquals("Backup paused: battery saver is on" to "It continues when battery saver is off.", words(BackupAlert.Kind.PAUSED_BATTERY_SAVER))
+        assertEquals("Backup paused: the battery is low" to "It continues when the phone is charging.", words(BackupAlert.Kind.PAUSED_LOW_BATTERY))
+        assertEquals("Backup paused: no Wi-Fi" to "It continues when the phone is on Wi-Fi or another unmetered network.", words(BackupAlert.Kind.PAUSED_NO_NETWORK))
+        assertEquals("Backup paused: the phone is short of memory" to "It continues on its own.", words(BackupAlert.Kind.PAUSED_MEMORY))
+    }
+
+    @Test
+    fun filesThatWaitedMoreThanADayAreToldWithTheirCountAndTheFirstThingInTheWay() {
+        val one = BackupAlerts.stale(1, null, Locale.UK)
+        assertEquals(BackupAlert.Kind.STALE, one.kind)
+        assertEquals("1 file has waited more than a day for backup", one.title)
+        assertEquals("Open Back up photos to see why.", one.text)
+        val many = BackupAlerts.stale(1234, "Battery saver is on", Locale.UK)
+        assertEquals("1,234 files have waited more than a day for backup", many.title)
+        assertEquals("Battery saver is on. Open Back up photos to see what to do.", many.text)
+    }
+
+    @Test
+    fun anUnexpectedErrorIsToldToo() {
+        val e = BackupAlerts.error()
+        assertEquals(BackupAlert.Kind.ERROR, e.kind)
+        assertEquals("Backup stopped by an error", e.title)
+        assertEquals("It tries again on its own.", e.text)
+    }
+
+    @Test
+    fun aNoticeIsPostedOnlyWhenNoScreenOfTheAppShows() {
+        assertTrue(BackupAlerts.tells(appVisible = false))
+        assertFalse("the page says it already", BackupAlerts.tells(appVisible = true))
+    }
+
     @Test
     fun theWordsHaveNoDashAndNameNoFile() {
-        val words = listOf(BackupAlerts.timeLimit()).flatMap { listOf(it.title, it.text) } + BackupAlerts.CHANNEL_NAME + BackupAlerts.CHANNEL_DESCRIPTION
+        val pauses = listOf(BackupAlert.Kind.PAUSED_BATTERY_SAVER, BackupAlert.Kind.PAUSED_LOW_BATTERY, BackupAlert.Kind.PAUSED_NO_NETWORK, BackupAlert.Kind.PAUSED_MEMORY).map(BackupAlerts::paused)
+        val all = pauses + BackupAlerts.timeLimit() + BackupAlerts.error() + BackupAlerts.stale(3, "Battery saver is on", Locale.UK) +
+            listOfNotNull(BackupAlerts.ending(result(BackupEnd.Complete, failed = 2), cloud = true), BackupAlerts.ending(result(BackupEnd.Cloud(CloudWhy.FULL)), cloud = true))
+        assertEquals("every kind has words", BackupAlert.Kind.entries.toSet(), all.map { it.kind }.toSet())
+        val words = all.flatMap { listOf(it.title, it.text) } + BackupAlerts.CHANNEL_NAME + BackupAlerts.CHANNEL_DESCRIPTION
         for (w in words) {
             assertFalse(w, '\u2014' in w || '\u2013' in w)
             assertFalse(w, Regex("""\.(jpg|jpeg|heic|mp4|png)\b""", RegexOption.IGNORE_CASE).containsMatchIn(w))

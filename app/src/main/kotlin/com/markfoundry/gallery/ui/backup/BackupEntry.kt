@@ -86,6 +86,9 @@ import com.markfoundry.gallery.backup.BackupScheduler
 import com.markfoundry.gallery.backup.BackupStatus
 import com.markfoundry.gallery.backup.BackupStores
 import com.markfoundry.sealedbucket.backup.BackupTargetIds
+import com.markfoundry.gallery.backup.BackupTruth
+import com.markfoundry.gallery.backup.BackupWatch
+import com.markfoundry.gallery.backup.BackupWatchState
 import com.markfoundry.gallery.backup.BackupWorkState
 import com.markfoundry.gallery.backup.CloudAuto
 import com.markfoundry.gallery.backup.SafBackupTarget
@@ -290,6 +293,9 @@ private fun BackupPage(
         value = if (list == null) value else withContext(Dispatchers.IO) { BackupStatus.read(context, config, list, checkDrive = true) ?: value }
     }
 
+    // "Keep backups going": what on this phone holds a backup back, read each time the page comes to the front. Only a bucket's backup runs unattended.
+    val keepGoing by produceState<KeepGoing.Phone?>(null, isCloud, reload) { value = if (isCloud) withContext(Dispatchers.IO) { KeepGoingPhone.read(context) } else null }
+    val watch = rememberOpenedStore(BackupWatch::store).valueOr(BackupWatchState())
     val placesHidden = remember(reload) {
         ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_MEDIA_LOCATION) != PackageManager.PERMISSION_GRANTED
     }
@@ -381,6 +387,13 @@ private fun BackupPage(
                         }
                     }
                 }
+                // What the count alone does not say: files that have waited more than a day, and Android's daily limit.
+                val truth = if (isCloud) BackupTruth.lines(watch, overview?.pending ?: 0, work.running, keepGoing?.let(KeepGoing::first), System.currentTimeMillis()) else emptyList()
+                if (truth.isNotEmpty()) {
+                    item(key = "truth") {
+                        Banner(text = truth.joinToString("\n"), icon = Icons.Outlined.Info, tone = BannerTone.NEUTRAL, modifier = Modifier.padding(top = Spacing.s))
+                    }
+                }
                 if (overview?.heldByVault == true && !work.active) {
                     item(key = "vault-hold") {
                         val m = BackupMessages.vaultHold()
@@ -425,6 +438,7 @@ private fun BackupPage(
                         )
                     }
                 }
+                keepGoing?.let { phone -> keepGoingItems(phone) { KeepGoingPhone.open(context, it) } }
                 item(key = "where") { GroupLabel("Where", Modifier.padding(top = Spacing.sm)) }
                 if (isCloud) {
                     // The bucket is the destination: its name, its library, the switch that allows sending, the charger rule, skipping duplicates, the code and forgetting it.

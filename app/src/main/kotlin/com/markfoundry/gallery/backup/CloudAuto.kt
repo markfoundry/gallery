@@ -26,6 +26,8 @@ import com.markfoundry.gallery.domain.BackupConfig
 import com.markfoundry.gallery.domain.CloudConfig
 import com.markfoundry.gallery.log.Log
 import com.markfoundry.gallery.perf.Perf
+import com.markfoundry.gallery.ui.backup.KeepGoing
+import com.markfoundry.gallery.ui.backup.KeepGoingPhone
 import com.markfoundry.gallery.ui.models.Connection
 import com.markfoundry.gallery.ui.models.DeviceConditions
 import com.markfoundry.sealedbucket.backup.BackupFinish
@@ -68,6 +70,15 @@ internal interface CloudAutoEnv {
 
     /** Starts the automatic run for the bucket [forTarget] and remembers [nowMs] as the last start. */
     fun start(forTarget: String, nowMs: Long)
+
+    /** Remembers since when files wait ([BackupTruth.pendingSince]) and answers with what is remembered now. */
+    fun sawPending(pending: Int, nowMs: Long): BackupWatchState
+
+    /** A backup run is going now. */
+    fun running(): Boolean
+
+    /** Tells the user that [pending] files have waited more than a day (a notice, when it is due). */
+    fun tellStale(pending: Int, nowMs: Long)
 }
 
 /**
@@ -96,6 +107,7 @@ internal class CloudAutoLook(private val env: CloudAutoEnv) {
             val sources = env.sources(config, items)
             val ledger = env.ledger()
             val pending = if (sources == null) 0 else BackupPlanner.plan(sources, ledger.records(target), ledger.skipped(target)).pending.size
+            env.sawPending(pending, nowMs)
             rule(pending, held = sources == null, last = ledger.lastFinish(target))?.let { return it }
             Log.i(TAG, "auto: charging on an unmetered network and $pending files are new, starting a backup")
             env.start(target, nowMs)
@@ -114,6 +126,34 @@ internal class CloudAutoLook(private val env: CloudAutoEnv) {
 }
 
 /**
+ * The look that notices a backup gone stale ([BackupTruth.stale]): files waiting for more than a day with nothing copied in that day. Taken twice a
+ * day by work that waits for nothing, since a phone that is never on the charger at home is exactly the one whose backup goes stale. It reads the
+ * library and the ledger, starts nothing and sends nothing.
+ */
+internal class CloudWatchLook(private val env: CloudAutoEnv) {
+    /** True when it told the user. */
+    fun look(nowMs: Long): Boolean {
+        val config = env.config()
+        val target = config.cloudTarget ?: return false
+        if (!env.canRead()) return false
+        try {
+            val items = env.items() ?: return false
+            val sources = env.sources(config, items) ?: return false
+            val ledger = env.ledger()
+            val pending = BackupPlanner.plan(sources, ledger.records(target), ledger.skipped(target)).pending.size
+            val state = env.sawPending(pending, nowMs)
+            if (!BackupTruth.stale(state, pending, nowMs) || env.running()) return false
+            env.tellStale(pending, nowMs)
+            return true
+        } catch (e: LedgerFull) {
+            return false
+        } catch (e: SQLiteException) {
+            return false
+        }
+    }
+}
+
+/**
  * The work behind the automatic cloud backup. Two pieces, both waiting for the charger, an unmetered network and a battery that is not low, and
  * neither tagged as backup work (the page shows a run, not a look):
  *
@@ -127,6 +167,10 @@ object CloudAuto {
     private const val TAG = "PhotoBackup"
     internal const val UNIQUE_EVERY = "photo-backup-auto-every"
     internal const val UNIQUE_NEW = "photo-backup-auto-new"
+    internal const val UNIQUE_WATCH = "photo-backup-watch"
+
+    /** How often the look for a stale backup is taken ([CloudWatchLook]). It waits for nothing: no charger, no network. */
+    const val WATCH_HOURS = 12L
 
     /** How often the periodic look is due. Android's own floor for periodic work is fifteen minutes. */
     const val EVERY_HOURS = 6L
@@ -139,6 +183,9 @@ object CloudAuto {
 
     /** Whether the automatic backup's work should exist for these settings: a bucket is the destination and the switch is on. */
     internal fun wanted(config: BackupConfig, cloud: CloudConfig): Boolean = config.isCloud && cloud.autoBackup
+
+    /** The look for a stale backup exists for every bucket, whatever the switch says: a backup that only starts on a press goes stale soonest. */
+    internal fun watched(config: BackupConfig): Boolean = config.isCloud
 
     /** What both pieces of work wait for. */
     internal fun constraints(): Constraints.Builder = Constraints.Builder()
@@ -158,6 +205,14 @@ object CloudAuto {
     /** [ensure], done before it returns. Blocking. */
     internal fun ensureNow(app: Context) {
         val wm = WorkManager.getInstance(app)
+        if (watched(BackupStores.config(app).flow.value)) {
+            wm.enqueueUniquePeriodicWork(
+                UNIQUE_WATCH, ExistingPeriodicWorkPolicy.KEEP,
+                PeriodicWorkRequestBuilder<CloudAutoWorker>(WATCH_HOURS, TimeUnit.HOURS).setInputData(workDataOf(CloudAutoWorker.KEY_WATCH to true)).build(),
+            )
+        } else {
+            wm.cancelUniqueWork(UNIQUE_WATCH)
+        }
         if (!wanted(BackupStores.config(app).flow.value, CloudStores.config(app).flow.value)) {
             wm.cancelUniqueWork(UNIQUE_EVERY)
             wm.cancelUniqueWork(UNIQUE_NEW)
@@ -199,6 +254,14 @@ object CloudAuto {
 class CloudAutoWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
     override suspend fun doWork(): Result = withContext(Dispatchers.IO) {
         val app = applicationContext
+        if (inputData.getBoolean(KEY_WATCH, false)) {
+            try {
+                if (CloudAuto.watched(BackupStores.config(app).flow.value)) CloudWatchLook(DeviceCloudAutoEnv(app)).look(System.currentTimeMillis()) else CloudAuto.ensureNow(app)
+            } catch (e: RuntimeException) {
+                Log.w("PhotoBackup", "watch: the look could not be taken, ${e.javaClass.simpleName}")
+            }
+            return@withContext Result.success()
+        }
         // A look left over from a bucket that is gone, or from before the switch was turned off, takes its own work away and does nothing else.
         if (!CloudAuto.wanted(BackupStores.config(app).flow.value, CloudStores.config(app).flow.value)) {
             CloudAuto.ensureNow(app)
@@ -216,11 +279,12 @@ class CloudAutoWorker(context: Context, params: WorkerParameters) : CoroutineWor
 
     internal companion object {
         const val KEY_NEW = "new"
+        const val KEY_WATCH = "watch"
     }
 }
 
 /** [CloudAutoEnv] on this phone. */
-private class DeviceCloudAutoEnv(private val app: Context) : CloudAutoEnv {
+internal class DeviceCloudAutoEnv(private val app: Context) : CloudAutoEnv {
     override fun config(): BackupConfig = BackupStores.config(app).flow.value
     override fun cloud(): CloudConfig = CloudStores.config(app).flow.value
     override fun canRead(): Boolean = MediaAccess.current(app) != Access.NONE
@@ -247,4 +311,18 @@ private class DeviceCloudAutoEnv(private val app: Context) : CloudAutoEnv {
         BackupWatch.store(app).update { it.copy(lastAutoStartMs = nowMs) }
         BackupScheduler.start(app, auto = true, forTarget = forTarget)
     }
+
+    override fun sawPending(pending: Int, nowMs: Long): BackupWatchState {
+        val store = BackupWatch.store(app)
+        // Written only when it changes: a look twice a day must not write the same file twice a day.
+        if (BackupTruth.pendingSince(store.flow.value.pendingSinceMs, pending, nowMs) != store.flow.value.pendingSinceMs) {
+            store.update { it.copy(pendingSinceMs = BackupTruth.pendingSince(it.pendingSinceMs, pending, nowMs)) }
+        }
+        return store.flow.value
+    }
+
+    override fun running(): Boolean = BackupScheduler.runningNow(app)
+
+    override fun tellStale(pending: Int, nowMs: Long) =
+        BackupTell.tell(app, BackupAlerts.stale(pending, KeepGoing.first(KeepGoingPhone.read(app))), nowMs)
 }

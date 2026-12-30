@@ -61,6 +61,15 @@ class CloudAutoWorkTest {
         assertFalse(BackupScheduler.autoStillOn(cloud = false, driveSwitch = false) { true })
     }
 
+    @Test
+    fun theLookForAStaleBackupExistsForEveryBucketAndWaitsForNothing() {
+        assertTrue(CloudAuto.watched(bucket))
+        assertFalse(CloudAuto.watched(BackupConfig(treeUri = "content://tree/1")))
+        val auto = src("backup/CloudAuto.kt")
+        assertTrue("no constraints: it must run on battery and off Wi-Fi", auto.contains("PeriodicWorkRequestBuilder<CloudAutoWorker>(WATCH_HOURS, TimeUnit.HOURS).setInputData(workDataOf(CloudAutoWorker.KEY_WATCH to true)).build()"))
+        assertTrue("also with the automatic backup switched off", auto.indexOf("UNIQUE_WATCH, ExistingPeriodicWorkPolicy.KEEP") in 0 until auto.indexOf("if (!wanted("))
+    }
+
     private fun src(rel: String) = SourceScan.code(SourceScan.files().first { it.first == rel }.second)
 
     @Test

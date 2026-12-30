@@ -1,5 +1,10 @@
 package com.markfoundry.gallery.backup
 
+import androidx.work.WorkInfo
+import com.markfoundry.gallery.perf.Reason
+import com.markfoundry.sealedbucket.backup.BackupResult
+import java.util.Locale
+
 /**
  * What the backup tells the user when its page is not on screen: that Android paused it, that a run failed, that files have waited
  * too long. Counts and reasons only, never a name, so it is safe on the lock screen.
@@ -8,6 +13,20 @@ internal data class BackupAlert(val kind: Kind, val title: String, val text: Str
     enum class Kind {
         /** Android's daily limit for a foreground transfer ended the run's foreground time. */
         TIME_LIMIT,
+
+        /** A run ended with files it could not copy, or for a reason that needs the user. */
+        FAILED,
+
+        /** Files have waited more than a day and nothing was copied in that day. */
+        STALE,
+
+        PAUSED_BATTERY_SAVER,
+        PAUSED_LOW_BATTERY,
+        PAUSED_NO_NETWORK,
+        PAUSED_MEMORY,
+
+        /** A run ended on an error nobody expected. */
+        ERROR,
     }
 }
 
@@ -27,6 +46,55 @@ internal object BackupAlerts {
     const val SAME_KIND_GAP_MS = 24 * 60 * 60_000L
 
     fun timeLimit() = BackupAlert(BackupAlert.Kind.TIME_LIMIT, "Backup paused by Android after 6 hours", "It continues on its own.")
+
+    private const val SEE_WHAT = "Open Back up photos to see what to do."
+
+    /**
+     * How a run ended, when that is worth a notice: files that could not be copied, or an ending with a reason. Null for a run that went as hoped and
+     * for one the user stopped. The title is the page's own ([BackupMessages.finish]) without the drive's name, which is the user's text.
+     */
+    fun ending(r: BackupResult, cloud: Boolean, locale: Locale = Locale.getDefault()): BackupAlert? {
+        val m = BackupMessages.finish(r, dest = "", locale = locale, cloud = cloud) ?: return null
+        if (m.tone == BackupMessage.Tone.INFO) return null
+        return BackupAlert(BackupAlert.Kind.FAILED, m.title, SEE_WHAT)
+    }
+
+    /**
+     * The kind of pause worth a notice, or null: the pacer's own reason first ([reason]), else what WorkManager stopped the work for ([stopCode]).
+     * Heat passes in minutes, unplugging is the user's own act, and Android's time limit has a notice of its own ([timeLimit]).
+     */
+    fun pausedKind(reason: Reason?, stopCode: Int?): BackupAlert.Kind? = when (reason) {
+        Reason.BATTERY_SAVER -> BackupAlert.Kind.PAUSED_BATTERY_SAVER
+        Reason.LOW_BATTERY -> BackupAlert.Kind.PAUSED_LOW_BATTERY
+        Reason.LOW_MEMORY -> BackupAlert.Kind.PAUSED_MEMORY
+        Reason.THERMAL, Reason.NOT_CHARGING, Reason.USING_APP -> null
+        null -> when (stopCode) {
+            WorkInfo.STOP_REASON_CONSTRAINT_CONNECTIVITY -> BackupAlert.Kind.PAUSED_NO_NETWORK
+            WorkInfo.STOP_REASON_CONSTRAINT_BATTERY_NOT_LOW -> BackupAlert.Kind.PAUSED_LOW_BATTERY
+            else -> null
+        }
+    }
+
+    /** The words of a pause: why, and what ends it. */
+    fun paused(kind: BackupAlert.Kind): BackupAlert = when (kind) {
+        BackupAlert.Kind.PAUSED_BATTERY_SAVER -> BackupAlert(kind, "Backup paused: battery saver is on", "It continues when battery saver is off.")
+        BackupAlert.Kind.PAUSED_LOW_BATTERY -> BackupAlert(kind, "Backup paused: the battery is low", "It continues when the phone is charging.")
+        BackupAlert.Kind.PAUSED_NO_NETWORK -> BackupAlert(kind, "Backup paused: no Wi-Fi", "It continues when the phone is on Wi-Fi or another unmetered network.")
+        BackupAlert.Kind.PAUSED_MEMORY -> BackupAlert(kind, "Backup paused: the phone is short of memory", "It continues on its own.")
+        else -> throw IllegalArgumentException("not a pause")
+    }
+
+    /** [pending] files have waited more than a day. [firstBlocker]: what on the phone is in the way now, in the card's words, or null. */
+    fun stale(pending: Int, firstBlocker: String?, locale: Locale = Locale.getDefault()): BackupAlert = BackupAlert(
+        BackupAlert.Kind.STALE,
+        BackupTruth.waited(pending, locale) + " for backup",
+        if (firstBlocker == null) "Open Back up photos to see why." else "$firstBlocker. $SEE_WHAT",
+    )
+
+    fun error() = BackupAlert(BackupAlert.Kind.ERROR, "Backup stopped by an error", "It tries again on its own.")
+
+    /** A notice is posted only when no screen of the app shows: with one up, the page says it. */
+    fun tells(appVisible: Boolean): Boolean = !appVisible
 
     /** Whether [kind] may be said at [nowMs] given what [state] remembers. A clock that went back is no reason for silence. */
     fun mayPost(kind: BackupAlert.Kind, state: BackupWatchState, nowMs: Long): Boolean {

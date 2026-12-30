@@ -1,0 +1,50 @@
+package com.markfoundry.gallery.backup
+
+import com.markfoundry.gallery.domain.SizeFormat
+import java.util.Locale
+
+/**
+ * What the backup says beyond its count, on the page and in a notice: files that have waited more than a day, and Android's daily limit.
+ * Pure, so the rule of "too long" and the words are unit tests ([BackupTruthTest]).
+ */
+internal object BackupTruth {
+    /** Files that have waited this long, with nothing copied in that time, are stale. */
+    const val STALE_MS = 24 * 60 * 60_000L
+
+    /** Android's daily limit is said on the page for this long after it was reached. */
+    const val LIMIT_SAID_MS = 24 * 60 * 60_000L
+
+    /** Since when files wait: the first time [pending] was seen above zero, kept until it is zero again. [prev]: what was remembered, 0 for nothing. */
+    fun pendingSince(prev: Long, pending: Int, nowMs: Long): Long = when {
+        pending <= 0 -> 0
+        prev in 1..nowMs -> prev
+        else -> nowMs
+    }
+
+    /** [pending] files have waited [STALE_MS] or more and no run copied a file in that time. */
+    fun stale(state: BackupWatchState, pending: Int, nowMs: Long): Boolean {
+        if (pending <= 0 || state.pendingSinceMs <= 0 || nowMs - state.pendingSinceMs < STALE_MS) return false
+        return state.lastCopiedAtMs <= 0 || nowMs - state.lastCopiedAtMs >= STALE_MS
+    }
+
+    /** "1 file has waited more than a day", "1,234 files have waited more than a day". */
+    fun waited(pending: Int, locale: Locale = Locale.getDefault()): String =
+        if (pending == 1) "1 file has waited more than a day" else "${SizeFormat.count(pending, locale)} files have waited more than a day"
+
+    /**
+     * The lines under the page's status card. [running]: a run goes now (its progress says how it is doing, so "waited" is left out).
+     * [firstBlocker]: what on the phone is in the way, in the card's words ([com.markfoundry.gallery.ui.backup.KeepGoing.first]), or null.
+     */
+    fun lines(state: BackupWatchState, pending: Int, running: Boolean, firstBlocker: String?, nowMs: Long, locale: Locale = Locale.getDefault()): List<String> = buildList {
+        if (pending > 0 && state.foregroundLimitAtMs > 0 && nowMs >= state.foregroundLimitAtMs && nowMs - state.foregroundLimitAtMs < LIMIT_SAID_MS) add(DAILY_LIMIT)
+        if (!running && stale(state, pending, nowMs)) add(waited(pending, locale) + "." + (firstBlocker?.let { " $it." } ?: ""))
+    }
+
+    const val DAILY_LIMIT = "Android's daily limit for long transfers was reached. The backup goes on in short turns. Tap Back up now to run it at full speed."
+
+    /** What is remembered after a run that copied [copied] files. [nothingLeft]: it ended complete with nothing failed and nothing left. */
+    fun afterRun(state: BackupWatchState, copied: Int, nothingLeft: Boolean, nowMs: Long): BackupWatchState {
+        val s = if (copied > 0) state.copy(lastCopiedAtMs = nowMs) else state
+        return if (nothingLeft) s.copy(pendingSinceMs = 0) else s
+    }
+}

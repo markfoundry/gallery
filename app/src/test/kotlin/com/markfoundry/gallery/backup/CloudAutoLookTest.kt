@@ -53,6 +53,19 @@ class CloudAutoLookTest {
             lastStart = nowMs
             active = true
         }
+
+        var watch = BackupWatchState()
+        var running = false
+        val told = ArrayList<Int>()
+
+        override fun sawPending(pending: Int, nowMs: Long): BackupWatchState {
+            watch = watch.copy(pendingSinceMs = BackupTruth.pendingSince(watch.pendingSinceMs, pending, nowMs))
+            return watch
+        }
+        override fun running() = running
+        override fun tellStale(pending: Int, nowMs: Long) {
+            told += pending
+        }
     }
 
     @Test
@@ -112,5 +125,44 @@ class CloudAutoLookTest {
         assertEquals(0, denied.libraryReads)
         val drive = Env().apply { config = BackupConfig(treeUri = "content://tree/1") }
         assertEquals("a drive is not this rule's", CloudNo.NOT_SET_UP, CloudAutoLook(drive).look(now))
+    }
+
+    private val day = 24 * 60 * 60_000L
+
+    @Test
+    fun filesThatWaitADayWithNothingCopiedAreToldAndFilesThatJustArrivedAreNot() {
+        val env = Env()
+        val watch = CloudWatchLook(env)
+        assertEquals("first seen: the clock starts", false, watch.look(now))
+        assertEquals(now, env.watch.pendingSinceMs)
+        assertEquals(false, watch.look(now + day - 1))
+        assertTrue(watch.look(now + day))
+        assertEquals("with the count", listOf(3), env.told)
+    }
+
+    @Test
+    fun aBackupThatIsRunningOrCopiedInTheLastDayOrHasNothingLeftIsNotStale() {
+        val going = Env().apply { watch = BackupWatchState(pendingSinceMs = now - 3 * day); running = true }
+        assertEquals(false, CloudWatchLook(going).look(now))
+        val copying = Env().apply { watch = BackupWatchState(pendingSinceMs = now - 3 * day, lastCopiedAtMs = now - 60_000) }
+        assertEquals(false, CloudWatchLook(copying).look(now))
+        val done = Env().apply { watch = BackupWatchState(pendingSinceMs = now - 3 * day) }
+        for (src in BackupSelection.sources(camera, done.config.albums)) done.ledger.record(target, BackupRecord(src.key, src.sizeBytes, src.modifiedMs, "o/x${src.key.hashCode()}", now))
+        assertEquals(false, CloudWatchLook(done).look(now))
+        assertEquals("and nothing waits any more", 0L, done.watch.pendingSinceMs)
+        assertTrue(going.told.isEmpty() && copying.told.isEmpty() && done.told.isEmpty())
+    }
+
+    @Test
+    fun theStaleLookTakesNoChargerAndStartsNothing() {
+        val env = Env().apply { phone = phone.copy(charging = false, unmetered = false); watch = BackupWatchState(pendingSinceMs = now - 2 * day) }
+        assertTrue("on battery and mobile data it still notices", CloudWatchLook(env).look(now))
+        assertTrue("it starts no run", env.started.isEmpty())
+        val drive = Env().apply { config = BackupConfig(treeUri = "content://tree/1") }
+        assertEquals("a drive that is not plugged in is not a stale backup", false, CloudWatchLook(drive).look(now))
+        // The automatic look keeps the same clock while it counts.
+        val auto = Env()
+        CloudAutoLook(auto).look(now)
+        assertEquals(now, auto.watch.pendingSinceMs)
     }
 }

@@ -225,10 +225,17 @@ internal class BackupRun(private val app: Context, private val host: BackupHost)
         // A phone that is to be left alone (hot, short of memory, battery saver, a low battery) defers a run, "Back up now" too, before
         // the library is read, the drive listed or a notification shown: WorkManager runs it again after its linear back-off.
         // Nothing sleeps in this job to wait it out.
-        if (BackupPass.deferred(Perf.runner, job, stop)) return if (stop()) RunNext.DONE else RunNext.AGAIN
+        val deferral = BackupPass.deferral(Perf.runner, job, stop)
+        if (deferral.deferred) {
+            // Battery saver, a low battery, short memory: said once a day when no screen shows, so a backup that waits all night is not a silent one.
+            if (!stop()) BackupTell.paused(app, deferral.reason, null)
+            return if (stop()) RunNext.DONE else RunNext.AGAIN
+        }
         val targetId = cloud ?: BackupTargetIds.saf(tree!!)
         fun ended(result: BackupResult, freeAtEnd: Long? = null) {
             BackupOutcomes.finished(app, targetId, result, freeAtEnd)
+            // An ending the page will show is also told when no screen shows: files not copied, or a reason that needs the user.
+            BackupTell.ended(app, result, cloud != null)
             // A retry still waiting out its delay was for a run that has ended for good now: it would say "could not reach the bucket" over this ending.
             BackupScheduler.dropWaitingRetry(app)
         }
@@ -325,6 +332,9 @@ internal class BackupRun(private val app: Context, private val host: BackupHost)
         val why = BackupWhy.ending(result.end, runLog.lastPause, stoppedBy, byUser = changed || (result.end == BackupEnd.Stopped && host.cancelledByUser()))
         val systemStop = stoppedBy?.let { " systemStop=${BackupWhy.stopReasonName(it)}" }.orEmpty()
         Log.i(TAG, "doWork: ended ${result.end}, copied ${result.copied}, already there ${result.alreadyThere}, duplicates ${result.duplicates}, failed ${result.failed}, too big ${result.skipped}, lost ${result.lost}, damaged ${result.damaged}, remaining ${result.remaining}, why=$why$systemStop, ${runLog.closing(result.bytes)}")
+        // What the page's "waited more than a day" reads: when a file was last copied, and that nothing waits once a run ended with nothing left.
+        val nothingLeft = result.end == BackupEnd.Complete && result.failed == 0 && result.remaining == 0
+        if (result.copied > 0 || nothingLeft) BackupWatch.store(app).update { BackupTruth.afterRun(it, result.copied, nothingLeft, System.currentTimeMillis()) }
         val free = when (val end = result.end) {
             is BackupEnd.Refused -> end.free
             BackupEnd.DriveFull -> target.freeBytes()
@@ -348,7 +358,11 @@ internal class BackupRun(private val app: Context, private val host: BackupHost)
                 BackupEndings.toShow(result.copy(end = BackupEnd.Stopped), byUser)?.let { ended(it) }
                 when (SliceEnd.afterStop(byUser, stoppedBy)) {
                     SliceEnd.Next.DONE -> RunNext.DONE
-                    SliceEnd.Next.RUN_AGAIN -> RunNext.AGAIN
+                    SliceEnd.Next.RUN_AGAIN -> {
+                        // The phone said pause, or the network went: told once a day while files are left.
+                        if (result.remaining > 0) BackupTell.paused(app, runLog.lastPause, stoppedBy)
+                        RunNext.AGAIN
+                    }
                     SliceEnd.Next.CONTINUE_FRESH -> {
                         // The day's six hours in the foreground are used up: said once, and the run goes on as plain work.
                         if (BackupWhy.isForegroundLimit(stoppedBy)) BackupLimits.reached(app, result.remaining)
@@ -414,7 +428,7 @@ internal object BackupLimits {
     fun reached(context: Context, remaining: Int, nowMs: Long = System.currentTimeMillis()) {
         if (remaining <= 0) return
         BackupWatch.store(context).update { it.copy(foregroundLimitAtMs = nowMs) }
-        BackupAlertPoster.post(context, BackupAlerts.timeLimit(), nowMs)
+        BackupTell.tell(context, BackupAlerts.timeLimit(), nowMs)
     }
 }
 
