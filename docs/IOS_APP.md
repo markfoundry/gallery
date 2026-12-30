@@ -27,19 +27,21 @@ what was seen there is said where it is used; the simulator is still not the pho
 ## 1. Layout
 
 ```
+sealed-bucket/              the package (plan v2): its Swift part is the GalleryCore library, no UIKit or SwiftUI
+  Package.swift             at the package's root, so the app names the folder (`../../sealed-bucket`)
+  swift/Sources/GalleryCore/  format, crypto, SigV4, index, journal, ledger, engine. `swift test` in sealed-bucket/ on macOS.
+  swift/Tests/GalleryCoreTests/
 ios/
-  GalleryCore/              Swift package, no UIKit or SwiftUI: format, crypto, SigV4, index, journal, ledger, engine. `swift test` on macOS.
-    Package.swift
-    Sources/GalleryCore/
-    Tests/GalleryCoreTests/
   App/                      The iPhone app target, kept thin: screens and the adapters (PhotoKit, URLSession, Keychain, BackgroundTasks).
     Gallery.xcodeproj/project.pbxproj   hand-written, minimal
     Gallery.xcconfig        every build setting, in one reviewable text file
     Info.plist              the keys the build cannot generate (background modes, task ids)
-    Sources/                one synchronised folder: every Swift file in it is part of the app
+    Sources/                one synchronised folder: every Swift file in it is part of the app (AppInfo, the app's name, and SigningProfile too)
+    Tests/                  a synchronised folder too: the app's tests, run on the simulator
   tools/
     refresh.sh              re-installs the app from the Mac (section 6); written and dry-run here, never run
     com.markfoundry.gallery.refresh.plist   a launchd template for it
+    test/                   refresh.sh on each layout of the Swift core, with a fake xcodebuild and xcrun (node --test)
 ```
 
 **The core is where every rule lives.** Everything a test can check without a phone (bytes, keys, JSON, the planner, the commit order, the journal, the
@@ -378,8 +380,8 @@ section 11 assumes **one phone per prefix**. What two writers do to it (a findin
 
 - **A build signed by a free Apple ID stops opening after 7 days** (the brief; Apple's own words were not read here: unconfirmed). The app reads the expiry from the
   provisioning profile Xcode embeds in the app (`embedded.mobileprovision`). The profile is a signed CMS message and the iOS Security headers offer no CMS decoder,
-  so the app takes the XML property list between `<?xml` and `</plist>` out of it and reads `ExpirationDate` with `PropertyListSerialization` (the parser is in
-  `GalleryCore` and tested on a made-up profile). **With no profile** (a build from the App Store or TestFlight has none) the row and the reminder are left out.
+  so the app takes the XML property list between `<?xml` and `</plist>` out of it and reads `ExpirationDate` with `PropertyListSerialization` (the parser is
+  `SigningProfile` in the app, tested on a made-up profile). **With no profile** (a build from the App Store or TestFlight has none) the row and the reminder are left out.
 - **Settings shows "Signing ends on 5 Jan 2027"**. The reminder is **off until the user turns it on** (the one time notification permission is asked); while on,
   a local notification (`UNUserNotificationCenter`) is set for 10:00 **two days before**, or, with less time left, for the next 10:00 before the end (none when no
   10:00 is left), and set again at every launch (a refreshed build moves it). Its title is "Signing ends soon" and its body names the day.
