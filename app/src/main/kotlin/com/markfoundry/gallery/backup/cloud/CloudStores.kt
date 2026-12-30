@@ -92,8 +92,11 @@ object CloudStores {
         RestoreScheduler.refresh(app)
     }
 
-    /** How Stop using ended: [DONE]; [NO_ROOM], the phone had no room to clear the ledger; [RESTORE_RUNNING], the restore did not stop. Nothing is forgotten but on [DONE]. */
-    enum class ForgetEnd { DONE, NO_ROOM, RESTORE_RUNNING }
+    /**
+     * How Stop using ended: [DONE]; [NO_ROOM], the phone had no room to clear the ledger; [RESTORE_RUNNING], the restore did not stop; [UNAVAILABLE],
+     * the format layer cannot be used, so the saved key would only look lost. Nothing is forgotten but on [DONE].
+     */
+    enum class ForgetEnd { DONE, NO_ROOM, RESTORE_RUNNING, UNAVAILABLE }
 
     /**
      * Everything this phone keeps for a cloud destination except the choices in `files/cloud.json` (the caller resets those): the key, the code
@@ -106,6 +109,8 @@ object CloudStores {
     /** [forget], saying how it ended. Blocking: off the main thread (up to [RestoreScheduler.stopAndWait]'s wait, once). */
     fun forgetNow(context: Context, targetId: String?): ForgetEnd {
         val app = context.applicationContext
+        // Never the phone's only copy of the key and the code while the format layer cannot read them (Repository.canForgetKeys).
+        if (!CloudSession.phoneRepository(app).canForgetKeys()) return ForgetEnd.UNAVAILABLE
         // A restore writes ledger rows of this destination: it is stopped (counted) and waited for, once, before the rows go. One that did not stop
         // forgets nothing: "try again", never a bucket forgotten under a run.
         if (!RestoreScheduler.stopAndWait(app)) return ForgetEnd.RESTORE_RUNNING

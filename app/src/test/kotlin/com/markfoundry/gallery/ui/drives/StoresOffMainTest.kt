@@ -17,7 +17,7 @@ class StoresOffMainTest {
 
     /** What reaches the Rust layer from a screen. `CloudCode.text`, `groups` and the typing helpers are Kotlin and may be read while drawing. */
     private val rust = Regex(
-        """CloudCode\.(parse|generate)\(|CloudKeys\(|Cloud(Seal|Repo)\.|SigV4\.|ShareSeal\.|Rust(Format|Code|Signer|Share)\.|\.newKeys\(|secrets\([^)]*\)\.load\(|flow\.(look|newCode|finishNew|finishExisting)\(""",
+        """CloudCode\.(parse|generate)\(|CloudKeys\(|Cloud(Seal|Repo)\.|SigV4\.|ShareSeal\.|Rust(Format|Code|Signer|Share)\.|\.newKeys\(|\.(formatUsable|canForgetKeys)\(|secrets\([^)]*\)\.load\(|flow\.(look|newCode|finishNew|finishExisting)\(""",
     )
 
     /**
