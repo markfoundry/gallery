@@ -1796,14 +1796,19 @@ destination the refusal page is replaced by the flow; `FreeUpUi.bucket` gives th
   your bucket, as last verified".
 - A look after the move that cannot be made (no unmetered network) is never silent: those photos stay pending (`FreeUpSummary.notLookedAfter`),
   the Done page and the others say "3 photos in Trash could not be looked at in your bucket after their move, so whether their copies are
-  still there is not known. Keep them in Trash for now: the next check with your bucket looks at them.", with no invitation to delete, and
-  the next check's session (`FreeUpWorker`, under the engine's hold) or move looks at them.
+  still there is not known. Keep them in Trash for now, and look again on Wi-Fi.", with no invitation to delete, and a "Look again" button
+  (`FreeUpAction.LOOK_AGAIN`: `AfterMoveLook.again` over a session of its own, so it works with nothing left to check). Its answer never
+  vouches for one it could not look at ("1 is no longer in your bucket. 2 are in your bucket. 3 could still not be looked at. Look again
+  later, on Wi-Fi."); those of a bucket or key the backup no longer goes to are said to be so. The next check's session (`FreeUpWorker`,
+  under the engine's hold) or move looks at them too. The Trash confirm says it ("Its copy could not be looked at in your bucket after
+  the move."), with a drive's photos too, and Freed up says "They were verified in your bucket on <date>. The copy of 1 of them could not
+  be looked at after its move." instead of "They are in your bucket".
 - The Trash screen's permanent delete confirm never vouches for a photo whose copy was not found after its move: "1 of these has no copy in
   your bucket: it was not found there after Free up space moved it here. Deleting it is permanent, and nothing can bring it back." Freed
   up lists such photos apart ("Not in your bucket": "They cannot be restored from your bucket or from this phone."), never as in the bucket.
 - Words that are not 13.2's (13.2 has none for them): "Not found in your bucket" (a kept file the ledger counts as backed up whose copy is not
-  there; never "Not backed up yet"), the gone and not-looked-at lines above, the expired line, and "nothing more was moved" when a move ends
-  after some batches.
+  there; never "Not backed up yet"), the gone and not-looked-at lines above, Look again and its answers, Freed up's "were verified" line, the
+  expired line, and "nothing more was moved" when a move ends after some batches.
 
 **Tests.** `CopyCheckTest` (cloudcore-jdk, 37), `BucketCopyReaderTest`, `BucketRulesTest`, `BucketMoverTest`, `BucketEndToEndTest` (the real
 session over a fake bucket on loopback, the real checker and mover over the fake library; the bucket sees GET and HEAD only),
@@ -1849,6 +1854,12 @@ The review round of 31 Dec (each fix with a test that fails without it; plants i
 | 5 | no gone count with no destination | `BucketMoverTest`, `FreeUpStoreTest` |
 | 6 | the check's session given a share writer | `BucketReadOnlyTest.theChecksSessionIsTheOneWithNoWriter` |
 | 6 | a second Free up file names the app's cloud code | `BucketReadOnlyTest.theCloudPackageIsImportedByOneFreeUpFileOnly` |
+| 2 | no Look again on the not-looked note | `BucketPagesTest.aLookAfterTheMoveThatCouldNotBeMade...` |
+| 2 | Look again does nothing | `BucketControllerTest.lookAgainLooksAtThePhotosNotLookedAt...` |
+| 2 | Look again ignores the key, or does not count the photos it cannot look at | `BucketMoverTest.guard6_lookAgainLooksAtThisBucketsOwn...` |
+| 2 | Look again's answer vouches with none found | `BucketPagesTest.lookAgainSaysWhatItFound...` |
+| 2 | Freed up says "They are in your bucket" with some not looked at | `BucketPagesTest.freedUpSaysTheyAreInTheBucket...` |
+| 2 | the mixed Trash confirm leaves out the not-looked line | `FreeUpCountsTest.aBucketsTrashNoteSaysWhenItsCopiesWereVerified...` |
 
 **Seen on the emulator** (stax_test, Android 15, debug build, no network): the harness screens (`bucket-*` scenarios) in 13.2's words; and
 the real engine over the integration harness's bucket (`CloudIntegHarnessActivity --es probe seed --ez freeup true`, which puts 11 photos on
@@ -1861,5 +1872,7 @@ note inviting a delete while copies were gone; both are fixed. Not seen: a real 
 
 **Not verified.** Against a real provider (B2, R2, S3): the `HEAD` lengths, ranged reads and listing as each answers them. A large library
 (the whole index is read for every check and every move). The check on a metered network that turns unmetered mid-run. The photos' locks are
-held across the look right before the dialog (up to 200 `HEAD`s): its time against a real provider.
+held across the look right before the dialog (up to 200 `HEAD`s): its time against a real provider. Photos moved against a bucket or key
+the backup no longer goes to stay not looked at (Look again says so) until it goes there again. The 24 hour re-check per batch is the
+drive's too, so its expired line can show for a drive.
 

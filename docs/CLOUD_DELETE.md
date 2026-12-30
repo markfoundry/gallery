@@ -487,7 +487,8 @@ F1 reuses the drive's Free up space engine (store, states, Trash, Put them back,
   read whole proves it there). It covers every photo of the bucket in Trash with no look since it got there: the batch's own, a late Allow's, one a kill left (the
   record's `lookedAfter`). One gone or changed is filed under its own move's `<move>/gone` batch; the journal counts them, so "Put them back" for exactly those is
   offered on every page until they are back, after a restart and after a switch of the backup too. One that could not be looked at (no unmetered network) is said on
-  the Done page, the other pages and the card, with no invitation to delete, and the next check or move looks again.
+  the Done page, the other pages and the card, with no invitation to delete, and a "Look again" button that looks over a session of its own (the next check or move
+  looks again too).
 - The Trash screen's permanent delete note does not look at the bucket (the drive's does): it says when each copy was verified, which could not be looked at after
   the move, and, for a photo whose copy was not found after its move, that its copy is not in the bucket and the delete is permanent. Freed up lists those apart
   ("Not in your bucket"), never as in the bucket.
