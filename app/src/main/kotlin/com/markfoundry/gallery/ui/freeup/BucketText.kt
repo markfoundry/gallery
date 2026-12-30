@@ -73,6 +73,9 @@ object BucketText {
     const val NOT_BACKED_UP_YET = "Not backed up yet"
     const val CHANGED_SINCE = "Changed since it was backed up"
     const val NOT_SAME = "The copy in the bucket is not the same file"
+
+    /** Not one of 13.2's words: a file the ledger counts as backed up whose copy the bucket does not have now. */
+    const val NOT_FOUND = "Not found in your bucket"
     const val COULD_NOT_CHECK = "Could not be checked with the bucket"
     const val NO_CHECKSUM = "Its backup entry has no checksum yet"
 
@@ -105,7 +108,8 @@ object BucketText {
     /** The reason a checked item stays (a check's own), as 13.2 names it. */
     fun why(w: FreeUpWhy): String = when (w) {
         FreeUpWhy.NOT_BACKED_UP_AS_NOW, FreeUpWhy.PHOTO_CHANGED -> CHANGED_SINCE
-        FreeUpWhy.COPY_MISSING -> NOT_BACKED_UP_YET
+        // The ledger counts it as backed up: its copy is what is not there.
+        FreeUpWhy.COPY_MISSING -> NOT_FOUND
         FreeUpWhy.COPY_DIFFERENT -> NOT_SAME
         FreeUpWhy.COPY_NOT_CHECKED, FreeUpWhy.SAME_VOLUME -> COULD_NOT_CHECK
         FreeUpWhy.NO_CHECKSUM -> NO_CHECKSUM
@@ -161,11 +165,28 @@ object BucketText {
     }
 
     /** How a move that ended on the bucket's account reads; null for the ends a drive and a bucket share. */
-    fun moveEnded(end: MoveEnd): String? = when (end) {
-        MoveEnd.DESTINATION_GONE -> "Your bucket could not be reached over Wi-Fi just now, so nothing more was moved."
-        MoveEnd.DESTINATION_CHANGED -> "Your bucket cannot be checked now, so nothing was moved. Check again to see why."
-        else -> null
+    fun moveEnded(r: MoveResult): String? {
+        // Earlier batches of this move may be in Trash: never "nothing was moved" then.
+        val nothing = if (r.moved > 0) "nothing more was moved" else "nothing was moved"
+        return when (r.end) {
+            MoveEnd.DESTINATION_GONE -> "Your bucket could not be reached over Wi-Fi just now, so $nothing."
+            MoveEnd.DESTINATION_CHANGED -> "Your bucket cannot be checked now, so $nothing. Check again to see why."
+            else -> null
+        }
     }
+
+    /**
+     * Photos in Trash whose copy could not be looked at in the bucket after their move (no Wi-Fi then, the bucket did not answer): said on
+     * every page that is not busy, with no invitation to delete, until a check or a move has looked.
+     */
+    fun notLookedAfter(count: Int, locale: Locale = Locale.getDefault()): String =
+        if (count == 1) {
+            "1 photo in Trash could not be looked at in your bucket after its move, so whether its copy is still there is not known. " +
+                "Keep it in Trash for now: the next check with your bucket looks at it."
+        } else {
+            "${n(count, locale)} photos in Trash could not be looked at in your bucket after their move, so whether their copies are still there is not known. " +
+                "Keep them in Trash for now: the next check with your bucket looks at them."
+        }
 
     // ---- The list of what was kept ("Show them") ----
 
@@ -185,13 +206,25 @@ object BucketText {
         offerBytes: Long,
         locale: Locale = Locale.getDefault(),
         copyGone: Int = 0,
+        notLookedAfter: Int = 0,
     ): String? = when {
         checking != null -> "Checking with your bucket: ${n(checking.first, locale)} of ${n(checking.second, locale)}"
-        // Photos in Trash whose copy was gone after their move: never "Delete those photos in Trash", but where to put them back.
-        copyGone == 1 -> "1 photo in Trash is no longer in your bucket. Open to put it back."
-        copyGone > 1 -> "${n(copyGone, locale)} photos in Trash are no longer in your bucket. Open to put them back."
+        // Photos in Trash whose copy was gone after their move, or not looked at since: never "Delete those photos in Trash".
+        copyGone > 0 || notLookedAfter > 0 -> trashCardLine(copyGone, notLookedAfter, locale)
         checkedBytes <= 0 && inTrashBytes <= 0 && offerBytes > 0 -> "About ${SizeFormat.bytes(offerBytes, locale)} is in your bucket. Check it to free the space."
         else -> FreeUpText.cardStatus(null, checkedBytes, inTrashBytes, 0L, "", locale)
+    }
+
+    /**
+     * The card's line for photos in Trash a bucket's look after their move found gone ([copyGone]) or could not make ([notLookedAfter]),
+     * whatever the backup goes to now; null when there are none.
+     */
+    fun trashCardLine(copyGone: Int, notLookedAfter: Int, locale: Locale = Locale.getDefault()): String? = when {
+        copyGone == 1 -> "1 photo in Trash is no longer in your bucket. Open to put it back."
+        copyGone > 1 -> "${n(copyGone, locale)} photos in Trash are no longer in your bucket. Open to put them back."
+        notLookedAfter == 1 -> "1 photo in Trash could not be looked at in your bucket after its move. Keep it in Trash for now."
+        notLookedAfter > 1 -> "${n(notLookedAfter, locale)} photos in Trash could not be looked at in your bucket after their move. Keep them in Trash for now."
+        else -> null
     }
 
     // ---- Freed up ----

@@ -513,6 +513,10 @@ object FreeUpText {
             if (r.alreadyInTrash > 0) add("Left alone: ${n(r.alreadyInTrash, locale)} ${if (r.alreadyInTrash == 1) "was" else "were"} already in Trash or ${if (r.alreadyInTrash == 1) "is" else "are"} no longer on this phone.")
             if (r.putBack > 0) add("${n(r.putBack, locale)} changed while ${if (r.putBack == 1) "it was" else "they were"} moved and ${if (r.putBack == 1) "was" else "were"} put back.")
             if (r.landedEarlier > 0) add("${n(r.landedEarlier, locale)} more ${if (r.landedEarlier == 1) "is" else "are"} in Trash too, from an earlier request that Android answered late.")
+            if (r.expired > 0) {
+                val one = r.expired == 1
+                add("${n(r.expired, locale)} ${if (one) "was" else "were"} checked more than a day before Android was asked, so ${if (one) "it was" else "they were"} not moved. Check ${if (one) "it" else "them"} again.")
+            }
             if (r.waiting > 0) add("${n(r.waiting, locale)} ${if (r.waiting == 1) "is" else "are"} waiting for Android. If its dialog is open, answer it. ${if (r.waiting == 1) "It is" else "They are"} on this phone or in Trash.")
         }
     }

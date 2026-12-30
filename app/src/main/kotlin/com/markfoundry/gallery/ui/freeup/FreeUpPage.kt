@@ -199,8 +199,8 @@ object FreeUpPages {
         if (s.moving > 0) add(FreeUpBlock.Note(FreeUpText.stillMoving(s.moving, locale), NoteTone.WARNING, if (s.inTrash == 0) listOf(act(FreeUpAction.OPEN_TRASH, locale = locale)) else emptyList()))
         if (s.inTrash > 0) {
             // Right after a put back its own note says what Restore does: the way to delete is not said beside it.
-            // Nor while some in Trash have no copy left in the bucket: the page asks to put those back, not to delete.
-            val howToDelete = ui.putBack == null && !(ui.bucket && s.copyGone > 0)
+            // Nor while some in Trash have no copy left in the bucket, or no look at it since their move (whatever the backup goes to now).
+            val howToDelete = ui.putBack == null && s.copyGone == 0 && s.notLookedAfter == 0
             add(FreeUpBlock.Note(FreeUpText.inTrash(s.inTrashBytes, s.trashEndsSec, zone, locale, howToDelete = howToDelete), NoteTone.INFO, listOf(act(FreeUpAction.OPEN_TRASH, locale = locale))))
         }
         if (s.freed > 0) {
@@ -224,13 +224,16 @@ object FreeUpPages {
      * Photos in Trash whose copy was gone from the bucket after their move (an erase on another device in between): said first on every
      * page that is not busy, with the one button that takes exactly those out of Trash again, until they are.
      */
-    private fun gone(ui: FreeUpUi, locale: Locale): List<FreeUpBlock> {
+    private fun gone(ui: FreeUpUi, locale: Locale): List<FreeUpBlock> = buildList {
+        // Whatever the backup goes to now (none, another bucket, a drive): a bucket's journal said it, and Put them back needs no copy.
         val n = ui.summary.copyGone
-        if (!ui.bucket || n <= 0) return emptyList()
-        return listOf(
-            FreeUpBlock.Note(BucketText.goneAfterMove(n, locale), NoteTone.WARNING),
-            FreeUpBlock.Buttons(act(FreeUpAction.PUT_BACK_GONE, n, locale, enabled = !ui.busy && ui.move == null)),
-        )
+        if (n > 0) {
+            add(FreeUpBlock.Note(BucketText.goneAfterMove(n, locale), NoteTone.WARNING))
+            add(FreeUpBlock.Buttons(act(FreeUpAction.PUT_BACK_GONE, n, locale, enabled = !ui.busy && ui.move == null)))
+        }
+        // And those whose copy could not be looked at after their move: not known, so not a delete either.
+        val unlooked = ui.summary.notLookedAfter
+        if (unlooked > 0) add(FreeUpBlock.Note(BucketText.notLookedAfter(unlooked, locale), NoteTone.WARNING))
     }
 
     /** A refusal's words: a bucket's own where it has them. */
@@ -537,7 +540,7 @@ object FreeUpPages {
         val ended = when {
             ui.moveFailed -> FreeUpText.MOVE_STOPPED_NOTE
             r.end == MoveEnd.NO_ANSWER && nothingWaits -> null
-            else -> (if (ui.bucket) BucketText.moveEnded(r.end) else null) ?: FreeUpText.moveEnded(r, drive, s.verifiedUntilMs, zone, locale)
+            else -> (if (ui.bucket) BucketText.moveEnded(r) else null) ?: FreeUpText.moveEnded(r, drive, s.verifiedUntilMs, zone, locale)
         }
         if (ended != null) {
             // What the user chose (no, Stop) and what only needs time is not a warning; what went wrong is.
@@ -565,8 +568,8 @@ object FreeUpPages {
         if (settledLate && r.moved > 0 && putBackOffered) add(FreeUpBlock.Text(FreeUpText.waitingSettled(r.changed)))
         // What an earlier request of ours put in Trash is there too: the way to Trash is offered for it as well.
         // Not after a put back (the owner just undid it: the way to delete is no news), and not beside changed photos (the page asks for Restore).
-        // Nor beside photos whose copy is gone from the bucket.
-        if (inTrashNow && r.changed == 0 && ui.putBack == null && !(ui.bucket && s.copyGone > 0)) add(FreeUpBlock.Text(if (ui.bucket) BucketText.DONE else FreeUpText.emptyTrashNow()))
+        // Nor beside photos whose copy is gone from the bucket, or could not be looked at after the move.
+        if (inTrashNow && r.changed == 0 && ui.putBack == null && s.copyGone == 0 && s.notLookedAfter == 0 && r.notLookedAfter == 0) add(FreeUpBlock.Text(if (ui.bucket) BucketText.DONE else FreeUpText.emptyTrashNow()))
         // The accent does not lead to the one step that cannot be undone. Where the page itself sends the owner to Trash (an error, photos that
         // settled late) Open Trash leads; on a clean result it is Done. Changed photos do not send there: the page cannot tell whether they
         // are in Trash or still on the phone. Put them back is the first of the outlined buttons, before Open Trash, and Done (filled) is the

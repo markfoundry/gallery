@@ -113,7 +113,7 @@ class BucketControllerTest {
         c.confirmMove()
         waitFor("the move returned") { c.ui.value.move == null && !c.ui.value.busy }
         assertEquals("m1", c.ui.value.result?.batch)
-        assertEquals(BucketText.moveEnded(MoveEnd.DESTINATION_GONE), c.ui.value.notice)
+        assertEquals("Your bucket could not be reached over Wi-Fi just now, so nothing was moved.", c.ui.value.notice)
     }
 
     @Test

@@ -434,7 +434,7 @@ class FreeUpController(
                 val result = ended ?: MoveResult(MoveEnd.NO_ANSWER)
                 if (held != null && !failed && endedBeforeAsking(result)) {
                     // The held result comes back through [settleConfirm], judged by the journal just read; the refusal is said as a notice.
-                    val ending = (if (state.value.bucket) BucketText.moveEnded(result.end) else null)
+                    val ending = (if (state.value.bucket) BucketText.moveEnded(result) else null)
                         ?: FreeUpText.moveEnded(result, state.value.driveName, (summary ?: state.value.summary).verifiedUntilMs) ?: FreeUpText.nothingMoved()
                     change { it.copy(move = null, held = held, notice = ending, summary = summary ?: it.summary) }
                 } else {

@@ -80,7 +80,8 @@ class BucketPagesTest {
         assertEquals("The copy in the bucket is not the same file", BucketText.why(FreeUpWhy.COPY_DIFFERENT))
         assertEquals("Could not be checked with the bucket", BucketText.why(FreeUpWhy.COPY_NOT_CHECKED))
         assertEquals("Its backup entry has no checksum yet", BucketText.why(FreeUpWhy.NO_CHECKSUM))
-        assertEquals("Not backed up yet", BucketText.why(FreeUpWhy.COPY_MISSING))
+        // A file the ledger counts as backed up is never "not backed up yet": its copy is what is not there.
+        assertEquals("Not found in your bucket", BucketText.why(FreeUpWhy.COPY_MISSING))
         assertEquals("Deleted from backup", BucketText.DELETED)
     }
 
@@ -148,8 +149,48 @@ class BucketPagesTest {
         assertTrue(choose.everyText().none { it.contains("delete those photos in Trash") })
         // Nothing gone: nothing said.
         assertTrue(page(ui()).actions().none { it.action == FreeUpAction.PUT_BACK_GONE })
-        // A drive never says it.
-        assertTrue(page(ui(summary = s).copy(bucket = false)).actions().none { it.action == FreeUpAction.PUT_BACK_GONE })
+        // The backup switched to a drive since, or has no destination now: still said, with its button, and still no invitation to delete.
+        val drive = FreeUpDestination(target = "saf:tree", stamp = "vol:1", treeUri = "tree", name = "Stick", volumeId = "1")
+        for (u in listOf(ui(summary = s.copy(destination = drive)).copy(bucket = false, driveName = "Stick"), ui(summary = s.copy(destination = null), refusal = FreeUpRefusal.NO_DESTINATION).copy(bucket = false))) {
+            val other = page(u)
+            assertTrue(other.step.toString(), other.actions().any { it.action == FreeUpAction.PUT_BACK_GONE })
+            assertTrue(other.everyText().any { it.startsWith("1 of these is no longer in your bucket") })
+            assertTrue(other.everyText().none { it.contains("delete those photos in Trash") })
+        }
+    }
+
+    @Test
+    fun aLookAfterTheMoveThatCouldNotBeMadeIsSaidOnTheDonePageWithNoInvitationToDelete() {
+        val moved = MoveResult(MoveEnd.DONE, moved = 3, movedBytes = 3, trashEndsSec = 1_800_000_000L, batch = "m1", notLookedAfter = 3)
+        val s = aSummary(inTrash = 3, inTrashBytes = 3, trashEndsSec = 1_800_000_000L).copy(destination = bucket, notLookedAfter = 3)
+        val done = page(ui(summary = s).copy(result = moved, resultInTrash = 3))
+        val note = done.blocks.filterIsInstance<FreeUpBlock.Note>().single { it.text.startsWith("3 photos in Trash could not be looked at") }
+        assertEquals(
+            "3 photos in Trash could not be looked at in your bucket after their move, so whether their copies are still there is not known. " +
+                "Keep them in Trash for now: the next check with your bucket looks at them.",
+            note.text,
+        )
+        assertEquals(com.markfoundry.gallery.ui.freeup.NoteTone.WARNING, note.tone)
+        assertTrue(done.everyText().none { it.contains("delete them in Trash") || it.contains("delete those photos in Trash") })
+        assertTrue(done.actions().any { it.action == FreeUpAction.PUT_BACK })
+        // After Done and after a restart, until a check has looked.
+        val choose = page(ui(summary = s))
+        assertTrue(choose.everyText().any { it.startsWith("3 photos in Trash could not be looked at") })
+        assertTrue(choose.everyText().none { it.contains("delete those photos in Trash") })
+        assertEquals("1 photo in Trash could not be looked at in your bucket after its move. Keep it in Trash for now.", BucketText.cardStatus(null, 0, 5, 0, US, notLookedAfter = 1))
+        assertEquals(BucketText.trashCardLine(0, 2, US), BucketText.cardStatus(null, 0, 5, 9, US, notLookedAfter = 2))
+        assertEquals(null, BucketText.trashCardLine(0, 0, US))
+    }
+
+    @Test
+    fun aMoveThatEndsAfterSomeBatchesNeverSaysNothingWasMovedAndAnExpiredCheckSaysCheckAgain() {
+        assertEquals("Your bucket cannot be checked now, so nothing more was moved. Check again to see why.", BucketText.moveEnded(MoveResult(MoveEnd.DESTINATION_CHANGED, moved = 200)))
+        assertEquals("Your bucket cannot be checked now, so nothing was moved. Check again to see why.", BucketText.moveEnded(MoveResult(MoveEnd.DESTINATION_CHANGED)))
+        assertEquals("Your bucket could not be reached over Wi-Fi just now, so nothing more was moved.", BucketText.moveEnded(MoveResult(MoveEnd.DESTINATION_GONE, moved = 1)))
+        assertEquals("Your bucket could not be reached over Wi-Fi just now, so nothing was moved.", BucketText.moveEnded(MoveResult(MoveEnd.DESTINATION_GONE)))
+        val expired = MoveResult(MoveEnd.DONE, moved = 1, movedBytes = 1, batch = "m1", expired = 2)
+        assertTrue(BucketText.leftLines(expired, US).contains("2 were checked more than a day before Android was asked, so they were not moved. Check them again."))
+        assertTrue(FreeUpText.leftLines(expired.copy(expired = 1), "Stick", US).contains("1 was checked more than a day before Android was asked, so it was not moved. Check it again."))
     }
 
     @Test
