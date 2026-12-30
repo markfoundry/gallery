@@ -9,8 +9,8 @@ import org.junit.Test
  * The Rust engine's wiring in the app, pinned (docs/RUST_WIRING.md, sections 4 and 5). Only the files in [callers] name the engine's
  * facade (`EngineHost`, `EngineRepository`, `EngineSetup`). Each `EngineHost.repository` there is built over `{ JdkTransport() }` (the
  * engine signs and checks every request itself, so never a gateway or another transport) and over a `Host(...)` whose consent is the
- * saved choices' `config().consents`. A setup's consent is its own argument (`EngineHost.setup`), the form's for exactly its host and
- * bucket, never the repository's. No file names the engine yet: W2 adds `CloudStores.kt` here, with its reason.
+ * saved choices' `config().consents`. (A setup's consent is `EngineHost.setup`'s own argument, the form's: a file that makes one is in
+ * [callers] too, and its review checks that.) No file names the engine yet: W2 adds `CloudStores.kt` here, with its reason.
  */
 class EngineWiringGuardTest {
     /** file (under the package root) to why it names the engine. */
@@ -35,6 +35,14 @@ class EngineWiringGuardTest {
                 assertTrue("$where: the Host's consent is the saved choices' ($consent = $bound)", consent == savedConsent || bound == savedConsent)
             }
         }
+    }
+
+    @Test
+    fun theGuardSeesWhatItShould() {
+        // An empty scan, or one that no longer reaches the package's engine folder (a move of the modules), would pass for the wrong reason.
+        val files = SourceScan.files()
+        assertTrue(files.size > 500)
+        assertTrue("the engine's own folder is scanned and names its facade", files.any { (path, file) -> path.startsWith("backup/cloud/engine/") && facade.containsMatchIn(SourceScan.code(file)) })
     }
 
     private companion object {
