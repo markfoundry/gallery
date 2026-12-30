@@ -385,7 +385,7 @@ class CloudSetupFlow(
             // Refused by the run's stop: nothing was stopped. Refused by the ledger's own stop after it: the backup was.
             return if (runStopped) RESTORE_DID_NOT_STOP_BACKUP_STOPPED else RESTORE_DID_NOT_STOP
         } catch (e: IOException) {
-            return COULD_NOT_KEEP
+            return couldNotKeep(e)
         } catch (e: LedgerFull) {
             return COULD_NOT_KEEP
         } finally {
@@ -403,6 +403,25 @@ class CloudSetupFlow(
             "Could not keep the key on this phone",
             "Free up some space and set up again. The recovery code you wrote down opens this backup. The backup that was running was stopped: Back up now starts it again.",
         )
+
+        /**
+         * The phone's key store did not seal the keys (a key that is there and cannot be read, a store that is locked or broken): room on the
+         * phone has no part in it, and a new key is never made in the old one's place (DeviceKeyChoice).
+         */
+        val KEY_STORE_FAILED = Finished.Problem(
+            "Could not keep the key on this phone",
+            "This phone's key store did not answer. Restart the phone and set up again. The recovery code you wrote down opens this backup. The backup that was running was stopped: Back up now starts it again.",
+        )
+
+        /** The words for a keep that failed with [e]: the key store's own failure is told from a file that could not be written. */
+        fun couldNotKeep(e: IOException): Finished.Problem {
+            var cause: Throwable? = e.cause
+            repeat(4) {
+                if (cause is java.security.GeneralSecurityException || cause is java.security.ProviderException) return KEY_STORE_FAILED
+                cause = cause?.cause
+            }
+            return COULD_NOT_KEEP
+        }
 
         /**
          * A restore from a bucket was still ending its step after the wait, at the run's stop, which asks the restore first: nothing was kept, cleared or

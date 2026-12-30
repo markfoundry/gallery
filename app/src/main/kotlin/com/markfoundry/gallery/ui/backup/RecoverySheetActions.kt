@@ -71,7 +71,10 @@ internal fun RecoverySheetActions(code: CloudCode, config: CloudConfig, guard: C
                 onClick = {
                     status = null
                     guard?.leavingOnPurpose()
-                    if (!RecoverySheetPrint.print(context, sheet())) status = RecoveryText.PRINT_FAILED
+                    if (!RecoverySheetPrint.print(context, sheet())) {
+                        guard?.stayed()
+                        status = RecoveryText.PRINT_FAILED
+                    }
                 },
             ) { Text(dotCase(RecoveryText.PRINT)) }
         }

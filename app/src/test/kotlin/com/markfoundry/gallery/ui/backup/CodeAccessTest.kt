@@ -97,6 +97,18 @@ class CodeAccessTest {
         assertTrue("the picker never opened, and the phone is put down later", guard.stopped())
     }
 
+    @Test
+    fun aPrintThatDidNotStartGivesTheAllowanceBack() {
+        val clock = Clock()
+        val guard = CodeViewGuard(clock::now, awayLimitMs = 1000)
+        guard.leavingOnPurpose()
+        guard.stayed()
+        clock.at = 10
+        assertTrue("nothing came in front, so leaving now is leaving", guard.stopped())
+        val actions = SourceScan.code(SourceScan.files().first { it.first == "ui/backup/RecoverySheetActions.kt" }.second)
+        assertTrue("a print that fails to start calls it", Regex("""if \(!RecoverySheetPrint\.print\([^\n]*\{\s*guard\?\.stayed\(\)""").containsMatchIn(actions))
+    }
+
     private class Clock(var at: Long = 0) {
         fun now() = at
     }

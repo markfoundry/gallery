@@ -20,6 +20,11 @@ internal class CodeViewGuard(private val now: () -> Long, private val awayLimitM
         leaveUntil = now() + awayLimitMs
     }
 
+    /** What was to come in front did not (Print could not start): the allowance is given back, so the next time the app leaves the code closes. */
+    fun stayed() {
+        leaveUntil = Long.MIN_VALUE
+    }
+
     /** The app went out of view. True: close the code now. */
     fun stopped(): Boolean {
         val t = now()

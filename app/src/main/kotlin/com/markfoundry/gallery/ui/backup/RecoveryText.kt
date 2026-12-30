@@ -20,7 +20,7 @@ object RecoveryText {
     const val CHECK_FIELD = "Last 4 characters or all of the code"
     const val CHECK_ACTION = "Check"
     const val CHECK_WRONG = "That is not the recovery code. Look at your copy again."
-    const val CHECK_NO_CODE = "The recovery code saved on this phone cannot be read, so it cannot be checked here. If you wrote it down, keep that copy safe."
+    const val CHECK_NO_CODE = "The recovery code saved on this phone cannot be read, so it cannot be checked here. To check your copy, set up the backup again with Change and type the whole code."
 
     // Saving and printing the recovery sheet.
     const val SAVE_AS_FILE = "Save as a file"
