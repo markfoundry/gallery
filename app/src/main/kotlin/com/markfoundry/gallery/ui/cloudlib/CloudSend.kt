@@ -26,6 +26,7 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.withContext
@@ -155,6 +156,9 @@ class CloudSendModel(
     val step: StateFlow<SendStep> = _step.asStateFlow()
     private var job: Job? = null
 
+    /** The folder the copies are being written into now, so Cancel can delete it without waiting for a read in flight to end. */
+    @Volatile private var working: File? = null
+
     /** The phone's own file of an item, found once ([OriginalOpener.onPhone] asks nothing of the bucket). */
     private var onPhone: Map<String, String> = emptyMap()
 
@@ -171,9 +175,14 @@ class CloudSendModel(
         job = null
         running?.cancel()
         val now = _step.value
-        if (now is SendStep.Ready) CloudSendFiles.delete(now.folder)
+        // At once, off the caller's thread: a photo's request in flight ends by itself (one window at most), and its bytes are then written nowhere.
+        val gone = listOfNotNull(working, (now as? SendStep.Ready)?.folder)
+        if (gone.isNotEmpty()) Thread({ gone.forEach(CloudSendFiles::delete) }, "cloud-send-cancel").apply { isDaemon = true }.start()
         if (now !is SendStep.Said) _step.value = SendStep.Cancelled
     }
+
+    /** What a run says: never over a cancel (a progress line or an end that comes in after it changes nothing). */
+    private fun say(step: SendStep) = _step.update { if (it === SendStep.Cancelled) it else step }
 
     /** No app took the copies (no share sheet could open): they go now, and the sheet says so. */
     fun notTaken() {
@@ -184,7 +193,7 @@ class CloudSendModel(
     private fun launch(allowMetered: Boolean) {
         job?.cancel()
         // At once, on the caller's thread: a second tap finds no question to answer.
-        _step.value = SendStep.Checking
+        say(SendStep.Checking)
         job = scope.launch {
             val end = try {
                 run(allowMetered)
@@ -198,7 +207,9 @@ class CloudSendModel(
                 (end as? SendStep.Ready)?.let { withContext(NonCancellable + io) { CloudSendFiles.delete(it.folder) } }
                 return@launch
             }
-            _step.value = end
+            say(end)
+            // Cancelled between the two lines above: the copies are not offered, so they go.
+            if (end is SendStep.Ready && _step.value !== end) withContext(NonCancellable + io) { CloudSendFiles.delete(end.folder) }
         }
     }
 
@@ -218,6 +229,7 @@ class CloudSendModel(
     private suspend fun make(items: List<SendItem>, allowMetered: Boolean): SendStep {
         val work = CloudSendFiles.newFolder(phone.workDir, phone.nowMs())
         var kept = false
+        working = work
         try {
             withContext(io) {
                 SharePreparer.cleanOld(phone.shareDir, phone.nowMs())
@@ -229,7 +241,7 @@ class CloudSendModel(
             val total = choice.bytes
             for ((n, item) in items.withIndex()) {
                 coroutineContext.ensureActive()
-                val progress = { done: Long -> _step.value = SendStep.Getting(n + 1, items.size, before + done.coerceIn(0, item.sizeBytes), total, item.isVideo) }
+                val progress = { done: Long -> say(SendStep.Getting(n + 1, items.size, before + done.coerceIn(0, item.sizeBytes), total, item.isVideo)) }
                 progress(0)
                 val named = phone.nameOf(item.id)
                 val mime = named?.mime?.takeIf { it.isNotBlank() } ?: if (item.isVideo) "video/*" else "image/*"
@@ -253,6 +265,7 @@ class CloudSendModel(
             return SendStep.Ready(made.map { SentFile(File(shared, it.file.relativeTo(work).path), it.mime, it.isVideo) }, shared, ShareText.noteOf(went))
         } finally {
             // A failure, Cancel or the screen left: nothing of this send stays.
+            working = null
             if (!kept) withContext(NonCancellable + io) { CloudSendFiles.delete(work) }
         }
     }

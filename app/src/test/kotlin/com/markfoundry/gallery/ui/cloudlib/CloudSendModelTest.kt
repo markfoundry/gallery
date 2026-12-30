@@ -422,6 +422,38 @@ class CloudSendModelTest {
     }
 
     @Test
+    fun cancelDeletesWhatWasWrittenAtOnceEvenWhileAPhotosRequestIsStillInFlight() {
+        val phone = Phone()
+        val asked = CountDownLatch(1)
+        val answer = CountDownLatch(1)
+        val opener = Opener().apply {
+            photos[testId(1)] = OpenResult.InMemory(bytesOf(1))
+            photos[testId(2)] = OpenResult.InMemory(bytesOf(2))
+            // The second photo's request cannot be cut short: it answers only when the test lets it.
+            beforePhoto = { id ->
+                if (id == testId(2)) {
+                    asked.countDown()
+                    answer.await(30, TimeUnit.SECONDS)
+                }
+            }
+        }
+        val m = model(opener, phone, listOf(item(1), item(2)))
+        m.start()
+        assertTrue(asked.await(10, TimeUnit.SECONDS))
+        assertEquals("the first copy is written", 1, filesUnder(phone.workDir).size)
+        m.cancel()
+        try {
+            nothingLeft(phone)
+        } finally {
+            answer.countDown()
+        }
+        // The answer that comes after the cancel is written nowhere.
+        Thread.sleep(200)
+        assertEquals(SendStep.Cancelled, m.step.value)
+        nothingLeft(phone)
+    }
+
+    @Test
     fun aFailureOnALaterItemSendsNothingAndDeletesTheEarlierCopies() {
         val opener = Opener().apply {
             photos[testId(1)] = OpenResult.InMemory(bytesOf(1))

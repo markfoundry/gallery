@@ -41,6 +41,9 @@ Photos. Send does neither: it makes a copy in the app's cache and opens Android'
    from Photos now goes through too).
 
 **All or nothing.** A failure on any item, Cancel, closing the sheet or leaving the screen stops the fetch and deletes every copy made so far.
+Cancel deletes what was written at once, without waiting for the reader: a video's fetch is cut (its thread is interrupted and its connection
+closed); a photo's request in flight cannot be cut through the reader's interface, so it ends by itself (one window, 8 MB at most) and its bytes
+are then written nowhere. A progress line or an end that arrives after Cancel changes nothing on the sheet.
 
 ## A backup running beside it
 
@@ -68,6 +71,29 @@ none of the engine, the scheduler or the restore queue.
 - `CloudSendReadOnlyTest` (the real `LibraryVisit` over a fake bucket): only GET and HEAD, originals byte for byte, Saved copies not fetched again
   and sent offline, a backup running, and the sentences for a damaged object, a missing one and a bucket that does not answer.
 - `CloudSendTextTest`: every sentence, and that each constant is on the list below.
+
+## What was seen on an emulator
+
+`stax_test` (emulator-5556, Android 15), the debug build over the integration harness's bucket (CLOUD_BACKUP.md 13.6: sealed on the phone, the
+real reader above a transport that refuses every write), "Remove location when sharing" on.
+
+- **One photo** from the viewer: the toolbar shows Restore, Send, Info, Share link. Send opened Android's sheet ("Sharing image", with its
+  preview); Print read the copy and drew it. A read of the same address from adb's shell, which has no grant, was refused.
+- **Three photos** from the grid (one the harness's large PNG): "Sharing 3 images"; after choosing Quick Share, `dumpsys activity permissions` listed a
+  read grant for each of the three addresses to the receiving app.
+- **A private tile chosen with others** was left out ("Send 3 photos" for 4 chosen); chosen alone: "This item is private. Show it first, then
+  send it." **A covered page** in the viewer (swiped to): Restore, Send, Info and Share link all off; on the page before it all on.
+- **The damaged file** of the harness in a send of three: "One of these does not pass its check..." and no copy left.
+- **Cancel mid-way** (the harness's reads slowed): "Getting 2 of 3: 18.3 KB of 52.8 KB" with the bar and Cancel; the first copy was under
+  `cache/cloud-send`; right after Cancel the folder was empty, the selection kept, `cache/share` unchanged.
+- **Offline** (aeroplane mode): "The phone is offline. Connect to the internet to send these. Nothing was sent." **The bucket down**
+  (the harness's switch): "Could not reach the bucket. Nothing was sent." Nothing left in the cache either time.
+- **The share sheet dismissed**: the copies stayed in `cache/share`. With their time set two days back, leaving the app and coming back
+  removed every one and their folders.
+- **The process killed mid-send**: the one whole copy made so far was still under `cache/cloud-send` and `cache/share` was empty; the next
+  start removed the folder.
+- **Not seen**: the mobile data question (the emulator is unmetered: JVM tests only), TalkBack itself (its words were read from the
+  accessibility tree), Dot and dark looks, large font, a video longer than one window, a real receiving app such as a messenger.
 
 ## What only a phone can confirm
 
