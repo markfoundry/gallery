@@ -51,6 +51,30 @@ object AfterMoveLook {
     }
 
     /**
+     * One look of "Look again" for [paths] of [dest]: never on a metered network ([unmetered] false: `BUCKET_OFFLINE`), never while another
+     * job of Free up space holds [running] (busy), and over the session [open] gives: its refusal as it is, or [run] over it.
+     */
+    fun lookOnce(
+        store: FreeUpStore,
+        dest: FreeUpDestination,
+        paths: Set<String>,
+        unmetered: Boolean,
+        running: FreeUpRunning,
+        open: (FreeUpDestination, Set<String>) -> BucketCopies.Opened,
+    ): LookAgain = when {
+        !unmetered -> LookAgain(refusal = FreeUpRefusal.BUCKET_OFFLINE)
+        !running.tryEnter() -> LookAgain(busy = true)
+        else -> try {
+            when (val opened = open(dest, paths)) {
+                is BucketCopies.Opened.Refused -> LookAgain(refusal = opened.refusal)
+                is BucketCopies.Opened.Ready -> LookAgain(BucketCopyReader(dest, opened.session).use { run(store, it) })
+            }
+        } finally {
+            running.exit()
+        }
+    }
+
+    /**
      * "Look again" ([FreeUpEngine.lookAfterMoves]): every pending photo, whatever bucket it was moved against. Those of [dest] (its bucket
      * and key) are looked at by [look], over a session opened for their paths that runs [run], or it says why it could not (then nothing
      * is said of them); the others cannot be looked at from here and are counted as [AfterLookCount.elsewhere].

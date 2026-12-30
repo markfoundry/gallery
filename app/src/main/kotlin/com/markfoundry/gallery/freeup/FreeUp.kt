@@ -301,18 +301,7 @@ internal class FreeUpService(private val app: Context) : FreeUpEngine {
 
     override suspend fun lookAfterMoves(): LookAgain = withContext(Dispatchers.IO) {
         AfterMoveLook.again(store, destination().first) { dest, paths ->
-            when {
-                !BucketCopies.unmetered(app) -> LookAgain(refusal = FreeUpRefusal.BUCKET_OFFLINE)
-                !FreeUpRunning.global.tryEnter() -> LookAgain(busy = true)
-                else -> try {
-                    when (val opened = BucketCopies.open(app, dest, paths)) {
-                        is BucketCopies.Opened.Refused -> LookAgain(refusal = opened.refusal)
-                        is BucketCopies.Opened.Ready -> LookAgain(BucketCopyReader(dest, opened.session).use { AfterMoveLook.run(store, it) })
-                    }
-                } finally {
-                    FreeUpRunning.global.exit()
-                }
-            }
+            AfterMoveLook.lookOnce(store, dest, paths, BucketCopies.unmetered(app), FreeUpRunning.global) { d, p -> BucketCopies.open(app, d, p) }
         }.also { Log.i(TAG, "lookAfterMoves: $it") }
     }
 

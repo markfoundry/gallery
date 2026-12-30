@@ -211,6 +211,45 @@ class BucketEndToEndTest {
     }
 
     @Test
+    fun lookAgainPassesTheBucketsRefusalOnAsItIsAndLooksOverARealSession() {
+        val (a, ea) = photo(1)
+        segment(1, listOf(ea))
+        val check = session(listOf(a.record.destPath))
+        try {
+            FreeUpChecker(store, lib, check, FreeUpRunning(), clock::now).check(listOf(a), CheckControl())
+        } finally {
+            check.close()
+        }
+        // Moved while the Wi-Fi went during Android's dialog: no look after it yet.
+        val move = session(store.of(dest.target).map { it.destPath })
+        requests.onAsk = { link = Link.METERED }
+        try {
+            runBlocking { withTimeout(20_000) { FreeUpMover(store, lib, move, FreeUpRunning(), clock::now, pause = { clock.t += it; yield() }, current = { dest to null }).move(requests, { false }) {} } }
+        } finally {
+            move.close()
+        }
+        link = Link.UNMETERED
+        assertEquals(listOf(1L), AfterMoveLook.pending(store.all()).map { it.mediaId })
+        val paths = setOf(a.record.destPath)
+        val open = { d: FreeUpDestination, p: Set<String> -> BucketCopies.open(repo, { link }, d, p) }
+        assertEquals(LookAgain(refusal = FreeUpRefusal.BUCKET_OFFLINE), AfterMoveLook.lookOnce(store, dest, paths, unmetered = false, FreeUpRunning(), open))
+        val held = FreeUpRunning().also { assertTrue(it.tryEnter()) }
+        assertEquals(LookAgain(busy = true), AfterMoveLook.lookOnce(store, dest, paths, unmetered = true, held, open))
+        // A line of a newer format in the list (another device's deletion): the session refuses, and that refusal is what is said.
+        segmentOf(2, listOf("""{"v":2,"k":"del","id":"${id(9)}","at":1,"pa":2}"""))
+        val running = FreeUpRunning()
+        assertEquals(LookAgain(refusal = FreeUpRefusal.BUCKET_LIST_DAMAGED), AfterMoveLook.lookOnce(store, dest, paths, unmetered = true, running, open))
+        assertTrue("let go after a refusal", running.tryEnter())
+        running.exit()
+        assertFalse(store.get(dest.target, 1)!!.lookedAfter)
+        // The list whole again: the look is made, and its copy is there.
+        rig.server.objects.remove("x/" + "%032x".format(2))
+        assertEquals(LookAgain(AfterLookCount(there = 1)), AfterMoveLook.lookOnce(store, dest, paths, unmetered = true, running, open))
+        assertTrue(store.get(dest.target, 1)!!.lookedAfter)
+        assertTrue(rig.server.requests.all { it.method == "GET" || it.method == "HEAD" })
+    }
+
+    @Test
     fun guard1_aSessionOfAnotherRepositoryIsNotCheckedAndRefusalsMapToTheirWords() {
         segment(1, emptyList())
         val other = dest.copy(stamp = FreeUpRules.BUCKET_STAMP + "cd".repeat(32))
