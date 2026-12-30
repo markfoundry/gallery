@@ -11,13 +11,14 @@ import org.junit.Test
 /**
  * Design 5.44: "On this phone only" must name everything the app keeps. This reads the app's source for every file
  * or folder it makes in its own storage (`File(<context>.filesDir | noBackupFilesDir | cacheDir, name)` and
- * `SQLiteOpenHelper(context, name, ...)`, with `const val` names resolved, the cloud package's too) and fails when one is not in
+ * `SQLiteOpenHelper(context, name, ...)` and `getSharedPreferences(name, ...)`, whose file is `shared_prefs/<name>.xml`, with `const val` names resolved, the cloud package's too) and fails when one is not in
  * [PrivacyReport.stored], so a new store cannot be added without the Privacy page saying so.
  */
 class StoredDataTest {
     private val main = File("src/main/kotlin/com/markfoundry/gallery")
     private val inRoot = Regex("""File\(\s*[\w.()]*?\b(filesDir|noBackupFilesDir|cacheDir)\s*,\s*([^)]+?)\s*\)""")
     private val database = Regex("""SQLiteOpenHelper\(\s*[\w.()]+\s*,\s*([A-Za-z_][\w.]*)\s*,""")
+    private val preferences = Regex("""getSharedPreferences\(\s*([^,]+?)\s*,""")
     private val constant = Regex("""const val (\w+)\s*=\s*"([\w.\-/]+)"""")
 
     private fun sources() = main.walkTopDown().filter { it.isFile && it.extension == "kt" }.toList()
@@ -53,6 +54,12 @@ class StoredDataTest {
                 val resolved = names(arg, f) ?: continue
                 assertTrue("${f.name}: cannot work out the file name $arg", resolved.isNotEmpty())
                 resolved.forEach { found += folder to it }
+            }
+            for (m in preferences.findAll(text)) {
+                // A preferences name that cannot be worked out would hide a file from this list, so it fails here and is written as a constant.
+                val resolved = names(m.groupValues[1], f)
+                assertTrue("${f.name}: cannot work out the preferences file name ${m.groupValues[1]} (use a const val)", !resolved.isNullOrEmpty())
+                resolved!!.forEach { found += Folder.SHARED_PREFS to "$it.xml" }
             }
             for (m in database.findAll(text)) {
                 // A helper given a path of its own (file.path) was found above as the File it opens.
@@ -116,6 +123,24 @@ class StoredDataTest {
         // The page says so where those files are.
         assertTrue(PrivacyReport.groupNote(StoreGroup.CHOICES)!!.contains(".bak"))
         assertEquals(null, PrivacyReport.groupNote(StoreGroup.VAULT))
+    }
+
+    @Test
+    fun thePreferencesFilesTheAppMakesAreListedWithTheirXmlNameAndTheOneThatIsNotMadeBySourceIsToo() {
+        val listed = PrivacyReport.stored.map { it.folder to it.path }
+        // The scroller's hint and the "lift subject" decline share one file (docs/CUTOUT.md), by one name each in their own file.
+        assertEquals(Folder.SHARED_PREFS to "grid_hints.xml", listed.single { it.first == Folder.SHARED_PREFS })
+        assertEquals("grid_hints", com.markfoundry.gallery.ui.viewer.lift.PrefsLiftAskStore.FILE)
+        // Written by the AndroidX profile installer, not by this source, so the scan cannot find it: listed by hand, in files/.
+        assertTrue(Folder.FILES to "profileInstalled" in listed)
+        assertEquals(listOf(".bak"), PrivacyReport.companions("grid_hints.xml"))
+        assertTrue(PrivacyReport.companions("profileInstalled").isEmpty())
+    }
+
+    @Test
+    fun theScannerSeesAPreferencesFile() {
+        val sample = """context.getSharedPreferences(HINT_PREFS, Context.MODE_PRIVATE); app.getSharedPreferences("other_hints",Context.MODE_PRIVATE); x.getSharedPreferences(name(), 0)"""
+        assertEquals(listOf("HINT_PREFS", "\"other_hints\"", "name()"), preferences.findAll(sample).map { it.groupValues[1] }.toList())
     }
 
     @Test

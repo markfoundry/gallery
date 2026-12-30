@@ -27,6 +27,8 @@ class PrivacyStoredTextTest {
             "cloud-library" to listOf("backed up", "remembers its work"),
             "backup-ledger.db" to listOf("backed up", "drive names"),
             "freeup" to listOf("freed up", "drive names"),
+            // The profile installer's note that the start-up profile was installed: it is what makes the app start fast.
+            "profileInstalled" to listOf("starts fast"),
         ),
         StoreGroup.CHOICES to mapOf(
             "settings.json" to listOf("settings"),
@@ -37,6 +39,7 @@ class PrivacyStoredTextTest {
             "search_prefs.json" to listOf("what you set up"),
             "memories.json" to listOf("hidden memories"),
             "onboarding.json" to listOf("what you set up"),
+            "grid_hints.xml" to listOf("what you set up"),
             "tags.db" to listOf("tags and ratings"),
             "private_folders.json" to listOf("blurred folders"),
             "drives.json" to listOf("drives"),
