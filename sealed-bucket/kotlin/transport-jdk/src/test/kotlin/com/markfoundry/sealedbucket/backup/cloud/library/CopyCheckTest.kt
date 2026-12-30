@@ -524,6 +524,22 @@ class CopyCheckTest {
     }
 
     @Test
+    fun aReadOfTheListThatFailedInTheLookAfterAMoveSpoilsTheRestOfTheCheckToo() {
+        val (a, ea) = original(1)
+        segment(1, ea)
+        val check = ready()
+        segment(2, original(5).second)
+        val on = failing(segName(2))
+        val expected = mapOf(path(1) to whole(a))
+        // The look after the move is the first to read the new segment, and its request fails: its HEAD alone cannot vouch.
+        assertEquals(mapOf(path(1) to BucketLook.NOT_CHECKED), check.lookAfter(expected))
+        on.set(false)
+        // Spoiled from then on, whichever look comes next.
+        assertEquals(mapOf(path(1) to BucketLook.NOT_CHECKED), check.lookAfter(expected))
+        assertEquals(mapOf(path(1) to BucketLook.NOT_CHECKED), check.look(expected))
+    }
+
+    @Test
     fun aSegmentReadJustBeforeTheWiFiWentIsReadAgainWhenItIsBack() {
         val (a, ea) = original(1)
         segment(1, ea)
