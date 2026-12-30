@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
-"""Re-commit the tested tree into new repositories, one manifest row per commit.
+"""Re-commit the tested package folder into a new repository, one manifest row per commit.
 
-Every commit is a plain `git commit` with the global pre-commit hook on. Standard
-library only, run with `python3 -I`. README.md gives the order and what each gate
-means. Exit codes: 0 pass, 1 a gate failed, 2 refused or bad input, 3 a commit was
-rejected.
+Package-only: the export is the `sealed-bucket/` folder of the tested commit and its root
+is the new repository's root. Every commit is a plain `git commit` with the global
+pre-commit hook on. Standard library only, run with `python3 -I`. README.md gives the
+order and what each gate means. Exit codes: 0 pass, 1 a gate failed, 2 refused or bad
+input, 3 a commit was rejected.
 """
 
 import argparse
@@ -24,6 +25,10 @@ HOOKS_DIR = "/usr/local/share/gitleaks/hooks"
 HOOK_CONFIG = "/usr/local/share/gitleaks/gitleaks.toml"
 IDENTITY_REPO = "~/markLab/gallery"
 TMP_BASE = Path(__file__).resolve().parents[2] / "tmp" / "recommit"
+
+# The one repository this tool makes, and the folder of the tested commit that holds it.
+# The path map speaks in paths of the tested commit, so an export path gets this prefix.
+PACKAGE = "sealed-bucket"
 
 VERBS = ("Add", "Fix", "Move", "Remove", "Rename", "Use")
 MAX_SUBJECT = 60
@@ -105,12 +110,6 @@ class Row:
     files: list = field(default_factory=list)
 
     @property
-    def submodule(self):
-        if len(self.new) == 1 and self.new[0].startswith("submodule:"):
-            return self.new[0][len("submodule:"):]
-        return None
-
-    @property
     def early(self):
         return self.when == "early"
 
@@ -121,23 +120,6 @@ class Row:
 @dataclass
 class Manifest:
     rows: list
-    roots: dict  # repo -> export folder ("" for the repo at the top)
-
-    def repos(self):
-        seen = []
-        for r in self.rows:
-            if r.repo not in seen:
-                seen.append(r.repo)
-        return seen
-
-    def root(self, repo):
-        return self.roots.get(repo, "")
-
-    def sub_repo(self, path):
-        for repo, root in self.roots.items():
-            if root == path:
-                return repo
-        return None
 
 
 def subject_problems(subject):
@@ -181,7 +163,7 @@ def has_wildcard(g):
 
 
 def load_manifest(path):
-    rows, roots, problems = [], {}, []
+    rows, problems = [], []
     text = Path(path).read_text(encoding="utf-8")
     for n, raw in enumerate(text.split("\n"), 1):
         if not raw.strip() or raw.startswith("#"):
@@ -190,14 +172,9 @@ def load_manifest(path):
             problems.append(f"line {n}: carriage return")
             continue
         cells = raw.split("\t")
-        if cells[0] == "@root":
-            if len(cells) != 3 or not re.fullmatch(r"[A-Za-z0-9._-]+", cells[1]) or glob_problems(cells[2]) \
-                    or has_wildcard(cells[2]):
-                problems.append(f"line {n}: @root needs: @root<TAB>repo<TAB>folder")
-            elif cells[1] in roots or cells[2] in roots.values():
-                problems.append(f"line {n}: repo or folder already has a root")
-            else:
-                roots[cells[1]] = cells[2]
+        if cells[0].startswith("@"):
+            problems.append(f"line {n}: {cells[0]} lines are not supported: the export is the {PACKAGE} folder "
+                            "and its root is the repo's root")
             continue
         if len(cells) == 4:
             cells.append("")
@@ -207,21 +184,17 @@ def load_manifest(path):
         repo, subject, new, old, when = cells
         row = Row(n, repo, subject, new.split(), old.split(), when.strip())
         where = f"line {n}"
-        if not re.fullmatch(r"[A-Za-z0-9._-]+", repo):
-            problems.append(f"{where}: bad repo name {repo!r}")
+        if repo != PACKAGE:
+            problems.append(f"{where}: repo {repo!r}: this tool makes only {PACKAGE}, the app stays in its own repo")
         problems += [f"{where}: subject {p}" for p in subject_problems(subject)]
-        if row.submodule is not None:
-            if row.old or not parse_date(row.when):
-                problems.append(f"{where}: a submodule row has no old globs and needs a fixed date")
-        else:
-            if not [g for g in row.new if not g.startswith("!")]:
-                problems.append(f"{where}: no new globs")
-            if any(g.startswith("submodule:") for g in row.new):
-                problems.append(f"{where}: a submodule token must be alone")
-            for g in row.new + row.old:
-                problems += [f"{where}: {p}" for p in glob_problems(g)]
-            if row.old and not [g for g in row.old if not g.startswith("!")]:
-                problems.append(f"{where}: old globs are all exclusions")
+        if not [g for g in row.new if not g.startswith("!")]:
+            problems.append(f"{where}: no new globs")
+        if any(g.startswith("submodule:") for g in row.new):
+            problems.append(f"{where}: submodule rows are not made by this tool: the gallery commit is done by hand")
+        for g in row.new + row.old:
+            problems += [f"{where}: {p}" for p in glob_problems(g)]
+        if row.old and not [g for g in row.old if not g.startswith("!")]:
+            problems.append(f"{where}: old globs are all exclusions")
         if row.when and row.when != "early" and not parse_date(row.when):
             problems.append(f"{where}: fixed date {row.when!r} is not ISO 8601 with an offset")
         if not row.old and not parse_date(row.when):
@@ -229,33 +202,15 @@ def load_manifest(path):
         if row.early and not row.old:
             problems.append(f"{where}: an early row needs old globs")
         rows.append(row)
-    m = Manifest(rows, roots)
-    top = [r for r in m.repos() if r not in roots]
-    if len(top) > 1:
-        problems.append("more than one repo has no @root: " + ", ".join(top))
-    for repo in roots:
-        if repo not in m.repos():
-            problems.append(f"@root for {repo} but it has no rows")
-    for repo in m.repos():
-        if sum(1 for r in rows if r.repo == repo and r.submodule is not None) > 1:
-            problems.append(f"{repo}: more than one submodule row")
-    for r in rows:
-        sub = r.submodule
-        if sub is not None:
-            target = m.sub_repo(sub)
-            if target is None or target == r.repo or m.root(r.repo) != "":
-                problems.append(f"line {r.line}: submodule path {sub!r} must be the @root folder of another "
-                                "repo, inside the repo at the top")
     if not rows:
         problems.append("the manifest has no rows")
     if problems:
         raise Fail(2, ["manifest: " + p for p in problems])
-    return m
+    return Manifest(rows)
 
 
 def write_manifest(m, path, order):
     lines = ["# Resolved by recommit.py dates. Rows are in commit order with final dates."]
-    lines += [f"@root\t{repo}\t{root}" for repo, root in m.roots.items()]
     for r in order:
         lines.append("\t".join((r.repo, r.subject, " ".join(r.new), " ".join(r.old), r.date.isoformat())))
     Path(path).write_text("\n".join(lines) + "\n", encoding="utf-8")
@@ -319,17 +274,6 @@ def matches(path, row):
     return any(p.full_match(g) for g in pos) and not any(p.full_match(g) for g in neg)
 
 
-def repo_of(path, m):
-    best = None
-    for repo, root in m.roots.items():
-        if path.startswith(root + "/") and (best is None or len(root) > len(m.roots[best])):
-            best = repo
-    if best is not None:
-        return best, path[len(m.roots[best]) + 1:]
-    top = [r for r in m.repos() if r not in m.roots]
-    return (top[0], path) if top else (None, path)
-
-
 def folder_names(paths):
     names = set()
     for p in paths:
@@ -343,42 +287,34 @@ def coverage(m, export):
     """Give each row its files. Returns (tree, problems); tree maps export path to kind."""
     tree = list_tree(export)
     problems = []
-    by_repo = {repo: {} for repo in m.repos()}
     for path in sorted(tree):
         if path == ".gitmodules" or path.endswith("/.gitmodules"):
-            problems.append(f"{path}: the export holds a .gitmodules; the submodule row writes it")
+            problems.append(f"{path}: the package has no submodules, so no .gitmodules")
         why = ignore_problem(path)
         if why:
             problems.append(f"{path}: {why}")
-        repo, rel = repo_of(path, m)
-        if repo is None:
-            problems.append(f"{path}: under no repo root")
-            continue
-        by_repo[repo][rel] = path
     for row in m.rows:
         row.files = []
-    for repo, rels in by_repo.items():
-        rows = [r for r in m.rows if r.repo == repo and r.submodule is None]
-        folders = folder_names(rels)
-        for row in rows:
-            for g in row.new:
-                bare = g.lstrip("!")
-                if not has_wildcard(bare) and bare in folders:
-                    problems.append(f"{row.label()}: glob {g!r} names a folder: write {bare}/**")
-        for rel in sorted(rels):
-            hits = [r for r in rows if matches(rel, r)]
-            if not hits:
-                problems.append(f"{repo}: {rel}: matched by no row")
-            elif len(hits) > 1:
-                problems.append(f"{repo}: {rel}: matched by more than one row: "
-                                + ", ".join(f"line {r.line}" for r in hits))
-            else:
-                hits[0].files.append(rel)
-        for row in rows:
-            if not row.files:
-                problems.append(f"{row.label()}: matches no file")
-        if not rels:
-            problems.append(f"{repo}: no files in the export")
+    folders = folder_names(tree)
+    for row in m.rows:
+        for g in row.new:
+            bare = g.lstrip("!")
+            if not has_wildcard(bare) and bare in folders:
+                problems.append(f"{row.label()}: glob {g!r} names a folder: write {bare}/**")
+    for rel in sorted(tree):
+        hits = [r for r in m.rows if matches(rel, r)]
+        if not hits:
+            problems.append(f"{PACKAGE}: {rel}: matched by no row")
+        elif len(hits) > 1:
+            problems.append(f"{PACKAGE}: {rel}: matched by more than one row: "
+                            + ", ".join(f"line {r.line}" for r in hits))
+        else:
+            hits[0].files.append(rel)
+    for row in m.rows:
+        if not row.files:
+            problems.append(f"{row.label()}: matches no file")
+    if not tree:
+        problems.append(f"{PACKAGE}: no files in the export")
     return tree, problems
 
 
@@ -461,7 +397,7 @@ def load_path_map(path):
     return current
 
 
-def resolve_dates(m, old_repo, ref, export=None, path_map=None):
+def resolve_dates(m, old_repo, ref, export, path_map):
     problems = []
     sha = out(git(["rev-parse", "--verify", "--end-of-options", ref + "^{commit}"], cwd=old_repo))
     at_ref = set(out(git(["ls-tree", "-r", "-z", "--name-only", sha], cwd=old_repo)).split("\0")) - {""}
@@ -486,28 +422,22 @@ def resolve_dates(m, old_repo, ref, export=None, path_map=None):
         if fixed and fixed < found:
             problems.append(f"{row.label()}: fixed date {row.when} is before its last real work {text}")
         row.own = max(fixed, found) if fixed else found
-    if export is not None:
-        problems += path_map_problems(m, export, path_map, at_ref, ref)
+    problems += path_map_problems(m, export, path_map, at_ref, ref)
     if problems:
         raise Fail(1, problems)
-    order = []
-    for repo in m.repos():
-        order += clamp(sorted_rows([r for r in m.rows if r.repo == repo]))
-    return order
+    return clamp(sorted_rows(list(m.rows)))
 
 
 def path_map_problems(m, export, path_map, at_ref, ref):
-    """Each moved file's old path must sit inside its own row's old globs, and nowhere else."""
+    """Each moved file's old path must sit inside its own row's old globs, and a row's old globs may
+    reach no file but its own. The export root is the PACKAGE folder of the tested commit and the path map speaks
+    in paths of the tested commit, so an export path is looked up as PACKAGE/<path>."""
     _, problems = coverage(m, export)
     if problems:
         return problems
-    to_old = load_path_map(path_map) if path_map else {}
+    to_old = load_path_map(path_map)
     to_new = {old: new for new, old in to_old.items()}
-    owner = {}
-    for row in m.rows:
-        for rel in row.files:
-            root = m.root(row.repo)
-            owner[f"{root}/{rel}" if root else rel] = row
+    owner = {f"{PACKAGE}/{rel}": row for row in m.rows for rel in row.files}
     for path, row in owner.items():
         old = to_old.get(path, path)
         if old in at_ref and row.old and not old_match(old, row.old):
@@ -519,7 +449,10 @@ def path_map_problems(m, export, path_map, at_ref, ref):
             continue
         for old in sorted(p for p in at_ref if old_match(p, row.old)):
             other = owner.get(to_new.get(old, old))
-            if other is not None and other is not row:
+            if other is None:
+                problems.append(f"{row.label()}: old globs reach {old}, which is not a file of the package "
+                                "(it stays in the app, or it is gone): exclude it with !")
+            elif other is not row:
                 problems.append(f"{row.label()}: old globs reach {old}, a file of line {other.line}")
     return problems
 
@@ -571,10 +504,6 @@ def set_identity(where, name, email):
                       "Something overrides the repo config (GIT_CONFIG_* in the environment?).")
 
 
-def gitmodules_text(path, repo):
-    return f'[submodule "{path}"]\n\tpath = {path}\n\turl = ../{repo}\n'
-
-
 def place(src, dst, kind):
     dst.parent.mkdir(parents=True, exist_ok=True)
     if kind == "link":
@@ -600,10 +529,8 @@ def staged(dest):
     return {os.fsdecode(p) for p in raw.split(b"\0") if p}
 
 
-def build(m, export, repo, dest, identity_repo):
-    rows = [r for r in m.rows if r.repo == repo]
-    if not rows:
-        raise Fail(2, f"no rows for repo {repo}")
+def build(m, export, dest, identity_repo):
+    rows = m.rows
     bad = [r.label() for r in rows if not parse_date(r.when)]
     if bad:
         raise Fail(2, ["rows without a resolved date (run dates --out first):"] + bad)
@@ -618,13 +545,6 @@ def build(m, export, repo, dest, identity_repo):
     dest = Path(dest).absolute()
     if dest.exists() and (not dest.is_dir() or any(dest.iterdir())):
         raise Fail(2, f"refused: {dest} exists and is not empty")
-    sub_rows = [r for r in rows if r.submodule is not None]
-    for r in sub_rows:
-        sibling = dest.parent / m.sub_repo(r.submodule)
-        if not (sibling / ".git").exists():
-            raise Fail(2, f"refused: build {m.sub_repo(r.submodule)} first, at {sibling}")
-        if out(git(["status", "--porcelain"], cwd=sibling)):
-            raise Fail(2, f"refused: {sibling} has uncommitted changes")
 
     tree, problems = coverage(m, export)
     if problems:
@@ -641,21 +561,16 @@ def build(m, export, repo, dest, identity_repo):
             or not os.access(Path(HOOKS_DIR) / "pre-commit", os.X_OK):
         raise Fail(2, f"refused: the commit hook is not on for {dest}")
 
-    root = m.root(repo)
     for n, row in enumerate(rows, 1):
         env = base_env()
         env.update({"GIT_AUTHOR_NAME": name, "GIT_AUTHOR_EMAIL": email, "GIT_COMMITTER_NAME": name,
                     "GIT_COMMITTER_EMAIL": email, "GIT_AUTHOR_DATE": row.when, "GIT_COMMITTER_DATE": row.when})
-        if row.submodule is not None:
-            want = add_submodule(m, row, dest, env, name, email)
-        else:
-            for rel in row.files:
-                src = Path(export) / (f"{root}/{rel}" if root else rel)
-                place(src, dest / rel, tree[f"{root}/{rel}" if root else rel])
-            listing = b"".join(os.fsencode(p) + b"\0" for p in row.files)
-            git(["add", "--pathspec-from-file=-", "--pathspec-file-nul"], cwd=dest,
-                env={**env, "GIT_LITERAL_PATHSPECS": "1"}, data=listing)
-            want = set(row.files)
+        for rel in row.files:
+            place(Path(export) / rel, dest / rel, tree[rel])
+        listing = b"".join(os.fsencode(p) + b"\0" for p in row.files)
+        git(["add", "--pathspec-from-file=-", "--pathspec-file-nul"], cwd=dest,
+            env={**env, "GIT_LITERAL_PATHSPECS": "1"}, data=listing)
+        want = set(row.files)
         if staged(dest) != want:
             raise Fail(2, f"row {n}: the staged set is not the row's files; stopped before committing")
         # The hook's own scan of the staged set, run first: a finding stops here, before
@@ -673,21 +588,7 @@ def build(m, export, repo, dest, identity_repo):
         check_commit(dest, row, name, email)
         say(f"  [{n}/{len(rows)}] {row.when}  {row.subject}  ({len(want)} paths)")
     head = out(git(["rev-parse", "HEAD"], cwd=dest))
-    say(f"build: {repo}: {len(rows)} commits, head {head[:12]}")
-
-
-def add_submodule(m, row, dest, env, name, email):
-    path, repo = row.submodule, m.sub_repo(row.submodule)
-    git(["-c", "protocol.file.allow=always", "submodule", "add", "--quiet", f"../{repo}", path],
-        cwd=dest, env=env)
-    set_identity(dest / path, name, email)
-    if (dest / ".gitmodules").read_text(encoding="utf-8") != gitmodules_text(path, repo):
-        raise Fail(2, ".gitmodules is not the expected text; stopped before committing")
-    pinned = out(git(["rev-parse", "HEAD"], cwd=dest.parent / repo))
-    gitlink = out(git(["ls-files", "-s", "--", path], cwd=dest)).split()
-    if gitlink[:2] != ["160000", pinned]:
-        raise Fail(2, "the gitlink is not the package head; stopped before committing")
-    return {".gitmodules", path}
+    say(f"build: {PACKAGE}: {len(rows)} commits, head {head[:12]}")
 
 
 def check_commit(dest, row, name, email):
@@ -734,64 +635,48 @@ def objects_dir(repo):
     return out(git(["rev-parse", "--path-format=absolute", "--git-path", "objects"], cwd=repo))
 
 
-def prove(m, export, repos, identity_repo, old_repo, ref):
+def prove(m, export, where, identity_repo, old_repo, ref):
     name, email = identity(identity_repo)
     tree, problems = coverage(m, export)
     if problems:
         raise Fail(1, ["coverage failed:"] + problems)
-    export = Path(export).absolute()
-    dirs = {}
-    for spec in repos:
-        label, _, where = spec.rpartition("=")
-        where = Path(where).absolute()
-        dirs[label or where.name] = where
-    unknown = [r for r in dirs if r not in m.repos()]
-    if unknown:
-        raise Fail(2, "not in the manifest: " + ", ".join(unknown))
-    # The export must be the tested commit itself, so an edit after `git archive` cannot pass.
+    export, where = Path(export).absolute(), Path(where).absolute()
+    toplevel = git(["rev-parse", "--show-toplevel"], cwd=where, check=False)
+    if toplevel.returncode != 0 or os.path.realpath(out(toplevel)) != os.path.realpath(where):
+        raise Fail(2, f"no git repo at {where}")
+    # The export must be the tested commit's package folder itself, so an edit after `git archive`
+    # cannot pass.
     failures = prove_export(export, tree, old_repo, ref)
-    for repo, where in dirs.items():
-        say(f"prove: {repo} at {where}")
-        failures += [f"{repo}: {p}" for p in prove_repo(m, export, tree, repo, where, dirs, name, email)]
+    say(f"prove: {PACKAGE} at {where}")
+    failures += [f"{PACKAGE}: {p}" for p in prove_repo(export, tree, where, name, email)]
     if failures:
         raise Fail(1, ["prove failed:"] + failures)
     say("prove: all checks passed")
 
 
 def prove_export(export, tree, old_repo, ref):
-    want = out(git(["rev-parse", "--verify", "--end-of-options", ref + "^{tree}"], cwd=old_repo))
+    commit = out(git(["rev-parse", "--verify", "--end-of-options", ref + "^{commit}"], cwd=old_repo))
+    folder = git(["rev-parse", "--verify", "--quiet", "--end-of-options", f"{commit}:{PACKAGE}"],
+                 cwd=old_repo, check=False)
+    want = out(folder)
+    if folder.returncode != 0 or out(git(["cat-file", "-t", want], cwd=old_repo, check=False)) != "tree":
+        raise Fail(2, f"{ref} has no {PACKAGE}/ folder to compare the export with")
     with scratch() as td:
         db = scratch_db(td, [objects_dir(old_repo)])
         got = expected_tree(db, export, tree)
         ok = got == want
-        say(f"  export equals {ref}: {'yes' if ok else 'NO'}")
-        return [] if ok else [f"the export is not the tree of {ref}:"] + tree_diff(db, want, got)
+        say(f"  export equals {ref}:{PACKAGE}: {'yes' if ok else 'NO'}")
+        return [] if ok else [f"the export is not the tree of {ref}:{PACKAGE}:"] + tree_diff(db, want, got)
 
 
-def prove_repo(m, export, tree, repo, where, dirs, name, email):
+def prove_repo(export, tree, where, name, email):
     failures = []
-    root = m.root(repo)
-    paths = [p[len(root) + 1:] if root else p for p in tree if repo_of(p, m)[0] == repo]
-    sub_row = next((r for r in m.rows if r.repo == repo and r.submodule is not None), None)
     with scratch() as td:
         db = scratch_db(td, [objects_dir(where)])
-        extra = []
-        if sub_row:
-            # The gitlink is the package head and .gitmodules is the tool's own text, never read back.
-            path, sub = sub_row.submodule, m.sub_repo(sub_row.submodule)
-            pinned = out(git(["rev-parse", "HEAD"], cwd=dirs.get(sub, where.parent / sub)))
-            blob = out(git(["--git-dir", str(db), "hash-object", "-w", "--stdin"],
-                           data=gitmodules_text(path, sub).encode()))
-            extra = [("160000", pinned, path), ("100644", blob, ".gitmodules")]
-            if (where / path / ".git").exists():
-                got = out(git(["config", "--get", "user.email"], cwd=where / path, check=False))
-                if got != email:
-                    failures.append(f"identity: the submodule checkout commits as {got or 'nobody'}")
-        want = expected_tree(db, export / root if root else export, paths, extra)
+        want = expected_tree(db, export, tree)
         got = out(git(["rev-parse", "HEAD^{tree}"], cwd=where))
         ok = want == got
-        say(f"  tree from the commit equals the export{' plus the gitlink' if extra else ''}: "
-            f"{'yes' if ok else 'NO'}")
+        say(f"  tree of HEAD equals the export: {'yes' if ok else 'NO'}")
         if not ok:
             failures += ["tree differs (expected, then actual):"] + tree_diff(db, want, got)
     if out(git(["status", "--porcelain", "--untracked-files=all"], cwd=where)):
@@ -821,7 +706,7 @@ def prove_repo(m, export, tree, repo, where, dirs, name, email):
     say(f"  nothing tracked that must stay untracked: {'yes' if not ignored else 'NO'}")
     failures += ignored
 
-    failures += scan_passes(["git", "."], where, f"every commit of {repo}")
+    failures += scan_passes(["git", "."], where, f"every commit of {PACKAGE}")
     return failures
 
 
@@ -839,19 +724,18 @@ def main(argv=None):
     d.add_argument("--old-repo", required=True)
     d.add_argument("--ref", required=True)
     d.add_argument("--manifest", required=True)
-    d.add_argument("--export")
-    d.add_argument("--path-map")
+    d.add_argument("--export", required=True)
+    d.add_argument("--path-map", required=True)
     d.add_argument("--out")
-    b = sub.add_parser("build", help="make one new repo, one plain commit per row")
+    b = sub.add_parser("build", help=f"make the {PACKAGE} repo, one plain commit per row")
     b.add_argument("--export", required=True)
     b.add_argument("--manifest", required=True)
-    b.add_argument("--repo", required=True)
     b.add_argument("--dest", required=True)
     b.add_argument("--identity-repo", default=IDENTITY_REPO)
     p = sub.add_parser("prove", help="tree hash, identity, words, ignore and secret checks")
     p.add_argument("--export", required=True)
     p.add_argument("--manifest", required=True)
-    p.add_argument("--repos", required=True, nargs="+", metavar="[NAME=]DIR")
+    p.add_argument("--repo", required=True, metavar="DIR", help=f"the built {PACKAGE} repository")
     p.add_argument("--identity-repo", default=IDENTITY_REPO)
     p.add_argument("--old-repo", required=True)
     p.add_argument("--ref", required=True, help="the tested commit the export came from")
@@ -874,15 +758,11 @@ def run(a):
     m = load_manifest(a.manifest)
     if a.cmd == "coverage":
         tree, problems = coverage(m, a.export)
-        for repo in m.repos():
-            rows = [r for r in m.rows if r.repo == repo]
-            say(f"coverage: {repo}: {sum(len(r.files) for r in rows)} files in {len(rows)} rows")
+        say(f"coverage: {PACKAGE}: {sum(len(r.files) for r in m.rows)} files in {len(m.rows)} rows")
         if problems:
             raise Fail(1, ["coverage failed:"] + problems)
         say(f"coverage: every one of {len(tree)} files is in exactly one row")
     elif a.cmd == "dates":
-        if (a.export is None) != (a.path_map is None):
-            raise Fail(2, "give --export and --path-map together")
         order = resolve_dates(m, a.old_repo, a.ref, a.export, a.path_map)
         for r in order:
             note = "" if r.date == r.own else f"\tclamped up from {r.own.isoformat()}"
@@ -891,9 +771,9 @@ def run(a):
             write_manifest(m, a.out, order)
             say(f"dates: wrote {a.out}")
     elif a.cmd == "build":
-        build(m, a.export, a.repo, a.dest, a.identity_repo)
+        build(m, a.export, a.dest, a.identity_repo)
     elif a.cmd == "prove":
-        prove(m, a.export, a.repos, a.identity_repo, a.old_repo, a.ref)
+        prove(m, a.export, a.repo, a.identity_repo, a.old_repo, a.ref)
 
 
 if __name__ == "__main__":
