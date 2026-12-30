@@ -213,6 +213,27 @@ reachable through the first part of the facade: the library is 2.5 times main's,
 lands on today's path too: stage 1a's first format call loads this library and checks every UniFFI checksum. First use on ART
 (emulator, R8 build): 12.7 to 18.7 ms (section 7); main's on ART was not measured. Load stays lazy: at the first `Repository` use off the main thread, never at app start.
 
+**The review's three size ideas, measured 30 Dec** (arm64 `.so`, shipped profile, each built from a copy of `rust/` in its own
+target folder; not decided, nothing of it is in the branch):
+
+| Variant | `libgcb_ffi.so` | vs W1 | exports | checksums |
+|---|---|---|---|---|
+| W1 as it is (with the review fixes) | 1,609,960 | | 588 | 131 |
+| (1) callback interfaces for the 17 ports never handed from Rust to Kotlin (all but `TransportPort`, which `openTransport` and `openDoor` return): `uniffi::export(callback_interface)`, `Box<dyn ...>`; the 69 `*port_*` method exports (81,540 bytes of their own) and their scaffolding go | 1,466,720 | -143,240 | 487 | 131 |
+| (2) `[profile.release.package.gcb-engine] opt-level = "s"` (under fat LTO; the same set through the environment does nothing) | 1,599,192 | -10,768 | 588 | 131 |
+| (2) the same at `"z"` | 1,545,840 | -64,120 | 588 | 131 |
+| (1) + (2) at `"z"` | 1,402,616 | -207,344 | 487 | 131 |
+| everything at `"z"` (for scale: the crypto too, against D3's speed table) | 1,465,328 | -144,632 | 588 | 131 |
+| (3) a feature off, or the first of two libraries: the format layer alone | 643,832 | main's path as main (643,704) | 198 | 42 |
+| (3) the second library: the engine, its ports and the facade with its own copy of `gcb-core`, std and UniFFI | 1,467,552 | the two together 2,111,384 (+501,424) | 445 | 89 |
+
+(1) built at the first try and changes no Kotlin implementer (a callback interface is a Kotlin interface too); it changes e1's
+`engine_ports.rs`, its tests (`Box` for `Arc`) and the bindings, and closes the door to a Rust-implemented port handed to Kotlin
+(nothing does that). (2) costs the engine's own code some speed (its crypto is in `gcb-core` and RustCrypto, which stay at 3), not
+measured. (3) is the only one that keeps today's format path at main's size and checksums; a feature alone breaks it, since the
+bindings' load checks every checksum against the library (a format-only `.so` under bindings with the engine fails at load), so it
+needs a second bindings file either way. The speed of (2) and the first use of (1) and (3) on ART are UNVERIFIED.
+
 **Proposal, not decided:** while no production path calls the engine, main need not carry it. (a) Keep `feat/rust-wire` off main
 until the first stage that ships (W2) (simplest); (b) a Cargo feature `engine` on `gcb-ffi` (optional `gcb-engine`, `engine_ports` behind it) with
 the shipped `.so` and its bindings built without it and a second bindings file for the tests; costs a second bindings check and a
