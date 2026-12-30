@@ -1789,8 +1789,9 @@ destination the refusal page is replaced by the flow; `FreeUpUi.bucket` gives th
   a photo whose check is older by then is not sent and is counted apart ("2 were checked more than a day before Android was asked, so
   they were not moved. Check them again."), while the others still go, each looked at and its hash compared. A read of the new segments
   that fails part way keeps nothing of it (a segment counts as read only once every new one is fetched and merged), and a request for
-  the list that failed spoils the session: every later look of it says "not checked", so no batch moves against a list it may not have
-  read whole (a gate that refused before asking spoils nothing: the next read asks again). After each batch (and before the first) `AfterMoveLook`: a `HEAD` of every photo of the bucket in Trash with no look since it
+  the list that failed spoils the session: no later look of it vouches for a copy (`look` says "not checked" for each; `lookAfter` says
+  it for one whose `HEAD` finds the right length, and still says missing or another size when its `HEAD` finds that), so no batch moves
+  against a list it may not have read whole (a gate that refused before asking spoils nothing: the next read asks again). After each batch (and before the first) `AfterMoveLook`: a `HEAD` of every photo of the bucket in Trash with no look since it
   got there (`FreeUpRecord.lookedAfter`: the batch's own, a late Allow's, one a kill left), whatever the list says. One whose copy is gone
   or changed is filed under its own move's `<move>/gone` (`FreeUpMover.goneBatchOf`). The journal counts them (`FreeUpSummary.copyGone`,
   whatever the backup goes to now), so "Put them back" for exactly those (`FreeUpAction.PUT_BACK_GONE`) is offered on every page, after a
@@ -1816,6 +1817,26 @@ destination the refusal page is replaced by the flow; `FreeUpUi.bucket` gives th
   uses that bucket or key, so this phone cannot look at them." and "A photo already emptied from Trash is only in that bucket, under the
   key it was backed up with: this phone cannot restore it now." (no Cloud library); the Trash confirm says "in the bucket they were backed
   up to" and "Your backup no longer uses that bucket or key, so it is not looked at." (`FreeUpTrashNote.elsewhere`: target and stamp).
+  One rule says which photos those are (`FreeUpCounts.elsewhere`), for Look again, the summary, the Trash confirm and Freed up alike.
+- The backup's own bucket when the phone cannot use it now (consent off, the saved key, a newer format, a folder or endpoint it cannot
+  use: `FreeUpRules.refusedOf` gives a `RefusedBucket`, its target and why) is still "your bucket", never one the backup no longer
+  uses. A photo under another key of it counts as its own: no key can be told while it cannot be used. Look again says why in the
+  backup's own words for it (for the consent: "Cloud backup is not allowed. ... Allow this bucket in Back up photos, then back up
+  again.") and "Whether their copies are still there cannot be told now: put them back to keep them on this phone."; the Trash
+  confirm says "They were verified against their copies in your bucket on <date>." and "Your bucket cannot be used now: cloud backup
+  is not allowed. Allow this bucket in Back up photos." (for any other reason "Your bucket cannot be used now. Open Back up to see
+  why."); Freed up shows them first, under "In your bucket", with "They were verified in your bucket on <date>.", the same line, and
+  "A photo already emptied from Trash comes back from the Cloud library once your bucket can be used again: pick it and use Restore."
+- Photos in Trash of a bucket or key the backup no longer uses (`FreeUpSummary.goneElsewhere` and `notLookedElsewhere`,
+  `FreeUpTrashNote.goneElsewhere` and `notLookedElsewhere`) are never said to be in "your bucket", whatever the backup goes to now: the
+  card says "1 photo in Trash is no longer in the bucket it was backed up to. Open to put it back." (for a drive's backup too), the
+  pages "... are no longer in the bucket they were backed up to as they were checked, ...", the Trash confirm "1 of these has no copy
+  in the bucket it was backed up to: ..." and, among a drive's photos, "1 of them could not be looked at in that bucket after the
+  move.". With some of them among the backup's own the line says "the bucket they were backed up to", which is true of both. When
+  every photo not looked at is of such a bucket no look from here can help: the page says "3 photos in Trash could not be looked at in
+  the bucket they were backed up to after their move, and your backup no longer uses that bucket or key, so whether their copies are
+  still there cannot be told from here. Put them back on this phone." and the card "... Open to put them back." (the Look again button
+  stays, and says the same).
 - Off the move's result the gone note has no list to point at: "1 photo in Trash is no longer in your bucket as it was checked, ...".
   A bucket's gone photo among a drive's in a delete no longer keeps the drive's copies from being looked at.
 - The Trash screen's permanent delete confirm never vouches for a photo whose copy was not found after its move: "1 of these has no copy in
@@ -1824,9 +1845,10 @@ destination the refusal page is replaced by the flow; `FreeUpUi.bucket` gives th
 - Words that are not 13.2's (13.2 has none for them): "Not found in your bucket" (a kept file the ledger counts as backed up whose copy is not
   there; never "Not backed up yet"), the gone and not-looked-at lines above, Look again and its answers (each reason), the not-looked
   Put them back, Freed up's "were verified" line and its lines for a bucket or key the backup no longer uses, the Trash confirm's
-  "the bucket they were backed up to", the expired line, and "nothing more was moved" when a move ends after some batches.
+  "the bucket they were backed up to", the expired line, "nothing more was moved" when a move ends after some batches, and the lines
+  for the backup's bucket that cannot be used now.
 
-**Tests.** `CopyCheckTest` (sealed-bucket/kotlin/transport-jdk, 40), `BucketCopyReaderTest`, `BucketRulesTest`, `BucketMoverTest`, `BucketEndToEndTest` (the real
+**Tests.** `CopyCheckTest` (sealed-bucket/kotlin/transport-jdk, 41), `BucketCopyReaderTest`, `BucketRulesTest`, `BucketMoverTest`, `BucketEndToEndTest` (the real
 session over a fake bucket on loopback, the real checker and mover over the fake library; the bucket sees GET and HEAD only),
 `BucketReadOnlyTest` (no call in Free up space can put, delete, erase, upload or tombstone, or reach the backup's target, a setup, links or a
 writer; the check's session is `checkReader`'s), `BucketPagesTest`, `BucketControllerTest`, and in `FreeUpCountsTest` and `FreeUpStoreTest` the
@@ -1894,6 +1916,22 @@ Round 3 (30 Dec, the review of f9bd3fa9):
 | P3 | a gone bucket photo keeps the drive from being looked at | `FreeUpCountsTest.aGoneBucketPhotoAmongADrives...` |
 | P3 | "of these" with no list | `BucketPagesTest.oneGoneAfterTheMove...` |
 
+Round 4 (31 Dec, the review of cbd8c4e2):
+
+| Finding | Plant | Caught by |
+|---|---|---|
+| P2-1 | the backup's bucket that cannot be used now is not named (`refusedOf` gives none) | `BucketRulesTest.theBackupsOwnBucketThatCannotBeUsedNow...` |
+| P2-1 | `FreeUpCounts.elsewhere` ignores that bucket | `BucketMoverTest.guard6_lookAgainForTheBackupsOwnBucket...`, `FreeUpCountsTest.aBucketsTrashNoteForTheBackupsBucket...`, `FreeUpCountsTest.theSummaryCounts...`, `BucketPagesTest.freedUpForTheBackupsBucket...` |
+| P2-1 | Look again counts its photos as another bucket's | `BucketMoverTest.guard6_lookAgainForTheBackupsOwnBucket...` |
+| P2-1 | the confirm drops `refusedNow`, does not say it, or loses the consent's fix | `FreeUpCountsTest.aBucketsTrashNoteForTheBackupsBucket...` |
+| P2-1 | Freed up ignores it, the summary drops it, or puts it after a drive's | `BucketPagesTest.freedUpForTheBackupsBucket...` |
+| P2-2 | the summary's elsewhere counts are 0, or ignore that bucket | `FreeUpCountsTest.theSummaryCounts...` |
+| P2-2 | the Trash gone line or the mixed not-looked line says "your bucket" | `FreeUpCountsTest.aTrashNoteForPhotosOfABucketTheBackupNoLongerUses...`, `aTrashNoteNeverVouches...`, `aBucketsTrashNoteSaysWhen...` |
+| P2-2 | the card, the page notes or their counts say "your bucket", or "look again" when none can be | `BucketPagesTest.photosInTrashOfABucketTheBackupNoLongerUses...`, `oneGoneAfterTheMove...` |
+| classifier | another key of the backup's bucket counted as its own | `BucketMoverTest.guard6_lookAgainLooksAtThisBucketsOwn...`, `FreeUpCountsTest.aBucketsTrashNoteForABucketOrKey...`, `theSummaryCounts...` |
+| P3a | `lookAfter` as the first call does not spoil the check | `CopyCheckTest.aReadOfTheListThatFailedInTheLookAfterAMove...` |
+| P3b | Look again drops the bucket's refusal, or ignores another job's hold | `BucketEndToEndTest.lookAgainPassesTheBucketsRefusalOn...` |
+
 **Seen on the emulator** (stax_test, Android 15, debug build, no network): the harness screens (`bucket-*` scenarios) in 13.2's words; and
 the real engine over the integration harness's bucket (`CloudIntegHarnessActivity --es probe seed --ez freeup true`, which puts 11 photos on
 the phone, their copies in the harness bucket and the ledger rows, with the clock moved 33 days on so they are old enough): Cleanup's card
@@ -1905,14 +1943,20 @@ fixed. The review round's walks (30 Dec): with every object erased during the di
 "1 of these has no copy in your bucket: it was not found there after Free up space moved it here. Deleting it is permanent, and nothing can
 bring it back."; with the harness bucket made unreachable during the dialog, the Done page said the 6 could not be looked at, with no
 invitation to delete, and Trash's confirm said "Its copy could not be looked at in your bucket after the move."; Look again with the bucket
-still unreachable said "Your bucket could not be looked at now. Look again later, on Wi-Fi.", and with it back "Their copies are in your
-bucket." (the note went), then Put them back brought the 6 back. That walk found Look again's line left on the page after Put them back;
-fixed. Not seen: a real bucket, a real phone, TalkBack speaking.
+still unreachable said "Your bucket could not be looked at now. Look again later, on Wi-Fi." (the words of that build, before round 3 gave
+each reason its own; an unreachable bucket now reads "Could not reach your bucket. Look again in a moment."), and with it back "Their
+copies are in your bucket." (the note went), then Put them back brought the 6 back. That walk found Look again's line left on the page after
+Put them back; fixed. After the merge onto the renamed package (31 Dec, cbd8c4e2): Look again with the harness bucket down was refused as
+`BUCKET_UNREACHABLE` in the log (its line on the screen was not captured), and with a junk segment in the list the page said the damaged
+list's words ("Free up space is paused: part of your backup's list cannot be read. ..."); Put them back said "6 are back on this phone.".
+Not seen: a real bucket, a real phone, TalkBack speaking, and the lines for the backup's bucket that cannot be used now (consent off, round 4).
 
 **Not verified.** Against a real provider (B2, R2, S3): the `HEAD` lengths, ranged reads and listing as each answers them. A large library
 (the whole index is read for every check and every move). The check on a metered network that turns unmetered mid-run. The photos' locks are
 held across the look right before the dialog (up to 200 `HEAD`s): its time against a real provider. Photos moved against a bucket or key
 the backup no longer uses stay not looked at (Look again says so, and offers Put them back) until it goes there again.
-`FreeUpService.lookAfterMoves` passing `BucketCopies`' refusal through is not unit-tested (it needs Android); the emulator walk saw it. The 24 hour re-check per batch is the
+Look again's one look (`AfterMoveLook.lookOnce`: no unmetered network, busy, the bucket's refusal as it is, and a look over the session) is
+tested over a real session in `BucketEndToEndTest`; `FreeUpService.lookAfterMoves` only gives it the phone's network, the engine's hold and
+`BucketCopies.open`, and that wiring is seen on the emulator only (the two refusals above). The 24 hour re-check per batch is the
 drive's too, so its expired line can show for a drive.
 
