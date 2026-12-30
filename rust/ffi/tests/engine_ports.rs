@@ -5,7 +5,7 @@
 //! made at run time.
 
 use gcb_core::hash::sha256_hex;
-use gcb_engine::backup::engine::BackupResult;
+use gcb_engine::backup::engine::{BackupResult, NoControl, NoNotes};
 use gcb_engine::bucket::client::S3Client;
 use gcb_engine::bucket::gateway::{AccessKeys, Gateway, GatewayDoors};
 use gcb_engine::cancel::Cancel as EngineCancel;
@@ -63,14 +63,17 @@ fn to(prefix: &str) -> Destination {
 
 // ------------------------------------------------------------------------------------- the host side, as Kotlin will be
 
-/// The host's network over the signature-checking bucket, counting its closes.
+/// The host's network over the signature-checking bucket (which stops a body at `max_body`, as the host's must), counting
+/// its closes and keeping each request's cap.
 struct HostNet {
     wire: Arc<dyn Transport>,
     closes: AtomicUsize,
+    caps: Mutex<Vec<Option<i64>>>,
 }
 
 impl m::TransportPort for HostNet {
     fn send(&self, request: m::BucketRequest) -> Result<m::BucketAnswer, m::NetworkError> {
+        self.caps.lock().unwrap().push(request.max_body);
         self.wire.send(request.into()).map(Into::into).map_err(Into::into)
     }
 
@@ -87,7 +90,7 @@ struct HostNets {
 
 impl m::TransportsPort for HostNets {
     fn open(&self) -> Arc<dyn m::TransportPort> {
-        let net = Arc::new(HostNet { wire: self.wire.clone(), closes: AtomicUsize::new(0) });
+        let net = Arc::new(HostNet { wire: self.wire.clone(), closes: AtomicUsize::new(0), caps: Mutex::default() });
         self.opened.lock().unwrap().push(net.clone());
         net
     }
@@ -583,8 +586,10 @@ fn a_whole_backup_reads_the_hosts_files_and_thumbnails_and_keeps_the_hosts_ledge
         sources: sources.clone(),
         private_folders: Vec::new(),
         link: Arc::new(m::ForeignLinkSource(HostLink::new(m::Link::Unmetered))),
+        control: Arc::new(NoControl),
+        notes: Arc::new(NoNotes),
     };
-    let result: BackupResult = repo.back_up(parts, BackupOptions::default(), EngineCancel::new());
+    let result: BackupResult = repo.back_up(parts, BackupOptions::default(), EngineCancel::new()).expect("no other run is going");
     assert_eq!((result.end, result.copied, result.failed), (BackupEnd::Complete, 2, 0), "{result:?}");
     assert_eq!(m::BackupEnd::from(result.end), m::BackupEnd::Complete);
     assert_eq!(result.bytes, 73_000);
@@ -597,6 +602,24 @@ fn a_whole_backup_reads_the_hosts_files_and_thumbnails_and_keeps_the_hosts_ledge
         assert!(bucket.get(&row.dest_path).is_some(), "{}", row.dest_path);
     }
     assert!(ledger.last_finish(target).is_some(), "the run's finish kept by the host as the engine encoded it");
+}
+
+#[test]
+fn a_capped_read_tells_the_host_one_byte_past_the_cap_and_a_longer_body_is_too_large() {
+    let bucket = MemBucket::new(HOST, BUCKET);
+    let wire = SignedBucket::new(&bucket, &key_id(), &signing(), "us-west-004");
+    let nets = Arc::new(HostNets { wire, opened: Mutex::default() });
+    let clock: Arc<dyn Clock> = Arc::new(ManualClock::new(bucket.now_ms()));
+    let consent = Arc::new(m::ForeignConsent(Arc::new(HostConsent(AtomicBool::new(true)))));
+    let doors = GatewayDoors { transports: Arc::new(m::ForeignTransports(nets.clone())), consent, clock: clock.clone() };
+    let s3 = S3Client::new(doors.open(to(""), access()).unwrap(), "", clock, Arc::new(p::NoLog), EngineCancel::new());
+    let body: Vec<u8> = (0..3000u32).map(|i| (i * 3) as u8).collect();
+    bucket.put("o/big", &body);
+    assert_eq!(s3.get_capped("o/big", 100), Err(CloudError::TooLarge), "the host stopped at 101 bytes, the engine saw past its cap");
+    assert_eq!(s3.get_capped("o/big", 5000).unwrap(), body);
+    assert_eq!(s3.get_range("o/big", 10, 20).unwrap(), body[10..30].to_vec());
+    let net = nets.opened.lock().unwrap()[0].clone();
+    assert_eq!(net.caps.lock().unwrap().clone(), vec![Some(101), Some(5001), Some(21)]);
 }
 
 #[test]
@@ -699,7 +722,8 @@ fn every_record_crosses_both_ways_unchanged() {
     }
     let run = p::BackupRun { finished_ms: 5, copied: 2, bytes: 3, failed: 1, complete: false };
     assert_eq!(p::BackupRun::from(m::BackupRun::from(run)), run);
-    let request = p::HttpRequest { method: p::Method::Put, url: "https://h/k".into(), headers: vec![p::Header::new("Range", "bytes=0-1")], body: Some(vec![1]) };
+    let request = p::HttpRequest { method: p::Method::Get, url: "https://h/k".into(), headers: vec![p::Header::new("Range", "bytes=0-1")], body: Some(vec![1]), max_body: Some(3) };
+    assert_eq!(m::BucketRequest::from(request.clone()).max_body, Some(3));
     assert_eq!(p::HttpRequest::from(m::BucketRequest::from(request.clone())), request);
     assert_eq!(p::View::from(m::PhoneView::from(p::View::Redacted)), p::View::Redacted);
 }

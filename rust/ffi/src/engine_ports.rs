@@ -404,6 +404,10 @@ pub struct BucketRequest {
     pub url: String,
     pub headers: Vec<Field>,
     pub body: Option<Vec<u8>>,
+    /// `Some(n)` on a ranged or capped read (one byte past what the engine takes): the transport stops reading the body at
+    /// `n` bytes, closes that connection and answers `Ok` with at most `n` bytes. It never fails on a body's length: the
+    /// engine's own checks need the byte past (a body too large, a server that ignored `Range`). `None`: the whole body.
+    pub max_body: Option<i64>,
 }
 
 /// One answer (Kotlin `HttpResponse`): `body` only for a 2xx, otherwise at most 4 KiB of the error text in `error_body`.
@@ -418,13 +422,13 @@ pub struct BucketAnswer {
 
 impl From<p::HttpRequest> for BucketRequest {
     fn from(r: p::HttpRequest) -> BucketRequest {
-        BucketRequest { method: r.method.into(), url: r.url, headers: fields(r.headers), body: r.body }
+        BucketRequest { method: r.method.into(), url: r.url, headers: fields(r.headers), body: r.body, max_body: r.max_body.map(long) }
     }
 }
 
 impl From<BucketRequest> for p::HttpRequest {
     fn from(r: BucketRequest) -> p::HttpRequest {
-        p::HttpRequest { method: r.method.into(), url: r.url, headers: headers(r.headers), body: r.body }
+        p::HttpRequest { method: r.method.into(), url: r.url, headers: headers(r.headers), body: r.body, max_body: r.max_body.map(size) }
     }
 }
 
@@ -608,8 +612,11 @@ record!(
 pub trait StorePort: Send + Sync {
     fn read(&self, name: String) -> Result<Option<Vec<u8>>, HostError>;
     fn read_range(&self, name: String, offset: i64, len: i64) -> Result<Option<Vec<u8>>, HostError>;
+    /// **Contract:** `name` holds `bytes` whole, atomically and durably once this answers (written beside, synced, then
+    /// renamed over): a crash after it leaves the new bytes, before it the old ones, never a mix. The restore queue relies on it.
     fn replace(&self, name: String, bytes: Vec<u8>) -> Result<(), HostError>;
     fn append(&self, name: String, bytes: Vec<u8>) -> Result<(), HostError>;
+    /// A name that is not there is no error.
     fn delete(&self, name: String) -> Result<(), HostError>;
     fn list(&self, prefix: String) -> Result<Vec<StoreEntry>, HostError>;
     fn touch(&self, name: String) -> Result<(), HostError>;
@@ -973,6 +980,9 @@ pub trait PhoneSidePort: Send + Sync {
     /// The hidden file gets the time `time_ms` just before its publish; false when the phone refused.
     fn keep_date(&self, uri: String, time_ms: i64) -> bool;
     fn publish(&self, uri: String) -> Result<PublishedRow, HostError>;
+    /// Removes the hidden row of `uri`; a row gone already is fine. **Contract:** only a hidden row of this app is ever
+    /// deleted: a shown row (published, a file the user can see) or another app's is refused with an error and stays, as
+    /// Android's `AndroidRestorePhone.delete` does. Clear and Stop using pass the addresses of restored files too.
     fn delete(&self, uri: String) -> Result<(), HostError>;
     fn sweep_untracked(&self, tracked: Vec<String>, waiting: Vec<CloudEntry>);
 }
