@@ -126,6 +126,24 @@ printf '+ git -C %q archive %q | tar -x -C %q\n' "$repo" "$commit" "$src"
 if [ "$mode" = run ]; then
   git -C "$repo" archive "$commit" | tar -x -C "$src"
 fi
+# The Swift core is the package in sealed-bucket/: a folder of the commit's tree, or a submodule, whose files git archive leaves
+# out. Then the commit the app pins is archived from the submodule's own checkout.
+if [ "$(git -C "$repo" ls-tree "$commit" sealed-bucket | awk '{print $1}')" = 160000 ]; then
+  pkg="$(git -C "$repo" rev-parse "$commit:sealed-bucket")"
+  if [ ! -e "$repo/sealed-bucket/.git" ] || ! git -C "$repo/sealed-bucket" cat-file -e "$pkg^{commit}" 2> /dev/null; then
+    echo "refresh.sh: the package's commit $pkg is not in $repo/sealed-bucket: run git submodule update --init. Nothing was built." >&2
+    exit 1
+  fi
+  step mkdir -p "$src/sealed-bucket"
+  printf '+ git -C %q archive %q | tar -x -C %q\n' "$repo/sealed-bucket" "$pkg" "$src/sealed-bucket"
+  if [ "$mode" = run ]; then
+    git -C "$repo/sealed-bucket" archive "$pkg" | tar -x -C "$src/sealed-bucket"
+  fi
+fi
+if [ "$mode" = run ] && [ ! -f "$src/sealed-bucket/Package.swift" ]; then
+  echo "refresh.sh: the package is missing from the build folder ($src/sealed-bucket/Package.swift). Nothing was built." >&2
+  exit 1
+fi
 step xcodebuild -quiet -project "$src/ios/App/Gallery.xcodeproj" -scheme Gallery -configuration Release -destination "id=$device" \
   -derivedDataPath "$derived" -allowProvisioningUpdates build
 step xcrun devicectl device install app --device "$device" "$app"
