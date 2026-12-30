@@ -97,15 +97,15 @@ class CloudRig(val dir: File, val server: FakeS3Server = FakeS3Server(), val pre
 
     fun objectBytes(name: String): ByteArray = server.objects.getValue(prefix + name).bytes
 
-    /** The content of the original filed under [idHex], decrypted with the master key. */
+    /** The content of the original filed under [idHex], decrypted with the master key by the JCA reader ([JcaKit]), not by the Rust layer that wrote it. */
     fun openOriginal(idHex: String): ByteArray {
         val bytes = objectBytes("o/$idHex")
         val id = CloudKeys.fromHex(idHex)!!
         val header = bytes.copyOf(CloudFormat.HEADER)
         val salt = CloudFormat.parseHeader(header, CloudFormat.KIND_ORIGINAL)
-        val key = keys.objectKey(CloudFormat.KIND_ORIGINAL, id, salt)
+        val key = JcaKit.objectKey(master, CloudFormat.KIND_ORIGINAL, id, salt)
         val start = CloudFormat.dataStart(CloudFormat.KIND_ORIGINAL)
-        return OpeningInputStream(java.io.ByteArrayInputStream(bytes, start, bytes.size - start), key, header, id, CloudFormat.chunkSize(CloudFormat.KIND_ORIGINAL)).readBytes()
+        return JcaKit.Opening(java.io.ByteArrayInputStream(bytes, start, bytes.size - start), key, header, id, CloudFormat.chunkSize(CloudFormat.KIND_ORIGINAL)).readBytes()
     }
 
     fun openMeta(idHex: String): CloudEntry {

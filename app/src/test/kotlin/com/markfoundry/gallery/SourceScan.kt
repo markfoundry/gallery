@@ -10,10 +10,14 @@ object SourceScan {
     val main = File("src/main/kotlin/com/markfoundry/gallery")
 
     /**
-     * The cloud package's modules, built in place until they have a repository of their own: the core and the JDK transport. Their files
-     * keep the app's packages, so a path under [main] is the same path under theirs. They ship inside the app.
+     * The cloud package's modules, built in place until they have a repository of their own: the core, the JDK transport and the bridge to the
+     * Rust format layer. Their files keep the app's packages, so a path under [main] is the same path under theirs. They ship inside the app.
+     * The bridge's generated bindings (`src/generated`) are the generator's text and no scan of the sources reads them but the bridge's own guard.
      */
-    val packageModules = listOf(File("../cloudcore"), File("../cloudcore-jdk"))
+    val packageModules = listOf(File("../cloudcore"), File("../cloudcore-jdk"), File("../cloudcore-rust"))
+
+    /** The modules that have test fixtures (the bridge has none). */
+    val withFixtures: List<File> = packageModules.filter { it.name != "cloudcore-rust" }
 
     /** [roots] after checking each one is there: a module that moves fails the scans that read it, instead of dropping out of them. */
     fun present(roots: List<File>): List<File> = roots.onEach { check(it.isDirectory) { "a scanned root is missing: ${it.absolutePath}" } }

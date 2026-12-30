@@ -152,6 +152,7 @@ io.coil-kt.coil3:coil-compose-core-android
 io.coil-kt.coil3:coil-core
 io.coil-kt.coil3:coil-core-android
 io.coil-kt.coil3:coil-gif
+net.java.dev.jna:jna
 org.bouncycastle:bcprov-jdk18on
 org.jetbrains.androidx.lifecycle:lifecycle-common
 org.jetbrains.androidx.lifecycle:lifecycle-runtime

@@ -136,7 +136,7 @@ class TreeTest(unittest.TestCase):
             self.assertNotIn(path, everything)
 
     def test_the_marked_members_are_held_back_and_the_narrowed_ones_are_gone(self):
-        for path in ("CloudFormat.sealMeta", "CloudKeys.journal", "CloudReader.withKeys", "CloudSeal.seal", "Gcm.seal", "hkdfSha256", "Utf8.strict", "contentRangeStarts"):
+        for path in ("CloudFormat.openMeta", "CloudKeys.journal", "CloudReader.withKeys", "CloudSeal.seal", "Gcm.seal", "hkdfSha256", "Utf8.strict", "contentRangeStarts"):
             self.assertIn(path, self.held)
             self.assertNotIn(path, self.host)
         everything = self.host | self.held

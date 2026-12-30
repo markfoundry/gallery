@@ -103,8 +103,13 @@ class NetworkOnlyInNetTest {
         assertTrue("Debug code opens connections through net/ too: $bad", bad.isEmpty())
     }
 
-    /** The `net/` of the app and of the cloud package's modules (same package; the core's own guard is `NoNetworkInCoreTest`). */
-    private fun nets(): List<File> = com.markfoundry.gallery.SourceScan.present(com.markfoundry.gallery.SourceScan.mainRoots().map { File(it, "net") })
+    /**
+     * The `net/` of the app and of the cloud package's modules (same package; the core's own guard is `NoNetworkInCoreTest`). The Rust bridge has
+     * no `net/`: every network name is forbidden in all of its code, which the scan of every main root above reads (its own guard says the same).
+     */
+    private fun nets(): List<File> = com.markfoundry.gallery.SourceScan.present(
+        com.markfoundry.gallery.SourceScan.mainRoots().filterNot { "/cloudcore-rust/" in it.canonicalFile.invariantSeparatorsPath + "/" }.map { File(it, "net") },
+    )
 
     @Test
     fun onlyTheTransportOpensAConnectionInsideTheGateway() {

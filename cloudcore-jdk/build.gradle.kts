@@ -34,9 +34,14 @@ dependencies {
     // The core's helpers (the recording log, accessors): these fixtures and the tests here build on them, and so does whoever takes these fixtures.
     testFixturesApi(testFixtures(project(":cloudcore")))
 
+    // The old JCA format code, test-only: the fixed-salt cases and the differential tests judge the Rust-backed classes against it.
+    testImplementation(project(":cloudcore-oracle"))
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.json:json:20240303")
 }
+
+// The tests seal and open through the Rust library (the core's dependency): JNA and the macOS build of libgcb_ffi are on the test path.
+apply(from = rootProject.file("gradle/rust-tests.gradle.kts"))
 
 // The share vector test compares the committed share vectors with what the creator makes: a changed vector must run it again.
 tasks.test {

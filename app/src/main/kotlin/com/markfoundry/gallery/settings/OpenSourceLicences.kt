@@ -21,6 +21,12 @@ object OpenSourceLicences {
         APACHE_2_PADDLEOCR("Apache License 2.0 (PaddleOCR)", "licence_apache_2_paddleocr", "Copyright (c) 2016 PaddlePaddle Authors"),
         /** RapidOCR's own Apache-2.0 file (its copyright line), from upstream: the ONNX conversion of those models. */
         APACHE_2_RAPIDOCR("Apache License 2.0 (RapidOCR)", "licence_apache_2_rapidocr", "Copyright (c) 2021 RapidAI"),
+        /** UniFFI's licence: file by file, so its crates and the bindings file the same version generated are named with it (NOTICE says where the source is). */
+        MPL_2("Mozilla Public License 2.0", "licence_mpl_2_uniffi", "Mozilla Public License Version 2.0"),
+        /** The `bytes` crate's MIT text with its own copyright line, inside the Rust library. */
+        MIT_BYTES("MIT License (bytes)", "licence_mit_bytes", "Copyright (c) 2018 Carl Lerche"),
+        /** The `subtle` crate's BSD text, with its own holders, inside the Rust library. */
+        BSD_3_SUBTLE("BSD 3-Clause License (subtle)", "licence_bsd_3_subtle", "Isis Agora Lovecruft"),
     }
 
     data class Library(val name: String, val by: String, val licence: Licence, val groups: List<String>)
@@ -57,6 +63,12 @@ object OpenSourceLicences {
         Library("Protocol Buffers (inside Tink)", "Google", Licence.BSD_3, emptyList()),
         Library("ONNX Runtime (People, on the phone)", "Microsoft", Licence.MIT, listOf("com.microsoft.onnxruntime")),
         Library("Bouncy Castle (Vault PIN key)", "The Legion of the Bouncy Castle", Licence.BOUNCY_CASTLE, listOf("org.bouncycastle")),
+        // The cloud backup's format layer is Rust, in one native library (libgcb_ffi.so): not Maven artifacts, so no groups.
+        Library("The Rust format library: the Rust standard library, RustCrypto (AES-GCM, HKDF, HMAC, SHA-2) and its other crates", "The Rust Project and the RustCrypto developers", Licence.APACHE_2, emptyList()),
+        Library("JNA (Java Native Access), the bridge to the Rust library", "The JNA Development Team", Licence.APACHE_2, listOf("net.java.dev.jna")),
+        Library("UniFFI (the bridge to the Rust library)", "Mozilla and the UniFFI contributors", Licence.MPL_2, emptyList()),
+        Library("bytes (inside the Rust library)", "Carl Lerche and the Tokio contributors", Licence.MIT_BYTES, emptyList()),
+        Library("subtle (inside the Rust library)", "Isis Agora Lovecruft and Henry de Valence", Licence.BSD_3_SUBTLE, emptyList()),
     )
 
     /**

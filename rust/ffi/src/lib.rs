@@ -1,7 +1,25 @@
-//! A thin foreign-language face of `gcb-core` for the phones: four calls, bytes in and bytes out. With the `uniffi` feature
-//! the same functions are exported through UniFFI (Kotlin and Swift bindings are generated from the built library); without
-//! it this is a plain Rust crate, and `gcb-core` never depends on UniFFI either way.
+//! The foreign-language face of `gcb-core` for the phones: bytes in and bytes out, one flat error type. With the `uniffi`
+//! feature everything here is exported through UniFFI (Kotlin and Swift bindings are generated from the built library);
+//! without it this is a plain Rust crate, and `gcb-core` never depends on UniFFI either way.
+//!
+//! Rules at the boundary: a key that comes in is wrapped in a `zeroize` type at once; a key Rust keeps lives in [`Keys`] or a
+//! [`Sealer`]; sizes, counts and times cross as `i64` (Kotlin's `Long`) and are read bit for bit where the format hashes them;
+//! text that feeds a MAC crosses as the bytes the host encoded; an original crosses at most 1 MiB a call.
 #![forbid(unsafe_code)]
+
+mod chunks;
+mod code;
+mod keys;
+mod repo;
+mod sealer;
+mod sign;
+
+pub use chunks::{RangePlan, decrypt_range, open_chunk, plan_range};
+pub use code::{CodeRead, code_format, code_normalize, code_parse, code_random};
+pub use keys::{ItemKeys, Keys};
+pub use repo::{open_key_object, repo_check, repo_check_matches, seal_key_object};
+pub use sealer::{MAX_PUSH, Sealer};
+pub use sign::{Presigned, Signed, presign_url, sign_request_at};
 
 use gcb_core::container;
 use gcb_core::format::{ID, KIND_ORIGINAL};
@@ -11,9 +29,10 @@ use zeroize::Zeroizing;
 #[cfg(feature = "uniffi")]
 uniffi::setup_scaffolding!();
 
-/// Why a call was refused. Never carries a key, a name or a byte of content.
+/// Why a call was refused. Flat: the foreign side gets one exception class a variant and a message, never a key, a name or
+/// a byte of content.
 #[derive(Debug, Clone, PartialEq, Eq)]
-#[cfg_attr(feature = "uniffi", derive(uniffi::Error))]
+#[cfg_attr(feature = "uniffi", derive(uniffi::Error), uniffi(flat_error))]
 pub enum FfiError {
     /// Bytes no writer of this version makes.
     Damaged { why: String },
@@ -21,8 +40,10 @@ pub enum FfiError {
     Tag,
     /// Made by a newer version of the format.
     Newer,
-    /// A caller's mistake: an argument out of range or of the wrong length.
+    /// A caller's mistake: an argument out of range or of the wrong length, a sealer used after it ended.
     Refused { why: String },
+    /// The operating system gave no random bytes: nothing was sealed.
+    NoRandom,
 }
 
 impl core::fmt::Display for FfiError {
@@ -32,6 +53,7 @@ impl core::fmt::Display for FfiError {
             FfiError::Tag => f.write_str("the authentication tag does not verify"),
             FfiError::Newer => f.write_str("made by a newer version"),
             FfiError::Refused { why } => write!(f, "refused: {why}"),
+            FfiError::NoRandom => f.write_str("no random bytes"),
         }
     }
 }
@@ -44,9 +66,31 @@ impl From<gcb_core::Error> for FfiError {
             gcb_core::Error::Damaged(why) => FfiError::Damaged { why: why.into() },
             gcb_core::Error::Tag => FfiError::Tag,
             gcb_core::Error::Newer => FfiError::Newer,
+            gcb_core::Error::NoRandom => FfiError::NoRandom,
             other => FfiError::Refused { why: other.to_string() },
         }
     }
+}
+
+pub(crate) fn refused(why: &str) -> FfiError {
+    FfiError::Refused { why: why.into() }
+}
+
+pub(crate) fn id_of(id: &[u8]) -> Result<[u8; ID], FfiError> {
+    id.try_into().map_err(|_| refused("an id field is 32 bytes"))
+}
+
+pub(crate) fn key_of(key: &[u8]) -> Result<Zeroizing<[u8; 32]>, FfiError> {
+    key.try_into().map(Zeroizing::new).map_err(|_| refused("a key is 32 bytes"))
+}
+
+pub(crate) fn header_of(header: &[u8]) -> Result<[u8; gcb_core::format::HEADER], FfiError> {
+    header.try_into().map_err(|_| refused("a header is 24 bytes"))
+}
+
+/// A length, a count or an index: never negative.
+pub(crate) fn count_of(n: i64) -> Result<u64, FfiError> {
+    u64::try_from(n).map_err(|_| refused("a length is not negative"))
 }
 
 /// One header or query field.
@@ -68,13 +112,10 @@ pub struct HttpRequest {
     pub payload_sha256: String,
 }
 
-fn id_of(id: &[u8]) -> Result<[u8; ID], FfiError> {
-    id.try_into().map_err(|_| FfiError::Refused { why: "an id field is 32 bytes".into() })
-}
-
 /// The plaintext of a whole object of `kind`. `ikm` is M (the code's 16 bytes for `k`, a link's S for kind 5); `id` the
 /// 32-byte id field (an object's id, a segment's or manifest's name then 16 zero bytes, or 32 zero bytes for `k`). An
 /// original (kind 1) is opened through its metadata block, which must be an entry for this id; its content is returned.
+/// For an original this is for tests only: a phone opens one chunk window at a time ([`open_chunk`]).
 #[cfg_attr(feature = "uniffi", uniffi::export)]
 pub fn open_object(ikm: Vec<u8>, kind: u8, id: Vec<u8>, sealed: Vec<u8>) -> Result<Vec<u8>, FfiError> {
     let ikm = Zeroizing::new(ikm);
@@ -97,7 +138,15 @@ pub fn derive_key(ikm: Vec<u8>, kind: u8, id: Vec<u8>, header: Vec<u8>) -> Resul
     Ok(gcb_core::keys::object_key_of(&ikm, kind, &id_of(&id)?, &header)?.to_vec())
 }
 
-fn pairs(fields: &[Field]) -> Vec<(&str, &str)> {
+/// The JSON of an original's metadata block under `ikm` (M), from the object's first 2,088 bytes. [`Keys::open_meta`]
+/// does the same with M kept in Rust.
+#[cfg_attr(feature = "uniffi", uniffi::export)]
+pub fn open_meta(ikm: Vec<u8>, id: Vec<u8>, head_and_meta: Vec<u8>) -> Result<Vec<u8>, FfiError> {
+    let ikm = Zeroizing::new(ikm);
+    Ok(container::open_meta(&ikm, &id_of(&id)?, &head_and_meta)?)
+}
+
+pub(crate) fn pairs(fields: &[Field]) -> Vec<(&str, &str)> {
     fields.iter().map(|x| (x.name.as_str(), x.value.as_str())).collect()
 }
 
@@ -106,10 +155,9 @@ fn pairs(fields: &[Field]) -> Vec<(&str, &str)> {
 #[cfg_attr(feature = "uniffi", uniffi::export)]
 pub fn sign_request(key_id: String, application_key: String, region: String, request: HttpRequest, unix_ms: i64) -> Result<Vec<Field>, FfiError> {
     let application_key = Zeroizing::new(application_key);
-    let creds = Credentials::new(&key_id, &application_key);
+    let signer = Credentials::new(&key_id, &application_key);
     let (query, headers) = (pairs(&request.query), pairs(&request.headers));
     let r = Request { method: &request.method, path: &request.path, query: &query, headers: &headers, payload_sha256: &request.payload_sha256 };
-    let signed = sigv4::sign(&creds, &region, &r, &sigv4::amz_date(unix_ms))?;
+    let signed = sigv4::sign(&signer, &region, &r, &sigv4::amz_date(unix_ms))?;
     Ok(signed.headers.into_iter().map(|(name, value)| Field { name, value }).collect())
 }
-

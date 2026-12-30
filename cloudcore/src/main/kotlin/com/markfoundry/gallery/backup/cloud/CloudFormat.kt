@@ -1,23 +1,19 @@
 package com.markfoundry.gallery.backup.cloud
 
+import com.markfoundry.gallery.backup.cloud.rust.FormatRefusal
+import com.markfoundry.gallery.backup.cloud.rust.RustFormat
 import java.io.IOException
-import java.io.InputStream
 import java.io.OutputStream
 import java.security.GeneralSecurityException
 import java.security.MessageDigest
-import java.util.Base64
-import javax.crypto.Cipher
-import javax.crypto.Mac
-import javax.crypto.spec.GCMParameterSpec
-import javax.crypto.spec.SecretKeySpec
 
 /** A cloud object that cannot be opened: a wrong key, a changed byte, a cut or reordered stream, or a damaged header. */
 @SealedBucketInternal
 class CloudCryptoException(message: String, cause: Throwable? = null) : GeneralSecurityException(message, cause)
 
 /**
- * The byte layout of every object in the bucket (docs/CLOUD_BACKUP.md section 4). Pure JCA: AES-256-GCM, HMAC-SHA256 and the
- * vault's hand-written HKDF. Nothing here names a file or logs a key.
+ * The byte layout of every object in the bucket (docs/CLOUD_BACKUP.md section 4): the constants, the length arithmetic and the header. Every
+ * seal, open and key is made by the Rust format layer ([RustFormat]) through the classes below; nothing here names a file or logs a key.
  */
 object CloudFormat {
     const val VERSION = 1
@@ -37,7 +33,6 @@ object CloudFormat {
     const val ID_BYTES = 32
     private const val LOG2_ORIGINAL = 20
     private const val LOG2_SMALL = 16
-    private const val NONCE = 12
 
     val NO_ID = ByteArray(ID_BYTES)
 
@@ -105,129 +100,83 @@ object CloudFormat {
         return header.copyOfRange(8, HEADER)
     }
 
-    @SealedBucketInternal
-    fun nonce(counter: Long, last: Boolean): ByteArray = ByteArray(NONCE).also {
-        for (i in 0 until 8) it[10 - i] = (counter ushr (8 * i)).toByte()
-        it[11] = if (last) 1 else 0
-    }
-
-    @SealedBucketInternal
-    fun aad(header: ByteArray, id: ByteArray): ByteArray = "gcb1".toByteArray() + header.copyOf(HEADER) + id
-
-    /** A header and the key that goes with it: made together, from a salt drawn here, so a header is never paired with a key of another salt. */
-    class Fresh internal constructor(val header: ByteArray, val key: ByteArray)
-
-    /**
-     * The only way an object gets its header and key: a **fresh random salt** every time (even for the same id, so a file uploaded
-     * again never reuses a key with a counter nonce). Tests that need a fixed salt use [withSalt].
-     */
-    fun fresh(ikm: ByteArray, kind: Int, id: ByteArray): Fresh = withSalt(ikm, kind, id, Rng.bytes(SALT))
-
-    internal fun withSalt(ikm: ByteArray, kind: Int, id: ByteArray, salt: ByteArray): Fresh = Fresh(header(kind, salt), objectKey(ikm, kind, id, salt))
-
-    /** The key of one object, from the master key (or, for the key object, the recovery code's secret) and the header's salt. */
-    internal fun objectKey(ikm: ByteArray, kind: Int, id: ByteArray, salt: ByteArray): ByteArray =
-        hkdfSha256(ikm, salt, "gcb1/obj".toByteArray() + byteArrayOf(kind.toByte()) + id, 32)
-
-    internal fun metaKey(ikm: ByteArray, kind: Int, id: ByteArray, salt: ByteArray): ByteArray =
-        hkdfSha256(ikm, salt, "gcb1/meta".toByteArray() + byteArrayOf(kind.toByte()) + id, 32)
-
-    @SealedBucketInternal
-    fun gcm(mode: Int, key: ByteArray, nonce: ByteArray, aad: ByteArray): Cipher =
-        Cipher.getInstance("AES/GCM/NoPadding").also {
-            it.init(mode, SecretKeySpec(key, "AES"), GCMParameterSpec(TAG * 8, nonce))
-            it.updateAAD(aad)
-        }
-
-    /** The object's one metadata block: [json] padded to [META_PLAIN] bytes, sealed under its own key. */
-    @SealedBucketInternal
-    fun sealMeta(ikm: ByteArray, id: ByteArray, header: ByteArray, json: ByteArray): ByteArray {
-        require(json.size <= META_PLAIN - 2) { "metadata too long" }
-        val plain = ByteArray(META_PLAIN)
-        plain[0] = (json.size ushr 8).toByte()
-        plain[1] = json.size.toByte()
-        json.copyInto(plain, 2)
-        val key = metaKey(ikm, KIND_ORIGINAL, id, header.copyOfRange(8, HEADER))
-        try {
-            return gcm(Cipher.ENCRYPT_MODE, key, ByteArray(NONCE), "gcb1/meta".toByteArray() + aad(header, id)).doFinal(plain)
-        } finally {
-            key.fill(0)
-        }
-    }
-
+    /** The JSON of an original's metadata block under [ikm] (the master key), from its header and block; the rest of [headerAndMeta] is not read. */
     @SealedBucketInternal
     fun openMeta(ikm: ByteArray, id: ByteArray, headerAndMeta: ByteArray): ByteArray {
         if (headerAndMeta.size < dataStart(KIND_ORIGINAL)) throw CloudCryptoException("metadata block cut short")
-        val header = headerAndMeta.copyOf(HEADER)
-        val salt = parseHeader(header, KIND_ORIGINAL)
-        val key = metaKey(ikm, KIND_ORIGINAL, id, salt)
-        try {
-            val plain = gcm(Cipher.DECRYPT_MODE, key, ByteArray(NONCE), "gcb1/meta".toByteArray() + aad(header, id)).doFinal(headerAndMeta, HEADER, META_BLOCK)
-            val n = ((plain[0].toInt() and 0xFF) shl 8) or (plain[1].toInt() and 0xFF)
-            if (n > META_PLAIN - 2) throw CloudCryptoException("metadata block damaged")
-            // The padding after the JSON is zero in every block a writer makes: anything else is not one of ours.
-            for (i in 2 + n until plain.size) if (plain[i] != 0.toByte()) throw CloudCryptoException("metadata block damaged")
-            return plain.copyOfRange(2, 2 + n)
-        } catch (e: GeneralSecurityException) {
-            throw CloudCryptoException("metadata block does not open", e)
-        } finally {
-            key.fill(0)
-        }
+        parseHeader(headerAndMeta.copyOf(HEADER), KIND_ORIGINAL)
+        return opening("metadata block does not open") { RustFormat.openMeta(ikm, id, headerAndMeta.copyOf(dataStart(KIND_ORIGINAL))) }
     }
 }
 
+/** [block] in the Rust format layer, its refusal the [CloudCryptoException] of an object that does not open. [FormatUnavailable] passes as the IOException it is. */
+internal fun <T> opening(message: String, block: () -> T): T = try {
+    block()
+} catch (e: FormatRefusal) {
+    throw when (e.why) {
+        FormatRefusal.Why.TAG, FormatRefusal.Why.DAMAGED, FormatRefusal.Why.NEWER -> CloudCryptoException(message, e)
+        // The caller's or the bridge's own mistake is never "does not open": that would read as a wrong code or damage.
+        FormatRefusal.Why.REFUSED -> IllegalArgumentException(e.message, e)
+        FormatRefusal.Why.NO_RANDOM -> IllegalStateException("no random bytes", e)
+    }
+}
+
+/** [block] in the Rust format layer, its refusal a caller's mistake (as Kotlin's `require` was), or no random bytes to seal with. */
+internal fun <T> making(block: () -> T): T = try {
+    block()
+} catch (e: FormatRefusal) {
+    throw if (e.why == FormatRefusal.Why.NO_RANDOM) IllegalStateException("no random bytes", e) else IllegalArgumentException(e.message, e)
+}
+
 /**
- * Encrypts what is written to it, chunk by chunk, onto [out]: the header, the metadata block ([metaBlock], originals only),
- * then the chunks. One chunk is held back, so the last one can carry the "last" flag. [finishStream] ends it (it does
- * not close [out]); [plainBytes] counts the content written.
+ * Seals what is written to it onto [out], through a Rust sealer that drew a fresh salt ([fresh]): the header, the metadata block (originals
+ * only), then the chunks. Writes are gathered into pieces of [RustFormat.Sealer.MAX_PUSH] bytes before they cross, and Rust alone frames them,
+ * counts them and flags the last; so what reaches [out] lags what was written by up to two chunks. [finishStream] ends it (it does not close
+ * [out]); [plainBytes] counts the content written.
  */
 @SealedBucketInternal
-class SealingOutputStream(
+class SealingOutputStream private constructor(
     private val out: OutputStream,
-    private val key: ByteArray,
-    private val header: ByteArray,
-    private val id: ByteArray,
-    private val metaBlock: ByteArray?,
-    chunk: Int,
+    private val sealer: RustFormat.Sealer,
     /** The content length the caller promised: [finishStream] refuses to seal a stream that came out another length. Null: not checked. */
-    private val expectedPlain: Long? = null,
+    private val expectedPlain: Long?,
 ) : OutputStream() {
-    private val chunkSize = chunk
-    private val hold = ByteArray(chunk)
-    private val sealed = ByteArray(chunk + CloudFormat.TAG)
-    private val aad = CloudFormat.aad(header, id)
+    private val batch = ByteArray(RustFormat.Sealer.MAX_PUSH)
     private var held = 0
-    private var counter = 0L
-    private var started = false
     private var finished = false
     private var poisoned = false
 
     var plainBytes = 0L
         private set
 
-    private fun start() {
-        if (started) return
-        started = true
-        out.write(header)
-        metaBlock?.let(out::write)
-    }
-
     override fun write(b: Int) = write(byteArrayOf(b.toByte()), 0, 1)
 
     override fun write(b: ByteArray, off: Int, len: Int) {
         if (finished || poisoned) throw IOException("the stream is finished")
-        start()
         var at = off
         var left = len
         while (left > 0) {
-            // A full chunk is sealed only once more data follows: the last chunk must be able to say it is the last.
-            if (held == chunkSize) emit(last = false)
-            val take = minOf(left, chunkSize - held)
-            System.arraycopy(b, at, hold, held, take)
+            if (held == batch.size) cross()
+            val take = minOf(left, batch.size - held)
+            System.arraycopy(b, at, batch, held, take)
             held += take
             at += take
             left -= take
             plainBytes += take
+        }
+    }
+
+    /** What is held goes to Rust, and what it sealed so far to [out]. Any failure on either side ends the stream: nothing more is sealed. */
+    private fun cross() {
+        val piece = if (held == batch.size) batch else batch.copyOf(held)
+        try {
+            out.write(sealed { sealer.push(piece) })
+            held = 0
+        } catch (e: Throwable) {
+            end()
+            throw e
+        } finally {
+            if (piece !== batch) piece.fill(0)
         }
     }
 
@@ -239,147 +188,102 @@ class SealingOutputStream(
         if (finished) return
         if (poisoned) throw IOException("the stream was closed before it was finished")
         if (expectedPlain != null && plainBytes != expectedPlain) {
-            poisoned = true
+            end()
             throw IOException("the content is not the length it was said to be")
         }
-        start()
-        emit(last = true)
+        if (held > 0) cross()
+        try {
+            out.write(sealed { sealer.finish() })
+        } catch (e: Throwable) {
+            end()
+            throw e
+        }
         finished = true
-        hold.fill(0)
-        key.fill(0)
+        batch.fill(0)
+        sealer.close()
     }
 
-    private fun emit(last: Boolean) {
-        val cipher = CloudFormat.gcm(Cipher.ENCRYPT_MODE, key, CloudFormat.nonce(counter, last), aad)
-        val n = cipher.doFinal(hold, 0, held, sealed, 0)
-        out.write(sealed, 0, n)
-        counter++
+    /** Ends the stream unfinished: the held content is zeroed and the sealer destroyed, its key wiped in Rust. */
+    private fun end() {
+        poisoned = true
         held = 0
+        batch.fill(0)
+        sealer.close()
     }
 
     /** Closing is not finishing: an unfinished stream is poisoned, so a `use { }` that ends early or an error path never produces a valid short object. */
     override fun close() {
-        if (!finished) {
-            poisoned = true
-            hold.fill(0)
-            key.fill(0)
+        if (!finished) end()
+    }
+
+    companion object {
+        /**
+         * A stream that seals an object of [kind] under [ikm] (the master key; the recovery code's secret for the key object, a link's for a
+         * manifest) with a fresh salt drawn in Rust, so a key is never used twice with a counter. [metaJson] is the line of
+         * an original's metadata block (originals only, at most [CloudFormat.META_PLAIN] - 2 bytes); [expected] the promised content length.
+         */
+        fun fresh(out: OutputStream, ikm: ByteArray, kind: Int, id: ByteArray, metaJson: ByteArray?, expected: Long?): SealingOutputStream {
+            require(metaJson == null || metaJson.size <= CloudFormat.META_PLAIN - 2) { "metadata too long" }
+            return SealingOutputStream(out, making { RustFormat.sealer(ikm, kind, id, metaJson, expected) }, expected)
+        }
+
+        /** A refusal of the sealer midway is a stream that cannot go on: an IOException, as a failed write is. */
+        private fun <T> sealed(block: () -> T): T = try {
+            block()
+        } catch (e: FormatRefusal) {
+            throw IOException("the stream could not be sealed", e)
         }
     }
 }
 
-/** Decrypts an object's chunks from [input] (positioned at the first chunk). A cut, changed or reordered stream throws [CloudCryptoException]. */
-@SealedBucketInternal
-class OpeningInputStream(
-    private val input: InputStream,
-    private val key: ByteArray,
-    private val header: ByteArray,
-    private val id: ByteArray,
-    chunk: Int,
-) : InputStream() {
-    private val chunkSize = chunk
-    private val raw = ByteArray(chunk + CloudFormat.TAG + 1)
-    private val plain = ByteArray(chunk)
-    private val aad = CloudFormat.aad(header, id)
-    private var carry = 0
-    private var counter = 0L
-    private var at = 0
-    private var have = 0
-    private var done = false
-
-    override fun read(): Int {
-        val one = ByteArray(1)
-        return if (read(one, 0, 1) < 0) -1 else one[0].toInt() and 0xFF
-    }
-
-    override fun read(b: ByteArray, off: Int, len: Int): Int {
-        if (len == 0) return 0
-        while (at == have) {
-            if (done) return -1
-            nextChunk()
-        }
-        val n = minOf(len, have - at)
-        System.arraycopy(plain, at, b, off, n)
-        at += n
-        return n
-    }
-
-    private fun nextChunk() {
-        // One byte more than a chunk is read: a full chunk with nothing after it is the last one.
-        var got = carry
-        while (got < raw.size) {
-            val n = input.read(raw, got, raw.size - got)
-            if (n < 0) break
-            got += n
-        }
-        val last = got < raw.size
-        val size = if (last) got else raw.size - 1
-        if (size < CloudFormat.TAG) throw CloudCryptoException("the object is cut short")
-        // No writer ends an object with an empty last chunk after a full one (the writer holds a chunk back, so the last carries at least a byte): only an
-        // empty content is one empty chunk, and that is the first.
-        if (last && size == CloudFormat.TAG && counter > 0) throw CloudCryptoException("the last chunk is empty")
-        try {
-            have = CloudFormat.gcm(Cipher.DECRYPT_MODE, key, CloudFormat.nonce(counter, last), aad).doFinal(raw, 0, size, plain, 0)
-        } catch (e: GeneralSecurityException) {
-            throw CloudCryptoException("a chunk does not open", e)
-        }
-        at = 0
-        counter++
-        if (last) {
-            done = true
-            carry = 0
-        } else {
-            raw[0] = raw[raw.size - 1]
-            carry = 1
-        }
-    }
-
-    override fun close() = input.close()
-}
-
-/** The keys made from the master key: ids, tags, the object keys and the journal's. */
+/** The keys made from the master key: ids, tags, the object keys and the journal's. Held in Rust; a copy of the master key is kept here for [master]. */
 @SealedBucketInternal
 class CloudKeys(master: ByteArray) {
     private val master = master.also { require(it.size == 32) }.copyOf()
-    private var wiped = false
-    private val idKey = hkdfSha256(master, ByteArray(32), "gcb1/id".toByteArray(), 32)
-    private val macKey = hkdfSha256(master, ByteArray(32), "gcb1/mac".toByteArray(), 32)
-    private val journalKey = hkdfSha256(master, ByteArray(32), "gcb1/journal".toByteArray(), 32)
-    private val stampKey = hkdfSha256(master, ByteArray(32), "gcb1/stamp".toByteArray(), 32)
-
-    private fun hmac(key: ByteArray, vararg parts: ByteArray): ByteArray {
-        val mac = Mac.getInstance("HmacSHA256")
-        mac.init(SecretKeySpec(key, "HmacSHA256"))
-        parts.forEach(mac::update)
-        return mac.doFinal()
+    private val rust = try {
+        RustFormat.keys(this.master)
+    } catch (e: Throwable) {
+        // A library that cannot be used leaves no copy of the key behind.
+        this.master.fill(0)
+        throw e
     }
+    private var wiped = false
 
     /** The id of a file as it was on the phone: the same for the same key, size and modified time, on every phone with this master key. */
     fun id(sourceKey: String, size: Long, modifiedMs: Long): ByteArray {
         live()
+        // Bytes as Kotlin encodes them (a lone surrogate is '?'), so an id never changes and a file never uploads twice.
         val k = sourceKey.toByteArray(Charsets.UTF_8)
         require(k.size <= 0xFFFF)
-        return hmac(idKey, "gcb1/id".toByteArray(), byteArrayOf((k.size ushr 8).toByte(), k.size.toByte()), k, u64(size), u64(modifiedMs))
+        return making { rust.id(k, size, modifiedMs) }
     }
 
     /** The keyed tag kept in `x-amz-meta-gcb-m`: proves the object is ours for this size and time without a plaintext hash. */
-    fun tag(id: ByteArray, size: Long, modifiedMs: Long): String =
-        live().let { Base64.getUrlEncoder().withoutPadding().encodeToString(hmac(macKey, "gcb1/m".toByteArray(), id, u64(size), u64(modifiedMs)).copyOf(16)) }
+    fun tag(id: ByteArray, size: Long, modifiedMs: Long): String = live().let { making { rust.tag(id, size, modifiedMs) } }
 
     /**
      * What the phone's own records of one destination (the index journal, the state file) are stamped with: a keyed hash of the destination's
      * ledger id ([com.markfoundry.gallery.backup.BackupTargetIds.cloud]), so a record is only read for the repository (this master key) and
      * the place (host, bucket, folder) it was written for. Not reversible: nothing of the key or the place can be got from it.
      */
-    fun stamp(targetId: String): String = live().let { hex(hmac(stampKey, "gcb1/stamp".toByteArray(), targetId.toByteArray(Charsets.UTF_8)).copyOf(16)) }
+    fun stamp(targetId: String): String = live().let { making { rust.stamp(targetId.toByteArray(Charsets.UTF_8)) } }
 
     @SealedBucketInternal
-    fun objectKey(kind: Int, id: ByteArray, salt: ByteArray): ByteArray = live().let { CloudFormat.objectKey(master, kind, id, salt) }
+    fun objectKey(kind: Int, id: ByteArray, salt: ByteArray): ByteArray = live().let { making { rust.objectKey(kind, id, CloudFormat.header(kind, salt)) } }
+
+    /**
+     * Chunk [index] of an object of [kind] whose header is [header] and whose content is [plain] bytes, opened with its key made in Rust (it never
+     * leaves): its own counter, the last flag on the object's last chunk only. [CloudCryptoException] when [sealed] is not that chunk.
+     */
+    @SealedBucketInternal
+    fun openChunk(kind: Int, id: ByteArray, header: ByteArray, plain: Long, index: Long, sealed: ByteArray): ByteArray =
+        live().let { opening("a chunk does not open") { rust.openChunk(kind, id, header, plain, index, sealed) } }
 
     /** A copy of the master key; the caller wipes it. */
     fun master(): ByteArray = live().let { master.copyOf() }
 
     @SealedBucketInternal
-    fun journal(): ByteArray = live().let { journalKey.copyOf() }
+    fun journal(): ByteArray = live().let { making { rust.journalKey() } }
 
     /** A wiped set of keys is all zeros: it must never be used (an id or a seal made with it would be wrong, and silently). */
     private fun live() = check(!wiped) { "the keys were wiped" }
@@ -388,10 +292,7 @@ class CloudKeys(master: ByteArray) {
     fun wipe() {
         wiped = true
         master.fill(0)
-        idKey.fill(0)
-        macKey.fill(0)
-        journalKey.fill(0)
-        stampKey.fill(0)
+        rust.close()
     }
 
     companion object {
@@ -399,41 +300,37 @@ class CloudKeys(master: ByteArray) {
 
         fun fromHex(text: String): ByteArray? =
             if (text.length % 2 != 0 || !text.all { it in '0'..'9' || it in 'a'..'f' }) null else ByteArray(text.length / 2) { text.substring(it * 2, it * 2 + 2).toInt(16).toByte() }
-
-        private fun u64(v: Long): ByteArray = ByteArray(8) { (v ushr (56 - 8 * it)).toByte() }
     }
 }
 
 /** Seals and opens whole small objects (index segments, thumbnails, the key object) held in memory. */
 @SealedBucketInternal
 object CloudSeal {
-    /** A complete object of [kind]: header, then chunks. [ikm] is the master key (the recovery code's secret for the key object). */
-    fun seal(ikm: ByteArray, kind: Int, id: ByteArray, plain: ByteArray): ByteArray {
-        val fresh = CloudFormat.fresh(ikm, kind, id)
-        val out = java.io.ByteArrayOutputStream(CloudFormat.objectLength(kind, plain.size.toLong()).toInt())
-        try {
-            val stream = SealingOutputStream(out, fresh.key, fresh.header, id, null, CloudFormat.chunkSize(kind), plain.size.toLong())
-            stream.write(plain)
-            stream.finishStream()
-        } finally {
-            fresh.key.fill(0)
-        }
-        return out.toByteArray()
-    }
+    /** A complete object of [kind]: header, then chunks, with a fresh salt. [ikm] is the master key (the recovery code's secret for the key object). */
+    fun seal(ikm: ByteArray, kind: Int, id: ByteArray, plain: ByteArray): ByteArray = making { RustFormat.sealObject(ikm, kind, id, plain, null) }
 
+    /** The content of an object of [kind]; an original's metadata block is skipped, not read (its chunks are opened as a window opens them). */
     fun open(ikm: ByteArray, kind: Int, id: ByteArray, bytes: ByteArray): ByteArray {
         if (bytes.size < CloudFormat.HEADER) throw CloudCryptoException("the object is cut short")
         val header = bytes.copyOf(CloudFormat.HEADER)
-        val salt = CloudFormat.parseHeader(header, kind)
-        val key = CloudFormat.objectKey(ikm, kind, id, salt)
+        CloudFormat.parseHeader(header, kind)
+        if (kind != CloudFormat.KIND_ORIGINAL) return opening("the object does not open") { RustFormat.openObject(ikm, kind, id, bytes) }
+        val plain = CloudFormat.plainLength(kind, bytes.size.toLong())
+        if (plain < 0) throw CloudCryptoException("the object is cut short")
+        val keys = CloudKeys(ikm)
         try {
-            return OpeningInputStream(bytes.inputStream(CloudFormat.dataStart(kind), bytes.size - CloudFormat.dataStart(kind)), key, header, id, CloudFormat.chunkSize(kind)).readBytes()
+            val out = java.io.ByteArrayOutputStream(plain.toInt())
+            val chunk = CloudFormat.chunkSize(kind)
+            for (i in 0 until CloudFormat.chunkCount(plain, chunk)) {
+                val at = CloudFormat.chunkStart(kind, i)
+                val end = minOf(bytes.size.toLong(), at + chunk + CloudFormat.TAG)
+                out.write(keys.openChunk(kind, id, header, plain, i, bytes.copyOfRange(at.toInt(), end.toInt())))
+            }
+            return out.toByteArray()
         } finally {
-            key.fill(0)
+            keys.wipe()
         }
     }
-
-    private fun ByteArray.inputStream(from: Int, length: Int) = java.io.ByteArrayInputStream(this, from, length)
 }
 
 /** What a ranged request came back with: the status, the `Content-Range` header and the bytes. */
@@ -452,7 +349,7 @@ internal object CloudRanged {
         val kind = CloudFormat.KIND_ORIGINAL
         if (headAndMeta.size < CloudFormat.dataStart(kind)) throw CloudCryptoException("the object's start is cut short")
         val header = headAndMeta.copyOf(CloudFormat.HEADER)
-        val salt = CloudFormat.parseHeader(header, kind)
+        CloudFormat.parseHeader(header, kind)
         val master = keys.master()
         val entry = try {
             Utf8.strict(CloudFormat.openMeta(master, id, headAndMeta))?.let(CloudEntry::fromJson)
@@ -466,33 +363,23 @@ internal object CloudRanged {
         val chunk = CloudFormat.chunkSize(kind)
         val first = start / chunk
         val last = endInclusive / chunk
-        val total = CloudFormat.chunkCount(plain, chunk)
         val from = CloudFormat.chunkStart(kind, first)
         val to = minOf(length, CloudFormat.chunkStart(kind, last) + chunk + CloudFormat.TAG) - 1
         val answer = fetch(from, to)
         if (answer.status != 206 || !contentRangeIs(answer.contentRange, from, to, length)) throw CloudCryptoException("the server did not answer the range that was asked")
         if (answer.bytes.size.toLong() != to - from + 1) throw CloudCryptoException("the range came back cut short")
-        val key = keys.objectKey(kind, id, salt)
-        val aad = CloudFormat.aad(header, id)
-        try {
-            val out = java.io.ByteArrayOutputStream()
-            for (i in first..last) {
-                val at = (CloudFormat.chunkStart(kind, i) - from).toInt()
-                val size = (minOf(length, CloudFormat.chunkStart(kind, i) + chunk + CloudFormat.TAG) - CloudFormat.chunkStart(kind, i)).toInt()
-                val body = try {
-                    CloudFormat.gcm(Cipher.DECRYPT_MODE, key, CloudFormat.nonce(i, i == total - 1), aad).doFinal(answer.bytes, at, size)
-                } catch (e: GeneralSecurityException) {
-                    throw CloudCryptoException("a chunk does not open", e)
-                }
-                val chunkFrom = i * chunk
-                val a = maxOf(start, chunkFrom) - chunkFrom
-                val b = minOf(endInclusive, chunkFrom + body.size - 1) - chunkFrom
-                out.write(body, a.toInt(), (b - a + 1).toInt())
-            }
-            return out.toByteArray()
-        } finally {
-            key.fill(0)
+        val out = java.io.ByteArrayOutputStream()
+        for (i in first..last) {
+            val at = (CloudFormat.chunkStart(kind, i) - from).toInt()
+            val size = (minOf(length, CloudFormat.chunkStart(kind, i) + chunk + CloudFormat.TAG) - CloudFormat.chunkStart(kind, i)).toInt()
+            val body = keys.openChunk(kind, id, header, plain, i, answer.bytes.copyOfRange(at, at + size))
+            val chunkFrom = i * chunk
+            val a = maxOf(start, chunkFrom) - chunkFrom
+            val b = minOf(endInclusive, chunkFrom + body.size - 1) - chunkFrom
+            out.write(body, a.toInt(), (b - a + 1).toInt())
+            body.fill(0)
         }
+        return out.toByteArray()
     }
 }
 

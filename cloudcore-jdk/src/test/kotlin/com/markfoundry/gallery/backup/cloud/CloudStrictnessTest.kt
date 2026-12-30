@@ -310,14 +310,14 @@ class CloudStrictnessTest {
         plain[1] = json.size.toByte()
         json.copyInto(plain, 2)
         val key = CoreKit.metaKey(master, CloudFormat.KIND_ORIGINAL, id, header.copyOfRange(8, CloudFormat.HEADER))
-        return CloudFormat.gcm(Cipher.ENCRYPT_MODE, key, ByteArray(12), "gcb1/meta".toByteArray() + CloudFormat.aad(header, id)).doFinal(plain)
+        return JcaKit.gcm(Cipher.ENCRYPT_MODE, key, ByteArray(12), "gcb1/meta".toByteArray() + JcaKit.aad(header, id)).doFinal(plain)
     }
 
     @Test
     fun aMetadataBlockWhosePaddingIsNotAllZeroIsRefused() {
         val fresh = CoreKit.withSalt(master, CloudFormat.KIND_ORIGINAL, id, ByteArray(16) { 9 })
         val json = entry().blockJson()
-        val good = CloudFormat.sealMeta(master, id, fresh.header, json)
+        val good = JcaKit.sealMeta(master, id, fresh.header, json)
         assertArrayEquals(json, CloudFormat.openMeta(master, id, fresh.header + good))
         // Writers pad with zeros: a block with anything else after the JSON (data smuggled in, or a different writer's habit) is not one of ours.
         for (at in listOf(2 + json.size, 2 + json.size + 100, CloudFormat.META_PLAIN - 1)) {
@@ -337,38 +337,43 @@ class CloudStrictnessTest {
     fun aFullChunkFollowedByAnEmptyLastChunkIsNotCanonicalAndIsRefused() {
         val chunk = CloudFormat.chunkSize(CloudFormat.KIND_THUMB)
         val fresh = CoreKit.withSalt(master, CloudFormat.KIND_THUMB, id, ByteArray(16) { 4 })
-        val aad = CloudFormat.aad(fresh.header, id)
+        val aad = JcaKit.aad(fresh.header, id)
         val data = ByteArray(chunk) { (it % 251).toByte() }
-        fun seal(content: ByteArray, counter: Long, last: Boolean) = CloudFormat.gcm(Cipher.ENCRYPT_MODE, fresh.key, CloudFormat.nonce(counter, last), aad).doFinal(content)
+        fun seal(content: ByteArray, counter: Long, last: Boolean) = JcaKit.gcm(Cipher.ENCRYPT_MODE, fresh.key, JcaKit.nonce(counter, last), aad).doFinal(content)
+        // The reader is the app's (the Rust layer through CloudSeal); the chunks are made apart, with the counters and flags each case needs.
+        fun open(body: ByteArray) = CloudSeal.open(master, CloudFormat.KIND_THUMB, id, fresh.header + body)
         // What a writer makes for exactly one chunk of content: that chunk, flagged last.
-        assertArrayEquals(data, OpeningInputStream(seal(data, 0, true).inputStream(), fresh.key.copyOf(), fresh.header, id, chunk).readBytes())
+        assertArrayEquals(data, open(seal(data, 0, true)))
         // What no writer makes: the same chunk not flagged, then an empty last chunk.
         val padded = seal(data, 0, false) + seal(ByteArray(0), 1, true)
         try {
-            OpeningInputStream(padded.inputStream(), fresh.key.copyOf(), fresh.header, id, chunk).readBytes()
+            open(padded)
             fail("an empty last chunk after a full one was accepted")
         } catch (_: CloudCryptoException) {
         }
         // An empty content is one empty chunk, and that stays valid.
-        assertEquals(0, OpeningInputStream(seal(ByteArray(0), 0, true).inputStream(), fresh.key.copyOf(), fresh.header, id, chunk).readBytes().size)
+        assertEquals(0, open(seal(ByteArray(0), 0, true)).size)
         // A longer object still ends in a last chunk with a byte or more.
         val two = seal(data, 0, false) + seal(byteArrayOf(7), 1, true)
-        assertEquals(chunk + 1, OpeningInputStream(two.inputStream(), fresh.key.copyOf(), fresh.header, id, chunk).readBytes().size)
+        assertEquals(chunk + 1, open(two).size)
     }
 
     @Test
     fun theWholeObjectRoundTripsAcrossTheChunkBoundariesAWriterMakes() {
         val chunk = CloudFormat.chunkSize(CloudFormat.KIND_THUMB)
         for (n in listOf(0, 1, chunk - 1, chunk, chunk + 1, 2 * chunk, 2 * chunk + 5)) {
-            val fresh = CoreKit.withSalt(master, CloudFormat.KIND_THUMB, id, ByteArray(16) { 4 })
             val out = ByteArrayOutputStream()
-            val stream = SealingOutputStream(out, fresh.key.copyOf(), fresh.header, id, null, chunk, n.toLong())
+            val stream = SealingOutputStream.fresh(out, master, CloudFormat.KIND_THUMB, id, null, n.toLong())
             val data = ByteArray(n) { (it % 253).toByte() }
             stream.write(data)
             stream.finishStream()
             val sealed = out.toByteArray()
+            // Read back by the JCA reader (the old code, its own key from the header's salt) and by the app's reader.
+            val header = sealed.copyOf(CloudFormat.HEADER)
+            val key = JcaKit.objectKey(master, CloudFormat.KIND_THUMB, id, CloudFormat.parseHeader(header, CloudFormat.KIND_THUMB))
             val body = sealed.copyOfRange(CloudFormat.HEADER, sealed.size)
-            assertArrayEquals("$n bytes", data, OpeningInputStream(body.inputStream(), fresh.key.copyOf(), fresh.header, id, chunk).readBytes())
+            assertArrayEquals("$n bytes", data, JcaKit.Opening(body.inputStream(), key, header, id, chunk).readBytes())
+            assertArrayEquals("$n bytes", data, CloudSeal.open(master, CloudFormat.KIND_THUMB, id, sealed))
         }
     }
 

@@ -24,9 +24,17 @@ sans-io: bytes in, bytes out, the time passed in. It has no sockets, files or cl
 - **Two line readers:** the host binary answers with the format 2 counts (`parse_segment2`). The version 1 readers stay for the
   version 1 verdict: `vectors/repo/expected.json` counts 3 bad lines where format 2 counts 4 (`vectors/lines2/repo-format2.json`).
 
-The other crates: `host` (the `gcb` binary `tools/vectors/check.sh` drives, one JSON request on stdin), `ffi` (`open_object`,
-`seal_object`, `derive_key`, `sign_request`, exported through UniFFI with the `uniffi` feature), `bindgen` (UniFFI's generator
-at the same version) and `wasm` (`openObject` through wasm-bindgen; it opens, it never seals).
+The other crates: `host` (the `gcb` binary `tools/vectors/check.sh` drives, one JSON request on stdin), `ffi` (the phones'
+surface, exported through UniFFI with the `uniffi` feature: `Keys` holds M and the keys made from it, `Sealer` seals a stream
+pushed at most 1 MiB at a time, `open_chunk`, `plan_range` and `decrypt_range`, the key object and repo check, typed code
+verdicts, SigV4 at a given date and `presign_url`, and the first four calls; one flat `FfiError`), `bindgen` (UniFFI's
+generator at the same version) and `wasm` (`openObject` through wasm-bindgen; it opens, it never seals).
+
+- **Bindings:** Kotlin in `com.markfoundry.sealedbucket.ffi` (`ffi/uniffi.toml`), checked in under
+  `cloudcore-rust/src/generated/kotlin`; it needs JNA 5.12 or newer. Sizes and times cross as `Long`, text that feeds a MAC
+  as the bytes the host encoded, keys as copies wiped on the Rust side (UniFFI's own transit buffers are freed unwiped).
+- **Libraries:** `./build-libs.sh android|host [--out DIR]` builds the Android arm64-v8a `.so` (API 30, NDK 28.2.13676358,
+  16 KB pages) and the macOS dylib for the JVM tests: offline, locked, opt-level 3, panic unwind, the home folder remapped out.
 
 Checks, offline once the crates are fetched:
 
@@ -34,3 +42,5 @@ Checks, offline once the crates are fetched:
   and `repo-format2.json`; `writes.json` is the writers'); `GCB_VECTORS` points elsewhere.
 - `./check-no-net.sh`: no HTTP, socket, DNS, TLS or file crate in gcb-core's tree.
 - `checks/toolchain.sh`: Android, iOS and wasm release builds, the bindings run from Swift and Kotlin, and the speed on this Mac.
+- `checks/bindings.sh [--write]`: the checked-in Kotlin is what the library generates (twice, the same), and the shipped
+  library has no `fixed-salt`.

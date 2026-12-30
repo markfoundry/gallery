@@ -237,4 +237,7 @@ private fun OpenSourceLicences.Licence.raw(): Int = when (this) {
     OpenSourceLicences.Licence.MIT_YUNET -> R.raw.licence_mit_yunet
     OpenSourceLicences.Licence.APACHE_2_PADDLEOCR -> R.raw.licence_apache_2_paddleocr
     OpenSourceLicences.Licence.APACHE_2_RAPIDOCR -> R.raw.licence_apache_2_rapidocr
+    OpenSourceLicences.Licence.MPL_2 -> R.raw.licence_mpl_2_uniffi
+    OpenSourceLicences.Licence.MIT_BYTES -> R.raw.licence_mit_bytes
+    OpenSourceLicences.Licence.BSD_3_SUBTLE -> R.raw.licence_bsd_3_subtle
 }

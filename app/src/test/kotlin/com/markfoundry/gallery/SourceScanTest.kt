@@ -28,6 +28,6 @@ class SourceScanTest {
     @Test
     fun aRootThatIsGoneFailsTheScanInsteadOfDroppingOut() {
         assertThrows(IllegalStateException::class.java) { SourceScan.present(listOf(File("src"), File("../no-such-module/src"))) }
-        assertEquals(listOf("src", "../cloudcore/src", "../cloudcore-jdk/src"), SourceScan.modules().map { it.invariantSeparatorsPath })
+        assertEquals(listOf("src", "../cloudcore/src", "../cloudcore-jdk/src", "../cloudcore-rust/src"), SourceScan.modules().map { it.invariantSeparatorsPath })
     }
 }

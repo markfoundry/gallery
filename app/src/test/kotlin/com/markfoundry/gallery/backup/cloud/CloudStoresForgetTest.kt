@@ -44,6 +44,8 @@ class CloudStoresForgetTest {
         assertInOrder(
             forget,
             listOf(
+                // Nothing at all while the format layer cannot read the key: it would only look lost.
+                "if (!CloudSession.phoneRepository(app).canForgetKeys()) return ForgetEnd.UNAVAILABLE",
                 "if (!RestoreScheduler.stopAndWait(app)) return ForgetEnd.RESTORE_RUNNING",
                 "BackupStores.ledger(app).clear(it)",
                 "CloudSession.phoneRepository(app).forgetKeys()",
@@ -54,7 +56,8 @@ class CloudStoresForgetTest {
         assertEquals(1, Regex("""stopAndWait\(""").findAll(forget).count())
         assertFalse(body("private fun clearLocal(app: Context)").contains("stopAndWait"))
         assertTrue(body("fun forget(context: Context, targetId: String?)").contains("forgetNow(context, targetId) == ForgetEnd.DONE"))
-        assertEquals("the keys are the secrets file", 1, count(repository, "fun forgetKeys() = CloudSecrets(File(host.keep, RepoFiles.SECRETS), host.wrap).clear()"))
+        assertEquals("the keys are the secrets file", 1, count(repository, "private fun secretsFile() = File(host.keep, RepoFiles.SECRETS)"))
+        assertEquals(1, count(repository, "CloudSecrets(secretsFile(), host.wrap).clear()"))
     }
 
     @Test

@@ -482,13 +482,16 @@ class BucketBackupTarget(
 
         init {
             val master = keys.master()
-            val fresh = CloudFormat.fresh(master, CloudFormat.KIND_ORIGINAL, id)
-            val block = try {
-                CloudFormat.sealMeta(master, id, fresh.header, entry.blockJson())
+            sealing = try {
+                SealingOutputStream.fresh(Sink(), master, CloudFormat.KIND_ORIGINAL, id, entry.blockJson(), source.sizeBytes)
+            } catch (e: IllegalArgumentException) {
+                // A start the format layer refuses (a size below zero, no random bytes) fails this file, never the whole run.
+                throw IOException("the file could not be sealed", e)
+            } catch (e: IllegalStateException) {
+                throw IOException("the file could not be sealed", e)
             } finally {
                 master.fill(0)
             }
-            sealing = SealingOutputStream(Sink(), fresh.key, fresh.header, id, block, CloudFormat.chunkSize(CloudFormat.KIND_ORIGINAL), source.sizeBytes)
         }
 
         private fun sealThumb(bytes: ByteArray): ByteArray {

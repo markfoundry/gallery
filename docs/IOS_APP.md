@@ -103,7 +103,7 @@ interface (`CryptoKit.swiftmodule/*.swiftinterface`) gives a `SealedBox` with `c
 - `AES.GCM.Nonce(data:)` takes the 12 bytes the format builds (three zero bytes, the 64-bit counter, the flag); a nonce of 12 zero bytes (the metadata block) is
   accepted like any other.
 - CryptoKit does not refuse a repeated key and nonce either, so the spec's rule stands as it is: a header and its key are made together by one function with a
-  fresh salt (`CloudFormat.fresh`), and a fixed salt exists for tests only (`withSalt`, internal).
+  fresh salt (on the phone inside the Rust layer, `SealingOutputStream.fresh`), and a fixed salt exists for tests only.
 - HKDF with an empty salt is never used by the format (the salts are 32 zero bytes, `"gcb1"`, or an object's 16 random bytes), so the JCA code's "empty salt means
   32 zero bytes" never comes into it.
 - **Wiping.** CryptoKit's `SymmetricKey` keeps its bytes in storage of its own and its interface says nothing about zeroing them. The core zeroes the byte arrays

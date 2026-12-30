@@ -78,7 +78,11 @@ const drivers = {
 if (process.env.RUST_HOST) {
   drivers.rust = (reqs) => reqs.map((q) => lines('rust', process.env.RUST_HOST, [], JSON.stringify(q.op === 'open' ? { ...q, out: undefined } : q))[0]);
 }
-const producers = [...(drivers.rust ? ['rust'] : []), 'js', 'kotlin', 'swift'];
+// The old JCA format code (:cloudcore-oracle) once the app's own classes call Rust: tools/vectors/oracle-column.sh sets ORACLE_CP.
+if (process.env.ORACLE_CP) {
+  drivers.oracle = (reqs) => lines('oracle', process.env.JAVA, ['-cp', process.env.ORACLE_CP, 'OracleDriver'], perLine(reqs));
+}
+const producers = [...(drivers.rust ? ['rust'] : []), 'js', 'kotlin', ...(drivers.oracle ? ['oracle'] : []), 'swift'];
 
 for (const d of ['plain', ...producers]) mkdirSync(`${WORK}${d}`, { recursive: true });
 for (const [name, o] of Object.entries(objects)) writeFileSync(`${WORK}plain/${name}`, o.plain);
@@ -128,7 +132,7 @@ async function viewerOpen(n, bytes) {
   return { sha256: sha(plain), ...(s ? { segment: { seq: s.seq, entries: s.entries.length, damaged: s.malformed } } : {}) };
 }
 const js = (who) => Promise.all(names.map((n) => viewerOpen(n, new Uint8Array(readFileSync(file(who, n)))).catch((e) => ({ ok: false, error: e.name }))));
-const readers = [...(drivers.rust ? ['rust'] : []), 'js', 'kotlin', 'swift'];
+const readers = [...(drivers.rust ? ['rust'] : []), 'js', 'kotlin', ...(drivers.oracle ? ['oracle'] : []), 'swift'];
 
 function verdict(a, o) {
   if (!a || a.ok === false) return refusal(a);
@@ -206,6 +210,7 @@ const answer = (f) => {
 const got = {
   ...(drivers.rust ? { rust: answer(() => lines('rust', process.env.RUST_HOST, [], JSON.stringify({ op: 'sign', cases: forDrivers }))[0]) } : {}),
   kotlin: answer(() => drivers.kotlin(forDrivers.map((c) => ({ op: 'sign', case: c })))),
+  ...(drivers.oracle ? { oracle: answer(() => drivers.oracle(forDrivers.map((c) => ({ op: 'sign', case: c })))) } : {}),
   swift: answer(() => drivers.swift(forDrivers.map((c) => ({ op: 'sign', case: c })))),
   'b2-check': cases.map((c) => (c.expires
     ? b2sig.presign({ keyId: c.keyId, secret: c.secret, region: c.region, host: c.host, path: c.path, expires: c.expires, date: c.date })

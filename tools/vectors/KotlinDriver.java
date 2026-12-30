@@ -1,6 +1,6 @@
 // Drives the app's own compiled Kotlin (its debug classes) for tools/vectors/check.sh: one JSON request a line on stdin, one JSON answer a
 // line on stdout (the protocol is in matrix.mjs). Keys arrive on stdin, made at runtime by the caller; nothing here is a key. The format's
-// internal functions are found by name, so a module's name suffix (`sealMeta$gallery_app_debug`, or another module's) does not matter.
+// internal functions are found by name, so a module's name suffix (`presignPath$cloudcore`, or another module's) does not matter.
 
 import com.markfoundry.gallery.backup.cloud.CloudEntry;
 import com.markfoundry.gallery.backup.cloud.CloudFormat;
@@ -87,10 +87,8 @@ public class KotlinDriver {
         byte[] plain = Files.readAllBytes(Paths.get(r.getString("in")));
         byte[] sealed;
         if (kind == CloudFormat.KIND_ORIGINAL) {
-            CloudFormat.Fresh fresh = CloudFormat.INSTANCE.fresh(ikm, kind, id);
-            byte[] block = (byte[]) call(CloudFormat.INSTANCE, "sealMeta", ikm, id, fresh.getHeader(), r.getString("meta").getBytes(StandardCharsets.UTF_8));
             ByteArrayOutputStream bo = new ByteArrayOutputStream();
-            SealingOutputStream s = new SealingOutputStream(bo, fresh.getKey(), fresh.getHeader(), id, block, CloudFormat.INSTANCE.chunkSize(kind), (long) plain.length);
+            SealingOutputStream s = SealingOutputStream.Companion.fresh(bo, ikm, kind, id, r.getString("meta").getBytes(StandardCharsets.UTF_8), (long) plain.length);
             s.write(plain, 0, plain.length);
             s.finishStream();
             sealed = bo.toByteArray();

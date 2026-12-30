@@ -11,7 +11,7 @@ designed from facts. It is not that design.
   override is listed where it is the package's). A constructor row is one a host can call; a property row of a class with a
   constructor list is one of its `val`/`var` parameters, and a property row shows its type only. A string in a signature reads `"..."`.
 
-1260 declarations a host may call (1233 in `cloudcore`, 27 in `cloudcore-jdk`); 398 held back.
+1259 declarations a host may call (1232 in `cloudcore`, 27 in `cloudcore-jdk`); 393 held back.
 
 ## What a host may call
 
@@ -198,6 +198,7 @@ designed from facts. It is not that design.
 | `cloudcore/com/markfoundry/gallery/backup/cloud/BucketBackupTarget.kt` | `ThumbnailMaker.make` | fun | `fun make(source: BackupSource): ByteArray?` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/BucketSetup.kt` | `BucketSetup` | class | `class BucketSetup internal constructor(...)` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/BucketSetup.kt` | `BucketSetup()` | constructor | `BucketSetup(host: Host)` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/BucketSetup.kt` | `BucketSetup.formatUsable` | fun | `fun formatUsable(): Boolean` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/BucketSetup.kt` | `BucketSetup.attempt` | fun | `fun attempt(to: Destination, credentials: BucketCredentials, stop: () -> Boolean): SetupAttempt?` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/BucketSetup.kt` | `SetupAttempt` | class | `class SetupAttempt internal constructor(...)` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/BucketSetup.kt` | `SetupAttempt.destination` | val | `Destination` |
@@ -313,10 +314,6 @@ designed from facts. It is not that design.
 | `cloudcore/com/markfoundry/gallery/backup/cloud/CloudFormat.kt` | `CloudFormat.chunkStart` | fun | `fun chunkStart(kind: Int, index: Long): Long` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/CloudFormat.kt` | `CloudFormat.header` | fun | `fun header(kind: Int, salt: ByteArray): ByteArray` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/CloudFormat.kt` | `CloudFormat.parseHeader` | fun | `fun parseHeader(header: ByteArray, expectedKind: Int): ByteArray` |
-| `cloudcore/com/markfoundry/gallery/backup/cloud/CloudFormat.kt` | `CloudFormat.Fresh` | class | `class Fresh internal constructor(...)` |
-| `cloudcore/com/markfoundry/gallery/backup/cloud/CloudFormat.kt` | `CloudFormat.Fresh.header` | val | `ByteArray` |
-| `cloudcore/com/markfoundry/gallery/backup/cloud/CloudFormat.kt` | `CloudFormat.Fresh.key` | val | `ByteArray` |
-| `cloudcore/com/markfoundry/gallery/backup/cloud/CloudFormat.kt` | `CloudFormat.fresh` | fun | `fun fresh(ikm: ByteArray, kind: Int, id: ByteArray): Fresh` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/CloudSecrets.kt` | `CloudSecrets` | class | `class CloudSecrets(...)` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/CloudSecrets.kt` | `CloudSecrets()` | constructor | `CloudSecrets(private val file: File, private val deviceKey: SecretWrap)` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/CloudSecrets.kt` | `CloudSecrets.Saved` | class | `class Saved(...)` |
@@ -433,6 +430,8 @@ designed from facts. It is not that design.
 | `cloudcore/com/markfoundry/gallery/backup/cloud/Repository.kt` | `Repository.Target.Cannot` | class | `class Cannot(...) : Target` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/Repository.kt` | `Repository.Target.Cannot()` | constructor | `Cannot(val why: CloudWhy)` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/Repository.kt` | `Repository.Target.Cannot.why` | val | `CloudWhy` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/Repository.kt` | `Repository.formatUsable` | fun | `fun formatUsable(): Boolean` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/Repository.kt` | `Repository.canForgetKeys` | fun | `fun canForgetKeys(): Boolean` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/Repository.kt` | `Repository.cannotStart` | fun | `fun cannotStart(): CloudWhy?` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/Repository.kt` | `Repository.links` | fun | `fun links(doors: ShareDoors): ShareLinks` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/Repository.kt` | `Repository.stamp` | fun | `fun stamp(): String?` |
@@ -444,7 +443,7 @@ designed from facts. It is not that design.
 | `cloudcore/com/markfoundry/gallery/backup/cloud/Repository.kt` | `Repository.sweepOpen` | fun | `fun sweepOpen(cap: () -> Long)` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/Repository.kt` | `Repository.clearSavedCopies` | fun | `fun clearSavedCopies()` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/Repository.kt` | `Repository.clearSaved` | fun | `fun clearSaved()` |
-| `cloudcore/com/markfoundry/gallery/backup/cloud/Repository.kt` | `Repository.forgetKeys` | fun | `fun forgetKeys()` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/Repository.kt` | `Repository.forgetKeys` | fun | `fun forgetKeys(): Boolean` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/Repository.kt` | `Repository.forgetLocal` | fun | `fun forgetLocal(phone: PhoneSide)` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/SealedBucketInternal.kt` | `SealedBucketInternal` | annotation class | `class SealedBucketInternal` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/SecretWrap.kt` | `SecretWrap` | interface | `interface SecretWrap` |
@@ -1331,23 +1330,18 @@ designed from facts. It is not that design.
 | `cloudcore/com/markfoundry/gallery/backup/cloud/CloudFailures.kt` | `CloudErrors.isTransient` | fun | `fun isTransient(e: IOException): Boolean` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/CloudFormat.kt` | `CloudCryptoException` | class | `class CloudCryptoException(...) : GeneralSecurityException(message, cause)` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/CloudFormat.kt` | `CloudCryptoException()` | constructor | `CloudCryptoException(message: String, cause: Throwable? = null)` |
-| `cloudcore/com/markfoundry/gallery/backup/cloud/CloudFormat.kt` | `CloudFormat.nonce` | fun | `fun nonce(counter: Long, last: Boolean): ByteArray` |
-| `cloudcore/com/markfoundry/gallery/backup/cloud/CloudFormat.kt` | `CloudFormat.aad` | fun | `fun aad(header: ByteArray, id: ByteArray): ByteArray` |
-| `cloudcore/com/markfoundry/gallery/backup/cloud/CloudFormat.kt` | `CloudFormat.gcm` | fun | `fun gcm(mode: Int, key: ByteArray, nonce: ByteArray, aad: ByteArray): Cipher` |
-| `cloudcore/com/markfoundry/gallery/backup/cloud/CloudFormat.kt` | `CloudFormat.sealMeta` | fun | `fun sealMeta(ikm: ByteArray, id: ByteArray, header: ByteArray, json: ByteArray): ByteArray` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/CloudFormat.kt` | `CloudFormat.openMeta` | fun | `fun openMeta(ikm: ByteArray, id: ByteArray, headerAndMeta: ByteArray): ByteArray` |
-| `cloudcore/com/markfoundry/gallery/backup/cloud/CloudFormat.kt` | `SealingOutputStream` | class | `class SealingOutputStream(...) : OutputStream()` |
-| `cloudcore/com/markfoundry/gallery/backup/cloud/CloudFormat.kt` | `SealingOutputStream()` | constructor | `SealingOutputStream(private val out: OutputStream, private val key: ByteArray, private val header: ByteArray, private val id: ByteArray, private val metaBloc...` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/CloudFormat.kt` | `SealingOutputStream` | class | `class SealingOutputStream private constructor(...) : OutputStream()` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/CloudFormat.kt` | `SealingOutputStream.plainBytes` | var | `(inferred)` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/CloudFormat.kt` | `SealingOutputStream.finishStream` | fun | `fun finishStream()` |
-| `cloudcore/com/markfoundry/gallery/backup/cloud/CloudFormat.kt` | `OpeningInputStream` | class | `class OpeningInputStream(...) : InputStream()` |
-| `cloudcore/com/markfoundry/gallery/backup/cloud/CloudFormat.kt` | `OpeningInputStream()` | constructor | `OpeningInputStream(private val input: InputStream, private val key: ByteArray, private val header: ByteArray, private val id: ByteArray, chunk: Int)` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/CloudFormat.kt` | `SealingOutputStream.fresh` | fun | `fun fresh(out: OutputStream, ikm: ByteArray, kind: Int, id: ByteArray, metaJson: ByteArray?, expected: Long?): SealingOutputStream` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/CloudFormat.kt` | `CloudKeys` | class | `class CloudKeys(...)` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/CloudFormat.kt` | `CloudKeys()` | constructor | `CloudKeys(master: ByteArray)` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/CloudFormat.kt` | `CloudKeys.id` | fun | `fun id(sourceKey: String, size: Long, modifiedMs: Long): ByteArray` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/CloudFormat.kt` | `CloudKeys.tag` | fun | `fun tag(id: ByteArray, size: Long, modifiedMs: Long): String` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/CloudFormat.kt` | `CloudKeys.stamp` | fun | `fun stamp(targetId: String): String` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/CloudFormat.kt` | `CloudKeys.objectKey` | fun | `fun objectKey(kind: Int, id: ByteArray, salt: ByteArray): ByteArray` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/CloudFormat.kt` | `CloudKeys.openChunk` | fun | `fun openChunk(kind: Int, id: ByteArray, header: ByteArray, plain: Long, index: Long, sealed: ByteArray): ByteArray` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/CloudFormat.kt` | `CloudKeys.master` | fun | `fun master(): ByteArray` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/CloudFormat.kt` | `CloudKeys.journal` | fun | `fun journal(): ByteArray` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/CloudFormat.kt` | `CloudKeys.wipe` | fun | `fun wipe()` |

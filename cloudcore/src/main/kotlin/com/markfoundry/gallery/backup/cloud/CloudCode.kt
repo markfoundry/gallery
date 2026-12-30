@@ -1,5 +1,6 @@
 package com.markfoundry.gallery.backup.cloud
 
+import com.markfoundry.gallery.backup.cloud.rust.RustCode
 import com.markfoundry.gallery.vault.RecoveryCode
 import java.security.MessageDigest
 
@@ -7,7 +8,9 @@ import java.security.MessageDigest
  * The recovery code of a cloud backup: the same shape as the Vault's ([RecoveryCode]: 128 random bits and a 32-bit checksum, 32
  * Crockford base32 characters in 8 groups of 4, the same alphabet and the same forgiving typing) but **its own checksum label**,
  * so a Vault code typed here is told apart ([Parsed.VaultCode]: "that is your Vault code") instead of being taken for a mistyped
- * one, and the reverse. The code is never stored by the format; the app keeps it sealed on the phone for "show the code again".
+ * one, and the reverse. The code is never stored by the format; the app keeps it sealed on the phone for "show the code again". The
+ * verdict on a typed code and the fresh secret are the Rust core's ([RustCode]); the code as shown ([text], [groups]) and the typing
+ * rules ([normalize]) stay here, so a page that shows a code never loads the native library on the main thread.
  */
 class CloudCode private constructor(internal val secret: ByteArray) {
     val groups: List<String> get() = encode(secret + checksum(secret)).chunked(RecoveryCode.GROUP_SIZE)
@@ -54,7 +57,7 @@ class CloudCode private constructor(internal val secret: ByteArray) {
 
         /** A new code. A host gets one only with its master key, through `SetupAttempt.newKeys`. */
         @SealedBucketInternal
-        fun generate(): CloudCode = CloudCode(Rng.bytes(SECRET_BYTES))
+        fun generate(): CloudCode = CloudCode(RustCode.random())
 
         /**
          * What was typed or pasted, as the code spells it: **ASCII only**. Upper case is made letter by letter for a to z (the language's own `uppercase()` turns a dotless i into an I
@@ -78,13 +81,16 @@ class CloudCode private constructor(internal val secret: ByteArray) {
         }
 
         fun parse(input: String): Parsed {
-            val clean = normalize(input)
-            clean.firstOrNull { it !in RecoveryCode.ALPHABET }?.let { return Parsed.BadCharacter(it) }
-            if (clean.length != LENGTH) return Parsed.WrongLength(clean.length)
-            val bytes = decode(clean)
-            val secret = bytes.copyOfRange(0, SECRET_BYTES)
-            if (bytes.copyOfRange(SECRET_BYTES, bytes.size).contentEquals(checksum(secret))) return Parsed.Ok(CloudCode(secret))
-            return if (RecoveryCode.parse(input) is RecoveryCode.Parsed.Ok) Parsed.VaultCode else Parsed.BadChecksum
+            // The characters are checked here, as typed: a bad one is named by its first UTF-16 unit (as Kotlin always did), and what crosses
+            // is then ASCII only, which UniFFI can take (it cannot a lone surrogate). The core tidies the same way and answers the rest.
+            normalize(input).firstOrNull { it !in RecoveryCode.ALPHABET }?.let { return Parsed.BadCharacter(it) }
+            return when (val r = RustCode.parse(input)) {
+                is RustCode.Read.Ok -> Parsed.Ok(CloudCode(r.raw))
+                is RustCode.Read.WrongLength -> Parsed.WrongLength(r.characters)
+                is RustCode.Read.BadCharacter -> Parsed.BadCharacter(r.character.first())
+                RustCode.Read.BadChecksum -> Parsed.BadChecksum
+                RustCode.Read.VaultCode -> Parsed.VaultCode
+            }
         }
 
         /** What the entry field shows while typing. */
@@ -108,22 +114,6 @@ class CloudCode private constructor(internal val secret: ByteArray) {
                 }
             }
             check(bits == 0)
-        }
-
-        private fun decode(text: String): ByteArray {
-            val out = ByteArray(text.length * 5 / 8)
-            var buffer = 0
-            var bits = 0
-            var i = 0
-            for (c in text) {
-                buffer = (buffer shl 5) or RecoveryCode.ALPHABET.indexOf(c)
-                bits += 5
-                if (bits >= 8) {
-                    out[i++] = (buffer shr (bits - 8)).toByte()
-                    bits -= 8
-                }
-            }
-            return out
         }
     }
 }

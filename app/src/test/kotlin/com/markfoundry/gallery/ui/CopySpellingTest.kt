@@ -31,7 +31,7 @@ class CopySpellingTest {
 
     /** Proper names and quoted terms that keep their own spelling (a licence's official title, an upstream model's part). */
     private val NAMES = listOf(
-        "PolyForm Strict License", "Apache License", "MIT License", "BSD 3-Clause License",
+        "PolyForm Strict License", "Apache License", "MIT License", "BSD 3-Clause License", "Mozilla Public License",
         "text detector and recognizer", // the library's name in NOTICE and Licences (PP-OCRv4 as its authors name it)
     )
 

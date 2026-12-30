@@ -138,6 +138,63 @@ Bouncy Castle (Vault PIN key)
   Covers:   org.bouncycastle
 
 
+JNA (Java Native Access), the bridge to the Rust cloud backup library
+  By:       The JNA Development Team
+  Licence:  Apache License 2.0 (licenses/Apache-2.0.txt). JNA is offered under
+            two licences, LGPL 2.1 or later and the Apache License 2.0, and
+            each user is free to choose (its META-INF/LICENSE, read in the jna
+            5.6.0 jar; its AL2.0 file equals licenses/Apache-2.0.txt). Photos
+            applies the Apache License 2.0. Read the file again in 5.17.0 before
+            the release, with the notice of the libffi code in libjnidispatch.
+  Project:  https://github.com/java-native-access/jna
+  Uses:     jna 5.17.0 (the Android aar: classes and libjnidispatch.so)
+  Covers:   net.java.dev.jna
+
+UniFFI (the bridge to the Rust cloud backup library)
+  By:       Mozilla and the UniFFI contributors
+  Licence:  Mozilla Public License 2.0 (licenses/MPL-2.0-UniFFI.txt)
+  Project:  https://github.com/mozilla/uniffi-rs
+  Uses:     the Rust crates uniffi and uniffi_core 0.33.0, compiled into
+            libgcb_ffi.so, and the Kotlin file the same version generated
+            (cloudcore-rust/src/generated/kotlin, made by uniffi-bindgen 0.33.0)
+  Source:   Both are unmodified. The Source Code Form of the crates is at
+            https://github.com/mozilla/uniffi-rs (tag v0.33.0) and at
+            https://crates.io/crates/uniffi and /uniffi_core (0.33.0).
+
+The Rust format library: the Rust standard library and its crates
+  By:       The Rust Project Developers; the RustCrypto Project Developers (aes,
+            aes-gcm, cipher, ctr, ghash, polyval, hkdf, hmac, sha2, digest and
+            their helpers); the rust-random Project Developers (getrandom); and
+            the other authors named in each crate
+  Licence:  Apache License 2.0 (licenses/Apache-2.0.txt). Each of these is
+            offered under "MIT OR Apache-2.0" (the Rust standard library, the
+            RustCrypto and rust-random crates, zeroize, anyhow, libc, once_cell
+            and the rest); Photos takes the Apache licence. Two crates carry
+            their own text and are listed below.
+  Project:  https://www.rust-lang.org, https://github.com/RustCrypto,
+            https://github.com/rust-random/getrandom and
+            https://github.com/RustCrypto/utils (zeroize)
+  Uses:     the crates `cargo tree` lists for the Android build of rust/ffi
+            (rust/Cargo.lock): aead, aes, aes-gcm, anyhow, bitflags,
+            block-buffer, cfg-if, cipher, cmov, cpubits, cpufeatures,
+            crypto-common, ctr, ctutils, digest, equivalent, errno, fastrand,
+            getrandom, ghash, hashbrown, heck, hkdf, hmac, hybrid-array,
+            indexmap, inout, libc, linux-raw-sys, once_cell, polyval, rustix,
+            sha2, static_assertions, tempfile, typenum, universal-hash and
+            zeroize
+
+bytes (inside the Rust library)
+  By:       Carl Lerche and the Tokio contributors
+  Licence:  MIT License (licenses/MIT-bytes.txt)
+  Project:  https://github.com/tokio-rs/bytes
+  Uses:     bytes 1.12.2
+
+subtle (inside the Rust library)
+  By:       Isis Agora Lovecruft and Henry de Valence
+  Licence:  BSD 3-Clause License (licenses/BSD-3-Clause-subtle.txt)
+  Project:  https://github.com/dalek-cryptography/subtle
+  Uses:     subtle 2.6.1 (constant-time comparison)
+
 MODEL FILES
 -----------
 

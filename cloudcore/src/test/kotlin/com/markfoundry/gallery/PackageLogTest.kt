@@ -69,8 +69,8 @@ class PackageLogTest {
             assertTrue("$f: $files", f in files)
         }
         assertTrue("${all().size} calls", all().size >= 25)
-        // Both modules' main code and fixtures are read (the JDK module logs nothing now; a line it adds is read).
-        assertEquals(4, roots.size)
+        // The main code of all three modules and the fixtures of the two that have them are read (the JDK module and the Rust bridge log nothing now; a line they add is read).
+        assertEquals(5, roots.size)
         assertTrue(PackageSource.kotlin(roots).any { it.first == "cloudcore-jdk/net/JdkTransport.kt" })
     }
 
