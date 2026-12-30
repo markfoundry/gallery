@@ -65,6 +65,7 @@ object OpenSourceLicences {
         Library("Bouncy Castle (Vault PIN key)", "The Legion of the Bouncy Castle", Licence.BOUNCY_CASTLE, listOf("org.bouncycastle")),
         // The cloud backup's format layer is Rust, in one native library (libgcb_ffi.so): not Maven artifacts, so no groups.
         Library("The Rust format library: the Rust standard library, RustCrypto (AES-GCM, HKDF, HMAC, SHA-2) and its other crates", "The Rust Project and the RustCrypto developers", Licence.APACHE_2, emptyList()),
+        Library("JNA (Java Native Access), the bridge to the Rust library", "The JNA Development Team", Licence.APACHE_2, listOf("net.java.dev.jna")),
         Library("UniFFI (the bridge to the Rust library)", "Mozilla and the UniFFI contributors", Licence.MPL_2, emptyList()),
         Library("bytes (inside the Rust library)", "Carl Lerche and the Tokio contributors", Licence.MIT_BYTES, emptyList()),
         Library("subtle (inside the Rust library)", "Isis Agora Lovecruft and Henry de Valence", Licence.BSD_3_SUBTLE, emptyList()),

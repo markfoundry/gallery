@@ -25,7 +25,7 @@ work=$(mktemp -d "$root/tmp/vectors-check.XXXXXX")
 trap 'rm -rf "$work"' EXIT
 
 echo "kotlin: building the app's classes and the Rust library the core calls through JNA"
-if ! nice -n 15 ./gradlew --offline -q --max-workers=2 :app:compileDebugKotlin :cloudcore-rust:hostLib :cloudcore-rust:jnaFromStudio > "$work/gradle.log" 2>&1; then
+if ! nice -n 15 ./gradlew --offline -q --max-workers=2 :app:compileDebugKotlin :cloudcore-rust:hostLib > "$work/gradle.log" 2>&1; then
   grep -v "FSEvents" "$work/gradle.log" | tail -20
   echo "kotlin: the build failed"
   exit 1
@@ -38,13 +38,14 @@ orgjson=$(find "$m2/org.json/json/$jv" -name "json-$jv.jar" -print -quit 2>/dev/
 [ -n "$stdlib" ] && [ -n "$orgjson" ] || { echo "kotlin: kotlin-stdlib $kv or org.json $jv is not in the Gradle cache"; exit 1; }
 classes="app/build/tmp/kotlin-classes/debug"
 for d in $(find . -maxdepth 5 -type d -path '*/build/classes/kotlin/main' -not -path './buildSrc/*'); do classes="$classes:$d"; done
-# The core seals and opens through libgcb_ffi (UniFFI over JNA): JNA's classes, and the host build of the library on JNA's path. Until the
-# Maven resolve of JNA is allowed these come from Android Studio's copy, as gradle/rust-tests.gradle.kts does for the unit tests.
-studio="${ANDROID_STUDIO_HOME:-/Applications/Android Studio.app/Contents}"
+# The core seals and opens through libgcb_ffi (UniFFI over JNA): JNA's jar, and the host build of the library on JNA's path.
+jnav=$(sed -n 's/^jnaVersion=//p' gradle.properties)
+jna=$(find "$m2/net.java.dev.jna/jna/$jnav" -name "jna-$jnav.jar" -print -quit 2>/dev/null)
+[ -n "$jna" ] || { echo "kotlin: JNA $jnav is not in the Gradle cache"; exit 1; }
 rustlib="$root/cloudcore-rust/build"
-cp="$classes:$stdlib:$orgjson:$rustlib/jna-studio"
-# Quoted: Android Studio's folder has a space, and JAVA_TOOL_OPTIONS splits on spaces.
-jna_opts="-Djna.nosys=true -Djna.boot.library.path='$studio/lib/jna/aarch64' -Djna.library.path='$rustlib/host'"
+cp="$classes:$stdlib:$orgjson:$jna"
+# Quoted: the folder may have a space, and JAVA_TOOL_OPTIONS splits on spaces.
+jna_opts="-Djna.library.path='$rustlib/host'"
 mkdir -p "$work/java"
 nice -n 15 "$JAVA_HOME/bin/javac" -nowarn -cp "$cp" -d "$work/java" tools/vectors/KotlinDriver.java
 

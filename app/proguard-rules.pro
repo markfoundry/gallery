@@ -15,9 +15,6 @@
 # name, and reads the bindings' structures (@Structure.FieldOrder), callbacks and native methods by reflection and by name: renamed or
 # stripped, the first call on a phone fails, and a debug build is not shrunk, so only a release build on a device would show it.
 -dontwarn java.awt.**
-# INTERIM (decision D1): JNA is not in the app yet, so R8 cannot see com.sun.jna. The commit that adds the aar deletes the -dontwarn line only:
-# the -keep stays (verify-release.sh checks com.sun.jna.Native and Structure keep their names).
--dontwarn com.sun.jna.**
 -keep class com.sun.jna.** { *; }
 -keepclassmembers class * extends com.sun.jna.** { public *; }
 -keep class com.markfoundry.sealedbucket.ffi.** { *; }

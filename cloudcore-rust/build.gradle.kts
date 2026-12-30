@@ -22,20 +22,6 @@ kotlin {
     sourceSets.named("main") { kotlin.srcDir("src/generated/kotlin") }
 }
 
-// INTERIM, until the owner allows the one online resolve of JNA (decision D1): the offline Gradle cache has no JNA that runs on this Mac,
-// so the classes come out of Android Studio's own copy (JNA 5.17, with its macOS arm64 library under lib/jna/aarch64), as
-// rust/checks/toolchain.sh does. Only com.sun.jna itself, not Studio's other 1,300 JNA platform classes. The D1 commit replaces both
-// with net.java.dev.jna:jna from Maven Central (the jar here, the aar in the app) and deletes this task.
-val studioHome = providers.gradleProperty("androidStudioHome").orElse("/Applications/Android Studio.app/Contents")
-val jnaFromStudio = tasks.register<Sync>("jnaFromStudio") {
-    group = "rust"
-    description = "Interim: the com.sun.jna classes of Android Studio's JNA, for compiling the bindings and for the JVM tests."
-    from(zipTree(File(studioHome.get(), "lib/util-8.jar"))) {
-        include("com/sun/jna/*.class", "com/sun/jna/ptr/**", "com/sun/jna/internal/**")
-    }
-    into(layout.buildDirectory.dir("jna-studio"))
-}
-
 /**
  * Builds one native library with rust/build-libs.sh into [outDir] (build/jniLibs for Android, build/host for the JVM tests). The inputs
  * are everything cargo compiles; cargo itself (offline, locked) decides what is stale inside rust/target.
@@ -95,7 +81,8 @@ val androidLib = tasks.register<BuildRustLib>("androidLib") {
 }
 
 dependencies {
-    compileOnly(files(jnaFromStudio))
+    // The module ships no JNA: the app brings it (the aar), the tests of each module add the jar.
+    compileOnly("net.java.dev.jna:jna:${providers.gradleProperty("jnaVersion").get()}")
 
     testImplementation("junit:junit:4.13.2")
     // Reads the vectors in the smoke test; the same jar the core's tests use.

@@ -45,6 +45,7 @@ com.google.guava
 com.microsoft.onnxruntime
 com.squareup.okio
 io.coil-kt.coil3
+net.java.dev.jna
 org.bouncycastle
 org.jetbrains
 org.jetbrains.androidx.lifecycle

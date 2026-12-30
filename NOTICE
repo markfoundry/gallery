@@ -138,6 +138,18 @@ Bouncy Castle (Vault PIN key)
   Covers:   org.bouncycastle
 
 
+JNA (Java Native Access), the bridge to the Rust cloud backup library
+  By:       The JNA Development Team
+  Licence:  Apache License 2.0 (licenses/Apache-2.0.txt). JNA is offered under
+            two licences, LGPL 2.1 or later and the Apache License 2.0, and
+            each user is free to choose (its META-INF/LICENSE, read in the jna
+            5.6.0 jar; its AL2.0 file equals licenses/Apache-2.0.txt). Photos
+            applies the Apache License 2.0. Read the file again in 5.17.0 before
+            the release, with the notice of the libffi code in libjnidispatch.
+  Project:  https://github.com/java-native-access/jna
+  Uses:     jna 5.17.0 (the Android aar: classes and libjnidispatch.so)
+  Covers:   net.java.dev.jna
+
 UniFFI (the bridge to the Rust cloud backup library)
   By:       Mozilla and the UniFFI contributors
   Licence:  Mozilla Public License 2.0 (licenses/MPL-2.0-UniFFI.txt)

@@ -340,6 +340,7 @@ dependencies {
     debugImplementation(testFixtures(project(":cloudcore")))
     // org.json is a stub on the JVM; this real implementation is for tests only and is not shipped.
     testImplementation("org.json:json:20240303")
-    // INTERIM (decision D1): JNA, which the Rust bindings (:cloudcore-rust, a runtime dependency of the core) call, is not in the app yet: its aar
-    // is not in the offline Gradle cache. net.java.dev.jna:jna:<v>@aar goes here once the owner allows the one online resolve.
+    // JNA for the Rust bindings (:cloudcore-rust, a runtime dependency of the core): the aar carries libjnidispatch.so for the phone (the other
+    // ABIs are dropped by abiFilters). Apache-2.0, see NOTICE.
+    implementation("net.java.dev.jna:jna:${providers.gradleProperty("jnaVersion").get()}@aar")
 }
