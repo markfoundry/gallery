@@ -27,7 +27,8 @@ internal fun FreeUpRecord.item(): MediaItem = MediaItem(
  *    [FreeUpState.IN_TRASH]; changed is put back; still in the library after an answer is declined ([FreeUpState.VERIFIED] again);
  *    with no answer it stays [FreeUpState.MOVING] for recovery. A group with a member that did not land is put back whole.
  *    A bucket's copies are looked at once more right before the request (after the photos were read again), and every batch
- *    checks the 24 hours of its check again there ([FreeUpRules.isValid]): a move that crosses them stops sending.
+ *    checks the 24 hours of each photo's check again there ([FreeUpRules.isValid]): a photo whose check is older by then is not
+ *    sent and is counted apart ([MoveResult.expired]), while the others still go.
  * 5. a bucket only: the copies of every photo in Trash with no look since it got there ([AfterMoveLook]: this batch's, a late
  *    Allow's, one a kill left) are looked at again; those gone or changed (an erase on another device in between) are filed under
  *    their move's "gone" batch ([MoveResult.goneBatch]), so the screen offers to put exactly those back. One that cannot be looked at
