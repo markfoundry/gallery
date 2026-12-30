@@ -15,7 +15,7 @@ import { makeWorld } from './share-kit.mjs';
 mock.timers.enable({ apis: ['setTimeout'] });
 const { observers, doc } = installDom();
 const { start: startShare } = await import('../viewer/app/share.js');
-const { start: startLibrary } = await import('../viewer/app/library.js');
+const { damageNote, start: startLibrary } = await import('../viewer/app/library.js');
 
 const png = Buffer.from('89504e470d0a1a0a', 'hex');
 const sample = () => [
@@ -161,6 +161,33 @@ test('share mode: a thumbnail that fails its check shows that tile as a placehol
   assert.equal(all(doc.body, 'lb-img').length, 1, 'the photo itself opens');
   assert.equal(all(doc.body, 'lb-note')[0]?.textContent ?? '', '');
 });
+
+for (const tier of [1, 2]) {
+  test(`share mode, tier ${tier}: an item erased from the bucket (deleted from the backup) is not shown, only said to be gone; the rest of the link works`, async () => {
+    // docs/CLOUD_DELETE.md section 8: a link cannot be cancelled by a delete; once the hold is over the item's objects answer 404.
+    const world = makeWorld({ tier, items: sample() });
+    for (const kind of ['o', 't']) world.s3.objects.delete(`${world.prefix}${kind}/${world.made[1].id}`);
+    globalThis.fetch = routed(world);
+    const root = fresh();
+    await startShare(root, page(world, world.fragment));
+    await settle();
+    const tiles = all(root, 'tile');
+    assert.equal(tiles.length, 3, 'every tile of the link is there');
+    assert.deepEqual(tiles.map((t) => t.find((e) => e.tagName === 'IMG').length), [1, 0, 0], 'the erased item has no picture; the others have theirs');
+    assert.equal(tiles[1].find((e) => e.classList.contains('skeleton')).length, 0, 'and it is not left shimmering');
+    all(root, 'share-tile-open-btn')[0].click();
+    await settle();
+    const box = doc.body.children[0];
+    assert.equal(all(box, 'lb-img')[0].classList.contains('lb-thumb'), false, 'an item that is not deleted opens in full');
+    doc.dispatch('keydown', { key: 'ArrowRight' });
+    await settle();
+    assert.equal(all(box, 'lb-title')[0].textContent, 'clip.mov');
+    assert.deepEqual([all(box, 'lb-video').length, all(box, 'lb-img').length], [0, 0], 'nothing of the erased item is shown');
+    assert.equal(all(box, 'lb-note')[0].textContent, 'This file is no longer in the storage.');
+    doc.dispatch('keydown', { key: 'Escape' });
+    assert.deepEqual([world.s3.badSignatures, world.s3.problems], [0, []]);
+  });
+}
 
 test('share mode: a link that ended says one sentence; any other trouble says it in plain words; nothing technical is shown', async () => {
   const world = makeWorld({ tier: 2, items: sample() });
@@ -322,6 +349,36 @@ test('library mode: a failure marks the field it is about and gives it the keybo
     assert.deepEqual(marked, [name], 'only that one');
     p.field(name).dispatch('input');
     assert.equal(p.field(name).getAttribute('aria-invalid'), null, 'typing in it takes the mark off');
+  }
+});
+
+test('library mode: a damaged deletion is not called a missing file, and the rest of the damage keeps its words (docs/CLOUD_DELETE.md section 13.1)', () => {
+  const whole = { cut: false, unreadable: 0, gaps: 0, badLines: 0, damagedTombstones: 0, newer: 0 };
+  assert.equal(damageNote(whole), '');
+  assert.equal(damageNote({ ...whole, newer: 3 }), '', 'a line of a later format is not damage');
+  const versionFile = "This backup's version file is damaged. The app repairs it the next time it backs up.";
+  for (const marker of ['ok', 'missing', 'other-check']) assert.equal(damageNote({ ...whole, marker }), '', marker);
+  assert.equal(damageNote({ ...whole, marker: 'damaged' }), versionFile);
+  assert.equal(damageNote({ ...whole, gaps: 1, marker: 'damaged' }), `1 file worth of the list could not be read, so some files are missing here. ${versionFile}`);
+  assert.equal(damageNote({ ...whole, badLines: 1, damagedTombstones: 1 }), '1 deletion in the list could not be read, so some items deleted from the backup may still show here.');
+  assert.equal(
+    damageNote({ ...whole, unreadable: 1, badLines: 3, damagedTombstones: 2 }),
+    '2 files worth of the list could not be read, so some files are missing here. 2 deletions in the list could not be read, so some items deleted from the backup may still show here.',
+  );
+});
+
+test('library mode: a damaged version file (repo.json) is said in one line of the note, and the library still opens', async () => {
+  for (const [marker, said] of [['{"gcb":2.5}', true], [null, false]]) {
+    const s3 = libraryWorld();
+    if (marker !== null) s3.objects.set('phone/repo.json', new TextEncoder().encode(marker));
+    const p = libraryPage(s3);
+    p.typeAll();
+    p.press();
+    await p.done();
+    assert.equal(all(p.root, 'library-tile-open-btn').length, expected.entries.length, 'the library is shown');
+    const note = all(p.root, 'library-damage')[0].textContent;
+    assert.equal(note.includes("This backup's version file is damaged. The app repairs it the next time it backs up."), said, note);
+    all(p.root, 'library-lock-btn')[0].click();
   }
 });
 

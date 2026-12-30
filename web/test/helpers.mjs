@@ -13,6 +13,18 @@ export const vector = (path) => JSON.parse(readFileSync(`${vectors}${path}`, 'ut
 /** What the Kotlin code says the fixtures hold. */
 export const expected = JSON.parse(readFileSync(`${root}expected.json`, 'utf8'));
 
+const format2 = vector('lines2/repo-format2.json');
+
+/**
+ * vectors/repo read by format 2 rules: the values vectors/lines2/repo-format2.json gives over those of expected.json, which stays as
+ * version 1 made it, and in each segment one more bad line for each line that file names there as damage to format 2 only. The two
+ * counts format 2 adds are 0: that bucket holds no tombstone and no line of a later format.
+ */
+export const repoFormat2 = {
+  stats: { ...expected.stats, ...format2.stats, damagedTombstones: 0, newer: 0 },
+  badLines: (s) => s.badLines + format2.why.filter((w) => w.segment === `x/${s.name}` && w.format2 === 'damage' && w.v1 !== 'damage').length,
+};
+
 /** The fixture repository as a bucket: key (relative to its folder) to bytes. */
 export function loadBucket() {
   const out = new Map();
