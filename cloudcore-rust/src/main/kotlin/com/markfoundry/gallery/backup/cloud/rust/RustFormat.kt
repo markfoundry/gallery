@@ -47,6 +47,11 @@ class FormatRefusal(val why: Why, message: String) : Exception(message) {
  */
 class FormatUnavailable(message: String, cause: Throwable? = null) : IOException(message, cause)
 
+/** Marks what only a test may call: [RustFormat.failingWith]. */
+@RequiresOptIn("for tests only: it changes how the format layer answers for the whole process")
+@Retention(AnnotationRetention.BINARY)
+annotation class GateForTests
+
 /** Runs [check] once, at the first [pass]; a failure is kept, and every pass after it is [FormatUnavailable] (the library is not tried again). */
 internal class Gate(private val check: () -> Unit) {
     @Volatile
@@ -65,7 +70,8 @@ internal class Gate(private val check: () -> Unit) {
  * package first needs a key, an object, a signature or a recovery code; an app without a cloud backup never makes one.
  */
 object RustFormat {
-    private val gate = Gate { selfTest() }
+    @Volatile
+    private var gate = Gate { selfTest() }
 
     /** [block] on a checked library, the bindings' failures in this module's terms. */
     internal fun <T> call(block: () -> T): T {
@@ -73,11 +79,39 @@ object RustFormat {
         return mapped(block)
     }
 
-    private fun <T> mapped(block: () -> T): T = try {
+    /**
+     * Why the library cannot be used in this process, as the kind of failure only (`NoClassDefFoundError`, `UnsatisfiedLinkError`, ...), or null
+     * when it can. Never throws; the first call loads the library and runs the self-test, so off the main thread.
+     */
+    fun unusable(): String? = try {
+        gate.pass()
+        null
+    } catch (e: FormatUnavailable) {
+        (e.cause ?: e).javaClass.simpleName
+    }
+
+    fun usable(): Boolean = unusable() == null
+
+    /** Tests only: [block] with the gate answering as a library that failed with [cause] at its first call would. */
+    @GateForTests
+    fun <T> failingWith(cause: Throwable, block: () -> T): T {
+        val real = gate
+        gate = Gate { throw cause }
+        try {
+            return block()
+        } finally {
+            gate = real
+        }
+    }
+
+    internal fun <T> mapped(block: () -> T): T = try {
         block()
     } catch (e: FfiException) {
         throw refusal(e)
     } catch (e: InternalException) {
+        throw FormatUnavailable("the format layer failed", e)
+    } catch (e: LinkageError) {
+        // A symbol or a generated class that did not load after the gate passed: unusable, never a crash or a refusal.
         throw FormatUnavailable("the format layer failed", e)
     }
 

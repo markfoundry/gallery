@@ -22,7 +22,9 @@ class BackupRestoreGuardTest {
         val refused = stop.indexOf("if (!stopped) {")
         assertTrue("one that did not stop ends it, before anything is forgotten", refused in 0 until stop.indexOf("CloudStores.forgetNow(context, cloudTarget)"))
         assertTrue(stop.substring(refused).take(160).contains("CloudText.RESTORE_DID_NOT_STOP") && stop.substring(refused).take(200).contains("return@launch"))
-        assertTrue("and so does one still running at the forget", stop.contains("if (end == CloudStores.ForgetEnd.RESTORE_RUNNING) CloudText.RESTORE_DID_NOT_STOP else CloudText.COULD_NOT_FORGET"))
+        assertTrue("and so does one still running at the forget", stop.contains("CloudStores.ForgetEnd.RESTORE_RUNNING -> CloudText.RESTORE_DID_NOT_STOP"))
+        // A format layer that cannot be used forgets nothing, and says so: the key would only look lost.
+        assertTrue(stop.contains("CloudStores.ForgetEnd.UNAVAILABLE -> CloudText.FORGET_UNAVAILABLE") && stop.contains("else -> CloudText.COULD_NOT_FORGET"))
     }
 
     @Test

@@ -49,6 +49,12 @@ enum class CloudWhy {
      * size: the provider's ETag cannot be told from a damaged copy, so the run ends instead of failing every file of the library the same way.
      */
     UNVERIFIABLE_ETAG,
+
+    /**
+     * The format layer cannot be used in this process (a build without it, a library that did not load or failed its self-test): nothing was sent,
+     * and the saved key and recovery code are kept. Never "no key" or "wrong code"; a restart tries the library again.
+     */
+    FORMAT_UNAVAILABLE,
 }
 
 /** A [TargetUnavailable] or [TargetFull] that says why: the run ends, and the page names it. */

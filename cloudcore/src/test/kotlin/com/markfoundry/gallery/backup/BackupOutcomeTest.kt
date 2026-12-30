@@ -33,6 +33,7 @@ class BackupOutcomeTest {
             listOf(
                 "cloud_wrong_key", "cloud_no_bucket", "cloud_no_connection", "cloud_not_allowed", "cloud_full", "cloud_wrong_endpoint", "cloud_wrong_code",
                 "cloud_newer_format", "cloud_no_secrets", "cloud_bad_folder", "cloud_clock", "cloud_bad_repository", "cloud_unverifiable_etag",
+                "cloud_format_unavailable",
             ),
             com.markfoundry.gallery.backup.cloud.CloudWhy.entries.map { saved(BackupEnd.Cloud(it)) },
         )

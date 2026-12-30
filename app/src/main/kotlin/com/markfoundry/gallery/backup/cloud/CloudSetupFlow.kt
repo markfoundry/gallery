@@ -11,6 +11,7 @@ import com.markfoundry.gallery.domain.CloudProvider
 import com.markfoundry.gallery.net.BucketConsent
 import com.markfoundry.gallery.net.BucketCredentials
 import com.markfoundry.gallery.net.BucketEndpoint
+import com.markfoundry.gallery.ui.backup.CloudText
 import java.io.IOException
 
 /** What the setup form holds as typed. */
@@ -178,7 +179,10 @@ class CloudSetupFlow(
         if (replacesAnotherBucket(config)) return REPLACES_ANOTHER_BUCKET
         val credentials = BucketCredentials(form.keyId, form.secret)
         val to = Destination(config.host, config.bucket, config.prefix, config.region)
-        val setup = setupFor { host, bucket -> host == config.host && bucket == config.bucket }.attempt(to, credentials, cancel::isCancelled)
+        val bucketSetup = setupFor { host, bucket -> host == config.host && bucket == config.bucket }
+        // A build whose format layer cannot be used sets nothing up: its words, never a connection problem.
+        if (!bucketSetup.formatUsable()) return Look.Stop(CloudText.FORMAT_UNAVAILABLE_TITLE, CloudText.FORMAT_UNAVAILABLE_BODY)
+        val setup = bucketSetup.attempt(to, credentials, cancel::isCancelled)
             ?: return Look.Stop("The endpoint or the bucket looks wrong", "Check the endpoint and the bucket name.")
         cancel.closeWith { setup.cancel() }
         val attempt = Attempt(config, setup, cancel)

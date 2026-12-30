@@ -135,6 +135,13 @@ object CloudText {
     /** A drive was chosen while a bucket is the destination: nothing was changed (leaving a bucket removes its key and the only copy of the recovery code, and is asked for in "Stop using"). */
     const val STOP_USING_FIRST = "This backup goes to a bucket. Use Stop using first: it asks before it removes the key and the recovery code from this phone, and only the recovery code you wrote down can open the old backup. Then choose the drive."
 
+    /** The format layer cannot be used in this build or this run ([com.markfoundry.gallery.backup.cloud.CloudWhy.FORMAT_UNAVAILABLE]): nothing was sent, the key and the code are kept. */
+    const val FORMAT_UNAVAILABLE_TITLE = "Cloud backup is not available in this build"
+    const val FORMAT_UNAVAILABLE_BODY = "Nothing was sent, and the bucket's key and recovery code are kept on this phone. Restart the app. If this stays, install the previous version: the backup is as it was."
+
+    /** Stop using while the format layer cannot be used: nothing was forgotten, as the key would then look lost. */
+    const val FORGET_UNAVAILABLE = "Cloud backup is not available in this build, so the bucket's key and recovery code stay on this phone. Restart the app and try again."
+
     /** The phone had no room for the one write that forgetting a bucket needs: nothing was forgotten. */
     const val COULD_NOT_FORGET = "Could not forget the bucket: the phone has no room. Free up some space and try again."
 

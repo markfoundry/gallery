@@ -207,7 +207,8 @@ class RestoreQueueFile(
         .put("status", d.status.name)
         .put("metered", d.allowMetered)
         .put("need", d.needBytes)
-        .also { o -> d.refused?.let { o.put("refused", it.name) } }
+        // An unusable format layer is this process's alone, and an older build has no such name: it is never saved.
+        .also { o -> d.refused?.takeIf { it != CloudWhy.FORMAT_UNAVAILABLE }?.let { o.put("refused", it.name) } }
         .put("orphans", JSONArray(d.orphans))
         .put(
             "items",

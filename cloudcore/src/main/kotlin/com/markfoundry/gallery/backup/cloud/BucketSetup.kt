@@ -1,5 +1,6 @@
 package com.markfoundry.gallery.backup.cloud
 
+import com.markfoundry.gallery.backup.cloud.rust.RustFormat
 import com.markfoundry.gallery.net.BucketCall
 import com.markfoundry.gallery.net.BucketConsent
 import com.markfoundry.gallery.net.BucketCredentials
@@ -21,6 +22,13 @@ class BucketSetup internal constructor(
     private val made: (SetupKeys) -> Unit,
 ) {
     constructor(host: Host) : this(host, CloudSecrets(File(host.keep, RepoFiles.SECRETS), host.wrap)::load, {})
+
+    /** Whether the format layer can be used in this process: a setup without it makes nothing and says so. Its first call loads the library. */
+    fun formatUsable(): Boolean {
+        val why = RustFormat.unusable() ?: return true
+        host.log.w("BucketSetup", "formatUsable: the format layer cannot be used, $why")
+        return false
+    }
 
     /**
      * A client of [to] for one attempt, over a new door of its own, so [SetupAttempt.cancel] closes only its connections. Its requests go to

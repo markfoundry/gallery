@@ -11,7 +11,7 @@ designed from facts. It is not that design.
   override is listed where it is the package's). A constructor row is one a host can call; a property row of a class with a
   constructor list is one of its `val`/`var` parameters, and a property row shows its type only. A string in a signature reads `"..."`.
 
-1256 declarations a host may call (1229 in `cloudcore`, 27 in `cloudcore-jdk`); 393 held back.
+1259 declarations a host may call (1232 in `cloudcore`, 27 in `cloudcore-jdk`); 393 held back.
 
 ## What a host may call
 
@@ -198,6 +198,7 @@ designed from facts. It is not that design.
 | `cloudcore/com/markfoundry/gallery/backup/cloud/BucketBackupTarget.kt` | `ThumbnailMaker.make` | fun | `fun make(source: BackupSource): ByteArray?` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/BucketSetup.kt` | `BucketSetup` | class | `class BucketSetup internal constructor(...)` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/BucketSetup.kt` | `BucketSetup()` | constructor | `BucketSetup(host: Host)` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/BucketSetup.kt` | `BucketSetup.formatUsable` | fun | `fun formatUsable(): Boolean` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/BucketSetup.kt` | `BucketSetup.attempt` | fun | `fun attempt(to: Destination, credentials: BucketCredentials, stop: () -> Boolean): SetupAttempt?` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/BucketSetup.kt` | `SetupAttempt` | class | `class SetupAttempt internal constructor(...)` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/BucketSetup.kt` | `SetupAttempt.destination` | val | `Destination` |
@@ -429,6 +430,8 @@ designed from facts. It is not that design.
 | `cloudcore/com/markfoundry/gallery/backup/cloud/Repository.kt` | `Repository.Target.Cannot` | class | `class Cannot(...) : Target` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/Repository.kt` | `Repository.Target.Cannot()` | constructor | `Cannot(val why: CloudWhy)` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/Repository.kt` | `Repository.Target.Cannot.why` | val | `CloudWhy` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/Repository.kt` | `Repository.formatUsable` | fun | `fun formatUsable(): Boolean` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/Repository.kt` | `Repository.canForgetKeys` | fun | `fun canForgetKeys(): Boolean` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/Repository.kt` | `Repository.cannotStart` | fun | `fun cannotStart(): CloudWhy?` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/Repository.kt` | `Repository.links` | fun | `fun links(doors: ShareDoors): ShareLinks` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/Repository.kt` | `Repository.stamp` | fun | `fun stamp(): String?` |
@@ -440,7 +443,7 @@ designed from facts. It is not that design.
 | `cloudcore/com/markfoundry/gallery/backup/cloud/Repository.kt` | `Repository.sweepOpen` | fun | `fun sweepOpen(cap: () -> Long)` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/Repository.kt` | `Repository.clearSavedCopies` | fun | `fun clearSavedCopies()` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/Repository.kt` | `Repository.clearSaved` | fun | `fun clearSaved()` |
-| `cloudcore/com/markfoundry/gallery/backup/cloud/Repository.kt` | `Repository.forgetKeys` | fun | `fun forgetKeys()` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/Repository.kt` | `Repository.forgetKeys` | fun | `fun forgetKeys(): Boolean` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/Repository.kt` | `Repository.forgetLocal` | fun | `fun forgetLocal(phone: PhoneSide)` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/SealedBucketInternal.kt` | `SealedBucketInternal` | annotation class | `class SealedBucketInternal` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/SecretWrap.kt` | `SecretWrap` | interface | `interface SecretWrap` |
