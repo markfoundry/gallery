@@ -14,12 +14,13 @@ byte compatible; Google Drive comes later as a Rust door in the same package.
   bindings are regenerated: `gcb_ffi.kt` has the 18 port traits, `Cancel`, `RunGuard` and `run_idle` (16,298 lines, was 3,950). No port method is named `open`
   (`TransportsPort.openTransport`, `ShareDoorsPort.openDoor`, `SecretWrapPort.unseal`): UniFFI 0.33's Swift header quotes that
   keyword inside a C struct and the iPhone bindings did not compile (`rust/checks/toolchain.sh` failed on the plain merge).
-- **No production path calls the engine, and none can yet.** No exported function or constructor takes a port: the ffi crate
-  exports the port traits and records, but not the facade (`Repository`, `BucketSetup`, `LibraryVisit`, `RestoreJob`,
-  `ShareLinks`), and nothing returns a `RunGuard` (`try_enter_run` is on the Rust `Repository`, which is not exported). Zero
-  Kotlin sources use any of the 136 new generated names. **Exporting the facade is the first piece of W1** (section 6).
-- W1 started on the same branch (section 6): the first part of the facade is exported, the Kotlin ports exist, and a JVM test
-  drives the engine through the real library against `FakeS3Server`. No production path calls it yet.
+- **At W0 (4a739c6d) nothing could call the engine.** No exported function or constructor took a port: the ffi crate exported the
+  port traits and records, but not the facade (`Repository`, `BucketSetup`, `LibraryVisit`, `RestoreJob`, `ShareLinks`), and
+  nothing returned a `RunGuard`. Zero Kotlin sources used any of the 136 new generated names.
+- W1 (009805ac..) on the same branch (section 6): the first part of the facade is exported (`EngineRepository`, whose constructor
+  takes the ports, and its `try_enter_run` method), the Kotlin ports exist, and a JVM test drives the engine through the real
+  library against `FakeS3Server`. **No production path calls it**: at 451c5669 nothing in `app/src/main`, `cloudcore/src/main`
+  (outside `backup/cloud/engine/`) or `cloudcore-jdk/src/main` names `EngineHost`, `EngineRepository` or an adapter.
 - `cloudcore-rust/build.gradle.kts` now lists `rust/engine` as an input of the library (before, an engine change left the
   library stale under fresh bindings; `RustNativeBuildTest` guards it).
 
@@ -95,7 +96,7 @@ Where "unchanged" cannot fully hold (each is an owner question, section 10):
 Both live only in Rust once the engine runs (`restore::engine::process_running()`, and one lock per queue file keyed on
 `Store::locate`). Kotlin has its own (`BackupRunning.global`, `RestoreQueueFile`'s per-path lock). The bridge, all in W3+W4:
 
-- `BackupRunning.global` becomes a thin Kotlin face over the Rust flag: `tryEnter()` = ffi `try_enter_run()` (a new free function,
+- `BackupRunning.global` becomes a thin Kotlin face over the Rust flag: `tryEnter()` = ffi `EngineRepository.try_enter_run()` (a method,
   W1) keeping the `RunGuard` in a field, `exit()` = `leave()`, `awaitIdle(ms)` = `run_idle(ms)`. Its callers (`BackupWorker`,
   `AlbumHub`'s move, `FreeUp.backupRunning`, the Kotlin `RestoreJob` until W3) then share one flag with the engine. Free up
   space's own jobs keep their `FreeUpRunning`. Tests that pass their own `BackupRunning()` stay Kotlin-only.
@@ -114,7 +115,7 @@ Both live only in Rust once the engine runs (`restore::engine::process_running()
 | Stage | What | Ships | Hours (agent, estimate) |
 |---|---|---|---|
 | W0 | merge, bindings, build inputs, this page, gates | nothing changes | done |
-| W1 | (a) ffi: export `Repository` (`new` over a host record of ports, `cannot_start`, `stamp`, `destination`, `setup` and the `BucketSetup` steps, `back_up`), free `try_enter_run`; (b) Kotlin ports of section 2 marked W1, each with a unit test and one planted bug; (c) a JVM test through the real JNA library: Rust sets up and backs up to `FakeS3Server`, and today's Kotlin package lists and restores what Rust wrote (the "Kotlin read of a Rust-written bucket" RUST_CORE.md lists as untested). **Done 30 Dec:** (a) `EngineRepository` (`cannot_start`, `stamp`, `setup`, `back_up`, `try_enter_run`), `EngineSetup`, `EngineSetupAttempt` (`probe`, `new_keys`, `create`, `keep`, `cancel`), `EngineSetupKeys`; (b) every port marked W1 in section 2 (`backup/cloud/engine/`), 11 planted bugs caught; (c) `EngineRoundtripTest` (Kotlin reads the marker, key object, stamp and index entry, the JCA reader the original; 7 planted bugs caught). **Left:** the setup's existing-backup steps (`open`, `write_marker`, `held_before`), a Kotlin library list and restore of a Rust-written run (W2's read side, or the Kotlin `Repository` over the same folder), first use and callback cost on ART | nothing | 12 to 16 (about 4 spent) |
+| W1 | (a) ffi: export `Repository` (`new` over a host record of ports, `cannot_start`, `stamp`, `destination`, `setup` and the `BucketSetup` steps, `back_up`), `try_enter_run`; (b) Kotlin ports of section 2 marked W1, each with a unit test and one planted bug; (c) a JVM test through the real JNA library: Rust sets up and backs up to `FakeS3Server`, and today's Kotlin package lists and restores what Rust wrote (the "Kotlin read of a Rust-written bucket" RUST_CORE.md lists as untested). **Done 30 Dec:** (a) `EngineRepository` (`cannot_start`, `stamp`, `setup`, `back_up`, `try_enter_run`), `EngineSetup`, `EngineSetupAttempt` (`probe`, `new_keys`, `create`, `keep`, `cancel`), `EngineSetupKeys`; (b) every port marked W1 in section 2 (`backup/cloud/engine/`), 11 planted bugs caught; (c) `EngineRoundtripTest` (Kotlin reads the marker, key object, stamp and index entry, the JCA reader the original; the Kotlin `Repository` opens the keys file Rust kept, with the same stamp; the engine hands the transport only the header names the Kotlin gateway hands `JdkTransport` today, so none is one the JDK drops; 9 planted bugs caught). **Left:** the setup's existing-backup steps (`open`, `write_marker`, `held_before`), a Kotlin library list and restore of a Rust-written run (W2's read side), the engine over the real `JdkTransport` (the test's transport is a raw socket; only the header names are checked against it), first use and callback cost on ART | nothing | 12 to 16 (what was done took about 35 min of builder time, gates included; W0 about 45 min. The estimates were made before and assume emulator gates and review: likely high for builder time) |
 | W2 | ffi: `LibraryVisit` (state, packed rows, details, thumbnails, photo, video as a `ChunkSource`, share `make`), `reader`, saved copies; `ShareLinks`. Kotlin: `LibraryVisit`, `ShareLinks` bodies on Rust; `PrivateFolderPort`, `ShareDoorsPort`, read half of `PhoneSidePort` | alone, after the section 5 shared-folder test | 10 to 14 |
 | W3 | ffi: `RestoreJob` (open, begin_in, run, continue_now, queue operations, state), `forget_local`. Kotlin: `RestoreJob` body, `PhoneRestoreQueue`, `RestoreWorker`; writing half of `PhoneSidePort` | **not alone** | 10 to 14 |
 | W4 | Kotlin: `Repository.backUp`, `BackupWorker` cloud branch, `BackupRunning.global` on the Rust flag, `SourceReaderPort`, `ThumbnailMakerPort`, control and notes | **with W3, one release** | 12 to 16 |
@@ -173,14 +174,15 @@ crash (RUST_CORE.md, panics; not yet tested anywhere).
 | `libgcb_ffi.dylib`, macOS arm64 (tests only) | 629,888 | 872,288 | +242,400 | 1,553,536 |
 | exported symbols (dylib) | 198 | 529 | +331 | 588 |
 | `gcb_ffi.kt` lines / UniFFI checksums checked at load | 3,950 / 42 | 16,298 / 116 | | 18,134 |
-| first use on the Mac JVM (`uniffiEnsureInitialized`, median of 6 warm runs) | 334 ms | 366 ms | +32 ms | not measured |
+| first use on the Mac JVM (`uniffiEnsureInitialized`, median of 6 warm runs) | 334 ms | 366 ms | +32 ms | 379 ms (main 320 ms the same hour: +59 ms) |
 | release APK (debug key; `tools/play/verify-release.sh`) | 40,103,474 | 40,726,066 | +622,592 | 41,430,578 (+1,327,104 over main) |
 | `classes.dex` (R8 keeps `ffi.**` whole) | 10,145,768 | 10,470,456 | +324,688 | 10,505,856 |
 
 The growth is UniFFI's scaffolding for 18 foreign traits and their records plus the engine code those reach; most of the engine is
 not reachable yet. **The W0 numbers are lower bounds**: LTO drops the engine code nothing reaches. The W1 column has the engine
-reachable through the first part of the facade: the library is 2.5 times main's, and W2 to W4 add the rest of the facade. First use on ART
-is UNVERIFIED (emulator, W1). Load stays lazy: at the first `Repository` use off the main thread, never at app start.
+reachable through the first part of the facade: the library is 2.5 times main's, and W2 to W4 add the rest of the facade. The cost
+lands on today's path too: stage 1a's first format call loads this library and checks every UniFFI checksum. First use on ART is
+UNVERIFIED (emulator, W1). Load stays lazy: at the first `Repository` use off the main thread, never at app start.
 
 **Proposal, not decided:** while no production path calls the engine, main need not carry it. (a) Keep `feat/rust-wire` off main
 until the first stage that ships (W2) (simplest); (b) a Cargo feature `engine` on `gcb-ffi` (optional `gcb-engine`, `engine_ports` behind it) with

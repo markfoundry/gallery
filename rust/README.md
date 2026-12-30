@@ -33,7 +33,7 @@ pushed at most 1 MiB at a time, `open_chunk`, `plan_range` and `decrypt_range`, 
 verdicts, SigV4 at a given date and `presign_url`, the readers with typed verdicts (`parse_line`, `parse_segment` one call a segment, `parse_header`,
 `content_range_is`, `content_range_starts`, `is_object_url`), and the first four calls; one flat `FfiError`; and in
 `engine_ports` the engine's ports as foreign traits the host implements (`TransportPort`, `StorePort`, `LedgerPort`, ...), with
-`Cancel`, `RunGuard` and `run_idle`. No exported call takes a port yet, so the app cannot reach the engine: docs/RUST_WIRING.md),
+`Cancel`, `RunGuard` and `run_idle`. `engine_facade` exports the first part of the engine's facade over them (`EngineRepository`); the app does not call it yet: docs/RUST_WIRING.md),
 `bindgen` (UniFFI's generator at the same version) and `wasm` (`openObject` through wasm-bindgen; it opens, it never seals).
 
 - **Bindings:** Kotlin in `com.markfoundry.sealedbucket.ffi` (`ffi/uniffi.toml`), checked in under
