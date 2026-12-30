@@ -6,9 +6,11 @@ import com.markfoundry.gallery.backup.cloud.Destination
 import com.markfoundry.gallery.backup.cloud.Host
 import com.markfoundry.gallery.backup.cloud.SealedBucketInternal
 import com.markfoundry.gallery.backup.cloud.library.Link
+import com.markfoundry.gallery.net.BucketConsent
 import com.markfoundry.gallery.net.BucketTransport
 import com.markfoundry.sealedbucket.ffi.BackupControlPort
 import com.markfoundry.sealedbucket.ffi.EngineRepository
+import com.markfoundry.sealedbucket.ffi.EngineSetup
 import com.markfoundry.sealedbucket.ffi.LedgerPort
 import com.markfoundry.sealedbucket.ffi.LinkSourcePort
 import com.markfoundry.sealedbucket.ffi.RunNotesPort
@@ -32,6 +34,12 @@ object EngineHost {
         CoreLogPort(host.log),
         PlacesPortOf(destination),
     )
+
+    /**
+     * The setup of a destination over [repository]'s folders and network, under [consent]: the form's, for exactly the host and bucket
+     * typed in it, as Kotlin's `CloudSession.setup(context, consent)` takes it. Never the repository's saved consent.
+     */
+    fun setup(repository: EngineRepository, consent: BucketConsent): EngineSetup = repository.setup(ConsentPortOf(consent))
 
     /** The phone's backup ledger as the engine's port. */
     fun ledger(ledger: BackupLedger, log: CoreLog): LedgerPort = LedgerPortOf(ledger, log)

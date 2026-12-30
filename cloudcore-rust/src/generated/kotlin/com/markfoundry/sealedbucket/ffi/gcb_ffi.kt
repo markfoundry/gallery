@@ -1746,7 +1746,7 @@ internal object UniffiLib {
     ): RustBuffer.ByValue
     external fun uniffi_gcb_ffi_fn_method_enginerepository_cannot_start(`ptr`: Long,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
-    external fun uniffi_gcb_ffi_fn_method_enginerepository_setup(`ptr`: Long,uniffi_out_err: Pointer, 
+    external fun uniffi_gcb_ffi_fn_method_enginerepository_setup(`ptr`: Long,`consent`: Long,uniffi_out_err: Pointer, 
     ): Long
     external fun uniffi_gcb_ffi_fn_method_enginerepository_stamp(`ptr`: Long,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
@@ -2338,7 +2338,7 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_gcb_ffi_checksum_method_enginerepository_cannot_start() and 0xFFFF) != 7302) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_gcb_ffi_checksum_method_enginerepository_setup() and 0xFFFF) != 63950) {
+    if ((lib.uniffi_gcb_ffi_checksum_method_enginerepository_setup() and 0xFFFF) != 23897) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_gcb_ffi_checksum_method_enginerepository_stamp() and 0xFFFF) != 47381) {
@@ -4608,9 +4608,11 @@ public interface EngineRepositoryInterface {
     fun `cannotStart`(): CloudWhy?
     
     /**
-     * The setup of a destination: attempts, each with its own doors and stop.
+     * The setup of a destination under `consent`: the form's, for exactly the host and bucket typed in it (Kotlin
+     * `CloudSession.setup(context, consent)`). Never the repository's saved consent, so a setup reaches no host the user has
+     * not typed in the form. Its attempts each have their own doors and stop.
      */
-    fun `setup`(): EngineSetup
+    fun `setup`(`consent`: ConsentPort): EngineSetup
     
     /**
      * The stamp the device's records of this key and place carry, or `None` when nothing could start.
@@ -4802,14 +4804,17 @@ open class EngineRepository: Disposable, AutoCloseable, EngineRepositoryInterfac
 
     
     /**
-     * The setup of a destination: attempts, each with its own doors and stop.
-     */override fun `setup`(): EngineSetup {
+     * The setup of a destination under `consent`: the form's, for exactly the host and bucket typed in it (Kotlin
+     * `CloudSession.setup(context, consent)`). Never the repository's saved consent, so a setup reaches no host the user has
+     * not typed in the form. Its attempts each have their own doors and stop.
+     */override fun `setup`(`consent`: ConsentPort): EngineSetup {
             return FfiConverterTypeEngineSetup.lift(
     callWithHandle {
     uniffiRustCall() { _status ->
     UniffiLib.uniffi_gcb_ffi_fn_method_enginerepository_setup(
         it,
-        _status)
+        
+        FfiConverterTypeConsentPort.lower(`consent`),_status)
 }
     }
     )

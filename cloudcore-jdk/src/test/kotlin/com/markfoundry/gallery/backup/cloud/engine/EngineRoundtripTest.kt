@@ -67,6 +67,8 @@ class EngineRoundtripTest {
     private val dir: File = Files.createTempDirectory("engine-roundtrip").toFile()
     private val to = Destination(HOST, server.bucket, PREFIX, server.region)
     private val targetId = "cloud:$HOST/${server.bucket}/$PREFIX"
+    /** The setup form's consent: for exactly the host and bucket typed in it. */
+    private val form = BucketConsent { host, bucket -> host == HOST && bucket == server.bucket }
     /** The header names the engine handed the transport, in lower case. */
     private val sentNames: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
 
@@ -81,7 +83,7 @@ class EngineRoundtripTest {
         val engine = engine()
         assertEquals(EngineWhy.NO_SECRETS, engine.cannotStart())
 
-        val attempt = checkNotNull(engine.setup().attempt(to.engine(), server.credentials.keyId, server.credentials.secret)) { "a door to the bucket" }
+        val attempt = checkNotNull(EngineHost.setup(engine, form).attempt(to.engine(), server.credentials.keyId, server.credentials.secret)) { "a door to the bucket" }
         assertEquals(SetupProbe.New, attempt.probe())
         val keys = attempt.newKeys()
         assertEquals(SetupCreated.Done, attempt.create(keys))
@@ -140,7 +142,7 @@ class EngineRoundtripTest {
     fun withdrawnConsentEndsTheRunBeforeAnyRequest() {
         var allowed = true
         val engine = engine(BucketConsent { _, _ -> allowed })
-        val attempt = checkNotNull(engine.setup().attempt(to.engine(), server.credentials.keyId, server.credentials.secret))
+        val attempt = checkNotNull(EngineHost.setup(engine, form).attempt(to.engine(), server.credentials.keyId, server.credentials.secret))
         val keys = attempt.newKeys()
         assertEquals(SetupCreated.Done, attempt.create(keys))
         attempt.keep(keys)
@@ -154,9 +156,25 @@ class EngineRoundtripTest {
     }
 
     @Test
+    fun aSetupAsksTheFormsConsentNeverTheRepositorysSaved() {
+        // Nothing is saved yet, so the saved consent allows nothing; the form allows its own place, and a setup reaches it.
+        val engine = engine(BucketConsent { _, _ -> false })
+        val attempt = checkNotNull(EngineHost.setup(engine, form).attempt(to.engine(), server.credentials.keyId, server.credentials.secret))
+        assertEquals(SetupProbe.New, attempt.probe())
+        attempt.cancel()
+        // A saved consent that allows every place does not let a setup reach one its form did not name.
+        val saved = engine(BucketConsent { _, _ -> true })
+        val before = server.requests.size
+        val elsewhere = BucketConsent { host, bucket -> host == HOST && bucket == "another-bucket" }
+        val refused = checkNotNull(EngineHost.setup(saved, elsewhere).attempt(to.engine(), server.credentials.keyId, server.credentials.secret))
+        assertTrue("${refused.probe()}", refused.probe() != SetupProbe.New)
+        assertEquals("nothing sent to a place the form did not name", before, server.requests.size)
+    }
+
+    @Test
     fun aLedgerThatCannotBeReadEndsTheRunWithAnErrorAndTheNextRunGoes() {
         val engine = engine()
-        val attempt = checkNotNull(engine.setup().attempt(to.engine(), server.credentials.keyId, server.credentials.secret))
+        val attempt = checkNotNull(EngineHost.setup(engine, form).attempt(to.engine(), server.credentials.keyId, server.credentials.secret))
         val keys = attempt.newKeys()
         assertEquals(SetupCreated.Done, attempt.create(keys))
         attempt.keep(keys)

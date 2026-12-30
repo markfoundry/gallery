@@ -102,6 +102,11 @@ Where "unchanged" cannot fully hold (each is an owner question, section 10):
 | `LibraryHost.savedCap: () -> Long` read at every write; `phone: () -> PhoneSide` lazy; `uriOf` | `saved_cap: u64` fixed per session; `phone` given at once; the phone's address through `SessionPhone::uri_of` | lazy `PhoneSidePort` wrapper (no change); `savedCap` read once per session (a new cap applies from the next session) or an ffi change; how Rust gets `uriOf` is UNVERIFIED |
 | `ShareDoors` gives a Kotlin `ShareDoor` | `ShareDoorsPort.openDoor(host)` gives a raw transport | same as `doors`: a transport-giving variant |
 | `RestoreQueue.state: StateFlow` | `RestoreJob` state read from a `Mutex` | Kotlin polls or the ffi adds a listener port (W3) |
+| `BucketSetup(Host(..., consent))`, the form's consent (`CloudSession.setup(context, consent)`) | the engine's setup asked the repository's `Host.consent` | **Decided and done (W1):** the setup's consent is its own argument, `EngineHost.setup(repository, consent)` (ffi `EngineRepository.setup(consent)`). Its doors and every request ask only that consent, never the saved `config().consents`, so a setup reaches no host the user has not typed in the form, even one consented before (`EngineRoundtripTest`) |
+
+`EngineWiringGuardTest` (app) pins the wiring: only its reviewed files name `EngineHost`, `EngineRepository` or `EngineSetup` (none
+yet), each `EngineHost.repository` is built over `{ JdkTransport() }` and over a `Host(...)` whose consent is
+`BucketConsent { host, bucket -> config().consents(host, bucket) }`. W2 adds `CloudStores.kt` to its list.
 
 ## 5. The run flag and the restore queue lock
 

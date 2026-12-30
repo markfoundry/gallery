@@ -69,7 +69,11 @@ impl From<Created> for SetupCreated {
 
 /// The kept state of one destination on this device, over the host's ports (the engine's `Repository`). Holds no key.
 #[cfg_attr(feature = "uniffi", derive(uniffi::Object))]
-pub struct EngineRepository(Arc<Repository>);
+pub struct EngineRepository {
+    repo: Arc<Repository>,
+    /// The repository's network, kept so a setup gets doors of its own that ask the setup's consent.
+    transports: Arc<dyn p::Transports>,
+}
 
 impl core::fmt::Debug for EngineRepository {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
@@ -116,7 +120,8 @@ impl EngineRepository {
     ) -> Arc<Self> {
         let clock: Arc<dyn p::Clock> = Arc::new(m::ForeignClock(clock));
         let consent: Arc<dyn p::Consent> = Arc::new(m::ForeignConsent(consent));
-        let doors = Arc::new(GatewayDoors { transports: Arc::new(m::ForeignTransports(transports)), consent: consent.clone(), clock: clock.clone() });
+        let transports: Arc<dyn p::Transports> = Arc::new(m::ForeignTransports(transports));
+        let doors = Arc::new(GatewayDoors { transports: transports.clone(), consent: consent.clone(), clock: clock.clone() });
         let host = Arc::new(Host {
             keep: Arc::new(m::ForeignStore(keep)),
             cache: Arc::new(m::ForeignStore(cache)),
@@ -127,22 +132,28 @@ impl EngineRepository {
             rng: Arc::new(OsRng),
             log: Arc::new(m::ForeignLog(log)),
         });
-        Arc::new(EngineRepository(Repository::new(host, Arc::new(m::ForeignPlaces(places)))))
+        Arc::new(EngineRepository { repo: Repository::new(host, Arc::new(m::ForeignPlaces(places))), transports })
     }
 
     /// Why nothing can start from what is saved, or `None`. No request is made.
     pub fn cannot_start(&self) -> Option<m::CloudWhy> {
-        self.0.cannot_start().map(Into::into)
+        self.repo.cannot_start().map(Into::into)
     }
 
     /// The stamp the device's records of this key and place carry, or `None` when nothing could start.
     pub fn stamp(&self) -> Option<String> {
-        self.0.stamp()
+        self.repo.stamp()
     }
 
-    /// The setup of a destination: attempts, each with its own doors and stop.
-    pub fn setup(&self) -> Arc<EngineSetup> {
-        Arc::new(EngineSetup(self.0.setup()))
+    /// The setup of a destination under `consent`: the form's, for exactly the host and bucket typed in it (Kotlin
+    /// `CloudSession.setup(context, consent)`). Never the repository's saved consent, so a setup reaches no host the user has
+    /// not typed in the form. Its attempts each have their own doors and stop.
+    pub fn setup(&self, consent: Arc<dyn m::ConsentPort>) -> Arc<EngineSetup> {
+        let consent: Arc<dyn p::Consent> = Arc::new(m::ForeignConsent(consent));
+        let h = &self.repo.host;
+        let doors = Arc::new(GatewayDoors { transports: self.transports.clone(), consent: consent.clone(), clock: h.clock.clone() });
+        let host = Host { keep: h.keep.clone(), cache: h.cache.clone(), wrap: h.wrap.clone(), doors, consent, clock: h.clock.clone(), rng: h.rng.clone(), log: h.log.clone() };
+        Arc::new(EngineSetup(BucketSetup::new(Arc::new(host))))
     }
 
     /// One whole backup run (the worker's single call): `None` when a run is going in this process, with nothing sent or
@@ -173,13 +184,13 @@ impl EngineRepository {
             notes: Arc::new(m::ForeignRunNotes(notes)),
         };
         let options = BackupOptions { uploads: u32::try_from(uploads).unwrap_or(0), skip_duplicates };
-        self.0.back_up(parts, options, cancel.engine()).map(Into::into)
+        self.repo.back_up(parts, options, cancel.engine()).map(Into::into)
     }
 
     /// The process's one run flag for a run of the host's own (an album's move, a drive run): `None` while a backup, a
     /// restore or another such run is inside. Never around `back_up`, which takes the flag itself.
     pub fn try_enter_run(&self) -> Option<Arc<m::RunGuard>> {
-        self.0.try_enter_run().map(m::RunGuard::of)
+        self.repo.try_enter_run().map(m::RunGuard::of)
     }
 }
 
