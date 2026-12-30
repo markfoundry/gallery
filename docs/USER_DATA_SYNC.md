@@ -1,6 +1,7 @@
 # The user's own data in the bucket
 
-Written 30 Dec 2026, revised 31 Dec 2026 after the design review (its findings B1 to B7 are answered in section 15) and after the owner
+Written 30 Dec 2026, revised twice on 31 Dec 2026: after the design review (its findings B1 to B7 are answered in section 15) and after
+the review of slice 0 (the limits of 2.3, and the holes it found in sections 3 and 5 to 7), and after the owner
 approved "Move to cloud" ([MOVE_TO_CLOUD.md](MOVE_TO_CLOUD.md), on a branch of its own). **Built so far: slice 0 only**, the format layer
 of section 2: kind 6 in every port's table, the reader's limits, the health value of `u/`, sealed vectors and the proof that today's readers
 do not see `u/`. **No record is written or read by the app, and there is no screen for it.** Sections 3 to 11 are still a proposal; section
@@ -50,14 +51,15 @@ own, never sealed with `M`), and the recovery code (it is never put under `u/`, 
 | Kotlin | `CloudFormat.KIND_USER_DATA`, `userdata/UserDataSeal.kt` | the kind; `seal`, `open`, the name rule and the limits below; `UserDataHealth`; `UserDataLook.plan` (a listing sorted into fetch and leave, no request) |
 | The oracle (the frozen JCA copy) | its `CloudFormat` | the one row; `OracleCopyTest` undoes exactly that row before it compares the copy with the trunk blob, so nothing else can ride along |
 | JS | `js/lib/container.js` | `KIND.USER_DATA`, exponent 16 |
-| Swift | `Container.swift` | `kindUserData` |
+| Swift | `Container.swift` | `kindUserData`, a name only: Swift has no table of kinds (any kind but 1 has exponent 16) |
 
-Before this, every port answered "another kind of object" for kind 6 (class C6 of FORMAT.md section 5). C6 now starts at kind 7; the parsers
+Before this, Rust, Kotlin and JS answered "another kind of object" for kind 6 (class C6 of FORMAT.md section 5). Swift never did: it has no
+table, gives every kind but 1 the exponent 16, and refuses an object only when the kind byte is not the one its caller expects. C6 now starts at kind 7; the parsers
 differential pins both sides (a kind 6 header opens as kind 6 in all three readers, as any other kind in none).
 
 ### 2.1 What every existing reader does with it
 
-The review confirmed this table for the Kotlin readers of R18 to R22, the Swift core, the JS viewer, the Rust core, `b2-check` and the purge.
+The review confirmed this table for the Kotlin readers of main and of the release branches that exist (`rel/r18` to `rel/r21`), the Swift core, the JS viewer, the Rust core, `b2-check` and the purge.
 Slice 0 turns it into a test (section 2.4).
 
 | Reader | What it lists or opens | So `u/` is |
@@ -83,7 +85,8 @@ lower-case hex characters, so they are strays to it). **Proposed for slice 1:** 
 
 ### 2.3 The reader's limits and the health of `u/`
 
-All checked **before anything is fetched or opened** (`UserDataLook.plan`, `UserDataSeal.open`):
+All checked **before anything is fetched or opened** (`UserDataLook.look` for a paged listing, `plan` for a list in hand, `fetch`,
+`UserDataSeal.open`). A reader of `u/` never uses `listAll`. Nothing calls these yet; slice 3's reader inherits them.
 
 | Limit | Value | Past it |
 |---|---|---|
@@ -91,6 +94,9 @@ All checked **before anything is fetched or opened** (`UserDataLook.plan`, `User
 | A listed length the format cannot make | | never fetched (`unreadable`) |
 | A name that is not 32 lower-case hex | | a stray: left alone, never fetched, not counted against the read |
 | Batches taken from one listing | 10,000 | the rest are not looked at and the read says it was `cut` |
+| Names of any sort taken from one listing, strays counted | 20,000 | the listing stops there, `cut`: a folder filled with names that are no batch's cannot make a reader list for ever |
+| Listing requests of one read | 100, of 1,000 names each; only the 1,000 asked for are read from a page | `cut`; also at a token given before, or one over 1,024 characters |
+| Bytes read of one batch | the sealed length of 1 MiB, passed to the client as its limit (its own default is 64 MiB) | the read fails; the listing's length is not trusted |
 
 `UserDataHealth` (`unreadable`, `tooLong`, `strays`, `cut`) **is a value of its own: neither it nor `LibraryHealth` holds or extends the other**. Damage
 under `u/` says nothing about the list of photos: it never marks the library incomplete, never pauses a purge, never blocks Free up space.
@@ -136,6 +142,13 @@ bucket's object id (it changes when a file's modified time does).
 - **Move to cloud needs the hash first.** An item may be moved only when its entry has an `h256` that was checked against the phone's bytes
   in that run; an entry without one is hashed and re-entered first. That is a requirement on MOVE_TO_CLOUD.md, not a choice here.
 
+- **Two files with the same bytes are one item, on every phone.** A tag on one copy shows on the other, and removing it from one removes it
+  from both. Today's stores keep them apart (two MediaStore rows). This follows from the identity and is not a choice inside it; decision 3.
+- **A cloud-only item whose entry was rebuilt has no hash.** An entry rebuilt from an object's own metadata block carries no `h256`
+  (FORMAT.md section 5, `rb`), so nothing can be said about that item until its entry has one. The library-integrity work (branch
+  `feat/library-integrity`) rewrites rebuilt entries with their `h256` at the next backup run; until that run, such an item shows no records
+  and takes none.
+
 Folders (blurred folders, a folder album's choices) are named by their relative path, as today. They are not files and nothing above applies.
 
 ## 4. The records
@@ -172,7 +185,10 @@ has a member of the wrong type, or has an `at` outside section 5.2 is damage: co
   `at` wins; equal, the greater `dev`; equal again (one device, one millisecond), the greater `seq`, then the later line.
 - A set (a file's tags, an album's members) is one register per member: adding on one phone and removing on another are two writes of one
   register; two phones adding different tags both keep theirs.
-- **The merge is a pure function of the set of batches**: any order, any number of times, the same result. A batch uploaded twice changes nothing.
+- **The merge is a pure function of the set of batches and of the `LastModified` the bucket lists for each** (5.2): any order, any number
+  of times, the same result. A batch uploaded twice changes nothing. It is **not** a function of the batches' bytes alone: see 5.2 on a
+  bucket moved to another provider.
+- **A read that is not whole is not merged** (section 7): the merge is only ever applied to every batch the bucket lists.
 
 ### 5.2 `at` is bounded (B6)
 
@@ -186,7 +202,12 @@ has a member of the wrong type, or has an `at` outside section 5.2 is damage: co
   reach a value a JSON reader cannot hold.
 - `at` 0 is kept for seeded records (section 6.2). No edit is stamped 0.
 - What this trusts: the provider's `LastModified`. The provider can already withhold or delete any object; it gains the power to order two
-  conflicting edits made within a day of each other, and nothing else. A bucket copied to another provider gets later dates: caps only loosen.
+  conflicting edits made within a day of each other, and nothing else.
+- **A bucket moved to another provider.** Every object gets a new, later `LastModified`, so every cap loosens and a record that was capped
+  (written by a clock more than a day ahead) gets its written `at` back. Where such a record was one side of a conflict, the winner can
+  change after the move. Only capped records are affected. So that all phones still agree, **the cap always uses the `LastModified` of the
+  listing just read, never one kept in the cache**: after the move every phone computes the same new result at its next read. Not fixed
+  here: the result before and after the move can differ. Slice 1 names it as a case.
 
 ### 5.3 Tags and albums: `gone` and `to` are set once (B7)
 
@@ -200,6 +221,14 @@ has a member of the wrong type, or has an `at` outside section 5.2 is damage: co
   target stands, and a chain is followed to its end (a loop cannot form: a `to` always points at a smaller uid, and one that does not is
   damage). Names are compared only to decide whether to write an alias; **the merged state never depends on the current names**, so a later
   rename of either tag renames the one tag and cannot split it. Every phone that sees the pair writes the same line, so it is idempotent.
+- **When `gone` meets `to`: `gone` wins, and it does not spread.** Phone A deletes tag X while phone B, which still saw X live, joins its
+  own Y to it. Both lines are set once and neither can be taken back, so the rule must not depend on which was read first:
+  **an alias with a gone uid at either end is void, and `gone` never travels along an alias.** A gone uid's own links are ignored; the
+  uid at the other end stays a live tag of its own with its own links, name and colour. With `Y to X` and X gone (Y greater): Y stays,
+  B's links stay. With `X to Y` and X gone (Y smaller): X's links are ignored, Y stays. Nothing B's user made is lost because A deleted
+  a tag that only had the same name; A sees "Beach" again after the next read and can delete it again. **Deleting a joined tag is the
+  user's action on all of it: the app writes `gone` for the root and for every uid joined to it.** Slice 1 has these as named cases:
+  `gone-then-to`, `to-then-gone` in both uid orders (the same state whatever the order read), and `delete-of-a-joined-tag`.
 - Albums may share a name today and are never joined.
 
 ## 6. What writes a record
@@ -213,8 +242,12 @@ of an album, blur or unblur a folder, and the app's own save of changed bytes (s
 **No record is ever made by comparing a store with the bucket, and none by a store's own housekeeping.** `TagStore.reconcile` (which drops
 what belonged to files gone from the phone and Trash for 30 days), the albums' and dates' pruning, `SameFile` re-attachment after a restore,
 and Clear storage write nothing. So a phone that forgets something locally never turns that into a delete on every other phone; what it
-forgot is still in the bucket and is attached again when the file returns. A source test holds the rule: the outbox's append has a fixed
-list of callers, and no store's reconcile or prune is among them.
+forgot is still in the bucket and is attached again when the file returns.
+
+**Two writers are not a tap on a photo, and the list names them as such:** the seed of 6.2 (written once, after the user confirmed the
+preview) and the alias line of 5.3 (written by a reader that sees two live tags of one name; never a tombstone, never a `gone`). A source
+test holds the rule: the outbox's append has a fixed list of callers, each user action, the seed and the alias among them by name, and no
+store's reconcile or prune.
 
 ### 6.2 The first time on a phone that already has data (B2)
 
@@ -222,15 +255,23 @@ Turning the switch on does three things, in this order:
 
 1. Read `u/` and merge it.
 2. **Show a preview before anything is written or applied:** how many tags, albums, ratings, dates and choices the backup holds; how many
-   this phone would add; and each place where both have a different value for one thing, with the backup's value marked as the one that will
-   be kept. Cancel leaves both sides untouched and the switch off.
-3. On confirm: every local value **for which the bucket has no record at all** is written as a seed record with **`at` 0**. Nothing is
-   written for a register the bucket already has. Sets are united (a member only this phone has is seeded; a member the bucket has removed
-   stays removed). **A seed never writes a tombstone**: what this phone lacks is not a statement that it should be gone.
+   this phone would add; and each place where both have a different value for one thing. For those, **the user chooses: keep the backup's
+   (the default) or keep this phone's**, for all of them or kind by kind. A backup value that is itself only a seed (`at` 0, never edited
+   anywhere) is marked as such. Cancel leaves both sides untouched and the switch off.
+3. On confirm: every local value **for which the bucket has no record at all** is written as a seed record with **`at` 0**. Sets are
+   united (a member only this phone has is seeded; a member the bucket has removed stays removed). **A seed never writes a tombstone**:
+   what this phone lacks is not a statement that it should be gone. Where the user chose "keep this phone's", the phone's value is written
+   as an **ordinary edit stamped now**: it is the user's action, made on that screen, and it wins as any edit does.
 
 Since any real edit has an `at` above 0, a seed loses to every edit ever made anywhere, including one uploaded later by a phone that was
-offline. A near-empty tablet joining a bucket with years of choices can add what only it has and can overwrite nothing. Two phones seeding
-at once and differing: the greater `dev` stands, the same on both.
+offline. Two phones seeding at once and differing: the greater `dev` stands, the same on both.
+
+**What this does and does not protect (the order matters).** A near-empty tablet that joins a bucket which **already has records** can add
+what only it has and overwrites nothing unless its user picks "keep this phone's". But the first phone to turn the switch on makes the
+backup: if the tablet is first, its seeds are the backup's values, and when the phone with years of choices joins, every register both have
+shows in its preview as a difference with the backup's value as the default. The choice in step 2 is what keeps that from being a silent
+loss: the preview says how many differ and that the backup's side was never edited, and one tap keeps the phone's. Without that choice the
+rule would hold only when the rich phone goes first. Registers only the rich phone has are seeded either way.
 
 ## 7. Writing: when, how much
 
@@ -243,12 +284,27 @@ at once and differing: the greater `dev` stands, the same on both.
 - **Without a run for a day** and with the outbox not empty, the same work is queued under the backup's own network and charger rules.
 - **An outbox entry is cleared only after its batch's `PUT` and a `HEAD` of the right length.** A kill in between sends the same records
   again under a new name and a new `seq`: harmless.
-- **There are no bases and nothing is compacted (B5).** Every batch is a plain list of records and every reader reads every batch once
-  (cached, still sealed, in `no_backup/cloud-userdata/`). Nothing claims to stand for other batches, so there is nothing a reader has to
-  take on trust and nothing that is rewritten whole. The cost: a record is 110 to 170 bytes; a phone that edits on most days writes about
-  365 small objects a year; a new phone fetches them all once (one list request per 1,000, one `GET` each). The limit of 10,000 batches is
-  about 27 years of that for one phone, 9 for three. Shrinking history needs a `DELETE` under `u/`, which format 2 allows exactly one caller
-  of; it is left for a later slice and an owner decision (13).
+- **There are no bases (B5).** Every batch is a plain list of records and every reader reads every batch once (cached, still sealed, in
+  `no_backup/cloud-userdata/`). Nothing claims to stand for other batches, so there is nothing a reader has to take on trust. A record is
+  110 to 170 bytes; a new phone fetches every batch once (one list request per 1,000, one `GET` each).
+- **How soon the limit of 10,000 batches comes.** Every run that has an edit waiting writes at least one batch, so the count grows with
+  runs, not with days: at one such run a day, 27 years for one phone and 9 for three; at ten a day (a run after each new photo, with an
+  edit in between), under 3 years for one phone and under one for three. The first draft's "27 years" was the best case only.
+- **A cut read is not merged.** Past the limit a listing is cut, and which batches fall outside it would decide which edits and
+  tombstones are dropped; two phones could then disagree for good. So **a read whose health says `cut` applies nothing**: the phone keeps
+  the state of its last whole read, keeps its own edits in the outbox and on screen, uploads nothing more under `u/`, and says so
+  ("Too many changes are stored in the backup to read them all"). The same holds for a listing that fails part way. An unreadable or
+  too long batch does not stop the merge: it is one writer's batch, counted and said (section 12).
+- **Names in time order.** A writer names a batch with the upload time in the first 6 bytes (seconds by the bucket's clock, big-endian)
+  and 10 random bytes. The provider already sees that time as `LastModified`, so the name tells it nothing new, and the listing is then in
+  upload order: what a cut leaves out is always the newest batches, the same on every phone, not a random set. The vectors' names are
+  not made this way and need not be: a reader takes any 32 hex characters.
+- **The plan for staying under the limit (not built, decision 13).** At 5,000 batches the Backup page says the history should be tidied.
+  Tidying is one phone, after a whole read: it writes the merged state as ordinary batches (every winning record with its effective `at`,
+  every `gone` and `to`), checks each with a `HEAD`, then erases exactly the batches it had read, by name. Nothing stands for something
+  else that is still there, so there is still nothing to take on trust; a batch another phone uploads meanwhile is not among those erased;
+  a phone that had the erased batches cached merges the new ones to the same state. It needs the first `DELETE` under `u/`, and format 2
+  allows exactly one caller of the erase request, so it is its own slice and its own owner decision.
 
 ## 8. Reading, and what a new phone restores
 
@@ -311,43 +367,46 @@ that has them.
 | The outbox is lost (`pm clear`) | Edits made since the last upload are lost. Everything uploaded comes back |
 | Two phones edit one thing offline | The later effective `at` wins; the other value is gone |
 | A phone with a clock far ahead | Wins conflicts made within a day of its upload, no longer (5.2) |
-| A near-empty phone joins | It can add; it cannot overwrite or delete (6.2) |
+| A near-empty phone joins a backup that has records | It can add; it overwrites only what its user chooses in the preview; it cannot delete (6.2) |
+| A near-empty phone turns the switch on first | Its seeds are the backup's values; the next phone's preview shows each difference and offers to keep its own (6.2) |
+| A tag is deleted on one phone and joined to on another | `gone` wins and does not spread (5.3) |
+| The bucket is moved to another provider | Caps loosen; a conflict one side of which was capped can change its winner, the same on every phone (5.2) |
 | A phone prunes rows for files it no longer has | Nothing is written. The bucket still has them (6.1) |
 | A reader of a newer record format | Skips batches with `ud` above 1, keeps unknown kinds and fields, says that part is newer |
 | An old phone on the same bucket | Reads and writes photos as before; nothing it does touches `u/` (2.4) |
 | The recovery code is lost | Nothing here helps: the user data is sealed with `M` like everything else |
 | A file changed by another app | Its records stay on the old bytes; the phone that had them keeps showing its own (section 3) |
-| More than 10,000 batches | The read is `cut` and says so |
+| More than 10,000 batches, or 20,000 names of any sort under `u/` | The read is `cut`, says so, and **applies nothing**; the phone keeps its last whole state and stops uploading under `u/` (section 7) |
 
 ## 13. Slices and tests
 
 | Slice | What | Its tests |
 |---|---|---|
 | 0 (built) | Section 2 | Kind 6 seals and opens in Kotlin, the oracle, Rust, JS, Swift; refusals; the limits; the vectors; the health types apart; the parsers differential; the proof of 2.4 |
-| 1 | Records and merge, no app: line verdicts, the merge, the `at` cap, `gone`, `to`, plaintext vectors in every port | The merge as a property test (any order, any duplication, one state); each of B2, B3, B6, B7 as a named case |
+| 1 | Records and merge, no app: line verdicts, the merge, the `at` cap, `gone`, `to`, plaintext vectors in every port | The merge as a property test (any order, any duplication, one state); each of B2, B3, B6, B7 as a named case; `gone` meeting `to` in both uid orders and both read orders; a cut read applies nothing; a moved bucket (later `LastModified` on every batch) |
 | 2 | The phone's tables keyed by item (section 9), with the switch still absent | Each store through a move to the cloud and back; the prunes skip cloud-only rows |
 | 3 | The outbox, the writer, the reader, the cache | `PUT`, `HEAD`, clear, a kill at each step; the whole outbox in one run; no request when nothing waits; the fixed list of callers (6.1) |
 | 4 | The switch, the preview, the Backup page's line | The drill of REBUILD_DRILL.md extended: `pm clear`, the code, and the stores hold what they held; a second install as a second phone |
 
 ## 14. For the owner to decide
 
-Each with the recommended default. Slice 1 needs 3, 6, 7, 8, 9, 10; slice 2 needs 4, 5; the rest can wait for slice 3 or 4.
+Each with the recommended default. Slice 1 needs 3, 6, 7, 8, 9, 10 and the limit rules of 13; slice 2 needs 4, 5; the rest can wait for slice 3 or 4.
 
 | # | Decision | Recommended |
 |---|---|---|
-| 1 | The name and kind: `u/`, kind 6, no `gcb` change; `u` refused as a folder part for new setups only | As built |
+| 1 | The name and kind: `u/`, kind 6, no `gcb` change; `u` refused as a folder part for new setups only | `u/`, kind 6 and no `gcb` change are built. The folder-part refusal is only proposed (slice 1): yes |
 | 2 | Scope of the first version: the list of section 1, with the out list as the review set it | Confirm |
-| 3 | A file whose bytes change: the app's own edits and conversions carry the tags, rating, label, date and albums to the new bytes; a change by another app does not | Yes. The alternative (follow the MediaStore row) cannot work for a cloud-only item |
+| 3 | A file whose bytes change: the app's own edits and conversions carry the tags, rating, label, date and albums to the new bytes; a change by another app does not. Two files with the same bytes are one item everywhere | Yes. The alternative (follow the MediaStore row) cannot work for a cloud-only item |
 | 4 | A tagged file that was never backed up is hashed (read once) at the next run so its record can be written | Yes |
 | 5 | Move to cloud re-keys the phone's rows to the item's hash and refuses an item that has no checked hash; done even with the switch off | Yes |
-| 6 | First use on a phone with data: a preview, then only what the backup lacks is added, at `at` 0; the backup's values stand; no deletes | Yes |
+| 6 | First use on a phone with data: a preview, then what the backup lacks is added at `at` 0 with no deletes; where both differ the user chooses, the backup's value by default | Yes, with the choice: without it the first phone to sync wins every difference |
 | 7 | Conflicts: the later edit wins silently, for every field | Yes for the first version; no conflict screen |
 | 8 | The clock cap: an edit counts as made no later than a day after the bucket received it | 1 day |
 | 9 | Deleting a tag or an album is for ever and everywhere; making it again makes a new one | Yes |
 | 10 | Two phones that each made a tag with one name: joined automatically and for good | Yes: the phone's store cannot hold two tags of one name |
 | 11 | What a phone cleans up by itself (rows of files gone 30 days) is never sent as a delete; the backup keeps them | Yes |
 | 12 | After "Delete from backup" erases an item: keep its records (small, sealed), or write tombstones | Keep in the first version |
-| 13 | History: every batch kept, nothing compacted, no `DELETE` under `u/`; a limit of 10,000 batches | Keep; revisit when a bucket passes 2,000 |
+| 13 | History: a limit of 10,000 batches, a cut read applies nothing, names in time order, a notice at 5,000; tidying (rewrite, then erase what was read) needs the first `DELETE` under `u/` | No erase in the first version; build tidying as its own slice before any bucket can reach 5,000 |
 | 14 | The switch is off by default with its own consent line; batches padded to 4 KiB | Off; pad |
 | 15 | Where trouble under `u/` is shown: a line of its own on the Backup page, never the library's "incomplete" warning, never a pause of the purge or Free up space | Yes |
 
@@ -357,18 +416,18 @@ Each with the recommended default. Slice 1 needs 3, 6, 7, 8, 9, 10; slice 2 need
 |---|---|
 | The bucket side is safe; needs the table rows, C6, a health value of its own, the cache out of the segments' folder, additive vectors, a proof that can fail | Section 2, built |
 | B1 File identity is not transitive and does not survive move, convert, edit | Section 3: one value, the hash of the bytes; the app's own saves copy the values to the new bytes |
-| B2 First use lets a near-empty phone overwrite years of choices | 6.2: preview, seeds at `at` 0, only where the bucket has nothing, no tombstones |
-| B3 A store's own reconcile would become deletes everywhere | 6.1: records only at the call sites of user actions; a source test on the outbox's callers |
+| B2 First use lets a near-empty phone overwrite years of choices | 6.2: preview, seeds at `at` 0, only where the bucket has nothing, no tombstones; a choice to keep this phone's values, because the order phones join in is not controlled |
+| B3 A store's own reconcile would become deletes everywhere | 6.1: records only at the call sites of user actions, plus the seed and the alias line, each named; a source test on the outbox's callers |
 | B4 The write budget contradicts itself | Section 7: the whole outbox in one run, as many batches as needed |
-| B5 A base of several batches cannot be checked and grows | Section 7: no bases at all; the cost is stated; compaction deferred |
-| B6 `at` is unbounded | 5.2: capped by `LastModified` + 1 day; 2^53 - 2 and above refused |
-| B7 Tag merge and delete are unstable | 5.3: `gone` and `to` are set once and do not depend on current names |
+| B5 A base of several batches cannot be checked and grows | Section 7: no bases; a cut read applies nothing; names in time order; tidying planned as rewrite then erase |
+| B6 `at` is unbounded | 5.2: capped by the listing's `LastModified` + 1 day; 2^53 - 2 and above refused; what a move of the bucket does is stated |
+| B7 Tag merge and delete are unstable | 5.3: `gone` and `to` are set once and do not depend on current names; `gone` wins over `to` and does not spread |
 
 ## 16. What has not been checked
 
 - Sections 3 to 11 are a design. No record, merge, outbox or table change is built; every size and request count there is arithmetic.
 - The proof of 2.4 runs the Kotlin readers of this tree. The Swift and JS readers were read in the source (they list `o/`, `t/`, `x/` and
-  named objects) and open the kind 6 vectors, but were not run against a bucket holding `u/`. Released builds R18 to R22 were not run; the
+  named objects) and open the kind 6 vectors, but were not run against a bucket holding `u/`. Released builds (R18 to R21) were not run; the
   review read their sources.
 - Whether the provider's `LastModified` is as steady on every S3-compatible service as on B2 (5.2 leans on it).
 - The time to hash a large video at upload (decision 4) was not measured.

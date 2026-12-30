@@ -555,7 +555,7 @@ The target sits behind `BackupTarget` ([`BucketBackupTarget`](../kotlin/core/src
 (`WebFixturesTest`, `WebShareFixturesTest`, `VectorsTest`) and fail on when the code makes other bytes: a repository and a share as the bucket
 holds them, 14 SigV4 requests (the four AWS examples above, the fifth vector, three presigned ones, six of the app's own) and recovery codes with
 every verdict. The viewer, the share service, `sealed-bucket/tools/b2-check`, the iPhone core and the Rust crate read the same files. `sealed-bucket/tools/vectors/check.sh`
-(offline, about 20 seconds once the app is built) has Kotlin, Swift, JS and Rust (when `sealed-bucket/rust/` is in the tree) seal 7 objects with fresh salts,
+(offline, about 20 seconds once the app is built) has Kotlin, Swift, JS and Rust (when `sealed-bucket/rust/` is in the tree) seal 8 objects with fresh salts,
 open every other port's, refuse one changed byte and sign the 14 requests; it prints the matrix and exits 1 on any red cell. One divergence is
 known and left out of the vectors: a Vault code pasted with a line end is a mistyped code to the app and the iPhone, a Vault code to the viewer.
 
