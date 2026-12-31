@@ -22,10 +22,19 @@ enum class RemovalStep { QUEUED, MARKED }
 /**
  * One id of a request. [seen]: the winning tombstone the user saw (Erase now, put back): nothing is written over another. [wrote]: the tombstone this request
  * writes, **recorded before it is written**, so a request applied again after a kill knows its own line. [claimed]: a run has begun to put the id back (its
- * thumbnail may be written already). An id with [wrote] or [claimed] is no longer a cancel's to take out.
+ * thumbnail may be written already). An id with [wrote] or [claimed] is no longer a cancel's to take out. [holds]: a put back that was asked for while the
+ * item could still be put back: until it is written or cancelled this phone's purge leaves the id alone, and it is written however late it reaches the
+ * bucket, when its objects are still there.
  */
 @SealedBucketInternal
-class RemovalItem(val id: String, val seen: Tombstone?, var wrote: Tombstone? = null, var step: RemovalStep = RemovalStep.QUEUED, var claimed: Boolean = false)
+class RemovalItem(
+    val id: String,
+    val seen: Tombstone?,
+    var wrote: Tombstone? = null,
+    var step: RemovalStep = RemovalStep.QUEUED,
+    var claimed: Boolean = false,
+    val holds: Boolean = false,
+)
 
 @SealedBucketInternal
 class RemovalRow(val rowId: Long, val action: RemovalAction, val holdDays: Int, val askedAtMs: Long, val items: MutableList<RemovalItem>)
@@ -80,7 +89,7 @@ class RemovalQueue(private val file: File, private val keys: CloudKeys, stamp: S
             // An id that is not one is never carried on: nothing can be made of it but a name that is not an object's.
             if (!Purge.isId(id)) continue
             val step = RemovalStep.entries.firstOrNull { s -> s.name == it.optString("s") } ?: continue
-            items += RemovalItem(id, tombstoneOf(id, it.optJSONArray("seen")), tombstoneOf(id, it.optJSONArray("wrote")), step, it.optBoolean("c"))
+            items += RemovalItem(id, tombstoneOf(id, it.optJSONArray("seen")), tombstoneOf(id, it.optJSONArray("wrote")), step, it.optBoolean("c"), it.optBoolean("h"))
         }
         if (items.isEmpty()) return null
         return RemovalRow(o.getLong("id"), action, o.optInt("hold").coerceAtLeast(0), o.optLong("at"), items)
@@ -107,6 +116,7 @@ class RemovalQueue(private val file: File, private val keys: CloudKeys, stamp: S
                                     i.seen?.let { j.put("seen", json(it)) }
                                     i.wrote?.let { j.put("wrote", json(it)) }
                                     if (i.claimed) j.put("c", true)
+                                    if (i.holds) j.put("h", true)
                                 }
                             },
                         ),
@@ -144,14 +154,25 @@ class RemovalQueue(private val file: File, private val keys: CloudKeys, stamp: S
     /**
      * Saves a new request, every id [RemovalStep.QUEUED]. Durable before it returns. Its number is never one an earlier row had, also after the file was
      * cleared (an Undo kept on a screen can then only name its own request): later than every number given in this process, and not before [nowMs].
+     *
+     * **Null, and nothing saved, when one of the ids is in the queue already** ([asked]): two requests for one id in one run would both be judged
+     * against the same reading of the list, and the second would be lost with the wrong words. The first is cancelled, or applied, before another is taken.
      */
-    fun add(action: RemovalAction, holdDays: Int, items: List<RemovalItem>, nowMs: Long): RemovalRow = change { data ->
+    fun add(action: RemovalAction, holdDays: Int, items: List<RemovalItem>, nowMs: Long): RemovalRow? = change { data ->
+        val waiting = data.rows.flatMapTo(HashSet()) { r -> r.items.map { it.id } }
+        if (items.any { it.id in waiting }) return@change null
         val row = RemovalRow(maxOf(data.next, nowMs, lastRow.get() + 1), action, holdDays, nowMs, items.toMutableList())
         lastRow.set(row.rowId)
         data.next = row.rowId + 1
         data.rows += row
         data.changed = true
         row
+    }
+
+    /** Those of [ids] that a request in the queue names (queued, or marked and not settled yet). */
+    fun asked(ids: Collection<String>): Set<String> {
+        val waiting = rows().flatMapTo(HashSet()) { r -> r.items.map { it.id } }
+        return ids.filterTo(LinkedHashSet()) { it in waiting }
     }
 
     /**

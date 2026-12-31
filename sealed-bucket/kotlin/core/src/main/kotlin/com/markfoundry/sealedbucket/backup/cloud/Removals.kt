@@ -31,8 +31,11 @@ sealed interface Asked {
     /** Saved: [rowId] names it for a cancel. Nothing has reached the bucket. */
     data class Queued(val rowId: Long) : Asked
 
-    /** Nothing was saved: the destination cannot be used now, or the request is not one this writer takes. */
-    data class Refused(val why: CloudWhy?) : Asked
+    /**
+     * Nothing was saved: the destination cannot be used now, or the request is not one this writer takes. [alreadyAsked]: the ids a request that is
+     * still waiting names already ("N of these are still waiting for an earlier request"); the earlier one is cancelled, or applied by a run, first.
+     */
+    data class Refused(val why: CloudWhy?, val alreadyAsked: Set<String> = emptySet()) : Asked
 }
 
 /** How a run of the writer ended. */
@@ -127,6 +130,15 @@ class Removals(
     fun pending(): List<RemovalRow> = queue.rows()
 
     /**
+     * The ids with a put back that has not reached the bucket yet. A screen shows them as **waiting to be put back**, never as back in the backup: until
+     * a run has written the put back, any other device may still erase them when their time comes. This phone's own purge leaves them alone meanwhile.
+     */
+    fun pendingPutBacks(): Set<String> = putBacksIn(queue.rows())
+
+    private fun putBacksIn(rows: List<RemovalRow>): Set<String> =
+        rows.filter { it.action == RemovalAction.PUT_BACK }.flatMapTo(LinkedHashSet()) { r -> r.items.map { it.id } }
+
+    /**
      * Saves a request for [ids] and returns: **nothing reaches the bucket here**. [seen]: for Erase now and a put back, the winning tombstone of each id as the
      * user saw it; an id without one is refused. The one entry point of the screens (section 12.2, rule 1).
      */
@@ -139,9 +151,16 @@ class Removals(
             RemovalMode.PutBack -> RemovalAction.PUT_BACK to 0
         }
         if (action != RemovalAction.DELETE && distinct.any { seen[it]?.id != it }) return Asked.Refused(null)
-        val items = distinct.map { RemovalItem(it, if (action == RemovalAction.DELETE) null else seen.getValue(it)) }
+        // A put back asked for while the item could still be put back, by the clock a screen goes by (the bucket's when this process has seen it,
+        // the phone's otherwise), holds the id from then on.
+        val screenClock = s3.clock.nowMs() ?: phoneNow()
+        val items = distinct.map { id ->
+            val saw = if (action == RemovalAction.DELETE) null else seen.getValue(id)
+            RemovalItem(id, saw, holds = action == RemovalAction.PUT_BACK && RemovalRules.inTime(saw!!, screenClock, RemovalRules.PUT_BACK_MARGIN_MS))
+        }
         return try {
-            Asked.Queued(queue.add(action, hold, items, phoneNow()).rowId)
+            val row = queue.add(action, hold, items, phoneNow()) ?: return Asked.Refused(null, queue.asked(distinct))
+            Asked.Queued(row.rowId)
         } catch (_: IOException) {
             Asked.Refused(null)
         }
@@ -285,7 +304,9 @@ class Removals(
                             is Written.Entry -> error("a delete writes no entry")
                         }
                     }
-                    RemovalAction.PUT_BACK -> when (val w = RemovalRules.putBack(x, clock, item.seen, kept(item))) {
+                    // A put back that has held the id since it was asked for is written however late, as one of an id the purge kept is: the look
+                    // at its two objects below, and the one after its entry, say whether another device erased it meanwhile.
+                    RemovalAction.PUT_BACK -> when (val w = RemovalRules.putBack(x, clock, item.seen, kept(item) || item.holds, RemovalRules.PUT_BACK_MARGIN_MS)) {
                         // Taken before its thumbnail is written, as a delete is before its line.
                         is Written.Entry -> if (queue.claim(row.rowId, item.id, null)) {
                             when (val made = putBack(item.id, w.entry)) {
@@ -356,7 +377,9 @@ class Removals(
         if (purge) {
             val purgeClock = s3.clock.nowMs()?.let { minOf(it, phoneNow()) }
             val bucket = BucketPurge(s3)
-            val already = records.erased()
+            // Nothing is asked about what is gone, and nothing is erased of an id with a put back in the queue: one that waits (the bucket did not
+            // answer for it), and one this run just found too late or erased elsewhere, which the user is told of before a later run erases it.
+            val already = records.erased() + putBacksIn(rows) + putBacksIn(queue.rows())
             if (purgeClock != null && view.purgeable(purgeClock).count { it !in already } > PER_ID_AT_MOST) bucket.preload()
             val result = Purge.run(purgeClock, marker?.let(RustReaders::readMarker), view, read.segmentsAt, bucket, already, records.cannotErase(keyId), stop)
             tally.purge = result
