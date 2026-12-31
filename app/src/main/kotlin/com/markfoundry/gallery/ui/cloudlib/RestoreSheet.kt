@@ -44,6 +44,7 @@ import com.markfoundry.gallery.ui.components.dot.DotHeading
 import com.markfoundry.gallery.ui.components.dot.ModalBottomSheet
 import com.markfoundry.gallery.ui.components.dot.Switch
 import com.markfoundry.gallery.ui.components.dot.dotCase
+import com.markfoundry.gallery.ui.freeup.DetailsRow
 import com.markfoundry.gallery.ui.theme.Spacing
 import java.util.Locale
 import kotlinx.coroutines.CoroutineScope
@@ -56,8 +57,9 @@ import kotlinx.coroutines.withContext
 data class SheetRefusal(val text: String, val canStop: Boolean)
 
 /**
- * What the restore sheet says for a [RestoreCheck] (design 1 C): the title with the sizes, the plain facts, every refusal with the button off, and
- * (only when Restore can start) the mobile data switch with the rule about the network.
+ * What the restore sheet says for a [RestoreCheck] (design 1 C): the title with the sizes, the few [facts] that decide the tap, every refusal with
+ * the button off, and (only when Restore can start) the mobile data switch with the rule about the network. The longer promises (where the files
+ * go, what is left out, that nothing changes) are [details], behind one row.
  */
 data class RestoreSheetPage(
     val title: String,
@@ -67,6 +69,7 @@ data class RestoreSheetPage(
     val mobileData: String?,
     val footnotes: List<String>,
     val canRestore: Boolean,
+    val details: List<String> = emptyList(),
 ) {
     companion object {
         fun of(check: RestoreCheck, locale: Locale = Locale.getDefault()): RestoreSheetPage {
@@ -75,15 +78,14 @@ data class RestoreSheetPage(
             val title = RestoreText.title(check.photos, check.videos, check.bytes, locale)
             if (check.alreadyHere >= check.count) return RestoreSheetPage(title, listOf(RestoreText.ALL_HERE), refusals, null, emptyList(), canRestore = false)
             val facts = buildList {
-                add(RestoreText.WHERE)
-                add(RestoreText.LEFT_OUT)
+                add(RestoreText.IN_SHORT)
                 if (check.alreadyHere > 0) add(RestoreText.alreadyHereOfChosen(check.alreadyHere, locale))
-                add(RestoreText.NOTHING_REPLACED)
                 // The room line is the refusal itself when there is not enough.
                 if (RestoreRefusal.NO_ROOM !in check.refusals) add(RestoreText.needs(check.bytes, check.freeBytes, locale))
             }
             val go = check.allowed
-            return RestoreSheetPage(title, facts, refusals, if (go) RestoreText.mobileData(check.bytes, locale) else null, if (go) listOf(RestoreText.NETWORK_RULE, RestoreText.KEEP_OPEN) else emptyList(), go)
+            val details = listOfNotNull(RestoreText.WHERE, RestoreText.LEFT_OUT, RestoreText.NOTHING_REPLACED, RestoreText.KEEP_OPEN.takeIf { go })
+            return RestoreSheetPage(title, facts, refusals, if (go) RestoreText.mobileData(check.bytes, locale) else null, if (go) listOf(RestoreText.NETWORK_RULE) else emptyList(), go, details)
         }
     }
 }
@@ -171,6 +173,7 @@ fun RestoreSheet(restore: RestoreQueue, ids: List<String>, onDismiss: () -> Unit
                         }
                     }
                     for (note in p.footnotes) Text(note, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    if (p.details.isNotEmpty()) DetailsRow(RestoreText.MORE_DETAILS, p.details)
                 }
             }
             // Outside the scrolled facts, beside the button: at a large font the end of the facts is off screen, and the tap must show its answer.

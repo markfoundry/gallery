@@ -1,14 +1,25 @@
 package com.markfoundry.gallery.ui.cloudlib
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.core.VisibilityThreshold
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.CloudDownload
@@ -40,12 +51,18 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.CustomAccessibilityAction
-import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.window.SecureFlagPolicy
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleStartEffect
@@ -62,8 +79,10 @@ import com.markfoundry.gallery.settings.AppSettings
 import com.markfoundry.gallery.settings.SortKey
 import com.markfoundry.gallery.ui.albums.BarOrSelection
 import com.markfoundry.gallery.ui.albums.PushedTopBar
+import com.markfoundry.gallery.ui.components.BANNER_INLINE_MAX
 import com.markfoundry.gallery.ui.components.Banner
 import com.markfoundry.gallery.ui.components.BannerAction
+import com.markfoundry.gallery.ui.components.BannerTone
 import com.markfoundry.gallery.ui.components.BarToolbar
 import com.markfoundry.gallery.ui.components.EmptyState
 import com.markfoundry.gallery.ui.components.EmptyTone
@@ -80,6 +99,8 @@ import com.markfoundry.gallery.ui.components.dot.LinearProgressIndicator
 import com.markfoundry.gallery.ui.components.dot.ModalBottomSheet
 import com.markfoundry.gallery.ui.components.dot.dotCase
 import com.markfoundry.gallery.ui.components.rememberSelectionState
+import com.markfoundry.gallery.ui.theme.HeaderSizes
+import com.markfoundry.gallery.ui.theme.LocalMotion
 import com.markfoundry.gallery.ui.theme.Spacing
 import com.markfoundry.gallery.vault.android.VaultSecureWindow
 
@@ -164,6 +185,8 @@ fun CloudLibraryScreen(
     var sending by remember { mutableStateOf<SendChoice?>(null) }
     val restoreState by restore.state.collectAsStateWithLifecycle()
     val cardShown = restoreState.status != RestoreStatus.IDLE
+    val locale = LocalConfiguration.current.locales[0]
+    val cardWarns = remember(restoreState.status, restoreState.failedCount) { RestoreCardPage.of(restoreState, locale)?.tone == BannerTone.WARNING }
     val card: @Composable () -> Unit = {
         RestoreCard(restore, onShowFailed = { controller.choose(LibraryFilter.NOT_RESTORED) }, onOpenBackup = nav.openBackup)
     }
@@ -197,6 +220,7 @@ fun CloudLibraryScreen(
     val clearance = LocalBarClearance.current
     val scroll = TopAppBarDefaults.pinnedScrollBehavior()
     val largeText = LocalDensity.current.fontScale >= LARGE_TEXT
+    val motion = LocalMotion.current
 
     val restoreKey = remember { Any() }
     BarToolbar(restoreKey, visible = selecting) {
@@ -238,18 +262,23 @@ fun CloudLibraryScreen(
                     val canSelect = page.selectEnabled && tiles.items.isNotEmpty()
                     // At large text the title would be cut by a second word in the bar, so Select moves into the menu.
                     if (page.kind == PageKind.GRID && !largeText) {
-                        TextButton(onClick = { selectMode = true }, enabled = canSelect) { Text(dotCase(CloudLibraryText.SELECT)) }
+                        // The same place leaves select mode again while nothing is chosen yet (a chosen tile brings the selection bar, with its own close).
+                        if (selectMode) {
+                            TextButton(onClick = { selectMode = false }) { Text(dotCase(CloudLibraryText.CANCEL)) }
+                        } else {
+                            TextButton(onClick = { selectMode = true }, enabled = canSelect) { Text(dotCase(CloudLibraryText.SELECT)) }
+                        }
                     }
                     Box {
                         ToolbarIconButton(ToolbarAction("More options", Icons.Outlined.MoreVert, { menu = true }))
                         DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
                             if (page.kind == PageKind.GRID && largeText) {
                                 DropdownMenuItem(
-                                    text = { Text(CloudLibraryText.SELECT) },
-                                    enabled = canSelect,
+                                    text = { Text(if (selectMode) CloudLibraryText.CANCEL_SELECT else CloudLibraryText.SELECT) },
+                                    enabled = selectMode || canSelect,
                                     onClick = {
                                         menu = false
-                                        selectMode = true
+                                        selectMode = !selectMode
                                     },
                                 )
                             }
@@ -260,26 +289,14 @@ fun CloudLibraryScreen(
                                     savedSheet = true
                                 },
                             )
-                            // Off, with its reason, while a restore is on its card: the restore reads the saved list.
-                            val clearOff = CloudLibraryText.clearSavedOff(restoreState.status)
-                            DropdownMenuItem(
-                                text = {
-                                    Column {
-                                        Text(CloudLibraryText.CLEAR_SAVED)
-                                        // The reason is read at full secondary contrast: the item's own text is drawn at the disabled alpha.
-                                        if (clearOff != null) Text(clearOff, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                    }
-                                },
-                                enabled = clearOff == null,
-                                onClick = {
-                                    menu = false
-                                    clearing = true
-                                },
-                            )
                         }
                     }
                 },
             )
+        }
+        // What is on screen, in one line, before anything else is said about it.
+        AnimatedVisibility(page.kind == PageKind.GRID && page.status != null, enter = fadeIn(motion.effects()) + expandVertically(motion.spatial(IntSize.VisibilityThreshold)), exit = fadeOut(motion.effectsFast()) + shrinkVertically(motion.spatial(IntSize.VisibilityThreshold))) {
+            page.status?.let { status -> StateLine(status, page.progress) { a -> controller.act(a, nav.openBackup) } }
         }
         // The card stays at the top, over every page: a restore goes on while the list is scrolled, and a message does not hide it.
         if (cardShown) Box(Modifier.padding(horizontal = Spacing.screenMargin, vertical = Spacing.s)) { card() }
@@ -293,23 +310,25 @@ fun CloudLibraryScreen(
                 }
             }
         }
-        if (selectMode && !selecting) {
+        AnimatedVisibility(selectMode && !selecting, enter = fadeIn(motion.effects()) + expandVertically(motion.spatial(IntSize.VisibilityThreshold)), exit = fadeOut(motion.effectsFast()) + shrinkVertically(motion.spatial(IntSize.VisibilityThreshold))) {
             Text(
                 CloudLibraryText.SELECT_HINT,
                 style = MaterialTheme.typography.bodyMedium,
                 color = scheme.onSurfaceVariant,
-                modifier = Modifier.padding(horizontal = Spacing.screenMargin, vertical = Spacing.s),
+                modifier = Modifier.padding(horizontal = Spacing.screenMargin, vertical = Spacing.s).semantics { liveRegion = LiveRegionMode.Polite },
             )
         }
-        Box(Modifier.weight(1f).fillMaxWidth()) {
-            when (page.kind) {
+        // The loader, a message and the tiles fade into each other; reduced motion makes it a cut.
+        Crossfade(page.kind, animationSpec = motion.effects(), label = "cloudLibraryPage", modifier = Modifier.weight(1f).fillMaxWidth()) { kind ->
+            when (kind) {
                 PageKind.WORKING -> EmptyState(
                     Icons.Outlined.CloudDownload,
-                    page.message?.title.orEmpty(),
+                    // The old page is drawn while it fades out: it keeps words then too.
+                    page.message?.title ?: CloudLibraryText.WORKING_TITLE,
                     tone = EmptyTone.WORKING,
                 ) {
                     val progress = page.progress
-                    if (progress != null) LinearProgressIndicator(progress = { progress }, modifier = Modifier.padding(top = Spacing.m).fillMaxWidth())
+                    if (progress != null) LinearProgressIndicator(progress = { progress }, modifier = Modifier.padding(top = Spacing.m).widthIn(max = HeaderSizes.emptyBodyMaxWidth).fillMaxWidth())
                 }
                 PageKind.MESSAGE -> {
                     val m = page.message
@@ -356,8 +375,7 @@ fun CloudLibraryScreen(
                                 Column(Modifier.padding(horizontal = Spacing.screenMargin, vertical = Spacing.s), verticalArrangement = Arrangement.spacedBy(Spacing.s)) {
                                     Banner(
                                         banner.text,
-                                        tone = banner.tone,
-                                        live = banner.live,
+                                        tone = CloudLibraryPage.bannerTone(banner.tone, cardWarns),
                                         actions = listOfNotNull(banner.action?.let { a -> BannerAction(a.label) { controller.act(a, nav.openBackup) } }),
                                     )
                                 }
@@ -373,18 +391,8 @@ fun CloudLibraryScreen(
                 }
             }
         }
-        Box(Modifier.fillMaxWidth().padding(bottom = clearance)) {
-            val footer = page.footer
-            if (footer != null) {
-                Text(
-                    footer,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = scheme.onSurfaceVariant,
-                    overflow = TextOverflow.Clip,
-                    modifier = Modifier.padding(horizontal = Spacing.screenMargin, vertical = Spacing.s),
-                )
-            }
-        }
+        // The tiles end over the selection bar, not under it.
+        Spacer(Modifier.height(clearance))
     }
 
     info?.let { (id, wasPrivate) ->
@@ -447,7 +455,7 @@ fun CloudLibraryScreen(
     if (savedSheet) {
         SavedCopiesSheet(
             clearOff = CloudLibraryText.clearSavedOff(restoreState.status),
-            // The same Clear as the menu's, with its question.
+            // Clear asks first, in the library's own words.
             onClear = {
                 savedSheet = false
                 clearing = true
@@ -475,6 +483,38 @@ fun CloudLibraryScreen(
             dismissButton = { TextButton(onClick = { clearing = false }) { Text(dotCase(CloudLibraryText.CANCEL)) } },
         )
     }
+}
+
+/**
+ * The state line: one sentence that says what is on screen, with at most one button. A short label sits beside the words, a long one under them
+ * (the rule of [Banner]), so at a large font neither is squeezed. While [status] is live the bar under it shows how far the read is.
+ */
+@Composable
+private fun StateLine(status: PageStatus, progress: Float?, onAction: (PageAction) -> Unit) {
+    val scheme = MaterialTheme.colorScheme
+    val action = status.action
+    val inline = action != null && action.label.length <= BANNER_INLINE_MAX
+    Column(Modifier.fillMaxWidth().padding(start = Spacing.screenMargin, end = if (inline) Spacing.xs else Spacing.screenMargin)) {
+        Row(Modifier.fillMaxWidth().heightIn(min = if (inline) Spacing.touchTarget else Spacing.xl), verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                status.text,
+                style = MaterialTheme.typography.bodyMedium,
+                color = if (status.warn) scheme.error else scheme.onSurfaceVariant,
+                modifier = Modifier.weight(1f).padding(vertical = Spacing.xs).semantics { liveRegion = LiveRegionMode.Polite },
+            )
+            if (action != null && inline) StateAction(action, onAction)
+        }
+        if (action != null && !inline) Box(Modifier.align(Alignment.End)) { StateAction(action, onAction) }
+        if (status.live) {
+            val bar = Modifier.fillMaxWidth().padding(bottom = Spacing.xs).clearAndSetSemantics {}
+            if (progress != null) LinearProgressIndicator(progress = { progress }, modifier = bar) else LinearProgressIndicator(modifier = bar)
+        }
+    }
+}
+
+@Composable
+private fun StateAction(action: PageAction, onAction: (PageAction) -> Unit) {
+    TextButton(onClick = { onAction(action) }, modifier = Modifier.heightIn(min = Spacing.touchTarget)) { Text(dotCase(action.label)) }
 }
 
 /**

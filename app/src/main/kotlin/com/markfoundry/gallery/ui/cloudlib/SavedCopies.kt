@@ -8,8 +8,10 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -28,9 +30,9 @@ import com.markfoundry.gallery.backup.cloud.CloudSession
 import com.markfoundry.gallery.backup.cloud.library.CloudCaches
 import com.markfoundry.gallery.domain.SizeFormat
 import com.markfoundry.gallery.ui.components.dot.DotHeading
-import com.markfoundry.gallery.ui.components.dot.FilledTonalButton
 import com.markfoundry.gallery.ui.components.dot.ModalBottomSheet
 import com.markfoundry.gallery.ui.components.dot.dotCase
+import com.markfoundry.gallery.ui.freeup.DetailsRow
 import com.markfoundry.gallery.ui.settings.SegmentedChoice
 import com.markfoundry.gallery.ui.theme.LocalUiStyle
 import com.markfoundry.gallery.ui.theme.Spacing
@@ -54,6 +56,10 @@ object SavedCopiesText {
      * runs in the background, so one past its time goes when the app next starts or comes to the front ([ForegroundSweep]), or at a visit or an open.
      */
     const val KEPT = "Kept encrypted for 24 hours after you last opened them (7 days for photos and videos taken in the last week), and removed by the next time you open the app after that."
+
+    /** The one line the sheet shows of [KEPT]; the whole sentence is behind [KEPT_DETAILS]. */
+    const val KEPT_SHORT = "Kept for 24 hours after you last open them, 7 days for recent ones."
+    const val KEPT_DETAILS = "How long they are kept"
 
     /** "3 items, 1.2 MB saved on this phone"; [NONE] when nothing is. */
     fun summary(saved: SavedCounts, locale: Locale = Locale.getDefault()): String =
@@ -126,7 +132,8 @@ fun SavedCopiesSheet(clearOff: String?, onClear: () -> Unit, onDismiss: () -> Un
                 style = MaterialTheme.typography.bodyLarge,
                 modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
             )
-            Text(SavedCopiesText.KEPT, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(SavedCopiesText.KEPT_SHORT, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            DetailsRow(SavedCopiesText.KEPT_DETAILS, listOf(SavedCopiesText.KEPT))
             Text(dotCase(SavedCopiesText.LIMIT), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
             SegmentedChoice(
                 labels = SavedCopiesText.capLabels(locale),
@@ -142,12 +149,14 @@ fun SavedCopiesSheet(clearOff: String?, onClear: () -> Unit, onDismiss: () -> Un
                 enabled = now != null,
                 description = SavedCopiesText.LIMIT,
             )
-            FilledTonalButton(
+            // It removes something, so it is outlined in the error colour, not filled; it asks before it does.
+            OutlinedButton(
                 onClick = onClear,
                 enabled = clearOff == null,
+                colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error),
                 modifier = Modifier.fillMaxWidth().heightIn(min = Spacing.touchTarget),
             ) { Text(dotCase(CloudLibraryText.CLEAR_SAVED)) }
-            // The reason is read at full secondary contrast, as the menu's is.
+            // The reason is read at full secondary contrast: a disabled button's own words are dimmed.
             if (clearOff != null) Text(clearOff, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }

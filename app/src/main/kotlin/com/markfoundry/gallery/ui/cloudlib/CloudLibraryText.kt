@@ -43,25 +43,26 @@ object CloudLibraryText {
 
     /** Items the bucket holds that no part of its list names: shown from their own records, and written into the list by the next backup. */
     fun repairing(count: Int, locale: Locale = Locale.getDefault()): String =
-        "${SizeFormat.count(count, locale)} ${if (count == 1) "item in your cloud is" else "items in your cloud are"} not in the list yet. " +
-            "${if (count == 1) "It is" else "They are"} shown here, and the next backup adds ${if (count == 1) "it" else "them"} to the list."
+        "${SizeFormat.items(count, locale)} ${if (count == 1) "is" else "are"} shown here, and the next backup adds ${if (count == 1) "it" else "them"} to the list."
 
     /** Items the bucket holds that could not be shown in this visit (their details could not be read, or there are more than one visit reads). */
     fun notShown(count: Int, locale: Locale = Locale.getDefault()): String =
         "${SizeFormat.count(count, locale)} ${if (count == 1) "item in your cloud is" else "items in your cloud are"} not shown here yet. " +
-            "${if (count == 1) "It is" else "They are"} not gone. Try again to read more."
+            "${if (count == 1) "It is" else "They are"} not gone."
 
     /** The same, when another visit would read the same ones again (more than one look keeps, or no room to keep what was read): the backup's own check adds them. */
     fun notShownForNow(count: Int, locale: Locale = Locale.getDefault()): String =
         "${SizeFormat.count(count, locale)} ${if (count == 1) "item in your cloud is" else "items in your cloud are"} not shown here yet. " +
-            "${if (count == 1) "It is" else "They are"} not gone. The next backups add ${if (count == 1) "it" else "them"} to the list."
+            "${if (count == 1) "It is" else "They are"} not gone, and the next backups add ${if (count == 1) "it" else "them"}."
 
-    const val WORKING_TITLE = "Reading the cloud backup's list"
+    /** The first read, with no saved list to show: the bar under it says how far it is. */
+    const val WORKING_TITLE = "Loading your cloud photos"
     const val USE_MOBILE_DATA = "Use mobile data this time"
     const val OPEN_BACKUP = "Open Back up"
     const val TRY_AGAIN = "Try again"
     const val SHOW_ALL = "Show all"
     const val CANCEL = "Cancel"
+    const val CANCEL_SELECT = "Stop selecting"
     const val ACTION_RESTORE = "Restore"
     const val ACTION_INFO = "Info"
 
@@ -92,18 +93,11 @@ object CloudLibraryText {
     const val PHONE_NOT_KNOWN_TITLE = "Not checked yet"
     const val PHONE_NOT_KNOWN_BODY = "Which items are on this phone is not known yet."
 
-    const val KEY_OBJECT_MISSING = "Your cloud's key file is missing. The list was read with this phone's key, and the next backup writes the key file again."
+    const val KEY_OBJECT_MISSING = "A key file is missing in your cloud. The next backup writes it again."
 
     /** The estimate of the first read when the engine has none: the list is a few megabytes for a library of thousands. */
     private const val LIST_ESTIMATE_UNKNOWN = "The list is some megabytes"
     private const val THUMB_ESTIMATE = "pictures about 30 KB each"
-
-    fun reading(done: Int, total: Int, locale: Locale = Locale.getDefault()): String =
-        if (total <= 0) WORKING_TITLE else "$WORKING_TITLE: ${SizeFormat.count(done, locale)} of ${SizeFormat.count(total, locale)} parts"
-
-    /** The banner while the saved list is shown and the bucket is looked at again: the counts when there are any (they are the part of the work that shows). */
-    fun checking(done: Int, total: Int, locale: Locale = Locale.getDefault()): String =
-        if (total <= 0) CHECKING_NEW else "$CHECKING_NEW: ${SizeFormat.count(done, locale)} of ${SizeFormat.count(total, locale)} parts"
 
     /** The sentences under the title "On mobile data" (a page with no list to show). */
     fun meteredBody(estimateBytes: Long, locale: Locale = Locale.getDefault()): String {
@@ -111,7 +105,7 @@ object CloudLibraryText {
         return "Nothing is loaded until you say so. $list, $THUMB_ESTIMATE."
     }
 
-    /** The banner over a saved list. */
+    /** The state line over a saved list. */
     fun metered(estimateBytes: Long, locale: Locale = Locale.getDefault()): String = "$METERED_TITLE. ${meteredBody(estimateBytes, locale)}"
 
     /**
@@ -141,33 +135,32 @@ object CloudLibraryText {
 
     /** The end of a banner over what is saved: when the list was saved, when that is known. */
     private fun savedOn(savedAtMs: Long, zone: ZoneId, locale: Locale): String =
-        if (savedAtMs > 0) " (the list as of ${dateTime(savedAtMs, zone, locale)})." else "."
+        if (savedAtMs > 0) " (as of ${dateTime(savedAtMs, zone, locale)})." else "."
 
     /** The check of the bucket could not be made, and the saved list is shown. */
     fun notFresh(savedAtMs: Long, zone: ZoneId = ZoneId.systemDefault(), locale: Locale = Locale.getDefault()): String =
         if (savedAtMs <= 0) "Could not check the cloud for new items. Showing the list saved on this phone." else "Could not check the cloud for new items. Showing the list saved on this phone on ${dateTime(savedAtMs, zone, locale)}."
 
-    fun unreadableParts(parts: Int, locale: Locale = Locale.getDefault()): String =
-        "Part of the list cannot be read (${SizeFormat.count(parts, locale)} ${if (parts == 1) "part" else "parts"}). Files it named may be missing here; they are not necessarily gone."
-
-    /** Part of the list cannot be read, but no part is unreadable by itself (gaps in the numbers, damaged lines): the same promise, without a count of parts. */
+    /** Part of the list cannot be read: said only while a file may be missing with it. How many parts is not said (it tells the user nothing). */
     const val INCOMPLETE_LIST = "Part of the list cannot be read. Files it named may be missing here; they are not necessarily gone."
 
     fun lost(count: Int, locale: Locale = Locale.getDefault()): String =
         "${SizeFormat.count(count, locale)} ${if (count == 1) "item is" else "items are"} missing in the cloud. ${if (count == 1) "It is" else "They are"} marked and cannot be restored."
 
-    fun partialAndLost(unreadable: Int, lostCount: Int, locale: Locale = Locale.getDefault()): String =
-        (if (unreadable > 0) unreadableParts(unreadable, locale) else INCOMPLETE_LIST) + " Also, ${lost(lostCount, locale).replaceFirstChar { it.lowercase() }}"
+    fun partialAndLost(lostCount: Int, locale: Locale = Locale.getDefault()): String =
+        "$INCOMPLETE_LIST Also, ${lost(lostCount, locale).replaceFirstChar { it.lowercase() }}"
 
-    /** "18,204 items, 96.1 GB in the bucket. List as of 14:02". */
-    fun footer(entryCount: Int, entryBytes: Long, savedAtMs: Long, zone: ZoneId = ZoneId.systemDefault(), locale: Locale = Locale.getDefault()): String {
-        val head = "${SizeFormat.items(entryCount, locale)}, ${SizeFormat.bytes(entryBytes, locale)} in the cloud."
-        return if (savedAtMs > 0) "$head List as of ${time(savedAtMs, zone, locale)}" else head
-    }
+    /** The state line of a whole list: "18,204 items in your cloud, 96.1 GB". */
+    fun inCloud(entryCount: Int, entryBytes: Long, locale: Locale = Locale.getDefault()): String =
+        "${SizeFormat.items(entryCount, locale)} in your cloud, ${SizeFormat.bytes(entryBytes, locale)}"
 
-    /** The footer while the list is not known to hold everything (the bucket is still being compared, or could not be): no total is claimed. */
-    fun footerSoFar(entryCount: Int, entryBytes: Long, locale: Locale = Locale.getDefault()): String =
-        "${SizeFormat.items(entryCount, locale)}, ${SizeFormat.bytes(entryBytes, locale)} listed so far."
+    /** The state line while the list is not known to hold everything (the cloud is still being compared, or could not be): no total is claimed. */
+    fun soFar(entryCount: Int, entryBytes: Long, locale: Locale = Locale.getDefault()): String =
+        "${SizeFormat.items(entryCount, locale)} so far, ${SizeFormat.bytes(entryBytes, locale)}"
+
+    /** The state line while the cloud's own files are compared with the list: what is being done, and what is there so far. */
+    fun checkingSoFar(entryCount: Int, entryBytes: Long, locale: Locale = Locale.getDefault()): String =
+        "$CHECKING_LIBRARY. ${soFar(entryCount, entryBytes, locale)}."
 
     /** The bottom bar's button: "Restore 12 (340 MB)". */
     fun restoreButton(count: Int, bytes: Long, locale: Locale = Locale.getDefault()): String =
@@ -197,7 +190,4 @@ object CloudLibraryText {
 
     fun dateTime(ms: Long, zone: ZoneId = ZoneId.systemDefault(), locale: Locale = Locale.getDefault()): String =
         DateTimeFormatter.ofPattern("d MMM, HH:mm", locale).format(Instant.ofEpochMilli(ms).atZone(zone))
-
-    fun time(ms: Long, zone: ZoneId = ZoneId.systemDefault(), locale: Locale = Locale.getDefault()): String =
-        DateTimeFormatter.ofPattern("HH:mm", locale).format(Instant.ofEpochMilli(ms).atZone(zone))
 }

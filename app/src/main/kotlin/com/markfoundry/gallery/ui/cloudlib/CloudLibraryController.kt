@@ -51,10 +51,16 @@ enum class PageAction(val label: String) {
     SHOW_ALL(CloudLibraryText.SHOW_ALL),
 }
 
-/** WORKING: the loader with its words; GRID: the tiles (with a [LibraryPage.banner] over them when there is one); MESSAGE: a state with a title and no tiles. */
+/** WORKING: the loader with its words; GRID: the tiles under the [LibraryPage.status] line (and a [LibraryPage.banner] when there is one); MESSAGE: a state with a title and no tiles. */
 enum class PageKind { WORKING, GRID, MESSAGE }
 
-data class PageBanner(val text: String, val tone: BannerTone, val live: Boolean = false, val action: PageAction? = null)
+/**
+ * The one line over the tiles that says what is on screen: how much is in the cloud, that it is being read or checked ([live]: TalkBack hears it and
+ * the bar under it moves), that it is offline, or that the cloud cannot be read now ([warn]). Its [action] is the one thing to do about it.
+ */
+data class PageStatus(val text: String, val live: Boolean = false, val warn: Boolean = false, val action: PageAction? = null)
+
+data class PageBanner(val text: String, val tone: BannerTone, val action: PageAction? = null)
 
 data class PageMessage(val title: String, val body: String?, val action: PageAction?, val error: Boolean = false)
 
@@ -65,9 +71,10 @@ data class LibraryPage(
     val rows: LibraryRows,
     val banner: PageBanner? = null,
     val message: PageMessage? = null,
-    /** WORKING only: how far the read is (0..1), or null when it has no count yet. */
+    /** GRID only: the state line over the tiles. */
+    val status: PageStatus? = null,
+    /** While reading: how far the read is (0..1), or null when it has no count yet. */
     val progress: Float? = null,
-    val footer: String? = null,
     /** Select, select-all and Restore wait until the list of this visit is complete. */
     val selectEnabled: Boolean = false,
     val showChips: Boolean = false,
@@ -75,19 +82,26 @@ data class LibraryPage(
 
 object CloudLibraryPage {
     /**
-     * [host] is the bucket's endpoint when the shell knows it ("Connections to <host> are off"). The most urgent banner shows, one at a time:
-     * the bucket's files being compared with the list, a part of the list that cannot be read (said only while a file may be missing with it),
+     * [host] is the bucket's endpoint when the shell knows it ("Connections to <host> are off"). What is on screen is the state line's (how much,
+     * reading, checking, offline, mobile data, a cloud that cannot be read now); what is wrong with the list is a banner, the most urgent one only:
+     * a part of the list that cannot be read (said only while a file may be missing with it),
      * items that are not shown, a comparison that could not be finished, a check that could not be made, items the list does not name yet,
      * then items the bucket lost, then the key file note.
      */
     fun of(state: LibraryState, host: String? = null, zone: ZoneId = ZoneId.systemDefault(), locale: Locale = Locale.getDefault()): LibraryPage = when (state) {
         LibraryState.Idle -> working(CloudLibraryText.WORKING_TITLE, null)
-        is LibraryState.Reading -> reading(state, locale)
+        is LibraryState.Reading -> reading(state)
         is LibraryState.Ready -> ready(state, zone, locale)
         is LibraryState.Offline -> offline(state, zone, locale)
         is LibraryState.NeedsMeteredOk -> metered(state, locale)
         is LibraryState.Refused -> refused(state, host, zone, locale)
     }
+
+    /**
+     * The tone the list's banner is drawn in: its own, unless the restore card over it is a warning already ([cardWarns]). One warning at a
+     * time takes the warning colours and the filled button; the second one is a quiet card with a text button.
+     */
+    fun bannerTone(tone: BannerTone, cardWarns: Boolean): BannerTone = if (cardWarns && tone == BannerTone.WARNING) BannerTone.NEUTRAL else tone
 
     /** Whether the bucket is being asked in [state] (the tiles may be fetched), or cannot be now (offline, mobile data not allowed, refused). */
     fun asks(state: LibraryState): Boolean = state !is LibraryState.Offline && state !is LibraryState.NeedsMeteredOk && state !is LibraryState.Refused
@@ -95,24 +109,24 @@ object CloudLibraryPage {
     private fun working(title: String, progress: Float?) =
         LibraryPage(PageKind.WORKING, LibraryRows.EMPTY, message = PageMessage(title, null, null), progress = progress)
 
-    private fun reading(s: LibraryState.Reading, locale: Locale): LibraryPage {
+    private fun reading(s: LibraryState.Reading): LibraryPage {
         val rows = s.rows
-        if (rows == null || rows.size == 0) {
-            val progress = if (s.total > 0) (s.done.toFloat() / s.total).coerceIn(0f, 1f) else null
-            return working(CloudLibraryText.reading(s.done, s.total, locale), progress)
-        }
+        // How far it is shows as the bar, not as numbers in the words.
+        val progress = if (s.total > 0) (s.done.toFloat() / s.total).coerceIn(0f, 1f) else null
+        if (rows == null || rows.size == 0) return working(CloudLibraryText.WORKING_TITLE, progress)
         // The saved list shows at once; a first read shows what has arrived. Either way the list is not complete yet: Select and Restore wait.
-        val text = if (s.savedAtMs > 0) CloudLibraryText.checking(s.done, s.total, locale) else CloudLibraryText.reading(s.done, s.total, locale)
-        return LibraryPage(PageKind.GRID, rows, banner = PageBanner(text, BannerTone.INFO, live = true), showChips = true)
+        val text = if (s.savedAtMs > 0) CloudLibraryText.CHECKING_NEW else CloudLibraryText.WORKING_TITLE
+        return LibraryPage(PageKind.GRID, rows, status = PageStatus(text, live = true), progress = progress, showChips = true)
     }
 
     private fun ready(s: LibraryState.Ready, zone: ZoneId, locale: Locale): LibraryPage {
         val h = s.health
         val banner = when {
-            h.objects == ObjectsCheck.CHECKING -> PageBanner(CloudLibraryText.CHECKING_LIBRARY, BannerTone.INFO, live = true)
+            // The state line says it.
+            h.objects == ObjectsCheck.CHECKING -> null
             // A damaged part is said only while a file may be missing with it: once every file of the bucket is shown, nothing is.
             h.damaged && !h.complete -> PageBanner(
-                if (h.lost > 0) CloudLibraryText.partialAndLost(h.unreadable, h.lost, locale) else if (h.unreadable > 0) CloudLibraryText.unreadableParts(h.unreadable, locale) else CloudLibraryText.INCOMPLETE_LIST,
+                if (h.lost > 0) CloudLibraryText.partialAndLost(h.lost, locale) else CloudLibraryText.INCOMPLETE_LIST,
                 BannerTone.WARNING,
                 // Another try reads the part again when the comparison did not finish (a part lost under it is one such) or more can be read.
                 action = if (h.objects == ObjectsCheck.PARTIAL || (h.hidden > 0 && h.moreToRead)) PageAction.TRY_AGAIN else null,
@@ -130,7 +144,7 @@ object CloudLibraryPage {
         if (s.rows.size == 0) {
             // "Nothing in the bucket yet" is a claim about the bucket: made only when its own files were compared, none is left out and no part of the list is unread.
             if (h.objects == ObjectsCheck.CHECKED && h.hidden == 0 && !h.damaged) {
-                return LibraryPage(PageKind.MESSAGE, LibraryRows.EMPTY, message = PageMessage(CloudLibraryText.EMPTY_TITLE, CloudLibraryText.EMPTY_BODY, null))
+                return LibraryPage(PageKind.MESSAGE, LibraryRows.EMPTY, message = PageMessage(CloudLibraryText.EMPTY_TITLE, CloudLibraryText.EMPTY_BODY, PageAction.OPEN_BACKUP))
             }
             if (h.objects == ObjectsCheck.CHECKING) return working(CloudLibraryText.CHECKING_LIBRARY, null)
             // No row and no such claim: the same words the banner would say over a grid, with its Try again.
@@ -143,20 +157,22 @@ object CloudLibraryPage {
             )
         }
         // A total is claimed only for a list that holds everything (or one saved earlier, which says its own time).
-        val soFar = h.objects == ObjectsCheck.CHECKING || h.objects == ObjectsCheck.PARTIAL || h.hidden > 0
-        return LibraryPage(
-            PageKind.GRID, s.rows, banner = banner,
-            footer = if (soFar) CloudLibraryText.footerSoFar(s.rows.entryCount, s.rows.entryBytes, locale) else CloudLibraryText.footer(s.rows.entryCount, s.rows.entryBytes, s.savedAtMs, zone, locale),
-            selectEnabled = true, showChips = true,
-        )
+        val count = s.rows.entryCount
+        val bytes = s.rows.entryBytes
+        val status = when {
+            h.objects == ObjectsCheck.CHECKING -> PageStatus(CloudLibraryText.checkingSoFar(count, bytes, locale), live = true)
+            h.objects == ObjectsCheck.PARTIAL || h.hidden > 0 -> PageStatus(CloudLibraryText.soFar(count, bytes, locale))
+            else -> PageStatus(CloudLibraryText.inCloud(count, bytes, locale))
+        }
+        return LibraryPage(PageKind.GRID, s.rows, banner = banner, status = status, selectEnabled = true, showChips = true)
     }
 
     private fun offline(s: LibraryState.Offline, zone: ZoneId, locale: Locale): LibraryPage {
         val rows = s.rows
         if (rows == null || rows.size == 0) {
-            return LibraryPage(PageKind.MESSAGE, LibraryRows.EMPTY, message = PageMessage(CloudLibraryText.OFFLINE_TITLE, CloudLibraryText.OFFLINE_NO_LIST, null))
+            return LibraryPage(PageKind.MESSAGE, LibraryRows.EMPTY, message = PageMessage(CloudLibraryText.OFFLINE_TITLE, CloudLibraryText.OFFLINE_NO_LIST, PageAction.TRY_AGAIN))
         }
-        return LibraryPage(PageKind.GRID, rows, banner = PageBanner(CloudLibraryText.offline(s.savedAtMs, zone, locale), BannerTone.NEUTRAL), showChips = true)
+        return LibraryPage(PageKind.GRID, rows, status = PageStatus(CloudLibraryText.offline(s.savedAtMs, zone, locale)), showChips = true)
     }
 
     private fun metered(s: LibraryState.NeedsMeteredOk, locale: Locale): LibraryPage {
@@ -164,7 +180,7 @@ object CloudLibraryPage {
         if (rows == null || rows.size == 0) {
             return LibraryPage(PageKind.MESSAGE, LibraryRows.EMPTY, message = PageMessage(CloudLibraryText.METERED_TITLE, CloudLibraryText.meteredBody(s.estimateBytes, locale), PageAction.USE_MOBILE_DATA))
         }
-        return LibraryPage(PageKind.GRID, rows, banner = PageBanner(CloudLibraryText.metered(s.estimateBytes, locale), BannerTone.INFO, action = PageAction.USE_MOBILE_DATA), showChips = true)
+        return LibraryPage(PageKind.GRID, rows, status = PageStatus(CloudLibraryText.metered(s.estimateBytes, locale), action = PageAction.USE_MOBILE_DATA), showChips = true)
     }
 
     private fun refused(s: LibraryState.Refused, host: String?, zone: ZoneId, locale: Locale): LibraryPage {
@@ -175,7 +191,7 @@ object CloudLibraryPage {
         if (rows != null && rows.size > 0) {
             return LibraryPage(
                 PageKind.GRID, rows,
-                banner = PageBanner(CloudLibraryText.refusedBanner(s.why, s.savedAtMs, zone, locale), BannerTone.WARNING, action = PageAction.TRY_AGAIN),
+                status = PageStatus(CloudLibraryText.refusedBanner(s.why, s.savedAtMs, zone, locale), warn = true, action = PageAction.TRY_AGAIN),
                 showChips = true,
             )
         }

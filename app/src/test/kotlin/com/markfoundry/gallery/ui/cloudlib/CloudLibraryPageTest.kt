@@ -16,7 +16,7 @@ import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** Every state of design 1 A mapped to the page the screen draws: the kind, the one banner, the buttons, and whether Select is on. */
+/** Every state of design 1 A mapped to the page the screen draws: the kind, the state line, the one banner, the one button, and whether Select is on. */
 class CloudLibraryPageTest {
     private val uk = Locale.UK
     private val utc = ZoneId.of("UTC")
@@ -35,10 +35,10 @@ class CloudLibraryPageTest {
     }
 
     @Test
-    fun aFirstReadWithNoRowsShowsTheLoaderWithItsCounts() {
+    fun aFirstReadWithNoRowsShowsTheLoaderAndItsBarSaysHowFar() {
         val p = page(LibraryState.Reading(340, 1020, null))
         assertEquals(PageKind.WORKING, p.kind)
-        assertEquals("Reading the cloud backup's list: 340 of 1,020 parts", p.message?.title)
+        assertEquals("Loading your cloud photos", p.message?.title)
         assertEquals(340f / 1020f, p.progress!!, 0.0001f)
         assertNull(page(LibraryState.Reading(0, 0, null)).progress)
         assertFalse(p.selectEnabled)
@@ -49,8 +49,9 @@ class CloudLibraryPageTest {
         val p = page(LibraryState.Reading(340, 1020, list))
         assertEquals(PageKind.GRID, p.kind)
         assertSame(list, p.rows)
-        assertEquals("Reading the cloud backup's list: 340 of 1,020 parts", p.banner?.text)
-        assertTrue(p.banner!!.live)
+        assertEquals(PageStatus("Loading your cloud photos", live = true), p.status)
+        assertEquals("the bar under the line", 340f / 1020f, p.progress!!, 0.0001f)
+        assertNull("the state line says it: no banner too", p.banner)
         assertFalse(p.selectEnabled)
     }
 
@@ -58,19 +59,22 @@ class CloudLibraryPageTest {
     fun aSavedListShowsAtOnceWhileTheBucketIsLookedAtAgain() {
         val p = page(LibraryState.Reading(3, 12, list, saved))
         assertEquals(PageKind.GRID, p.kind)
-        assertEquals("Checking for new items: 3 of 12 parts", p.banner?.text)
+        assertEquals(PageStatus("Checking for new items", live = true), p.status)
+        assertEquals(0.25f, p.progress!!, 0.0001f)
+        assertNull(p.banner)
         assertFalse(p.selectEnabled)
         assertTrue(p.showChips)
     }
 
     @Test
-    fun aCompleteFreshListHasNoBannerAndASelectAndAFooter() {
+    fun aCompleteFreshListSaysHowMuchIsInTheCloudWithNoBannerAndNoButton() {
         val p = page(LibraryState.Ready(list, LibraryHealth(), saved, fresh = true))
         assertEquals(PageKind.GRID, p.kind)
         assertNull(p.banner)
         assertTrue(p.selectEnabled)
         assertTrue(p.showChips)
-        assertEquals("3 items, 3.0 KB in the cloud. List as of 14:02", p.footer)
+        assertEquals(PageStatus("3 items in your cloud, 3.0 KB"), p.status)
+        assertNull(p.progress)
     }
 
     @Test
@@ -79,7 +83,7 @@ class CloudLibraryPageTest {
         assertEquals(PageKind.MESSAGE, p.kind)
         assertEquals("Nothing in the cloud yet", p.message?.title)
         assertEquals("Photos show here after a backup.", p.message?.body)
-        assertNull(p.message?.action)
+        assertEquals("the one thing to do about it", PageAction.OPEN_BACKUP, p.message?.action)
         assertFalse(p.selectEnabled)
         assertFalse(p.showChips)
     }
@@ -113,7 +117,7 @@ class CloudLibraryPageTest {
         val hidden = empty(LibraryHealth(objects = ObjectsCheck.PARTIAL, hidden = 3, moreToRead = true))
         assertEquals(PageKind.MESSAGE, hidden.kind)
         assertEquals("No items to show yet", hidden.message?.title)
-        assertEquals("3 items in your cloud are not shown here yet. They are not gone. Try again to read more.", hidden.message?.body)
+        assertEquals("3 items in your cloud are not shown here yet. They are not gone.", hidden.message?.body)
         assertEquals(PageAction.TRY_AGAIN, hidden.message?.action)
         val cases = listOf(
             LibraryHealth(objects = ObjectsCheck.PARTIAL), LibraryHealth(), LibraryHealth(objects = ObjectsCheck.CHECKED, hidden = 2, moreToRead = true),
@@ -142,8 +146,8 @@ class CloudLibraryPageTest {
     fun offlineWithASavedListShowsItWithTheDay() {
         val p = page(LibraryState.Offline(list, saved))
         assertEquals(PageKind.GRID, p.kind)
-        assertEquals("Offline: showing what is saved on this phone (the list as of 27 Dec, 14:02).", p.banner?.text)
-        assertEquals(BannerTone.NEUTRAL, p.banner?.tone)
+        assertEquals(PageStatus("Offline: showing what is saved on this phone (as of 27 Dec, 14:02)."), p.status)
+        assertNull("nothing is wrong with the list: no banner", p.banner)
         assertFalse(p.selectEnabled)
     }
 
@@ -153,7 +157,7 @@ class CloudLibraryPageTest {
             val p = page(LibraryState.Offline(rows, 0))
             assertEquals(PageKind.MESSAGE, p.kind)
             assertEquals("Connect to the internet to see what is in the cloud.", p.message?.body)
-            assertNull(p.message?.action)
+            assertEquals(PageAction.TRY_AGAIN, p.message?.action)
         }
     }
 
@@ -166,8 +170,8 @@ class CloudLibraryPageTest {
         assertEquals(CloudLibraryText.meteredBody(4_000_000), bare.message?.body)
         val saved = page(LibraryState.NeedsMeteredOk(4_000_000, list, saved))
         assertEquals(PageKind.GRID, saved.kind)
-        assertEquals(PageAction.USE_MOBILE_DATA, saved.banner?.action)
-        assertEquals(BannerTone.INFO, saved.banner?.tone)
+        assertEquals(PageStatus(CloudLibraryText.metered(4_000_000), action = PageAction.USE_MOBILE_DATA), saved.status)
+        assertNull(saved.banner)
         assertFalse(saved.selectEnabled)
     }
 
@@ -197,9 +201,10 @@ class CloudLibraryPageTest {
     fun anUnreachableBucketKeepsTheSavedListUnderAWarning() {
         val p = page(LibraryState.Refused(CloudWhy.NO_CONNECTION, list, saved))
         assertEquals(PageKind.GRID, p.kind)
-        assertEquals(BannerTone.WARNING, p.banner?.tone)
-        assertEquals(PageAction.TRY_AGAIN, p.banner?.action)
-        assertTrue(p.banner!!.text.startsWith("Could not reach the cloud."))
+        assertTrue("the line is the warning", p.status!!.warn)
+        assertEquals(PageAction.TRY_AGAIN, p.status?.action)
+        assertEquals("Could not reach the cloud. Showing what is saved on this phone (as of 27 Dec, 14:02).", p.status?.text)
+        assertNull("said once", p.banner)
         assertFalse(p.selectEnabled)
     }
 
@@ -208,7 +213,7 @@ class CloudLibraryPageTest {
         val health = LibraryHealth(unreadable = 3, lost = 5, keyObjectMissing = true)
         val p = page(LibraryState.Ready(list, health, saved, fresh = false))
         assertEquals(BannerTone.WARNING, p.banner?.tone)
-        assertTrue(p.banner!!.text.startsWith("Part of the list cannot be read (3 parts)."))
+        assertTrue(p.banner!!.text.startsWith("Part of the list cannot be read. "))
         assertTrue(p.banner!!.text.contains("5 items are missing in the cloud"))
         assertNull(p.banner?.action)
         assertTrue("Select stays on: the files are not necessarily gone", p.selectEnabled)
@@ -227,19 +232,18 @@ class CloudLibraryPageTest {
         val p = page(LibraryState.Ready(list, LibraryHealth(objects = ObjectsCheck.CHECKING, lost = 5), saved, fresh = true))
         assertEquals(PageKind.GRID, p.kind)
         assertEquals("the grid is there at once", list.size, p.rows.size)
-        assertEquals(CloudLibraryText.CHECKING_LIBRARY, p.banner?.text)
-        assertEquals(BannerTone.INFO, p.banner?.tone)
-        assertTrue("TalkBack hears it", p.banner!!.live)
-        assertTrue(p.footer!!.endsWith("listed so far."))
-        assertFalse("no \"in the cloud\" total while more may come", p.footer!!.contains("in the cloud"))
+        assertEquals("Checking your library. 3 items so far, 3.0 KB.", p.status?.text)
+        assertTrue("TalkBack hears it, and the bar moves", p.status!!.live)
+        assertNull("the line says it; what is lost waits for the whole list", p.banner)
+        assertFalse("no \"in your cloud\" total while more may come", p.status!!.text.contains("in your cloud"))
     }
 
     @Test
     fun itemsTheListDoesNotNameYetAreSaidAsBeingRepairedAndTheListIsWhole() {
         val p = page(LibraryState.Ready(list, LibraryHealth(objects = ObjectsCheck.CHECKED, unlisted = 23, keyObjectMissing = true), saved, fresh = true))
-        assertEquals("23 items in your cloud are not in the list yet. They are shown here, and the next backup adds them to the list.", p.banner?.text)
+        assertEquals("23 items are shown here, and the next backup adds them to the list.", p.banner?.text)
         assertEquals(BannerTone.INFO, p.banner?.tone)
-        assertTrue("every item is shown: the total is the bucket's", p.footer!!.contains("in the cloud."))
+        assertTrue("every item is shown: the total is the cloud's", p.status!!.text.contains("in your cloud"))
     }
 
     @Test
@@ -248,21 +252,21 @@ class CloudLibraryPageTest {
         assertEquals(CloudLibraryText.COULD_NOT_CHECK, partial.banner?.text)
         assertEquals(BannerTone.WARNING, partial.banner?.tone)
         assertEquals(PageAction.TRY_AGAIN, partial.banner?.action)
-        assertTrue(partial.footer!!.endsWith("listed so far."))
+        assertEquals("3 items so far, 3.0 KB", partial.status?.text)
         val hidden = page(LibraryState.Ready(list, LibraryHealth(objects = ObjectsCheck.CHECKED, unlisted = 2000, hidden = 310, moreToRead = true), saved, fresh = true))
-        assertEquals("310 items in your cloud are not shown here yet. They are not gone. Try again to read more.", hidden.banner?.text)
+        assertEquals("310 items in your cloud are not shown here yet. They are not gone.", hidden.banner?.text)
         assertEquals(PageAction.TRY_AGAIN, hidden.banner?.action)
-        assertTrue(hidden.footer!!.endsWith("listed so far."))
+        assertTrue(hidden.status!!.text.startsWith("3 items so far"))
         // Past what one visit keeps, another visit would read the same ones: no Try again, and the words say what does add them.
         val forNow = page(LibraryState.Ready(list, LibraryHealth(objects = ObjectsCheck.CHECKED, unlisted = 2000, hidden = 310), saved, fresh = true))
-        assertEquals("310 items in your cloud are not shown here yet. They are not gone. The next backups add them to the list.", forNow.banner?.text)
+        assertEquals("310 items in your cloud are not shown here yet. They are not gone, and the next backups add them.", forNow.banner?.text)
         assertNull(forNow.banner?.action)
-        assertTrue(forNow.footer!!.endsWith("listed so far."))
+        assertTrue(forNow.status!!.text.startsWith("3 items so far"))
         // A look that failed part way keeps Try again whatever it says of more.
         assertEquals(PageAction.TRY_AGAIN, page(LibraryState.Ready(list, LibraryHealth(objects = ObjectsCheck.PARTIAL, hidden = 5), saved, fresh = true)).banner?.action)
         // A damaged part with files that may be missing is still the most urgent thing to say.
         val damaged = page(LibraryState.Ready(list, LibraryHealth(unreadable = 1, objects = ObjectsCheck.PARTIAL), saved, fresh = true))
-        assertTrue(damaged.banner!!.text.startsWith("Part of the list cannot be read (1 part)."))
+        assertTrue(damaged.banner!!.text.startsWith("Part of the list cannot be read."))
     }
 
     @Test
@@ -271,10 +275,10 @@ class CloudLibraryPageTest {
         for (health in listOf(LibraryHealth(gaps = 1), LibraryHealth(unreadable = 2), LibraryHealth(badLines = 3))) {
             val p = page(LibraryState.Ready(list, health.copy(objects = ObjectsCheck.CHECKED), saved, fresh = true))
             assertNull("$health", p.banner)
-            assertTrue(p.footer!!.contains("in the cloud."))
+            assertTrue(p.status!!.text.contains("in your cloud"))
         }
         val repaired = page(LibraryState.Ready(list, LibraryHealth(gaps = 1, objects = ObjectsCheck.CHECKED, unlisted = 8), saved, fresh = true))
-        assertTrue(repaired.banner!!.text.startsWith("8 items in your cloud are not in the list yet."))
+        assertTrue(repaired.banner!!.text.startsWith("8 items are shown here"))
     }
 
     @Test
@@ -288,12 +292,57 @@ class CloudLibraryPageTest {
         assertEquals(BannerTone.WARNING, lost.banner?.tone)
         val key = page(LibraryState.Ready(list, LibraryHealth(keyObjectMissing = true), saved, fresh = true))
         assertEquals(CloudLibraryText.KEY_OBJECT_MISSING, key.banner?.text)
-        assertNotNull(key.footer)
+        assertNotNull(key.status)
     }
 
     @Test
     fun theButtonsOfEveryPageHaveTheirWords() {
         assertEquals(listOf("Try again", "Use mobile data this time", "Open Back up", "Show all"), PageAction.entries.map { it.label })
         assertEquals(listOf("All", "Not on this phone", "Videos", "Not restored", "Hidden from Photos"), LibraryFilter.entries.map { it.label })
+    }
+
+    /** Emulator, 31 Dec: a stopped restore's card over a list warning drew two red cards with two filled buttons. */
+    @Test
+    fun onlyTheFirstWarningTakesTheWarningColours() {
+        assertEquals(BannerTone.WARNING, CloudLibraryPage.bannerTone(BannerTone.WARNING, cardWarns = false))
+        assertEquals("the restore card warns already: the banner is quiet", BannerTone.NEUTRAL, CloudLibraryPage.bannerTone(BannerTone.WARNING, cardWarns = true))
+        for (tone in listOf(BannerTone.INFO, BannerTone.NEUTRAL)) for (card in listOf(true, false)) assertEquals(tone, CloudLibraryPage.bannerTone(tone, card))
+        val screen = com.markfoundry.gallery.SourceScan.code(com.markfoundry.gallery.SourceScan.files().first { it.first == "ui/cloudlib/CloudLibraryScreen.kt" }.second)
+        assertTrue("the screen asks it", screen.contains("tone = CloudLibraryPage.bannerTone(banner.tone, cardWarns),"))
+    }
+
+    /** One thing to do per page: the state line and the banner never both carry a button, and a page with no tiles has no state line. */
+    @Test
+    fun everyPageOffersAtMostOneButtonAndSaysItsStateOnce() {
+        val healths = listOf(
+            LibraryHealth(), LibraryHealth(objects = ObjectsCheck.CHECKING), LibraryHealth(objects = ObjectsCheck.PARTIAL), LibraryHealth(objects = ObjectsCheck.CHECKED, hidden = 4, moreToRead = true),
+            LibraryHealth(unreadable = 1, objects = ObjectsCheck.PARTIAL), LibraryHealth(lost = 2), LibraryHealth(keyObjectMissing = true), LibraryHealth(objects = ObjectsCheck.CHECKED, unlisted = 3),
+        )
+        val states = buildList {
+            add(LibraryState.Idle)
+            for (rows in listOf(null, list)) {
+                add(LibraryState.Reading(1, 4, rows))
+                add(LibraryState.Offline(rows, saved))
+                add(LibraryState.NeedsMeteredOk(4_000_000, rows, saved))
+                for (why in CloudWhy.entries) add(LibraryState.Refused(why, rows, saved))
+            }
+            for (h in healths) for (fresh in listOf(true, false)) for (rows in listOf(list, LibraryRows.EMPTY)) add(LibraryState.Ready(rows, h, saved, fresh))
+        }
+        for (state in states) {
+            val p = page(state)
+            assertTrue("$state: one button", listOfNotNull(p.status?.action, p.banner?.action, p.message?.action).size <= 1)
+            if (p.kind == PageKind.GRID) {
+                assertNotNull("$state: tiles have their line", p.status)
+                assertNull("$state", p.message)
+            } else {
+                assertNull("$state: the title is the state", p.status)
+                assertNull("$state", p.banner)
+                assertNotNull("$state", p.message)
+            }
+            // A refused cloud is said in the Back up page's own words (BackupMessages), which are not this screen's to choose.
+            if (state is LibraryState.Refused) continue
+            val said = listOfNotNull(p.status?.text, p.banner?.text, p.message?.title, p.message?.body)
+            for (word in listOf("bucket", " parts", "ledger", "checksum", "index", "batch")) assertTrue("$state: $word", said.none { it.contains(word, ignoreCase = true) })
+        }
     }
 }

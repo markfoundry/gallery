@@ -19,6 +19,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalConfiguration
@@ -31,6 +32,7 @@ import com.markfoundry.gallery.ui.components.BannerTone
 import com.markfoundry.gallery.ui.components.colors
 import com.markfoundry.gallery.ui.components.dot.AlertDialog
 import com.markfoundry.gallery.ui.components.dot.DotContainerShape
+import com.markfoundry.gallery.ui.components.dot.FilledTonalButton
 import com.markfoundry.gallery.ui.components.dot.LinearProgressIndicator
 import com.markfoundry.gallery.ui.components.dot.dotCase
 import com.markfoundry.gallery.ui.components.dot.dotOutline
@@ -75,6 +77,12 @@ data class RestoreCardPage(
          * (a status of the card since is a card of its own, and the line is gone with it).
          */
         fun heldOn(said: Pair<RestoreStatus, String>?, status: RestoreStatus): String? = said?.takeIf { it.first == status }?.second
+
+        /**
+         * The first button of a warning card is its filled one (what to do about it); every other button is a text button, Clear last. Clear is
+         * never the filled one, even alone: it gives the restore up.
+         */
+        fun leads(index: Int, action: RestoreAction, tone: BannerTone): Boolean = index == 0 && tone == BannerTone.WARNING && action != RestoreAction.CLEAR
 
         /** The card for [state], or null when no restore is queued (no card). [canOpenBackup]: false on the Back up page itself (no Open Back up there). */
         fun of(state: RestoreState, locale: Locale = Locale.getDefault(), canOpenBackup: Boolean = true): RestoreCardPage? {
@@ -182,31 +190,37 @@ fun RestoreCard(
             }
             page.progress?.let { p -> LinearProgressIndicator(progress = { p }, modifier = Modifier.fillMaxWidth().padding(end = Spacing.s, top = Spacing.xs)) }
             if (page.actions.isNotEmpty()) {
-                FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                    for (action in page.actions) {
-                        TextButton(
-                            onClick = {
-                                when (action) {
-                                    RestoreAction.STOP -> restore.stop()
-                                    RestoreAction.CONTINUE -> {
-                                        val held = RestoreText.network(restore.networkNow(state.allowMetered), atStart = false)
-                                        said = held?.let { state.status to it }
-                                        if (held == null) restore.continueNow()
-                                    }
-                                    // A restore that did not finish asks first: Clear deletes its files not finished yet.
-                                    RestoreAction.CLEAR -> if (page.clearAsks) asking = true else clear()
-                                    RestoreAction.SHOW_THEM -> onShowFailed()
-                                    RestoreAction.TRY_AGAIN -> {
-                                        val held = RestoreText.network(restore.networkNow(state.allowMetered), atStart = false)
-                                        said = held?.let { state.status to it }
-                                        if (held == null) restore.retryFailed()
-                                    }
-                                    RestoreAction.OPEN_BACKUP -> onOpenBackup?.invoke()
+                FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(Spacing.xs, Alignment.End)) {
+                    page.actions.forEachIndexed { i, action ->
+                        val onClick: () -> Unit = {
+                            when (action) {
+                                RestoreAction.STOP -> restore.stop()
+                                RestoreAction.CONTINUE -> {
+                                    val held = RestoreText.network(restore.networkNow(state.allowMetered), atStart = false)
+                                    said = held?.let { state.status to it }
+                                    if (held == null) restore.continueNow()
                                 }
-                            },
-                            modifier = Modifier.heightIn(min = Spacing.touchTarget),
-                            colors = ButtonDefaults.textButtonColors(contentColor = content),
-                        ) { Text(dotCase(action.label)) }
+                                // A restore that did not finish asks first: Clear deletes its files not finished yet.
+                                RestoreAction.CLEAR -> if (page.clearAsks) asking = true else clear()
+                                RestoreAction.SHOW_THEM -> onShowFailed()
+                                RestoreAction.TRY_AGAIN -> {
+                                    val held = RestoreText.network(restore.networkNow(state.allowMetered), atStart = false)
+                                    said = held?.let { state.status to it }
+                                    if (held == null) restore.retryFailed()
+                                }
+                                RestoreAction.OPEN_BACKUP -> onOpenBackup?.invoke()
+                            }
+                        }
+                        val size = Modifier.heightIn(min = Spacing.touchTarget)
+                        if (RestoreCardPage.leads(i, action, page.tone)) {
+                            // What to do about a warning is the one filled button, in the card's colours swapped (as a Banner's).
+                            FilledTonalButton(
+                                onClick = onClick, modifier = size,
+                                colors = ButtonDefaults.filledTonalButtonColors(containerColor = scheme.onErrorContainer, contentColor = scheme.errorContainer),
+                            ) { Text(dotCase(action.label)) }
+                        } else {
+                            TextButton(onClick = onClick, modifier = size, colors = ButtonDefaults.textButtonColors(contentColor = content)) { Text(dotCase(action.label)) }
+                        }
                     }
                 }
             }

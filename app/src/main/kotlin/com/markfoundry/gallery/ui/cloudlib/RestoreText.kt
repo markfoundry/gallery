@@ -12,11 +12,13 @@ import java.util.Locale
 
 /** All the words of the restore sheet and card (design 1 C and D). Counts only: no name, folder or id is ever spelt out. */
 object RestoreText {
-    // The sheet.
+    // The sheet: two plain lines first, the rest behind "More details".
+    const val IN_SHORT = "They go back to the folders they came from. Nothing is replaced."
+    const val MORE_DETAILS = "More details"
     const val WHERE = "They go back to the folders they came from. A folder Android does not let an app write goes to Pictures/Restored, in a folder of the same name."
     const val LEFT_OUT = "Files already on this phone are left out, checked by their content."
     const val NOTHING_REPLACED = "Nothing on this phone is replaced. Nothing in the cloud changes."
-    const val NETWORK_RULE = "Needs an unmetered network (usually Wi-Fi) now, or mobile data allowed above."
+    const val NETWORK_RULE = "Needs Wi-Fi, or turn on mobile data above."
     const val KEEP_OPEN = "Keep the app open until it starts; it goes on when you leave."
     const val CHECKING = "Checking what is on this phone"
     const val NOTHING = "There is nothing to restore here."
