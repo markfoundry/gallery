@@ -19,7 +19,6 @@ class RouteTest {
                 "vault", "vault/setup", "cleanup", "cleanup/{kind}", "albums/hidden",
                 "albums/all", // tabs-a
                 "map", "map/at/{lat}/{lon}", // worldmap
-                "audio", // formats
                 "tags", "tag/{id}", // tags
                 "stats", // statsblur
                 "drives", "backup", // usbbackup
@@ -37,7 +36,6 @@ class RouteTest {
         val built = setOf(Route.PHOTOS, Route.ALBUMS, Route.SEARCH, Route.SETTINGS, Route.ALBUM, Route.COLLECTION, Route.VIEWER, Route.HIDDEN_ALBUMS, Route.ALL_ALBUMS, Route.SETTINGS_PAGE,
             Route.EDITOR, Route.CLEANUP, Route.CLEANUP_KIND, Route.PEOPLE, Route.PEOPLE_CONSENT, Route.PERSON, Route.PERSON_REVIEW, Route.MEMORIES, Route.MEMORY, Route.VAULT, Route.VAULT_SETUP,
             Route.MAP, Route.MAP_AT, // worldmap
-            Route.AUDIO, // formats
             Route.TAGS, Route.TAG, Route.STATS, // tags, statsblur
             Route.DRIVES, Route.BACKUP, // usbbackup
             Route.FREEUP, Route.FREED, // freeup

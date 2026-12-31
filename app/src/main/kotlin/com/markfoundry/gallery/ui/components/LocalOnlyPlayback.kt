@@ -15,7 +15,7 @@ import com.markfoundry.gallery.domain.LocalUris
 import java.io.IOException
 
 /**
- * What the video and audio players read from: files on this phone and nothing else. ExoPlayer's default source also knows
+ * What the video players read from: files on this phone and nothing else. ExoPlayer's default source also knows
  * `http`, `https`, `udp` and `rtmp`; the app has the internet permission only for model downloads and the cloud backup (net/), so the players
  * get a source that has no such branch at all, and refuses any other address before anything is opened. The vault player
  * has its own (`vault://`). A test scans that no player is built with the default source.

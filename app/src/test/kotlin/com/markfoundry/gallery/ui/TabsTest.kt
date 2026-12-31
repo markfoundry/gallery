@@ -45,7 +45,6 @@ class TabsTest {
         assertEquals(tools, cards)
         assertEquals(tools, rows)
         assertEquals(1, Regex("""MapLibraryCard\(""").findAll(tab).count())
-        assertEquals(1, Regex("""AudioLibraryRow\(""").findAll(tab).count())
         for (album in listOf("AlbumCover(", "CollectionsRow(", "AlbumOptionsHost(", "AlbumsHeader(", "HiddenAlbumsRow(")) {
             assertFalse("Utilities shows no albums: $album", tab.contains(album))
         }

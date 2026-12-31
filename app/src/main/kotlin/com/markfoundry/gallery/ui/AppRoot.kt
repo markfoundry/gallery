@@ -177,7 +177,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import com.markfoundry.gallery.ui.audio.AudioEntry // formats
 import com.markfoundry.gallery.ui.tags.TagsEntry // tags
 import com.markfoundry.gallery.ui.tags.rememberTagReconcile // tags
 import com.markfoundry.gallery.ui.backup.BackupEntry // usbbackup
@@ -214,7 +213,6 @@ object Route {
     const val ALL_ALBUMS = "albums/all" // tabs-a: Photos > Albums > See all
     const val MAP = "map" // worldmap: Utilities > Map
     const val MAP_AT = "map/at/{lat}/{lon}" // worldmap: a photo's details > the place, on the Map
-    const val AUDIO = "audio" // formats: Utilities > Audio
     const val TAGS = "tags" // tags: Utilities > Tags
     const val TAG = "tag/{id}" // tags: one tag's photos, from a tag chip in a photo's details
     const val STATS = "stats" // statsblur: Utilities > Stats
@@ -238,7 +236,6 @@ object Route {
         CLEANUP, CLEANUP_KIND, HIDDEN_ALBUMS, // polish4: stub routes removed
         ALL_ALBUMS, // tabs-a
         MAP, MAP_AT, // worldmap
-        AUDIO, // formats
         TAGS, TAG, // tags
         STATS, // statsblur
         DRIVES, BACKUP, // usbbackup
@@ -703,7 +700,6 @@ private fun Routes(
                     val focus = MapFocus.parse(entry.arguments?.getString("lat"), entry.arguments?.getString("lon"))
                     MapEntry(vm, settings, actions, open, onBack = { nav.popBackStack() }, onOpenRoute = { nav.navigate(it) }, focus = focus)
                 } // worldmap
-                screen(Route.AUDIO) { AudioEntry(onBack = { nav.popBackStack() }) } // formats
                 screen(Route.TAGS) { TagsEntry(vm, settings, actions, open, onBack = { nav.popBackStack() }) } // tags
                 screen(Route.TAG, listOf(navArgument("id") { type = NavType.LongType })) { entry ->
                     TagsEntry(vm, settings, actions, open, onBack = { nav.popBackStack() }, startTagId = entry.arguments?.getLong("id"))

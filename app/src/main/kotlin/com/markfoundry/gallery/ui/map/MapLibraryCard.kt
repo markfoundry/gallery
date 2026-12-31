@@ -26,7 +26,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 /**
- * The Utilities tab's Map entry (a row like Audio's, so Dot draws it as an outlined group of one): the name, what the map
+ * The Utilities tab's Map entry (a row, so Dot draws it as an outlined group of one): the name, what the map
  * holds in one line ([MapText.libraryStatus]), and a little dot world with the photo dots on it. [data] is null while it
  * loads; the row works at once and the preview fills in.
  */
@@ -45,7 +45,7 @@ fun MapLibraryCard(data: MapData?, onOpen: () -> Unit, modifier: Modifier = Modi
         shape = GalleryShape.l,
         icon = Icons.Outlined.Map,
         onClick = onOpen,
-        // The chevron Audio's row has: both rows open a page.
+        // A chevron: the row opens a page.
         trailing = {
             MapPreview(data)
             Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)

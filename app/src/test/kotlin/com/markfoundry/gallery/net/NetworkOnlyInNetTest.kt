@@ -47,7 +47,6 @@ class NetworkOnlyInNetTest {
 
     /** Calls that hand an address or a file to a platform reader which would fetch an http address on its own: only these files, each with its reason. */
     private val readers: Map<String, String> = mapOf(
-        "ui/audio/AudioDetails.kt" to "guarded: only after LocalUris.isLocal",
         "data/Exif.kt" to "guarded: only after LocalUris.isLocal",
         "actions/OriginalWrites.kt" to "a file in the app's own cache, and a file descriptor of a local file",
         "actions/ShareOut.kt" to "a copy in the app's own cache",
@@ -146,7 +145,7 @@ class NetworkOnlyInNetTest {
     @Test
     fun everyPlayerIsBuiltWithALocalOnlySource() {
         val players = appSources().filter { (_, f) -> code(f.readText()).any { (_, l) -> "ExoPlayer.Builder(" in l } }
-        assertTrue("expected the viewer, the audio player, the vault player and the cloud player", players.map { it.first }.toSet().size >= 4)
+        assertTrue("expected the viewer, the vault player and the cloud player", players.map { it.first }.toSet().size >= 3)
         assertTrue("the cloud player is among the players checked: ${players.map { it.first }}", "ui/cloudlib/CloudVideo.kt" in players.map { it.first })
         for ((rel, file) in players) {
             val text = code(file.readText()).joinToString("\n") { it.second }

@@ -2,7 +2,7 @@ package com.markfoundry.gallery.domain
 
 import java.util.Locale
 
-/** What a file holds, as the app treats it: photos and videos go in the library, audio has its own list. */
+/** What a file holds, as the app treats it: photos and videos go in the library; audio is only recognised, so it stays out of it. */
 enum class FormatKind { IMAGE, VIDEO, AUDIO }
 
 /**
@@ -85,7 +85,7 @@ object FormatSupport {
     val MPG = FileFormat("MPEG", FormatKind.VIDEO, listOf("video/mpeg", "video/mp2p"), listOf("mpg", "mpeg", "vob"), ALWAYS)
     val WMV = FileFormat("WMV", FormatKind.VIDEO, listOf("video/x-ms-wmv", "video/x-ms-asf"), listOf("wmv", "asf"), null)
 
-    // Audio: the Audio list and the audio player.
+    // Audio: never shown or played. Known by name so an audio file is not taken for a photo or a video (the library query, the header sniffer).
     val MP3 = FileFormat("MP3", FormatKind.AUDIO, listOf("audio/mpeg", "audio/mp3", "audio/mpeg3", "audio/x-mpeg"), listOf("mp3"), ALWAYS)
     val M4A = FileFormat("M4A", FormatKind.AUDIO, listOf("audio/mp4", "audio/x-m4a", "audio/m4a", "audio/mp4a-latm"), listOf("m4a", "m4b", "mp4a"), ALWAYS)
     val AAC = FileFormat("AAC", FormatKind.AUDIO, listOf("audio/aac", "audio/aac-adts", "audio/x-aac"), listOf("aac", "adts"), ALWAYS)

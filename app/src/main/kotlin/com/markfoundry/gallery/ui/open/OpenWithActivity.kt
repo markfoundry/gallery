@@ -15,7 +15,7 @@ import com.markfoundry.gallery.ui.privacy.SecureAppWindow
 import com.markfoundry.gallery.ui.theme.GalleryTheme
 
 /**
- * "Open with" and share-in (owner request): ACTION_VIEW of a photo, video or audio file and ACTION_SEND /
+ * "Open with" and share-in (owner request): ACTION_VIEW of a photo or video and ACTION_SEND /
  * SEND_MULTIPLE of photos and videos, from `content:` or `file:` Uris. Needs no permission of its own: it reads only
  * what the sender granted, never asks for or keeps a persistable grant, and a Uri that has died shows an error page.
  *
