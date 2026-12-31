@@ -418,6 +418,8 @@ internal class FreeUpService(private val app: Context) : FreeUpEngine {
 
     override suspend fun savedOptions(): FreeUpOptions? = withContext(Dispatchers.IO) { store.options() }
 
+    override suspend fun quickStopped(): Boolean = withContext(Dispatchers.IO) { store.quickStopped() }
+
     /**
      * The confirm's note: the records against their rows in Trash (one query), a record whose row is not the one it put there made
      * [FreeUpState.LEFT] for good; with [look], the drive's listing too when it is mounted now (nothing is read in full).

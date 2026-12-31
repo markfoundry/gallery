@@ -129,6 +129,9 @@ internal class FakeFreeUpEngine : FreeUpEngine {
     /** How many the engine says it was asked to put back; by default what came back and what is still in Trash. */
     var putBackTotal: Int? = null
     var savedOptionsAnswer: FreeUpOptions? = null
+
+    /** The kept choices were put back to Full by a Quick check that stopped itself; a start takes the mark away, as the store does. */
+    var quickStoppedAnswer = false
     var savedOptionsGate: kotlinx.coroutines.CompletableDeferred<Unit>? = null
     var backUpAgainAnswer = 0
     var putBackGate: kotlinx.coroutines.CompletableDeferred<Unit>? = null
@@ -171,7 +174,10 @@ internal class FakeFreeUpEngine : FreeUpEngine {
         startedWith = options
         // The engine keeps the choices a check is started with: they are what a move uses.
         savedOptionsAnswer = options
+        quickStoppedAnswer = false
     }
+
+    override suspend fun quickStopped(): Boolean = quickStoppedAnswer
 
     override fun stopCheck() {
         calls += "stopCheck"

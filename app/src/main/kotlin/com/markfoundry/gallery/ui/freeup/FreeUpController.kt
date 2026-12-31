@@ -185,8 +185,32 @@ class FreeUpController(
         null
     }
 
+    /** The user picked Quick on the screen and no check was started since: only then does a Quick check start after one stopped itself. */
+    private var pickedQuick = false
+
+    /**
+     * A Quick check that stopped itself put the kept choices back to the full read-back: the screen's own choice follows (it is
+     * read once a process, so it would still say Quick, and the next Check or Continue would start a Quick check again), unless the
+     * user picked Quick again since.
+     */
+    private suspend fun fullIfQuickStopped() {
+        if (pickedQuick || state.value.options.method != CheckMethod.QUICK) return
+        val stopped = try {
+            engine.quickStopped()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.w(TAG, "fullIfQuickStopped: could not be read ${e.javaClass.simpleName}")
+            false
+        }
+        if (stopped) backToFull()
+    }
+
+    private fun backToFull() = change { it.copy(options = it.options.copy(method = CheckMethod.FULL), checkedWith = it.checkedWith?.copy(method = CheckMethod.FULL)) }
+
     private suspend fun load() {
         seedOptions()
+        fullIfQuickStopped()
         val options = state.value.options
         // A move of this process holds the engine and the library: the choices are not read again under it, the numbers wait for its end.
         val running = state.value.move != null
@@ -270,6 +294,8 @@ class FreeUpController(
         // Only a check seen running can have ended now: a finished one from earlier (WorkManager keeps its output) says nothing new.
         val ended = before.check.active && !c.active
         change { it.copy(check = c, starting = it.starting && !c.active) }
+        // A Quick check that stopped itself: the choice on the screen is Full from here, whatever can be read of the kept ones.
+        if (ended && c.quickDropped && !pickedQuick) backToFull()
         if (ended) {
             // A check that was refused on its own account (the drive was not there when its worker looked) says so once.
             if (c.lastEnd == CheckEnd.REFUSED && c.refusal != null) change { it.copy(refusal = c.refusal) }
@@ -292,7 +318,10 @@ class FreeUpController(
 
     fun setCheckVideosInFull(inFull: Boolean) = options { it.copy(checkVideosInFull = inFull) }
 
-    fun setCheckMethod(method: CheckMethod) = options { it.copy(method = method) }
+    fun setCheckMethod(method: CheckMethod) {
+        pickedQuick = method == CheckMethod.QUICK
+        options { it.copy(method = method) }
+    }
 
     fun setFolderList(folders: List<FolderChoice>) {
         if (state.value.folders != folders) change { it.copy(folders = folders) }
@@ -320,9 +349,12 @@ class FreeUpController(
                     change { it.copy(refusal = refusal, couldNotRead = false) }
                     return@launchSafely
                 }
+                // Never a Quick check again after one stopped itself, unless Quick was picked again on this screen.
+                fullIfQuickStopped()
                 // What the check is started with is what its copies are checked for: the confirm says it (favorites, private folders).
                 change { it.copy(starting = true, checkedWith = it.options) }
                 engine.startCheck(state.value.options)
+                pickedQuick = false
                 scope.launch {
                     // The worker has had time to show itself: if it did not, the Check button is there again.
                     delay(startWaitMs)

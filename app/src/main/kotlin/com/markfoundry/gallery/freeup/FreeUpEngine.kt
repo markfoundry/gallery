@@ -615,4 +615,10 @@ interface FreeUpEngine {
      * process can start from them; null when none were saved or they cannot be read whole (then [move] moves nothing).
      */
     suspend fun savedOptions(): FreeUpOptions? = null
+
+    /**
+     * The kept choices were put back to the full read-back by a Quick check that stopped itself (a copy it read back was wrong or
+     * could not be read), and no check was started since. The screen then shows Full, and starts no Quick check the user did not pick again.
+     */
+    suspend fun quickStopped(): Boolean = false
 }

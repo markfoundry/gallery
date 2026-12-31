@@ -43,6 +43,57 @@ class BucketControllerTest {
         assertTrue(r.ui.value.bucket)
     }
 
+    private val quickChoice = com.markfoundry.gallery.freeup.FreeUpOptions(method = com.markfoundry.gallery.freeup.CheckMethod.QUICK)
+
+    /** A Quick check started from the screen, running. */
+    private fun quickCheckRunning() {
+        c.open()
+        waitFor("the first read") { c.ui.value.loaded }
+        c.setCheckMethod(com.markfoundry.gallery.freeup.CheckMethod.QUICK)
+        c.check()
+        waitFor("the Quick check's start") { engine.startedWith == quickChoice }
+        engine.check.value = FreeUpCheckState(running = true)
+        waitFor("the check seen running") { c.ui.value.check.active }
+    }
+
+    @Test
+    fun afterAQuickCheckStoppedItselfTheScreenShowsFullAndTheNextCheckIsAFullOne() {
+        quickCheckRunning()
+        // Its read-back of a copy failed: the worker kept Full, and the check ends where it ends (here the network went).
+        engine.savedOptionsAnswer = quickChoice.copy(method = com.markfoundry.gallery.freeup.CheckMethod.FULL)
+        engine.quickStoppedAnswer = true
+        engine.check.value = FreeUpCheckState(lastEnd = CheckEnd.DESTINATION_GONE, quickDropped = true)
+        waitFor("Full on the screen") { c.ui.value.options.method == com.markfoundry.gallery.freeup.CheckMethod.FULL && !c.ui.value.busy }
+        // Continue (or Check) starts the full read-back, never the Quick check again.
+        c.perform(FreeUpAction.GO_ON)
+        waitFor("the next start") { engine.count("startCheck") == 2 }
+        assertEquals(com.markfoundry.gallery.freeup.CheckMethod.FULL, engine.startedWith!!.method)
+    }
+
+    @Test
+    fun aStopThatLeftNoOutputIsStillSeenAtTheNextCheckAndOnlyPickingQuickAgainStartsOne() {
+        quickCheckRunning()
+        // The work was cancelled after its Quick check stopped itself: no output says so, only the kept choices do.
+        engine.savedOptionsAnswer = quickChoice.copy(method = com.markfoundry.gallery.freeup.CheckMethod.FULL)
+        engine.quickStoppedAnswer = true
+        engine.check.value = FreeUpCheckState()
+        waitFor("the end seen") { !c.ui.value.check.active }
+        c.check()
+        waitFor("the next start") { engine.count("startCheck") == 2 }
+        assertEquals(com.markfoundry.gallery.freeup.CheckMethod.FULL, engine.startedWith!!.method)
+        assertEquals(com.markfoundry.gallery.freeup.CheckMethod.FULL, c.ui.value.options.method)
+        // The user picks Quick again: that, and only that, starts a Quick check after a stop.
+        engine.quickStoppedAnswer = true
+        engine.check.value = FreeUpCheckState(running = true)
+        waitFor("running") { c.ui.value.check.active }
+        engine.check.value = FreeUpCheckState()
+        waitFor("ended") { !c.ui.value.check.active && !c.ui.value.busy && !c.ui.value.starting }
+        c.setCheckMethod(com.markfoundry.gallery.freeup.CheckMethod.QUICK)
+        c.check()
+        waitFor("the third start") { engine.count("startCheck") == 3 }
+        assertEquals(com.markfoundry.gallery.freeup.CheckMethod.QUICK, engine.startedWith!!.method)
+    }
+
     @Test
     fun offlineStaysUntilTryAgainFindsItGone() {
         c.open()
