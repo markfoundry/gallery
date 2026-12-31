@@ -5,8 +5,8 @@ import com.markfoundry.sealedbucket.backup.TargetUnavailable
 
 /** What a bucket session found for one object ([BucketSession.verify]). Only [Whole] can make an item verified. */
 sealed interface BucketRead {
-    /** A live entry with this size and hash, not rebuilt, in an index read whole now, and the object's head read now. */
-    data class Whole(val print: Fingerprint) : BucketRead
+    /** A live entry with this size and hash, not rebuilt, in an index read whole now, and the object read back now ([tag]: its `ETag`, "" for none). */
+    data class Whole(val print: Fingerprint, val tag: String = "") : BucketRead
 
     /** No live entry names the object, it is not in the bucket, or the last backup check found it missing. */
     data object Missing : BucketRead
@@ -32,11 +32,14 @@ interface BucketSession {
     /** The copy at [objectPath] (`o/<id>`) of a file of [size] bytes (guards 3, 5 and 6 of section 12.1); [stop] cuts its read-back short. */
     fun verify(objectPath: String, size: Long, stop: () -> Boolean = { false }): BucketRead
 
-    /** The look before a move: the new segments read, then a `HEAD` of each object with the exact length its size makes. */
-    fun look(expected: Map<String, Fingerprint>): Map<String, CopyLook>
+    /**
+     * The look before a move: the new segments read, then a `HEAD` of each object with the exact length its size makes and, for a path in
+     * [tags], the `ETag` its read-back gave (another one: [CopyLook.OTHER_SIZE]; a provider that gives none: the length alone).
+     */
+    fun look(expected: Map<String, Fingerprint>, tags: Map<String, String> = emptyMap()): Map<String, CopyLook>
 
     /** The look after a move: a `HEAD` of each object whatever the list says (gone or changed is proved by it alone), the list for "there". */
-    fun lookAfter(expected: Map<String, Fingerprint>): Map<String, CopyLook>
+    fun lookAfter(expected: Map<String, Fingerprint>, tags: Map<String, String> = emptyMap()): Map<String, CopyLook>
 
     /** The phone is still on an unmetered network (the check uses no other). */
     fun unmetered(): Boolean
@@ -67,7 +70,7 @@ class BucketCopyReader(override val destination: FreeUpDestination, private val 
         }
         return when (r) {
             // The name is the object's own (its id), so the record keeps `o/<id>` as its copy's path.
-            is BucketRead.Whole -> CopyRead.Read(r.print, destPath.substringAfterLast('/'))
+            is BucketRead.Whole -> CopyRead.Read(r.print, destPath.substringAfterLast('/'), r.tag)
             BucketRead.Missing -> CopyRead.Missing
             is BucketRead.OtherSize -> CopyRead.OtherSize(r.size)
             BucketRead.NotSame -> CopyRead.OtherSize(-1)
@@ -79,15 +82,15 @@ class BucketCopyReader(override val destination: FreeUpDestination, private val 
     /** Without the hashes nothing is proved: every copy is "not checked". The mover asks [lookHashed]. */
     override fun look(copies: Map<String, Long>): Map<String, CopyLook> = copies.mapValues { CopyLook.NOT_CHECKED }
 
-    override fun lookHashed(copies: Map<String, Fingerprint>): Map<String, CopyLook> {
+    override fun lookHashed(copies: Map<String, Fingerprint>, tags: Map<String, String>): Map<String, CopyLook> {
         if (!session.unmetered()) throw TargetUnavailable("not on an unmetered network")
-        val looks = session.look(copies)
+        val looks = session.look(copies, tags)
         return copies.keys.associateWith { looks[it] ?: CopyLook.NOT_CHECKED }
     }
 
-    override fun lookHashedAfter(copies: Map<String, Fingerprint>): Map<String, CopyLook> {
+    override fun lookHashedAfter(copies: Map<String, Fingerprint>, tags: Map<String, String>): Map<String, CopyLook> {
         if (!session.unmetered()) return copies.mapValues { CopyLook.NOT_CHECKED }
-        val looks = session.lookAfter(copies)
+        val looks = session.lookAfter(copies, tags)
         return copies.keys.associateWith { looks[it] ?: CopyLook.NOT_CHECKED }
     }
 

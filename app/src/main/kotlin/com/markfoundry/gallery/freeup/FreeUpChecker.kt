@@ -120,7 +120,7 @@ class FreeUpChecker(
         takenMs = c.item.takenMs, group = c.group, state = FreeUpState.CHECKING, groupSize = c.groupSize, destName = dest.name,
     )
 
-    private fun noMatch(r: FreeUpRecord, why: FreeUpWhy) = r.copy(state = FreeUpState.NO_MATCH, why = why, sha256 = "", verifiedAt = 0)
+    private fun noMatch(r: FreeUpRecord, why: FreeUpWhy) = r.copy(state = FreeUpState.NO_MATCH, why = why, sha256 = "", verifiedAt = 0, copyTag = "")
 
     /** The settled record of one item, null when it left the library meanwhile; throws [End] to end the check. */
     private fun one(c: FreeUpCandidate, checking: FreeUpRecord, dest: FreeUpDestination, stop: () -> Boolean): FreeUpRecord? {
@@ -145,8 +145,8 @@ class FreeUpChecker(
         } catch (e: TargetUnavailable) {
             throw End(CheckEnd.DESTINATION_GONE)
         }
-        val (copied, listedName) = when (copy) {
-            is CopyRead.Read -> copy.print to copy.name
+        val (copied, listedName, tag) = when (copy) {
+            is CopyRead.Read -> Triple(copy.print, copy.name, copy.tag)
             CopyRead.Missing -> return noMatch(seen, FreeUpWhy.COPY_MISSING)
             is CopyRead.OtherSize -> return noMatch(seen, FreeUpWhy.COPY_DIFFERENT)
             CopyRead.NotChecked -> return noMatch(seen, FreeUpWhy.COPY_NOT_CHECKED)
@@ -163,6 +163,6 @@ class FreeUpChecker(
         if (after != row) return noMatch(seen, FreeUpWhy.PHOTO_CHANGED)
         val folder = c.record.destPath.substringBeforeLast('/', "")
         val copyPath = if (folder.isEmpty()) listedName else "$folder/$listedName"
-        return seen.copy(state = FreeUpState.VERIFIED, why = null, sha256 = print.sha256, destPath = copyPath, verifiedAt = now())
+        return seen.copy(state = FreeUpState.VERIFIED, why = null, sha256 = print.sha256, destPath = copyPath, verifiedAt = now(), copyTag = tag)
     }
 }

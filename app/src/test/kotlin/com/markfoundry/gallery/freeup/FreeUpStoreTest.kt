@@ -26,7 +26,7 @@ class FreeUpStoreTest {
     @Test
     fun everyFieldComesBackAfterARestartAndAfterCompaction() {
         val store = storeIn(tmp.root)
-        val a = rec(1, FreeUpState.VERIFIED, "ab").copy(batch = "m1/0", sentAt = 3, trashedAt = 4, expiresSec = 9, freedAt = 7, volume = "external_primary", groupSize = 2, destName = "Stick", firstSentAt = 2, lookedAfter = true)
+        val a = rec(1, FreeUpState.VERIFIED, "ab").copy(batch = "m1/0", sentAt = 3, trashedAt = 4, expiresSec = 9, freedAt = 7, volume = "external_primary", groupSize = 2, destName = "Stick", firstSentAt = 2, lookedAfter = true, copyTag = "t-" + "9".repeat(8))
         val b = rec(102, FreeUpState.NO_MATCH)
         store.put(listOf(a, b))
         assertEquals(listOf(a, b), storeIn(tmp.root).all())
@@ -169,6 +169,17 @@ class FreeUpStoreTest {
         // The bucket's is said whatever the backup goes to now.
         assertEquals(1, FreeUpCounts.summary(all, dest, FakeClock.NOW).notLookedAfter)
         assertEquals(1, FreeUpCounts.summary(all, null, FakeClock.NOW).notLookedAfter)
+    }
+
+    @Test
+    fun aRecordFromBeforeCopyTagsWereKeptHasNoneSoItsCopyIsLookedAtByLengthAndHash() {
+        val store = storeIn(tmp.root)
+        val old = FreeUpStore.encode(rec(5, FreeUpState.VERIFIED, "ab").copy(target = FakeBucketSession.DEST.target)).apply { remove("copyTag") }
+        store.dir.mkdirs()
+        File(store.dir, FreeUpStore.JOURNAL).writeText(JSONObject().put("v", 1).put("op", "put").put("r", old).toString() + "\n")
+        val back = storeIn(tmp.root).all().single()
+        assertEquals("", back.copyTag)
+        assertEquals(emptyMap<String, String>(), FreeUpRules.copyTags(listOf(back)))
     }
 
     @Test

@@ -35,22 +35,26 @@ interface CopyReader {
 
 /**
  * A [CopyReader] that knows each copy's hash without reading it (a bucket's index): the mover's looks give it what each copy was
- * checked as (path to size and SHA-256), and it compares the hash too. Its plain [CopyReader.look] proves nothing.
+ * checked as (path to size and SHA-256), and it compares the hash too. Its plain [CopyReader.look] proves nothing. [tags]: path to
+ * the provider's tag of the copy its check read back ([CopyRead.Read.tag], [FreeUpRecord.copyTag]); another tag now is another copy.
  */
 interface HashedLook {
-    fun lookHashed(copies: Map<String, Fingerprint>): Map<String, CopyLook>
+    fun lookHashed(copies: Map<String, Fingerprint>, tags: Map<String, String> = emptyMap()): Map<String, CopyLook>
 
     /**
      * The look after the photos reached Trash, which never throws and is never silent: what it can prove of each copy now (gone, changed,
      * there), and [CopyLook.NOT_CHECKED] only where it could not look at all (no unmetered network, the bucket did not answer).
      */
-    fun lookHashedAfter(copies: Map<String, Fingerprint>): Map<String, CopyLook>
+    fun lookHashedAfter(copies: Map<String, Fingerprint>, tags: Map<String, String> = emptyMap()): Map<String, CopyLook>
 }
 
 /** What [CopyReader.read] found. Only [Read] can make an item verified, and only when [Read.print] equals the original's. */
 sealed interface CopyRead {
-    /** The copy as read in full: its length and SHA-256, and the name the drive lists it under. */
-    data class Read(val print: Fingerprint, val name: String) : CopyRead
+    /**
+     * The copy as read in full: its length and SHA-256, and the name the drive lists it under. [tag]: a bucket's `ETag` of the bytes read
+     * back ("" when the provider gave none, and for a drive), which the looks before and after the move compare ([HashedLook]).
+     */
+    data class Read(val print: Fingerprint, val name: String, val tag: String = "") : CopyRead
 
     /** No file of that name in the folder, the folder is gone, or a folder is in its place. */
     data object Missing : CopyRead

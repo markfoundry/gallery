@@ -135,7 +135,7 @@ object BucketCopies {
 
     private class Session(private val check: CopyCheck, private val job: Job, private val unmeteredNow: () -> Boolean) : BucketSession {
         override fun verify(objectPath: String, size: Long, stop: () -> Boolean): BucketRead = when (val c = check.verify(objectPath, size, stop)) {
-            is BucketCopy.Whole -> BucketRead.Whole(Fingerprint(c.size, c.sha256))
+            is BucketCopy.Whole -> BucketRead.Whole(Fingerprint(c.size, c.sha256), check.tagOf(objectPath).orEmpty())
             BucketCopy.Missing -> BucketRead.Missing
             is BucketCopy.OtherSize -> BucketRead.OtherSize(c.size)
             BucketCopy.NotSame -> BucketRead.NotSame
@@ -143,9 +143,9 @@ object BucketCopies {
             BucketCopy.NotChecked -> BucketRead.NotChecked
         }
 
-        override fun look(expected: Map<String, Fingerprint>): Map<String, CopyLook> = copyLooks(check.look(wholes(expected)))
+        override fun look(expected: Map<String, Fingerprint>, tags: Map<String, String>): Map<String, CopyLook> = copyLooks(check.look(wholes(expected), tags))
 
-        override fun lookAfter(expected: Map<String, Fingerprint>): Map<String, CopyLook> = copyLooks(check.lookAfter(wholes(expected)))
+        override fun lookAfter(expected: Map<String, Fingerprint>, tags: Map<String, String>): Map<String, CopyLook> = copyLooks(check.lookAfter(wholes(expected), tags))
 
         private fun wholes(expected: Map<String, Fingerprint>) = expected.mapValues { (_, f) -> BucketCopy.Whole(f.size, f.sha256) }
 

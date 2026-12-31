@@ -253,6 +253,9 @@ object FreeUpRules {
         return at >= from - FreeUpLimits.TRASH_TIME_SLACK_MS && at <= r.sentAt + FreeUpLimits.LATE_ALLOW_MS
     }
 
+    /** The provider's tags of [records]' copies as their checks read them back ([FreeUpRecord.copyTag]), by copy path: none for those it gave none. */
+    fun copyTags(records: Collection<FreeUpRecord>): Map<String, String> = records.filter { it.copyTag.isNotEmpty() }.associate { it.destPath to it.copyTag }
+
     /**
      * [row] is still the photo an [FreeUpState.IN_TRASH] record put there: in Trash, with the size and modified time that were
      * checked (trashing changes neither, measured), and the same expiry date when one was kept (a second trash gets a new one).

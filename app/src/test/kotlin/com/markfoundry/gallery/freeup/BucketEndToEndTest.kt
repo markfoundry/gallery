@@ -134,6 +134,60 @@ class BucketEndToEndTest {
         assertTrue(lib.trashed(2) != true)
     }
 
+    /** Photo [n]'s object written again with one byte of its content flipped: the same length, its head and its entry as they were. */
+    private fun rewrite(n: Long) {
+        val key = "o/" + id(n)
+        val bytes = rig.server.objects.getValue(key).bytes.copyOf()
+        val at = CloudFormat.dataStart(CloudFormat.KIND_ORIGINAL) + 100
+        bytes[at] = (bytes[at].toInt() xor 1).toByte()
+        rig.server.objects[key] = Stored(bytes, emptyMap())
+    }
+
+    /** The check of [items] in its own session, then the move in another, as the service runs them; [between] runs in between. */
+    private fun checkThenMove(items: List<FreeUpCandidate>, between: () -> Unit): MoveResult {
+        val check = session(items.map { it.record.destPath })
+        try {
+            assertEquals(CheckEnd.DONE, FreeUpChecker(store, lib, check, FreeUpRunning(), clock::now).check(items, CheckControl()).end)
+        } finally {
+            check.close()
+        }
+        between()
+        val move = session(store.of(dest.target).map { it.destPath })
+        return try {
+            runBlocking { withTimeout(20_000) { FreeUpMover(store, lib, move, FreeUpRunning(), clock::now, pause = { clock.t += it; yield() }, current = { dest to null }).move(requests, { false }) {} } }
+        } finally {
+            move.close()
+        }
+    }
+
+    @Test
+    fun aCopyWrittenAgainWithOtherBytesOfTheSameLengthAfterItsReadBackKeepsThePhoto() {
+        val (a, ea) = photo(1)
+        val (b, eb) = photo(2)
+        segment(1, listOf(ea, eb))
+        checkThenMove(listOf(a, b)) {
+            // The tag each read-back was answered with is kept in the list, for the move's session.
+            assertTrue(store.get(dest.target, 1)!!.copyTag.isNotEmpty() && store.get(dest.target, 2)!!.copyTag.isNotEmpty())
+            rewrite(2)
+        }
+        assertEquals(listOf(listOf(1L)), requests.trashCalls)
+        assertTrue(lib.trashed(2) != true)
+        assertEquals(FreeUpState.NO_MATCH to FreeUpWhy.COPY_DIFFERENT, store.get(dest.target, 2)!!.let { it.state to it.why })
+    }
+
+    @Test
+    fun withAProviderThatGivesNoTagTheMoveLooksAtTheLengthAndTheListAlone() {
+        rig.server.readsWithoutEtag = true
+        val (a, ea) = photo(1)
+        segment(1, listOf(ea))
+        // A record with no tag (this provider's, or one kept before tags were) still moves: what the read-back proved, and the length now.
+        checkThenMove(listOf(a)) {
+            assertEquals("", store.get(dest.target, 1)!!.copyTag)
+            rewrite(1)
+        }
+        assertEquals(listOf(listOf(1L)), requests.trashCalls)
+    }
+
     @Test
     fun aCheckVerifiesWhatTheBucketProvesAndTheMoveOffersBackACopyErasedMeanwhile() {
         val (a, ea) = photo(1)

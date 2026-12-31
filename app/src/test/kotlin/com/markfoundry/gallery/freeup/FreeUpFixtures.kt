@@ -304,6 +304,7 @@ class FakeCopies(override val destination: FreeUpDestination = DEST) : CopyReade
 /**
  * A bucket session over a map of object paths (`o/<id>`) to the bytes the bucket's entry was made of ([BucketSession]): [verify]
  * answers [BucketRead.Whole] with their size and hash, or what [answers] says for a path; [lookAnswers] the same for [look].
+ * [etags]: the provider's tag of each object now (none: it gives none); a look given another tag for a path finds another copy.
  * [metered] is the phone off an unmetered network. Counts every verify and look; never writes anything anywhere.
  */
 class FakeBucketSession : BucketSession {
@@ -317,6 +318,12 @@ class FakeBucketSession : BucketSession {
     val looks = mutableListOf<Map<String, Fingerprint>>()
     val afterLooks = mutableListOf<Map<String, Fingerprint>>()
     val lookAfterAnswers = HashMap<String, CopyLook>()
+    val etags = HashMap<String, String>()
+    val lookTags = mutableListOf<Map<String, String>>()
+    val afterLookTags = mutableListOf<Map<String, String>>()
+
+    /** Another tag given for [p] than the object's now. */
+    private fun rewritten(p: String, tags: Map<String, String>) = tags[p]?.let { it != etags[p] } == true
 
     /** Runs once at the next look, before it answers: something that happens in the bucket meanwhile. */
     var onLook: (() -> Unit)? = null
@@ -327,32 +334,34 @@ class FakeBucketSession : BucketSession {
         answers[objectPath]?.let { return it }
         val b = copies[objectPath] ?: return BucketRead.Missing
         if (b.size.toLong() != size) return BucketRead.OtherSize(b.size.toLong())
-        return BucketRead.Whole(Fingerprint.of(ByteArrayInputStream(b)))
+        return BucketRead.Whole(Fingerprint.of(ByteArrayInputStream(b)), etags[objectPath].orEmpty())
     }
 
-    override fun look(expected: Map<String, Fingerprint>): Map<String, CopyLook> {
+    override fun look(expected: Map<String, Fingerprint>, tags: Map<String, String>): Map<String, CopyLook> {
         onLook?.let {
             onLook = null
             it()
         }
         looks += expected
+        lookTags += tags
         return expected.mapValues { (p, want) ->
             lookAnswers[p] ?: when {
                 copies[p] == null -> CopyLook.MISSING
-                Fingerprint.of(ByteArrayInputStream(copies.getValue(p))) != want -> CopyLook.OTHER_SIZE
+                Fingerprint.of(ByteArrayInputStream(copies.getValue(p))) != want || rewritten(p, tags) -> CopyLook.OTHER_SIZE
                 else -> CopyLook.THERE
             }
         }
     }
 
     /** As the real one: what each `HEAD` proves (gone, changed), whatever [lookAnswers] says of the list; nothing when it cannot be made. */
-    override fun lookAfter(expected: Map<String, Fingerprint>): Map<String, CopyLook> {
+    override fun lookAfter(expected: Map<String, Fingerprint>, tags: Map<String, String>): Map<String, CopyLook> {
         afterLooks += expected
+        afterLookTags += tags
         if (metered || closed) return expected.mapValues { CopyLook.NOT_CHECKED }
         return expected.mapValues { (p, want) ->
             lookAfterAnswers[p] ?: when {
                 copies[p] == null -> CopyLook.MISSING
-                Fingerprint.of(ByteArrayInputStream(copies.getValue(p))) != want -> CopyLook.OTHER_SIZE
+                Fingerprint.of(ByteArrayInputStream(copies.getValue(p))) != want || rewritten(p, tags) -> CopyLook.OTHER_SIZE
                 else -> CopyLook.THERE
             }
         }

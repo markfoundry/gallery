@@ -72,6 +72,24 @@ class BucketMoverTest {
     }
 
     @Test
+    fun guard6_everyLookComparesTheTagEachReadBackGaveAndAnotherTagBeforeTheDialogKeepsThePhoto() {
+        val records = checked(1L..3L).map { it.copy(copyTag = "w${it.mediaId}") }
+        store.put(records)
+        // Photo 3's check was made before tags were kept, or with a provider that gives none: its copy is looked at without one.
+        store.put(listOf(records[2].copy(copyTag = "")))
+        records.take(2).forEach { session.etags[it.destPath] = it.copyTag }
+        // Photo 2's copy is written again after the batch's first look (its list entry as it was): the last look, right before the dialog, sees it.
+        session.onLook = { session.onLook = { session.etags[path(2)] = "w2-again" } }
+        val r = move()
+        assertEquals(listOf(listOf(1L, 3L)), requests.trashCalls)
+        assertEquals(FreeUpState.NO_MATCH to FreeUpWhy.COPY_DIFFERENT, store.get(dest.target, 2)!!.let { it.state to it.why })
+        val tags = mapOf(path(1) to "w1", path(2) to "w2")
+        assertEquals("the look before the batch and the last one before the dialog", listOf(tags, tags), session.lookTags)
+        assertEquals(listOf(mapOf(path(1) to "w1")), session.afterLookTags)
+        assertEquals(2, r.moved)
+    }
+
+    @Test
     fun guard6_aCopyChangedOrGoneBeforeTheBatchKeepsItsPhoto() {
         checked(1L..3L)
         session.copies[path(2)] = FakeLibrary.bytesOf(99, 64) // rewritten with another hash, same size

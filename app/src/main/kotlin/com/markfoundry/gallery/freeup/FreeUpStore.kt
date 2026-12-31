@@ -228,7 +228,7 @@ class FreeUpStore(val dir: File) {
             .put("group", r.group).put("state", r.state.name).put("why", r.why?.name ?: "").put("verified", r.verifiedAt)
             .put("batch", r.batch).put("sent", r.sentAt).put("trashed", r.trashedAt).put("expires", r.expiresSec).put("freed", r.freedAt)
             .put("volume", r.volume).put("groupSize", r.groupSize).put("destName", r.destName).put("firstSent", r.firstSentAt)
-            .put("lookedAfter", r.lookedAfter)
+            .put("lookedAfter", r.lookedAfter).put("copyTag", r.copyTag)
 
         /** Null for a record that cannot be read whole (a state or a field this version does not know): it is left out, never guessed. */
         fun decode(o: JSONObject?): FreeUpRecord? {
@@ -247,6 +247,8 @@ class FreeUpStore(val dir: File) {
                     volume = o.optString("volume", ""), groupSize = o.optInt("groupSize", 0), destName = o.optString("destName", ""), firstSentAt = o.optLong("firstSent", 0L),
                     // Since F1: a record from before has had no look after its move (a drive's never has one).
                     lookedAfter = o.optBoolean("lookedAfter", false),
+                    // Since round 6: a record from before has none, and its copy is looked at by its length (and hash) alone.
+                    copyTag = o.optString("copyTag", ""),
                 ).takeIf { it.target.isNotEmpty() && it.mediaId > 0 }
             } catch (e: Exception) {
                 null

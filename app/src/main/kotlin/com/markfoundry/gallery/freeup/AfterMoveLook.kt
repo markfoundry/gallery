@@ -43,7 +43,7 @@ object AfterMoveLook {
         val all = pending(store.of(dest.target))
         val mine = all.filter { it.stamp == dest.stamp }
         if (mine.isEmpty()) return AfterLookCount(pending = all.size)
-        val looks = (reader as? HashedLook)?.lookHashedAfter(mine.associate { it.destPath to Fingerprint(it.sizeBytes, it.sha256) }).orEmpty()
+        val looks = (reader as? HashedLook)?.lookHashedAfter(mine.associate { it.destPath to Fingerprint(it.sizeBytes, it.sha256) }, FreeUpRules.copyTags(mine)).orEmpty()
         val gone = mine.filter { looks[it.destPath] == CopyLook.MISSING || looks[it.destPath] == CopyLook.OTHER_SIZE }
         val there = mine.filter { looks[it.destPath] == CopyLook.THERE }
         store.put(gone.map { it.copy(batch = FreeUpMover.goneBatchOf(moveOf(it.batch, moveId)), lookedAfter = true) } + there.map { it.copy(lookedAfter = true) })

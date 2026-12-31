@@ -120,6 +120,8 @@ data class FreeUpDestination(val target: String, val stamp: String, val treeUri:
  * Allow's window starts there (0 for a record from before it was kept: [sentAt] then). [lookedAfter]: a bucket's only (sealed-bucket/spec/CLOUD_DELETE.md 12.1,
  * guard 6): its copy was looked at after the photo reached Trash and was there. False until then (and for every drive record, which has no
  * such look): a bucket's photo in Trash with it false is looked at again by the next session ([AfterMoveLook]) and said as not looked at.
+ * [copyTag]: a bucket's only, the provider's `ETag` of the copy its check read back ("" when it gave none, and for a drive): the looks
+ * before and after the move compare it, so a copy written again since with other bytes of the same length keeps the photo.
  */
 data class FreeUpRecord(
     val target: String,
@@ -152,6 +154,7 @@ data class FreeUpRecord(
     val destName: String = "",
     val firstSentAt: Long = 0,
     val lookedAfter: Boolean = false,
+    val copyTag: String = "",
 ) {
     /** Checked against a bucket (its target is a cloud one): only such a record has a look after its move ([lookedAfter]). */
     val ofBucket: Boolean get() = target.startsWith(FreeUpDestination.BUCKET_PREFIX)

@@ -276,9 +276,12 @@ class FreeUpMover(
         return going
     }
 
-    /** The copies of [records] looked at: with the hashes they were checked with when the reader knows them ([HashedLook]), else the sizes. */
+    /**
+     * The copies of [records] looked at: with the hashes they were checked with when the reader knows them ([HashedLook]), and the tags
+     * their read-backs gave ([FreeUpRecord.copyTag]), else the sizes.
+     */
     private fun lookAt(records: List<FreeUpRecord>): Map<String, CopyLook> =
-        (copies as? HashedLook)?.lookHashed(records.associate { it.destPath to Fingerprint(it.sizeBytes, it.sha256) })
+        (copies as? HashedLook)?.lookHashed(records.associate { it.destPath to Fingerprint(it.sizeBytes, it.sha256) }, FreeUpRules.copyTags(records))
             ?: copies.look(records.associate { it.destPath to it.sizeBytes })
 
     /** What the gate sent and what came of the wait. */
