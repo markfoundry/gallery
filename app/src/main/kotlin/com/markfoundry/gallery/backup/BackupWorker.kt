@@ -399,6 +399,7 @@ internal class BackupRun(private val app: Context, private val host: BackupHost)
         val vaultOpen = VaultImportHold.watcher(vaultDir)
         val updates = BackupThrottle(UPDATE_EVERY_MS)
         // Asked once a run, at the first bytes it sends: a "Backup paused" notice from before says nothing true beside a backup that copies.
+        // (Bytes taken for sending, not yet a part the cloud answered for: a run cut right here pauses again, and that pause is said again.)
         val saidCopying = java.util.concurrent.atomic.AtomicBoolean()
         // What a mobile run sends is counted against the day's limit as it goes.
         val meter = if (mobile) MobileRun.meter(app) else null

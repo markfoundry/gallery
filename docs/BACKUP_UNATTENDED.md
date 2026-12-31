@@ -265,9 +265,10 @@ importance: it shows and makes no sound, since most of these come at night) unde
 hours (`BackupAlerts.mayPost`, kept in `files/backup-watch.json`). A notice is posted only when no screen of the app shows
 (`BackupAlerts.tells`): with one up, the page says it. A tap opens Back up photos (`AppLaunch.ROUTE_BACKUP`). A run of the whole library that ends complete
 with nothing left takes an older notice down (`BackupAlerts.clearsNotice`). So does a run of the whole library at the first bytes it sends, when the
-last notice said under the id is a pause (`PAUSED_*`) or `ERROR` (`BackupAlerts.clearsOnProgress`): "Backup paused" must not stay beside a backup that copies
-for hours. It takes down that one id only, never a notice of files that failed, waited a day or met Android's limit, and never for a selection or a mobile run.
-The once-in-24-hours rule is unchanged, so a second pause of the same kind on the same day is said by the page, not by a new notice. Notices carry counts and reasons only, never a name, and a drive's own name is left out.
+last notice said under the id is a pause (`PAUSED_*`, `BackupAlerts.pauseEndedBy`): "Backup paused" must not stay beside a backup that copies
+for hours. It takes down that one id only, never a notice of an error (a retry can copy a little and crash again, and a run that gives up must not be
+silent), of files that failed, waited a day or met Android's limit, and never for a selection or a mobile run. The pause is forgotten as said in the same
+step (`BackupAlerts.forgotten`), so the same pause coming back that day is said again. "Sends" is bytes taken for sending, not a part the cloud answered for. Notices carry counts and reasons only, never a name, and a drive's own name is left out.
 Tests: `BackupAlertsTest`, `NotificationIdsTest`.
 
 | Kind | When | Title / text |

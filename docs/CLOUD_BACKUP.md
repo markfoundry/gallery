@@ -1644,7 +1644,7 @@ phone's own steps, what Stop using forgets, and what leaves this phone. A row sa
 (usually Wi-Fi)", which is the rule.
 
 The notification "Backup paused" that stayed while a later run copied files (stability review, area B, finding 2) is taken down by the
-worker at the run's first sent bytes (`BackupAlerts.clearsOnProgress`, docs/BACKUP_UNATTENDED.md section 4). The notification channel is
+worker at the run's first sent bytes (`BackupAlerts.pauseEndedBy`, docs/BACKUP_UNATTENDED.md section 4). The notification channel is
 still named "Back up photos".
 
 ### 13.19 Robustness: the restore's step log, a part that stands still, skipped files and the limit a day
@@ -1660,11 +1660,12 @@ the ledger row) wrote the whole list again: about 2.3 MB a save for 15,000 items
 - **Folded back into the file** (one whole save, a new generation, the log removed after the rename) on any save that is not one item's step
   (Stop, Continue, Try again, a pause, the run's end, an orphan row), on the first save of each queue object (so of each run: a run never
   adds a line after what an earlier process left) and once the log is as large as the file (64 KiB for a small queue).
-- **A kill at any point reads back as the queue before that save or after it.** A last line with no line end did not happen. A log of another
+- **A kill at any point reads back as the queue before that save or after it.** A last line with no line end did not happen, and neither did a last line that has its
+  end and does not parse (a sector torn at power loss): the queue is the one before that save. A log of another
   generation is one the file already holds (a kill between the rename and the removal) and is not read. A step is saved before the step after
   it begins, as before.
 - **Never a guess.** A log of this generation that is not exactly this queue's steps (a newer log version, a name this build does not know, a
-  line that does not parse, a number out of turn, another item or size at that place, a row that is not MediaStore's) makes the whole queue
+  line before the last that does not parse, a number out of turn, another item or size at that place, a row that is not MediaStore's) makes the whole queue
   unreadable: `load` answers null, nothing runs, Stop changes nothing, as for a queue file that is not whole.
 - **Older and newer builds.** A file of the build before (version 1, no generation) is read as it is, and a log beside it is not its own. A
   queue that is not going is written as version 1 again, with no log. A going queue is version 2 so that an older build reads it as no queue

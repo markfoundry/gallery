@@ -131,22 +131,31 @@ internal object BackupAlerts {
     fun clearsNotice(result: BackupResult, wholePlan: Boolean, leftOut: Int = 0): Boolean =
         wholePlan && leftOut == 0 && result.end == BackupEnd.Complete && result.remaining == 0
 
-    /** What a run that copies files proves wrong: a pause it has left behind, an error it got past. */
+    /**
+     * What a run that copies files proves wrong: a pause it has left behind. Not an error: a run that crashed once can copy a little and
+     * crash again, and its notice is the only word of that until a run ends well ([clearsNotice], `RunGuard.ended`).
+     */
     private val endedByCopying = setOf(
-        BackupAlert.Kind.PAUSED_BATTERY_SAVER, BackupAlert.Kind.PAUSED_LOW_BATTERY, BackupAlert.Kind.PAUSED_NO_NETWORK, BackupAlert.Kind.PAUSED_MEMORY, BackupAlert.Kind.ERROR,
+        BackupAlert.Kind.PAUSED_BATTERY_SAVER, BackupAlert.Kind.PAUSED_LOW_BATTERY, BackupAlert.Kind.PAUSED_NO_NETWORK, BackupAlert.Kind.PAUSED_MEMORY,
     )
 
     /**
-     * A run has sent [sentBytes] of its files: the notice under the shared id is taken down when the last one said there ([state]) is a
-     * pause or an error, since "Backup paused" beside a backup that copies says what is no longer so. Any other notice there (files that
-     * failed, files that waited a day, Android's limit) still says something true and stays for the run's end to settle. Not a run for a
-     * few chosen files or on mobile data ([wholePlan] false): it says nothing of the library.
+     * A run has sent [sentBytes] of its files: the pause whose notice is to be taken down, or null. It is the last notice said under the
+     * shared id ([state]) when that is a pause: "Backup paused" beside a backup that copies says what is no longer so. Any other notice
+     * there (an error, files that failed, files that waited a day, Android's limit) still says something true and stays for a run's end
+     * to settle. Not a run for a few chosen files or on mobile data ([wholePlan] false): it says nothing of the library.
      */
-    fun clearsOnProgress(sentBytes: Long, wholePlan: Boolean, state: BackupWatchState): Boolean {
-        if (!wholePlan || sentBytes <= 0) return false
+    fun pauseEndedBy(sentBytes: Long, wholePlan: Boolean, state: BackupWatchState): BackupAlert.Kind? {
+        if (!wholePlan || sentBytes <= 0) return null
         val last = BackupAlert.Kind.entries.filter { idOf(it) == NOTIFICATION_ID }.mapNotNull { k -> state.said[k.name]?.let { k to it } }.maxByOrNull { it.second }
-        return last != null && last.first in endedByCopying
+        return last?.first?.takeIf { it in endedByCopying }
     }
+
+    /**
+     * [state] once the notice of [kind] was taken down because the run copies: when it was said is forgotten, so the same pause coming
+     * back the same day is said again ([mayPost]) and the backup is never paused with no notice of it.
+     */
+    fun forgotten(kind: BackupAlert.Kind, state: BackupWatchState): BackupWatchState = state.copy(said = state.said - kind.name)
 
     /** [n] large files have waited more than a day for a run with the foreground. */
     fun largeWaiting(n: Int, locale: Locale = Locale.getDefault()): BackupAlert = BackupAlert(BackupAlert.Kind.LARGE_WAITING, BigFiles.noticeTitle(n, locale), BigFiles.NOTICE_TEXT)

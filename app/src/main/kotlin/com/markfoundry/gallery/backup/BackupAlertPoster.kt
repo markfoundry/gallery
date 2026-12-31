@@ -28,9 +28,16 @@ internal object BackupTell {
         BackupAlerts.pausedKind(reason, stopCode)?.let { tell(context, BackupAlerts.paused(it)) }
     }
 
-    /** A run sends files ([sentBytes] so far): a notice that says the backup is paused, or stopped by an error, is taken down ([BackupAlerts.clearsOnProgress]). */
+    /**
+     * A run sends files ([sentBytes] so far): a notice that says the backup is paused is taken down, and forgotten as said, in one step
+     * ([BackupAlerts.pauseEndedBy], [BackupAlerts.forgotten]).
+     */
     fun copying(context: Context, sentBytes: Long, wholePlan: Boolean) {
-        if (BackupAlerts.clearsOnProgress(sentBytes, wholePlan, BackupWatch.store(context.applicationContext).flow.value)) BackupAlertPoster.clearStatus(context)
+        var cleared = false
+        BackupWatch.store(context.applicationContext).update { s ->
+            BackupAlerts.pauseEndedBy(sentBytes, wholePlan, s)?.let { kind -> BackupAlerts.forgotten(kind, s).also { cleared = true } } ?: s
+        }
+        if (cleared) BackupAlertPoster.clearStatus(context)
     }
 
     /** How a run ended: told when it ended badly, and an older notice is taken down when it ended with nothing left to do. */
@@ -109,7 +116,7 @@ internal object BackupAlertPoster {
         manager.cancel(BackupAlerts.MOBILE_NOTIFICATION_ID)
     }
 
-    /** The one status notice only (a pause, an error): what waits for large files, a selection or mobile data is not a run's to take down as it starts. */
+    /** The one status notice only (a pause): what waits for large files, a selection or mobile data is not a run's to take down as it starts. */
     fun clearStatus(context: Context) = NotificationManagerCompat.from(context.applicationContext).cancel(BackupAlerts.NOTIFICATION_ID)
 
     /** A selection runs with the foreground: its "needs the app open" notice says nothing any more. */
