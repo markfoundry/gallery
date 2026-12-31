@@ -2,6 +2,7 @@ package com.markfoundry.gallery.ui.cloudlib
 
 import com.markfoundry.gallery.backup.BackupMessages
 import com.markfoundry.gallery.backup.cloud.removal.DeleteAsked
+import com.markfoundry.gallery.backup.cloud.removal.DeleteCancelled
 import com.markfoundry.gallery.backup.cloud.removal.DeleteItem
 import com.markfoundry.gallery.backup.cloud.removal.DeleteResult
 import com.markfoundry.gallery.backup.cloud.removal.DeleteWait
@@ -132,6 +133,41 @@ class DeleteTextTest {
     }
 
     @Test
+    fun cancelIsOfferedOnlyForWhatItTakesBackAndSaysWhatItLeavesAlone() {
+        fun card(s: DeletesState) = DeleteCardPage.of(s, uk)!!
+        // A put back that waits is never Cancel's: with nothing else waiting there is no button, and nothing is said of one.
+        val putBack = card(DeletesState(waitingPutBacks = 2))
+        assertFalse(putBack.canCancel)
+        assertEquals("2 items will be put back in the cloud when your cloud can be reached on Wi-Fi.", putBack.text)
+        // Beside a delete that can be taken back, the card says the button is for the delete alone.
+        val both = card(DeletesState(waitingDeletes = 2, waitingPutBacks = 1, cancellable = 2))
+        assertTrue(both.canCancel)
+        assertEquals(
+            "2 items will be deleted from the cloud when your cloud can be reached on Wi-Fi. 1 item will be put back in the cloud when your cloud can be reached on Wi-Fi. " +
+                "Cancel takes back the delete only. A put back is not cancelled.",
+            both.text,
+        )
+        // A run has started on every delete: no button, so nothing is said about it.
+        val started = card(DeletesState(waitingDeletes = 2, waitingPutBacks = 1, cancellable = 0))
+        assertFalse(started.canCancel)
+        assertFalse(DeleteText.CANCEL_KEEPS_PUT_BACKS in started.text)
+        assertFalse(DeleteText.CANCEL_KEEPS_PUT_BACKS in card(DeletesState(waitingDeletes = 2, cancellable = 2)).text)
+    }
+
+    @Test
+    fun aCancelThatCameTooLateSaysItStartedAndNeverToTryAgain() {
+        assertNull("everything was taken back: the card shows it", DeleteText.cancelSaid(DeleteCancelled(cancelled = 3)))
+        assertEquals("It already started, so it cannot be taken back. You can put it back after.", DeleteText.cancelSaid(DeleteCancelled(0, startedDeletes = 1)))
+        assertEquals("They already started, so they cannot be taken back. You can put them back after.", DeleteText.cancelSaid(DeleteCancelled(1, startedDeletes = 2)))
+        // An erase has no undo: nothing is promised of it.
+        assertEquals("It already started, so it cannot be taken back.", DeleteText.cancelSaid(DeleteCancelled(0, startedErases = 1)))
+        assertEquals("They already started, so they cannot be taken back. What was deleted can be put back after.", DeleteText.cancelSaid(DeleteCancelled(0, startedDeletes = 1, startedErases = 1)))
+        for (n in 0..3) for (m in 0..3) assertFalse("a second try can never work", DeleteText.alreadyStarted(n, m).orEmpty().contains("again", ignoreCase = true))
+        // Only when the saved requests could not be opened at all is a second try worth it.
+        assertEquals("Could not cancel now. Nothing was changed. Try again in a moment.", DeleteText.cancelSaid(null))
+    }
+
+    @Test
     fun theResultSaysWhatWasDoneAndErasedOnlyOfWhatIsGone() {
         fun words(r: DeleteResult) = DeleteText.result(r, uk)
         assertEquals(listOf("Deleted 12 items from the cloud. They stay held for 30 days, then 340 MB is freed in your cloud."), words(DeleteResult(held = 12, heldBytes = 340_000_000)))
@@ -239,7 +275,7 @@ class DeleteTextTest {
             addAll(p.facts + p.warnings + p.details + listOf(p.title, p.typeLabel, p.button))
             addAll(DeleteText.result(DeleteResult(1, 1, 30, 1, 1, 1, 1, 1, 1, 1, 1, cannotErase = true, erasePaused = true), uk))
             for (w in DeleteWait.entries) add(DeleteText.waiting(DeletesState(1, 1, wait = w, refused = CloudWhy.WRONG_KEY), uk)!!)
-            addAll(listOf(DeleteText.HELD_UNKNOWN, DeleteText.HELD_EMPTY, DeleteText.heldTop(30), DeleteText.NOT_ASKED, DeleteText.NOT_CANCELLED, DeleteText.ASKED_AGAIN, DeleteText.askedErase(2, uk), DeleteText.askedPutBack(2, uk)))
+            addAll(listOf(DeleteText.HELD_UNKNOWN, DeleteText.HELD_EMPTY, DeleteText.heldTop(30), DeleteText.NOT_ASKED, DeleteText.NOT_CANCELLED, DeleteText.CANCEL_KEEPS_PUT_BACKS, DeleteText.alreadyStarted(1, 0)!!, DeleteText.alreadyStarted(2, 2)!!, DeleteText.alreadyStarted(0, 2)!!, DeleteText.ASKED_AGAIN, DeleteText.askedErase(2, uk), DeleteText.askedPutBack(2, uk)))
         }
         for (s in all) {
             assertFalse(s, "bucket" in s.lowercase())
