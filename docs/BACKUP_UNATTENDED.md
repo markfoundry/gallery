@@ -270,13 +270,13 @@ Tests: `BackupAlertsTest`, `NotificationIdsTest`.
 | Kind | When | Title / text |
 |---|---|---|
 | `TIME_LIMIT` | section 1 | "Backup paused by Android after 6 hours" / "It continues on its own." |
-| `FAILED` | a run ends in a way the page shows as a warning or an error: files not copied, or a reason that needs the user. Not for the user's own Stop | the page's own title for that ending (for example "3 files could not be copied", "Your cloud refused the key", "Could not reach the cloud" after the six retries) / "Open Back up photos to see what to do." |
+| `FAILED` | a run ends in a way the page shows as a warning or an error: files not copied, or a reason that needs the user. Not for the user's own Stop | the page's own title for that ending (for example "3 files could not be copied", "Your cloud refused the key", "Could not reach the cloud" after the six retries) / "Open Backup to see what to do." |
 | `PAUSED_BATTERY_SAVER` | the pacer defers a start or ends a run for battery saver | "Backup paused: battery saver is on" / "It continues when battery saver is off." |
 | `PAUSED_LOW_BATTERY` | the same for a low battery, or WorkManager stops the work for it | "Backup paused: the battery is low" / "It continues when the phone is charging." |
 | `PAUSED_NO_NETWORK` | WorkManager stops a run because the unmetered network went, with files left | "Backup paused: no Wi-Fi" / "It continues when the phone is on Wi-Fi or another unmetered network." |
 | `PAUSED_MEMORY` | the pacer defers or ends a run for memory | "Backup paused: the phone is short of memory" / "It continues on its own." |
-| `STALE` | files have waited more than a day and no run copied a file in that day | "N files have waited more than a day for backup" / "Open Back up photos to see why." No reason is guessed: the first row of the card (battery use) was named before, and it is not known to be the cause |
-| `LARGE_WAITING` | large files have waited more than a day for a run with the foreground (section 3a), whatever else was copied | "N large files are waiting for Back up now" / "They are too big for a backup in the background. Open Back up photos and tap Back up now." |
+| `STALE` | files have waited more than a day and no run copied a file in that day | "N files have waited more than a day for backup" / "Open Backup to see why." No reason is guessed: the first row of the card (battery use) was named before, and it is not known to be the cause |
+| `LARGE_WAITING` | large files have waited more than a day for a run with the foreground (section 3a), whatever else was copied | "N large files are waiting for Back up now" / "They are too big for a backup in the background. Open Backup and tap Back up now." |
 | `AUTO_ON` | the first run the app starts by itself on a phone set up before this version (section 3), once ever, under its own id 4131 | "Automatic backup is on" / "<app> now backs up to your cloud by itself while the phone charges on Wi-Fi. You can turn this off in Back up photos." |
 | `ERROR` | section 6, G6 | "Backup stopped by an error" / "It tries again on its own." |
 
@@ -309,11 +309,11 @@ never asks Android for the battery exemption itself** (that needs a permission P
 | Row | Read from | Words | Opens |
 |---|---|---|---|
 | Battery saver | `PowerManager.isPowerSaveMode` | "Battery saver is on" / "A backup waits while battery saver is on." | Battery saver settings |
-| Mobile data only | `DeviceConditions.connection` | "The phone is on mobile data" / "A backup waits for Wi-Fi or another unmetered network." | Wi-Fi settings |
+| Mobile data only | `DeviceConditions.connection` | "The phone is on mobile data" / "A backup waits for Wi-Fi." | Wi-Fi settings |
 | Not Unrestricted | `PowerManager.isIgnoringBatteryOptimizations` | "Battery use is not Unrestricted" / "Android may stop a long backup in the background, and an automatic backup then runs only in short turns. In the app's settings, open Battery and choose Unrestricted." | the app's settings page |
 | Notifications off | `NotificationManagerCompat.areNotificationsEnabled` | "Notifications are off" / "The app cannot tell you when a backup is paused or has failed." | the app's notification settings |
 
-With none: "None of the settings this app can read is holding backups back." (It cannot read Android's standby bucket or a maker's list of sleeping apps, and the card does not repeat the page's own switches.) On a Samsung phone (`Build.MANUFACTURER`) one more line, in words only, since
+With none the group is not shown at all (docs/CLOUD_BACKUP.md 13.18). (It cannot read Android's standby bucket or a maker's list of sleeping apps, and the card does not repeat the page's own switches.) On a Samsung phone (`Build.MANUFACTURER`) one more line, in words only, since
 Samsung's list of sleeping apps cannot be read or opened by an app: "On a Samsung phone, also open Settings > Battery > Background usage
 limits > Never sleeping apps and add this app." INFERRED: the menu names on One UI 9 (taken from the brief, not seen on the S24).
 
@@ -354,21 +354,21 @@ only by a run that has the foreground: a press of "Back up now", or an automatic
 | Back up page, partial access, in place of "Everything is backed up" | "The photos <app> can see are backed up" | 6 |
 | Utilities card, partial access, in place of "Up to date" | "Sees only some photos" | 6 |
 | Back up page, partial access banner | "<app> can see only some of your photos and videos, so only those are backed up. Allow all of them in the app's settings." Button: "App settings" | 6 |
-| Back up page, places banner for a bucket | "Android hides where a photo was taken unless <app> has the Photo locations permission. Copies made without it have no place, and they are not sent again when you allow it later." Button: "Allow" | 6 |
+| Back up page, places banner for a bucket | "Without the Photo locations permission, copies do not keep where a photo was taken. Copies made without it have no place, and they are not sent again when you allow it later." Button: "Allow" | 6 |
 | Back up page, after an error | "The last backup was stopped by an error. Tap Back up now to try again." | 6 |
-| Notification, error | "Backup stopped by an error" / "It tries again on its own." and, after three in a row, "Open Back up photos to see what to do." | 6 |
+| Notification, error | "Backup stopped by an error" / "It tries again on its own." and, after three in a row, "Open Backup to see what to do." | 6 |
 | Back up page, large files | "N large files need Back up now or Unrestricted battery use. Android stops a backup in the background after about ten minutes, and a file that takes longer starts again each time." (singular: "1 large file needs ...") | 3a |
 | Back up page, after a slice that copied nothing | "The backup stopped going on by itself: its last turn in the background copied nothing. Tap Back up now." | 3a |
 | Back up page, after a Stop | "You stopped the backup, so it does not start by itself for a day. Tap Back up now, or turn the automatic backup off and on, to start it again." | 3 |
-| Notification, large files | "N large files are waiting for Back up now" (singular: "1 large file is waiting for Back up now") / "They are too big for a backup in the background. Open Back up photos and tap Back up now." | 3a |
-| Notification, a selection that needs the app (id 4133) | "N selected files need the app open to back up" (singular: "1 selected file needs the app open to back up") / "They could not finish in a backup in the background. Open Back up photos, tap Back up and keep the app open." | 11 |
+| Notification, large files | "N large files are waiting for Back up now" (singular: "1 large file is waiting for Back up now") / "They are too big for a backup in the background. Open Backup and tap Back up now." | 3a |
+| Notification, a selection that needs the app (id 4133) | "N selected files need the app open to back up" (singular: "1 selected file needs the app open to back up") / "They could not finish in a backup in the background. Open Backup, tap Back up and keep the app open." | 11 |
 | Back up page, the selection's card when its work was ended | "N selected items are not backed up yet: a backup in the background could not finish. Tap Back up and keep the app open until it is done." (singular: "1 selected item is ...") Button: "Back up" | 11 |
 | Back up page, banner when no notice could say it | "Automatic backup is on: <app> backs up to your cloud by itself while the phone charges on Wi-Fi. The switch "Back up automatically while charging on Wi-Fi" below turns it off." Button: "OK" | 3 |
 | PRIVACY.md, the privacy policy, the site's privacy page, the Play declaration | the "When" passages now say that a backup to a bucket starts by itself while charging on an unmetered network, on from setup, with the switch's name | 3 |
 | Notification, once, older setups | "Automatic backup is on" / "<app> now backs up to your cloud by itself while the phone charges on Wi-Fi. You can turn this off in Back up photos." | 3 |
 | Setup, last step (both forms) | "When this is done, the backup starts by itself whenever the phone is charging on Wi-Fi, the first one too. A switch in Back up photos turns that off." | 3 |
 | Switch line, on (longer) | "... It waits while battery saver is on, and after the phone was restarted it waits until you open <app> once." | 3 |
-| Keep backups going, none | "None of the settings this app can read is holding backups back." | 5 |
+| Keep backups going, none | nothing is shown | 5 |
 | Notification channel description (changed) | "When a backup is paused, has failed, or has photos waiting for more than a day." (the channel is made quiet; the words do not promise it, since the user can change it) | 4 |
 | Privacy page, `backup-watch.json` (longer) | every field by name: the times it told you, started, was stopped, was cut short, since when files wait, the last copy, failures in a row, and for large files their library numbers, cuts and the size learnt. "Times, counts and numbers only" | 3a |
 | Notification, six-hour limit | "Backup paused by Android after 6 hours" / "It continues on its own." | 1 |
@@ -500,7 +500,7 @@ fake slice clock):
   set, it has not failed). When nothing of the set may be taken, or a slice copied nothing and counted no cut, or the run went through
   what it took and files were left out, **the work ends**: nothing is queued again, the kind of work is marked in
   `BackupWatchState.selectedParked`, and a notice of its own says "N selected files need the app open to back up" / "They could not
-  finish in a backup in the background. Open Back up photos, tap Back up and keep the app open." The card says "N selected items are
+  finish in a backup in the background. Open Backup, tap Back up and keep the app open." The card says "N selected items are
   not backed up yet: a backup in the background could not finish. Tap Back up and keep the app open until it is done." The words name
   no cause: it can be a file too big for ten minutes, a line that stalled, or a slice that only met files the bucket had. A 2 GB video
   costs two slices (3 GB at 20 Mbit/s), once.

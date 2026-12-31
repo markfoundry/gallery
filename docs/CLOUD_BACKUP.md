@@ -1590,3 +1590,45 @@ size each time. A date added that MediaStore sets again (a file moved between vo
 new; the limit a day bounds what that can cost.
 
 The work and its rules are in docs/BACKUP_UNATTENDED.md section 13.
+
+### 13.18 The Backup page: one state, labelled groups, one sheet
+
+A change of layout and words only: no rule of the backup, its work, the limit a day or a permission changed, and nothing stored changed.
+
+**The top card** says one state in one sentence, with a line under it and at most one main button (`ui/backup/BackupTop.kt`, `BackupTopTest`).
+The destination's name is not on the card: it is the title of its own row.
+
+| State | Sentence | Line under it | Button |
+|---|---|---|---|
+| Nothing chosen | Choose where backups go | A drive, a folder, or cloud storage of your own. A backup never deletes anything from this phone. | Choose a folder or drive, Back up to the cloud |
+| Running | Backing up 12 of 214 (Getting ready before the count) | 40.0 MB of 1.2 GB, then a pause line when the phone holds it back | Stop (tonal) |
+| Waiting | the queued line: Waiting for Wi-Fi and the charger, Could not reach the cloud. Trying again in about N minutes., Starting again in about N minutes. | | Stop; Try now as the main one while a retry waits |
+| The key is gone | The key is missing on this phone | Set up this cloud again to go on backing up. | Set up again |
+| Not allowed | Backup is off | Nothing is sent or read until you turn it on. | Turn on (opens the same question as the switch) |
+| Drive cannot be written | Cannot write to this drive any more | Choose the drive again to go on backing up. | Choose it again |
+| Drive not plugged in | Drive not connected | N items to back up. Plug it in to back up. | none |
+| Still counting | Checking what is backed up | a moving bar | none |
+| Vault not finished | Finish adding to the Vault first | Nothing is copied until then. | none |
+| Files wait | N items to back up | Last backup, then what starts the next one | Back up now (main) |
+| Nothing left | Everything is backed up | the same two lines | Back up now (tonal) |
+
+Work that goes or waits wins over every other state, so its Stop stays in reach.
+
+**The count never goes back.** A long backup runs in turns and each turn counts only what is left. The card adds up the turns it has
+seen (`RunProgress`) and never shows a smaller count or a shorter bar than it showed; the bar is hidden for work that only waits and has
+counted nothing. Display only: the run's own counters and the notification are as before.
+
+**Groups**, in this order: When it runs (the automatic switch and Only while charging; for a drive its one switch), Mobile data (the switch
+and the limit a day), Folders (Folders to back up, the folder layout for a drive, the Photo locations notice), Your cloud (its name, Cloud
+library, Saved copies, Share links, Connect to this cloud, Show the recovery code) or Your drive, More (Skip files already backed up, Free
+up space, Drives and folders, How backup works). Stop using is alone at the foot in the error colour, and its question confirms in the
+error colour. "Keep backups going" is shown only while something is in the way.
+
+**Rows say one line; the sheet says all of it.** The switch rows carry a short line (`CloudText.autoLine`, `chargingLine`,
+`MobileText.rowLine`, `CloudText.FORGET_LINE`). "How backup works" opens a sheet with the whole sentences that were on the rows and in the
+footnote, unchanged: when the automatic backup starts and what makes it wait, the charger rule, what mobile data is used for, a Samsung
+phone's own steps, what Stop using forgets, and what leaves this phone. A row says "Wi-Fi"; the sheet keeps "an unmetered network
+(usually Wi-Fi)", which is the rule.
+
+Not done here: the notification "Backup paused" that stays while a later run copies files (stability review, area B, finding 2) needs the
+worker to clear it, which is not a change of the page. The notification channel is still named "Back up photos".
