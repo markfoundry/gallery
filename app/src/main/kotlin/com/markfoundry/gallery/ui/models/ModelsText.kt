@@ -30,6 +30,10 @@ object ModelsText {
         "server, or when a download resumes: it then sends back the ETag or date the server gave for that file). No account, no cookies, " +
         "no identifier of you or your phone, and nothing about your photos. The server can see your phone's IP address, as any website can."
 
+    /** The one line of [SENT] the sheet shows; [SENT] itself, with the technical words, is behind [TECHNICAL]. */
+    const val SENT_BRIEF = "Nothing about you, your phone or your photos is sent. The server can see your phone's IP address, as any website can."
+    const val TECHNICAL = "Technical details"
+
     const val CHECKED = "What is checked: ${AppInfo.NAME} keeps a file only if its size and SHA-256 fingerprint are exactly the ones listed here. " +
         "Any other file is deleted and nothing is installed."
 
@@ -112,7 +116,7 @@ object ModelsText {
         FailureKind.HASH -> "${f.name.ifEmpty { "A file" }} did not match its fingerprint, so it was deleted. Nothing was installed. The file on the server may have changed."
         FailureKind.SIZE -> "${f.name.ifEmpty { "A file" }} on the server is not the size ${AppInfo.NAME} expects, so nothing was kept."
         FailureKind.HTTP -> when {
-            f.code == 404 -> "The server no longer has the file (404)."
+            f.code == 404 -> "The server no longer has the file (404). Update ${AppInfo.NAME} and try again."
             f.code == 408 || f.code == 429 || f.code in 500..599 -> "The server is busy (${f.code}). Try again later."
             else -> "The server answered ${f.code}, not the file."
         }
@@ -144,6 +148,14 @@ object ModelsText {
             "Off. ${AppInfo.NAME} asks before it downloads each model file." + if (allowed > 0) " Allowed so far: $allowed." else ""
         }
 
+    /** The one sentence under "Allow model downloads". It does not repeat the switch; while on, [allowLine] is behind "Details". */
+    fun allowBrief(allowAll: Boolean, allowed: Int): String =
+        if (allowAll) {
+            "Downloads model files without asking. Turning it off makes each model ask again"
+        } else {
+            "${AppInfo.NAME} asks before it downloads each model file" + if (allowed > 0) ". Allowed so far: $allowed" else ""
+        }
+
     /** What turning "Allow model downloads" on means, before it is on: which sources, and that nothing about the user is sent. */
     fun allowBody(): String {
         val sources = ModelCatalog.all.flatMap { it.hosts }.distinct().joinToString(" and ")
@@ -156,7 +168,7 @@ object ModelsText {
     /** The line under Smart search's model while files picked from a folder are being copied in. */
     const val COPYING_FILES = "Copying the files you chose. Download is back when that is done"
 
-    fun mobileLine(on: Boolean): String = if (on) "On. Downloads may use mobile data, but never while roaming." else "Off. Downloads wait for Wi-Fi."
+    fun mobileLine(on: Boolean): String = if (on) "Downloads may use mobile data, but never while roaming" else "Downloads wait for Wi-Fi"
 
     fun deleteTitle(model: CatalogModel) = "Delete the ${model.title}?"
 

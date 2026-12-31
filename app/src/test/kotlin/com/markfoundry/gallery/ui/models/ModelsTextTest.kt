@@ -108,7 +108,7 @@ class ModelsTextTest {
         assertTrue(line(WorkFailure(FailureKind.HASH, name = "vocab.json")).startsWith("vocab.json did not match its fingerprint, so it was deleted."))
         assertTrue(line(WorkFailure(FailureKind.HASH, name = "vocab.json")).contains("Nothing was installed"))
         assertTrue(line(WorkFailure(FailureKind.SIZE, name = "vocab.json")).contains("not the size"))
-        assertEquals("The server no longer has the file (404).", line(WorkFailure(FailureKind.HTTP, code = 404)))
+        assertEquals("The server no longer has the file (404). Update ${AppInfo.NAME} and try again.", line(WorkFailure(FailureKind.HTTP, code = 404)))
         assertEquals("The server is busy (503). Try again later.", line(WorkFailure(FailureKind.HTTP, code = 503)))
         assertEquals("The connection failed. Check it and try again.", line(WorkFailure(FailureKind.NETWORK)))
         assertTrue(line(WorkFailure(FailureKind.HOST)).contains("not one of the download sources"))
@@ -141,8 +141,19 @@ class ModelsTextTest {
         assertEquals("Off. ${AppInfo.NAME} asks before it downloads each model file.", ModelsText.allowLine(allowAll = false, allowed = 0))
         assertEquals("Off. ${AppInfo.NAME} asks before it downloads each model file. Allowed so far: 2.", ModelsText.allowLine(allowAll = false, allowed = 2))
         assertTrue(ModelsText.allowLine(allowAll = true, allowed = 0).startsWith("On. ${AppInfo.NAME} downloads the model files its features need, from the sources named in Privacy"))
-        assertEquals("Off. Downloads wait for Wi-Fi.", ModelsText.mobileLine(false))
-        assertEquals("On. Downloads may use mobile data, but never while roaming.", ModelsText.mobileLine(true))
+        // The line does not repeat the switch ("On.", "Off."): the switch is beside it.
+        assertEquals("Downloads wait for Wi-Fi", ModelsText.mobileLine(false))
+        assertEquals("Downloads may use mobile data, but never while roaming", ModelsText.mobileLine(true))
+        // The row's one sentence; the whole line above is behind Details while the switch is on.
+        assertEquals("${AppInfo.NAME} asks before it downloads each model file", ModelsText.allowBrief(allowAll = false, allowed = 0))
+        assertEquals("${AppInfo.NAME} asks before it downloads each model file. Allowed so far: 2", ModelsText.allowBrief(allowAll = false, allowed = 2))
+        assertEquals("Downloads model files without asking. Turning it off makes each model ask again", ModelsText.allowBrief(allowAll = true, allowed = 0))
+        for (brief in listOf(ModelsText.allowBrief(true, 0), ModelsText.allowBrief(false, 12), ModelsText.mobileLine(true), ModelsText.mobileLine(false))) {
+            assertTrue(brief, brief.length < 90 && !brief.startsWith("On") && !brief.startsWith("Off"))
+        }
+        // The sheet's one line on what is sent says no more than the whole paragraph does.
+        assertTrue(ModelsText.SENT.contains("no identifier of you or your phone, and nothing about your photos") && ModelsText.SENT.contains("can see your phone's IP address, as any website can"))
+        assertTrue(ModelsText.SENT_BRIEF.contains("IP address") && ModelsText.SENT_BRIEF.startsWith("Nothing about you, your phone or your photos is sent"))
         // The master switch, said plainly: off withdraws every permission given on a sheet too.
         assertEquals(
             "This is one switch for every model. Turning it off also withdraws the permissions you gave on earlier prompts, so each model asks again.",

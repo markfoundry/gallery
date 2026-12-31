@@ -7,7 +7,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.ui.Modifier
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.CloudDownload
-import androidx.compose.material.icons.outlined.DataObject
+import androidx.compose.material.icons.outlined.Memory
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -42,10 +42,14 @@ import com.markfoundry.gallery.ui.components.dot.AlertDialog
 import com.markfoundry.gallery.ui.components.dot.LinearProgressIndicator
 import com.markfoundry.gallery.ui.components.dot.dotCase
 import com.markfoundry.gallery.ui.components.segmentShape
+import com.markfoundry.gallery.ui.settings.DetailsLink
+import com.markfoundry.gallery.ui.settings.DetailsSheet
+import com.markfoundry.gallery.ui.settings.RollingText
 import com.markfoundry.gallery.ui.settings.RowContent
 import com.markfoundry.gallery.ui.settings.RowSurface
 import com.markfoundry.gallery.ui.settings.SettingSwitch
 import com.markfoundry.gallery.ui.theme.Spacing
+import com.markfoundry.gallery.ui.theme.tabular
 
 /**
  * Settings > Privacy > "Allow model downloads": the master switch. Off (the default), Photos asks on a sheet before each
@@ -59,14 +63,23 @@ fun AllowDownloadsRow(shape: Shape, flash: Boolean, icon: ImageVector?) {
     val downloads = rememberModelDownloads()
     val consent by runtime.consent.flow.collectAsStateWithLifecycle()
     var confirm by rememberSaveable { mutableStateOf(false) }
+    val allowed = ModelCatalog.all.count { it.consentKey in consent.models }
+    var details by rememberSaveable { mutableStateOf(false) }
     SwitchRow(
         title = "Allow model downloads",
-        supporting = ModelsText.allowLine(consent.allowAll, ModelCatalog.all.count { it.consentKey in consent.models }),
+        supporting = ModelsText.allowBrief(consent.allowAll, allowed),
         checked = consent.allowAll,
         icon = icon,
         shape = shape,
         flash = flash,
+        // On: the whole sentence (the sources, and what turning it off withdraws) is one tap away.
+        onDetails = if (consent.allowAll) ({ details = true }) else null,
     ) { on -> if (on) confirm = true else downloads.setAllowAll(false) }
+    if (details) {
+        DetailsSheet("Allow model downloads", onDismiss = { details = false }) {
+            Text(ModelsText.allowLine(consent.allowAll, allowed), style = MaterialTheme.typography.bodyMedium)
+        }
+    }
     if (confirm) {
         AlertDialog(
             onDismissRequest = { confirm = false },
@@ -101,7 +114,16 @@ fun DownloadOnMobileRow(shape: Shape, flash: Boolean, icon: ImageVector?) {
 }
 
 @Composable
-private fun SwitchRow(title: String, supporting: String, checked: Boolean, icon: ImageVector?, shape: Shape, flash: Boolean, onToggle: (Boolean) -> Unit) {
+private fun SwitchRow(
+    title: String,
+    supporting: String,
+    checked: Boolean,
+    icon: ImageVector?,
+    shape: Shape,
+    flash: Boolean,
+    onDetails: (() -> Unit)? = null,
+    onToggle: (Boolean) -> Unit,
+) {
     val haptics = LocalHaptics.current
     RowSurface(
         shape,
@@ -113,7 +135,7 @@ private fun SwitchRow(title: String, supporting: String, checked: Boolean, icon:
         role = Role.Switch,
         semantics = { toggleableState = ToggleableState(checked) },
     ) {
-        RowContent(title, supporting, icon = icon) { SettingSwitch(checked, true, onChange = null) }
+        RowContent(title, supporting, icon = icon, below = onDetails?.let { open -> { DetailsLink(onClick = open) } }) { SettingSwitch(checked, true, onChange = null) }
     }
 }
 
@@ -150,11 +172,10 @@ fun DownloadedModelsRows(flash: Boolean) {
     Column(verticalArrangement = Arrangement.spacedBy(Spacing.groupItemGap)) {
         if (queue != null) {
             RowSurface(segmentShape(0, count), highlight = flash) {
-                RowContent(
-                    SmartRowText.label(queue) + (SmartRowText.percent(queue)?.let { "   $it" } ?: ""),
-                    SmartRowText.groupLine(queue, locale),
-                    icon = Icons.Outlined.CloudDownload,
-                )
+                // The percent is the row's value: at the end, where every other row has its value, and it rolls as it grows.
+                RowContent(SmartRowText.label(queue), SmartRowText.groupLine(queue, locale), icon = Icons.Outlined.CloudDownload) {
+                    SmartRowText.percent(queue)?.let { RollingText(it, MaterialTheme.typography.labelLarge.tabular, MaterialTheme.colorScheme.primary) }
+                }
                 if (queue.kind != SmartRowKind.WAITING) {
                     LinearProgressIndicator(
                         progress = { queue.percent / 100f },
@@ -168,7 +189,7 @@ fun DownloadedModelsRows(flash: Boolean) {
             RowSurface(segmentShape(i + head, count), highlight = flash && i == 0 && head == 0) {
                 // Files being copied in from a folder (Smart search): no Download until that is done.
                 val held = !ModelDownloadGuard.mayStart(m, sideloading)
-                RowContent(m.title, if (held) ModelsText.COPYING_FILES else ModelsText.stateLine(row.ui, m, row.sizes.onDisk, locale, row.sizes.partial), icon = Icons.Outlined.DataObject)
+                RowContent(m.title, if (held) ModelsText.COPYING_FILES else ModelsText.stateLine(row.ui, m, row.sizes.onDisk, locale, row.sizes.partial), icon = Icons.Outlined.Memory)
                 ModelProgress(row.ui, m)
                 if (!held) ModelActions(m, row.ui, downloads, row.sizes.partial, onDelete = if (row.sizes.total > 0) ({ deleting = m.id }) else null) {
                     if (m.consentKey in consent.models && !consent.allowAll) TextButton(onClick = { downloads.askFirstAgain(m) }) { Text(dotCase(ModelsText.ASK_AGAIN)) }
@@ -178,7 +199,7 @@ fun DownloadedModelsRows(flash: Boolean) {
         if (here > 0) {
             RowSurface(segmentShape(head + rows.size, count), onClick = { deleting = ALL }, role = Role.Button) {
                 val n = rows.count { it.sizes.total > 0 }
-                RowContent(ModelsText.DELETE_ALL, "$n ${if (n == 1) "model" else "models"}, ${SizeFormat.bytes(here, locale)}", icon = Icons.Outlined.DeleteOutline)
+                RowContent(ModelsText.DELETE_ALL, "$n ${if (n == 1) "model" else "models"}, ${SizeFormat.bytes(here, locale)}", icon = Icons.Outlined.DeleteOutline, destructive = true)
             }
         }
     }
