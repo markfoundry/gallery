@@ -36,6 +36,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FloatingToolbarDefaults
 import androidx.compose.material3.HorizontalFloatingToolbar
 import androidx.compose.material3.Icon
@@ -67,6 +68,7 @@ import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
@@ -354,8 +356,9 @@ private fun TrashMenu(canSelect: Boolean, onSelect: () -> Unit, onSettings: () -
 }
 
 /**
- * The Trash toolbar (design 5.20): `surfaceContainerHigh`, a filled "Restore all" and "Empty trash" in the error
- * colour. The foundation's `ScreenToolbar` draws text buttons only, so this one is built here on the same Material
+ * The Trash toolbar (design 5.20): `surfaceContainerHigh`, a tonal "Restore all" and "Empty Trash" in the error
+ * colour. Restore all is one tap with no confirm (nothing is lost by it), so it is not the page's loudest button: tonal for the
+ * way back, red for the way out. The foundation's `ScreenToolbar` draws text buttons only, so this one is built here on the same Material
  * toolbar with the same shadow and pure-black border rule. Dot: the surface colour with the container outline and no
  * shadow, mono capital labels.
  */
@@ -372,11 +375,27 @@ private fun TrashToolbar(onRestoreAll: () -> Unit, onEmpty: () -> Unit) {
         expandedShadowElevation = if (amoled || dot) Corners.none else OrganizeSizes.toolbarShadow,
         modifier = if (amoled || dot) Modifier.border(OrganizeSizes.hairline, MaterialTheme.colorScheme.outlineVariant, GalleryShape.full) else Modifier,
     ) {
-        Button(onClick = onRestoreAll, contentPadding = ButtonDefaults.ButtonWithIconContentPadding) {
+        FilledTonalButton(onClick = onRestoreAll, contentPadding = ButtonDefaults.ButtonWithIconContentPadding) {
             Icon(Icons.Outlined.RestoreFromTrash, contentDescription = null, modifier = Modifier.size(ButtonDefaults.IconSize))
             Text(dotCase("Restore all"), modifier = Modifier.padding(start = ButtonDefaults.IconSpacing))
         }
         TextButton(onClick = onEmpty, colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error)) { Text(dotCase("Empty Trash")) }
+    }
+}
+
+/** Above this font scale "12 days left" no longer fits a tile of three columns on one line, so the pill says "12 days". */
+private const val PILL_LEFT_MAX_FONT_SCALE = 1.5f
+
+/**
+ * The pill's words: "12 days left", so the number is not read as the photo's age, and "Last day" on the day it goes. At a very large
+ * font the short form ([Trash.label]) is kept: a pill is one line and must not be cut.
+ */
+internal fun pillLabel(daysLeft: Int?, fontScale: Float): String? {
+    val short = Trash.label(daysLeft) ?: return null
+    return when {
+        daysLeft == null || fontScale > PILL_LEFT_MAX_FONT_SCALE -> short
+        daysLeft <= 0 -> "Last day"
+        else -> "$short left"
     }
 }
 
@@ -403,7 +422,7 @@ private fun TrashTile(
     val scale by animateFloatAsState(if (selected) SELECTED_SCALE else 1f, motion.spatialFast(), label = "tileScale")
     val corner by animateDpAsState(if (selected) Corners.m else tokens.tileCorner, motion.spatialFast(), label = "tileCorner")
     val shape = RoundedCornerShape(corner)
-    val label = Trash.label(daysLeft)
+    val label = pillLabel(daysLeft, LocalDensity.current.fontScale)
     val urgent = Trash.urgent(daysLeft)
     val interaction = remember { MutableInteractionSource() }
     Box(
@@ -483,7 +502,7 @@ private fun DotTrashTile(
     val tick = rememberVectorPainter(Icons.Outlined.Check)
     val ink = scheme.onSurface
     val paper = scheme.surface
-    val label = Trash.label(daysLeft)
+    val label = pillLabel(daysLeft, LocalDensity.current.fontScale)
     val urgent = Trash.urgent(daysLeft)
     val interaction = remember { MutableInteractionSource() }
     Box(
