@@ -2380,7 +2380,9 @@ is read back exactly as a full check reads it, and that decides; nothing passes 
 - (d) **The cloud's lost list does not name it** (the same look: `reader.lostIds`).
 - (e) **No read-back has refused this copy** (`FreeUpRules.copyRefused`): an item whose record says its copy was missing,
   different, not vouched for or without a checksum never passes, whatever the cloud says now. Its record is not written over
-  while it waits (a kill keeps it), and only a full read-back that matches clears it.
+  while it waits (a kill keeps it), and only a full read-back that matches clears it. The copy a stop's read-back refused
+  is also kept with the choices (`"quickRefused"` in `options.json`, `FreeUpStore.refusedCopies`), for the case that its own
+  record was never filed; `copyRefused` asks both.
 - (f) **"Check videos in full" is off, or the item is at most 32 MiB** (`FreeUpRules.quickTakes`): with the switch on, a
   bigger item is read back whole as the switch says, and a Quick stamp of one is not a check for the offer, the summary or
   the move.
@@ -2394,18 +2396,28 @@ matches are the others filed `VERIFIED` with `ReadLevel.QUICK`; the one read bac
 `SPOT`). A pause closes the window first (its read-back is made); a stop, a lost network or a kill files none of the waiting
 items (they are candidates again).
 
-**When a read-back fails** (it does not match, or cannot be made: a network error, a missing object, a file that changed, a
-long read that may not start now). The Quick check stops (`drop`), in an order that fails safe when a write fails part way (a
+**When a read-back fails on the copy's side** (it does not match, or cannot be made: a missing object, a copy that could not
+be vouched for, a long read that may not start now). A read-back that fails on the phone's side (the photo changed or could
+not be read while its copy was read) says nothing of the copy: it is that item's answer alone, and another of the waiting
+items is read back; if none is left, none is filed. The Quick check stops (`drop`), in an order that fails safe when a write fails part way (a
 full phone):
 
-1. `QuickCheck.dropped` is told first. The worker keeps the choices with Full and the mark `"quickStopped": true`
-   (`FreeUpRules.keepFull`, `FreeUpStore.saveOptions`). From here the summary, the Move button and the move take no
+1. `QuickCheck.dropped` is told first, with the refused copy (its destination and path; none when no read could start). The
+   worker keeps the choices with Full, the mark `"quickStopped": true` and that copy among `"quickRefused"`, in one write
+   (`FreeUpRules.keepFull`, `FreeUpStore.saveOptions`: a temporary file renamed over the old one). So a kill or a full phone
+   right after it, before step 2, cannot let that copy pass a later Quick check: recovery makes its `CHECKING` record a
+   candidate again, and the kept list still refuses it. Every later save of the choices carries the list on; only a read-back
+   of that copy that matches takes it off (`FreeUpStore.unrefuse`). From here the summary, the Move button and the move take no
    Quick-checked record. A save that fails leaves the choices unreadable (`saveOptions` removes what it could not replace), and
    then nothing moves at all.
 2. The read-back's own answer is filed (the copy that did not match is `NO_MATCH`, and (e) keeps it out of every later Quick
    check).
-3. Every Quick-checked record of this destination that is `VERIFIED` or `MOVING` loses its level (`ReadLevel.NONE`, never a
-   check), those whose Trash request already went out too. Their request times are kept, so a late Allow is still told apart.
+3. Every Quick-checked record of this destination that is `VERIFIED` or `MOVING` is taken back (`FreeUpRecord.revoked`, kept
+   as `"revoked": true` only when set; `isValid` refuses it under any choices), those whose Trash request already went out
+   too. It keeps its level and its request times. Recovery removes a taken-back record with no request out (a candidate again)
+   and keeps one whose request is out for as long as it would have kept it otherwise, so a late Allow still finds its record:
+   it is then filed `IN_TRASH` with the level `QUICK` and no look after the move yet, so the look is made, and the Trash note
+   and Freed up count it as Quick-checked, never as verified. A new check does not write such a record over while it waits.
 4. The items this run had Quick-checked and every item still to do are read back in full by this run.
 
 The same work going on after a pause stays Full and says so (`FreeUpRules.checkOptions`, `dropped`, which ask for the mark: a
@@ -2414,8 +2426,8 @@ and the choices of the last check to Full when the check that stopped ends, and 
 choices that carry the mark (`FreeUpController.backToFull`, `fullIfQuickStopped`), until the user picks Quick again. The page
 says, whatever the check's end was: "The Quick check stopped itself: a copy read back from your cloud did not match this
 phone's file, or could not be read. How to check is on Full again, and nothing the Quick check passed counts as checked now.
-Items still on this phone are checked by reading their copies back in full: check again if this check did not finish. Items
-already in Trash were not checked again."
+Items still on this phone are checked as a full check does: check again if this check did not finish. Items already in Trash
+were not checked again." (A full check spot-checks an item over 32 MiB, so no line says "in full".)
 
 **Why this is the safer variant of the brief** (the brief's assumptions against the code).
 
@@ -2470,14 +2482,17 @@ have no new field. The worker's input carries the method; missing or unknown the
 - Choose, the new row: "How to check", "Full" / "Quick", "Full: reads every copy back from your cloud." / "Quick: asks your
   cloud for each copy's size and checksum, and reads a few back."
 - Under Check with Quick chosen: "Quick check: your cloud is asked for the size and checksum of 1,200 copies. About 1 in 20 of
-  them is read back. If one of those does not match, the Quick check stops and the items still on this phone are read back in
-  full. 40 items have no record the Quick check can
-  use, so they are read back in full." The download line counts those 40 and a twentieth of the 1,200.
+  them is read back. If one of those does not match, the Quick check stops and the items still on this phone are checked as a
+  full check does. 40 items have no record the Quick check can use, so they are checked as a full check does." The download line counts those 40 and a twentieth of the 1,200.
 - After a stop: the text above ("The Quick check stopped itself: ...").
 - The Trash screen's permanent delete note, for items moved on a Quick check, never says "verified against": "They were
   checked in your cloud on 27 Dec 2026. For 2 of them the check compared the size and checksum the cloud reports for the copy.
   It did not read the copy back." (one item: "It was checked in your cloud on <date>. That check compared the size and
   checksum the cloud reports for the copy. It did not read the copy back."). `FreeUpTrashNote.quick` counts them.
+- Freed up, for photos that went on a Quick check: "They are in your cloud, checked on <date>. For 2 of them the check
+  compared the size and checksum the cloud reports for the copy. It did not read the copy back. To see them on a new phone you
+  need your recovery code." The lines for a cloud the backup no longer uses, and for one that cannot be used now, say
+  "checked" and the same sentence; "verified" is said only when every one was read back.
 - The move's confirm: "3 were checked by the Quick check: your cloud reported each copy with the size and checksum recorded
   at backup, and this phone's file matched that record. They were not read back." beside the lines for those read back.
 - Section 15 took "checksum" out of the pages; the brief's words for this row use it, so it is back in these lines only.
@@ -2494,12 +2509,18 @@ have no new field. The worker's input carries the method; missing or unknown the
 - A Quick check that stopped keeps the choice on Full until the user picks Quick again. Picking Quick again is allowed at
   once: the stamps of before the stop have no level, so every item is checked anew, and a copy a read-back refused stays out.
 - "Check videos in full" still decides how far a read-back goes (the picked one, and every fallback).
-- A list that cannot be written at the stop (a full phone) leaves the old Quick stamps on disk with their level. The choices
-  were written first, Full or unreadable, so those stamps count nowhere; they would count again only if Quick is picked again
-  within their 24 hours, and then the move still asks the cloud and the ledger row again for each.
-- A stamp that lost its level keeps its hash and request times: a late Allow of a Trash request that went out before the stop
-  is still told apart by the bytes (the behaviour of every record with no level; section 4). Items already in Trash when a
-  Quick check stops are not read back; the stop's text says so.
+- A full phone at the stop. The choices, with the refused copy, are one write and come first. If that write fails, the
+  choices are unreadable and nothing moves; the refused copy is then known only by its own record, and if that cannot be
+  written either it is a candidate again with nothing kept against it (both writes must fail). If the choices are written and
+  the list of records cannot be, the refused copy is still refused (the kept list), and the old Quick stamps stay on disk not
+  taken back: they count nowhere under Full, and would count again only if Quick is picked again within their 24 hours, when
+  the move still asks the cloud and the ledger row again for each.
+- A taken-back stamp whose Trash request is out waits (not checked again) until recovery settles it: its late Allow, or the
+  end of its 24 hours. Items already in Trash when a Quick check stops are not read back; the stop's text says so.
+- The kept list of refused copies grows by one per stop and is cleared only by a matching read-back of that copy. An older
+  build that saves the choices drops it (it does not know the field); it also runs no Quick check.
+- A Quick-checked record whose ledger row changed since its check is counted by the summary (which has no ledger) and left by
+  the move; the move's result counts it with those that stayed (`notOffered`), so the numbers add up.
 - Storage class: only what the `HEAD` says is known. A provider that archives without saying so on a `HEAD` is not seen (S3,
   B2 and R2 say it). A class named anything but `STANDARD` (S3's `STANDARD_IA` too) is read back in full: slower, never wrong.
 - A commit that ends part way after its upload record was set is not reachable any more (the record is set last); the order
@@ -2641,6 +2662,20 @@ code and run (`tmp/plants3.py`: A1, A2, C1, K2, K7, S1, S2); K4 (the removal it 
 Not planted in this round: the order of the two last lines of a commit in `BucketBackupTarget` (the record after the index
 flush: no failure can be put between them from a test), the `W/` line of the strict look on its own (the form check after it
 refuses a weak tag too; H2 takes both away), and the worker's and `FreeUp.kt`'s Android lines except as text.
+
+**After the second review of 31 Dec** (head 32e91e39: safe for a release candidate; six more findings for general release).
+
+| Finding | What changed | Test | Plants |
+|---|---|---|---|
+| N1 a stop set asked stamps to level none | `revoked` instead: recovery keeps the record for a late Allow, the notes count it as Quick-checked, never valid again | `QuickCheckTest.aStampTakenBackWhileItsTrashRequestWasOutIsKeptForTheLateAllowInEitherOrderAndSaidAsQuickChecked` (a recovery step after the stop, both orders, the Trash note, a restart), `whenTheQuickCheckStopsEveryQuickStampNotInTrashIsTakenBackTheAskedOnesTooAndNoneMovesAgain` | N1a to N1e |
+| N2 a kill between the choices and the refused copy's record | the refused copy is written with the choices | `QuickCheckTest.theRefusedCopyIsKeptWithTheChoicesInOneWriteSoAKillBeforeItsRecordCannotLetItPassAgain` | N2a to N2g |
+| N3 Freed up said "verified" | `quickHow`, `FreedList.quick` | `QuickCheckPagesTest.freedUpNeverSaysAQuickCheckedCopyWasVerified`, `BucketPagesTest.freedUpNeverSaysVerifiedOfPhotosThatWentOnAQuickCheckWhicheverCloudTheyAreIn` | N3a to N3c |
+| N4 "read back in full" | "checked as a full check does" | `QuickCheckPagesTest.aQuickCheckThatStoppedItselfIsSaidWithTheChecksEnd`, `chooseSaysWhatTheQuickCheckAsksAndWhatItStillReadsBack` | N4 |
+| N5 a phone-side failure stopped the Quick check and blamed the copy | another item is read back | `QuickCheckTest.aReadBackThatFailsOnThePhonesSideIsThatItemsAnswerAloneAndAnotherIsReadBack` | N5 |
+| N6 "Move N" and what moved | counted in `notOffered` | `QuickCheckTest.aMixedBatchMovesExactlyTheProvenOnes` | N6 |
+| N7 merge with ledger schema 4 | nothing to change: `LedgerSql.addUploadColumns` (after `PRAGMA table_info`) is the only place the two columns are added on an upgrade; a schema 4 step must not add them itself | `LedgerSqlTest` | L1 |
+
+Plants of this round: `tmp/plants4.py`, 18, the same way.
 
 **Not verified.** That S3, B2 and R2 send `x-amz-storage-class` or an archive header on a `HEAD` of an archived object as
 their documents say (the fake cloud sends what the test tells it to). No real provider: that B2, R2 or S3 answer the same `ETag` on the `HEAD` after a write and on a later `HEAD`,
