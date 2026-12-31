@@ -13,4 +13,10 @@ fun interface RestoreList {
      */
     @Throws(IOException::class)
     fun entry(id: String): CloudEntry?
+
+    /**
+     * Asked only after [entry] answered null: the complete list does not name [id] because it was deleted from the backup on purpose (a tombstone
+     * decides it, spec/CLOUD_DELETE.md section 9), not because it is lost.
+     */
+    fun deleted(id: String): Boolean = false
 }

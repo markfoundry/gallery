@@ -9,6 +9,7 @@ import com.markfoundry.sealedbucket.backup.cloud.ContentIds
 import com.markfoundry.sealedbucket.backup.cloud.CoreLog
 import com.markfoundry.sealedbucket.backup.cloud.S3Error
 import com.markfoundry.sealedbucket.backup.cloud.SealedBucketInternal
+import com.markfoundry.sealedbucket.backup.cloud.Tombstone
 import com.markfoundry.sealedbucket.backup.cloud.Utf8
 import com.markfoundry.sealedbucket.backup.cloud.contentRangeIs
 import java.io.IOException
@@ -618,8 +619,8 @@ class LibraryIndex(
         out.build()
     }
 
-    /** The ids the list read last says were deleted from the backup, each with the time of the tombstone that decides it; null before a whole read. */
-    fun deleted(): Map<String, Long>? = listed?.built?.deleted
+    /** The ids the list read last says were deleted from the backup, each with the tombstone that decides it; null before a whole read. */
+    fun deleted(): Map<String, Tombstone>? = listed?.built?.deleted
 
     /** The names of the segments the list read last was merged from; null before a whole read. */
     fun segmentNames(): Set<String>? = listed?.names?.toSet()

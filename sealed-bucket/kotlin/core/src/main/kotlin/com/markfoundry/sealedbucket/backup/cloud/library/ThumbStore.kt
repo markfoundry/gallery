@@ -181,6 +181,12 @@ class ThumbStore(
         if (recent.remove(file.name) != null) saveRecent()
     }
 
+    /** The kept copy of [id] goes (the item was deleted from the backup and its hold is over). */
+    @Synchronized
+    fun forget(id: String) {
+        if (isId(id)) File(dir, id).takeIf { it.isFile }?.let(::forgetFile)
+    }
+
     /** `recent`: one line per copy of the last week, its id and date taken. Written beside and renamed; a damaged one is no dates at all. */
     @Synchronized
     private fun saveRecent() {

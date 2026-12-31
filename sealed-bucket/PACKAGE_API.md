@@ -11,7 +11,7 @@ designed from facts. It is not that design.
   override is listed where it is the package's). A constructor row is one a host can call; a property row of a class with a
   constructor list is one of its `val`/`var` parameters, and a property row shows its type only. A string in a signature reads `"..."`.
 
-1346 declarations a host may call (1319 in `kotlin/core`, 27 in `kotlin/transport-jdk`); 467 held back.
+1346 declarations a host may call (1319 in `kotlin/core`, 27 in `kotlin/transport-jdk`); 470 held back.
 
 ## What a host may call
 
@@ -1617,6 +1617,7 @@ designed from facts. It is not that design.
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/library/CloudChunks.kt` | `ChunkRefused.refused` | val | `CloudWhy?` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/library/CloudOriginals.kt` | `CloudOriginals` | class | `class CloudOriginals(...) : OriginalOpener` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/library/CloudOriginals.kt` | `CloudOriginals()` | constructor | `CloudOriginals(private val reader: CloudReader, private val openRoot: File, private val sizeOf: (String) -> Long?, private val freeBytes: () -> Long, private...` |
+| `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/library/CloudOriginals.kt` | `CloudOriginals.forget` | fun | `fun forget(id: String)` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/library/CloudOriginals.kt` | `CloudOriginals.IN_MEMORY_MAX` | const val | `(inferred)` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/library/CloudOriginals.kt` | `CloudOriginals.SCHEME` | const val | `(inferred)` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/library/CloudOriginals.kt` | `CloudOriginals.MEMORY_CHUNKS` | const val | `(inferred)` |
@@ -1683,7 +1684,7 @@ designed from facts. It is not that design.
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/library/LibraryIndex.kt` | `LibraryIndex.entryOrThrow` | fun | `fun entryOrThrow(id: String): CloudEntry?` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/library/LibraryIndex.kt` | `LibraryIndex.olderCopies` | fun | `fun olderCopies(id: String): List<CloudEntry>` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/library/LibraryIndex.kt` | `LibraryIndex.contents` | fun | `fun contents(): ContentIds?` |
-| `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/library/LibraryIndex.kt` | `LibraryIndex.deleted` | fun | `fun deleted(): Map<String, Long>?` |
+| `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/library/LibraryIndex.kt` | `LibraryIndex.deleted` | fun | `fun deleted(): Map<String, Tombstone>?` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/library/LibraryIndex.kt` | `LibraryIndex.segmentNames` | fun | `fun segmentNames(): Set<String>?` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/library/LibraryIndex.kt` | `LibraryIndex.clear` | fun | `fun clear()` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/library/LibraryIndex.kt` | `LibraryIndex.LANES` | const val | `(inferred)` |
@@ -1778,6 +1779,7 @@ designed from facts. It is not that design.
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/library/SegmentCache.kt` | `SegmentCache.forget` | fun | `fun forget(root: File)` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/library/ThumbStore.kt` | `ThumbStore` | class | `class ThumbStore(...) : ThumbSource` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/library/ThumbStore.kt` | `ThumbStore()` | constructor | `ThumbStore(private val reader: CloudReader, private val root: File, private val capBytes: Long = CAP_BYTES, private val freeBytes: () -> Long, private val no...` |
+| `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/library/ThumbStore.kt` | `ThumbStore.forget` | fun | `fun forget(id: String)` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/library/ThumbStore.kt` | `ThumbStore.clear` | fun | `fun clear()` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/library/ThumbStore.kt` | `ThumbStore.DIR` | const val | `(inferred)` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/library/ThumbStore.kt` | `ThumbStore.CAP_BYTES` | const val | `(inferred)` |
@@ -1803,6 +1805,7 @@ designed from facts. It is not that design.
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/restore/RestoreEngine.kt` | `ChunkBucket.idOf` | fun | `fun idOf(source: BackupSource): String` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/restore/RestoreList.kt` | `RestoreList` | fun interface | `interface RestoreList` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/restore/RestoreList.kt` | `RestoreList.entry` | fun | `fun entry(id: String): CloudEntry?` |
+| `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/restore/RestoreList.kt` | `RestoreList.deleted` | fun | `fun deleted(id: String): Boolean` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/share/ServiceRegistrar.kt` | `ServiceRegistrar()` | constructor | `ServiceRegistrar(private val gateway: ShareDoor, private val log: CoreLog = CoreLog.None)` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/share/ShareCreator.kt` | `ShareSigning` | class | `class ShareSigning(...)` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/share/ShareCreator.kt` | `ShareSigning()` | constructor | `ShareSigning(val credentials: BucketCredentials, val region: String, val host: String, val bucket: String, val prefix: String)` |

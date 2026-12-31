@@ -108,6 +108,8 @@ class RestoreEngine(
     private val window: Int = CloudChunks.PHOTO_WINDOW,
     private val syncEvery: Long = SYNC_EVERY,
     private val log: CoreLog = CoreLog.None,
+    /** Asked when the list does not name an id: it was deleted from the backup on purpose ([RestoreList.deleted]), which is said in its own words. */
+    private val deletedOnPurpose: (String) -> Boolean = { false },
 ) {
     /** The run ends now with [status] (the item is not failed: Continue goes on from where it is). */
     private class Halt(val status: RestoreStatus, val refused: CloudWhy? = null, val needBytes: Long = 0) : Exception()
@@ -199,7 +201,8 @@ class RestoreEngine(
             }
         }
         // The list no longer names it: a hidden row of it goes, nothing is shown.
-        val entry = entryOf(q.id)?.takeIf { it.size == q.size } ?: return fail(index, q.uri, RestoreWhy.MISSING)
+        val entry = entryOf(q.id)?.takeIf { it.size == q.size }
+            ?: return fail(index, q.uri, if (deletedOnPurpose(q.id)) RestoreWhy.DELETED_FROM_BACKUP else RestoreWhy.MISSING)
         when (q.step) {
             Step.WAITING -> fresh(index, entry)
             Step.WRITING -> resume(index, entry)

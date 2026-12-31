@@ -129,6 +129,7 @@ class RestoreJob internal constructor(
             running = BackupRunning.global,
             onState = onState,
             log = log,
+            deletedOnPurpose = { id -> session.list.deleted(id) },
         ).run()
 
     sealed interface Run {

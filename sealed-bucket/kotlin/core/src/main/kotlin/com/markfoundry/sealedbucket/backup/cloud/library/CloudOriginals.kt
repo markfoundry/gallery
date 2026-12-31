@@ -46,6 +46,11 @@ class CloudOriginals(
     private val phone: LocalCopies? = null,
 ) : OriginalOpener {
 
+    /** The saved copy of [id] goes (the item was deleted from the backup and its hold is over). */
+    fun forget(id: String) {
+        store?.forget(id)
+    }
+
     /** The same file on this phone: its address, with no request (an id's own form only). */
     override suspend fun onPhone(id: String): String? {
         val p = phone ?: return null

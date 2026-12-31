@@ -49,10 +49,10 @@ internal object IndexMerge {
         /** Entries (any copy) whose id the last backup check found missing in the bucket. */
         val lost: Int,
         /**
-         * The ids deleted from the backup (a tombstone later than every entry of the id), each with that tombstone's time. None of them is a row, and
-         * an object of one is not "unnamed".
+         * The ids deleted from the backup (a tombstone later than every entry of the id), each with the tombstone that decides it. None of them is a
+         * row, and an object of one is not "unnamed".
          */
-        val deleted: Map<String, Long> = emptyMap(),
+        val deleted: Map<String, Tombstone> = emptyMap(),
     )
 
     /**
@@ -115,9 +115,10 @@ internal object IndexMerge {
         if (kept.size != read.size) acc = again(emptySet())
         // The tombstones of the segments that are read (one in a replaced segment is not): the greatest `at` of each id decides against G, the greatest `at`
         // of every entry of the id, rebuilt ones included. Only a tombstone strictly later deletes; a tie goes to the entry.
-        val winners = HashMap<String, Long>()
-        for (si in kept) for (t in tombstonesOf[si].orEmpty()) winners.merge(t.id, t.atMs, ::maxOf)
-        val deleted = winners.filterTo(HashMap()) { (id, at) -> acc.latest(id).let { g -> g == null || at > g } }
+        val winners = HashMap<String, Tombstone>()
+        // The greatest `at`, then the later purge.
+        for (si in kept) for (t in tombstonesOf[si].orEmpty()) winners.merge(t.id, t) { a, b -> if (b.atMs > a.atMs || b.atMs == a.atMs && b.purgeAfterMs > a.purgeAfterMs) b else a }
+        val deleted = winners.filterTo(HashMap()) { (id, t) -> acc.latest(id).let { g -> g == null || t.atMs > g } }
         if (deleted.isNotEmpty()) acc = again(deleted.keys)
         // An entry made from an object's own record is no index line: it never brings back an id a tombstone decides.
         for (e in extra) if (e.id !in deleted) acc.fold(e, names.size)
@@ -324,7 +325,7 @@ internal object IndexMerge {
             return PackedRows.compare(ids, a * ID, ids, b * ID)
         }
 
-        fun finish(names: List<String>, stats: IndexStats, lostIds: Set<String>, privateFolder: (String) -> Boolean, privateMarks: (() -> Set<String>)?, deleted: Map<String, Long>): Built {
+        fun finish(names: List<String>, stats: IndexStats, lostIds: Set<String>, privateFolder: (String) -> Boolean, privateMarks: (() -> Set<String>)?, deleted: Map<String, Tombstone>): Built {
             // One copy of each file (the same folder, name, size and bytes) is a row, the others are its older copies.
             val leaderOf = leaders()
             val leaders = (0 until n).filter { leaderOf[it] == it }.sortedWith { a, b -> before(a, b) }

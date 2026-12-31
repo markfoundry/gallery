@@ -50,7 +50,7 @@ class IndexMergeTest {
             val entries = 1 to listOf(a1, a2, other).map { it.toJson() }
             val tomb = 2 to listOf(del(2, at = 12))
             val built = (if (first) lines(tomb, entries) else lines(entries, tomb)).merge()
-            assertEquals(mapOf(LibraryKit.id(2) to 12L), built.deleted)
+            assertEquals(mapOf(LibraryKit.id(2) to 12L), built.deleted.mapValues { it.value.atMs })
             assertEquals("the older copy is the row now, the deleted write is neither a row nor a copy", listOf(0, 0), listOf(a1, other).map { built.rows.olderCount(built.rows.indexOf(it.id)) })
             assertEquals(-1, built.rows.indexOf(a2.id))
             assertEquals(setOf(a1.id, other.id), built.rows.everyWhere().map { it.id }.toSet())

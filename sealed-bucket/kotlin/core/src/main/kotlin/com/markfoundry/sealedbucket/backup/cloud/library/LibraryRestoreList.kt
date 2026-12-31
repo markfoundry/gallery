@@ -43,6 +43,9 @@ class LibraryRestoreList(
         }
     }
 
+    @Synchronized
+    override fun deleted(id: String): Boolean = read?.whole == true && index.deleted()?.containsKey(id) == true
+
     private fun read(): Read = when (val v = runBlocking { index.visit(allowMetered) }) {
         is LibraryIndex.Visit.Done -> when (val checked = runBlocking { index.checkObjects(allowMetered) }) {
             null -> throw InterruptedIOException("the session is closed")

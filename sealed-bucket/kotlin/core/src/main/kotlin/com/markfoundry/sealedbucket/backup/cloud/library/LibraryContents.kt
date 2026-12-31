@@ -48,7 +48,7 @@ class LibraryContents(private val reader: CloudReader, private val index: Librar
         } else {
             val live = HashMap<String, Long>()
             for (id in asked) if (id !in deleted) runBlocking { index.entry(id) }?.let { live[id] = it.atMs }
-            DeletedRead(deleted, live, segments)
+            DeletedRead(deleted.mapValues { it.value.atMs }, live, segments)
         }
     } catch (e: Exception) {
         log.w(TAG, "deleted: the list could not be read, ${e.javaClass.simpleName}")
