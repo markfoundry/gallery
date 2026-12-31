@@ -122,6 +122,7 @@ import com.markfoundry.gallery.ui.theme.isDot
 import com.markfoundry.gallery.ui.viewer.DismissMath
 import com.markfoundry.gallery.ui.viewer.TOP_SCRIM_HEIGHT
 import com.markfoundry.gallery.ui.viewer.ViewerColors
+import com.markfoundry.gallery.ui.viewer.ViewerDecodeSize
 import com.markfoundry.gallery.ui.viewer.ViewerSystemBars
 import com.markfoundry.gallery.ui.viewer.ViewerTopBar
 import com.markfoundry.gallery.ui.viewer.ZoomLimits
@@ -132,7 +133,6 @@ import com.markfoundry.gallery.ui.viewer.topScrim
 import com.markfoundry.gallery.ui.viewer.viewerColors
 import com.markfoundry.gallery.ui.viewer.zoomGestures
 import com.markfoundry.gallery.vault.android.VaultSecureWindow
-import com.markfoundry.gallery.vault.sampleSizeFor
 import com.markfoundry.sealedbucket.backup.cloud.CloudEntry
 import com.markfoundry.sealedbucket.backup.cloud.library.CloudLibrary
 import com.markfoundry.sealedbucket.backup.cloud.library.LibraryRows
@@ -336,6 +336,7 @@ fun CloudViewerScreen(
                 return@HorizontalPager
             }
             val isCurrent = page == pager.currentPage
+            val onScreen = page == pager.currentPage || page == pager.settledPage
             val allow = id in allowed.value
             val onAllow = {
                 allowed.value = allowed.value + id
@@ -344,7 +345,7 @@ fun CloudViewerScreen(
             if (facts.isVideo) {
                 CloudVideoPage(library, loader, player, id, facts, isCurrent, allow, returns, chrome, colors, { chrome = !chrome }, onAllow, nav.openBackup, recheck)
             } else {
-                CloudPhotoPage(library, loader, id, facts, isCurrent, allow, returns, awake, if (isCurrent) zoom else null, ZoomLimits.doubleTapScale(doubleTapPercent), colors, { chrome = !chrome }, onAllow, nav.openBackup, onBack, recheck)
+                CloudPhotoPage(library, loader, id, facts, isCurrent, onScreen, allow, returns, awake, if (isCurrent) zoom else null, ZoomLimits.doubleTapScale(doubleTapPercent), colors, { chrome = !chrome }, onAllow, nav.openBackup, onBack, recheck)
             }
         }
 
@@ -496,6 +497,8 @@ private fun CloudPhotoPage(
     id: String,
     facts: ViewerFacts,
     isCurrent: Boolean,
+    // The page the pager shows or is settled on: during a swipe that is two pages, and both keep their photos until it ends.
+    onScreen: Boolean,
     allow: Boolean,
     // How many times the screen came back after it went off ([awake] false meanwhile): a photo that is not open yet is asked for again then.
     returns: Int,
@@ -517,6 +520,10 @@ private fun CloudPhotoPage(
     var tries by remember(id) { mutableIntStateOf(0) }
     var page by remember(id, allow, tries) { mutableStateOf<PhotoPage>(PhotoPage.Opening(0, facts.sizeBytes)) }
     var image by remember(id, allow, tries) { mutableStateOf<ImageBitmap?>(null) }
+    // A page that left the screen lets go of its photo (up to 64 MB) at once, by the phone viewer's rule. Nothing is decoded ahead here,
+    // so no page but the one on screen holds one; coming back to it opens it again.
+    val keeps = ViewerDecodeSize.keepsFull(onScreen, appInFront = false)
+    LaunchedEffect(keeps) { if (!keeps) image = null }
     val scheme = MaterialTheme.colorScheme
     val paper = scheme.surfaceContainerHigh.toArgb()
     val ink = scheme.onSurfaceVariant.toArgb()
@@ -629,7 +636,7 @@ private fun CloudPhotoPage(
 private suspend fun decodePhone(context: android.content.Context, uri: String, screenPx: Int): ImageBitmap? = decodedOffMain {
     val source = ImageDecoder.createSource(context.contentResolver, android.net.Uri.parse(uri))
     ImageDecoder.decodeBitmap(source) { decoder, info, _ ->
-        decoder.setTargetSampleSize(sampleSizeFor(info.size.width, info.size.height, screenPx))
+        decoder.setTargetSampleSize(ViewerDecodeSize.sample(info.size.width, info.size.height, screenPx))
     }.asImageBitmap()
 }
 
@@ -655,7 +662,7 @@ private suspend fun decodePhoto(result: OpenResult, screenPx: Int): ImageBitmap?
             is OpenResult.Failed -> return@withContext null
         }
         ImageDecoder.decodeBitmap(source) { decoder, info, _ ->
-            decoder.setTargetSampleSize(sampleSizeFor(info.size.width, info.size.height, screenPx))
+            decoder.setTargetSampleSize(ViewerDecodeSize.sample(info.size.width, info.size.height, screenPx))
         }.asImageBitmap()
     } catch (e: java.io.IOException) {
         null
