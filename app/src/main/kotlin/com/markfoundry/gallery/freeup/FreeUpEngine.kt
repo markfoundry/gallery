@@ -280,6 +280,8 @@ data class FreeUpCheckState(
     val bytesTotal: Long = 0,
     val lastEnd: CheckEnd? = null,
     val refusal: FreeUpRefusal? = null,
+    /** Items over 32 MiB the last check could not read in full: not in the foreground (or restarted too often), so they wait. */
+    val waitingLong: Int = 0,
 ) {
     val active: Boolean get() = running || queued
 }
@@ -316,6 +318,8 @@ data class FreeUpSummary(
     val notLookedElsewhere: Int = 0,
     /** With no [destination]: the backup's bucket when it cannot be used now, whose photos are still "your bucket"'s. */
     val refusedBucket: RefusedBucket? = null,
+    /** Of [verified], those whose copy was spot-checked (its first and last parts), not read whole: the move's words say so. */
+    val verifiedSpot: Int = 0,
 )
 
 /**

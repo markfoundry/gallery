@@ -106,6 +106,13 @@ data class FreeUpDestination(val target: String, val stamp: String, val treeUri:
 }
 
 /**
+ * How much of a copy a check read ([FreeUpRecord.readLevel]). [WHOLE]: every byte (a drive's copy always; a bucket's up to 32 MiB, or with
+ * "Check videos in full"). [SPOT]: a bucket's copy over that, by its first and last parts, compared with the phone's file there, and the
+ * checksum the backup recorded compared with the whole file. [NONE]: not known (a record from before this was kept): not a check.
+ */
+enum class ReadLevel { NONE, SPOT, WHOLE }
+
+/**
  * One item as the free-up store keeps it (design 3.1): names, folders, sizes, dates and a hash, no photo content, in `no_backup/`.
  * [modifiedMs] is MediaStore's DATE_MODIFIED in milliseconds (whole seconds, as the ledger keeps it); [generation] is
  * GENERATION_MODIFIED, a fast "something changed" signal only (it resets when MediaStore rebuilds). [sha256] and [sizeBytes] are
@@ -122,6 +129,8 @@ data class FreeUpDestination(val target: String, val stamp: String, val treeUri:
  * such look): a bucket's photo in Trash with it false is looked at again by the next session ([AfterMoveLook]) and said as not looked at.
  * [copyTag]: a bucket's only, the provider's `ETag` of the copy its check read back ("" when it gave none, and for a drive): the looks
  * before and after the move compare it, so a copy written again since with other bytes of the same length keeps the photo.
+ * [readLevel]: how much of the copy its check read ([ReadLevel]); every check writes it, and a record kept by a build before it was kept
+ * reads as [ReadLevel.NONE], so it is checked again, never trusted.
  */
 data class FreeUpRecord(
     val target: String,
@@ -155,6 +164,7 @@ data class FreeUpRecord(
     val firstSentAt: Long = 0,
     val lookedAfter: Boolean = false,
     val copyTag: String = "",
+    val readLevel: ReadLevel = ReadLevel.WHOLE,
 ) {
     /** Checked against a bucket (its target is a cloud one): only such a record has a look after its move ([lookedAfter]). */
     val ofBucket: Boolean get() = target.startsWith(FreeUpDestination.BUCKET_PREFIX)

@@ -228,7 +228,7 @@ class FreeUpStore(val dir: File) {
             .put("group", r.group).put("state", r.state.name).put("why", r.why?.name ?: "").put("verified", r.verifiedAt)
             .put("batch", r.batch).put("sent", r.sentAt).put("trashed", r.trashedAt).put("expires", r.expiresSec).put("freed", r.freedAt)
             .put("volume", r.volume).put("groupSize", r.groupSize).put("destName", r.destName).put("firstSent", r.firstSentAt)
-            .put("lookedAfter", r.lookedAfter).put("copyTag", r.copyTag)
+            .put("lookedAfter", r.lookedAfter).put("copyTag", r.copyTag).put("readLevel", r.readLevel.name)
 
         /** Null for a record that cannot be read whole (a state or a field this version does not know): it is left out, never guessed. */
         fun decode(o: JSONObject?): FreeUpRecord? {
@@ -249,6 +249,9 @@ class FreeUpStore(val dir: File) {
                     lookedAfter = o.optBoolean("lookedAfter", false),
                     // Since round 6: a record from before has none, and its copy is looked at by its length (and hash) alone.
                     copyTag = o.optString("copyTag", ""),
+                    // Since round 6 too: a record from before, or one of a level this version does not know, was not read back as far as
+                    // this check asks; it is checked again (FreeUpRules.isValid), and never left out for it.
+                    readLevel = ReadLevel.entries.firstOrNull { it.name == o.optString("readLevel") } ?: ReadLevel.NONE,
                 ).takeIf { it.target.isNotEmpty() && it.mediaId > 0 }
             } catch (e: Exception) {
                 null

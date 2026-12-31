@@ -48,13 +48,17 @@ interface HashedLook {
     fun lookHashedAfter(copies: Map<String, Fingerprint>, tags: Map<String, String> = emptyMap()): Map<String, CopyLook>
 }
 
+/** [length] bytes of a copy's content from [offset], as a spot check read them back: the SHA-256 (lower-case hex) of those bytes. */
+data class CopyPart(val offset: Long, val length: Int, val sha256: String)
+
 /** What [CopyReader.read] found. Only [Read] can make an item verified, and only when [Read.print] equals the original's. */
 sealed interface CopyRead {
     /**
      * The copy as read in full: its length and SHA-256, and the name the drive lists it under. [tag]: a bucket's `ETag` of the bytes read
-     * back ("" when the provider gave none, and for a drive), which the looks before and after the move compare ([HashedLook]).
+     * back ("" when the provider gave none, and for a drive), which the looks before and after the move compare ([HashedLook]). [level]:
+     * how much was read; a spot check's [parts] are compared with the phone's file at the same offsets by the checker.
      */
-    data class Read(val print: Fingerprint, val name: String, val tag: String = "") : CopyRead
+    data class Read(val print: Fingerprint, val name: String, val tag: String = "", val level: ReadLevel = ReadLevel.WHOLE, val parts: List<CopyPart> = emptyList()) : CopyRead
 
     /** No file of that name in the folder, the folder is gone, or a folder is in its place. */
     data object Missing : CopyRead

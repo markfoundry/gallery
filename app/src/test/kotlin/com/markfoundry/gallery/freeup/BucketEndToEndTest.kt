@@ -16,6 +16,7 @@ import com.markfoundry.sealedbucket.backup.cloud.FakeDeviceWrap
 import com.markfoundry.sealedbucket.backup.cloud.Host
 import com.markfoundry.sealedbucket.backup.cloud.Repository
 import com.markfoundry.sealedbucket.backup.cloud.library.CopyCheckWhy
+import com.markfoundry.sealedbucket.backup.cloud.library.CopyReadBack
 import com.markfoundry.sealedbucket.backup.cloud.library.Link
 import com.markfoundry.sealedbucket.backup.cloud.library.OriginalKit
 import com.markfoundry.sealedbucket.net.BucketConsent
@@ -75,13 +76,16 @@ class BucketEndToEndTest {
 
     private fun sha(b: ByteArray) = MessageDigest.getInstance("SHA-256").digest(b).joinToString("") { "%02x".format(it) }
 
-    /** Photo [n] on the phone, its original in the bucket as a backup writes it ([bucketBytes]: what was uploaded), and its entry. */
-    private fun photo(n: Long, bucketBytes: ByteArray? = null, hash: Boolean = true): Pair<FreeUpCandidate, CloudEntry> {
-        val bytes = FakeLibrary.bytesOf(n, 3_000)
+    /**
+     * Photo [n] on the phone ([size] bytes), its original in the bucket as a backup writes it ([bucketBytes]: what was uploaded), and its
+     * entry, with the uploaded bytes' hash ([entrySha]: another one, as a backup that hashed one thing and sent another would record).
+     */
+    private fun photo(n: Long, bucketBytes: ByteArray? = null, hash: Boolean = true, size: Int = 3_000, entrySha: String? = null): Pair<FreeUpCandidate, CloudEntry> {
+        val bytes = FakeLibrary.bytesOf(n, size)
         val item = lib.add(n, bytes)
         val uploaded = bucketBytes ?: bytes
         rig.server.objects["o/" + id(n)] = Stored(OriginalKit.seal(rig.master, id(n), uploaded), emptyMap())
-        val entry = OriginalKit.entry(id(n), uploaded.size.toLong()).copy(sha256 = if (hash) sha(uploaded) else null)
+        val entry = OriginalKit.entry(id(n), uploaded.size.toLong()).copy(sha256 = entrySha ?: if (hash) sha(uploaded) else null)
         return candidate(item, destPath = "o/" + id(n)) to entry
     }
 
@@ -94,8 +98,8 @@ class BucketEndToEndTest {
         rig.server.objects["x/$name"] = Stored(CloudSeal.seal(rig.master, CloudFormat.KIND_INDEX, CloudIndex.segmentId(name)!!, plain), emptyMap())
     }
 
-    private fun session(wanted: Collection<String>): BucketCopyReader =
-        when (val o = BucketCopies.open(repo, { link }, dest, wanted)) {
+    private fun session(wanted: Collection<String>, inFull: Boolean = false, wholeUpTo: Long = CopyReadBack.WHOLE_UP_TO): BucketCopyReader =
+        when (val o = BucketCopies.open(repo, { link }, dest, wanted, inFull, wholeUpTo)) {
             is BucketCopies.Opened.Ready -> BucketCopyReader(dest, o.session)
             is BucketCopies.Opened.Refused -> throw AssertionError("refused: ${o.refusal}")
         }
@@ -158,6 +162,71 @@ class BucketEndToEndTest {
         } finally {
             move.close()
         }
+    }
+
+    private val mib = 1 shl 20
+
+    /** The check of [items] with Check videos in full as [inFull], anything over 1 MiB spot-checked when it is off. */
+    private fun checkWith(items: List<FreeUpCandidate>, inFull: Boolean): CheckResult {
+        val s = session(items.map { it.record.destPath }, inFull, wholeUpTo = mib.toLong())
+        return try {
+            FreeUpChecker(store, lib, s, FreeUpRunning(), clock::now, inFull = inFull).check(items, CheckControl())
+        } finally {
+            s.close()
+        }
+    }
+
+    private fun moveWith(inFull: Boolean): MoveResult {
+        val s = session(store.of(dest.target).map { it.destPath })
+        return try {
+            runBlocking { withTimeout(20_000) { FreeUpMover(store, lib, s, FreeUpRunning(), clock::now, pause = { clock.t += it; yield() }, current = { dest to null }, inFull = inFull).move(requests, { false }) {} } }
+        } finally {
+            s.close()
+        }
+    }
+
+    /** The bytes of photo [n]'s object asked for so far, over every ranged read. */
+    private fun bytesAsked(n: Long) = rig.server.requests.filter { it.method == "GET" && it.key == "o/" + id(n) }.mapNotNull { it.headers["range"] }
+        .sumOf { r -> r.removePrefix("bytes=").split('-').let { it[1].toLong() - it[0].toLong() + 1 } }
+
+    @Test
+    fun turningOnCheckVideosInFullReadsASpotCheckedCopyAgainWholeBeforeItCanMove() {
+        val (a, ea) = photo(1, size = 3 * mib)
+        segment(1, listOf(ea))
+        val length = CloudFormat.objectLength(CloudFormat.KIND_ORIGINAL, 3L * mib)
+        // Off: its head, first and last chunk, and the record says it was spot-checked.
+        assertEquals(CheckEnd.DONE, checkWith(listOf(a), inFull = false).end)
+        val spot = store.get(dest.target, 1)!!
+        assertEquals(FreeUpState.VERIFIED to ReadLevel.SPOT, spot.state to spot.readLevel)
+        val spotBytes = bytesAsked(1)
+        assertEquals(CopyReadBack(mib.toLong()).bytesFor(3L * mib), spotBytes)
+        assertTrue(spotBytes < length)
+        // On: not a check any more, for the offer, the Move button and the move alike.
+        assertTrue(FreeUpRules.isValid(spot, dest, clock.t) && !FreeUpRules.isValid(spot, dest, clock.t, inFull = true))
+        assertEquals(1 to 1, FreeUpCounts.summary(store.all(), dest, clock.t).let { it.verified to it.verifiedSpot })
+        assertEquals(0, FreeUpCounts.summary(store.all(), dest, clock.t, inFull = true).verified)
+        assertEquals(MoveEnd.NOTHING_TO_MOVE, moveWith(inFull = true).end)
+        assertTrue(requests.trashCalls.isEmpty())
+        // Check again with it on: read whole this time, to its last byte, and only then it moves.
+        assertEquals(CheckEnd.DONE, checkWith(listOf(a), inFull = true).end)
+        assertEquals(FreeUpState.VERIFIED to ReadLevel.WHOLE, store.get(dest.target, 1)!!.let { it.state to it.readLevel })
+        assertEquals(length, bytesAsked(1) - spotBytes)
+        assertEquals(1 to 0, FreeUpCounts.summary(store.all(), dest, clock.t, inFull = true).let { it.verified to it.verifiedSpot })
+        moveWith(inFull = true)
+        assertEquals(listOf(listOf(1L)), requests.trashCalls)
+    }
+
+    @Test
+    fun aSpotCheckedCopyWhoseFirstPartIsNotThePhonesKeepsThePhotoThoughTheChecksumMatches() {
+        val phone = FakeLibrary.bytesOf(1, 3 * mib)
+        val uploaded = phone.copyOf().also { it[10] = (it[10].toInt() xor 1).toByte() }
+        // The backup recorded the phone file's checksum but sent other bytes in the first part, sealed right: only that part's bytes tell.
+        val (a, ea) = photo(1, bucketBytes = uploaded, size = 3 * mib, entrySha = sha(phone))
+        val (b, eb) = photo(2, size = 3 * mib)
+        segment(1, listOf(ea, eb))
+        assertEquals(CheckEnd.DONE, checkWith(listOf(a, b), inFull = false).end)
+        assertEquals(FreeUpState.NO_MATCH to FreeUpWhy.COPY_DIFFERENT, store.get(dest.target, 1)!!.let { it.state to it.why })
+        assertEquals(FreeUpState.VERIFIED to ReadLevel.SPOT, store.get(dest.target, 2)!!.let { it.state to it.readLevel })
     }
 
     @Test

@@ -46,6 +46,25 @@ class BucketCopyReaderTest {
     }
 
     @Test
+    fun aLongReadIsLeftForARunThatMayStartOneAndTheOthersAreCheckedFirst() {
+        val small = photo(1, FakeLibrary.bytesOf(1, 64))
+        val big = photo(2, FakeLibrary.bytesOf(2, 4_000))
+        val other = photo(3, FakeLibrary.bytesOf(3, 64))
+        val long = FreeUpChecker(store, lib, BucketCopyReader(dest, session), FreeUpRunning(), clock::now, inFull = true, longOver = 1_000)
+        // Not in the foreground: the long read does not start, its record is not touched, and the check still ends for the others.
+        val r = long.check(listOf(big, small, other), CheckControl(longReads = { false }))
+        assertEquals(CheckEnd.DONE, r.end)
+        assertEquals(1, r.waitingLong)
+        assertEquals(listOf(FakeBucketSession.pathOf(1), FakeBucketSession.pathOf(3)), session.verifies)
+        assertEquals(null, stateOf(2))
+        // When it may: read after the others (here the only one left).
+        val again = long.check(listOf(big, small, other), CheckControl())
+        assertEquals(0, again.waitingLong)
+        assertEquals(FreeUpState.VERIFIED, stateOf(2))
+        assertEquals(FakeBucketSession.pathOf(2), session.verifies.last())
+    }
+
+    @Test
     fun guard3AnEntryWhoseHashIsNotTheOriginalsKeepsThePhoto() {
         val c = photo(1)
         // A copy uploaded from other bytes of the same size (say, with the place left out): the entry's hash is that file's.

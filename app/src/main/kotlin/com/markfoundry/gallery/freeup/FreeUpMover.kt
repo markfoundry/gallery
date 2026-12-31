@@ -38,7 +38,8 @@ internal fun FreeUpRecord.item(): MediaItem = MediaItem(
  * [elapsed] times every wait (never the wall clock, which can be set back); [sent] remembers when each request went out, for
  * recovery's wait. [current] is the destination as `backup.json` and the mounted volumes say now, asked before every batch: a
  * change, or the drive gone, ends the move. [offered]: when given, the ids the rules offer now with their group's size in the
- * library, so an item checked on Monday and put in an album on Tuesday stays (only those and whole groups of them move).
+ * library, so an item checked on Monday and put in an album on Tuesday stays (only those and whole groups of them move). [inFull]: the
+ * kept choices' "Check videos in full": a copy only spot-checked is then not enough ([FreeUpRules.isValid]) and stays for a new check.
  */
 class FreeUpMover(
     private val store: FreeUpStore,
@@ -53,6 +54,7 @@ class FreeUpMover(
     private val sent: SentTimes = SentTimes(),
     private val current: () -> Pair<FreeUpDestination?, FreeUpRefusal?> = { copies.destination to null },
     private val offered: Map<Long, Int>? = null,
+    private val inFull: Boolean = false,
 ) {
     private data class Tally(
         var end: MoveEnd = MoveEnd.DONE,
@@ -98,9 +100,10 @@ class FreeUpMover(
         val stale = store.all().filter { it.state == FreeUpState.VERIFIED && !it.askedOnce && (it.target != dest.target || it.stamp != dest.stamp) }
         store.remove(stale.map { it.storeKey })
         val here = store.of(dest.target)
-        val batches = FreeUpRules.batches(here, dest, now(), batchSize, offered)
+        // Read as far as the choices ask now ([inFull]): a spot-checked copy is not enough once "Check videos in full" is on.
+        val batches = FreeUpRules.batches(here, dest, now(), batchSize, offered, inFull)
         // Checked, but not what the rules offer now (an album, a tag, a date since, or other choices): it stays.
-        val notOffered = if (offered == null) 0 else FreeUpRules.batches(here, dest, now(), batchSize).sumOf { it.size } - batches.sumOf { it.size }
+        val notOffered = if (offered == null) 0 else FreeUpRules.batches(here, dest, now(), batchSize, inFull = inFull).sumOf { it.size } - batches.sumOf { it.size }
         if (batches.isEmpty()) return MoveResult(if (stale.isNotEmpty()) MoveEnd.DESTINATION_CHANGED else MoveEnd.NOTHING_TO_MOVE, notOffered = notOffered)
         try {
             copies.prepare()
@@ -258,7 +261,7 @@ class FreeUpMover(
     private fun lastLook(sending: List<FreeUpRecord>, tally: Tally): List<FreeUpRecord>? {
         val dest = copies.destination
         val t = now()
-        val (fresh, old) = sending.partition { FreeUpRules.isValid(it, dest, t) }
+        val (fresh, old) = sending.partition { FreeUpRules.isValid(it, dest, t, inFull) }
         tally.expired += old.size
         val there = if (!dest.isBucket || fresh.isEmpty()) {
             fresh.mapTo(HashSet()) { it.mediaId }

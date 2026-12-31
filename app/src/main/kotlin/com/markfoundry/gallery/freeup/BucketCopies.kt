@@ -92,10 +92,17 @@ object BucketCopies {
      * [open] over [repo], with the network as [link] says it. Each copy the session verifies is read back (guard 5): whole up to 32 MiB, a
      * bigger one by its first and last chunk unless [inFull] ([CopyReadBack]).
      */
-    internal fun open(repo: Repository, link: () -> Link, dest: FreeUpDestination, wanted: Collection<String>, inFull: Boolean = false): Opened {
+    internal fun open(
+        repo: Repository,
+        link: () -> Link,
+        dest: FreeUpDestination,
+        wanted: Collection<String>,
+        inFull: Boolean = false,
+        wholeUpTo: Long = CopyReadBack.WHOLE_UP_TO,
+    ): Opened {
         val job = SupervisorJob()
         val made = try {
-            CopyCheck.of(repo, CoroutineScope(job + Dispatchers.IO), link, wanted, AppLog, readBack(inFull))
+            CopyCheck.of(repo, CoroutineScope(job + Dispatchers.IO), link, wanted, AppLog, CopyReadBack(wholeUpTo, inFull))
         } catch (t: Throwable) {
             job.cancel()
             throw t
@@ -118,7 +125,7 @@ object BucketCopies {
         }
     }
 
-    /** How much of each copy a check reads back ([CopyReadBack]): every photo whole, a video over 32 MiB spot-checked unless [inFull]. */
+    /** How much of each copy a check reads back ([CopyReadBack]): whole up to 32 MiB, a bigger item (a video, mostly) spot-checked unless [inFull]. */
     fun readBack(inFull: Boolean): CopyReadBack = CopyReadBack(inFull = inFull)
 
     /** A restore from the bucket is running: it adds photos to the library while Free up space would read it. Not known is running. */
@@ -135,7 +142,14 @@ object BucketCopies {
 
     private class Session(private val check: CopyCheck, private val job: Job, private val unmeteredNow: () -> Boolean) : BucketSession {
         override fun verify(objectPath: String, size: Long, stop: () -> Boolean): BucketRead = when (val c = check.verify(objectPath, size, stop)) {
-            is BucketCopy.Whole -> BucketRead.Whole(Fingerprint(c.size, c.sha256), check.tagOf(objectPath).orEmpty())
+            is BucketCopy.Whole -> check.readBackOf(objectPath).let { seen ->
+                val level = when {
+                    seen == null -> ReadLevel.NONE
+                    seen.whole -> ReadLevel.WHOLE
+                    else -> ReadLevel.SPOT
+                }
+                BucketRead.Whole(Fingerprint(c.size, c.sha256), seen?.tag.orEmpty(), level, seen?.parts.orEmpty().map { CopyPart(it.offset, it.length, it.sha256) })
+            }
             BucketCopy.Missing -> BucketRead.Missing
             is BucketCopy.OtherSize -> BucketRead.OtherSize(c.size)
             BucketCopy.NotSame -> BucketRead.NotSame

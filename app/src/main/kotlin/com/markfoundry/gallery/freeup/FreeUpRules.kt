@@ -281,10 +281,15 @@ object FreeUpRules {
         return photo == tree
     }
 
-    /** A check of [r] still counts at [destination] at [nowMs] (design 1.6): verified there, under its stamp, less than a day ago. */
-    fun isValid(r: FreeUpRecord, destination: FreeUpDestination, nowMs: Long): Boolean =
+    /**
+     * A check of [r] still counts at [destination] at [nowMs] (design 1.6): verified there, under its stamp, less than a day ago, and its copy
+     * read as far as the choices ask now: whole, or spot-checked while [inFull] ("Check videos in full") is off. A record that does not say
+     * how far ([ReadLevel.NONE]: kept by a build before this was) never counts: it is checked again.
+     */
+    fun isValid(r: FreeUpRecord, destination: FreeUpDestination, nowMs: Long, inFull: Boolean = false): Boolean =
         r.state == FreeUpState.VERIFIED && r.target == destination.target && r.stamp == destination.stamp && r.sha256.isNotEmpty() &&
-            r.verifiedAt in 1..nowMs && nowMs - r.verifiedAt < FreeUpLimits.VALID_MS
+            r.verifiedAt in 1..nowMs && nowMs - r.verifiedAt < FreeUpLimits.VALID_MS &&
+            (r.readLevel == ReadLevel.WHOLE || (r.readLevel == ReadLevel.SPOT && !inFull))
 
     /** States in which the item is in a step of its own: it is not offered again until that settles. */
     private val busy = setOf(FreeUpState.MOVING, FreeUpState.IN_TRASH, FreeUpState.EMPTYING, FreeUpState.FREED, FreeUpState.RESTORED)
@@ -426,11 +431,12 @@ object FreeUpRules {
         nowMs: Long,
         size: Int = FreeUpLimits.BATCH_SIZE,
         offered: Map<Long, Int>? = null,
+        inFull: Boolean = false,
     ): List<List<FreeUpRecord>> {
         val limit = size.coerceIn(1, FreeUpLimits.MAX_URIS)
         val here = records.filter { it.target == destination.target }
         val units = here.groupBy { it.group.ifEmpty { "id:${it.mediaId}" } }.values
-            .filter { members -> members.size <= limit && members.all { isValid(it, destination, nowMs) } && isWhole(members, offered) }
+            .filter { members -> members.size <= limit && members.all { isValid(it, destination, nowMs, inFull) } && isWhole(members, offered) }
             .sortedWith(compareBy({ unit -> unit.minOf { it.takenMs } }, { unit -> unit.minOf { it.mediaId } }))
         return pack(units, limit)
     }

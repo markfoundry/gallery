@@ -6,7 +6,7 @@ import com.markfoundry.sealedbucket.backup.TargetUnavailable
 /** What a bucket session found for one object ([BucketSession.verify]). Only [Whole] can make an item verified. */
 sealed interface BucketRead {
     /** A live entry with this size and hash, not rebuilt, in an index read whole now, and the object read back now ([tag]: its `ETag`, "" for none). */
-    data class Whole(val print: Fingerprint, val tag: String = "") : BucketRead
+    data class Whole(val print: Fingerprint, val tag: String = "", val level: ReadLevel = ReadLevel.WHOLE, val parts: List<CopyPart> = emptyList()) : BucketRead
 
     /** No live entry names the object, it is not in the bucket, or the last backup check found it missing. */
     data object Missing : BucketRead
@@ -70,7 +70,7 @@ class BucketCopyReader(override val destination: FreeUpDestination, private val 
         }
         return when (r) {
             // The name is the object's own (its id), so the record keeps `o/<id>` as its copy's path.
-            is BucketRead.Whole -> CopyRead.Read(r.print, destPath.substringAfterLast('/'), r.tag)
+            is BucketRead.Whole -> CopyRead.Read(r.print, destPath.substringAfterLast('/'), r.tag, r.level, r.parts)
             BucketRead.Missing -> CopyRead.Missing
             is BucketRead.OtherSize -> CopyRead.OtherSize(r.size)
             BucketRead.NotSame -> CopyRead.OtherSize(-1)

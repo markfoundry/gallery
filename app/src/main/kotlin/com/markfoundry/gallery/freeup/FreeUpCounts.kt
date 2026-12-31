@@ -6,7 +6,7 @@ object FreeUpCounts {
      * The Ready, Result and card numbers for [destination] at [nowMs]: only what can really move counts as checked. [refused]: the
      * backup's bucket when it cannot be used now (then there is no [destination]).
      */
-    fun summary(records: List<FreeUpRecord>, destination: FreeUpDestination?, nowMs: Long, refused: RefusedBucket? = null): FreeUpSummary {
+    fun summary(records: List<FreeUpRecord>, destination: FreeUpDestination?, nowMs: Long, refused: RefusedBucket? = null, inFull: Boolean = false): FreeUpSummary {
         // Said whatever the backup goes to now (none, another bucket, a drive): photos in Trash whose bucket copy was gone after their
         // move, with the batches that put exactly those back, and those whose copy has not been looked at since.
         val gone = records.filter { it.state == FreeUpState.IN_TRASH && FreeUpMover.isGoneBatch(it.batch) }
@@ -23,13 +23,15 @@ object FreeUpCounts {
             )
         }
         val here = records.filter { it.target == destination.target }
-        val movable = FreeUpRules.batches(here, destination, nowMs).flatten()
+        // What the move takes: read as far as the choices ask now ([inFull]), so the Move button never promises more.
+        val movable = FreeUpRules.batches(here, destination, nowMs, inFull = inFull).flatten()
         val noMatch = here.filter { it.state == FreeUpState.NO_MATCH && it.stamp == destination.stamp }
         val inTrash = here.filter { it.state == FreeUpState.IN_TRASH }
         val freed = here.filter { it.state == FreeUpState.FREED }
         return FreeUpSummary(
             destination = destination,
             verified = movable.size,
+            verifiedSpot = movable.count { it.readLevel == ReadLevel.SPOT },
             verifiedBytes = movable.sumOf { it.sizeBytes },
             verifiedUntilMs = movable.minOfOrNull { it.verifiedAt + FreeUpLimits.VALID_MS } ?: 0L,
             noMatch = noMatch.mapNotNull { it.why }.groupingBy { it }.eachCount(),

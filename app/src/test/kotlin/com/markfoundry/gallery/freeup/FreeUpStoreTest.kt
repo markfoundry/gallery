@@ -26,7 +26,7 @@ class FreeUpStoreTest {
     @Test
     fun everyFieldComesBackAfterARestartAndAfterCompaction() {
         val store = storeIn(tmp.root)
-        val a = rec(1, FreeUpState.VERIFIED, "ab").copy(batch = "m1/0", sentAt = 3, trashedAt = 4, expiresSec = 9, freedAt = 7, volume = "external_primary", groupSize = 2, destName = "Stick", firstSentAt = 2, lookedAfter = true, copyTag = "t-" + "9".repeat(8))
+        val a = rec(1, FreeUpState.VERIFIED, "ab").copy(batch = "m1/0", sentAt = 3, trashedAt = 4, expiresSec = 9, freedAt = 7, volume = "external_primary", groupSize = 2, destName = "Stick", firstSentAt = 2, lookedAfter = true, copyTag = "t-" + "9".repeat(8), readLevel = ReadLevel.SPOT)
         val b = rec(102, FreeUpState.NO_MATCH)
         store.put(listOf(a, b))
         assertEquals(listOf(a, b), storeIn(tmp.root).all())
@@ -174,12 +174,21 @@ class FreeUpStoreTest {
     @Test
     fun aRecordFromBeforeCopyTagsWereKeptHasNoneSoItsCopyIsLookedAtByLengthAndHash() {
         val store = storeIn(tmp.root)
-        val old = FreeUpStore.encode(rec(5, FreeUpState.VERIFIED, "ab").copy(target = FakeBucketSession.DEST.target)).apply { remove("copyTag") }
+        val old = FreeUpStore.encode(rec(5, FreeUpState.VERIFIED, "ab").copy(target = FakeBucketSession.DEST.target)).apply { remove("copyTag"); remove("readLevel") }
         store.dir.mkdirs()
         File(store.dir, FreeUpStore.JOURNAL).writeText(JSONObject().put("v", 1).put("op", "put").put("r", old).toString() + "\n")
         val back = storeIn(tmp.root).all().single()
         assertEquals("", back.copyTag)
         assertEquals(emptyMap<String, String>(), FreeUpRules.copyTags(listOf(back)))
+        // Nor how far its copy was read: not a check, whatever the switch, so it is checked again.
+        assertEquals(ReadLevel.NONE, back.readLevel)
+        val fresh = back.copy(verifiedAt = FakeClock.NOW - 1_000)
+        assertFalse(FreeUpRules.isValid(fresh, FakeBucketSession.DEST.copy(stamp = fresh.stamp), FakeClock.NOW))
+        assertTrue(FreeUpRules.isValid(fresh.copy(readLevel = ReadLevel.SPOT), FakeBucketSession.DEST.copy(stamp = fresh.stamp), FakeClock.NOW))
+        assertFalse(FreeUpRules.isValid(fresh.copy(readLevel = ReadLevel.SPOT), FakeBucketSession.DEST.copy(stamp = fresh.stamp), FakeClock.NOW, inFull = true))
+        // A level this version does not know reads as none, and the record is still read.
+        val newer = FreeUpStore.encode(back.copy(mediaId = 6)).put("readLevel", "PARTS")
+        assertEquals(ReadLevel.NONE, FreeUpStore.decode(newer)!!.readLevel)
     }
 
     @Test

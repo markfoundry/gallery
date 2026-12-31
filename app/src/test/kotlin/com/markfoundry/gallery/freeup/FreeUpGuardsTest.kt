@@ -168,7 +168,7 @@ class FreeUpGuardsTest {
         // Look again, the summary (the card, the pages, Freed up) and the Trash confirm each take both, and pass the bucket on.
         for ((fn, call) in listOf(
             "override suspend fun lookAfterMoves()" to "AfterMoveLook.again(store, where, refused)",
-            "override suspend fun summary()" to "FreeUpCounts.summary(store.all(), dest, now, refused)",
+            "override suspend fun summary()" to "FreeUpCounts.summary(store.all(), dest, now, refused, inFull = store.options()?.checkVideosInFull == true)",
             "private fun note(" to "FreeUpCounts.trashNote(records, ids, named, looks, rows, refused)",
         )) {
             val at = service.indexOf(fn)
@@ -185,11 +185,15 @@ class FreeUpGuardsTest {
         // The worker opens the check's session with the switch, and the session gives it to the package's read-back.
         assertTrue(source("freeup/FreeUpWorker.kt").contains("BucketCopies.open(app, dest, (choice.candidates.map { it.record.destPath } + inTrash).toSet(), inFull = options.checkVideosInFull)"))
         val copies = source("freeup/BucketCopies.kt")
-        assertTrue(copies.contains("CopyCheck.of(repo, CoroutineScope(job + Dispatchers.IO), link, wanted, AppLog, readBack(inFull))"))
+        assertTrue(copies.contains("CopyCheck.of(repo, CoroutineScope(job + Dispatchers.IO), link, wanted, AppLog, CopyReadBack(wholeUpTo, inFull))"))
+        // How far each copy was read is the session's to say, and the checker, the offer, the summary and the move ask it with the switch.
+        assertTrue(copies.contains("seen.whole -> ReadLevel.WHOLE"))
+        assertTrue(source("freeup/FreeUpWorker.kt").contains("FreeUpChecker(service.store, service.local, copies, FreeUpRunning.global, inFull = options.checkVideosInFull, longOver = longOver)"))
         assertTrue(copies.contains("open(repository(app), link(app), dest, wanted, inFull)"))
         // The offer says what that downloads, by the same rule.
         val service = source("freeup/FreeUp.kt")
         assertTrue(service.contains("val back = BucketCopies.readBack(options.checkVideosInFull)"))
+        assertTrue(service.contains("FreeUpRules.isValid(it, dest, t, options.checkVideosInFull)"))
         assertTrue(service.contains("readBackBytes = toRead.sumOf(back::bytesFor),"))
         assertTrue(service.contains("spotChecked = toRead.count(back::spotChecks),"))
     }
@@ -309,7 +313,7 @@ class FreeUpGuardsTest {
         assertTrue(Regex("""val options = store\.options\(\) \?: run \{\s*Log\.w\([^)]*\)\s*return@withContext MoveResult\(MoveEnd\.NOTHING_TO_MOVE\)""").containsMatchIn(move))
         assertTrue(move.contains("val choice = choice(options) ?: run {"))
         assertTrue(move.contains("val offered = choice.candidates.associate { it.item.id to it.groupSize }"))
-        assertTrue(move.contains("mover(dest, offered, bucket ?: readerOf(dest)).move(requests, stop, progress)"))
+        assertTrue(move.contains("mover(dest, offered, bucket ?: readerOf(dest), options.checkVideosInFull).move(requests, stop, progress)"))
         assertTrue(service.substring(service.indexOf("override fun startCheck(")).let { it.substring(0, it.indexOf("\n    }")) }.contains("if (!store.saveOptions(options)) Log.w("))
         // A store that holds less than its file did names nothing for sure: every photo stays.
         val reader = source("freeup/FreeUpFactsReader.kt")
