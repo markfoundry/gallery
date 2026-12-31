@@ -28,8 +28,8 @@ object RecoveryText {
     const val SHEET_SAVED = "Saved the recovery sheet."
     const val SHEET_NOT_SAVED = "Could not save the file. Try another place."
     const val PRINT_FAILED = "Could not open the print screen on this phone."
-    const val SHEET_NOTE = "The sheet holds the code and where the backup is, never your bucket's key. It goes only where you choose, and ${AppInfo.NAME} never sends it anywhere. " +
-        "Anyone who has the sheet and a key for your bucket can open the backup, and a cloud drive keeps a copy on someone else's computer."
+    const val SHEET_NOTE = "The sheet holds the code and where the backup is, never your cloud's key. It goes only where you choose, and ${AppInfo.NAME} never sends it anywhere. " +
+        "Anyone who has the sheet and a key for your cloud can open the backup, and a cloud drive keeps a copy on someone else's computer."
     const val PRINT_NOTE = "Android shows the sheet in its own print screen, which ${AppInfo.NAME} cannot keep out of screenshots."
 
     // The sheet itself.
@@ -37,10 +37,10 @@ object RecoveryText {
     const val SHEET_CODE_LABEL = "Recovery code"
     const val SHEET_PLACE_LABEL = "Where the backup is"
     const val SHEET_MADE_ON = "Made on"
-    const val SHEET_HOW_TO = "To open this backup on a new phone, install ${AppInfo.NAME} and choose Back up to the cloud. Type the details above and a key for the bucket from your provider. " +
+    const val SHEET_HOW_TO = "To open this backup on a new phone, install ${AppInfo.NAME} and choose Back up to the cloud. Type the details above and a key for your cloud from your provider. " +
         "When the app finds the backup, it asks for the recovery code."
-    const val SHEET_NO_KEY = "This sheet does not hold the key for your bucket. Keep that key where you keep your provider's login."
-    const val SHEET_PRIVATE = "Keep this sheet private. Anyone who has it and a key for the bucket can open the backup. A cloud drive keeps a copy on someone else's computer."
+    const val SHEET_NO_KEY = "This sheet does not hold the key for your cloud. Keep that key where you keep your provider's login."
+    const val SHEET_PRIVATE = "Keep this sheet private. Anyone who has it and a key for your cloud can open the backup. A cloud drive keeps a copy on someone else's computer."
 
     /** The name offered by the file picker and by the print job: it says nothing a bystander could use. */
     const val SHEET_FILE_NAME = "${AppInfo.SLUG}-backup-sheet.txt"

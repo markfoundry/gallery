@@ -8,8 +8,12 @@ import com.markfoundry.gallery.domain.CloudProvider
 object CloudText {
     const val OPEN_TITLE = "Back up to the cloud"
     const val OPEN_BUTTON = "Back up to the cloud"
-    const val FORM_INTRO = "Photos and videos are encrypted on this phone, then sent to a bucket of your own at a service that speaks the S3 standard."
+    const val FORM_INTRO = "Photos and videos are encrypted on this phone, then sent to cloud storage of your own at a service that speaks the S3 standard."
     const val TEST = "Test connection"
+
+    /** The one field that keeps the provider's own word: Backblaze, Cloudflare and AWS all call the storage a bucket in their consoles, and the name is copied from there. */
+    const val BUCKET_FIELD = "Bucket name"
+    const val BUCKET_FIELD_HELP = "The name of the storage in your provider's console"
     const val SHOW_SECRET = "Show"
     const val HIDE_SECRET = "Hide"
 
@@ -70,7 +74,7 @@ object CloudText {
         CloudProvider.CUSTOM -> listOf(HelpPart(OTHER_HELP))
     }
 
-    const val CONSENT_TITLE = "Send encrypted copies to this bucket?"
+    const val CONSENT_TITLE = "Send encrypted copies to this cloud?"
 
     /**
      * What goes with the encrypted copies, in one statement (the page's privacy line and the consent sheet say the same words): the key ID, the size and time of each copy, and
@@ -91,26 +95,26 @@ object CloudText {
         "and for a video which parts are read, so roughly which part was watched."
 
     fun consentBody(host: String, bucket: String): String =
-        "${AppInfo.NAME} will connect to $host and use the bucket $bucket. Every photo and video is encrypted on this phone before it leaves it. $WHAT_GOES_WITH_THEM " +
+        "${AppInfo.NAME} will connect to $host and use your cloud storage named $bucket. Every photo and video is encrypted on this phone before it leaves it. $WHAT_GOES_WITH_THEM " +
             "$WHAT_READING_SHOWS $WHAT_SHARING_WRITES Nothing is sent or read until you allow this."
 
     /** Share links (sealed-bucket/spec/WEB_SHARING.md section 7) write to the bucket under the same switch: the sheet says so, and what a link gives. */
-    const val WHAT_SHARING_WRITES = "It also lets you make share links in the Cloud library: each puts one more file in the bucket, encrypted on this phone, " +
+    const val WHAT_SHARING_WRITES = "It also lets you make share links in the Cloud library: each puts one more file in the cloud, encrypted on this phone, " +
         "and gives whoever has the link the original files it holds."
 
     const val CONSENT_ALLOW = "Allow and test"
     const val CONSENT_ALLOW_SHORT = "Allow"
     const val CANCEL = "Cancel"
-    const val TESTING = "Looking at the bucket"
+    const val TESTING = "Looking at your cloud"
     const val CODE_TITLE = "Your recovery code"
     const val CODE_INTRO = "This code is the only way to open the backup on a new phone. ${AppInfo.NAME} cannot get it back for you, and no one else can open the backup without it. " +
         "Write it down or keep it in a safe place, away from this phone."
-    const val CODE_ALSO = "Write these down too. A new phone needs them with the code and the bucket's key."
+    const val CODE_ALSO = "Write these down too. A new phone needs them with the code and your cloud's key."
     const val CONFIRM_LAST_FOUR = "To go on, type the last 4 characters of the code."
     const val LAST_FOUR_MISMATCH = "Those are not the last 4 characters of the code."
     const val CREATE = "Create the backup"
     const val EXISTING_TITLE = "This folder holds a backup"
-    const val EXISTING_INTRO = "Type its recovery code to use it from this phone. Nothing in the bucket is changed."
+    const val EXISTING_INTRO = "Type its recovery code to use it from this phone. Nothing in the cloud is changed."
     const val CONTINUE = "Continue"
     const val CODE_FIELD = "Recovery code"
     const val COPIED = "Copied. It is cleared from the clipboard in a minute."
@@ -125,16 +129,16 @@ object CloudText {
     fun detailLines(config: CloudConfig): List<Pair<String, String>> = buildList {
         add("Endpoint" to config.host)
         add("Region" to config.region)
-        add("Bucket" to config.bucket)
+        add(BUCKET_FIELD to config.bucket)
         if (config.prefix.isNotEmpty()) add("Folder" to config.prefix.trimEnd('/'))
     }
 
     /** The one switch for the bucket: backups write to it, and the Cloud library and a restore read from it. */
-    const val CONSENT_ROW_TITLE = "Connect to this bucket"
+    const val CONSENT_ROW_TITLE = "Connect to this cloud"
     fun consentRowSummary(allowed: Boolean): String =
         if (allowed) "Allowed, for backups and for reading them back. Turn it off to stop anything being sent or read." else "Off. Nothing is sent or read."
     /** A drive was chosen while a bucket is the destination: nothing was changed (leaving a bucket removes its key and the only copy of the recovery code, and is asked for in "Stop using"). */
-    const val STOP_USING_FIRST = "This backup goes to a bucket. Use Stop using first: it asks before it removes the key and the recovery code from this phone, and only the recovery code you wrote down can open the old backup. Then choose the drive."
+    const val STOP_USING_FIRST = "This backup goes to the cloud. Use Stop using first: it asks before it removes the key and the recovery code from this phone, and only the recovery code you wrote down can open the old backup. Then choose the drive."
 
     /** The format layer cannot be used in this build or this run ([com.markfoundry.sealedbucket.backup.cloud.CloudWhy.FORMAT_UNAVAILABLE]): nothing was sent, the key and the code are kept. */
     // Never "install" advice: on Android an older or another build goes on only after an uninstall, which removes the saved key and code.
@@ -148,7 +152,7 @@ object CloudText {
     const val FORGET_UNAVAILABLE = "Cloud backup is not available in this build, so Stop using is refused and the key and recovery code stay on this phone. Restart the app. Do not uninstall the app or clear its storage: that would remove them."
 
     /** The phone had no room for the one write that forgetting a bucket needs: nothing was forgotten. */
-    const val COULD_NOT_FORGET = "Could not forget the bucket: the phone has no room. Free up some space and try again."
+    const val COULD_NOT_FORGET = "Could not forget your cloud: the phone has no room. Free up some space and try again."
 
     /** Stop using under a restore from the bucket that did not stop when asked: nothing was stopped further or forgotten. */
     const val RESTORE_DID_NOT_STOP = "The restore did not stop. Try again."
@@ -158,7 +162,7 @@ object CloudText {
     private const val AUTO_ON = "Starts by itself when the phone is charging on an unmetered network (usually Wi-Fi) and there are new photos. It looks about every six hours, and soon after new photos arrive. It waits while battery saver is on, and after the phone was restarted it waits until you open ${AppInfo.NAME} once."
 
     /** For a phone set up before the automatic backup, when no notice could say it. */
-    const val AUTO_ON_BANNER = "Automatic backup is on: ${AppInfo.NAME} backs up to your bucket by itself while the phone charges on Wi-Fi. The switch \"$AUTO_TITLE\" below turns it off."
+    const val AUTO_ON_BANNER = "Automatic backup is on: ${AppInfo.NAME} backs up to your cloud by itself while the phone charges on Wi-Fi. The switch \"$AUTO_TITLE\" below turns it off."
     const val AUTO_ON_OK = "OK"
 
     /** On the last step of the setup, when the switch is on (a bucket set up again keeps the user's off): a new backup starts without a press. */
@@ -172,24 +176,24 @@ object CloudText {
 
     /** sealed-bucket/spec/DEDUP.md section 5: on by default, and only exact copies are skipped. */
     const val DUPLICATES_TITLE = "Skip files already backed up"
-    const val DUPLICATES_SUMMARY = "Only identical files are skipped: one whose exact bytes are in the bucket already is not sent again."
+    const val DUPLICATES_SUMMARY = "Only identical files are skipped: one whose exact bytes are in the cloud already is not sent again."
 
     /**
      * Without Photo locations a backup sends, and so compares, the copy with the location blanked: a photo with no place still matches, one whose copy
      * in the bucket has its place (stored while the permission was given, on any phone) does not. The page has no button for it, so none is named.
      */
-    const val DUPLICATES_NO_LOCATIONS = "Without Photo locations, photos are compared with their place left out, so a photo whose copy in the bucket keeps its place is uploaded again."
+    const val DUPLICATES_NO_LOCATIONS = "Without Photo locations, photos are compared with their place left out, so a photo whose copy in the cloud keeps its place is uploaded again."
 
     /** The switch's line, with a second one while it is on and the Photo locations permission is missing. */
     fun duplicatesSummary(on: Boolean, placesHidden: Boolean): String = if (on && placesHidden) "$DUPLICATES_SUMMARY\n$DUPLICATES_NO_LOCATIONS" else DUPLICATES_SUMMARY
     const val SHOW_CODE_ROW = "Show the recovery code"
     const val SHOW_CODE_SUMMARY = "Asks for your screen lock first"
-    const val FORGET_TITLE = "Stop using this bucket"
-    const val FORGET_SUMMARY = "${AppInfo.NAME} forgets the bucket, its key, the code, its list of copies and its share links on this phone. What is in the bucket stays there."
+    const val FORGET_TITLE = "Stop using this cloud"
+    const val FORGET_SUMMARY = "${AppInfo.NAME} forgets your cloud, its key, the code, its list of copies and its share links on this phone. What is in your cloud stays there."
 
     fun forgetDialog(name: String): String =
-        "${AppInfo.NAME} forgets $name on this phone: its key, the recovery code and the master key, the notes of what was copied, what was waiting to be added to the bucket's index, " +
+        "${AppInfo.NAME} forgets $name on this phone: its key, the recovery code and the master key, the notes of what was copied, what was waiting to be added to the cloud backup's index, " +
             "the Cloud library's saved list, thumbnails and copies of the photos and videos you opened, and the list of share links you made with your share site and its owner token. " +
             "A restore that has not finished stops there: what it put back stays, and the hidden files it " +
-            "had not finished writing are deleted. Nothing else is deleted on this phone, and nothing in the bucket. Without your written copy of the code the backup cannot be opened again."
+            "had not finished writing are deleted. Nothing else is deleted on this phone, and nothing in the cloud. Without your written copy of the code the backup cannot be opened again."
 }

@@ -187,7 +187,7 @@ class CloudSetupFlow(
 
     /** "Test connection", once [consent] was given for exactly this host and bucket. Without consent no request is made. */
     fun look(form: CloudFormCheck.Ok, consent: Boolean, cancel: Cancel = Cancel()): Look {
-        if (!consent) return Look.Stop("Not allowed yet", "Allow ${AppInfo.NAME} to use this bucket first.")
+        if (!consent) return Look.Stop("Not allowed yet", "Allow ${AppInfo.NAME} to use this cloud first.")
         val config = form.config
         if (replacesAnotherBucket(config)) return REPLACES_ANOTHER_BUCKET
         val credentials = BucketCredentials(form.keyId, form.secret)
@@ -196,7 +196,7 @@ class CloudSetupFlow(
         // A build whose format layer cannot be used sets nothing up: its words, never a connection problem.
         if (!bucketSetup.formatUsable()) return Look.Stop(CloudText.FORMAT_UNAVAILABLE_TITLE, CloudText.FORMAT_UNAVAILABLE_SETUP_BODY)
         val setup = bucketSetup.attempt(to, credentials, cancel::isCancelled)
-            ?: return Look.Stop("The endpoint or the bucket looks wrong", "Check the endpoint and the bucket name.")
+            ?: return Look.Stop("The endpoint or the bucket name looks wrong", "Check the endpoint and the bucket name.")
         cancel.closeWith { setup.cancel() }
         val attempt = Attempt(config, setup, cancel)
         val seen = when (val probe = setup.probe()) {
@@ -205,7 +205,7 @@ class CloudSetupFlow(
             CloudSetup.Probe.Partial -> Look.ExistingRepository(attempt, null)
             CloudSetup.Probe.NotEmpty -> Look.Stop(
                 "This folder already holds files",
-                "${AppInfo.NAME} makes a backup only in a folder that is empty, so it never mixes with files that are not its own. Type a folder name under Folder, or use an empty bucket.",
+                "${AppInfo.NAME} makes a backup only in a folder that is empty, so it never mixes with files that are not its own. Type a folder name under Folder, or use empty cloud storage.",
             )
             is CloudSetup.Probe.Failed -> words(probe.why)
         }
@@ -446,15 +446,15 @@ class CloudSetupFlow(
 
         /** The words of the refusal (and of CloudText.STOP_USING_FIRST, its drive twin): what Stop using asks about, and why it comes first. */
         internal val REPLACES_ANOTHER_BUCKET = Look.Stop(
-            "Another bucket is in use",
-            "This backup already goes to another bucket or folder. Setting up this one would remove that bucket's key and recovery code from this phone, and only the recovery code you wrote down can open the old backup. " +
+            "Another cloud is in use",
+            "This backup already goes to another cloud or folder. Setting up this one would remove that cloud's key and recovery code from this phone, and only the recovery code you wrote down can open the old backup. " +
                 "Go back and use Stop using first: it asks before it removes them.",
         )
 
         val EMPTY_KEY = Finished.Problem(
             "This backup cannot be used",
-            "Its key is empty (an earlier setup was cut short), so nothing in it can be used, and any file that was already uploaded to it is readable by anyone who can read the bucket. " +
-                "Delete those objects in the bucket (with your provider's own tools), or choose another, empty folder, and set up a new backup.",
+            "Its key is empty (an earlier setup was cut short), so nothing in it can be used, and any file that was already uploaded to it is readable by anyone who can read your cloud. " +
+                "Delete those objects in your cloud (with your provider's own tools), or choose another, empty folder, and set up a new backup.",
         )
     }
 }

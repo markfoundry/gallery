@@ -25,7 +25,7 @@ class RecoverySheetTest {
     fun theSheetHoldsTheCodeAndEveryDetailANewPhoneNeeds() {
         val text = sheet()
         assertTrue(text.contains(code.text))
-        for (line in listOf("Endpoint: s3.us-west-004.backblazeb2.com", "Region: us-west-004", "Bucket: my-bucket", "Folder: phone")) assertTrue(line, text.lines().contains(line))
+        for (line in listOf("Endpoint: s3.us-west-004.backblazeb2.com", "Region: us-west-004", "Bucket name: my-bucket", "Folder: phone")) assertTrue(line, text.lines().contains(line))
         assertTrue(text.contains("Made on 31 December 2026"))
         assertTrue("the code is on a line of its own", text.lines().contains(code.text))
         assertFalse("no folder line for no folder", sheet(config.copy(prefix = "")).lines().any { it.startsWith("Folder:") })
@@ -34,7 +34,7 @@ class RecoverySheetTest {
     @Test
     fun theSheetNeverHoldsABucketKeyAndSaysSo() {
         // The sheet is made from the code and the destination's settings: a CloudConfig has no key in it.
-        assertEquals(setOf("Endpoint", "Region", "Bucket", "Folder"), RecoverySheet.of(code, config, day).place.map { it.first }.toSet())
+        assertEquals(setOf("Endpoint", "Region", "Bucket name", "Folder"), RecoverySheet.of(code, config, day).place.map { it.first }.toSet())
         assertTrue(sheet().contains(RecoveryText.SHEET_NO_KEY))
         assertTrue(RecoveryText.SHEET_NO_KEY.contains("does not hold the key"))
     }

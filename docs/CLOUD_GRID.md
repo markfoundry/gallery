@@ -61,7 +61,7 @@ feature, its gate and its screens are not in this branch; what depends on it sta
   what Trash holds). After the system rebuilt its media list an id can be another file's: such a tile draws the kept preview, never
   that other file. "Put back on this phone" still goes by the id alone.
 - **When the bucket cannot be read on this phone** (its key is not here, the consent is off, the backup goes elsewhere) the moved photos
-  cannot be shown; the grid then has one line above it, "N photos in your bucket cannot be shown now. Tap to open Back up.", with the
+  cannot be shown; the grid then has one line above it, "N photos in your cloud cannot be shown now. Tap to open Back up.", with the
   count of the records of any recovery code, instead of looking as if nothing had been moved.
 - **The tile**: the thumbnail kept in the sealed `ThumbStore` (`cache/cloud-thumbs`), opened by an offline visit Photos holds only while it
   shows moved photos (`ui/cloudgrid/CloudGridSession`; its link is always "none", so it can make no request, and it is given no phone
@@ -107,14 +107,14 @@ feature, its gate and its screens are not in this branch; what depends on it sta
     no tile back. The viewer closes when a read that worked says the photo is no tile any more; a dialog that was declined, or a read
     that failed, leaves it open.
   - Send is the viewer's own; see "Depends on".
-  - A photo whose copy the look after the move found missing is shown as lost: "This file is not in the bucket any more." (the Cloud
+  - A photo whose copy the look after the move found missing is shown as lost: "This file is not in the cloud any more." (the Cloud
     viewer's own words), no Restore, Send or link, and only "Put back on this phone" while Trash has it.
 - **Selection**: when a chosen item is a moved photo the bar is "Remove from Photos" (on when every chosen item is one), and Share and Add to
   album answer with one sentence. "Move to Trash" is not shown when every chosen item is a moved photo; with phone files among them it is
   shown and answers with the sentence. "Remove from Photos" writes the object ids to `cloud-hidden.json` and offers Undo; the
   photo stays in the bucket and in the Cloud library, where the chip "Hidden from Photos" (shown only while something was removed) lists
   them and "Show in the Photos tab" brings the chosen ones back.
-- **TalkBack** says a cloud tile is "only in your bucket" ("no longer in your bucket" for a lost one), and until when it is in Trash, the
+- **TalkBack** says a cloud tile is "only in your bucket" ("no longer in your cloud" for a lost one), and until when it is in Trash, the
   month in the device's language.
 - **Stop using** a destination empties the removed set (`CloudStores.clearLocal`): its ids name that destination's objects only.
 - **Sort.** A tile has the date its photo was taken. Under "Date added" and "Date modified" it is placed by that date too (its record keeps
@@ -127,26 +127,26 @@ feature, its gate and its screens are not in this branch; what depends on it sta
 | Where | Words |
 |---|---|
 | Filter chips | "All", "On this phone", "Cloud only" |
-| Filter shows nothing | "No photo you moved to your bucket is shown here." / "No photo here is on this phone." |
+| Filter shows nothing | "No photo you moved to your cloud is shown here." / "No photo here is on this phone." |
 | Selection bar | "Remove from Photos" |
 | Cloud library, chip and its action | "Hidden from Photos", "Show in the Photos tab" (the design says "Show in Photos": the name guard reads "in Photos" as the app's name, and this is the tab) |
-| After removing | "1 removed from Photos. It stays in your bucket." / "3 removed from Photos. They stay in your bucket.", with "Undo". With one among them whose copy was found missing: "3 removed from Photos." |
-| Remove with phone files chosen too | "Choose only photos that are in your bucket to remove them from Photos." |
+| After removing | "1 removed from Photos. It stays in your cloud." / "3 removed from Photos. They stay in your cloud.", with "Undo". With one among them whose copy was found missing: "3 removed from Photos." |
+| Remove with phone files chosen too | "Choose only photos that are in your cloud to remove them from Photos." |
 | Share or Add to album, every chosen item a moved photo | "Restore these to the phone first." |
-| Share, Add to album or Move to Trash, phone files chosen too | "Some of these are only in your bucket. Restore them to the phone first." |
+| Share, Add to album or Move to Trash, phone files chosen too | "Some of these are only in your cloud. Restore them to the phone first." |
 | Cloud viewer, first action while in Trash | "Put back on this phone" |
 | TalkBack, after the tile's usual words | "only in your bucket" / "only in your bucket, in Trash on this phone until 30 January" |
-| TalkBack, a photo whose copy was found missing | "no longer in your bucket" / "no longer in your bucket, in Trash on this phone until 30 January" |
-| Cloud viewer, a photo whose copy was found missing | "This file is not in the bucket any more." (the viewer's existing words; the design says "This photo is no longer in your bucket") |
-| Cloud viewer, a freed photo the bucket could not be asked about | "Your bucket could not be checked for this file now. Try again on Wi-Fi." with "Try again" / "Your bucket cannot be read on this phone now. Open Back up to see why." with "Open Back up" |
-| Photos, moved photos of a bucket this phone cannot read | "1 photo in your bucket cannot be shown now. Tap to open Back up." / "14,800 photos in your bucket cannot be shown now. Tap to open Back up." |
+| TalkBack, a photo whose copy was found missing | "no longer in your cloud" / "no longer in your cloud, in Trash on this phone until 30 January" |
+| Cloud viewer, a photo whose copy was found missing | "This file is not in the cloud any more." (the viewer's existing words; the design says "This photo is no longer in your cloud") |
+| Cloud viewer, a freed photo the bucket could not be asked about | "Your cloud could not be checked for this file now. Try again on Wi-Fi." with "Try again" / "Your cloud cannot be read on this phone now. Open Back up to see why." with "Open Back up" |
+| Photos, moved photos of a bucket this phone cannot read | "1 photo in your cloud cannot be shown now. Tap to open Back up." / "14,800 photos in your cloud cannot be shown now. Tap to open Back up." |
 | Cloud viewer opened from Photos, second action | "Remove from Photos" |
-| Its question | "Remove from Photos?" / "It stays in your bucket and in the Cloud library, where you can show it in the Photos tab again. No file is deleted." / for a lost copy: "Its copy is no longer in your bucket. This only takes it out of the Photos tab." / buttons "Remove", "Cancel" |
+| Its question | "Remove from Photos?" / "It stays in your cloud and in the Cloud library, where you can show it in the Photos tab again. No file is deleted." / for a lost copy: "Its copy is no longer in your cloud. This only takes it out of the Photos tab." / buttons "Remove", "Cancel" |
 | Info, first line | "The original is in your cloud backup, not on this phone." / "The original is in your cloud backup. This phone still has it in Trash." / "The original is no longer in your cloud backup." |
 | Settings > Privacy, settings and choices sentence | adds "the photos you removed from Photos" |
 | Settings > Privacy and `PRIVACY.md`, `cloud-thumbs` | "Thumbnails seen in the cloud library and the previews of photos you moved to your bucket, still encrypted as they came from the bucket, ..." (the rest as before) |
 | `PRIVACY.md`, browsing the cloud backup | "... a thumbnail only for a tile on screen (and, on Wi-Fi, the preview of each photo Free up space moved off this phone, so that the Photos tab can still show it), ..." |
-| Privacy report and `PRIVACY.md`, `cloud-hidden.json` | "The photos in your bucket that you removed from Photos, by their ids in the bucket. No name and no picture. Emptied when you stop using that bucket" |
+| Privacy report and `PRIVACY.md`, `cloud-hidden.json` | "The photos in your cloud that you removed from Photos, by their ids in the cloud. No name and no picture. Emptied when you stop using that cloud" |
 
 Privacy sentences that became false (design 8.2), changed here:
 
@@ -251,11 +251,11 @@ user's mobile-data rule allows it, with its own states for loading, offline and 
   visit of the Cloud library, so a photo backed up since then and freed is not in it. Such a page is:
   - loading (its kept preview, blurred, under a ring) while the list is read **and while the bucket's objects are still compared with
     it** (a file of a backup cut short is named only by that look);
-  - "Your bucket could not be checked for this file now. Try again on Wi-Fi." with "Try again" when that could not be done or
+  - "Your cloud could not be checked for this file now. Try again on Wi-Fi." with "Try again" when that could not be done or
     finished (offline, mobile data, a look cut short or one that left files out);
-  - "Your bucket cannot be read on this phone now. Open Back up to see why." with "Open Back up" when the bucket refuses this phone
+  - "Your cloud cannot be read on this phone now. Open Back up to see why." with "Open Back up" when the bucket refuses this phone
     (its key, the consent, another backup);
-  - "This file is not in the bucket any more." only when a list read now, with every object compared, does not name it.
+  - "This file is not in the cloud any more." only when a list read now, with every object compared, does not name it.
   A photo freed within a minute of a complete read can still read as gone until the minute is over. A video among them is bound to
   the player when its facts come with the list;
 - "Remove from Photos": asks first ("Remove from Photos?", "It stays in your bucket and in the Cloud library, where you can show it in

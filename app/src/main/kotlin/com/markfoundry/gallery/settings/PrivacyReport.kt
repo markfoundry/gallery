@@ -50,7 +50,7 @@ object PrivacyReport {
     }
 
     private const val INTERNET_WHY = "For model downloads you allow, which wait for Wi-Fi unless you allow mobile data, and for a cloud backup you set up and allow, encrypted on this phone first: a backup waits for an unmetered network, and reading it back (the cloud library, a restore) uses mobile data only after you allow it, " +
-        "and for the share links you make, through that bucket and, only if you set one up and allow it, a share service of your own"
+        "and for the share links you make, through that cloud and, only if you set one up and allow it, a share service of your own"
 
     private const val INTERNAL_SUFFIX = ".DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION"
 
@@ -61,7 +61,7 @@ object PrivacyReport {
     data class Statement(val title: String, val body: String, val connects: Boolean, val shareLinks: String? = null)
 
     /** What a backup request does carry, said next to the promise that nothing identifies the user (sealed-bucket/spec/FORMAT.md section 9): the pages that make the promise say it too. */
-    const val KEY_ID_CLAUSE = " A backup request carries the key ID of your bucket's key, in its signature, because your provider needs it to check the request; the application key itself is never sent."
+    const val KEY_ID_CLAUSE = " A backup request carries the key ID of your cloud's key, in its signature, because your provider needs it to check the request; the application key itself is never sent."
 
     /** The folder name is part of the address of each request, so the provider sees it and the app does not encrypt it: said in the same statement, as the pages say it. */
     const val FOLDER_CLAUSE = " The folder name you give the backup is part of the address of each request: your provider sees it and the network on the way does not (the connection is encrypted), but ${AppInfo.NAME} does not encrypt it, so keep anything private out of it."
@@ -70,11 +70,11 @@ object PrivacyReport {
      * What a share link adds to the promise (sealed-bucket/spec/WEB_SHARING.md section 7), said next to it as the key ID is: the file it puts in the bucket, where the
      * link itself goes, and what a share service of the user's own is sent.
      */
-    const val SHARE_CLAUSE = " Each share link you make puts one more file in that bucket, encrypted on this phone, and goes only where you copy or send it. Only if you also set up " +
+    const val SHARE_CLAUSE = " Each share link you make puts one more file in that cloud, encrypted on this phone, and goes only where you copy or send it. Only if you also set up " +
         "a share service of your own and allow it, ${AppInfo.NAME} sends that service the link's id, the ids of its items and when it ends, never a file name, a decryption key or a photo; " +
         "each request carries your owner token, so the service knows it is you."
 
-    const val HONEST_SENTENCE = "${AppInfo.NAME} can connect to the internet to download model files you choose and, only if you set it up and allow it, to back up to a bucket of your own, encrypted on this phone first. It never sends an identifier, and nothing else leaves the phone.$KEY_ID_CLAUSE$FOLDER_CLAUSE$SHARE_CLAUSE"
+    const val HONEST_SENTENCE = "${AppInfo.NAME} can connect to the internet to download model files you choose and, only if you set it up and allow it, to back up to cloud storage of your own, encrypted on this phone first. It never sends an identifier, and nothing else leaves the phone.$KEY_ID_CLAUSE$FOLDER_CLAUSE$SHARE_CLAUSE"
 
     /**
      * The one honest paragraph on share links (sealed-bucket/spec/WEB_SHARING.md sections 3, 7 and 8), on the Privacy page under the statement and, in the same words,
@@ -83,9 +83,9 @@ object PrivacyReport {
      */
     const val SHARE_PARAGRAPH = "A share link you make in the Cloud library gives whoever has it, and any service that carries it (mail, chat, a keyboard that syncs its clipboard), " +
         "the original files it holds, with their names and dates and, if a photo or a video holds one, the place it was taken: they can keep them and send the link on. " +
-        "Opening a link shows your bucket's address, name and folder, and your provider sees which shared files are read, when, and from which internet address. " +
+        "Opening a link shows your cloud's address, name and folder, and your provider sees which shared files are read, when, and from which internet address. " +
         "Your share service, if you set one up, learns each link's id, the ids of its items and when it ends, and, when a link is opened, which of its items are fetched, when, " +
-        "and the internet addresses of the people who open it; never a file name, a decryption key or a photo. It holds a read-only key of your bucket that can read every " +
+        "and the internet addresses of the people who open it; never a file name, a decryption key or a photo. It holds a read-only key of your cloud that can read every " +
         "encrypted file under the backup's folder but decrypt none of them, and opening a link made with it shows that key's ID. A link made without the service shows your " +
         "backup key's ID instead (never the application key) and cannot be cancelled early: it works until its end, at most 7 days. Cancelling a link cannot take back a file " +
         "someone already saved."
@@ -95,7 +95,7 @@ object PrivacyReport {
      * row (AboutText): the "Allow all model downloads?" dialog must not say downloads are the only ones while a cloud backup can connect too.
      */
     const val DOWNLOAD_SENTENCE = "A model download never sends your photos, data or any identifier. The only connections ${AppInfo.NAME} makes are a model download you allowed and, " +
-        "only if you set them up and allow them, a cloud backup to a bucket of your own and a share service of your own."
+        "only if you set them up and allow them, a cloud backup to storage of your own and a share service of your own."
 
     fun statement(requested: List<String>): Statement =
         if (offline(requested)) {
@@ -263,22 +263,22 @@ object PrivacyReport {
         Stored(StoreGroup.INDEXES, Folder.NO_BACKUP, "stats-index.db", "Camera make, model and lens read from each photo, for Stats"),
         Stored(StoreGroup.INDEXES, Folder.NO_BACKUP, "stats-cache.json", "The last Stats numbers: counts by year and day, folders, formats and cameras"),
         Stored(StoreGroup.CHOICES, Folder.FILES, "private_folders.json", "Folders whose thumbnails are blurred"),
-        Stored(StoreGroup.CHOICES, Folder.FILES, "cloud-hidden.json", "The photos in your bucket that you removed from Photos, by their ids in the bucket. No name and no picture. Emptied when you stop using that bucket"),
+        Stored(StoreGroup.CHOICES, Folder.FILES, "cloud-hidden.json", "The photos in your cloud that you removed from Photos, by their ids in the cloud. No name and no picture. Emptied when you stop using that cloud"),
         // Drives and Back up photos (usbbackup): the folders you pointed the app at, and what it copied there.
         Stored(StoreGroup.CHOICES, Folder.FILES, "drives.json", "Drives and folders you added to browse or back up to"),
         Stored(StoreGroup.CHOICES, Folder.FILES, "backup.json", "Where Back up photos puts copies, which folders it takes and how it arranges them"),
         // Cloud backup (27 Dec 2026, docs/CLOUD_BACKUP.md): the choices, and in no_backup the sealed key, the sealed index journal and the bookkeeping.
-        Stored(StoreGroup.CHOICES, Folder.FILES, "cloud.json", "Where the cloud backup goes (endpoint, region, bucket, folder), which bucket you allowed, the charging rule, whether it backs up automatically, how much room the cloud library's saved copies may take and whether you checked your copy of the recovery code. No key and no code"),
+        Stored(StoreGroup.CHOICES, Folder.FILES, "cloud.json", "Where the cloud backup goes (endpoint, region, bucket name, folder), which cloud you allowed, the charging rule, whether it backs up automatically, how much room the cloud library's saved copies may take and whether you checked your copy of the recovery code. No key and no code"),
         Stored(StoreGroup.TEMPORARY, Folder.FILES, "backup-watch.json", "What the backup remembers so it does not repeat itself: when it last told you of each kind of pause or failure, when it last started by itself, when you last stopped it, when Android last cut it short, since when files wait and when one was last copied, how often it failed in a row, and for large files that could not finish in the background their numbers in the library, how often each was cut and the size it learnt from them. Times, counts and numbers only"),
         Stored(StoreGroup.VAULT, Folder.NO_BACKUP, "cloud-secrets.bin", "The cloud backup's key ID, application key, recovery code and the master key that opens the backed-up files, sealed with a key that never leaves this phone's secure hardware"),
         Stored(StoreGroup.INDEXES, Folder.NO_BACKUP, "cloud-index.journal", "Entries of files just sent to the cloud backup that are not in its encrypted list yet, each one encrypted"),
-        Stored(StoreGroup.TEMPORARY, Folder.NO_BACKUP, "cloud-state.json", "The cloud backup's bookkeeping: unfinished uploads, when its list was last checked against the bucket, files found missing, the next list number. Nothing secret"),
-        Stored(StoreGroup.INDEXES, Folder.NO_BACKUP, "cloud-library", "The cloud backup's list as last read from the bucket, each part still encrypted as it came, so the cloud library opens without reading it all again. With it, still encrypted too, the short records of files the bucket holds that its list does not name yet. Gone with Clear saved copies and Stop using"),
-        Stored(StoreGroup.TEMPORARY, Folder.CACHE, "cloud-thumbs", "Thumbnails seen in the cloud library and the previews of photos you moved to your bucket, still encrypted as they came from the bucket, at most 256 MB, the ones not seen for longest going first and those of the last week's photos last (a note beside them says which those are and when they were taken). Gone with Clear saved copies and Stop using"),
+        Stored(StoreGroup.TEMPORARY, Folder.NO_BACKUP, "cloud-state.json", "The cloud backup's bookkeeping: unfinished uploads, when its list was last checked against the cloud, files found missing, the next list number. Nothing secret"),
+        Stored(StoreGroup.INDEXES, Folder.NO_BACKUP, "cloud-library", "The cloud backup's list as last read from the cloud, each part still encrypted as it came, so the cloud library opens without reading it all again. With it, still encrypted too, the short records of files the cloud holds that its list does not name yet. Gone with Clear saved copies and Stop using"),
+        Stored(StoreGroup.TEMPORARY, Folder.CACHE, "cloud-thumbs", "Thumbnails seen in the cloud library and the previews of photos you moved to your cloud, still encrypted as they came from the cloud, at most 256 MB, the ones not seen for longest going first and those of the last week's photos last (a note beside them says which those are and when they were taken). Gone with Clear saved copies and Stop using"),
         // Saved copies (docs/CLOUD_BACKUP.md 13.9): what was opened, kept as the bucket's own encrypted bytes, so it opens again with no download.
         Stored(
             StoreGroup.TEMPORARY, Folder.CACHE, "cloud-media",
-            "Copies of the photos and videos you open from the cloud library, still encrypted as they came from the bucket (never decrypted on the phone's storage), so they open again without downloading, offline too: " +
+            "Copies of the photos and videos you open from the cloud library, still encrypted as they came from the cloud (never decrypted on the phone's storage), so they open again without downloading, offline too: " +
                 "each goes by the next time you open the app once 24 hours have passed since you last opened it (7 days for photos and videos taken in the last week), at most the size you choose (2 GB unless you change it) in all and never so much that the phone has less than 1 GB free. " +
                 "A note beside them says when each was taken and last opened. Gone with Clear saved copies and Stop using",
         ),

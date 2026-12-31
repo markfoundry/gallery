@@ -734,11 +734,11 @@ private fun BackupPage(
                 item(key = "privacy") {
                     Text(
                         if (isCloud) {
-                            "Photos and videos are encrypted on this phone, then sent on an unmetered network (usually Wi-Fi) to the bucket you chose, and only while you allow it. " +
-                                "${CloudText.WHAT_GOES_WITH_THEM} ${CloudText.WHAT_READING_SHOWS} Neither backup deletes anything from the phone, and this one never deletes anything from the bucket. " +
+                            "Photos and videos are encrypted on this phone, then sent on an unmetered network (usually Wi-Fi) to the cloud you chose, and only while you allow it. " +
+                                "${CloudText.WHAT_GOES_WITH_THEM} ${CloudText.WHAT_READING_SHOWS} Neither backup deletes anything from the phone, and this one never deletes anything from the cloud. " +
                                 "Taking backed-up photos off the phone is a separate step, Utilities > Cleanup > Free up space, which you start yourself and which moves them to Trash first."
                         } else {
-                            "Backup copies go only to the folder, drive or bucket you choose. Nothing is sent anywhere else. " +
+                            "Backup copies go only to the folder, drive or cloud you choose. Nothing is sent anywhere else. " +
                                 "Neither backup deletes anything from the phone. Taking backed-up photos off the phone is a separate step for drive backups, Utilities > Cleanup > Free up space, " +
                                 "which you start yourself and which moves them to Trash first."
                         },
@@ -826,7 +826,7 @@ private fun BackupPage(
             title = { Text("Stop using ${config.destName.ifBlank { "this destination" }}?") },
             text = {
                 Text(
-                    if (isCloud) forgetLinks + CloudText.forgetDialog(config.destName.ifBlank { "this bucket" })
+                    if (isCloud) forgetLinks + CloudText.forgetDialog(config.destName.ifBlank { "this cloud" })
                     else "${AppInfo.NAME} forgets where to back up. Nothing is deleted, on the drive or on this phone. Choosing the same drive again goes on from where this one stopped.",
                 )
             },
@@ -937,7 +937,7 @@ private fun StatusCard(
                 Text("Copy new photos to a drive, a folder or the cloud", style = MaterialTheme.typography.titleLarge)
                 Text(
                     "Pick a USB drive, memory card or a folder. ${AppInfo.NAME} copies each new photo and video there once, reads every copy back to check it, " +
-                        "and the backup never deletes anything from this phone. Or back up to a bucket of your own in the cloud: everything is encrypted on this phone first.",
+                        "and the backup never deletes anything from this phone. Or back up to cloud storage of your own: everything is encrypted on this phone first.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )

@@ -22,33 +22,33 @@ object CloudGridText {
     const val CHIP_ON_PHONE = "On this phone"
     const val CHIP_CLOUD_ONLY = "Cloud only"
     // What the filter holds, not what the bucket holds: the bucket may have photos this phone did not move, or that were removed from Photos.
-    const val EMPTY_CLOUD = "No photo you moved to your bucket is shown here."
+    const val EMPTY_CLOUD = "No photo you moved to your cloud is shown here."
     const val EMPTY_PHONE = "No photo here is on this phone."
     const val REMOVE = "Remove from Photos"
     const val UNDO = "Undo"
-    const val REMOVE_MIXED = "Choose only photos that are in your bucket to remove them from Photos."
+    const val REMOVE_MIXED = "Choose only photos that are in your cloud to remove them from Photos."
     const val RESTORE_FIRST = "Restore these to the phone first."
-    const val RESTORE_SOME_FIRST = "Some of these are only in your bucket. Restore them to the phone first."
+    const val RESTORE_SOME_FIRST = "Some of these are only in your cloud. Restore them to the phone first."
     const val PUT_BACK = "Put back on this phone"
 
     /** The grid's line when the bucket cannot be read on this phone now: the photos are not gone, and Back up says what is wrong. */
     fun unshown(count: Int): String =
-        if (count == 1) "1 photo in your bucket cannot be shown now. Tap to open Back up." else "${n(count)} photos in your bucket cannot be shown now. Tap to open Back up."
+        if (count == 1) "1 photo in your cloud cannot be shown now. Tap to open Back up." else "${n(count)} photos in your cloud cannot be shown now. Tap to open Back up."
 
     private fun n(count: Int): String = java.text.NumberFormat.getIntegerInstance(Locale.getDefault()).format(count)
     const val INFO_CLOUD = "The original is in your cloud backup, not on this phone."
     const val INFO_IN_TRASH = "The original is in your cloud backup. This phone still has it in Trash."
     const val INFO_LOST = "The original is no longer in your cloud backup."
     const val REMOVE_TITLE = "Remove from Photos?"
-    const val REMOVE_BODY = "It stays in your bucket and in the Cloud library, where you can show it in the Photos tab again. No file is deleted."
-    const val REMOVE_BODY_LOST = "Its copy is no longer in your bucket. This only takes it out of the Photos tab."
+    const val REMOVE_BODY = "It stays in your cloud and in the Cloud library, where you can show it in the Photos tab again. No file is deleted."
+    const val REMOVE_BODY_LOST = "Its copy is no longer in your cloud. This only takes it out of the Photos tab."
     const val CANCEL = "Cancel"
 
     /** What the Remove question says: a photo whose copy the bucket [lost] is not said to stay there. */
     fun removeBody(lost: Boolean): String = if (lost) REMOVE_BODY_LOST else REMOVE_BODY
     const val REMOVE_CONFIRM = "Remove"
-    const val ONLY_IN_BUCKET = "only in your bucket"
-    const val NOT_IN_BUCKET = "no longer in your bucket"
+    const val ONLY_IN_BUCKET = "only in your cloud"
+    const val NOT_IN_BUCKET = "no longer in your cloud"
 
     fun label(filter: GridFilter): String = when (filter) {
         GridFilter.ALL -> CHIP_ALL
@@ -62,8 +62,8 @@ object CloudGridText {
      */
     fun removed(count: Int, anyLost: Boolean = false): String = when {
         anyLost -> "$count removed from Photos."
-        count == 1 -> "1 removed from Photos. It stays in your bucket."
-        else -> "$count removed from Photos. They stay in your bucket."
+        count == 1 -> "1 removed from Photos. It stays in your cloud."
+        else -> "$count removed from Photos. They stay in your cloud."
     }
 
     /** The sentence for an action that needs the file on the phone: [allCloud] when every chosen item is a moved photo. */

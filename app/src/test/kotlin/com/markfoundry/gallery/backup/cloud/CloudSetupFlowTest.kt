@@ -603,7 +603,7 @@ class CloudSetupFlowTest {
         rig.server.objects["k"] = FakeS3Server.Stored(CloudRepo.wrapMaster(rig.code, ByteArray(32)), emptyMap())
         val look = flow.look(form(), consent = true) as CloudSetupFlow.Look.ExistingRepository
         val problem = flow.finishExisting(look, rig.code.text) as CloudSetupFlow.Finished.Problem
-        assertTrue(problem.body, "readable by anyone who can read the bucket" in problem.body && "Delete those objects" in problem.body && "set up a new backup" in problem.body)
+        assertTrue(problem.body, "readable by anyone who can read your cloud" in problem.body && "Delete those objects" in problem.body && "set up a new backup" in problem.body)
         assertFalse("nothing was kept", secrets.exists())
     }
 

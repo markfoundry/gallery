@@ -238,7 +238,7 @@ class RestoreCardPageTest {
         val p = page(RestoreState(RestoreStatus.DONE, total = 120, restored = 116, failed = mapOf(RestoreWhy.DAMAGED to 4), failedIds = listOf("a", "b", "c", "d")))
         assertEquals(listOf(RestoreAction.SHOW_THEM, RestoreAction.TRY_AGAIN, RestoreAction.CLEAR), p.actions)
         assertEquals(BannerTone.WARNING, p.tone)
-        assertEquals("Restored 116. 4 could not be restored: 4 are damaged in the bucket.", p.headline)
+        assertEquals("Restored 116. 4 could not be restored: 4 are damaged in the cloud.", p.headline)
     }
 
     @Test

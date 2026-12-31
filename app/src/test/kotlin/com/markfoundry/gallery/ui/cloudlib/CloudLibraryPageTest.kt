@@ -38,7 +38,7 @@ class CloudLibraryPageTest {
     fun aFirstReadWithNoRowsShowsTheLoaderWithItsCounts() {
         val p = page(LibraryState.Reading(340, 1020, null))
         assertEquals(PageKind.WORKING, p.kind)
-        assertEquals("Reading the list of the bucket: 340 of 1,020 parts", p.message?.title)
+        assertEquals("Reading the cloud backup's list: 340 of 1,020 parts", p.message?.title)
         assertEquals(340f / 1020f, p.progress!!, 0.0001f)
         assertNull(page(LibraryState.Reading(0, 0, null)).progress)
         assertFalse(p.selectEnabled)
@@ -49,7 +49,7 @@ class CloudLibraryPageTest {
         val p = page(LibraryState.Reading(340, 1020, list))
         assertEquals(PageKind.GRID, p.kind)
         assertSame(list, p.rows)
-        assertEquals("Reading the list of the bucket: 340 of 1,020 parts", p.banner?.text)
+        assertEquals("Reading the cloud backup's list: 340 of 1,020 parts", p.banner?.text)
         assertTrue(p.banner!!.live)
         assertFalse(p.selectEnabled)
     }
@@ -70,14 +70,14 @@ class CloudLibraryPageTest {
         assertNull(p.banner)
         assertTrue(p.selectEnabled)
         assertTrue(p.showChips)
-        assertEquals("3 items, 3.0 KB in the bucket. List as of 14:02", p.footer)
+        assertEquals("3 items, 3.0 KB in the cloud. List as of 14:02", p.footer)
     }
 
     @Test
     fun anEmptyBucketShowsTheEmptyState() {
         val p = page(LibraryState.Ready(LibraryRows.EMPTY, LibraryHealth(objects = ObjectsCheck.CHECKED), saved, fresh = true))
         assertEquals(PageKind.MESSAGE, p.kind)
-        assertEquals("Nothing in the bucket yet", p.message?.title)
+        assertEquals("Nothing in the cloud yet", p.message?.title)
         assertEquals("Photos show here after a backup.", p.message?.body)
         assertNull(p.message?.action)
         assertFalse(p.selectEnabled)
@@ -113,7 +113,7 @@ class CloudLibraryPageTest {
         val hidden = empty(LibraryHealth(objects = ObjectsCheck.PARTIAL, hidden = 3, moreToRead = true))
         assertEquals(PageKind.MESSAGE, hidden.kind)
         assertEquals("No items to show yet", hidden.message?.title)
-        assertEquals("3 items in your bucket are not shown here yet. They are not gone. Try again to read more.", hidden.message?.body)
+        assertEquals("3 items in your cloud are not shown here yet. They are not gone. Try again to read more.", hidden.message?.body)
         assertEquals(PageAction.TRY_AGAIN, hidden.message?.action)
         val cases = listOf(
             LibraryHealth(objects = ObjectsCheck.PARTIAL), LibraryHealth(), LibraryHealth(objects = ObjectsCheck.CHECKED, hidden = 2, moreToRead = true),
@@ -121,11 +121,11 @@ class CloudLibraryPageTest {
         )
         for (h in cases) {
             val p = empty(h)
-            assertFalse("$h", p.message?.title == "Nothing in the bucket yet")
+            assertFalse("$h", p.message?.title == "Nothing in the cloud yet")
             assertEquals("$h", PageAction.TRY_AGAIN, p.message?.action)
             assertFalse(p.selectEnabled)
         }
-        assertEquals("Could not check everything in your bucket. Some items may be missing here; they are not gone.", empty(LibraryHealth(objects = ObjectsCheck.PARTIAL)).message?.body)
+        assertEquals("Could not check everything in your cloud. Some items may be missing here; they are not gone.", empty(LibraryHealth(objects = ObjectsCheck.PARTIAL)).message?.body)
         // Past what a visit reads there is no Try again, and still no claim that the bucket is empty.
         val forNow = empty(LibraryHealth(objects = ObjectsCheck.CHECKED, hidden = 9))
         assertEquals("No items to show yet", forNow.message?.title)
@@ -135,7 +135,7 @@ class CloudLibraryPageTest {
         assertEquals(PageKind.WORKING, checking.kind)
         assertEquals("Checking your library", checking.message?.title)
         // Compared, none left out, and only a note that is no doubt about the files: empty.
-        assertEquals("Nothing in the bucket yet", empty(LibraryHealth(objects = ObjectsCheck.CHECKED, keyObjectMissing = true)).message?.title)
+        assertEquals("Nothing in the cloud yet", empty(LibraryHealth(objects = ObjectsCheck.CHECKED, keyObjectMissing = true)).message?.title)
     }
 
     @Test
@@ -152,7 +152,7 @@ class CloudLibraryPageTest {
         for (rows in listOf(null, LibraryRows.EMPTY)) {
             val p = page(LibraryState.Offline(rows, 0))
             assertEquals(PageKind.MESSAGE, p.kind)
-            assertEquals("Connect to the internet to see what is in the bucket.", p.message?.body)
+            assertEquals("Connect to the internet to see what is in the cloud.", p.message?.body)
             assertNull(p.message?.action)
         }
     }
@@ -199,7 +199,7 @@ class CloudLibraryPageTest {
         assertEquals(PageKind.GRID, p.kind)
         assertEquals(BannerTone.WARNING, p.banner?.tone)
         assertEquals(PageAction.TRY_AGAIN, p.banner?.action)
-        assertTrue(p.banner!!.text.startsWith("Could not reach the bucket."))
+        assertTrue(p.banner!!.text.startsWith("Could not reach the cloud."))
         assertFalse(p.selectEnabled)
     }
 
@@ -209,7 +209,7 @@ class CloudLibraryPageTest {
         val p = page(LibraryState.Ready(list, health, saved, fresh = false))
         assertEquals(BannerTone.WARNING, p.banner?.tone)
         assertTrue(p.banner!!.text.startsWith("Part of the list cannot be read (3 parts)."))
-        assertTrue(p.banner!!.text.contains("5 items are missing in the bucket"))
+        assertTrue(p.banner!!.text.contains("5 items are missing in the cloud"))
         assertNull(p.banner?.action)
         assertTrue("Select stays on: the files are not necessarily gone", p.selectEnabled)
     }
@@ -231,15 +231,15 @@ class CloudLibraryPageTest {
         assertEquals(BannerTone.INFO, p.banner?.tone)
         assertTrue("TalkBack hears it", p.banner!!.live)
         assertTrue(p.footer!!.endsWith("listed so far."))
-        assertFalse("no \"in the bucket\" total while more may come", p.footer!!.contains("in the bucket"))
+        assertFalse("no \"in the cloud\" total while more may come", p.footer!!.contains("in the cloud"))
     }
 
     @Test
     fun itemsTheListDoesNotNameYetAreSaidAsBeingRepairedAndTheListIsWhole() {
         val p = page(LibraryState.Ready(list, LibraryHealth(objects = ObjectsCheck.CHECKED, unlisted = 23, keyObjectMissing = true), saved, fresh = true))
-        assertEquals("23 items in your bucket are not in the list yet. They are shown here, and the next backup adds them to the list.", p.banner?.text)
+        assertEquals("23 items in your cloud are not in the list yet. They are shown here, and the next backup adds them to the list.", p.banner?.text)
         assertEquals(BannerTone.INFO, p.banner?.tone)
-        assertTrue("every item is shown: the total is the bucket's", p.footer!!.contains("in the bucket."))
+        assertTrue("every item is shown: the total is the bucket's", p.footer!!.contains("in the cloud."))
     }
 
     @Test
@@ -250,12 +250,12 @@ class CloudLibraryPageTest {
         assertEquals(PageAction.TRY_AGAIN, partial.banner?.action)
         assertTrue(partial.footer!!.endsWith("listed so far."))
         val hidden = page(LibraryState.Ready(list, LibraryHealth(objects = ObjectsCheck.CHECKED, unlisted = 2000, hidden = 310, moreToRead = true), saved, fresh = true))
-        assertEquals("310 items in your bucket are not shown here yet. They are not gone. Try again to read more.", hidden.banner?.text)
+        assertEquals("310 items in your cloud are not shown here yet. They are not gone. Try again to read more.", hidden.banner?.text)
         assertEquals(PageAction.TRY_AGAIN, hidden.banner?.action)
         assertTrue(hidden.footer!!.endsWith("listed so far."))
         // Past what one visit keeps, another visit would read the same ones: no Try again, and the words say what does add them.
         val forNow = page(LibraryState.Ready(list, LibraryHealth(objects = ObjectsCheck.CHECKED, unlisted = 2000, hidden = 310), saved, fresh = true))
-        assertEquals("310 items in your bucket are not shown here yet. They are not gone. The next backups add them to the list.", forNow.banner?.text)
+        assertEquals("310 items in your cloud are not shown here yet. They are not gone. The next backups add them to the list.", forNow.banner?.text)
         assertNull(forNow.banner?.action)
         assertTrue(forNow.footer!!.endsWith("listed so far."))
         // A look that failed part way keeps Try again whatever it says of more.
@@ -271,10 +271,10 @@ class CloudLibraryPageTest {
         for (health in listOf(LibraryHealth(gaps = 1), LibraryHealth(unreadable = 2), LibraryHealth(badLines = 3))) {
             val p = page(LibraryState.Ready(list, health.copy(objects = ObjectsCheck.CHECKED), saved, fresh = true))
             assertNull("$health", p.banner)
-            assertTrue(p.footer!!.contains("in the bucket."))
+            assertTrue(p.footer!!.contains("in the cloud."))
         }
         val repaired = page(LibraryState.Ready(list, LibraryHealth(gaps = 1, objects = ObjectsCheck.CHECKED, unlisted = 8), saved, fresh = true))
-        assertTrue(repaired.banner!!.text.startsWith("8 items in your bucket are not in the list yet."))
+        assertTrue(repaired.banner!!.text.startsWith("8 items in your cloud are not in the list yet."))
     }
 
     @Test
@@ -282,9 +282,9 @@ class CloudLibraryPageTest {
         // A check that could not be made beats lost items, which beat the key file note.
         val notFresh = page(LibraryState.Ready(list, LibraryHealth(lost = 5, keyObjectMissing = true), saved, fresh = false))
         assertEquals(PageAction.TRY_AGAIN, notFresh.banner?.action)
-        assertTrue(notFresh.banner!!.text.startsWith("Could not check the bucket for new items."))
+        assertTrue(notFresh.banner!!.text.startsWith("Could not check the cloud for new items."))
         val lost = page(LibraryState.Ready(list, LibraryHealth(lost = 5, keyObjectMissing = true), saved, fresh = true))
-        assertEquals("5 items are missing in the bucket. They are marked and cannot be restored.", lost.banner?.text)
+        assertEquals("5 items are missing in the cloud. They are marked and cannot be restored.", lost.banner?.text)
         assertEquals(BannerTone.WARNING, lost.banner?.tone)
         val key = page(LibraryState.Ready(list, LibraryHealth(keyObjectMissing = true), saved, fresh = true))
         assertEquals(CloudLibraryText.KEY_OBJECT_MISSING, key.banner?.text)

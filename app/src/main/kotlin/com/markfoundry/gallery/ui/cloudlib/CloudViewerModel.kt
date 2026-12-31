@@ -246,9 +246,9 @@ object CloudViewerModel {
 
 object CloudViewerText {
     const val DAMAGED = "This copy does not pass its check. It may be damaged, or not from this backup. Nothing was shown."
-    const val MISSING = "This file is not in the bucket any more."
-    const val UNCHECKED = "Your bucket could not be checked for this file now. Try again on Wi-Fi."
-    const val UNCHECKED_REFUSED = "Your bucket cannot be read on this phone now. Open Back up to see why."
+    const val MISSING = "This file is not in the cloud any more."
+    const val UNCHECKED = "Your cloud could not be checked for this file now. Try again on Wi-Fi."
+    const val UNCHECKED_REFUSED = "Your cloud cannot be read on this phone now. Open Back up to see why."
     // Saved copies (docs/CLOUD_BACKUP.md 13.9): what was opened opens again offline; these are for what is not saved on this phone.
     const val PHOTO_OFFLINE = "This photo is not saved on this phone, and the phone is offline. Connect to the internet to open it."
     const val VIDEO_OFFLINE = "This video is not saved on this phone, and the phone is offline. Connect to the internet to play it."
@@ -261,10 +261,10 @@ object CloudViewerText {
     /** A video that stopped inside the player with no reason from its source and not for its format: Try again prepares it again. */
     const val NOT_PLAYED_NOW = "This video could not be played just now."
     const val PART_METERED = "Needs your OK for mobile data to play this part."
-    const val UNREACHABLE = "Could not reach the bucket."
-    const val BAD_ANSWERS = "This bucket's answers cannot be used to open files."
-    const val REFUSED = "The bucket cannot be used now."
-    const val WRONG_CODE = "This file does not open with the recovery code on this phone: the bucket holds another backup. Nothing was shown."
+    const val UNREACHABLE = "Could not reach the cloud."
+    const val BAD_ANSWERS = "This cloud's answers cannot be used to open files."
+    const val REFUSED = "The cloud cannot be used now."
+    const val WRONG_CODE = "This file does not open with the recovery code on this phone: the cloud holds another backup. Nothing was shown."
     const val NEWER_FORMAT = "This backup was made by a newer version of ${AppInfo.NAME}. Update the app to open it. Nothing was shown."
     const val LOADING_PART = "Loading this part"
     const val RESTORE = "Restore"
@@ -324,7 +324,7 @@ object CloudInfo {
         PhonePlace.NotChecked -> "Not checked"
     }
 
-    fun olderTitle(count: Int): String = "Older copies in the bucket ($count)"
+    fun olderTitle(count: Int): String = "Older copies in the cloud ($count)"
 
     /** One older copy: "26 Dec 2026, 3.1 MB". */
     fun olderRow(entry: CloudEntry, zone: ZoneId = ZoneId.systemDefault(), locale: Locale = Locale.getDefault()): String =

@@ -121,8 +121,8 @@ class CloudGridRulesTest {
         assertTrue(CloudGridRules.expected(isTile = true, lost = false))
         assertFalse("a copy the look after the move found missing", CloudGridRules.expected(isTile = true, lost = true))
         assertFalse("no tile: nothing this phone knows of", CloudGridRules.expected(isTile = false, lost = false))
-        assertEquals("It stays in your bucket and in the Cloud library, where you can show it in the Photos tab again. No file is deleted.", CloudGridText.removeBody(lost = false))
-        assertEquals("Its copy is no longer in your bucket. This only takes it out of the Photos tab.", CloudGridText.removeBody(lost = true))
+        assertEquals("It stays in your cloud and in the Cloud library, where you can show it in the Photos tab again. No file is deleted.", CloudGridText.removeBody(lost = false))
+        assertEquals("Its copy is no longer in your cloud. This only takes it out of the Photos tab.", CloudGridText.removeBody(lost = true))
         val main = generateSequence(java.io.File("").absoluteFile) { it.parentFile }.map { java.io.File(it, "app/src/main/kotlin/com/markfoundry/gallery") }.first { it.isDirectory }
         assertTrue("text = { Text(CloudGridText.removeBody(timeline.tiles.lost(id))) }," in java.io.File(main, "ui/cloudgrid/CloudGridUi.kt").readText())
         // Text only: Photos draws the line for photos that cannot be shown, with the way to the Back up page.
@@ -133,8 +133,8 @@ class CloudGridRulesTest {
 
     @Test
     fun theGridSaysWhenMovedPhotosCannotBeShown() {
-        assertEquals("1 photo in your bucket cannot be shown now. Tap to open Back up.", CloudGridText.unshown(1))
-        assertEquals("14,800 photos in your bucket cannot be shown now. Tap to open Back up.", CloudGridText.unshown(14_800))
+        assertEquals("1 photo in your cloud cannot be shown now. Tap to open Back up.", CloudGridText.unshown(1))
+        assertEquals("14,800 photos in your cloud cannot be shown now. Tap to open Back up.", CloudGridText.unshown(14_800))
     }
 
     /** A cloud tile among the chosen always gets the cloud bar: the usual bar's Share, Trash and Vault never see an item with no file. */
@@ -172,8 +172,8 @@ class CloudGridRulesTest {
         assertEquals("The original is in your cloud backup. This phone still has it in Trash.", CloudGridRules.infoNote(lost = false, inTrash = true))
         assertEquals("a lost copy is never said to be in the backup", "The original is no longer in your cloud backup.", CloudGridRules.infoNote(lost = true, inTrash = true))
         assertEquals("Remove from Photos?", CloudGridText.REMOVE_TITLE)
-        assertEquals("It stays in your bucket and in the Cloud library, where you can show it in the Photos tab again. No file is deleted.", CloudGridText.REMOVE_BODY)
-        assertEquals("Its copy is no longer in your bucket. This only takes it out of the Photos tab.", CloudGridText.REMOVE_BODY_LOST)
+        assertEquals("It stays in your cloud and in the Cloud library, where you can show it in the Photos tab again. No file is deleted.", CloudGridText.REMOVE_BODY)
+        assertEquals("Its copy is no longer in your cloud. This only takes it out of the Photos tab.", CloudGridText.REMOVE_BODY_LOST)
     }
 
     /** A tile drawn before its preview was kept asks again when it is: the grid's wake number goes up. */
@@ -205,7 +205,7 @@ class CloudGridRulesTest {
     @Test
     fun theWordsAreTheOnesSignedOff() {
         assertEquals(listOf("All", "On this phone", "Cloud only"), GridFilter.entries.map(CloudGridText::label))
-        assertEquals("No photo you moved to your bucket is shown here.", CloudGridText.EMPTY_CLOUD)
+        assertEquals("No photo you moved to your cloud is shown here.", CloudGridText.EMPTY_CLOUD)
         // No sentence of this screen uses the word that is another maker's brand name, and none has a long dash.
         val all = listOf(
             CloudGridText.CHIP_ALL, CloudGridText.CHIP_ON_PHONE, CloudGridText.CHIP_CLOUD_ONLY, CloudGridText.EMPTY_CLOUD, CloudGridText.EMPTY_PHONE,
@@ -222,17 +222,17 @@ class CloudGridRulesTest {
         assertEquals("No photo here is on this phone.", CloudGridText.EMPTY_PHONE)
         assertEquals("Remove from Photos", CloudGridText.REMOVE)
         assertEquals("Restore these to the phone first.", CloudGridText.restoreFirst(allCloud = true))
-        assertEquals("with phone files among the chosen, \"these\" would name them too", "Some of these are only in your bucket. Restore them to the phone first.", CloudGridText.restoreFirst(allCloud = false))
-        assertEquals("Choose only photos that are in your bucket to remove them from Photos.", CloudGridText.REMOVE_MIXED)
-        assertEquals("1 removed from Photos. It stays in your bucket.", CloudGridText.removed(1))
-        assertEquals("3 removed from Photos. They stay in your bucket.", CloudGridText.removed(3))
+        assertEquals("with phone files among the chosen, \"these\" would name them too", "Some of these are only in your cloud. Restore them to the phone first.", CloudGridText.restoreFirst(allCloud = false))
+        assertEquals("Choose only photos that are in your cloud to remove them from Photos.", CloudGridText.REMOVE_MIXED)
+        assertEquals("1 removed from Photos. It stays in your cloud.", CloudGridText.removed(1))
+        assertEquals("3 removed from Photos. They stay in your cloud.", CloudGridText.removed(3))
         assertEquals("one whose copy was found missing does not stay anywhere: only what was done is said", "2 removed from Photos.", CloudGridText.removed(2, anyLost = true))
-        assertEquals("only in your bucket", CloudGridText.spoken(0))
+        assertEquals("only in your cloud", CloudGridText.spoken(0))
         // 30 January 2027, 12:00 UTC.
-        assertEquals("only in your bucket, in Trash on this phone until 30 January", CloudGridText.spoken(1_801_310_400L, zone = ZoneOffset.UTC, locale = Locale.UK))
-        assertEquals("the month in the device's language", "only in your bucket, in Trash on this phone until 30 janvier", CloudGridText.spoken(1_801_310_400L, zone = ZoneOffset.UTC, locale = Locale.FRANCE))
-        assertEquals("no longer in your bucket", CloudGridText.spoken(0, lost = true))
-        assertEquals("no longer in your bucket, in Trash on this phone until 30 January", CloudGridText.spoken(1_801_310_400L, lost = true, zone = ZoneOffset.UTC, locale = Locale.UK))
+        assertEquals("only in your cloud, in Trash on this phone until 30 January", CloudGridText.spoken(1_801_310_400L, zone = ZoneOffset.UTC, locale = Locale.UK))
+        assertEquals("the month in the device's language", "only in your cloud, in Trash on this phone until 30 janvier", CloudGridText.spoken(1_801_310_400L, zone = ZoneOffset.UTC, locale = Locale.FRANCE))
+        assertEquals("no longer in your cloud", CloudGridText.spoken(0, lost = true))
+        assertEquals("no longer in your cloud, in Trash on this phone until 30 January", CloudGridText.spoken(1_801_310_400L, lost = true, zone = ZoneOffset.UTC, locale = Locale.UK))
     }
 
     @Test
@@ -252,7 +252,7 @@ class CloudGridRulesTest {
         assertFalse(showsLength(own, fromSource = true))
         assertFalse(showsLength(local[0], fromSource = false))
         val said = tileDescription(video, ZoneOffset.UTC, Locale.UK)
-        assertTrue(said, said.startsWith("Video, ") && "second" !in said && said.endsWith(", only in your bucket"))
+        assertTrue(said, said.startsWith("Video, ") && "second" !in said && said.endsWith(", only in your cloud"))
         val ownSaid = tileDescription(own, ZoneOffset.UTC, Locale.UK)
         assertTrue(ownSaid, ownSaid.startsWith("Video, 0 seconds, "))
     }
@@ -261,7 +261,7 @@ class CloudGridRulesTest {
     fun talkBackSaysAPhotoWhoseCopyWasFoundMissingIsNoLongerInTheBucket() {
         val lost = MovedTiles.of(listOf(moved(2).copy(lost = true)), emptyList()).items.single()
         val said = tileDescription(lost, ZoneOffset.UTC, Locale.UK)
-        assertTrue(said, said.endsWith(", no longer in your bucket") && "only in your bucket" !in said)
+        assertTrue(said, said.endsWith(", no longer in your cloud") && "only in your cloud" !in said)
     }
 
     @Test
@@ -270,7 +270,7 @@ class CloudGridRulesTest {
         val phone = tileDescription(local[0], zone, Locale.UK)
         assertFalse(phone, "bucket" in phone)
         val cloud = tileDescription(tiles.items[0], zone, Locale.UK)
-        assertTrue(cloud, cloud.startsWith("Photo, ") && cloud.endsWith(", only in your bucket"))
+        assertTrue(cloud, cloud.startsWith("Photo, ") && cloud.endsWith(", only in your cloud"))
     }
 
     @Test

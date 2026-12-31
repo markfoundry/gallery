@@ -57,7 +57,7 @@ object RestoreNotices {
             RestoreStatus.PAUSED_BACKUP -> "Paused: a backup is going. ${nf.format(s.left)} left. $open"
             RestoreStatus.CANNOT_TELL -> "Paused: this phone cannot tell now what is on it. ${nf.format(s.left)} left. $open"
             RestoreStatus.NO_ROOM -> "Stopped: this phone needs ${SizeFormat.bytes(s.needBytes, locale)} more for the next file. $open"
-            RestoreStatus.REFUSED, RestoreStatus.BAD_ANSWERS -> "Stopped: the bucket cannot be used now. Open ${AppInfo.NAME} to see why."
+            RestoreStatus.REFUSED, RestoreStatus.BAD_ANSWERS -> "Stopped: your cloud cannot be used now. Open ${AppInfo.NAME} to see why."
             RestoreStatus.STOPPED, RestoreStatus.GOING, RestoreStatus.IDLE -> "${nf.format(s.restored)} of ${nf.format(s.total)} restored."
         }
         val title = when (s.status) {

@@ -45,7 +45,7 @@ object ShareWords {
     const val FORWARD = "Anyone who has the whole link can open these items and send the link on."
 
     /** Section 4: what a presigned address shows its holder (never the application key), and section 2: a tier 1 link cannot be cancelled early. */
-    const val TIER_ONE = "Made without your share service, this link cannot be cancelled early, and whoever opens it can see your bucket's address and name, " +
+    const val TIER_ONE = "Made without your share service, this link cannot be cancelled early, and whoever opens it can see your cloud's address and name, " +
         "its folder and your key ID (never the application key)."
 
     const val TIER_TWO = "Made through your share service: you can cancel it at any time in Back up photos > Share links."
@@ -53,9 +53,9 @@ object ShareWords {
     const val NO_SITE_TITLE = "Set up your share site first"
     const val NO_SITE_BODY = "A link opens on a site of your own. Add its address in Back up photos > Share links."
     const val OPEN_BACKUP = "Open Back up photos"
-    const val NONE_IN_BUCKET = "None of these items are in the bucket, so there is nothing to share."
+    const val NONE_IN_BUCKET = "None of these items are in the cloud, so there is nothing to share."
     const val NOT_LISTED = "The link was made, but it could not be added to Your links on this phone. Copy it now."
-    const val NO_SESSION = "The bucket cannot be read just now, so no link was made. Try again."
+    const val NO_SESSION = "The cloud cannot be read just now, so no link was made. Try again."
 
     fun choiceLabel(choice: ShareExpiry.Fixed): String = when (choice) {
         ShareExpiry.Fixed.HOUR_1 -> "1 hour"
@@ -116,12 +116,12 @@ object ShareWords {
     /** Why a link was not made, in plain words (section 7: "The bucket could not be reached."). */
     fun failed(e: ShareFailed): String = when (e.why) {
         OpenWhy.OFFLINE -> "The phone is offline. Connect to the internet and try again."
-        OpenWhy.NEEDS_METERED -> "The phone is on mobile data. Making a link reads a little from the bucket for each item."
-        OpenWhy.UNREACHABLE -> "The bucket could not be reached. Try again."
+        OpenWhy.NEEDS_METERED -> "The phone is on mobile data. Making a link reads a little from the cloud for each item."
+        OpenWhy.UNREACHABLE -> "The cloud could not be reached. Try again."
         OpenWhy.REFUSED -> (e.refused ?: CloudWhy.NO_SECRETS).let { "${CloudLibraryText.refusedTitle(it)}. ${CloudLibraryText.refusedBody(it)}" }
-        OpenWhy.MISSING -> e.missing.size.let { n -> if (n == 1) "1 of these items is not in the bucket any more. Try again to share the others without it." else "$n of these items are not in the bucket any more. Try again to share the others without them." }
-        OpenWhy.DAMAGED -> e.damaged.size.let { n -> if (n == 1) "1 of these items does not pass its check in the bucket. Try again to share the others without it." else "$n of these items do not pass their check in the bucket. Try again to share the others without them." }
-        OpenWhy.BAD_ANSWERS -> "This bucket's answers cannot be used to make a link. Try again later."
+        OpenWhy.MISSING -> e.missing.size.let { n -> if (n == 1) "1 of these items is not in the cloud any more. Try again to share the others without it." else "$n of these items are not in the cloud any more. Try again to share the others without them." }
+        OpenWhy.DAMAGED -> e.damaged.size.let { n -> if (n == 1) "1 of these items does not pass its check in the cloud. Try again to share the others without it." else "$n of these items do not pass their check in the cloud. Try again to share the others without them." }
+        OpenWhy.BAD_ANSWERS -> "This cloud's answers cannot be used to make a link. Try again later."
         OpenWhy.CLOSED -> "Stopped. No link was made."
         OpenWhy.NO_ROOM -> COULD_NOT
     }

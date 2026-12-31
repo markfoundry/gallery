@@ -199,7 +199,7 @@ class ModelsTextTest {
         for (host in ModelCatalog.all.flatMap { it.hosts + it.cdnHosts }.distinct()) assertTrue("$host is not named", host in body)
         assertTrue(body.contains("A model download never sends your photos, data or any identifier."))
         // Not "only to download model files": the cloud backup connects too, in the words of About's Network row.
-        assertTrue(body, body.contains("The only connections ${AppInfo.NAME} makes are a model download you allowed and, only if you set them up and allow them, a cloud backup to a bucket of your own and a share service of your own."))
+        assertTrue(body, body.contains("The only connections ${AppInfo.NAME} makes are a model download you allowed and, only if you set them up and allow them, a cloud backup to storage of your own and a share service of your own."))
         assertTrue(body.endsWith("withdraws the permissions you gave on earlier prompts, so each model asks again."))
         assertEquals("Allow all model downloads?", ModelsText.ALLOW_TITLE)
     }

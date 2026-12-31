@@ -69,7 +69,7 @@ class DuplicatesWordsTest {
         assertEquals("the object was seen whole before the row was written", heads + 1, rig.server.requests("HEAD", "o/$idA").size)
         assertEquals("read once, for its hash", 1, phone.opens.count { it == 2L })
         assertEquals("no index entry is added for it: the bucket's list names the first copy only", listOf(idA), rig.indexEntries().map { it.id })
-        assertEquals("1 file was already in the bucket and was skipped (3.0 KB).", BackupMessages.finish(r, "", Locale.UK, cloud = true)!!.body)
+        assertEquals("1 file was already in the cloud and was skipped (3.0 KB).", BackupMessages.finish(r, "", Locale.UK, cloud = true)!!.body)
         // Backed up as the ledger is read: the next run has nothing to do, and reads nothing of it.
         val opens = phone.opens.count { it == 2L }
         val again = engine(skipping()).run(listOf(a, b))

@@ -380,9 +380,9 @@ What wave 4 added on top of 13.1 to 13.5, and what it checked.
   viewer; only object ids go into saved state (the viewer's current id; after the process ended it comes back on that one id). The library
   route checks for itself that a bucket is the destination and its key is on this phone, and goes back at once otherwise (any app can ask the
   main screen for a launch route). The Dot shutter does not play into or out of the cloud viewer, as for the Photos viewer.
-- **The Back up page**: a Cloud library row under the bucket's Destination ("See what is in the bucket and put photos back on this phone"),
+- **The Back up page**: a Cloud library row under the bucket's Destination ("See what is in your cloud and put photos back on this phone"),
   only with the key on this phone; the restore card under the status card (no Open Back up there; Show them opens the library on Not restored);
-  **Back up now off** while a restore goes, with "Restoring from the bucket. Back up when it ends." The start handle Free up space shares
+  **Back up now off** while a restore goes, with "Restoring from the cloud. Back up when it ends." The start handle Free up space shares
   (`rememberStartBackup`, now a `StartBackup`) starts nothing then and says so (a backup started under a restore would find the flag taken and
   do nothing), also after the notification question.
 - **Stop order**: Stop using and a new setup stop the restore before the backup (`RestoreScheduler.stopAndWait`, then
@@ -708,9 +708,9 @@ copies" in `cloud-media`, `PRIVACY.md` and the policy, the Privacy page's senten
 **Seen on an emulator** (emulator-5556, Android 15, the integration harness of 13.6 with a new `down` probe: every request of its bucket
 fails as an unreachable bucket's does, and is counted). A photo opened once (`repo.json`, `k`, two ranged reads) was kept as
 `cache/cloud-media/<stamp>/<id>`, `<id>.map` and `index` (20,558 bytes, one item). With the bucket down and the app killed and started again,
-the saved list and thumbnails showed under "Could not reach the bucket" (one refused request, the list's refresh) and **the photo opened with no
+the saved list and thumbnails showed under "Could not reach the cloud" (one refused request, the list's refresh) and **the photo opened with no
 request at all**. On a photo never opened, one refused request came in that window (the repository check) and the page's hierarchy said
-"Could not reach the bucket. / Try again" (the emulator's screenshots of the viewer were black from there on, so its rendering was not
+"Could not reach the cloud. / Try again" (the emulator's screenshots of the viewer were black from there on, so its rendering was not
 judged). The 8-second video, with the bucket up, read two ranges; its page's hierarchy then showed 0:08 of 0:08 and a Play button. With the
 bucket down and the app started again, the same page reached 0:08 of 0:08 again **with no request**, and the saved copies were two items,
 122,184 bytes. The `down` probe leaves Wi-Fi up, so the network rule would have let a request through: none was made. The harness's `clean`, which forgets the destination through
@@ -848,7 +848,7 @@ and in the Cloud library's menu, not in Settings.
 
 - A tile that is not saved while the bucket cannot be read (`ThumbResult.Unavailable` with `OFFLINE`, `NEEDS_METERED` or `UNREACHABLE`) is
   a dimmed picture glyph with a small crossed cloud: no spinner and no error. The banner says it once at the top: "Offline: showing what is
-  saved on this phone (the list as of ...)." and, when the bucket did not answer, "Could not reach the bucket. Showing what is saved on this
+  saved on this phone (the list as of ...)." and, when the bucket did not answer, "Could not reach the cloud. Showing what is saved on this
   phone ...".
 - A page not saved while offline: "This photo is not saved on this phone, and the phone is offline. Connect to the internet to open it." (and
   "This video ... to play it."), with Try again. A file that **is** on this phone but whose copy there could not be shown says so instead: "The
@@ -935,7 +935,7 @@ from the bucket and after a phone file fell back; `CloudViewerModelTest`); m27 (
 **Seen on emulator-5556** (debug build, the harness of 13.6 with its `down` probe; requests counted by clearing logcat before each step and
 counting the harness bucket's `send: request N` lines, which it writes for every request, refused or not).
 
-- Bucket down, app killed and started again: the banner "Could not reach the bucket. Showing what is saved on this phone (the list as of 28 Dec,
+- Bucket down, app killed and started again: the banner "Could not reach the cloud. Showing what is saved on this phone (the list as of 28 Dec,
   23:41)." with Try again (one refused request, the list's refresh). The photo opened once before: shown, **0 requests**. The 10-second video
   played once before: played to 0:10, **0 requests**.
 - The 4 June photo, which is on this phone and was never opened from the library (so nothing of it was saved), with the bucket down: shown
@@ -1302,7 +1302,7 @@ index rules are those of sections 3 to 5. A drive is not touched.
 
 **The switch.** "Skip files already backed up" on the cloud destination page, under "Only while charging": **on by default** (`CloudConfig.skipDuplicates`, `true` when the saved settings have no such key), with one line, "Only identical files are
 skipped: one whose exact bytes are in the bucket already is not sent again." While it is on and the app does not have the Photo locations
-permission, a second line says "Without Photo locations, photos are compared with their place left out, so a photo whose copy in the bucket keeps its place is uploaded again."
+permission, a second line says "Without Photo locations, photos are compared with their place left out, so a photo whose copy in the cloud keeps its place is uploaded again."
 (`CloudText.duplicatesSummary`). "Change" keeps it with the other rules a new setup keeps. Off, a run reads no list and hashes nothing: every
 file goes as before.
 
@@ -1376,7 +1376,7 @@ reads only rows of a drive (`saf:`). So **no file is ever deleted on the strengt
 let through. A cloud Free up space, if one is built, must verify each row's object (a `HEAD` of the exact length) whatever made the row; that is
 the owner's decision.
 
-**The words.** The closing words gain one sentence: "1 file was already in the bucket and was skipped (3.0 KB)." or "N files were already in
+**The words.** The closing words gain one sentence: "1 file was already in the cloud and was skipped (3.0 KB)." or "N files were already in
 the bucket and were skipped (X GB).", after the rest (a clean ending whose words would otherwise say nothing says "Backed up" with it). The
 count and the bytes are kept with the ending (`BackupOutcome`: `dups`, `dupBytes`; an ending from before reads 0), so the card says it after a
 restart. A duplicate counts as a file done in the progress, and not as one still to do. The worker's log line adds the count, never a name.

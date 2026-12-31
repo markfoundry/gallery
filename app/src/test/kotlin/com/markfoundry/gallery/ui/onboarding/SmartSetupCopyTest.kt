@@ -109,7 +109,7 @@ class SmartSetupCopyTest {
         // "goes online to download model files you agree to": the step is that agreement. The cloud backup the user sets up is named too.
         val body = OnboardingCopy.FACTS.first().body
         assertTrue(body, body.contains("to download model files you agree to"))
-        assertTrue(body, body.contains("a bucket you set up yourself"))
+        assertTrue(body, body.contains("a cloud you set up yourself"))
         assertTrue(body, body.endsWith("Nothing else."))
     }
 }

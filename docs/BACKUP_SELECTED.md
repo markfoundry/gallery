@@ -20,7 +20,7 @@ Until now a backup only took whole folders (`BackupSelection.sources`). The fold
 6. **Network.** A bucket waits for an unmetered network, as "Back up now" does. On mobile data the app asks once, with the size in words; "Use mobile data" lets this selection, and only it, go on any network; "Wait for Wi-Fi" queues it for Wi-Fi. On mobile data the duplicate check of the bucket is not read (as for any run), so a file whose bytes the bucket already holds under another name is sent again. The charger rule of the bucket ("Only while charging") applies as for "Back up now". A drive needs no network and is never asked.
 7. **Battery, heat, memory.** The run is paced and deferred by the same rules as "Back up now" (`BackupPass`): a pause ends it at a file boundary and it goes on later from the set.
 8. **Left out, with words.** An item in a blurred folder that is not shown now is not taken: show it, then back it up. Items in the Trash, a file another app handed over (it is not in the library) and copies in the backup's own folder are not taken either. The Vault's files are not in the library and cannot be chosen; while an import into the Vault is unfinished nothing is backed up, as for every run.
-9. **Not during a restore.** While a restore from the bucket goes, "Back up" says "Restoring from the bucket. Back up when it ends." and queues nothing.
+9. **Not during a restore.** While a restore from the bucket goes, "Back up" says "Restoring from the cloud. Back up when it ends." and queues nothing.
 10. **It survives the process.** The set is one small file (`no_backup/backup-selected.log`): a request is written and forced to disk before its work is queued, each change is one appended line, and a line cut short by a kill is passed over. After a kill WorkManager runs the work again and it goes on from the set; a file whose ledger row was written just before the kill leaves the set without a second copy.
 11. **A failed item stays, with its reason.** After a run that went through every file, each file it could not record stays in the set as failed: could not be copied, too big for this destination, or no longer on this phone. **Retry** makes them wait again and queues the work. A run that was stopped or lost the destination fails nothing it was still to copy: the rest waits. Two reasons are known before the first copy and are set then, also when that run is stopped afterwards: a file that is no longer on this phone, and one the destination already refused for its size and that has not changed.
 12. **Stop.** "Stop" (the page's or the notification's) stops the selection's work with every other backup work. What was copied stays; the set is marked stopped, written down before Stop returns (one appended line, never a rewrite of the file, since Stop is pressed on the main thread), so nothing starts it again by itself (not even after the app is closed right then), and the card offers **Back up** (go on) and **Remove from list** (forget what is not backed up; nothing is deleted anywhere). A new selection or Retry also lets it go on.
@@ -148,7 +148,7 @@ Snackbar, with the action **View** where marked:
 | One item, too big | Not backed up. It is too big for this destination. |
 | Nothing could be taken | Nothing to back up. 2 were already backed up. 3 are blurred and were left out: show them first. |
 | No destination chosen (View) | Choose where to back up first |
-| A restore is going | Restoring from the bucket. Back up when it ends. |
+| A restore is going | Restoring from the cloud. Back up when it ends. |
 | A Vault import is unfinished | Finish adding to the Vault first |
 | The phone is full | Not backed up. The phone has no room to keep the list. Free up some space and try again. |
 
@@ -168,7 +168,7 @@ The card on Back up photos (it starts with "Your selection."):
 | Sent by a run that was cut off before it asked the bucket's list | Your selection. 3 selected items are not backed up yet | Back up, Remove from list |
 | Some failed | Your selection. 3 selected items were not backed up: 1 could not be copied, 2 are no longer on this phone | Retry, Remove from list |
 | Too big | Your selection. 1 selected item was not backed up: 1 is too big for this destination | Retry, Remove from list |
-| The bucket's index could not be updated | Your selection. 3 selected items were sent, but the bucket's list of files could not be updated. Not backed up yet: a restore would not find them. | Retry, Remove from list |
-| The index is being tried again | Your selection. Updating the bucket's list for 3 selected items | none |
+| The bucket's index could not be updated | Your selection. 3 selected items were sent, but the cloud backup's list of files could not be updated. Not backed up yet: a restore would not find them. | Retry, Remove from list |
+| The index is being tried again | Your selection. Updating the cloud backup's list for 3 selected items | none |
 
 The notification and the main card of Back up photos are those of every backup: "Backing up photos", "5 of 12 files, 20.1 MB of 48.0 MB", Stop.

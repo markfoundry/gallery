@@ -110,7 +110,7 @@ internal object BackupAlerts {
     fun autoOn() = BackupAlert(
         BackupAlert.Kind.AUTO_ON,
         "Automatic backup is on",
-        "${AppInfo.NAME} now backs up to your bucket by itself while the phone charges on Wi-Fi. You can turn this off in Back up photos.",
+        "${AppInfo.NAME} now backs up to your cloud by itself while the phone charges on Wi-Fi. You can turn this off in Back up photos.",
     )
 
     /** Whether [autoOn] is due: never said, and no screen of the app shows (with one up, the switch on the page says it). */

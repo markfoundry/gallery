@@ -28,7 +28,7 @@ object ShareLinksText {
     const val START_OVER_TITLE = "Start a new list?"
     const val START_OVER_BODY = "Links you made before will no longer be listed here. They keep working until they end. This cannot be undone."
     const val STARTED_OVER = "A new list is started. Links you made before still work until they end."
-    const val NO_KEYS = "The bucket's key cannot be opened on this phone, so its links cannot be listed."
+    const val NO_KEYS = "Your cloud's key cannot be opened on this phone, so its links cannot be listed."
     const val SITE_ROW = "Share site"
     const val SITE_NONE = "Not set up. A link opens on a site of your own: add its address."
     const val YOUR_LINKS = "Your links"

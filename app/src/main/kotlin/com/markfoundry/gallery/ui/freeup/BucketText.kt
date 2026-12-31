@@ -27,19 +27,19 @@ object BucketText {
 
     // ---- 1. Choose ----
 
-    const val LEAD = "Removes photos and videos from this phone that are safely in your bucket. They stay in your backup."
+    const val LEAD = "Removes photos and videos from this phone that are safely in your cloud. They stay in your backup."
 
     /** "1,240 items, 18.2 GB can be checked". */
     fun canBeChecked(count: Int, bytes: Long, locale: Locale = Locale.getDefault()): String =
         "${SizeFormat.items(count, locale)}, ${SizeFormat.bytes(bytes, locale)} can be checked"
 
-    const val CHECK_BUTTON = "Check with your bucket"
+    const val CHECK_BUTTON = "Check with your cloud"
     /** Wi-Fi only (an unmetered network): there is no mobile data ask, and a drop mid read-back files nothing for that copy. */
     const val CHECK_NOTE = "Uses Wi-Fi only, never mobile data. If Wi-Fi drops while a copy is read back, the check stops and that copy is not counted as checked. Nothing is removed in this step."
 
     /** What the check will download to read each copy back, said before it starts: "The check will download about 1.2 GB from your bucket." */
     fun download(bytes: Long, locale: Locale = Locale.getDefault()): String =
-        "The check will download about ${SizeFormat.bytes(bytes, locale)} from your bucket to read the copies back."
+        "The check will download about ${SizeFormat.bytes(bytes, locale)} from your cloud to read the copies back."
 
     /** The size over which a video is spot-checked, in the app's own size words. */
     fun wholeUpTo(locale: Locale = Locale.getDefault()): String = SizeFormat.bytes(BucketCopies.readBack(inFull = false).wholeUpTo, locale)
@@ -80,8 +80,8 @@ object BucketText {
     fun nothingToFree(ageDays: Int): String =
         "Nothing to free up. Every item on this phone is newer than ${FreeUpText.lastDays(ageDays)}, not backed up yet, or kept by your choices."
 
-    const val NOTHING_BACKED_UP = "Nothing on this phone is in your bucket yet."
-    const val NOTHING_MORE = "Nothing more to free up. What was in your bucket has left this phone already."
+    const val NOTHING_BACKED_UP = "Nothing on this phone is in your cloud yet."
+    const val NOTHING_MORE = "Nothing more to free up. What was in your cloud has left this phone already."
 
     /** A row of what stays, with its count: the reason first, as 13.2 names it. */
     fun kept(reason: KeptReason, count: Int, ageDays: Int, locale: Locale = Locale.getDefault()): String = "${keptReason(reason, ageDays)}: ${n(count, locale)}"
@@ -101,18 +101,18 @@ object BucketText {
         KeptReason.VAULT -> "Waiting to be added to the Vault"
         KeptReason.PARTNER_KEPT -> "Kept with the photo it goes with"
         KeptReason.IN_PROGRESS -> "Already moving, in Trash or freed"
-        KeptReason.SHARES_A_COPY -> "Identical to another photo with the same copy in your bucket"
+        KeptReason.SHARES_A_COPY -> "Identical to another photo with the same copy in your cloud"
         // Never for a bucket (the rules skip them); said plainly if a record from a drive is ever counted here.
         KeptReason.SAME_VOLUME, KeptReason.COPY_JUST_WRITTEN -> COULD_NOT_CHECK
     }
 
     const val NOT_BACKED_UP_YET = "Not backed up yet"
     const val CHANGED_SINCE = "Changed since it was backed up"
-    const val NOT_SAME = "The copy in the bucket is not the same file"
+    const val NOT_SAME = "The copy in the cloud is not the same file"
 
     /** Not one of 13.2's words: a file the ledger counts as backed up whose copy the bucket does not have now. */
-    const val NOT_FOUND = "Not found in your bucket"
-    const val COULD_NOT_CHECK = "Could not be checked with the bucket"
+    const val NOT_FOUND = "Not found in your cloud"
+    const val COULD_NOT_CHECK = "Could not be checked with your cloud"
     const val NO_CHECKSUM = "Its backup entry has no checksum yet"
 
     /** Kept with this word: a deletion from the backup (format 2). This version pauses instead, so it is not seen yet. */
@@ -122,13 +122,13 @@ object BucketText {
 
     /** "Checking 212 of 1,240 with your bucket". */
     fun checking(done: Int, total: Int, locale: Locale = Locale.getDefault()): String =
-        if (total <= 0) "Getting ready" else "Checking ${n(done.coerceIn(0, total), locale)} of ${n(total, locale)} with your bucket"
+        if (total <= 0) "Getting ready" else "Checking ${n(done.coerceIn(0, total), locale)} of ${n(total, locale)} with your cloud"
 
     /** How a check that ended away from a finished result reads, for the ends that are the bucket's own; null for the rest. */
     fun checkEnded(end: CheckEnd?, checked: Int, locale: Locale = Locale.getDefault()): String? = when (end) {
         CheckEnd.DESTINATION_GONE ->
-            "Stopped: the phone left Wi-Fi or your bucket did not answer. ${if (checked == 1) "1 item was" else "${n(checked, locale)} items were"} checked. Connect to Wi-Fi to go on."
-        CheckEnd.DESTINATION_CHANGED -> "The backup's bucket or its key changed. Check again."
+            "Stopped: the phone left Wi-Fi or your cloud did not answer. ${if (checked == 1) "1 item was" else "${n(checked, locale)} items were"} checked. Connect to Wi-Fi to go on."
+        CheckEnd.DESTINATION_CHANGED -> "The backup's cloud or its key changed. Check again."
         else -> null
     }
 
@@ -136,7 +136,7 @@ object BucketText {
 
     /** "1,198 items (17.6 GB) are verified in your bucket.": one sentence, so a screen reader says the two numbers together. */
     fun verified(count: Int, bytes: Long, locale: Locale = Locale.getDefault()): String =
-        "${SizeFormat.items(count, locale)} (${SizeFormat.bytes(bytes, locale)}) ${if (count == 1) "is" else "are"} verified in your bucket."
+        "${SizeFormat.items(count, locale)} (${SizeFormat.bytes(bytes, locale)}) ${if (count == 1) "is" else "are"} verified in your cloud."
 
     /** "42 kept". */
     fun keptCount(count: Int, locale: Locale = Locale.getDefault()): String = "${n(count, locale)} kept"
@@ -165,7 +165,7 @@ object BucketText {
     /** The Move button: "Move 1,198 to Trash". */
     fun moveButton(count: Int, locale: Locale = Locale.getDefault()): String = "Move ${n(count, locale)} to Trash"
 
-    const val NOTHING_VERIFIED = "No item could be verified in your bucket, so nothing can be moved."
+    const val NOTHING_VERIFIED = "No item could be verified in your cloud, so nothing can be moved."
 
     /**
      * The confirm: where they go and how to undo it, where they stay, then what was checked ([checkedWith] as for a drive): of [verified],
@@ -176,7 +176,7 @@ object BucketText {
         "They stay in your backup. $RECOVERY_CODE",
         listOfNotNull(
             readBackLine(verified, spot, locale),
-            "Your bucket is looked at again just before and after each batch.",
+            "Your cloud is looked at again just before and after each batch.",
             FreeUpText.includes(checkedWith),
         ).joinToString(" "),
     ).joinToString("\n\n")
@@ -185,10 +185,10 @@ object BucketText {
     fun readBackLine(verified: Int, spot: Int, locale: Locale = Locale.getDefault()): String {
         val whole = (verified - spot).coerceAtLeast(0)
         val wholeLine = when {
-            spot <= 0 -> "Each one was read back from your bucket in full and matched this phone's file."
+            spot <= 0 -> "Each one was read back from your cloud in full and matched this phone's file."
             whole == 0 -> null
-            whole == 1 -> "1 was read back from your bucket in full and matched this phone's file."
-            else -> "${n(whole, locale)} were read back from your bucket in full and matched this phone's file."
+            whole == 1 -> "1 was read back from your cloud in full and matched this phone's file."
+            else -> "${n(whole, locale)} were read back from your cloud in full and matched this phone's file."
         }
         val spotLine = when {
             spot <= 0 -> null
@@ -205,8 +205,8 @@ object BucketText {
     fun leftLines(r: MoveResult, locale: Locale = Locale.getDefault()): List<String> = buildList {
         addAll(FreeUpText.leftLines(r.copy(copyMissing = 0), "", locale))
         val n = r.copyMissing
-        if (n == 1) add("1 stays on this phone: at the last look, its copy in your bucket was gone or had changed since it was checked.")
-        if (n > 1) add("${n(n, locale)} stay on this phone: at the last look, their copies in your bucket were gone or had changed since they were checked.")
+        if (n == 1) add("1 stays on this phone: at the last look, its copy in your cloud was gone or had changed since it was checked.")
+        if (n > 1) add("${n(n, locale)} stay on this phone: at the last look, their copies in your cloud were gone or had changed since they were checked.")
     }
 
     // ---- 4. Done ----
@@ -218,9 +218,9 @@ object BucketText {
      * backup, another bucket), the bucket it was or they were backed up to: true of the backup's own bucket too.
      */
     private fun bucketOf(one: Boolean, elsewhere: Boolean): String = when {
-        !elsewhere -> "your bucket"
-        one -> "the bucket it was backed up to"
-        else -> "the bucket they were backed up to"
+        !elsewhere -> "your cloud"
+        one -> "the cloud it was backed up to"
+        else -> "the cloud they were backed up to"
     }
 
     /**
@@ -255,8 +255,8 @@ object BucketText {
         // Earlier batches of this move may be in Trash: never "nothing was moved" then.
         val nothing = if (r.moved > 0) "nothing more was moved" else "nothing was moved"
         return when (r.end) {
-            MoveEnd.DESTINATION_GONE -> "Your bucket could not be reached over Wi-Fi just now, so $nothing."
-            MoveEnd.DESTINATION_CHANGED -> "Your bucket cannot be checked now, so $nothing. Check again to see why."
+            MoveEnd.DESTINATION_GONE -> "Your cloud could not be reached over Wi-Fi just now, so $nothing."
+            MoveEnd.DESTINATION_CHANGED -> "Your cloud cannot be checked now, so $nothing. Check again to see why."
             else -> null
         }
     }
@@ -273,7 +273,7 @@ object BucketText {
         val copies = if (one) "its copy is" else "their copies are"
         val them = if (one) "it" else "them"
         if (elsewhere > 0 && elsewhere >= count) {
-            return "$head, and your backup no longer uses that bucket or key, so whether $copies still there cannot be told from here. Put $them back on this phone."
+            return "$head, and your backup no longer uses that cloud or key, so whether $copies still there cannot be told from here. Put $them back on this phone."
         }
         return "$head, so whether $copies still there is not known. Look again on Wi-Fi, or put $them back on this phone."
     }
@@ -284,7 +284,7 @@ object BucketText {
 
     /** A kept row's button words ("Show them" says the same of the whole list). */
     const val KEPT_OPEN = "Show"
-    const val KEPT_BODY = "These stay on this phone. Free up space moves only what it verified in your bucket."
+    const val KEPT_BODY = "These stay on this phone. Free up space moves only what it verified in your cloud."
 
     // ---- The Cleanup card ----
 
@@ -300,10 +300,10 @@ object BucketText {
         goneElsewhere: Int = 0,
         notLookedElsewhere: Int = 0,
     ): String? = when {
-        checking != null -> "Checking with your bucket: ${n(checking.first, locale)} of ${n(checking.second, locale)}"
+        checking != null -> "Checking with your cloud: ${n(checking.first, locale)} of ${n(checking.second, locale)}"
         // Photos in Trash whose copy was gone after their move, or not looked at since: never "Delete those photos in Trash".
         copyGone > 0 || notLookedAfter > 0 -> trashCardLine(copyGone, notLookedAfter, locale, goneElsewhere, notLookedElsewhere)
-        checkedBytes <= 0 && inTrashBytes <= 0 && offerBytes > 0 -> "About ${SizeFormat.bytes(offerBytes, locale)} is in your bucket. Check it to free the space."
+        checkedBytes <= 0 && inTrashBytes <= 0 && offerBytes > 0 -> "About ${SizeFormat.bytes(offerBytes, locale)} is in your cloud. Check it to free the space."
         else -> FreeUpText.cardStatus(null, checkedBytes, inTrashBytes, 0L, "", locale)
     }
 
@@ -313,10 +313,10 @@ object BucketText {
      */
     fun lookedAgain(r: LookAgain, locale: Locale = Locale.getDefault()): String = when {
         r.count != null -> looked(r.count, locale)
-        r.busy -> "Free up space is busy with your bucket. Look again when it has finished."
+        r.busy -> "Free up space is busy with your cloud. Look again when it has finished."
         r.noRoom -> "This phone has no room to save what the look found. Free some space, then look again."
-        r.refusal == null || r.refusal == FreeUpRefusal.BUCKET_OFFLINE -> "Your bucket could not be looked at now. Look again later, on Wi-Fi."
-        r.refusal == FreeUpRefusal.BUCKET_UNREACHABLE -> "Could not reach your bucket. Look again in a moment."
+        r.refusal == null || r.refusal == FreeUpRefusal.BUCKET_OFFLINE -> "Your cloud could not be looked at now. Look again later, on Wi-Fi."
+        r.refusal == FreeUpRefusal.BUCKET_UNREACHABLE -> "Could not reach your cloud. Look again in a moment."
         else -> "${refusal(r.refusal) ?: CANNOT_USE} Whether their copies are still there cannot be told now: put them back to keep them on this phone."
     }
 
@@ -325,14 +325,14 @@ object BucketText {
         fun are(count: Int) = if (count == 1) "is" else "are"
         val only = r.gone == 0 && r.pending == 0 && r.elsewhere == 0
         return listOfNotNull(
-            "${n(r.gone, locale)} ${if (r.gone == 1) "has" else "have"} no copy in your bucket as checked.".takeIf { r.gone > 0 },
+            "${n(r.gone, locale)} ${if (r.gone == 1) "has" else "have"} no copy in your cloud as checked.".takeIf { r.gone > 0 },
             when {
                 r.there == 0 -> null
-                only -> if (r.there == 1) "Its copy is in your bucket." else "Their copies are in your bucket."
-                else -> "${n(r.there, locale)} ${are(r.there)} in your bucket."
+                only -> if (r.there == 1) "Its copy is in your cloud." else "Their copies are in your cloud."
+                else -> "${n(r.there, locale)} ${are(r.there)} in your cloud."
             },
             "${n(r.pending, locale)} could still not be looked at. Look again later, on Wi-Fi.".takeIf { r.pending > 0 },
-            "${n(r.elsewhere, locale)} ${if (r.elsewhere == 1) "was" else "were"} moved against a bucket or key your backup no longer uses, so ${if (r.elsewhere == 1) "it" else "they"} cannot be looked at. Put ${if (r.elsewhere == 1) "it" else "them"} back to keep ${if (r.elsewhere == 1) "it" else "them"} on this phone."
+            "${n(r.elsewhere, locale)} ${if (r.elsewhere == 1) "was" else "were"} moved against a cloud or key your backup no longer uses, so ${if (r.elsewhere == 1) "it" else "they"} cannot be looked at. Put ${if (r.elsewhere == 1) "it" else "them"} back to keep ${if (r.elsewhere == 1) "it" else "them"} on this phone."
                 .takeIf { r.elsewhere > 0 },
         ).joinToString(" ").ifEmpty { "Nothing is left to look at." }
     }
@@ -360,7 +360,7 @@ object BucketText {
 
     // ---- Freed up ----
 
-    const val FREED_SECTION = "In your bucket"
+    const val FREED_SECTION = "In your cloud"
 
     /** " on <day>" or " between <day> and <day>" for [checked]; "" when no record says. */
     private fun onDays(checked: LongRange?, zone: ZoneId, locale: Locale): String {
@@ -369,21 +369,21 @@ object BucketText {
         return if (first == last) " on $first" else " between $first and $last"
     }
 
-    const val FREED_OTHER_SECTION = "In the bucket they were backed up to"
+    const val FREED_OTHER_SECTION = "In the cloud they were backed up to"
 
     /** Freed up's line for photos freed against a bucket, or a key, the backup no longer uses: a past check there, and no look from here. */
     fun freedElsewhere(checked: LongRange?, zone: ZoneId = ZoneId.systemDefault(), locale: Locale = Locale.getDefault()): String =
-        "They were verified in the bucket they were backed up to${onDays(checked, zone, locale)}. Your backup no longer uses that bucket or key, so this phone cannot look at them."
+        "They were verified in the cloud they were backed up to${onDays(checked, zone, locale)}. Your backup no longer uses that cloud or key, so this phone cannot look at them."
 
     const val FREED_OTHER_HOW =
-        "A photo still in Trash comes back with Restore in Trash. A photo already emptied from Trash is only in that bucket, under the key it was backed up with: this phone cannot restore it now."
+        "A photo still in Trash comes back with Restore in Trash. A photo already emptied from Trash is only in that cloud, under the key it was backed up with: this phone cannot restore it now."
 
     /** Where the photos freed against a bucket are: in it, as last verified, and what a new phone needs. */
     fun freedOnlyCopy(checked: LongRange?, zone: ZoneId = ZoneId.systemDefault(), locale: Locale = Locale.getDefault(), notLookedAfter: Int = 0): String {
         val on = onDays(checked, zone, locale)
         // Some whose copy could not be looked at after their move: a past check is all that is said, never "they are in your bucket".
-        if (notLookedAfter > 0) return "They were verified in your bucket$on. ${notLookedSince(notLookedAfter, locale)} $RECOVERY_CODE"
-        return "They are in your bucket${if (on.isEmpty()) "" else ", verified$on"}. $RECOVERY_CODE"
+        if (notLookedAfter > 0) return "They were verified in your cloud$on. ${notLookedSince(notLookedAfter, locale)} $RECOVERY_CODE"
+        return "They are in your cloud${if (on.isEmpty()) "" else ", verified$on"}. $RECOVERY_CODE"
     }
 
     private fun notLookedSince(count: Int, locale: Locale): String =
@@ -392,22 +392,22 @@ object BucketText {
     /** Freed up's line for photos freed against the backup's bucket when it cannot be used now ([refusal], why): a past check there, and that. */
     fun freedRefused(checked: LongRange?, refusal: FreeUpRefusal, zone: ZoneId = ZoneId.systemDefault(), locale: Locale = Locale.getDefault(), notLookedAfter: Int = 0): String =
         listOfNotNull(
-            "They were verified in your bucket${onDays(checked, zone, locale)}.",
+            "They were verified in your cloud${onDays(checked, zone, locale)}.",
             notLookedSince(notLookedAfter, locale).takeIf { notLookedAfter > 0 },
             FreeUpTrashText.bucketCannotBeUsed(refusal),
         ).joinToString(" ")
 
     const val FREED_REFUSED_HOW =
-        "A photo still in Trash comes back with Restore in Trash. A photo already emptied from Trash comes back from the Cloud library once your bucket can be used again, if your backup still uses the key it was backed up under: pick it and use Restore."
+        "A photo still in Trash comes back with Restore in Trash. A photo already emptied from Trash comes back from the Cloud library once your cloud can be used again, if your backup still uses the key it was backed up under: pick it and use Restore."
 
-    const val FREED_GONE_SECTION = "Not in your bucket"
+    const val FREED_GONE_SECTION = "Not in your cloud"
 
     /** Freed up's line for photos emptied from Trash whose copy was not found in the bucket after their move. */
     fun freedGone(count: Int): String =
-        if (count == 1) "Its copy was not found in your bucket after it was moved to Trash, and it was then emptied from Trash."
-        else "Their copies were not found in your bucket after they were moved to Trash, and they were then emptied from Trash."
+        if (count == 1) "Its copy was not found in your cloud after it was moved to Trash, and it was then emptied from Trash."
+        else "Their copies were not found in your cloud after they were moved to Trash, and they were then emptied from Trash."
 
-    const val FREED_GONE_HOW = "They cannot be restored from your bucket or from this phone."
+    const val FREED_GONE_HOW = "They cannot be restored from your cloud or from this phone."
 
     const val FREED_HOW_TO_GET_BACK =
         "A photo still in Trash comes back with Restore in Trash. A photo already emptied from Trash comes back from the Cloud library: pick it and use Restore."
@@ -419,11 +419,11 @@ object BucketText {
     // ---- Refusals before anything starts ----
 
     const val BACKUP_RUNNING = "A backup is running. Try again when it has finished."
-    const val OFFLINE = "Connect to Wi-Fi to check with your bucket"
+    const val OFFLINE = "Connect to Wi-Fi to check with your cloud"
     const val LIST_DAMAGED = "Free up space is paused: part of your backup's list cannot be read."
-    const val REPOSITORY_DAMAGED = "Free up space is paused: your backup's own files in the bucket are missing or damaged. Back up once to repair them, then try again."
-    const val UNREACHABLE = "Could not reach your bucket. Try again in a moment."
-    const val CANNOT_USE = "Your bucket cannot be used now. Open Back up to see why."
+    const val REPOSITORY_DAMAGED = "Free up space is paused: your backup's own files in the cloud are missing or damaged. Back up once to repair them, then try again."
+    const val UNREACHABLE = "Could not reach your cloud. Try again in a moment."
+    const val CANNOT_USE = "Your cloud cannot be used now. Open Back up to see why."
 
     /** The refusal's words for a bucket, or null when a drive's say it (photo access, photo locations, the Vault). */
     fun refusal(r: FreeUpRefusal): String? = when (r) {

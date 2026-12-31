@@ -106,12 +106,12 @@ object SelectedText {
         if (notListed > 0) {
             // Said before the failures: these are in the bucket and look backed up, and are not.
             return if (running || queued) {
-                Card("Updating the bucket's list for ${items(notListed)}", null)
+                Card("Updating the cloud backup's list for ${items(notListed)}", null)
             } else if (target in set.unasked) {
                 // Sent by a run that never got to ask the index (the app was closed under it): nothing is known to have failed.
                 Card("${items(notListed)} ${isAre(notListed)} not backed up yet", BACK_UP)
             } else {
-                Card("${items(notListed)} ${wasWere(notListed)} sent, but the bucket's list of files could not be updated. Not backed up yet: a restore would not find ${if (notListed == 1) "it" else "them"}.", RETRY)
+                Card("${items(notListed)} ${wasWere(notListed)} sent, but the cloud backup's list of files could not be updated. Not backed up yet: a restore would not find ${if (notListed == 1) "it" else "them"}.", RETRY)
             }
         }
         val reasons = SelectedFailure.entries.mapNotNull { why ->

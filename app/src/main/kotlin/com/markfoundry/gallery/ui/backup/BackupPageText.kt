@@ -29,7 +29,7 @@ object BackupPageText {
      * While a restore from the bucket runs (queued or going) a backup cannot: the two never run together, and a backup started then would find the
      * restore holding the flag and do nothing. "Back up now" is off with these words on the page, and says them when it is tapped elsewhere.
      */
-    const val RESTORING = "Restoring from the bucket. Back up when it ends."
+    const val RESTORING = "Restoring from the cloud. Back up when it ends."
 
     fun restoring(state: RestoreState): Boolean = state.status == RestoreStatus.GOING
 
@@ -77,7 +77,7 @@ object BackupPageText {
     fun cloudRetry(retryAtMs: Long, nowMs: Long): String? {
         if (retryAtMs <= nowMs) return null
         val minutes = ((retryAtMs - nowMs + 59_999) / 60_000).coerceAtLeast(1)
-        return "Could not reach the bucket. Trying again in about " + if (minutes == 1L) "a minute." else "$minutes minutes."
+        return "Could not reach the cloud. Trying again in about " + if (minutes == 1L) "a minute." else "$minutes minutes."
     }
 
     /**
@@ -111,7 +111,7 @@ object BackupPageText {
     /** The line under a cloud destination's name: whether it is allowed to send, and the rules of when it does. */
     fun cloudDestination(hasKey: Boolean, allowed: Boolean, chargingOnly: Boolean): String = when {
         !hasKey -> "The key is missing on this phone. Set it up again."
-        !allowed -> "Not allowed. ${AppInfo.NAME} sends nothing until you allow this bucket."
+        !allowed -> "Not allowed. ${AppInfo.NAME} sends nothing until you allow this cloud."
         else -> "Encrypted on this phone, then sent on an unmetered network" + if (chargingOnly) " while charging" else ""
     }
 
@@ -153,7 +153,7 @@ object BackupPageText {
 
     /** The line under the count when the destination refused some files for their size ([cloud]: a bucket, not a drive), or "" when none. */
     fun tooBig(n: Int, locale: Locale = Locale.getDefault(), cloud: Boolean = false): String {
-        val where = if (cloud) "a bucket" else "this drive"
+        val where = if (cloud) "the cloud" else "this drive"
         return when {
             n <= 0 -> ""
             n == 1 -> "1 file is too big for $where"

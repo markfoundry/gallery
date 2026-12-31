@@ -15,7 +15,7 @@ object RestoreText {
     // The sheet.
     const val WHERE = "They go back to the folders they came from. A folder Android does not let an app write goes to Pictures/Restored, in a folder of the same name."
     const val LEFT_OUT = "Files already on this phone are left out, checked by their content."
-    const val NOTHING_REPLACED = "Nothing on this phone is replaced. Nothing in the bucket changes."
+    const val NOTHING_REPLACED = "Nothing on this phone is replaced. Nothing in the cloud changes."
     const val NETWORK_RULE = "Needs an unmetered network (usually Wi-Fi) now, or mobile data allowed above."
     const val KEEP_OPEN = "Keep the app open until it starts; it goes on when you leave."
     const val CHECKING = "Checking what is on this phone"
@@ -32,7 +32,7 @@ object RestoreText {
     // At the tap: nothing is queued when the restore could not start now.
     const val ON_MOBILE_DATA = "This phone is on mobile data. Connect to Wi-Fi, or turn on Use mobile data for this restore. Nothing was queued."
     const val OFFLINE_NOW = "This phone is offline. Connect it to the internet first. Nothing was queued."
-    const val SETTINGS_UNREADABLE = "The bucket's settings on this phone could not be read just now. Nothing was queued; tap Restore again."
+    const val SETTINGS_UNREADABLE = "Your cloud's settings on this phone could not be read just now. Nothing was queued; tap Restore again."
 
     /** The card's Continue on a network the restore may not use: it stays as it is, and says why. */
     const val CONTINUE_ON_MOBILE_DATA = "This phone is on mobile data, and this restore was not allowed to use it. Connect to Wi-Fi to go on."
@@ -85,13 +85,13 @@ object RestoreText {
     const val CONTINUE = "Continue"
     const val CLEAR = "Clear"
     const val CLEAR_ASK_TITLE = "Clear this restore?"
-    const val CLEAR_ASK_BODY = "Files restored so far stay on this phone. Files not finished yet are deleted, and the rest is not restored. Nothing in the bucket changes."
+    const val CLEAR_ASK_BODY = "Files restored so far stay on this phone. Files not finished yet are deleted, and the rest is not restored. Nothing in the cloud changes."
     /** Clear's answer when the run did not stop: nothing was cleared (the words of setup and Stop using too). */
     const val DID_NOT_STOP = "The restore did not stop. Try again."
     const val SHOW_THEM = "Show them"
     const val TRY_AGAIN = "Try again"
     const val OPEN_BACKUP = "Open Back up"
-    const val BAD_ANSWERS = "This bucket's answers cannot be used to restore files."
+    const val BAD_ANSWERS = "This cloud's answers cannot be used to restore files."
 
     /** "1.1 of 3.4 GB" when both are in one unit, "640 MB of 3.4 GB" when not. */
     fun progressOf(done: Long, total: Long, locale: Locale = Locale.getDefault()): String {
@@ -137,7 +137,7 @@ object RestoreText {
         "Stopped. Restored ${SizeFormat.count(state.restored, locale)} of ${SizeFormat.count(state.total, locale)}."
 
     fun refused(why: CloudWhy?, state: RestoreState, locale: Locale = Locale.getDefault()): String =
-        "Stopped. " + (why?.let { CloudLibraryText.refusedTitle(it) } ?: "The bucket cannot be used now") + ". ${left(state.left, locale)}"
+        "Stopped. " + (why?.let { CloudLibraryText.refusedTitle(it) } ?: "The cloud cannot be used now") + ". ${left(state.left, locale)}"
 
     fun badAnswers(state: RestoreState, locale: Locale = Locale.getDefault()): String = "Stopped. $BAD_ANSWERS ${left(state.left, locale)}"
 
@@ -160,7 +160,7 @@ object RestoreText {
         if (n <= 0) return@mapNotNull null
         val count = SizeFormat.count(n, locale)
         when (why) {
-            RestoreWhy.DAMAGED -> "$count ${if (n == 1) "is" else "are"} damaged in the bucket"
+            RestoreWhy.DAMAGED -> "$count ${if (n == 1) "is" else "are"} damaged in the cloud"
             RestoreWhy.MISSING -> "$count ${if (n == 1) "is" else "are"} missing"
             RestoreWhy.NOT_WRITTEN -> "$count could not be written"
         }

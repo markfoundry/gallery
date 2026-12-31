@@ -111,9 +111,9 @@ class SelectedCloudTest {
 
         // The bucket: six originals, and the index lists exactly those six.
         assertEquals(listOf(1L, 2L, 3L, 4L, 6L, 7L).map { rig.idOf(sourceOf(it)) }.sorted(), rig.indexEntries().map { it.id }.sorted())
-        assertEquals("the run's entries reached a segment in the bucket", rig.indexEntries().map { it.id }.sorted(), rig.segmentEntries().map { it.id }.distinct().sorted())
+        assertEquals("the run's entries reached a segment in the cloud", rig.indexEntries().map { it.id }.sorted(), rig.segmentEntries().map { it.id }.distinct().sorted())
         assertEquals(6, rig.server.objects.keys.count { it.startsWith("o/") })
-        assertFalse("the refused file is not in the bucket", inBucket(5))
+        assertFalse("the refused file is not in the cloud", inBucket(5))
         for (other in 8L..12L) assertFalse("a file of the album that was not chosen stayed on the phone only", inBucket(other))
         assertTrue("and was never opened", phone.opens.none { it >= 8L })
 
@@ -171,7 +171,7 @@ class SelectedCloudTest {
         for (id in 1L..3L) assertEquals(SelectedOutcome.NotListed, p.outcomeOf(id))
         assertEquals(3, store.set.value.rows.count { it.uploaded })
         val card = SelectedText.card(store.set.value, rig.targetId, running = false, queued = false, locale = Locale.UK)!!
-        assertEquals("3 selected items were sent, but the bucket's list of files could not be updated. Not backed up yet: a restore would not find them.", card.line)
+        assertEquals("3 selected items were sent, but the cloud backup's list of files could not be updated. Not backed up yet: a restore would not find them.", card.line)
         assertEquals(SelectedText.RETRY, card.action)
         assertTrue("it is kept past the process", FileSelectedStore(File(tmp.root, "selected.log")).set.value.progress("r1")!!.flushFailed)
 

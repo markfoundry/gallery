@@ -81,7 +81,7 @@ class PrivacyStoredTextTest {
     /** The kept thumbnails are also the previews of what Move to cloud moved, never opened in the library: both places that list the folder say so. */
     @Test
     fun theThumbnailFolderIsSaidToHoldThePreviewsOfMovedPhotosToo() {
-        val words = "the previews of photos you moved to your bucket"
+        val words = "the previews of photos you moved to your cloud"
         assertTrue(words in PrivacyReport.stored.single { it.path == "cloud-thumbs" }.what)
         val repo = generateSequence(java.io.File("").absoluteFile) { it.parentFile }.first { java.io.File(it, "PRIVACY.md").isFile }
         val row = java.io.File(repo, "PRIVACY.md").readLines().single { it.startsWith("| `cloud-thumbs`") }

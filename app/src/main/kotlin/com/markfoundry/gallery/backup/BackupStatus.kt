@@ -167,7 +167,7 @@ data class BackupMessage(val tone: Tone, val title: String, val body: String) {
 object BackupMessages {
     const val VAULT_FIRST = "Finish adding to the Vault first"
     private const val TOO_BIG_BODY = "A drive formatted as FAT32 cannot hold a file over 4 GB. Format it as exFAT, or choose another drive for these."
-    private const val TOO_BIG_BODY_CLOUD = "A file over about 604 GB is more than ${AppInfo.NAME} sends to a bucket: it sends a file in at most 9,000 parts of 64 MiB, a limit of the app's and not of the bucket. These stay on the phone."
+    private const val TOO_BIG_BODY_CLOUD = "A file over about 604 GB is more than ${AppInfo.NAME} sends to the cloud: it sends a file in at most 9,000 parts of 64 MiB, a limit of the app's and not of your cloud. These stay on the phone."
 
     /** Shown while an import into the Vault is unfinished, and when a run ended because of it. */
     fun vaultHold() = BackupMessage(
@@ -188,8 +188,8 @@ object BackupMessages {
     /** "3 files were already in the bucket and were skipped (4.2 MB).", or null when none were (sealed-bucket/spec/DEDUP.md section 5). */
     fun duplicates(r: BackupResult, locale: Locale = Locale.getDefault()): String? = when {
         r.duplicates <= 0 -> null
-        r.duplicates == 1 -> "1 file was already in the bucket and was skipped (${SizeFormat.bytes(r.duplicateBytes, locale)})."
-        else -> "${BackupText.files(r.duplicates, locale)} were already in the bucket and were skipped (${SizeFormat.bytes(r.duplicateBytes, locale)})."
+        r.duplicates == 1 -> "1 file was already in the cloud and was skipped (${SizeFormat.bytes(r.duplicateBytes, locale)})."
+        else -> "${BackupText.files(r.duplicates, locale)} were already in the cloud and were skipped (${SizeFormat.bytes(r.duplicateBytes, locale)})."
     }
 
     private fun finishWithLoss(r: BackupResult, dest: String, locale: Locale, cloud: Boolean): BackupMessage? {
@@ -210,9 +210,9 @@ object BackupMessages {
      * from the files' own records, up to 500 per run, and the next run goes on until every file is back in it).
      */
     private fun lossWords(r: BackupResult): Pair<String, String> {
-        val gone = if (r.lost > 0) "${r.lost} ${if (r.lost == 1) "file" else "files"} in the bucket ${if (r.lost == 1) "is" else "are"} missing or unreadable" else null
-        val goneBody = "One that is still on this phone is copied again by the next backup, one that is not stays missing. Check the bucket in your provider's account: it may still hold older versions of what is missing."
-        val list = if (r.damaged > 0) "The bucket's list of files is incomplete (${r.damaged} ${if (r.damaged == 1) "part of it" else "parts of it"} cannot be read)" else null
+        val gone = if (r.lost > 0) "${r.lost} ${if (r.lost == 1) "file" else "files"} in the cloud ${if (r.lost == 1) "is" else "are"} missing or unreadable" else null
+        val goneBody = "One that is still on this phone is copied again by the next backup, one that is not stays missing. Check your cloud in your provider's account: it may still hold older versions of what is missing."
+        val list = if (r.damaged > 0) "The cloud backup's list of files is incomplete (${r.damaged} ${if (r.damaged == 1) "part of it" else "parts of it"} cannot be read)" else null
         val listBody = "The files themselves are not affected: ${AppInfo.NAME} puts what the list lacks back into it from the files' own records, up to 500 each time you back up, until every file is back in it. This note stays, because the missing part cannot be replaced."
         return when {
             gone != null && list != null -> gone to "$goneBody $list. $listBody"
@@ -229,7 +229,7 @@ object BackupMessages {
             BackupEnd.Complete -> when {
                 r.failed == 0 && r.skipped == 0 -> null
                 r.failed == 0 -> BackupMessage(
-                    BackupMessage.Tone.WARNING, "${if (r.skipped == 1) "1 file is" else "${files(r.skipped)} are"} too big for ${if (cloud) "a bucket" else "this drive"}",
+                    BackupMessage.Tone.WARNING, "${if (r.skipped == 1) "1 file is" else "${files(r.skipped)} are"} too big for ${if (cloud) "the cloud" else "this drive"}",
                     "${if (cloud) TOO_BIG_BODY_CLOUD else TOO_BIG_BODY} Everything else was copied.",
                 )
                 r.failed == 1 -> BackupMessage(
@@ -294,8 +294,8 @@ object BackupMessages {
         val before = if (r.copied > 0) "${BackupText.files(r.copied, locale)} ${if (r.copied == 1) "was" else "were"} copied before it stopped. " else ""
         return when (why) {
             com.markfoundry.sealedbucket.backup.cloud.CloudWhy.WRONG_KEY -> BackupMessage(
-                BackupMessage.Tone.ERROR, "The bucket refused the key",
-                before + "Check the key ID and the application key, that the key may use this bucket, and that the endpoint and the phone's date and time are right. Then back up again.",
+                BackupMessage.Tone.ERROR, "Your cloud refused the key",
+                before + "Check the key ID and the application key, that the key may use this cloud, and that the endpoint and the phone's date and time are right. Then back up again.",
             )
             // Never "set up again": the key and the code are on the phone, and setting up or Stop using would only lose them.
             com.markfoundry.sealedbucket.backup.cloud.CloudWhy.FORMAT_UNAVAILABLE -> BackupMessage(
@@ -303,46 +303,46 @@ object BackupMessages {
             )
             com.markfoundry.sealedbucket.backup.cloud.CloudWhy.NO_SECRETS -> BackupMessage(
                 BackupMessage.Tone.ERROR, "The saved key cannot be used",
-                "${AppInfo.NAME} cannot use the key and the recovery code it saved on this phone for this bucket (a phone that was reset or restored loses them, and a setup that was cut short can leave an empty key), so nothing was sent. Set up this bucket again in Back up photos, with your key and the recovery code. If it says the backup's key is empty, delete what it uploaded (anyone who can read the bucket can read those files) or choose another, empty folder, and set up a new backup.",
+                "${AppInfo.NAME} cannot use the key and the recovery code it saved on this phone for this cloud (a phone that was reset or restored loses them, and a setup that was cut short can leave an empty key), so nothing was sent. Set up this cloud again in Back up photos, with your key and the recovery code. If it says the backup's key is empty, delete what it uploaded (anyone who can read your cloud can read those files) or choose another, empty folder, and set up a new backup.",
             )
             com.markfoundry.sealedbucket.backup.cloud.CloudWhy.BAD_FOLDER -> BackupMessage(
                 BackupMessage.Tone.ERROR, "The folder name cannot be used",
-                "The folder name saved for this bucket has a part that ${AppInfo.NAME} uses for its own files (o, t, x, k, s or repo.json), so nothing was sent. Set up this bucket again in Back up photos with another folder name.",
+                "The folder name saved for this cloud has a part that ${AppInfo.NAME} uses for its own files (o, t, x, k, s or repo.json), so nothing was sent. Set up this cloud again in Back up photos with another folder name.",
             )
             com.markfoundry.sealedbucket.backup.cloud.CloudWhy.CLOCK -> BackupMessage(
                 BackupMessage.Tone.ERROR, "The date and time do not fit: the phone's, or the server's certificate",
-                before + "The bucket refuses requests from a clock that is minutes out, and a secure connection fails when the dates of the server's certificate do not fit the phone's date and time. " +
+                before + "Your cloud refuses requests from a clock that is minutes out, and a secure connection fails when the dates of the server's certificate do not fit the phone's date and time. " +
                     "It is the phone's date and time or the server's certificate (out of date, or not valid yet). To tell which: the phone's is wrong if its clock shows the wrong time or date, so set the date and time to automatic and back up again. " +
-                    "If the clock is right, open the bucket's address in the phone's browser: a warning there about the certificate is the server's, and only its owner can renew it.",
+                    "If the clock is right, open your cloud's address in the phone's browser: a warning there about the certificate is the server's, and only its owner can renew it.",
             )
             com.markfoundry.sealedbucket.backup.cloud.CloudWhy.BAD_REPOSITORY -> BackupMessage(
                 BackupMessage.Tone.ERROR, "This folder holds something else",
-                "The key file in this folder is not one ${AppInfo.NAME} wrote (it is far too big), so nothing was read or changed. Use another folder in the bucket.",
+                "The key file in this folder is not one ${AppInfo.NAME} wrote (it is far too big), so nothing was read or changed. Use another folder in your cloud.",
             )
             com.markfoundry.sealedbucket.backup.cloud.CloudWhy.UNVERIFIABLE_ETAG -> BackupMessage(
-                BackupMessage.Tone.ERROR, "This bucket's answers cannot be checked",
-                before + "${AppInfo.NAME} compares the fingerprint (the ETag) a bucket answers with what it sent. This bucket answered a different one every time for the same bytes, though the copy it holds is the right size, " +
+                BackupMessage.Tone.ERROR, "This cloud's answers cannot be checked",
+                before + "${AppInfo.NAME} compares the fingerprint (the ETag) your cloud answers with what it sent. This cloud answered a different one every time for the same bytes, though the copy it holds is the right size, " +
                     "so a damaged copy could not be told from a good one and the backup stopped. The cause is this provider's fingerprint or something on the way that changes the data. " +
-                    "Try another endpoint or another provider. The tries may have left copies of the file in the bucket, which your provider bills for: delete them with its own tools.",
+                    "Try another endpoint or another provider. The tries may have left copies of the file in the cloud, which your provider bills for: delete them with its own tools.",
             )
             com.markfoundry.sealedbucket.backup.cloud.CloudWhy.NEWER_FORMAT -> BackupMessage(
                 BackupMessage.Tone.ERROR, "This backup was made by a newer ${AppInfo.NAME}",
-                "Update ${AppInfo.NAME} to read or add to it. Nothing was changed in the bucket.",
+                "Update ${AppInfo.NAME} to read or add to it. Nothing was changed in the cloud.",
             )
             com.markfoundry.sealedbucket.backup.cloud.CloudWhy.NO_BUCKET -> BackupMessage(
-                BackupMessage.Tone.ERROR, "There is no bucket with that name",
-                "Check the bucket name and the endpoint, and that the key is for this bucket. Then back up again.",
+                BackupMessage.Tone.ERROR, "There is no storage with that bucket name",
+                "Check the bucket name and the endpoint, and that the key is for this cloud. Then back up again.",
             )
             com.markfoundry.sealedbucket.backup.cloud.CloudWhy.NO_CONNECTION -> BackupMessage(
-                BackupMessage.Tone.ERROR, "Could not reach the bucket",
+                BackupMessage.Tone.ERROR, "Could not reach the cloud",
                 before + "Check the connection, then try again. A backup goes on from where it stopped.",
             )
             com.markfoundry.sealedbucket.backup.cloud.CloudWhy.NOT_ALLOWED -> BackupMessage(
                 BackupMessage.Tone.ERROR, "Cloud backup is not allowed",
-                "${AppInfo.NAME} sends nothing to a bucket until you allow it. Allow this bucket in Back up photos, then back up again.",
+                "${AppInfo.NAME} sends nothing to the cloud until you allow it. Allow this cloud in Back up photos, then back up again.",
             )
             com.markfoundry.sealedbucket.backup.cloud.CloudWhy.FULL -> BackupMessage(
-                BackupMessage.Tone.ERROR, "The bucket is full or over its limit",
+                BackupMessage.Tone.ERROR, "Your cloud is full or over its limit",
                 before + "Free up space, or raise the limit in your account with the provider. Then back up again to go on.",
             )
             com.markfoundry.sealedbucket.backup.cloud.CloudWhy.WRONG_ENDPOINT -> BackupMessage(
@@ -350,8 +350,8 @@ object BackupMessages {
                 "The address sent the request somewhere else, or did not accept it. Check the endpoint and the region in Back up photos.",
             )
             com.markfoundry.sealedbucket.backup.cloud.CloudWhy.WRONG_CODE -> BackupMessage(
-                BackupMessage.Tone.ERROR, "This bucket holds a different backup",
-                "It does not open with this phone's recovery code, or its marker is gone. Use another folder in the bucket, or set up again with the recovery code of the backup that is there.",
+                BackupMessage.Tone.ERROR, "This cloud holds a different backup",
+                "It does not open with this phone's recovery code, or its marker is gone. Use another folder in your cloud, or set up again with the recovery code of the backup that is there.",
             )
         }
     }

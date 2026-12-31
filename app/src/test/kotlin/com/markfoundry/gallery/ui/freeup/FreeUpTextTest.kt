@@ -221,7 +221,7 @@ class FreeUpTextTest {
             FreeUpText.refusal(FreeUpRefusal.IN_ANDROID_FOLDER, drive),
         )
         // A bucket whose saved settings or key cannot be used now (BucketText has the rest of a bucket's refusals).
-        assertEquals("Your bucket cannot be used now. Open Back up to see why.", FreeUpText.refusal(FreeUpRefusal.CLOUD_DESTINATION, drive))
+        assertEquals("Your cloud cannot be used now. Open Back up to see why.", FreeUpText.refusal(FreeUpRefusal.CLOUD_DESTINATION, drive))
         assertEquals(FreeUpAction.BACK_UP_PHOTOS, FreeUpText.refusalAction(FreeUpRefusal.IN_ANDROID_FOLDER))
         assertEquals(FreeUpAction.BACK_UP_PHOTOS, FreeUpText.refusalAction(FreeUpRefusal.CLOUD_DESTINATION))
         // The only refusal with nothing to tap is the one that passes by itself.

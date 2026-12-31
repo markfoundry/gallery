@@ -270,14 +270,14 @@ Tests: `BackupAlertsTest`, `NotificationIdsTest`.
 | Kind | When | Title / text |
 |---|---|---|
 | `TIME_LIMIT` | section 1 | "Backup paused by Android after 6 hours" / "It continues on its own." |
-| `FAILED` | a run ends in a way the page shows as a warning or an error: files not copied, or a reason that needs the user. Not for the user's own Stop | the page's own title for that ending (for example "3 files could not be copied", "The bucket refused the key", "Could not reach the bucket" after the six retries) / "Open Back up photos to see what to do." |
+| `FAILED` | a run ends in a way the page shows as a warning or an error: files not copied, or a reason that needs the user. Not for the user's own Stop | the page's own title for that ending (for example "3 files could not be copied", "Your cloud refused the key", "Could not reach the cloud" after the six retries) / "Open Back up photos to see what to do." |
 | `PAUSED_BATTERY_SAVER` | the pacer defers a start or ends a run for battery saver | "Backup paused: battery saver is on" / "It continues when battery saver is off." |
 | `PAUSED_LOW_BATTERY` | the same for a low battery, or WorkManager stops the work for it | "Backup paused: the battery is low" / "It continues when the phone is charging." |
 | `PAUSED_NO_NETWORK` | WorkManager stops a run because the unmetered network went, with files left | "Backup paused: no Wi-Fi" / "It continues when the phone is on Wi-Fi or another unmetered network." |
 | `PAUSED_MEMORY` | the pacer defers or ends a run for memory | "Backup paused: the phone is short of memory" / "It continues on its own." |
 | `STALE` | files have waited more than a day and no run copied a file in that day | "N files have waited more than a day for backup" / "Open Back up photos to see why." No reason is guessed: the first row of the card (battery use) was named before, and it is not known to be the cause |
 | `LARGE_WAITING` | large files have waited more than a day for a run with the foreground (section 3a), whatever else was copied | "N large files are waiting for Back up now" / "They are too big for a backup in the background. Open Back up photos and tap Back up now." |
-| `AUTO_ON` | the first run the app starts by itself on a phone set up before this version (section 3), once ever, under its own id 4131 | "Automatic backup is on" / "<app> now backs up to your bucket by itself while the phone charges on Wi-Fi. You can turn this off in Back up photos." |
+| `AUTO_ON` | the first run the app starts by itself on a phone set up before this version (section 3), once ever, under its own id 4131 | "Automatic backup is on" / "<app> now backs up to your cloud by itself while the phone charges on Wi-Fi. You can turn this off in Back up photos." |
 | `ERROR` | section 6, G6 | "Backup stopped by an error" / "It tries again on its own." |
 
 Not told: heat (it passes in minutes), unplugging (the user's own act), a Stop. The midnight pause of 30 Dec (`why=battery
@@ -363,9 +363,9 @@ only by a run that has the foreground: a press of "Back up now", or an automatic
 | Notification, large files | "N large files are waiting for Back up now" (singular: "1 large file is waiting for Back up now") / "They are too big for a backup in the background. Open Back up photos and tap Back up now." | 3a |
 | Notification, a selection that needs the app (id 4133) | "N selected files need the app open to back up" (singular: "1 selected file needs the app open to back up") / "They could not finish in a backup in the background. Open Back up photos, tap Back up and keep the app open." | 11 |
 | Back up page, the selection's card when its work was ended | "N selected items are not backed up yet: a backup in the background could not finish. Tap Back up and keep the app open until it is done." (singular: "1 selected item is ...") Button: "Back up" | 11 |
-| Back up page, banner when no notice could say it | "Automatic backup is on: <app> backs up to your bucket by itself while the phone charges on Wi-Fi. The switch "Back up automatically while charging on Wi-Fi" below turns it off." Button: "OK" | 3 |
+| Back up page, banner when no notice could say it | "Automatic backup is on: <app> backs up to your cloud by itself while the phone charges on Wi-Fi. The switch "Back up automatically while charging on Wi-Fi" below turns it off." Button: "OK" | 3 |
 | PRIVACY.md, the privacy policy, the site's privacy page, the Play declaration | the "When" passages now say that a backup to a bucket starts by itself while charging on an unmetered network, on from setup, with the switch's name | 3 |
-| Notification, once, older setups | "Automatic backup is on" / "<app> now backs up to your bucket by itself while the phone charges on Wi-Fi. You can turn this off in Back up photos." | 3 |
+| Notification, once, older setups | "Automatic backup is on" / "<app> now backs up to your cloud by itself while the phone charges on Wi-Fi. You can turn this off in Back up photos." | 3 |
 | Setup, last step (both forms) | "When this is done, the backup starts by itself whenever the phone is charging on Wi-Fi, the first one too. A switch in Back up photos turns that off." | 3 |
 | Switch line, on (longer) | "... It waits while battery saver is on, and after the phone was restarted it waits until you open <app> once." | 3 |
 | Keep backups going, none | "None of the settings this app can read is holding backups back." | 5 |

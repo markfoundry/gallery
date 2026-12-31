@@ -44,7 +44,7 @@ class ShareWordsTest {
         assertTrue(ShareWords.WHO_GETS.contains("the place it was taken"))
         // Sections 3 and 4: anyone with the whole link can open and forward it; a tier 1 address shows the bucket, folder and key ID, and cannot be cancelled.
         assertTrue(ShareWords.FORWARD.contains("Anyone who has the whole link") && ShareWords.FORWARD.contains("send the link on"))
-        for (fact in listOf("cannot be cancelled early", "bucket's address and name", "its folder", "key ID", "never the application key")) assertTrue(fact, ShareWords.TIER_ONE.contains(fact))
+        for (fact in listOf("cannot be cancelled early", "cloud's address and name", "its folder", "key ID", "never the application key")) assertTrue(fact, ShareWords.TIER_ONE.contains(fact))
         // Both are said under the choices and again with the link.
         val sheet = source("ui/cloudlib/ShareSheet.kt")
         assertEquals(2, Regex("""Text\(ShareWords\.WHO_GETS""").findAll(sheet).count())
@@ -56,9 +56,9 @@ class ShareWordsTest {
 
     @Test
     fun failuresArePlainAndTheBucketThatCannotBeReachedIsSaidAsTheDesignSaysIt() {
-        assertTrue(ShareWords.failed(ShareFailed(OpenWhy.UNREACHABLE)).startsWith("The bucket could not be reached."))
-        assertEquals("2 of these items are not in the bucket any more. Try again to share the others without them.", ShareWords.failed(ShareFailed(OpenWhy.MISSING, missing = listOf("a", "b"))))
-        assertEquals("1 of these items does not pass its check in the bucket. Try again to share the others without it.", ShareWords.failed(ShareFailed(OpenWhy.DAMAGED, damaged = listOf("a"))))
+        assertTrue(ShareWords.failed(ShareFailed(OpenWhy.UNREACHABLE)).startsWith("The cloud could not be reached."))
+        assertEquals("2 of these items are not in the cloud any more. Try again to share the others without them.", ShareWords.failed(ShareFailed(OpenWhy.MISSING, missing = listOf("a", "b"))))
+        assertEquals("1 of these items does not pass its check in the cloud. Try again to share the others without it.", ShareWords.failed(ShareFailed(OpenWhy.DAMAGED, damaged = listOf("a"))))
         assertEquals("Stopped. No link was made.", ShareWords.failed(ShareFailed(OpenWhy.CLOSED)))
         for (why in OpenWhy.entries) assertTrue(why.name, ShareWords.failed(ShareFailed(why)).endsWith("."))
         assertEquals("3 photos, 1 video", ShareWords.kinds(3, 1))

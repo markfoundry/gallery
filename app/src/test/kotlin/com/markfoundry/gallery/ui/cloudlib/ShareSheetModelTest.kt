@@ -287,7 +287,7 @@ class ShareSheetModelTest {
         maker.answer = { _, _ -> throw ShareFailed(OpenWhy.UNREACHABLE) }
         val m = model(maker)
         m.create()
-        assertEquals("The bucket could not be reached. Try again.", (m.step.value as SheetStep.Failed).message)
+        assertEquals("The cloud could not be reached. Try again.", (m.step.value as SheetStep.Failed).message)
         m.again()
         assertTrue(m.step.value is SheetStep.Choose)
         maker.answer = { _, _ -> throw IOException("not one of ours") }
