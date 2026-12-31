@@ -158,5 +158,34 @@ class CloudDeleteGateTest {
         )
         assertEquals(mapOf(id(1) to Tombstone(id(1), 111, 999), id(2) to Tombstone(id(2), 222, 888)), seenOf(shown))
         assertEquals(emptyMap<String, Tombstone>(), seenOf(emptyList()))
+        // The rows the sheet draws carry the very items of the list that was read: nothing is looked up again by id between the row and the request.
+        val due = HeldItem(id(3), atMs = 333, purgeAfterMs = now - 2 * day, kind = HeldKind.DUE)
+        val page = com.markfoundry.gallery.ui.cloudlib.HeldPage.of(HeldList(known = true, items = shown + due), now)
+        assertEquals(3, page.rows.size)
+        for ((row, item) in page.rows.zip(shown + due)) assertTrue("the row holds the item as it was read", row.item === item)
+        assertTrue("Erase all now takes the same items", page.eraseAll.size == 2 && page.eraseAll.zip(shown).all { (a, b) -> a === b })
+        // The sheet hands exactly those rows on, a put back at once and an erase through its second step...
+        val sheets = java.io.File("src/main/kotlin/com/markfoundry/gallery/ui/cloudlib/DeleteSheets.kt").readText()
+        assertTrue(sheets.contains("deletes.putBack(listOf(row.item))"))
+        assertTrue(sheets.contains("onErase = { erasing = listOf(row.item) }"))
+        assertTrue(sheets.contains("TextButton(onClick = { erasing = page.eraseAll }"))
+        assertTrue(sheets.contains("val chosen = erasing"))
+        assertTrue(Regex("""deletes\.eraseNow\(chosen\)""").findAll(sheets).count() == 1)
+        assertEquals("no other put back or erase is asked from the screens", 1, Regex("""\.putBack\(""").findAll(sheets).count())
+        // ...and the entry point asks the writer for the ids of the rows it was handed, each with the line that was shown, and for nothing else:
+        // only the rows the list offered the action for, once each.
+        val entry = java.io.File("src/main/kotlin/com/markfoundry/gallery/backup/cloud/removal/PhoneCloudDeletes.kt").readText()
+        for ((action, offered, mode) in listOf(Triple("putBack", "canPutBack", "PutBack"), Triple("eraseNow", "canEraseNow", "EraseNow"))) {
+            val body = entry.substringAfter("override suspend fun $action(items: List<HeldItem>): DeleteAsked {").substringBefore("\n    }")
+            assertTrue(action, body.contains("val chosen = items.filter { it.$offered }.distinctBy { it.id }"))
+            assertTrue(action, body.contains("writer.request(chosen.map { it.id }, RemovalMode.$mode, seenOf(chosen))"))
+            assertEquals("$action: one request, of the rows chosen", 1, Regex("""\.request\(""").findAll(body).count())
+        }
+        // What that request is made of, for rows as the list offers them: a row with no such action is left out, a row handed twice is asked once.
+        val handed = listOf(shown[0], shown[1], due, shown[0])
+        val putBack = handed.filter { it.canPutBack }.distinctBy { it.id }
+        assertEquals(listOf(id(1), id(2)), putBack.map { it.id })
+        assertEquals(mapOf(id(1) to Tombstone(id(1), 111, 999), id(2) to Tombstone(id(2), 222, 888)), seenOf(putBack))
+        assertFalse("an item that is due is not put back or erased by a request", due.canPutBack || due.canEraseNow)
     }
 }
