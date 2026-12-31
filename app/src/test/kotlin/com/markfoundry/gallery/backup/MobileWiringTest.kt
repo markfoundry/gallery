@@ -184,7 +184,7 @@ class MobileWiringTest {
         assertTrue(status.contains("if (cloud == null || watch == null || !MobileData.wanted(config, cloud)) null"))
         assertTrue(status.contains("MobileData.take(pending, MobileData.addedOf(items), cloud.mobileConsentAtMs, MobileData.left(MobileData.limitOrDefault(cloud.mobileLimitBytes), watch, MobileData.dayOf(System.currentTimeMillis()))).let { it.fresh to it.waiting }"))
         val consent = 1_800_000_000_000L
-        val items = listOf(com.markfoundry.gallery.testItem(1, sizeBytes = 60, addedSec = consent / 1000 + 1), com.markfoundry.gallery.testItem(2, sizeBytes = 30, addedSec = consent / 1000 + 2), com.markfoundry.gallery.testItem(3, sizeBytes = 10, addedSec = consent / 1000 - 5))
+        val items = listOf(com.markfoundry.gallery.testItem(1, takenMs = consent + 1_000, sizeBytes = 60, addedSec = consent / 1000 + 1), com.markfoundry.gallery.testItem(2, takenMs = consent + 2_000, sizeBytes = 30, addedSec = consent / 1000 + 2), com.markfoundry.gallery.testItem(3, takenMs = consent - 5_000, sizeBytes = 10, addedSec = consent / 1000 - 5))
             .map { it.copy(relativePath = "DCIM/Camera/", bucket = "Camera") }
         val plain = BackupStatus.overview(bucket, items, emptyMap(), null)
         assertEquals(3, plain.pending)

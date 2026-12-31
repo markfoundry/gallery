@@ -31,7 +31,7 @@ class CloudMobileLookTest {
     private val consent = now - 60 * 60_000L
     private val utc = ZoneId.of("UTC")
 
-    private fun item(id: Long, size: Long, addedMs: Long) = testItem(id, sizeBytes = size, addedSec = addedMs / 1000).copy(relativePath = "DCIM/Camera/", bucket = "Camera")
+    private fun item(id: Long, size: Long, addedMs: Long) = testItem(id, takenMs = addedMs, sizeBytes = size, addedSec = addedMs / 1000).copy(relativePath = "DCIM/Camera/", bucket = "Camera")
 
     /** Two photos from before the permission, three added after it. */
     private val old = listOf(item(1, 1_000, consent - 86_400_000L), item(2, 1_000, consent - 1_000))
