@@ -13,6 +13,16 @@ import org.junit.Test
 /** The rules of what is offered (design 2.1, 1.7, 8.1), each one against the behaviour it replaces. */
 class FreeUpRulesTest {
     private val clock = FakeClock()
+
+    @Test
+    fun aMovesPlanIsTheOfferWithItsGroupsAndReadsAsFarAsTheKeptChoicesAsk() {
+        val lib = FakeLibrary(clock)
+        val offer = listOf(candidate(lib.add(1)), candidate(lib.add(2), group = "pair").copy(groupSize = 2), candidate(lib.add(3), group = "pair").copy(groupSize = 2))
+        val plain = FreeUpRules.movePlan(FreeUpOptions(), offer)
+        assertEquals(mapOf(1L to 1, 2L to 2, 3L to 2), plain.offered)
+        assertFalse(plain.inFull)
+        assertTrue(FreeUpRules.movePlan(FreeUpOptions(checkVideosInFull = true), offer).inFull)
+    }
     private val lib = FakeLibrary(clock)
     private val config = BackupConfig(treeUri = FakeCopies.TREE, destName = "Stick")
     private val dest = FakeCopies.DEST

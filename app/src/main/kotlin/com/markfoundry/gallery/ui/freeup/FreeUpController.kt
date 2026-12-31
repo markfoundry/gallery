@@ -421,7 +421,8 @@ class FreeUpController(
             try {
                 var failed = false
                 val ended = try {
-                    engine.move(forwarding, stop = { stopMove.get() }, progress = { p -> change { it.copy(move = it.move?.copy(moved = p.moved, total = p.total)) } })
+                    // Only what this confirm counted: one checked since it was built stays (its words were not about it).
+                    engine.move(forwarding, s.summary.verifiedIds, stop = { stopMove.get() }, progress = { p -> change { it.copy(move = it.move?.copy(moved = p.moved, total = p.total)) } })
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {

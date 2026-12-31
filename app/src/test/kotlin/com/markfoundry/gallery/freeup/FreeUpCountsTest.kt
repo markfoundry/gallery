@@ -6,12 +6,28 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TemporaryFolder
 
 /** The counts of the Ready, Result and Freed up screens and the Trash confirm, from the records alone. */
 class FreeUpCountsTest {
+    @get:Rule val tmp = TemporaryFolder()
+
     private val dest = FakeCopies.DEST
     private val now = FakeClock.NOW
+
+    @Test
+    fun theStoresSummaryCountsASpotCheckedCopyOnlyWhileTheKeptChoicesDoNotAskForItWhole() {
+        val store = storeIn(tmp.root)
+        store.put(listOf(rec(1, FreeUpState.VERIFIED), rec(2, FreeUpState.VERIFIED).copy(readLevel = ReadLevel.SPOT)))
+        assertTrue(store.saveOptions(FreeUpOptions(checkVideosInFull = false)))
+        val off = FreeUpCounts.summaryOf(store, dest, now, null)
+        assertEquals(Triple(2, 1, setOf(1L, 2L)), Triple(off.verified, off.verifiedSpot, off.verifiedIds))
+        assertTrue(store.saveOptions(FreeUpOptions(checkVideosInFull = true)))
+        val on = FreeUpCounts.summaryOf(store, dest, now, null)
+        assertEquals(Triple(1, 0, setOf(1L)), Triple(on.verified, on.verifiedSpot, on.verifiedIds))
+    }
 
     private fun rec(id: Long, state: FreeUpState, why: FreeUpWhy? = null, group: String = "", expires: Long = 0, freedAt: Long = 0, target: String = dest.target) = FreeUpRecord(
         target, dest.stamp, id, "k$id", "n$id", "DCIM/Camera/", "image/jpeg", false, false, 1000 * id, 0, 0, "sha", "p$id", false, id, group, state,

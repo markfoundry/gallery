@@ -32,6 +32,7 @@ object FreeUpCounts {
             destination = destination,
             verified = movable.size,
             verifiedSpot = movable.count { it.readLevel == ReadLevel.SPOT },
+            verifiedIds = movable.mapTo(HashSet()) { it.mediaId },
             verifiedBytes = movable.sumOf { it.sizeBytes },
             verifiedUntilMs = movable.minOfOrNull { it.verifiedAt + FreeUpLimits.VALID_MS } ?: 0L,
             noMatch = noMatch.mapNotNull { it.why }.groupingBy { it }.eachCount(),
@@ -51,6 +52,13 @@ object FreeUpCounts {
             notLookedElsewhere = notLookedElsewhere,
         )
     }
+
+    /**
+     * [summary] of [store]'s records, read as far as the kept choices ask ([FreeUpStore.options]; none kept or unreadable: not in
+     * full, and the move then moves nothing).
+     */
+    fun summaryOf(store: FreeUpStore, destination: FreeUpDestination?, nowMs: Long, refused: RefusedBucket?): FreeUpSummary =
+        summary(store.all(), destination, nowMs, refused, inFull = store.options()?.checkVideosInFull == true)
 
     /**
      * The records of [ids] a permanent delete's note is made of: [FreeUpState.IN_TRASH], changed while moved and left in Trash, and

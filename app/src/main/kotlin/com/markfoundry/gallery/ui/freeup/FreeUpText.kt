@@ -498,6 +498,14 @@ object FreeUpText {
                 "Free up space asks to put the ones in Trash back the next time ${AppInfo.NAME} opens. To do it now, Restore them in Trash."
         }
 
+    /** Checked after the confirm came up ([MoveResult.notCounted]): not what it said, so not moved. */
+    fun notCounted(count: Int, locale: Locale = Locale.getDefault()): String =
+        if (count == 1) {
+            "1 more was checked while you decided, so it was not moved and stays on this phone. Move to Trash again to move it."
+        } else {
+            "${n(count, locale)} more were checked while you decided, so they were not moved and stay on this phone. Move to Trash again to move them."
+        }
+
     /** The counts of what was left alone, each one only when it is not zero. */
     fun leftLines(r: MoveResult, drive: String, locale: Locale = Locale.getDefault()): List<String> {
         val d = drive(drive)
@@ -509,6 +517,7 @@ object FreeUpText {
                         "${if (one) "it was" else "they were"} put in an album, tagged, given a date, changed, deleted or put in Trash, or the choices are not the same.",
                 )
             }
+            if (r.notCounted > 0) add(notCounted(r.notCounted, locale))
             if (r.inUse > 0) add("${n(r.inUse, locale)} ${if (r.inUse == 1) "is" else "are"} in use by another change and ${stays(r.inUse)} on this phone.")
             if (r.copyMissing > 0) add("${n(r.copyMissing, locale)} did not match ${if (r.copyMissing == 1) "its" else "their"} copy on $d at the last look and ${stays(r.copyMissing)} on this phone.")
             if (r.alreadyInTrash > 0) add("Left alone: ${n(r.alreadyInTrash, locale)} ${if (r.alreadyInTrash == 1) "was" else "were"} already in Trash or ${if (r.alreadyInTrash == 1) "is" else "are"} no longer on this phone.")

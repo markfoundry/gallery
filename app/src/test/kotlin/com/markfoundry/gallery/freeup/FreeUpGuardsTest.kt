@@ -168,7 +168,7 @@ class FreeUpGuardsTest {
         // Look again, the summary (the card, the pages, Freed up) and the Trash confirm each take both, and pass the bucket on.
         for ((fn, call) in listOf(
             "override suspend fun lookAfterMoves()" to "AfterMoveLook.again(store, where, refused)",
-            "override suspend fun summary()" to "FreeUpCounts.summary(store.all(), dest, now, refused, inFull = store.options()?.checkVideosInFull == true)",
+            "override suspend fun summary()" to "FreeUpCounts.summaryOf(store, dest, now, refused)",
             "private fun note(" to "FreeUpCounts.trashNote(records, ids, named, looks, rows, refused)",
         )) {
             val at = service.indexOf(fn)
@@ -327,8 +327,11 @@ class FreeUpGuardsTest {
         val move = service.substring(service.indexOf("override suspend fun move("), service.indexOf("private fun endOf("))
         assertTrue(Regex("""val options = store\.options\(\) \?: run \{\s*Log\.w\([^)]*\)\s*return@withContext MoveResult\(MoveEnd\.NOTHING_TO_MOVE\)""").containsMatchIn(move))
         assertTrue(move.contains("val choice = choice(options) ?: run {"))
-        assertTrue(move.contains("val offered = choice.candidates.associate { it.item.id to it.groupSize }"))
-        assertTrue(move.contains("mover(dest, offered, bucket ?: readerOf(dest), options.checkVideosInFull).move(requests, stop, progress)"))
+        // What the plan and the summary take from the choices is behaviour (FreeUpRulesTest, FreeUpCountsTest); only the wiring is text.
+        assertTrue(move.contains("val plan = FreeUpRules.movePlan(options, choice.candidates)"))
+        assertTrue(move.contains("BucketCopies.open(app, dest, store.of(dest.target).map { it.destPath }.toSet(), plan.inFull)"))
+        assertTrue(move.contains("mover(dest, plan.offered, counted, bucket ?: readerOf(dest), plan.inFull).move(requests, stop, progress)"))
+        assertTrue(service.contains("FreeUpCounts.summaryOf(store, dest, now, refused)"))
         assertTrue(service.substring(service.indexOf("override fun startCheck(")).let { it.substring(0, it.indexOf("\n    }")) }.contains("if (!store.saveOptions(options)) Log.w("))
         // A store that holds less than its file did names nothing for sure: every photo stays.
         val reader = source("freeup/FreeUpFactsReader.kt")

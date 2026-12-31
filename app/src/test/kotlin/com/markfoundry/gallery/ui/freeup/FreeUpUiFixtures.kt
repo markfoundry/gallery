@@ -187,8 +187,12 @@ internal class FakeFreeUpEngine : FreeUpEngine {
         return summaryAnswer
     }
 
-    override suspend fun move(requests: TrashRequests, stop: () -> Boolean, progress: (MoveProgress) -> Unit): MoveResult {
+    /** The ids each move was given. */
+    val movedIds = ArrayList<Set<Long>>()
+
+    override suspend fun move(requests: TrashRequests, counted: Set<Long>, stop: () -> Boolean, progress: (MoveProgress) -> Unit): MoveResult {
         calls += "move"
+        movedIds += counted
         return moveAnswer(requests, stop, progress)
     }
 

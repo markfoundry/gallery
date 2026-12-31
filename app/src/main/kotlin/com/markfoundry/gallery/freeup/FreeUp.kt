@@ -249,19 +249,19 @@ internal class FreeUpService(private val app: Context) : FreeUpEngine {
 
     override suspend fun summary(): FreeUpSummary = withContext(Dispatchers.IO) {
         val (dest, refused) = placeNow()
-        FreeUpCounts.summary(store.all(), dest, now, refused, inFull = store.options()?.checkVideosInFull == true)
+        FreeUpCounts.summaryOf(store, dest, now, refused)
     }
 
     /** The reader of [dest]'s copies when none is read: a drive's (it reads only when asked), or none for a bucket (its session is opened by [move]). */
     private fun readerOf(dest: FreeUpDestination): CopyReader = if (dest.isBucket) NoCopies(dest) else DriveCopies.reader(app, dest)
 
-    private fun mover(dest: FreeUpDestination, offered: Map<Long, Int>? = null, copies: CopyReader = readerOf(dest), inFull: Boolean = false) = FreeUpMover(
+    private fun mover(dest: FreeUpDestination, offered: Map<Long, Int>? = null, counted: Set<Long>? = null, copies: CopyReader = readerOf(dest), inFull: Boolean = false) = FreeUpMover(
         store, local, copies, FreeUpRunning.global,
-        elapsed = SystemClock::elapsedRealtime, sent = sent, current = ::current, offered = offered, inFull = inFull,
+        elapsed = SystemClock::elapsedRealtime, sent = sent, current = ::current, offered = offered, counted = counted, inFull = inFull,
         otherTrashAt = { InAppTrash.lastAt(app) },
     )
 
-    override suspend fun move(requests: TrashRequests, stop: () -> Boolean, progress: (MoveProgress) -> Unit): MoveResult = withContext(Dispatchers.IO) {
+    override suspend fun move(requests: TrashRequests, counted: Set<Long>, stop: () -> Boolean, progress: (MoveProgress) -> Unit): MoveResult = withContext(Dispatchers.IO) {
         val refusal = refusalNow()
         val dest = destination().first
         if (refusal != null || dest == null) return@withContext MoveResult(endOf(refusal))
@@ -277,10 +277,11 @@ internal class FreeUpService(private val app: Context) : FreeUpEngine {
             Log.w(TAG, "move: the library or the backup's list could not be read, nothing moves")
             return@withContext MoveResult(MoveEnd.NOTHING_TO_MOVE)
         }
-        val offered = choice.candidates.associate { it.item.id to it.groupSize }
+        // What the rules offer, read as far as the choices ask; of it only what the confirm counted moves.
+        val plan = FreeUpRules.movePlan(options, choice.candidates)
         val bucket = if (dest.isBucket) {
             // The bucket's session for this move: the whole index read now, for the copies of the checked records (guards 4 and 6).
-            when (val opened = BucketCopies.open(app, dest, store.of(dest.target).map { it.destPath }.toSet())) {
+            when (val opened = BucketCopies.open(app, dest, store.of(dest.target).map { it.destPath }.toSet(), plan.inFull)) {
                 is BucketCopies.Opened.Refused -> {
                     Log.i(TAG, "move: the bucket cannot be checked now, ${opened.refusal}")
                     return@withContext MoveResult(endOf(opened.refusal))
@@ -291,7 +292,7 @@ internal class FreeUpService(private val app: Context) : FreeUpEngine {
             null
         }
         try {
-            mover(dest, offered, bucket ?: readerOf(dest), options.checkVideosInFull).move(requests, stop, progress).also {
+            mover(dest, plan.offered, counted, bucket ?: readerOf(dest), plan.inFull).move(requests, stop, progress).also {
                 store.compact()
                 Log.i(TAG, "move: ended ${it.end}, moved ${it.moved}, not moved ${it.notMoved}, changed ${it.changed}, in use ${it.inUse}, put back ${it.putBack}, waiting ${it.waiting}, copy gone ${it.copyGone}")
             }

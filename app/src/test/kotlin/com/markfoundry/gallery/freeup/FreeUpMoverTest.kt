@@ -34,8 +34,8 @@ class FreeUpMoverTest {
     private val running = FreeUpRunning()
 
     /** [otherTrashAt]: when the app last sent another feature's Trash request; by default, as in the app's own default, just now. */
-    private fun mover(c: CopyReader = copies, otherTrashAt: () -> Long = { Long.MAX_VALUE }) =
-        FreeUpMover(store, lib, c, running, clock::now, pause = { clock.t += it; yield() }, otherTrashAt = otherTrashAt)
+    private fun mover(c: CopyReader = copies, otherTrashAt: () -> Long = { Long.MAX_VALUE }, counted: Set<Long>? = null) =
+        FreeUpMover(store, lib, c, running, clock::now, pause = { clock.t += it; yield() }, counted = counted, otherTrashAt = otherTrashAt)
 
     /** [n] photos checked a moment ago at the current destination, with their copies on the drive. */
     private fun checked(ids: LongRange, size: Int = 64, group: (Long) -> String = { "" }): List<FreeUpRecord> {
@@ -56,8 +56,8 @@ class FreeUpMoverTest {
         return out
     }
 
-    private fun move(stop: () -> Boolean = { false }, otherTrashAt: () -> Long = { Long.MAX_VALUE }) =
-        runBlocking { withTimeout(20_000) { mover(otherTrashAt = otherTrashAt).move(requests, stop) {} } }
+    private fun move(stop: () -> Boolean = { false }, otherTrashAt: () -> Long = { Long.MAX_VALUE }, counted: Set<Long>? = null) =
+        runBlocking { withTimeout(20_000) { mover(otherTrashAt = otherTrashAt, counted = counted).move(requests, stop) {} } }
 
     private fun stateOf(id: Long) = store.get(dest.target, id)?.state
 
@@ -647,6 +647,31 @@ class FreeUpMoverTest {
         assertEquals(FreeUpState.LEFT to FreeUpWhy.ALREADY_IN_TRASH, store.get(dest.target, 1)!!.let { it.state to it.why })
         assertEquals(0, r.landedEarlier)
         assertTrue(lib.opens.none { it.first == 1L && it.second })
+    }
+
+    @Test
+    fun aSpotCheckedItemSettledBackToCheckedAfterTheConfirmWasBuiltIsNotSent() {
+        checked(1L..3L)
+        // The confirm is built while item 3, a spot-checked video, still waits on an earlier request's answer.
+        store.put(store.get(dest.target, 3)!!.copy(state = FreeUpState.MOVING, readLevel = ReadLevel.SPOT, batch = "m0/0", sentAt = clock.t - 600_000))
+        val confirm = FreeUpCounts.summary(store.all(), dest, clock.t, inFull = false)
+        assertEquals(setOf(1L, 2L) to 0, confirm.verifiedIds to confirm.verifiedSpot) // so it says each one was read back in full
+        // The move's start settles it: no answer came, so it is checked again, as spot-checked.
+        FreeUpRecovery(store, lib, running, clock.t - 600_000, clock::now).recover(dest)
+        assertEquals(FreeUpState.VERIFIED to ReadLevel.SPOT, store.get(dest.target, 3)!!.let { it.state to it.readLevel })
+        val r = move(counted = confirm.verifiedIds)
+        assertEquals(listOf(listOf(1L, 2L)), requests.trashCalls)
+        assertEquals(1, r.notCounted)
+        assertEquals(0, r.notOffered)
+        assertEquals(FreeUpState.VERIFIED, stateOf(3))
+    }
+
+    @Test
+    fun aGroupWithAMemberTheConfirmDidNotCountStaysWhole() {
+        checked(1L..3L, group = { if (it == 3L) "" else "pair" })
+        val r = move(counted = setOf(1L, 3L))
+        assertEquals(listOf(listOf(3L)), requests.trashCalls)
+        assertEquals(2, r.notCounted)
     }
 
     @Test

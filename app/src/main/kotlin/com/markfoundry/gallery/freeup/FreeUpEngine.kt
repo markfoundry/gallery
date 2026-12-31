@@ -325,6 +325,11 @@ data class FreeUpSummary(
     val refusedBucket: RefusedBucket? = null,
     /** Of [verified], those whose copy was spot-checked (its first and last parts), not read whole: the move's words say so. */
     val verifiedSpot: Int = 0,
+    /**
+     * The ids of [verified]: what the confirm built from this summary is about, and all a move it starts may send ([FreeUpEngine.move]).
+     * None by default: a summary made without them moves nothing.
+     */
+    val verifiedIds: Set<Long> = emptySet(),
 )
 
 /**
@@ -413,7 +418,8 @@ data class MoveProgress(val moved: Int, val total: Int)
  * "Put them back" with [goneBatch] takes exactly those out again (one an earlier move left is filed under that move's own). [notLookedAfter]
  * (a bucket only): photos in Trash whose copy could not be looked at after their move (no unmetered network, the bucket did not
  * answer): the page says so and does not invite a delete. [expired]: their check was over 24 hours old by the time Android was to be
- * asked, so they were not moved and need a new check (not in [notMoved], which stay checked).
+ * asked, so they were not moved and need a new check (not in [notMoved], which stay checked). [notCounted]: checked after the confirm
+ * was built (a request settled back to checked, a check that ended), so not what it said: they stay checked, for the next confirm.
  */
 data class MoveResult(
     val end: MoveEnd,
@@ -434,6 +440,7 @@ data class MoveResult(
     val goneBatch: String = "",
     val notLookedAfter: Int = 0,
     val expired: Int = 0,
+    val notCounted: Int = 0,
 )
 
 /**
@@ -507,11 +514,13 @@ interface FreeUpEngine {
     suspend fun summary(): FreeUpSummary
 
     /**
-     * Moves every valid checked item to Trash through [requests], in batches of at most [FreeUpLimits.BATCH_SIZE], each looked at
-     * once more first (copy listed, photo unchanged, under its lock) and checked again after it lands. Needs the screen: the requests
-     * may show Android's dialog. [stop] is asked between batches.
+     * Moves the valid checked items of [counted] (the confirm's [FreeUpSummary.verifiedIds]) to Trash through [requests], in batches
+     * of at most [FreeUpLimits.BATCH_SIZE], each looked at once more first (copy listed, photo unchanged, under its lock) and checked
+     * again after it lands. One checked since the confirm was built (a request settled back to checked, a check that ended) is not
+     * among them and stays, so the move never sends what the confirm did not say. Needs the screen: the requests may show Android's
+     * dialog. [stop] is asked between batches.
      */
-    suspend fun move(requests: TrashRequests, stop: () -> Boolean, progress: (MoveProgress) -> Unit): MoveResult
+    suspend fun move(requests: TrashRequests, counted: Set<Long>, stop: () -> Boolean, progress: (MoveProgress) -> Unit): MoveResult
 
     /**
      * "Put them back" and Undo: takes the items of the move [batch] out of Trash again, at most [FreeUpLimits.BATCH_SIZE] a request,

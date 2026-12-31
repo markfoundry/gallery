@@ -38,7 +38,9 @@ internal fun FreeUpRecord.item(): MediaItem = MediaItem(
  * [elapsed] times every wait (never the wall clock, which can be set back); [sent] remembers when each request went out, for
  * recovery's wait. [current] is the destination as `backup.json` and the mounted volumes say now, asked before every batch: a
  * change, or the drive gone, ends the move. [offered]: when given, the ids the rules offer now with their group's size in the
- * library, so an item checked on Monday and put in an album on Tuesday stays (only those and whole groups of them move). [inFull]: the
+ * library, so an item checked on Monday and put in an album on Tuesday stays (only those and whole groups of them move). [counted]:
+ * when given, the ids the confirm counted ([FreeUpSummary.verifiedIds]): one checked since it was built stays ([MoveResult.notCounted]),
+ * so the move never sends what the confirm's words were not about. [inFull]: the
  * kept choices' "Check videos in full": a copy only spot-checked is then not enough ([FreeUpRules.isValid]) and stays for a new check.
  * [otherTrashAt]: when this app last sent another feature's Trash request ([InAppTrash.lastAt]); by default one just did, so the gate
  * takes nothing in Trash after the late Allow's window as ours ([FreeUpRules.mayBeLateAllow]).
@@ -56,6 +58,7 @@ class FreeUpMover(
     private val sent: SentTimes = SentTimes(),
     private val current: () -> Pair<FreeUpDestination?, FreeUpRefusal?> = { copies.destination to null },
     private val offered: Map<Long, Int>? = null,
+    private val counted: Set<Long>? = null,
     private val inFull: Boolean = false,
     private val otherTrashAt: () -> Long = { Long.MAX_VALUE },
 ) {
@@ -72,6 +75,7 @@ class FreeUpMover(
         var putBack: Int = 0,
         var waiting: Int = 0,
         var notOffered: Int = 0,
+        var notCounted: Int = 0,
         var landedEarlier: Int = 0,
         var copyGone: Int = 0,
         var notLookedAfter: Int = 0,
@@ -81,6 +85,7 @@ class FreeUpMover(
         fun result(batch: String) = MoveResult(
             end, moved, movedBytes, trashEndsSec, notMoved, changed, inUse, copyMissing, alreadyInTrash, putBack, waiting, batch, notOffered, landedEarlier,
             copyGone = copyGone, goneBatch = if (copyGone > 0) goneBatchOf(moveId) else "", notLookedAfter = notLookedAfter, expired = expired,
+            notCounted = notCounted,
         )
     }
 
@@ -103,11 +108,17 @@ class FreeUpMover(
         val stale = store.all().filter { it.state == FreeUpState.VERIFIED && !it.askedOnce && (it.target != dest.target || it.stamp != dest.stamp) }
         store.remove(stale.map { it.storeKey })
         val here = store.of(dest.target)
-        // Read as far as the choices ask now ([inFull]): a spot-checked copy is not enough once "Check videos in full" is on.
-        val batches = FreeUpRules.batches(here, dest, now(), batchSize, offered, inFull)
+        // Read as far as the choices ask now ([inFull]): a spot-checked copy is not enough once "Check videos in full" is on. Only what
+        // the confirm counted ([counted]); a group with a member it did not count stays whole.
+        val batches = FreeUpRules.batches(if (counted == null) here else here.filter { it.mediaId in counted }, dest, now(), batchSize, offered, inFull)
+        val byRules = FreeUpRules.batches(here, dest, now(), batchSize, offered, inFull).sumOf { it.size }
         // Checked, but not what the rules offer now (an album, a tag, a date since, or other choices): it stays.
-        val notOffered = if (offered == null) 0 else FreeUpRules.batches(here, dest, now(), batchSize, inFull = inFull).sumOf { it.size } - batches.sumOf { it.size }
-        if (batches.isEmpty()) return MoveResult(if (stale.isNotEmpty()) MoveEnd.DESTINATION_CHANGED else MoveEnd.NOTHING_TO_MOVE, notOffered = notOffered)
+        val notOffered = if (offered == null) 0 else FreeUpRules.batches(here, dest, now(), batchSize, inFull = inFull).sumOf { it.size } - byRules
+        // Checked since the confirm was built (a request settled back to checked, a check that ended): it stays too.
+        val notCounted = byRules - batches.sumOf { it.size }
+        if (batches.isEmpty()) {
+            return MoveResult(if (stale.isNotEmpty()) MoveEnd.DESTINATION_CHANGED else MoveEnd.NOTHING_TO_MOVE, notOffered = notOffered, notCounted = notCounted)
+        }
         try {
             copies.prepare()
         } catch (e: TargetUnavailable) {
@@ -115,7 +126,7 @@ class FreeUpMover(
         }
         val total = batches.sumOf { it.size }
         val moveId = "m${now()}"
-        var tally = Tally(notOffered = notOffered, moveId = moveId)
+        var tally = Tally(notOffered = notOffered, notCounted = notCounted, moveId = moveId)
         // Photos that reached Trash with no look after it (a late Allow or a kill, settled before this move): looked at first.
         lookAfter(tally)
         for ((n, batch) in batches.withIndex()) {

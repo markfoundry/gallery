@@ -117,6 +117,18 @@ class BucketControllerTest {
     }
 
     @Test
+    fun theMoveIsGivenExactlyTheIdsTheConfirmCounted() {
+        engine.summaryAnswer = aSummary(verified = 2, verifiedBytes = 1).copy(destination = bucket, verifiedIds = setOf(7L, 8L))
+        c.open()
+        waitFor("the first read") { c.ui.value.loaded }
+        engine.moveAnswer = { _, _, _ -> MoveResult(MoveEnd.DONE, moved = 2, movedBytes = 1, batch = "m1") }
+        c.askMove()
+        c.confirmMove()
+        waitFor("the move returned") { c.ui.value.move == null && !c.ui.value.busy }
+        assertEquals(listOf(setOf(7L, 8L)), engine.movedIds)
+    }
+
+    @Test
     fun lookAgainLooksAtThePhotosNotLookedAtAfterTheirMoveAndSaysWhatCameOfIt() {
         engine.summaryAnswer = aSummary(inTrash = 2, inTrashBytes = 2).copy(destination = bucket, notLookedAfter = 2)
         c.open()

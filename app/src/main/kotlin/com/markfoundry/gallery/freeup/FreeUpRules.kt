@@ -49,6 +49,12 @@ data class StorageVolumeInfo(val uuid: String?, val primary: Boolean, val mounte
 data class FreeUpCandidate(val item: MediaItem, val source: BackupSource, val record: BackupRecord, val group: String, val groupSize: Int = 1)
 
 /**
+ * What a move takes from the kept choices ([FreeUpRules.movePlan]): [offered], the ids the rules offer with their group's size in the
+ * library, and [inFull], how far a copy must have been read for it to go.
+ */
+class MovePlan(val offered: Map<Long, Int>, val inFull: Boolean)
+
+/**
  * What the phone says now of the bucket that is the backup's destination: the repository's [stamp] for this key and place, or why it
  * cannot be used ([refusal]: no consent, or the saved key or settings cannot be used). Read through the cloud package, off the main thread.
  */
@@ -266,6 +272,13 @@ object FreeUpRules {
         val from = if (r.firstSentAt in 1..r.sentAt) r.firstSentAt else r.sentAt
         return otherTrashAt < from && at >= from - FreeUpLimits.TRASH_TIME_SLACK_MS && at <= from + FreeUpLimits.LATE_CLAIM_MS
     }
+
+    /**
+     * The move's [MovePlan] ([FreeUpEngine.move]): [candidates] (what the rules offer now under the kept [options]) with their group's
+     * size in the library, read as far as [options] ask ([FreeUpOptions.checkVideosInFull]).
+     */
+    fun movePlan(options: FreeUpOptions, candidates: List<FreeUpCandidate>): MovePlan =
+        MovePlan(candidates.associate { it.item.id to it.groupSize }, options.checkVideosInFull)
 
     /** The provider's tags of [records]' copies as their checks read them back ([FreeUpRecord.copyTag]), by copy path: none for those it gave none. */
     fun copyTags(records: Collection<FreeUpRecord>): Map<String, String> = records.filter { it.copyTag.isNotEmpty() }.associate { it.destPath to it.copyTag }

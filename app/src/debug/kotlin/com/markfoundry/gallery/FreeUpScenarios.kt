@@ -165,7 +165,7 @@ internal class ScenarioEngine(given: String) : FreeUpEngine {
         return summaryNow
     }
 
-    override suspend fun move(requests: TrashRequests, stop: () -> Boolean, progress: (MoveProgress) -> Unit): MoveResult {
+    override suspend fun move(requests: TrashRequests, counted: Set<Long>, stop: () -> Boolean, progress: (MoveProgress) -> Unit): MoveResult {
         progress(MoveProgress(2_000, 9_790))
         return when (moveMode) {
             "hang" -> awaitCancellation()
