@@ -157,8 +157,12 @@ object CloudText {
     /** The phone had no room for the one write that forgetting a bucket needs: nothing was forgotten. */
     const val COULD_NOT_FORGET = "Could not forget your cloud: the phone has no room. Free up some space and try again."
 
-    /** Stop using while a run that applies deletes in the cloud did not stop when asked: nothing was forgotten. */
-    const val DELETE_DID_NOT_STOP = "A delete from your cloud is still being applied and did not stop. Nothing was changed. Try again in a moment."
+    /**
+     * Stop using while a run that applies deletes in the cloud did not stop when asked: nothing was forgotten. The backup and a restore were
+     * stopped before that was known, so "nothing was changed" would be false: it says what was stopped and what is kept.
+     */
+    const val DELETE_DID_NOT_STOP = "A delete from your cloud is still being applied and did not stop. The backup and any restore were stopped. " +
+        "This cloud is still set up, and its key and your saved requests are kept. Try again in a moment."
 
     /** Stop using under a restore from the bucket that did not stop when asked: nothing was stopped further or forgotten. */
     const val RESTORE_DID_NOT_STOP = "The restore did not stop. Try again."

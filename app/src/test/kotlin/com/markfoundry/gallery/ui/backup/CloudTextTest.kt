@@ -10,6 +10,24 @@ import org.junit.Test
 
 class CloudTextTest {
     /** Stop using under a restore that did not stop: its own words, not the full phone's. */
+    /** By then the backup and a restore were stopped and the delete's work was cancelled: "nothing was changed" would be false. */
+    @Test
+    fun aDeleteThatDidNotStopSaysWhatWasStoppedAndWhatIsKept() {
+        val said = CloudText.DELETE_DID_NOT_STOP
+        assertEquals(
+            "A delete from your cloud is still being applied and did not stop. The backup and any restore were stopped. " +
+                "This cloud is still set up, and its key and your saved requests are kept. Try again in a moment.",
+            said,
+        )
+        assertFalse(said.contains("Nothing was changed", ignoreCase = true))
+        // The order that makes it true: the runs are stopped before the forget is tried, and a forget that was refused resets nothing.
+        val page = java.io.File("src/main/kotlin/com/markfoundry/gallery/ui/backup/BackupEntry.kt").readText()
+        val stop = page.indexOf("BackupScheduler.stopAndWait(context)")
+        val forget = page.indexOf("CloudStores.forgetNow(context, cloudTarget)")
+        val reset = page.indexOf("cloudState?.update { CloudConfig() }")
+        assertTrue(stop in 0 until forget && forget < page.indexOf("CloudText.DELETE_DID_NOT_STOP") && page.indexOf("return@launch", forget) < reset)
+    }
+
     @Test
     fun aRestoreThatDidNotStopIsNotCalledAFullPhone() {
         assertEquals("The restore did not stop. Try again.", CloudText.RESTORE_DID_NOT_STOP)
