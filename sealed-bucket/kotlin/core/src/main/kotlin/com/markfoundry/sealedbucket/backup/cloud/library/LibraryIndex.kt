@@ -498,6 +498,7 @@ class LibraryIndex(
     /** [cut]: the listing was not read to its end, so the list is not whole (counted as one part that cannot be read). */
     private fun health(built: IndexMerge.Built, keyObjectMissing: Boolean, cut: Boolean) = LibraryHealth(
         unreadable = built.stats.unreadable + (if (cut) 1 else 0), gaps = built.stats.gaps, badLines = built.stats.badLines, lost = built.lost, keyObjectMissing = keyObjectMissing,
+        damagedDeletes = built.stats.damagedTombstones,
     )
 
     /** A visit that could not go on because of the network rule or the reader. */

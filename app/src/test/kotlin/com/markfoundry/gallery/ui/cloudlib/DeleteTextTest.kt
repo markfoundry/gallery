@@ -1,5 +1,6 @@
 package com.markfoundry.gallery.ui.cloudlib
 
+import com.markfoundry.gallery.backup.BackupMessages
 import com.markfoundry.gallery.backup.cloud.removal.DeleteAsked
 import com.markfoundry.gallery.backup.cloud.removal.DeleteItem
 import com.markfoundry.gallery.backup.cloud.removal.DeleteResult
@@ -9,7 +10,14 @@ import com.markfoundry.gallery.backup.cloud.removal.HeldItem
 import com.markfoundry.gallery.backup.cloud.removal.HeldKind
 import com.markfoundry.gallery.backup.cloud.removal.HeldList
 import com.markfoundry.gallery.ui.components.BannerTone
+import com.markfoundry.sealedbucket.backup.BackupEnd
+import com.markfoundry.sealedbucket.backup.BackupResult
 import com.markfoundry.sealedbucket.backup.cloud.CloudWhy
+import com.markfoundry.sealedbucket.backup.cloud.library.LibraryHealth
+import com.markfoundry.sealedbucket.backup.cloud.library.LibraryRow
+import com.markfoundry.sealedbucket.backup.cloud.library.LibraryState
+import com.markfoundry.sealedbucket.backup.cloud.library.ListRows
+import com.markfoundry.sealedbucket.backup.cloud.library.ObjectsCheck
 import java.util.Locale
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -86,7 +94,7 @@ class DeleteTextTest {
 
     @Test
     fun aRefusalSaysNothingWasDeleted() {
-        assertEquals("The request could not be saved. Nothing was deleted.", DeleteText.refused(DeleteAsked.Refused()))
+        assertEquals("That could not be done now. Nothing was deleted. Try again in a moment.", DeleteText.refused(DeleteAsked.Refused()))
         assertTrue(DeleteText.refused(DeleteAsked.Refused(CloudWhy.NEWER_FORMAT)).endsWith(". Nothing was deleted."))
     }
 
@@ -119,7 +127,7 @@ class DeleteTextTest {
         fun words(r: DeleteResult) = DeleteText.result(r, uk)
         assertEquals(listOf("Deleted 12 items from the cloud. They stay held for 30 days, then 340 MB is freed in your cloud."), words(DeleteResult(held = 12, heldBytes = 340_000_000)))
         assertEquals(listOf("Deleted 1 item from the cloud. It stays held for 30 days, then it is erased."), words(DeleteResult(held = 1)))
-        assertEquals(listOf("3 items will be erased from your cloud. That takes about a day."), words(DeleteResult(erasing = 3)))
+        assertEquals(listOf("3 items will be erased from your cloud. That takes a day or more."), words(DeleteResult(erasing = 3)))
         assertEquals(listOf("Erased 5 items from your cloud. 120 MB is freed."), words(DeleteResult(erased = 5, erasedBytes = 120_000_000)))
         assertEquals(listOf("Erased 5 items from your cloud."), words(DeleteResult(erased = 5)))
         assertEquals(
@@ -168,14 +176,14 @@ class DeleteTextTest {
         assertNull(p.banner)
         assertEquals(
             listOf(
-                "Erased in 12 days", "Erased in 1 day", "Being erased. It can still be put back.", "Being erased", "Kept. Put it back to restore it.",
+                "Erased in about 12 days", "Erased in about 1 day", "Being erased. It can still be put back.", "Being erased", "Kept. Put it back to restore it.",
                 "Erased from the cloud. Still on this phone.", "Erased from the cloud. Backed up again at the next backup.", "A request for this item is waiting.",
             ),
             p.rows.map { it.kind },
         )
         assertEquals("2.1 MB, On this phone", p.rows[0].facts)
         assertNull("nothing is said of a phone copy this phone does not know of", p.rows[1].facts)
-        assertEquals("Photo, 2.1 MB, On this phone, Erased in 12 days", p.rows[0].label)
+        assertEquals("Photo, 2.1 MB, On this phone, Erased in about 12 days", p.rows[0].label)
         assertEquals("Video, Being erased. It can still be put back.", p.rows[2].label)
         assertEquals("Item, Being erased", p.rows[3].label)
         // put back, erase now, back up again
@@ -202,7 +210,7 @@ class DeleteTextTest {
         val chosen = listOf(held(1, HeldKind.HELD, phoneKey = "k"), held(2, HeldKind.HELD), held(3, HeldKind.KEPT))
         val p = ErasePage.of(chosen, cannotErase = false, locale = uk)
         assertEquals("Erase 3 items from your cloud?", p.title)
-        assertEquals(listOf("This cannot be undone. They are erased in about a day.", "For 2 of them no copy was found on this phone."), p.lines)
+        assertEquals(listOf("This cannot be undone. Erasing takes a day or more.", "For 2 of them no copy was found on this phone."), p.lines)
         assertEquals("Erase 3", p.button)
         assertFalse(p.mayConfirm(""))
         assertFalse(p.mayConfirm("2"))
@@ -222,11 +230,32 @@ class DeleteTextTest {
             addAll(p.facts + p.warnings + p.details + listOf(p.title, p.typeLabel, p.button))
             addAll(DeleteText.result(DeleteResult(1, 1, 30, 1, 1, 1, 1, 1, 1, 1, 1, cannotErase = true, erasePaused = true), uk))
             for (w in DeleteWait.entries) add(DeleteText.waiting(DeletesState(1, 1, wait = w, refused = CloudWhy.WRONG_KEY), uk)!!)
-            addAll(listOf(DeleteText.HELD_UNKNOWN, DeleteText.HELD_EMPTY, DeleteText.heldTop(30), DeleteText.NOT_ASKED, DeleteText.ASKED_AGAIN, DeleteText.askedErase(2, uk), DeleteText.askedPutBack(2, uk)))
+            addAll(listOf(DeleteText.HELD_UNKNOWN, DeleteText.HELD_EMPTY, DeleteText.heldTop(30), DeleteText.NOT_ASKED, DeleteText.NOT_CANCELLED, DeleteText.ASKED_AGAIN, DeleteText.askedErase(2, uk), DeleteText.askedPutBack(2, uk)))
         }
         for (s in all) {
             assertFalse(s, "bucket" in s.lowercase())
             assertFalse(s, '—' in s || '–' in s)
         }
+    }
+
+    @Test
+    fun aDeletionThatCannotBeReadIsSaidInTheLibraryEvenWhenEveryFileIsShown() {
+        val rows = ListRows(listOf(LibraryRow(id(1), 1, 10, "image/jpeg")))
+        val health = LibraryHealth(badLines = 2, objects = ObjectsCheck.CHECKED, damagedDeletes = 2)
+        val page = CloudLibraryPage.of(LibraryState.Ready(rows, health, 0, fresh = true), locale = uk)
+        assertEquals("2 deletions in the list could not be read, so some items deleted from the cloud may still show here.", page.banner?.text)
+        assertEquals(BannerTone.WARNING, page.banner?.tone)
+        assertEquals("1 deletion in the list could not be read, so some items deleted from the cloud may still show here.", CloudLibraryText.damagedDeletes(1, uk))
+        assertNull(CloudLibraryPage.of(LibraryState.Ready(rows, LibraryHealth(objects = ObjectsCheck.CHECKED), 0, fresh = true), locale = uk).banner)
+    }
+
+    @Test
+    fun aRunSaysWhatItLeftOutAsDeletedOnlyWithAMessageThatIsShownAnyway() {
+        val clean = BackupResult(BackupEnd.Complete, copied = 3, alreadyThere = 0, failed = 0, skipped = 0, remaining = 0, bytes = 10)
+        assertNull("a run that went as hoped stays quiet", BackupMessages.finish(clean.copy(removed = 2), "cloud", uk, cloud = true))
+        assertEquals("2 files were not backed up because they were deleted from the cloud.", BackupMessages.removed(clean.copy(removed = 2), uk))
+        assertEquals("1 file was not backed up because it was deleted from the cloud.", BackupMessages.removed(clean.copy(removed = 1), uk))
+        val both = BackupMessages.finish(clean.copy(removed = 1, duplicates = 1, duplicateBytes = 4_200_000), "cloud", uk, cloud = true)!!
+        assertTrue(both.body.endsWith("was skipped (4.2 MB). 1 file was not backed up because it was deleted from the cloud."))
     }
 }

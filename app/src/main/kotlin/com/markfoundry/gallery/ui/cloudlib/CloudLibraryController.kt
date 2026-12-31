@@ -132,6 +132,8 @@ object CloudLibraryPage {
                 // Another try reads the part again when the comparison did not finish (a part lost under it is one such) or more can be read.
                 action = if (h.objects == ObjectsCheck.PARTIAL || (h.hidden > 0 && h.moreToRead)) PageAction.TRY_AGAIN else null,
             )
+            // A deletion that cannot be read deletes nothing: what it named is shown again, and that is said even when every file is shown.
+            h.damagedDeletes > 0 -> PageBanner(CloudLibraryText.damagedDeletes(h.damagedDeletes, locale), BannerTone.WARNING)
             // Try again is offered only when it can show more: past what one visit keeps, the same ones would be read again.
             h.hidden > 0 && !h.moreToRead && h.objects == ObjectsCheck.CHECKED -> PageBanner(CloudLibraryText.notShownForNow(h.hidden, locale), BannerTone.WARNING)
             h.hidden > 0 -> PageBanner(CloudLibraryText.notShown(h.hidden, locale), BannerTone.WARNING, action = PageAction.TRY_AGAIN)
