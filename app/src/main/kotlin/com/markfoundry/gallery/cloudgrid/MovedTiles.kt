@@ -83,6 +83,9 @@ class MovedTiles private constructor(
     /** Whether the look after the move found the copy of [objectId] gone: then only "Put back on this phone" is left for it. */
     fun lost(objectId: String): Boolean = moved.any { it.objectId == objectId && it.lost }
 
+    /** When the photo of the object [objectId] was moved off this phone (epoch ms); 0 for an object these tiles do not show. */
+    fun movedAt(objectId: String): Long = moved.firstOrNull { it.objectId == objectId }?.movedAtMs ?: 0
+
     /**
      * The file this phone still has in Trash for the object [objectId], as the item a Restore request is made of (its former library id); null
      * once Android deleted it, and for an object these tiles do not show.

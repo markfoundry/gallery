@@ -201,6 +201,13 @@ class MovedTilesTest {
     }
 
     @Test
+    fun theTilesSayWhenAPhotoWasMoved() {
+        val t = MovedTiles.of(listOf(moved(2, movedAt = 77)), emptyList())
+        assertEquals(77L, t.movedAt(gridId(2)))
+        assertEquals("not a tile", 0L, t.movedAt(gridId(3)))
+    }
+
+    @Test
     fun movedPhotosAndPhoneFilesAreSortedByDateTogether() {
         val local = listOf(phoneFile(1, id = 11), phoneFile(3, id = 13))
         val t = MovedTiles.of(listOf(moved(2), moved(4)), local)

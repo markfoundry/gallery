@@ -160,6 +160,8 @@ fun CloudViewerEntry(
     // Photos: the ids this phone moved to the bucket. With it the bucket's list is read once for this viewer, since the list saved on the
     // phone is only as new as the last visit of the Cloud library and may not name them.
     expected: ((id: String) -> Boolean)? = null,
+    // When each of them was moved: a list read before that says nothing of it.
+    since: (id: String) -> Long = { 0 },
 ) {
     val context = LocalContext.current
     val parent = remember(entry) { runCatching { nav.getBackStackEntry(parentRoute) }.getOrNull() }
@@ -203,6 +205,7 @@ fun CloudViewerEntry(
         lostToo = lostToo,
         infoNote = infoNote,
         expected = expected ?: { false },
+        since = since,
         recheck = recheck,
         stripLocationOnShare = settings.stripLocationOnShare,
     )

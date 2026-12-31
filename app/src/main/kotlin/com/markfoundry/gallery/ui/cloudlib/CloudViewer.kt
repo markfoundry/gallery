@@ -193,6 +193,8 @@ fun CloudViewerScreen(
     infoNote: (id: String) -> String? = { null },
     // The ids the opener knows to be in the bucket though the list saved on this phone may not name them yet (Photos: what this phone moved).
     expected: (id: String) -> Boolean = { false },
+    // When the opener's knowledge of an expected id dates from (Photos: when it was moved): a list read before that is no verdict on it.
+    since: (id: String) -> Long = { 0 },
     // "Try again" over a page whose item could not be looked up in the bucket: the opener reads the bucket's list again.
     recheck: () -> Unit = {},
     // "Remove location when sharing" (Settings > Privacy), for Send.
@@ -231,7 +233,7 @@ fun CloudViewerScreen(
     val veil = rememberCloudVeil(blurInViewer, openedId)
     val revealGate = rememberRevealGate(nav.openVault) { Toast.makeText(context, it, Toast.LENGTH_SHORT).show() }
     val currentId = ids.getOrNull(pager.currentPage)
-    val currentFacts = rememberFacts(library, rows, currentId, lostToo, state, expected)
+    val currentFacts = rememberFacts(library, rows, currentId, lostToo, state, expected, since)
     val currentLost = currentFacts?.lost != false
     val currentCovered = currentId != null && veil.covers(currentId, currentFacts?.isPrivate != false)
     // A covered page shows no name or folder: Info closes with it (the app was left, so a page shown by a tap is covered again).
@@ -249,7 +251,10 @@ fun CloudViewerScreen(
     val rowsNow by rememberUpdatedState(rows)
     val shownNow by rememberUpdatedState(onShown)
     // A page the opener vouches for has no facts until the bucket's list names it: its video is bound again when they come.
-    val bindKey by rememberUpdatedState(CloudViewerModel.bindKey(currentId != null && expected(currentId), currentFacts != null))
+    // By the settled page, as the binding is: a drag let go back on the same video changes the current page for a moment, not this.
+    val settledId = ids.getOrNull(pager.settledPage)
+    val settledFacts = rememberFacts(library, rows, settledId, lostToo, state, expected, since)
+    val bindKey by rememberUpdatedState(CloudViewerModel.bindKey(settledId != null && expected(settledId), settledFacts != null))
     LaunchedEffect(pager, ids, veil) {
         snapshotFlow { pager.settledPage to bindKey }.collectLatest { (page, _) ->
             val id = ids.getOrNull(page)
@@ -319,7 +324,7 @@ fun CloudViewerScreen(
                 },
         ) { page ->
             val id = ids.getOrNull(page) ?: return@HorizontalPager
-            val facts = rememberFacts(library, rows, id, lostToo, state, expected) ?: run {
+            val facts = rememberFacts(library, rows, id, lostToo, state, expected, since) ?: run {
                 // A photo the opener knows, while the bucket's list is read: loading, never "not in the bucket".
                 if (expected(id)) LoadingPage(id, loader, returns)
                 return@HorizontalPager
@@ -337,7 +342,7 @@ fun CloudViewerScreen(
                 if (facts.isVideo) player.allowMetered(id)
             }
             if (facts.isVideo) {
-                CloudVideoPage(library, loader, player, id, facts, isCurrent, allow, returns, chrome, colors, { chrome = !chrome }, onAllow, nav.openBackup)
+                CloudVideoPage(library, loader, player, id, facts, isCurrent, allow, returns, chrome, colors, { chrome = !chrome }, onAllow, nav.openBackup, recheck)
             } else {
                 CloudPhotoPage(library, loader, id, facts, isCurrent, allow, returns, awake, if (isCurrent) zoom else null, ZoomLimits.doubleTapScale(doubleTapPercent), colors, { chrome = !chrome }, onAllow, nav.openBackup, onBack, recheck)
             }
@@ -412,13 +417,14 @@ private fun rememberFacts(
     lostToo: (String) -> Boolean,
     state: LibraryState,
     expected: (String) -> Boolean,
-): ViewerFacts? = rememberListed(library, rows, id, state, id != null && expected(id))?.lostIf(id != null && lostToo(id))
+    since: (String) -> Long,
+): ViewerFacts? = rememberListed(library, rows, id, state, id != null && expected(id), id?.let(since) ?: 0)?.lostIf(id != null && lostToo(id))
 
 /** [rememberFacts] as the list and the entry say it, before what the opener knows. */
 @Composable
-private fun rememberListed(library: CloudLibrary, rows: LibraryRows?, id: String?, state: LibraryState, expected: Boolean): ViewerFacts? {
+private fun rememberListed(library: CloudLibrary, rows: LibraryRows?, id: String?, state: LibraryState, expected: Boolean, sinceMs: Long): ViewerFacts? {
     // Named by no list: for an item the opener knows, that is a verdict only once the bucket was asked in this visit.
-    return CloudViewerModel.listed(rememberSaved(library, rows, id), state, expected)
+    return CloudViewerModel.listed(rememberSaved(library, rows, id), state, expected, sinceMs)
 }
 
 /** The facts of [id] from the list shown, else from the list saved on this phone; [ViewerFacts.GONE] when neither names it. */
@@ -444,7 +450,7 @@ private fun LoadingPage(id: String, loader: coil3.ImageLoader, returns: Int) {
     val paper = scheme.surfaceContainerHigh.toArgb()
     val ink = scheme.onSurfaceVariant.toArgb()
     val poster = remember(id, paper, ink, returns) {
-        ImageRequest.Builder(context).data(CloudThumb(id, POSTER_PX, true, false, true, paper, ink, meteredOk = false, wake = returns, phone = false)).build()
+        ImageRequest.Builder(context).data(CloudViewerModel.loadingPoster(id, POSTER_PX, paper, ink, returns)).build()
     }
     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
         AsyncImage(model = poster, imageLoader = loader, contentDescription = null, contentScale = ContentScale.Fit, modifier = Modifier.fillMaxSize())
@@ -528,7 +534,7 @@ private fun CloudPhotoPage(
     LaunchedEffect(id, allow, tries, isCurrent, facts.lost, returns) {
         val facts = factsNow
         if (facts.lost) {
-            page = PhotoPage.Notice(CloudViewerModel.lostNotice(facts.unchecked, facts.refused))
+            page = PhotoPage.Notice(CloudViewerModel.lostNotice(facts))
             return@LaunchedEffect
         }
         if (!isCurrent || image != null || !awake()) return@LaunchedEffect
@@ -607,7 +613,7 @@ private fun CloudPhotoPage(
         when (val p = page) {
             is PhotoPage.Opening -> if (isCurrent && image == null) OpeningPill(p, facts.sizeBytes, colors, Modifier.align(Alignment.BottomCenter))
             // A lost page's notice follows its facts now (could not be checked, refused, gone), not the ones the effect last ran with.
-            is PhotoPage.Notice -> Notice(if (facts.lost) CloudViewerModel.lostNotice(facts.unchecked, facts.refused) else p.notice, colors, onAction = { action ->
+            is PhotoPage.Notice -> Notice(CloudViewerModel.pageNotice(facts, p.notice), colors, onAction = { action ->
                 when (action) {
                     NoticeAction.OPEN_ON_MOBILE_DATA -> onAllow()
                     NoticeAction.TRY_AGAIN -> CloudViewerModel.tryAgain(facts.unchecked, onRecheck) { tries++ }
@@ -720,6 +726,7 @@ private fun CloudVideoPage(
     onTap: () -> Unit,
     onAllow: () -> Unit,
     onOpenBackup: () -> Unit,
+    onRecheck: () -> Unit,
 ) {
     val context = LocalContext.current
     val motion = LocalMotion.current
@@ -744,7 +751,7 @@ private fun CloudVideoPage(
         }
     }
     val notice = when {
-        facts.lost -> CloudViewerModel.lostNotice(facts.unchecked, facts.refused)
+        facts.lost -> CloudViewerModel.lostNotice(facts)
         // A video that played and stopped at a part not saved on this phone says so for that part.
         loaded && player.failed -> CloudViewerModel.videoNotice(player.failure, player.unplayable, player.phoneFailed, facts.sizeBytes, part = player.renderedId == id)
         else -> null
@@ -765,10 +772,15 @@ private fun CloudVideoPage(
         }
         if (notice != null) {
             Notice(notice, colors, onAction = { action ->
-                when (action) {
-                    NoticeAction.OPEN_ON_MOBILE_DATA -> onAllow()
-                    NoticeAction.TRY_AGAIN -> player.retry()
-                    NoticeAction.OPEN_BACKUP -> onOpenBackup()
+                // "Try again" over a video that could not be checked reads the bucket's list again: the player has nothing to try.
+                if (CloudViewerModel.rechecks(action, facts)) {
+                    onRecheck()
+                } else {
+                    when (action) {
+                        NoticeAction.OPEN_ON_MOBILE_DATA -> onAllow()
+                        NoticeAction.TRY_AGAIN -> player.retry()
+                        NoticeAction.OPEN_BACKUP -> onOpenBackup()
+                    }
                 }
             })
         } else {
