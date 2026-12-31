@@ -27,8 +27,11 @@ class BucketReadOnlyTest {
                 """|backupTarget|ShareTools|ShareSigning|writer|Reader\.Ready)\b|\bCloudSession\.(target|setup)\b|\.links\b|\.share\b""",
         )
         for (rel in f1) {
-            val found = writes.findAll(code(rel)).map { it.value }.toList()
+            // The check reads the tombstones of the list (the parsed segment's `tombstones`, and its own map of them): that one word is a read.
+            // Making one (`Tombstone(`), a writer of them or an erase is still found.
+            val found = writes.findAll(code(rel)).map { it.value }.filterNot { rel == "backup/cloud/library/CopyCheck.kt" && it == "tombstones" }.toList()
             assertEquals(rel, emptyList<String>(), found)
+            assertEquals("$rel: nothing here makes a tombstone", 0, Regex("""\bTombstone\s*\(""").findAll(code(rel)).count())
         }
         // The check's own calls on the bucket: list, get, a ranged get and a head, and the marker. Nothing else of the reads is named.
         val check = code("backup/cloud/library/CopyCheck.kt")

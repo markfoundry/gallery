@@ -8,10 +8,11 @@ import com.markfoundry.sealedbucket.backup.cloud.CloudKeys
 import com.markfoundry.sealedbucket.backup.cloud.CloudRepo
 import com.markfoundry.sealedbucket.backup.cloud.CloudWhy
 import com.markfoundry.sealedbucket.backup.cloud.CoreLog
+import com.markfoundry.sealedbucket.backup.cloud.IndexView
 import com.markfoundry.sealedbucket.backup.cloud.Repository
 import com.markfoundry.sealedbucket.backup.cloud.S3Error
 import com.markfoundry.sealedbucket.backup.cloud.S3Head
-import com.markfoundry.sealedbucket.backup.cloud.Utf8
+import com.markfoundry.sealedbucket.backup.cloud.Segment2
 import java.io.IOException
 import java.io.InterruptedIOException
 import java.security.MessageDigest
@@ -160,6 +161,12 @@ class CopyCheck internal constructor(
     /** The entries of the wanted ids, by id, in listing order, from every segment read so far. */
     private val lines = HashMap<String, MutableList<CloudEntry>>()
 
+    /**
+     * The latest tombstone time of each wanted id, from every segment read so far (spec/CLOUD_DELETE.md section 3.3): an id whose tombstone is later
+     * than every one of its entries was deleted from the backup, and nothing here vouches for a copy of it.
+     */
+    private val tombstones = HashMap<String, Long>()
+
     /** Object path to what [verify] read back of it, for each it answered [BucketCopy.Whole] for. */
     private val readBacks = ConcurrentHashMap<String, ReadBackSeen>()
 
@@ -275,7 +282,7 @@ class CopyCheck internal constructor(
         var badLines = 0
         var newer = 0
         val fresh = names.distinctBy { it.first }.filter { (name, size) -> first || seen[name] != size }
-        val readNow = ArrayList<Triple<Int, List<Int>, List<CloudEntry>>>()
+        val readNow = ArrayList<Segment2>()
         for ((name, size) in fresh) {
             gate()
             val seg = segment(name, size)
@@ -283,18 +290,19 @@ class CopyCheck internal constructor(
                 unreadable++
                 continue
             }
-            badLines += seg.segment.malformed
+            badLines += seg.malformed
             newer += seg.newer
-            readNow += Triple(seg.segment.seq, seg.segment.replaces, seg.segment.entries)
+            readNow += seg
         }
-        for ((seq, replaces, _) in readNow) {
-            seqs += seq
-            for (n in replaces) if (n != seq) replaced += n
+        for (seg in readNow) {
+            seqs += seg.seq
+            for (n in seg.replaces) if (n != seg.seq) replaced += n
         }
-        for ((seq, _, entries) in readNow) {
-            // A segment another one replaces is not read for its entries (no compaction writes one yet).
-            if (seq in replaced) continue
-            for (e in entries) if (wanted == null || (OBJECT + e.id) in wanted) lines.getOrPut(e.id) { ArrayList(1) } += e
+        for (seg in readNow) {
+            // A segment another one replaces is not read for its entries or its tombstones (no compaction writes one yet).
+            if (seg.seq in replaced) continue
+            for (e in seg.entries) if (wanted == null || (OBJECT + e.id) in wanted) lines.getOrPut(e.id) { ArrayList(1) } += e
+            for (t in seg.tombstones) if (wanted == null || (OBJECT + t.id) in wanted) tombstones.merge(t.id, t.atMs, ::maxOf)
         }
         // Only now, with all of them in: a read cut short by a failure (above) marked none, so none is skipped next time.
         for ((name, size) in fresh) seen[name] = size
@@ -304,10 +312,8 @@ class CopyCheck internal constructor(
         return CopyCheckStats(names.size + strays, unreadable, gaps, badLines, newer, cut, strays, seqs.size - seqs.toSet().size)
     }
 
-    private class Read(val segment: CloudEntry.Companion.Segment, val newer: Int)
-
     /** One segment fetched now and opened: null when it is not there, not ours or does not open (unreadable). */
-    private fun segment(name: String, size: Long): Read? {
+    private fun segment(name: String, size: Long): Segment2? {
         if (size > SegmentCache.MAX_SEGMENT || CloudFormat.plainLength(CloudFormat.KIND_INDEX, size) < 0) return null
         val sealed = try {
             reader.reads.get(X + name, limit = SegmentCache.MAX_SEGMENT)
@@ -323,16 +329,20 @@ class CopyCheck internal constructor(
         } catch (_: InterruptedIOException) {
             throw Fault(CopyCheckWhy.CLOSED)
         }
-        val seg = CloudEntry.parseSegment(plain) ?: return null
-        val text = Utf8.strict(plain) ?: return null
-        // The parser skips a line of a newer format without a word: its lines, less the header, the entries and the damaged ones, are those.
-        val newer = CloudEntry.nonBlankLines(text).size - 1 - seg.entries.size - seg.malformed
-        if (newer < 0) return null
-        return Read(seg, newer)
+        // By the format 2 rules: a tombstone is read (it is neither damage nor a line this reader skips), and a line it cannot read is counted.
+        return IndexView.parseSegment(plain)
     }
 
-    /** The entry of [id] as version 1 merges it from every segment read so far, or null. */
-    private fun entryOf(id: String): CloudEntry? = lines[id]?.let(CloudEntry::merge)?.firstOrNull()
+    /**
+     * The entry of [id] as version 1 merges it from every segment read so far, or null: when no entry names it, and when a tombstone later than every
+     * one of its entries decides it (deleted from the backup; a tie goes to the entry). A deleted id has no entry here, so no copy of it is ever "whole".
+     */
+    private fun entryOf(id: String): CloudEntry? {
+        val same = lines[id] ?: return null
+        val deletedAt = tombstones[id]
+        if (deletedAt != null && deletedAt > same.maxOf { it.atMs }) return null
+        return CloudEntry.merge(same).firstOrNull()
+    }
 
     /** The id of an object path `o/<64 lower-case hex>`, or null. */
     private fun idOf(objectPath: String): String? =

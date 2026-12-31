@@ -154,4 +154,12 @@ class LedgerSqlTest {
         run(db, bind(LedgerSql.DELETE_REMOVED_KEY, "t", "new"))
         assertEquals(0, removed(db).size)
     }
+
+    @Test
+    fun nothingInTheAppReadsTheRemovedRowsAsBackedUpFiles() {
+        // The marks, the "Not backed up" chip, restore's matching and Free up space read the copied rows; the removed ones are asked for
+        // by the ledger's own classes alone (and by the package's backup run, which leaves those files out).
+        val asking = com.markfoundry.gallery.SourceScan.files().filter { Regex("""\b[lL]edger\.removed\(|SELECT_REMOVED""").containsMatchIn(com.markfoundry.gallery.SourceScan.code(it.second)) }.map { it.first }
+        assertEquals(listOf("backup/BackupEngine.kt", "backup/LedgerOnUse.kt", "backup/LedgerSql.kt", "backup/SqliteBackupLedger.kt"), asking.sorted())
+    }
 }
