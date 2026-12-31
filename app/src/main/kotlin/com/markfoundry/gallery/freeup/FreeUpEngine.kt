@@ -36,9 +36,10 @@ object FreeUpLimits {
 
     /**
      * A trash found after a request whose answer was not seen counts as that request's Allow when it happened within this long
-     * after the request was sent. Later, the Vault, JPG to HEIC or the user may have trashed the same bytes: it is taken as a
-     * dialog answered late only within [LATE_CLAIM_MS], with no other Trash request of this app sent since ([InAppTrash]) and the
-     * checked bytes read there ([FreeUpRules.mayBeLateAllow]).
+     * after the request was sent and no other Trash request of this app went out since ([FreeUpRules.noOtherTrashSince], [InAppTrash]:
+     * after a Deny, the Vault trashes the same bytes). Later, the Vault, JPG to HEIC or the user may have trashed the same bytes: it is
+     * taken as a dialog answered late only within [LATE_CLAIM_MS], with no other request since and the checked bytes read there
+     * ([FreeUpRules.mayBeLateAllow]).
      */
     const val LATE_ALLOW_MS = 10L * 60 * 1000
 

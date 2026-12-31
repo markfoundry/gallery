@@ -43,7 +43,7 @@ internal fun FreeUpRecord.item(): MediaItem = MediaItem(
  * so the move never sends what the confirm's words were not about. [inFull]: the
  * kept choices' "Check videos in full": a copy only spot-checked is then not enough ([FreeUpRules.isValid]) and stays for a new check.
  * [otherTrashAt]: when this app last sent another feature's Trash request ([InAppTrash.lastAt]); by default one just did, so the gate
- * takes nothing in Trash after the late Allow's window as ours ([FreeUpRules.mayBeLateAllow]).
+ * takes nothing of an earlier request in Trash as ours, in the late Allow's window or after it ([FreeUpRules.noOtherTrashSince]).
  */
 class FreeUpMover(
     private val store: FreeUpStore,

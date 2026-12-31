@@ -134,7 +134,7 @@ class SentTimes {
  * its [FreeUpRecord.sentAt] and batch kept, so a late Allow is still checked in Trash, here or at the gate, and never taken as
  * something else's. A row that is not there is only "gone" when the port can tell ([LocalPort.absenceIsGone]); else nothing changes.
  * [otherTrashAt]: when this app last sent a Trash request of another feature ([InAppTrash.lastAt]); by default one just did, so
- * nothing found in Trash after the late Allow's window is taken as ours ([FreeUpRules.mayBeLateAllow]).
+ * nothing of an earlier request found in Trash is taken as ours, in the late Allow's window or after it ([FreeUpRules.noOtherTrashSince]).
  */
 class FreeUpRecovery(
     private val store: FreeUpStore,

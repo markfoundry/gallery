@@ -173,8 +173,9 @@ data class FreeUpRecord(
     val ofBucket: Boolean get() = target.startsWith(FreeUpDestination.BUCKET_PREFIX)
 
     /**
-     * A Trash request was sent for it once: found in Trash in that request's window, its bytes there decide whether it is ours
-     * ([FreeUpRules.answers]); later only as [FreeUpRules.mayBeLateAllow] allows (within a day, no other Trash request of the app since).
+     * A Trash request was sent for it once: found in Trash in that request's window with no other Trash request of the app since, its
+     * bytes there decide whether it is ours ([FreeUpRules.answers], [FreeUpRules.noOtherTrashSince]); later only as
+     * [FreeUpRules.mayBeLateAllow] allows (within a day, no other request since).
      */
     val askedOnce: Boolean get() = sentAt > 0
 
