@@ -166,8 +166,9 @@ twice is damage, types are never coerced; the Rust strict reader is reused). Bla
 
 **A record line:** `{"k":"<kind>","s":"<subject>","f":"<field>","v":<value or null>,"at":<ms>}`, and `"z":<bytes>` on a `file` line.
 A line in a batch written by tidying (section 7) also carries `"dev"` and `"q"`, the device and `seq` of the batch it came from, so ties
-break as they did; a line without them takes its batch's. Such a batch's first line carries `"upto":{"<dev>":<seq>,...}`, the highest `seq`
-of each device it replaces, so that the numbers it took away are not reported as gaps.
+break as they did; a line without them takes its batch's. Such a batch's first line carries `"had":{"<dev>":[[<from>,<to>],...],...}`: for each device, the runs of `seq` of the batches it
+replaces, exactly those it read. A number inside a run is not a gap; **a number in no run and on no batch is still a gap and is still
+said**, so tidying never hides a batch that was already missing (a single highest number would).
 
 | `k` | Subject `s` | Fields `f` and their values |
 |---|---|---|
@@ -192,7 +193,9 @@ has a member of the wrong type, or has an `at` outside section 5.2 is damage: co
 - **The merge is a pure function of the set of batches and of the `LastModified` the bucket lists for each** (5.2): any order, any number
   of times, the same result. A batch uploaded twice changes nothing. It is **not** a function of the batches' bytes alone: see 5.2 on a
   bucket moved to another provider.
-- **A read that is not whole is not merged** (section 7): the merge is only ever applied to every batch the bucket lists.
+- **A read that is not whole is not applied** (section 7): a phone's own state only ever takes the merge of every batch the bucket
+  lists. The one merge of a part is tidying's (section 7): it is written back to the bucket as batches and **never applied to the
+  phone's state**.
 
 ### 5.2 `at` is bounded (B6)
 
@@ -311,37 +314,46 @@ rule would hold only when the rich phone goes first. Registers only the rich pho
   edit in between), under 3 years for one phone and under one for three. The first draft's "27 years" was the best case only.
 - **A cut read is not merged.** Past the limit a listing is cut, and merging part of the batches would drop edits and tombstones. So
   **a read whose health says `cut` applies nothing**: the phone keeps the state of its last whole read, keeps its own edits in the outbox
-  and on screen, and uploads nothing under `u/` until a read is whole again. The same holds for a listing that fails part way. An
+  and on screen, and uploads none of its outbox until a read is whole again. **The only thing it may write under `u/` meanwhile is
+  tidying's own batches** (below), which carry no edit of this phone. The same holds for a listing that fails part way. An
   unreadable or too long batch does not stop the merge: it is one writer's batch, the same for every phone, counted and said (section 12).
 - **Names in time order.** A writer names a batch with the upload time in the first 6 bytes (seconds by the bucket's clock, big-endian)
   and 10 random bytes. The provider already sees that time as `LastModified`, so the name tells it nothing new, and the listing is then in
-  upload order: what a cut leaves out is always the newest batches, the same on every phone, and **what a cut read does list is the
-  oldest batches, whole**. The vectors' names are not made this way and need not be: a reader takes any 32 hex characters.
+  upload order: a cut at the limit on batches leaves out the newest, the same on every phone, and what it lists is the oldest. **That
+  is not promised for every cut**: a page holding more than was asked for is read only in part, and a listing that ends without a token
+  ends early, so what was listed can have holes. Tidying does not need it to be otherwise (below). The vectors' names are not made this way and need not be: a reader takes any 32 hex characters.
 - **Tidying, and why a cut is never a dead end.** Tidying replaces the **oldest listed batches** with fewer batches that say the same.
   It needs no whole read, only the oldest part of the listing, which a cut read has. It works because the merge does not care how the
   batches are grouped: the last write of a register among the old batches, kept with its effective `at`, its `dev` and its `seq`, wins
   or loses against any newer batch exactly as before, and `gone` and `to` are set once. The order, each step safe to be killed after:
-  1. Read the oldest batches of the listing, up to the limit. One that does not open is left out, never erased, and stays counted.
-  2. Merge those alone, and write the result as ordinary batches: every winning record with its effective `at` and the `dev` and `seq`
-     it had, every `gone`, every `to`. They are **named with the time of the newest batch they replace**, so they sort where it did.
+  1. Read the oldest batches of the listing, up to the limit. **Left out, never erased, and still counted afterwards:** a batch that
+     does not open or is too long; a batch whose `ud` is above 1 (a newer build's: this one cannot say what it holds, so it may not
+     replace it); and a batch with any damaged line (rewriting it would wipe the count of its damage, and the line itself).
+  2. Merge those alone, and write the result as ordinary batches: for every register the winning line, with its effective `at` and the
+     `dev` and `seq` it had; every `gone`; every `to`. **A line of a kind or a field this build does not know is merged by the same
+     rule and written with every member it had, known or not** (section 4's promise holds through a tidy). They are **named with the
+     time of the newest batch they replace**, so they sort where it did.
   3. `HEAD` each new batch, then list again and find each one at its length.
   4. Only then erase, by name, exactly the batches read in step 1. Nothing else under `u/` is erased by this, ever: not a stray, not a
      batch that was not read, not one uploaded meanwhile.
 
-  Killed after 2 or 3: old and new both there, and the merge is the same (idempotent); the next tidy does it again. Two phones tidying
+  Any set of batches can be replaced by its own merge, so holes in what was listed do not make a tidy wrong; they only mean the next
+  listing may still be cut and another tidy follows. Killed after 2 or 3: old and new both there, and the merge is the same (idempotent); the next tidy does it again. Two phones tidying
   at once: two equal sets of new batches, the old ones erased once. A phone that had the erased batches cached merges the new ones to
   the same state. After a tidy of a cut bucket the next listing is whole, and reading, merging and uploading go on.
 - **When it runs.** By itself, in a backup run on the charger and an unmetered network, **once the listing holds 5,000 batches**, and at
-  once when a read is cut. With the doc's own heavy case (three phones, ten runs with an edit a day) that is about every six months. So
+  once when a read is cut **by the limit on batches**. A cut that lists fewer than 5,000 batches (strays, or a listing that did not
+  end as one does) starts no tidy: there is nothing for it to shrink, and it would run again at every backup for nothing. Such a read
+  is tried again once a day. With the doc's own heavy case (three phones, ten runs with an edit a day) that is about every six months. So
   tidying has to ship **with the first version that writes** (slice 3), not after it: a writer without it reaches a limit it cannot get
   back from. It is the first `DELETE` under `u/`, and format 2 allows exactly one caller of the erase request: that is decision 13, and
   the owner's yes to it is a condition of slice 3.
-- **A folder flooded with names that are not batches.** Strays count toward the 20,000 names, and the app never erases what it did not
-  write, so enough of them cut every read and tidying cannot help (it erases batches only). The Backup page then says so in words of its
-  own, with the count: "The backup's folder for tags and albums holds 20,000 files that are not this app's. Sync is paused." and offers
-  one action, **Remove those files**, behind a confirmation that names the folder and the count. It erases only keys under `u/` whose
-  name is not 32 lower-case hex characters, never a batch, and only on that tap. Whether the app may offer that erase at all is part of
-  decision 13; without it the message tells the user to remove them with the provider's own tools.
+- **A folder flooded with names that are not batches.** Strays count toward the 20,000 names, so enough of them cut every read, and
+  tidying cannot help (it erases batches only). **The app erases nothing there.** A name that is not 32 lower-case hex characters is
+  not this version's, but it may be a later version's: this build cannot tell a stranger's file from a newer build's, so the only
+  names it ever erases under `u/` are batches by its own rule that it has read and rewritten. The Backup page says so in words of its
+  own, with the count: "The backup's folder for tags and albums holds 20,000 files this version does not know. Sync is paused.", says
+  to update the app first, and failing that to remove them with the provider's own tools. No erase is offered.
 
 ## 8. Reading, and what a new phone restores
 
@@ -414,7 +426,7 @@ that has them.
 | The recovery code is lost | Nothing here helps: the user data is sealed with `M` like everything else |
 | A file changed by another app | Its records stay on the old bytes; the phone that had them keeps showing its own (section 3) |
 | More than 10,000 batches | The read is `cut` and **applies nothing**; the phone tidies the oldest batches (section 7), reads again, and goes on. Until then it keeps its last whole state and its outbox |
-| 20,000 names under `u/` that are not batches | Every read is `cut`; tidying cannot help; the Backup page says so and offers to remove them (section 7) |
+| 20,000 names under `u/` that are not batches | Every read is `cut`; no tidy is started; the Backup page says so; the app erases none of them (section 7) |
 | A batch's body is longer than the listing said and than a batch can be | That batch is counted too long; the others are merged (2.3) |
 | A page of the listing says more follow and gives no token | The read is `cut` (2.3) |
 
@@ -425,7 +437,7 @@ that has them.
 | 0 (built) | Section 2 | Kind 6 seals and opens in Kotlin, the oracle, Rust, JS, Swift; refusals; the limits; the vectors; the health types apart; the parsers differential; the proof of 2.4 |
 | 1 | Records and merge, no app: line verdicts, the merge, the `at` cap, `gone`, `to`, plaintext vectors in every port | The merge as a property test (any order, any duplication, one state); each of B2, B3, B6, B7 as a named case; `gone` meeting `to` in both uid orders and both read orders, an edit after a join surviving the root's delete, a void alias dropped before the target is chosen; tidying the oldest batches gives the state of the whole (a property test), killed at each step; a cut read applies nothing; a moved bucket (later `LastModified` on every batch) |
 | 2 | The phone's tables keyed by item (section 9), with the switch still absent | Each store through a move to the cloud and back; the prunes skip cloud-only rows |
-| 3 | The outbox, the writer, the reader, the cache | `PUT`, `HEAD`, clear, a kill at each step; the whole outbox in one run; no request when nothing waits; the fixed list of callers (6.1); tidying from 5,000 batches and on a cut read, its one erase caller held by a source scan, the offer to remove strays |
+| 3 | The outbox, the writer, the reader, the cache | `PUT`, `HEAD`, clear, a kill at each step; the whole outbox in one run; no request when nothing waits; the fixed list of callers (6.1); tidying from 5,000 batches and on a cut read, its one erase caller held by a source scan; a newer build's batch and a damaged one are never erased; unknown lines survive a tidy whole; no tidy on a cut by strays |
 | 4 | The switch, the preview, the Backup page's line | The drill of REBUILD_DRILL.md extended: `pm clear`, the code, and the stores hold what they held; a second install as a second phone |
 
 ## 14. For the owner to decide
@@ -446,7 +458,7 @@ Each with the recommended default. Slice 1 needs 3, 6, 7, 8, 9, 10 and the limit
 | 10 | Two phones that each made a tag with one name: joined automatically and for good | Yes: the phone's store cannot hold two tags of one name |
 | 11 | What a phone cleans up by itself (rows of files gone 30 days) is never sent as a delete; the backup keeps them | Yes |
 | 12 | After "Delete from backup" erases an item: keep its records (small, sealed), or write tombstones | Keep in the first version |
-| 13 | History: a limit of 10,000 batches; a cut read applies nothing; names in time order; **tidying of the oldest batches (rewrite, check, then erase exactly what was read), by itself from 5,000 batches**, which is the first `DELETE` under `u/`; and whether the app may offer to remove files under `u/` that are not its own | Yes to tidying, shipped with the first version that writes: without it the limit is a dead end. Yes to the offer, on an explicit tap only |
+| 13 | History: a limit of 10,000 batches; a cut read applies nothing; names in time order; **tidying of the oldest batches (rewrite, check, then erase exactly what was read), by itself from 5,000 batches**, which is the first `DELETE` under `u/`. Names under `u/` that are not batches are never erased by the app | Yes to tidying, shipped with the first version that writes: without it the limit is a dead end |
 | 14 | The switch is off by default with its own consent line; batches padded to 4 KiB | Off; pad |
 | 15 | Where trouble under `u/` is shown: a line of its own on the Backup page, never the library's "incomplete" warning, never a pause of the purge or Free up space | Yes |
 
@@ -472,3 +484,11 @@ Each with the recommended default. Slice 1 needs 3, 6, 7, 8, 9, 10 and the limit
 - Whether the provider's `LastModified` is as steady on every S3-compatible service as on B2 (5.2 leans on it).
 - The time to hash a large video at upload (decision 4) was not measured.
 - How the iPhone app resolves an item: by hash only, which is what section 3 asks for; not tried.
+
+## 17. Open follow-ups outside this design
+
+- **Other listings do not read `S3Client.Page.unfinished`** (on main, not changed here): the library's listing of `x/`, its check of
+  `o/` and `S3Client.listAll` take a page that says more follow and gives no token as the last page. With such a provider
+  `checkObjects` can answer `CHECKED` on a part of `o/`, and the cloud library screen can say "Nothing in the bucket yet" for a bucket
+  that is not empty. Only the read of `u/` treats it as a cut. To be fixed in those readers, with a test for each.
+- `sealed-bucket/vectors/README.md` still says the live check seals 7 objects in one older line; the line added with `userdata/` says 8.

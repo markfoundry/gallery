@@ -103,7 +103,8 @@ class UserDataInvisibleTest {
         rig.server.objects[at + "%032x".format(4)] = Stored(byteArrayOf(1, 2, 3), emptyMap())
         rig.server.objects[at + "%032x".format(5)] = Stored(ByteArray(2 * 1024 * 1024 + 500), emptyMap())
         rig.server.objects[at + "readme.txt"] = Stored(ByteArray(10), emptyMap())
-        rig.server.objects[at + "o/" + "ab".repeat(32)] = Stored(ByteArray(40), emptyMap())
+        // Shaped as an original and long enough to be read as one (its first 2,088 bytes), so a reader that took it for an object would ask for it.
+        rig.server.objects[at + "o/" + "ab".repeat(32)] = Stored(ByteArray(3_000), emptyMap())
     }
 
     @Test
