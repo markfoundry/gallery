@@ -8,7 +8,6 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.widget.Toast
-import androidx.activity.compose.LocalActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
@@ -50,7 +49,6 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -92,7 +90,6 @@ import com.markfoundry.gallery.backup.BackupWatchState
 import com.markfoundry.gallery.backup.BackupWorkState
 import com.markfoundry.gallery.backup.CloudAuto
 import com.markfoundry.gallery.backup.SafBackupTarget
-import com.markfoundry.gallery.backup.cloud.CloudSession
 import com.markfoundry.gallery.backup.selected.SelectedBackups
 import com.markfoundry.gallery.backup.selected.SelectedSet
 import com.markfoundry.gallery.backup.selected.SelectedText
@@ -146,10 +143,6 @@ import com.markfoundry.gallery.ui.settings.RowContent
 import com.markfoundry.gallery.ui.settings.RowSurface
 import com.markfoundry.gallery.ui.settings.SegmentedChoice
 import com.markfoundry.gallery.ui.settings.SettingSwitch
-import com.markfoundry.gallery.ui.vault.SensitiveClip
-import com.markfoundry.gallery.vault.android.VaultSecureWindow
-import androidx.compose.ui.window.DialogProperties
-import androidx.compose.ui.window.SecureFlagPolicy
 import com.markfoundry.gallery.ui.theme.GalleryShape
 import com.markfoundry.gallery.ui.theme.LocalMotion
 import com.markfoundry.gallery.ui.theme.Spacing
@@ -247,6 +240,9 @@ private fun BackupPage(
     var forgetLinks by rememberSaveable { mutableStateOf("") }
     var allowAsk by rememberSaveable { mutableStateOf(false) }
     var showCode by remember { mutableStateOf(false) }
+    // The recovery code's screens: the check of a typed copy, and which ask the screen-lock confirmation in flight is for. Never saved with the screen's state: a rebuilt screen opens nothing.
+    var checkCode by remember { mutableStateOf(false) }
+    var asked by remember { mutableStateOf<CodeAccess.Ask?>(null) }
     // "Saved copies" (docs/CLOUD_BACKUP.md 13.9): its sheet, its Clear's question, and a count read again after a change or a return to the screen.
     var savedSheet by remember { mutableStateOf(false) }
     var savedClearing by remember { mutableStateOf(false) }
@@ -287,7 +283,28 @@ private fun BackupPage(
             onFoldersAsked()
         }
     }
-    val lock = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { r -> if (r.resultCode == Activity.RESULT_OK) showCode = true }
+    val lock = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { r ->
+        val open = CodeAccess.onLockResult(asked, r.resultCode == Activity.RESULT_OK)
+        asked = null
+        when (open) {
+            CodeAccess.Ask.SHOW -> showCode = true
+            CodeAccess.Ask.CHECK -> checkCode = true
+            null -> Unit
+        }
+    }
+    // Showing the code, and checking a typed copy of it, both start here: the screen lock first. No screen lock: the code stays hidden, and a typed copy may still be checked.
+    fun askForCode(ask: CodeAccess.Ask) {
+        val prompt = if (ask == CodeAccess.Ask.SHOW) CloudText.LOCK_PROMPT_TEXT else RecoveryText.CHECK_PROMPT_TEXT
+        val intent = context.getSystemService(KeyguardManager::class.java)?.takeIf { it.isDeviceSecure }?.createConfirmDeviceCredentialIntent(CloudText.LOCK_PROMPT_TITLE, prompt)
+        when (CodeAccess.onAsk(ask, deviceSecure = intent != null)) {
+            CodeAccess.Next.ConfirmLock -> intent?.let {
+                asked = ask
+                lock.launch(it)
+            }
+            CodeAccess.Next.NeedsLock -> scope.launch { snackbar.showSnackbar(CloudText.NEEDS_LOCK) }
+            CodeAccess.Next.Type -> checkCode = true
+        }
+    }
     val overview by produceState<BackupOverview?>(null, items, config, work.active) {
         val list = items
         // The library changes in bursts (a camera roll syncing, a scan): wait for it to settle before planning the whole ledger.
@@ -438,6 +455,12 @@ private fun BackupPage(
                 if (truth.isNotEmpty()) {
                     item(key = "truth") {
                         Banner(text = truth.joinToString("\n"), icon = Icons.Outlined.Info, tone = BannerTone.NEUTRAL, modifier = Modifier.padding(top = Spacing.s))
+                    }
+                }
+                // A bucket whose recovery code was not checked yet: the code is the only way to its photos on a new phone.
+                if (CodeAccess.reminderShown(isCloud, keyRead, cloudState != null, cloud)) {
+                    item(key = "code-reminder") {
+                        RecoveryCodeCard(onCheck = { askForCode(CodeAccess.Ask.CHECK) }, modifier = Modifier.padding(top = Spacing.s))
                     }
                 }
                 if (overview?.heldByVault == true && !work.active) {
@@ -600,11 +623,7 @@ private fun BackupPage(
                             title = CloudText.SHOW_CODE_ROW,
                             summary = CloudText.SHOW_CODE_SUMMARY,
                             shape = segmentShape(5 + below, cloudRows),
-                            onClick = {
-                                val km = context.getSystemService(KeyguardManager::class.java)
-                                val intent = km?.takeIf { it.isDeviceSecure }?.createConfirmDeviceCredentialIntent(CloudText.LOCK_PROMPT_TITLE, CloudText.LOCK_PROMPT_TEXT)
-                                if (intent == null) scope.launch { snackbar.showSnackbar(CloudText.NEEDS_LOCK) } else lock.launch(intent)
-                            },
+                            onClick = { askForCode(CodeAccess.Ask.SHOW) },
                             icon = Icons.Outlined.Key,
                         )
                     }
@@ -755,6 +774,18 @@ private fun BackupPage(
         )
     }
     if (showCode) RecoveryCodeDialog(cloud, onDismiss = { showCode = false })
+    if (checkCode) {
+        CheckCodeDialog(
+            place = cloud.target,
+            onRight = {
+                checkCode = false
+                // Only a destination that is still this one takes it: the page may have been left on another bucket's setup meanwhile.
+                cloudState?.update { it.withCodeConfirmedFor(cloud.target) }
+                scope.launch { snackbar.showSnackbar(RecoveryText.CARD_CONFIRMED) }
+            },
+            onDismiss = { checkCode = false },
+        )
+    }
     if (savedSheet) {
         SavedCopiesSheet(
             // Off while a restore is on its card, as the library's: the restore reads the saved list.
@@ -863,50 +894,6 @@ private const val LIBRARY_ROWS = 3
 
 /** The rows of the bucket's group: the seven, and the Cloud library's under the Destination when it is shown. */
 private fun cloudRowCount(libraryRow: Boolean) = if (libraryRow) CLOUD_ROWS + LIBRARY_ROWS else CLOUD_ROWS
-
-/** The recovery code again, after the screen lock was confirmed: with the details a new phone needs. It is read from the sealed file only now and not kept. */
-@Composable
-private fun RecoveryCodeDialog(cloud: CloudConfig, onDismiss: () -> Unit) {
-    // The activity's window is protected (recent apps), and the dialog is a window of its own: it is secure too.
-    VaultSecureWindow()
-    val context = LocalContext.current
-    val activity = LocalActivity.current
-    // Only the code is wanted: the master key that comes with it is zeroed at once, and the code's own bytes go when the dialog does.
-    var unusable by remember { mutableStateOf(false) }
-    // Until the read ends nothing is said about the code: "not on this phone" is only for a read that found none.
-    var read by remember { mutableStateOf(false) }
-    val code by produceState<com.markfoundry.sealedbucket.backup.cloud.CloudCode?>(null) {
-        value = withContext(Dispatchers.IO) { CloudStores.secrets(context).load()?.let { saved -> saved.master.fill(0); saved.code } }
-        // No code read: lost, or a format layer that cannot read it (then it is still there, and the words say so).
-        if (value == null) unusable = withContext(Dispatchers.IO) { !CloudSession.phoneRepository(context).formatUsable() }
-        read = true
-    }
-    DisposableEffect(Unit) { onDispose { code?.wipe() } }
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(CloudText.SHOW_CODE_TITLE) },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(Spacing.s)) {
-                val c = code
-                if (c == null) {
-                    Text(
-                        when {
-                            !read -> "Opening the saved code."
-                            unusable -> CloudText.FORMAT_UNAVAILABLE_TITLE + ". " + CloudText.FORMAT_UNAVAILABLE_BODY
-                            else -> "The code is not on this phone any more. Use the copy you wrote down."
-                        },
-                    )
-                } else {
-                    Text(c.text, style = MaterialTheme.typography.titleMedium.copy(fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace))
-                    for ((name, value) in CloudText.detailLines(cloud)) Text("$name: $value", style = MaterialTheme.typography.bodySmall)
-                }
-            }
-        },
-        confirmButton = { TextButton(onClick = onDismiss) { Text("Done") } },
-        dismissButton = code?.let { c -> { TextButton(onClick = { SensitiveClip.copy(context, activity, "Recovery code", c.text) }) { Text("Copy") } } },
-        properties = DialogProperties(securePolicy = SecureFlagPolicy.SecureOn),
-    )
-}
 
 /** The names of the chosen folders that exist on this phone now. */
 private fun chosenNames(chosen: Set<String>, albums: List<Album>): List<String> {

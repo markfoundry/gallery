@@ -94,6 +94,13 @@ class CloudLibraryTextTest {
         assertTrue(CloudLibraryText.partialAndLost(3, 5, uk).startsWith("Part of the list cannot be read (3 parts)."))
         assertTrue(CloudLibraryText.partialAndLost(3, 5, uk).endsWith("Also, 5 items are missing in the bucket. They are marked and cannot be restored."))
         assertTrue(CloudLibraryText.partialAndLost(0, 5, uk).startsWith(CloudLibraryText.INCOMPLETE_LIST))
+        // The comparison with the bucket's own files (sealed-bucket/spec/LIBRARY_CHECK.md).
+        assertEquals("1 item in your bucket is not in the list yet. It is shown here, and the next backup adds it to the list.", CloudLibraryText.repairing(1, uk))
+        assertEquals("1,204 items in your bucket are not in the list yet. They are shown here, and the next backup adds them to the list.", CloudLibraryText.repairing(1204, uk))
+        assertEquals("1 item in your bucket is not shown here yet. It is not gone. Try again to read more.", CloudLibraryText.notShown(1, uk))
+        assertEquals("1 item in your bucket is not shown here yet. It is not gone. The next backups add it to the list.", CloudLibraryText.notShownForNow(1, uk))
+        assertEquals("Checking your library", CloudLibraryText.CHECKING_LIBRARY)
+        assertFalse("no total is claimed", CloudLibraryText.footerSoFar(31, 48_396_083, uk).contains("in the bucket"))
     }
 
     @Test

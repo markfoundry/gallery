@@ -54,6 +54,17 @@ class BucketBackupTarget(
     /** What the bucket holds by content ("Skip files already backed up", 13.14); null: off, every file is uploaded as before. */
     private val contents: ContentSource? = null,
     private val log: CoreLog = CoreLog.None,
+    /**
+     * When the cloud library last found files in the bucket that no index segment names (0: it found none): the check of the index against the
+     * bucket, which writes their entries, is then due in this run and does not wait for its seven days.
+     */
+    private val unlistedAt: () -> Long = { 0L },
+    /**
+     * Whether a file may be skipped as a copy of an object whose entry was made again from its block, after that object is read back and hashed
+     * ([readBack]). **Off**: such a file is uploaded under its own id and gets a full entry, as before. On saves the upload, and leaves the file
+     * held only by an entry marked rebuilt, which "Free up space" never vouches for (spec/LIBRARY_CHECK.md section 4).
+     */
+    private val readBackHolders: Boolean = false,
 ) : KeyedTarget {
     override val id: String = BackupTargetIds.cloud(destination.host, destination.bucket, destination.prefix)
 
@@ -262,7 +273,8 @@ class BucketBackupTarget(
         damagedSegments = state.damagedSegments()
         listing = null
         val last = state.reconciledAtMs()
-        if (last != 0L && now() - last in 0 until RECONCILE_EVERY_MS) return
+        // Not due yet, unless the library has since seen files the list does not name: their entries are written now, not in up to a week.
+        if (last != 0L && now() - last in 0 until RECONCILE_EVERY_MS && unlistedAt() <= last) return
         try {
             verifyRepository()
             reconcile()
@@ -292,11 +304,15 @@ class BucketBackupTarget(
         val from = state.adoptedUpTo()
         val todo = objects.keys.filter { it !in named && it > from && isObjectName(it) }.sorted()
         val batch = todo.take(adoptAtMost)
-        for (hex in batch) adopt(hex, objects.getValue(hex))
+        val adopted = batch.count { adopt(it, objects.getValue(it)) }
         lostIds.clear()
         lostIds += missing
-        // A segment that does not open also leaves a gap (its number is unknown), so the larger of the two is the damage, not their sum.
-        damagedSegments = maxOf(read.unreadable, read.gaps.size) + read.badLines
+        // Objects no entry names after this check: the ones left for the next run, and the ones looked at (now or before) and left alone.
+        val unnamed = objects.keys.count { it !in named && isObjectName(it) } - adopted
+        // A segment that does not open also leaves a gap (its number is unknown), so the larger of the two is the damage, not their sum. **It is damage
+        // only while a file may be missing from the list with it**: once every object the bucket holds has an entry (the list's own, or one made
+        // again from its block, now or by an earlier check), nothing is, and a gap that can never be filled is not said for ever.
+        damagedSegments = if (unnamed == 0) 0 else maxOf(read.unreadable, read.gaps.size) + read.badLines
         listing = objects
         replan = false
         // More objects than one run adopts: the check is not marked done, so the next run reads again and adopts the next ones (the index of the first is in a segment by then).
@@ -313,23 +329,29 @@ class BucketBackupTarget(
     private fun isObjectName(name: String): Boolean = CloudKeys.fromHex(name)?.size == CloudFormat.ID_BYTES
 
     /** An object of `o/` that no index entry names: its own metadata block says what it is (an object of someone else's, or one that does not open, is left alone). */
-    private fun adopt(hex: String, length: Long) {
-        val id = CloudKeys.fromHex(hex)?.takeIf { it.size == CloudFormat.ID_BYTES } ?: return
+    private fun adopt(hex: String, length: Long): Boolean {
+        val id = CloudKeys.fromHex(hex)?.takeIf { it.size == CloudFormat.ID_BYTES } ?: return false
         // Shorter than the header and the block: not an original of ours, and not worth a read.
-        if (length < CloudFormat.dataStart(CloudFormat.KIND_ORIGINAL)) return
-        val entry = metaOf(id, hex, length) ?: return
-        if (CloudFormat.objectLength(CloudFormat.KIND_ORIGINAL, entry.size) != length) return
+        if (length < CloudFormat.dataStart(CloudFormat.KIND_ORIGINAL)) return false
+        val entry = metaOf(id, hex, length) ?: return false
+        if (CloudFormat.objectLength(CloudFormat.KIND_ORIGINAL, entry.size) != length) return false
         // The block's own time and a mark: a full entry of this id, written by this or another phone, beats this one whatever the times (CloudEntry.merge).
         index.add(entry.copy(rebuilt = true))
+        return true
     }
 
     /** What the object's authenticated metadata block says (one ranged read of its first [CloudFormat.dataStart] bytes), or null when it is not there or does not open. */
     private fun metaOf(id: ByteArray, hex: String, total: Long): CloudEntry? {
         // The answer's total must be the object's own length (the listing named it): a head read that says another length is not about this object.
         val first = s3.firstBytes("o/$hex", CloudFormat.dataStart(CloudFormat.KIND_ORIGINAL), total) ?: return null
+        return metaOf(id, first)?.takeIf { it.id == hex }
+    }
+
+    /** The entry the block of [head] (an object's first [CloudFormat.dataStart] bytes) opens to under this phone's key, or null when it does not open. */
+    private fun metaOf(id: ByteArray, head: ByteArray): CloudEntry? {
         val master = keys.master()
         return try {
-            Utf8.strict(CloudFormat.openMeta(master, id, first))?.let(CloudEntry::fromJson)?.takeIf { it.id == hex }
+            Utf8.strict(CloudFormat.openMeta(master, id, head))?.let(CloudEntry::fromJson)
         } catch (_: CloudCryptoException) {
             null
         } finally {
@@ -410,6 +432,9 @@ class BucketBackupTarget(
         return byContent != null
     }
 
+    /** What this run read back from objects the index has no hash for ([readBack]): the SHA-256 of what each one holds. */
+    private val learned = java.util.concurrent.ConcurrentHashMap<String, String>()
+
     /**
      * An object of this run's uploads, or one the index names with these bytes, that is not lost and is whole now: the listing's length when the run has
      * one, else a `HEAD` of the exact length, as a commit asks of an upload before its row is written. A bucket that cannot be asked now answers none
@@ -427,10 +452,52 @@ class BucketBackupTarget(
                 val whole = guarded { listing?.let { it[hex] == expected } ?: (s3.head("o/$hex")?.length == expected) }
                 if (whole) return "o/$hex"
             }
+            // An entry with no hash (made again from an object's block, or written for a file found again) says nothing of its bytes. One of exactly
+            // this size may hold them: it is read back, checked chunk by chunk and hashed, which costs a download of the size of the upload it may
+            // save, and the list is told what it holds, so no run reads it again.
+            if (readBackHolders && size in 1..READ_BACK_MAX) {
+                for (hex in byContent?.unhashed(size).orEmpty().take(READ_BACK_TRIES)) {
+                    if (hex in lostIds || hex in written) continue
+                    val holds = learned[hex] ?: guarded { readBack(hex, size) }?.also { learned[hex] = it } ?: continue
+                    if (holds == sha256) return "o/$hex"
+                }
+            }
         } catch (e: IOException) {
             if (e is CloudFailure || e is InterruptedIOException) throw e
         }
         return null
+    }
+
+    /**
+     * The SHA-256 of what `o/<hex>` holds, when it is a whole original of ours of [size] bytes of content: its head, then every chunk in windows of
+     * [READ_BACK_CHUNKS], each opened under its own key and counter (a chunk that does not open, a cut object or an answer that is not the range asked
+     * ends it). The entry of its block goes into the journal again **with that hash** (still marked rebuilt: its name may be cut), so the merged
+     * list has the hash from now on. Null when the object is not there, is another length, or does not open.
+     */
+    private fun readBack(hex: String, size: Long): String? {
+        val id = CloudKeys.fromHex(hex)?.takeIf { it.size == CloudFormat.ID_BYTES } ?: return null
+        val total = CloudFormat.objectLength(CloudFormat.KIND_ORIGINAL, size)
+        val name = "o/$hex"
+        val head = s3.firstBytes(name, CloudFormat.dataStart(CloudFormat.KIND_ORIGINAL), total) ?: return null
+        val block = metaOf(id, head)?.takeIf { it.id == hex && it.size == size } ?: return null
+        val sha = MessageDigest.getInstance("SHA-256")
+        val step = READ_BACK_CHUNKS.toLong() * CloudFormat.chunkSize(CloudFormat.KIND_ORIGINAL)
+        try {
+            var at = 0L
+            while (at < size) {
+                val end = minOf(size, at + step) - 1
+                val plain = CloudRanged.read(keys, id, head, at, end) { from, to -> s3.getRanged(name, from, to) }
+                sha.update(plain)
+                plain.fill(0)
+                at = end + 1
+            }
+        } catch (_: CloudCryptoException) {
+            return null
+        }
+        val holds = CloudKeys.hex(sha.digest())
+        index.add(block.copy(rebuilt = true, sha256 = holds))
+        log.i("BucketBackupTarget", "readBack: an object the list had no hash for was read back and hashed")
+        return holds
     }
 
     private fun entryOf(source: BackupSource, hex: String, thumbnail: Boolean, sha256: String?) = CloudEntry(
@@ -681,6 +748,15 @@ class BucketBackupTarget(
         /** Failed attempts to abort one of this phone's own stale uploads, over as many runs, before the id is let go. */
         private const val ABORT_TRIES = 5
         const val RECONCILE_EVERY_MS = 7L * 24 * 60 * 60 * 1000
+
+        /** The biggest file whose possible copy with no hash is read back (256 MiB); a bigger one is uploaded as before. */
+        const val READ_BACK_MAX = 256L * 1024 * 1024
+
+        /** Objects of a file's size with no hash that are read back for it at most. */
+        private const val READ_BACK_TRIES = 2
+
+        /** Chunks (1 MiB each) asked for in one ranged read of a read-back: what it holds in memory at a time. */
+        private const val READ_BACK_CHUNKS = 2
         private const val MAX_ADOPTED = 500
 
         /** `max(8 MiB, ceil(length / 9000))`: stays under every provider's 10,000-part limit. */

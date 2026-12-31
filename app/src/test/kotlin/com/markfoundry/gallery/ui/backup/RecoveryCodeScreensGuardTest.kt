@@ -10,7 +10,8 @@ import org.junit.Test
 class RecoveryCodeScreensGuardTest {
     /** The text of the top-level function [function]: from its `fun` to the closing brace in the first column. */
     private fun body(file: String, function: String): String {
-        val text = SourceScan.code(SourceScan.files().first { it.first == file }.second)
+        // The scan's text has no newline at its end: a function that closes the file is found all the same.
+        val text = SourceScan.code(SourceScan.files().first { it.first == file }.second) + "\n"
         val start = text.indexOf("fun $function(")
         assertTrue("$function is not in $file", start >= 0)
         val end = text.indexOf("\n}\n", start)
@@ -26,15 +27,39 @@ class RecoveryCodeScreensGuardTest {
 
     @Test
     fun theRecoveryCodeDialogIsASecureWindowAndSoIsTheWindowOfItsOwn() {
-        val dialog = body("ui/backup/BackupEntry.kt", "RecoveryCodeDialog")
+        val dialog = body("ui/backup/RecoveryCodeDialog.kt", "RecoveryCodeDialog")
         assertTrue("the activity's window", dialog.contains("VaultSecureWindow()"))
         assertTrue("a dialog is a window of its own", dialog.contains("SecureFlagPolicy.SecureOn"))
     }
 
     @Test
-    fun theRecoveryCodeDialogZeroesTheMasterKeyItLoadsAndTheCodeWhenItGoes() {
-        val dialog = body("ui/backup/BackupEntry.kt", "RecoveryCodeDialog")
-        assertTrue("the master key that comes with the code is zeroed at once: $dialog", dialog.contains("saved.master.fill(0)"))
+    fun theDialogThatTakesATypedCopyIsASecureWindowToo() {
+        val dialog = body("ui/backup/RecoveryCodeCard.kt", "CheckCodeDialog")
+        assertTrue("the activity's window", dialog.contains("VaultSecureWindow()"))
+        assertTrue("the dialog's own window", dialog.contains("SecureFlagPolicy.SecureOn"))
+        assertFalse("what is typed is never saved with the screen's state: $dialog", dialog.contains("rememberSaveable"))
+    }
+
+    @Test
+    fun theScreensThatOpenAfterTheScreenLockCloseWhenTheAppLeavesTheFront() {
+        assertTrue(body("ui/backup/RecoveryCodeDialog.kt", "RecoveryCodeDialog").contains("CloseWhenAppLeaves(guard, onDismiss)"))
+        assertTrue(body("ui/backup/RecoveryCodeCard.kt", "CheckCodeDialog").contains("CloseWhenAppLeaves("))
+        val guard = SourceScan.code(SourceScan.files().first { it.first == "ui/backup/CodeViewGuard.kt" }.second)
+        assertTrue("the activity's stop and start, not a navigation entry's", guard.contains("LocalActivity.current as? LifecycleOwner") && guard.contains("Lifecycle.Event.ON_STOP") && guard.contains("Lifecycle.Event.ON_START"))
+    }
+
+    @Test
+    fun theNewCodeScreenOffersTheSheetAndTheReShowToo() {
+        assertTrue(body("ui/backup/CloudSetupPage.kt", "NewCodeStep").contains("RecoverySheetActions(code, config, guard = null)"))
+        assertTrue(body("ui/backup/RecoveryCodeDialog.kt", "RecoveryCodeDialog").contains("RecoverySheetActions(c, cloud, guard)"))
+    }
+
+    @Test
+    fun theRecoveryCodeDialogReadsTheCodeThroughTheOneReaderAndZeroesTheMasterKeyAndTheCodeWhenItGoes() {
+        val dialog = body("ui/backup/RecoveryCodeDialog.kt", "RecoveryCodeDialog")
+        assertTrue("the code is read by the reader that zeroes the master key that comes with it: $dialog", dialog.contains("SavedCode.read(context)"))
+        val reader = SourceScan.code(SourceScan.files().first { it.first == "backup/cloud/RecoveryProof.kt" }.second).substringAfter("fun read(")
+        assertTrue("the master key is zeroed at once: $reader", reader.contains("saved.master.fill(0)"))
         assertTrue("the code's bytes go with the dialog", dialog.contains("onDispose { code?.wipe() }"))
     }
 

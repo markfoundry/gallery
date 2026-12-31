@@ -152,6 +152,14 @@ class CloudSetupFlowTest {
     }
 
     @Test
+    fun aNewRepositoryIsKeptWithTheCodeCheckStillToDo() {
+        val pending = flow.newCode(flow.look(form(), consent = true) as CloudSetupFlow.Look.NewRepository)
+        val done = flow.finishNew(pending, pending.code.lastFour) as CloudSetupFlow.Finished.Done
+        assertFalse("typing the last four from the screen is not the check: the page asks again from the user's own copy", done.config.codeConfirmed)
+        assertFalse(kept.single().codeConfirmed)
+    }
+
+    @Test
     fun leavingBeforeTheConfirmationLeavesNothingInTheBucketOrOnThePhone() {
         val look = flow.look(form(), consent = true) as CloudSetupFlow.Look.NewRepository
         val pending = flow.newCode(look)
@@ -512,6 +520,21 @@ class CloudSetupFlowTest {
     }
 
     @Test
+    fun aKeyStoreThatFailsIsNeverBlamedOnSpaceAndAFullDiskIsNeverBlamedOnTheKeyStore() {
+        val look = flow.look(form(), consent = true) as CloudSetupFlow.Look.NewRepository
+        val pending = flow.newCode(look)
+        keystoreBroken = true
+        val r = flow.finishNew(pending, pending.code.lastFour) as CloudSetupFlow.Finished.Problem
+        assertEquals(CloudSetupFlow.KEY_STORE_FAILED, r)
+        assertFalse("freeing space does not mend a key store", "space" in r.body)
+        assertTrue(r.body, "Restarting the phone may help" in r.body)
+        assertFalse("a key that stays unreadable fails every setup: the words never promise that setting up again works", "set up again" in r.body)
+        assertTrue("the words for a disk that is full stay about space", "Free up some space" in CloudSetupFlow.COULD_NOT_KEEP.body)
+        assertEquals(CloudSetupFlow.COULD_NOT_KEEP, CloudSetupFlow.couldNotKeep(java.io.IOException("could not save the secrets")))
+        assertEquals(CloudSetupFlow.KEY_STORE_FAILED, CloudSetupFlow.couldNotKeep(java.io.IOException("could not seal", java.security.KeyStoreException("unreadable"))))
+    }
+
+    @Test
     fun aSetupThatIsLeftBeforeItKeepsAnythingNeverEndsTheUsersBackup() {
         val look = flow.look(form(), consent = true) as CloudSetupFlow.Look.NewRepository
         val pending = flow.newCode(look)
@@ -653,6 +676,14 @@ class CloudSetupFlowTest {
         assertTrue(done.config.allowed)
         assertArrayEquals(rig.master, secrets.load()!!.master)
         assertTrue("an existing backup is not written to", writes().isEmpty())
+    }
+
+    @Test
+    fun anExistingBackupOpenedByItsWholeCodeIsKeptWithTheCodeCheckDone() {
+        rig.writeRepo()
+        val done = flow.finishExisting(flow.look(form(), consent = true) as CloudSetupFlow.Look.ExistingRepository, rig.code.text) as CloudSetupFlow.Finished.Done
+        assertTrue("the user just typed all of the code", done.config.codeConfirmed)
+        assertTrue(kept.single().codeConfirmed)
     }
 
     @Test

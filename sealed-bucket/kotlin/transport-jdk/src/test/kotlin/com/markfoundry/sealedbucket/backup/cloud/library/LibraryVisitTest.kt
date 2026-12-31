@@ -79,7 +79,9 @@ class LibraryVisitTest {
         val end = System.currentTimeMillis() + ms
         while (true) {
             val s = library.state.value
-            if (s !is LibraryState.Idle && s !is LibraryState.Reading && s !== after) return s
+            // A list that is shown while the bucket's objects are still compared with it ("Checking your library") has not settled yet.
+            val comparing = s is LibraryState.Ready && s.health.objects == ObjectsCheck.CHECKING
+            if (s !is LibraryState.Idle && s !is LibraryState.Reading && !comparing && s !== after) return s
             if (System.currentTimeMillis() > end) fail("the visit did not settle: ${s.javaClass.simpleName}")
             Thread.sleep(10)
         }
@@ -189,6 +191,84 @@ class LibraryVisitTest {
     }
 
     @Test
+    fun aVisitShowsTheListAtOnceSaysItIsCheckingAndThenAddsTheFilesTheListDoesNotName() {
+        fill()
+        // Two files a run uploaded and never listed (it was killed before it stored a segment).
+        val unlisted = (101..102).map { rig.putObject(LibraryKit.entry(it, sha = null)) }
+        val library = LibraryVisit(Parts())
+        library.screenStarted()
+        val atObjects = CopyOnWriteArrayList<LibraryState>()
+        rig.server.onRequest = { r -> if (r.method == "GET" && r.key.isEmpty() && r.param("prefix") == "o%2F") atObjects += library.state.value }
+        library.read(scope(), allowMetered = false)
+        val s = ready(settled(library))
+        // While the bucket's objects were listed the grid was already there, and said so.
+        val during = ready(atObjects.single())
+        assertEquals("the list's own rows show before the look at the objects", 9, during.rows.size)
+        assertEquals(ObjectsCheck.CHECKING, during.health.objects)
+        assertFalse("never complete while the look goes on", during.health.complete)
+        assertEquals(11, s.rows.size)
+        assertTrue(unlisted.all { s.rows.indexOf(it) >= 0 })
+        assertEquals(LibraryHealth(objects = ObjectsCheck.CHECKED, unlisted = 2), s.health)
+        assertEquals("IMG_101.jpg", runBlocking { library.details(unlisted[0]) }!!.name)
+        assertEquals("browse writes nothing, ever", emptyList<Any>(), writes())
+    }
+
+    @Test
+    fun aComparisonTheScreenStopCutShortIsStartedAgainWhenTheScreenComesBackAtOnce() {
+        fill()
+        rig.putObject(LibraryKit.entry(101, sha = null))
+        fun objectLists() = rig.server.requests.count { it.method == "GET" && it.key.isEmpty() && it.param("prefix") == "o%2F" }
+        // The comparison is slow: the list is on the screen, "Checking your library", when the viewer opens over it and the app is left.
+        rig.server.inject(1, com.markfoundry.sealedbucket.net.FakeS3Server.Fault.Slow(4_000)) { it.method == "GET" && it.key.isEmpty() && it.param("prefix") == "o%2F" }
+        val library = LibraryVisit(Parts())
+        library.screenStarted()
+        library.read(scope(), allowMetered = false)
+        val end = System.currentTimeMillis() + 10_000
+        while (objectLists() == 0) {
+            if (System.currentTimeMillis() > end) fail("the comparison did not start")
+            Thread.sleep(10)
+        }
+        assertEquals(ObjectsCheck.CHECKING, ready(library.state.value).health.objects)
+        library.screenStopped()
+        // Back within the minute: nothing compares any more, so "Checking" must not count as a list that was just checked.
+        library.screenStarted()
+        var s = library.state.value
+        val until = System.currentTimeMillis() + 12_000
+        while (System.currentTimeMillis() < until) {
+            library.read(scope(), allowMetered = false)
+            Thread.sleep(200)
+            s = library.state.value
+            if (s is LibraryState.Ready && s.health.objects != ObjectsCheck.CHECKING) break
+        }
+        assertEquals("the comparison ran again and ended", LibraryHealth(objects = ObjectsCheck.CHECKED, unlisted = 1), ready(s).health)
+        assertEquals(10, ready(s).rows.size)
+        assertTrue("the bucket's objects were listed again", objectLists() >= 2)
+    }
+
+    @Test
+    fun aLookThatCouldNotBeFinishedIsNotCompleteAndTryAgainAsksAgainAtOnce() {
+        fill()
+        rig.putObject(LibraryKit.entry(101, sha = null))
+        var broken = true
+        rig.server.inject(100, com.markfoundry.sealedbucket.net.FakeS3Server.Fault.Status(503)) { broken && it.method == "GET" && it.key.isEmpty() && it.param("prefix") == "o%2F" }
+        var clock = 1_000_000L
+        val library = LibraryVisit(Parts()) { clock }
+        library.screenStarted()
+        library.read(scope(), allowMetered = false)
+        val partial = ready(settled(library))
+        assertEquals(ObjectsCheck.PARTIAL, partial.health.objects)
+        assertFalse(partial.health.complete)
+        assertEquals(9, partial.rows.size)
+        // Try again a moment later: a whole list would not be listed again so soon, this one is.
+        broken = false
+        clock += 1_000
+        library.read(scope(), allowMetered = false)
+        val whole = ready(settled(library, after = partial))
+        assertTrue(whole.health.complete)
+        assertEquals(10, whole.rows.size)
+    }
+
+    @Test
     fun aSecondVisitShowsTheSavedListAtOnceThenChecksTheBucket() {
         fill()
         val parts = Parts()
@@ -201,7 +281,7 @@ class LibraryVisitTest {
         val second = LibraryVisit(parts)
         second.screenStarted()
         val seenAtListing = CopyOnWriteArrayList<LibraryState>()
-        rig.server.onRequest = { r -> if (r.method == "GET" && r.key.isEmpty() && r.param("list-type") == "2") seenAtListing += second.state.value }
+        rig.server.onRequest = { r -> if (r.method == "GET" && r.key.isEmpty() && r.param("list-type") == "2" && r.param("prefix") == "x%2F") seenAtListing += second.state.value }
         second.read(scope(), allowMetered = false)
         val s = ready(settled(second))
         val checking = seenAtListing.single() as LibraryState.Reading
@@ -401,15 +481,17 @@ class LibraryVisitTest {
         library.screenStarted()
         library.read(scope(), allowMetered = false)
         ready(settled(library))
-        val lists = LibraryBucket.lists(rig).size
+        // A visit lists the segments once and the objects once (to compare them with the list).
+        fun lists(prefix: String) = LibraryBucket.lists(rig).count { it.param("prefix") == prefix }
+        assertEquals(1 to 1, lists("x%2F") to lists("o%2F"))
         library.read(scope(), allowMetered = false)
         Thread.sleep(200)
-        assertEquals(lists, LibraryBucket.lists(rig).size)
+        assertEquals(1 to 1, lists("x%2F") to lists("o%2F"))
         clock += LibraryVisit.RECHECK_MS + 1
         library.read(scope(), allowMetered = false)
         val end = System.currentTimeMillis() + 10_000
-        while (LibraryBucket.lists(rig).size == lists && System.currentTimeMillis() < end) Thread.sleep(10)
-        assertEquals(lists + 1, LibraryBucket.lists(rig).size)
+        while (lists("o%2F") == 1 && System.currentTimeMillis() < end) Thread.sleep(10)
+        assertEquals(2 to 2, lists("x%2F") to lists("o%2F"))
     }
 
     @Test

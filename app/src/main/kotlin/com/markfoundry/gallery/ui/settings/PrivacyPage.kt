@@ -218,6 +218,7 @@ fun readOnDevice(context: Context): OnDevice {
         PrivacyReport.Folder.NO_BACKUP -> context.noBackupFilesDir
         PrivacyReport.Folder.DATABASES -> context.getDatabasePath("x").parentFile ?: context.filesDir
         PrivacyReport.Folder.CACHE -> context.cacheDir
+        PrivacyReport.Folder.SHARED_PREFS -> File(context.dataDir, "shared_prefs")
         // Without shared storage the log is in files/logs (listed there too); the cache has no "logs", so this counts nothing twice.
         PrivacyReport.Folder.EXTERNAL_FILES -> context.getExternalFilesDir(null) ?: context.cacheDir
     }

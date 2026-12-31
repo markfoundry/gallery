@@ -465,6 +465,8 @@ private fun NewCodeStep(code: CloudCode, config: CloudConfig, message: String?, 
             Text("$name: $value", style = MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily.Monospace), color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
+    // The sheet with the code and these details, saved or printed where the user chooses: the code is on this screen already, so nothing new is shown.
+    RecoverySheetActions(code, config, guard = null)
     Text(CloudText.CONFIRM_LAST_FOUR, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(top = Spacing.s))
     OutlinedTextField(
         value = typed,

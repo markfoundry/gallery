@@ -29,7 +29,7 @@ This page matches what the app shows under **Settings > Privacy**. That page rea
 
 ## What Photos keeps on your phone
 
-All of it is in the app's private storage, which other apps cannot read. Android's backup and device-to-device transfer are turned off for every part of it. The folders are the app's own: `files`, `no_backup`, `databases` and `cache`, and, for the log file only, `external`, the app's own folder on shared storage (`Android/data/<package>/files`): other apps cannot read it either, but a computer can, over USB or `adb`.
+All of it is in the app's private storage, which other apps cannot read. Android's backup and device-to-device transfer are turned off for every part of it. The folders are the app's own: `files`, `no_backup`, `databases`, `cache` and `shared_prefs`, and, for the log file only, `external`, the app's own folder on shared storage (`Android/data/<package>/files`): other apps cannot read it either, but a computer can, over USB or `adb`.
 
 **Indexes**
 
@@ -37,6 +37,7 @@ All of it is in the app's private storage, which other apps cannot read. Android
 |---|---|---|
 | `library-index.db` | no_backup | A copy of Android's photo list for a quick start: names, folders, sizes, dates |
 | `cleanup_index.db` | databases | Fingerprints (hashes) of photos, to find duplicates, similar shots and blur |
+| `profileInstalled` | files | A note from Android's profile installer that this app's start-up profile was installed, so it starts faster. Nothing about a photo |
 | `stats-index.db` | no_backup | Camera make, model and lens read from each photo, for Stats |
 | `stats-cache.json` | no_backup | The last Stats numbers: counts by year and day, folders, formats and cameras |
 | `places/locations.bin` | files | Where photos were taken, read from the photos, for Trips |
@@ -61,6 +62,7 @@ All of it is in the app's private storage, which other apps cannot read. Android
 | `search_prefs.json` | files | Notes you closed in Search |
 | `memories.json` | files | Memories you hid and their covers |
 | `onboarding.json` | files | Whether photo access was refused before |
+| `grid_hints.xml` | shared_prefs | Two one-time hints: whether the scroller's tip was shown, and whether you said no to Lift subject. Nothing about a photo. It may have a `.bak` copy while it is rewritten |
 | `drives.json` | files | The drives and folders you added under Utilities > Drives and folders: the address Android gave Photos, a name and the date |
 | `backup.json` | files | Where your backup goes, which folders it takes, how it arranges them, and whether it starts when you open the app |
 
@@ -70,12 +72,12 @@ Each of these may also have a `.tmp` copy while it is saved, and, for the tags d
 
 | File | Folder | What it holds |
 |---|---|---|
-| `cloud.json` | files | Where the cloud backup goes (endpoint, region, bucket, folder), which bucket you allowed, the charging rule, whether it backs up automatically and how much room the cloud library's saved copies may take. No key and no code |
+| `cloud.json` | files | Where the cloud backup goes (endpoint, region, bucket, folder), which bucket you allowed, the charging rule, whether it backs up automatically, how much room the cloud library's saved copies may take and whether you checked your copy of the recovery code (a yes or no). No key and no code |
 | `backup-watch.json` | files | What the backup remembers so it does not repeat itself: when it last told you of each kind of pause or failure, when it last started by itself, when you last stopped it, when Android last cut it short, since when files wait and when one was last copied, how often it failed in a row, and for large files that could not finish in the background their numbers in the library, how often each was cut and the size it learnt from them. Times, counts and numbers only |
 | `cloud-secrets.bin` | no_backup | The backup's key ID, application key, recovery code and the master key that opens the backed-up files, sealed with a key held in the Android Keystore |
 | `cloud-index.journal` | no_backup | Entries of files just sent that are not in the bucket's encrypted list yet, each one encrypted |
 | `cloud-state.json` | no_backup | The backup's bookkeeping: unfinished uploads, when its list was last checked against the bucket, files found missing, the next list number. Nothing secret |
-| `cloud-library` | no_backup | The backup's list as last read from the bucket, each part still encrypted as it came, so the cloud library opens without reading it all again. Gone with Clear saved copies and Stop using this bucket |
+| `cloud-library` | no_backup | The backup's list as last read from the bucket, each part still encrypted as it came, so the cloud library opens without reading it all again. With it, still encrypted too, the short records of files the bucket holds that its list does not name yet. Gone with Clear saved copies and Stop using this bucket |
 | `cloud-restore.json` | no_backup | A restore, from the tap until you clear its card (it stays after the restore ends, for that card and Try again): which backed-up files (by their encrypted id, never a name), how far each is, and the hidden file each one is written into |
 | `cloud-thumbs` | cache | Thumbnails seen in the cloud library, still encrypted as they came from the bucket, at most 256 MB, those of the last week's photos the last to go (a note beside them says which those are and when they were taken). Gone with Clear saved copies and Stop using this bucket |
 | `cloud-media` | cache | Saved copies of the photos and videos you open from the cloud library, still encrypted as they came from the bucket (never decrypted on the phone's storage), so they open again without downloading, offline too: each goes by the next time you open the app once 24 hours have passed since you last opened it (7 days for photos and videos taken in the last week), at most the size you choose (2 GB unless you change it) in all and never so much that the phone has less than 1 GB free; a note beside them says when each was taken and last opened. Gone with Clear saved copies and Stop using this bucket |
@@ -227,6 +229,7 @@ A few more things the app does to keep data in place:
 - **Sharing removes location** from the shared copy by default (Settings > Delete and share).
 - **Scan and backup notifications show counts only**, never a name or a face.
 - **The Vault recovery code** is cleared from the clipboard a minute after you copy it. Your keyboard app may keep its own copy.
+- **The cloud backup's recovery code** shows in Photos only on screens that Android keeps out of screenshots and the recent-apps list, and after your screen lock when you ask to see it again. Copy clears it from the clipboard a minute later, and it is never written to a log or a notification. If you choose Print, Android's own print screen shows the sheet, and Photos cannot keep that screen out of screenshots.
 - **Screenshots of the Vault** come out black.
 
 ## Drives and backup
@@ -241,6 +244,7 @@ A few more things the app does to keep data in place:
 
 - **Smart search model files.** Photos downloads them after you say yes (above), or you pick them yourself with Android's file picker, which gives Photos access to only those files or that folder. Either way Photos keeps them in its own storage, checks each file's size and SHA-256, and deletes any wrong or partial file. Remove them under Settings > Smart search > Remove model files, or Settings > Privacy > Downloaded models.
 - **Vault export files.** You choose where they go. They are encrypted and open only with your recovery code or the passphrase you set. They sit outside the app's storage, so uninstalling Photos does not remove them.
+- **Recovery sheet.** From the cloud backup's recovery code (where it is first shown, and again after your screen lock) you can choose Save as a file or Print. The sheet holds the code and where the backup is (endpoint, region, bucket and folder), never your bucket's key. It goes only where you choose, through Android's file picker or print screen. Photos keeps no copy and never sends it to the bucket. Anyone who has the sheet and a key for your bucket can open the backup, and a cloud drive keeps a copy on someone else's computer.
 - **Settings backup files.** You choose where they go. They hold your look, theme, grid, viewer and delete options, never photos.
 
 ## How to erase it

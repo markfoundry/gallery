@@ -77,6 +77,8 @@ object CoreKit {
     const val MAX_LISTED = LibraryIndex.MAX_LISTED
     const val MAX_LIST_PAGES = LibraryIndex.MAX_LIST_PAGES
     const val MAX_TOKEN = LibraryIndex.MAX_TOKEN
+    const val MAX_OBJECT_PAGES = LibraryIndex.MAX_OBJECT_PAGES
+    const val MAX_UNLISTED = LibraryIndex.MAX_UNLISTED
 
     /** [LibraryIndex.segmentsParsed]: the segments [index] has parsed so far (a look-up opens each one once). */
     fun segmentsParsed(index: LibraryIndex): Int = index.segmentsParsed
