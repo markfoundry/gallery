@@ -15,7 +15,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.DataObject
+import androidx.compose.material.icons.outlined.Memory
 import androidx.compose.material.icons.outlined.ImageSearch
 import androidx.compose.material.icons.outlined.Storage
 import androidx.compose.material3.Button
@@ -36,10 +36,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -50,6 +52,7 @@ import com.markfoundry.gallery.ml.ModelCatalog
 import com.markfoundry.gallery.ml.ModelUi
 import com.markfoundry.gallery.ml.smart.ModelPhase
 import com.markfoundry.gallery.ml.smart.SmartLibrary
+import com.markfoundry.gallery.ml.smart.SmartModelFiles
 import com.markfoundry.gallery.ml.smart.SmartProgress
 import com.markfoundry.gallery.ml.smart.SmartRuntime
 import com.markfoundry.gallery.perf.rememberScanStatusLine
@@ -138,15 +141,32 @@ fun SmartSearchSync(settings: AppSettings, ui: SmartUi) {
 @Composable
 fun SmartAboutCard(ctx: PageContext, shape: Shape, flash: Boolean) {
     val photos = ctx.smartLibrary?.let { lib -> lib.items.count { it.isVideo || it.mime.startsWith("image/") } } ?: 0
+    FeatureAboutCard(
+        Icons.Outlined.ImageSearch, "Find photos by what is in them", SmartSearchText.LEAD,
+        more = listOf(SmartSearchText.about(photos), SmartSearchText.PRIVACY, SmartSearchText.ENGLISH), shape = shape, flash = flash,
+    )
+}
+
+/**
+ * The card at the top of a feature's page: its promise in two sentences ([lead]), and "How it works" for the rest ([more], the
+ * paragraphs the card used to stack), in a sheet.
+ */
+@Composable
+internal fun FeatureAboutCard(icon: ImageVector, title: String, lead: String, more: List<String>, shape: Shape, flash: Boolean) {
+    var details by rememberSaveable { mutableStateOf(false) }
     RowSurface(shape, highlight = flash) {
-        Row(Modifier.padding(Spacing.m), horizontalArrangement = Arrangement.spacedBy(Spacing.sm)) {
-            IconWell(Icons.Outlined.ImageSearch)
-            Column(verticalArrangement = Arrangement.spacedBy(Spacing.s)) {
-                Text("Find photos by what is in them", style = MaterialTheme.typography.titleMedium)
-                for (line in listOf(SmartSearchText.about(photos), SmartSearchText.PRIVACY, SmartSearchText.ENGLISH)) {
-                    Text(line, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
+        Row(Modifier.padding(start = Spacing.m, top = Spacing.m, end = Spacing.m, bottom = Spacing.xs), horizontalArrangement = Arrangement.spacedBy(Spacing.sm)) {
+            IconWell(icon)
+            Column {
+                Text(title, style = MaterialTheme.typography.titleMedium, modifier = Modifier.semantics { heading() })
+                Text(lead, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = Spacing.xs))
+                DetailsLink(SmartSearchText.HOW_IT_WORKS) { details = true }
             }
+        }
+    }
+    if (details) {
+        DetailsSheet(title, onDismiss = { details = false }) {
+            for (line in more) Text(line, style = MaterialTheme.typography.bodyMedium)
         }
     }
 }
@@ -177,15 +197,21 @@ fun SmartModelsRow(ctx: PageContext, shape: Shape, flash: Boolean) {
     val files = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
         if (uris.isNotEmpty()) runtime.install { documentSources(context, uris) }
     }
+    var folderFiles by rememberSaveable { mutableStateOf(false) }
+    val line = if (fetching) ModelsText.stateLine(download, ModelCatalog.CLIP, installed, locale, sizes.partial) else SmartSearchText.modelsLine(m, installed, locale)
     RowSurface(shape, highlight = flash) {
+        // The state sits under the title, not beside it: beside it the line had half the width and file names broke mid-word.
         RowContent(
             "Model files",
-            if (fetching) ModelsText.stateLine(download, ModelCatalog.CLIP, installed, locale, sizes.partial) else SmartSearchText.modelsLine(m, installed, locale),
-            icon = Icons.Outlined.DataObject,
+            null,
+            icon = Icons.Outlined.Memory,
             alignTop = true,
-        ) {
-            RollingText(SmartSearchText.modelState(m), MaterialTheme.typography.labelLarge, MaterialTheme.colorScheme.onSurfaceVariant)
-        }
+            below = {
+                RollingText(SmartSearchText.modelState(m), MaterialTheme.typography.labelLarge, MaterialTheme.colorScheme.primary)
+                Text(line, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                if (m.phase == ModelPhase.NOT_INSTALLED && !fetching) DetailsLink(SmartSearchText.FOLDER_LINK) { folderFiles = true }
+            },
+        )
         AnimatedVisibility(
             m.phase == ModelPhase.INSTALLING,
             enter = expandVertically(motion.spatial()) + fadeIn(motion.effects()),
@@ -207,7 +233,9 @@ fun SmartModelsRow(ctx: PageContext, shape: Shape, flash: Boolean) {
                 if (m.phase == ModelPhase.INSTALLING) {
                     OutlinedButton(onClick = runtime::cancelInstall) { Text(dotCase("Cancel")) }
                 } else {
-                    TextButton(onClick = { confirmRemove = true }) { Text(dotCase("Remove model files")) }
+                    TextButton(onClick = { confirmRemove = true }, colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error)) {
+                        Text(dotCase("Remove model files"))
+                    }
                 }
             }
             // Not installed: Download, then the two ways to add files you already have (not while a download is running).
@@ -217,6 +245,13 @@ fun SmartModelsRow(ctx: PageContext, shape: Shape, flash: Boolean) {
                     OutlinedButton(onClick = { files.launch(arrayOf("*/*")) }) { Text(dotCase("Choose files")) }
                 }
             }
+        }
+    }
+    if (folderFiles) {
+        DetailsSheet(SmartSearchText.FOLDER_LINK, onDismiss = { folderFiles = false }) {
+            Text(SmartSearchText.FOLDER_INTRO, style = MaterialTheme.typography.bodyMedium)
+            // One name a line, so none breaks in the middle.
+            for (file in SmartModelFiles.ALL) Text(file.name, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
     if (confirmRemove) {
@@ -300,7 +335,11 @@ fun SmartIndexRow(ctx: PageContext, shape: Shape, flash: Boolean) {
                 SmartAction.PAUSE -> OutlinedButton(onClick = { scope.launch(Dispatchers.IO) { SmartScheduler.pause(context) } }) { Text(dotCase("Pause")) }
                 SmartAction.NONE -> Unit
             }
-            if (index.bytes > 0 || index.newer) TextButton(onClick = { confirmDelete = true }) { Text(dotCase("Delete the index")) }
+            if (index.bytes > 0 || index.newer) {
+                TextButton(onClick = { confirmDelete = true }, colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error)) {
+                    Text(dotCase("Delete the index"))
+                }
+            }
         }
     }
     if (confirmDelete) {

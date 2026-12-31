@@ -21,7 +21,8 @@ enum class Page(val key: String, val title: String) {
     /** Live Text (12-25): copy text from a photo, and search the text in photos. Reached as `settings/livetext`. */
     LIVE_TEXT("livetext", "Live Text"),
     VAULT("vault", "Vault"),
-    BACKUP("backup", "Back up settings"),
+    /** The settings file: save, restore, reset. Not "Back up settings": the photo backup is the row called Backup. */
+    BACKUP("backup", "Settings file"),
     ABOUT("about", "About"),
     /** Reached from About: every library inside the app and its licence in full. */
     LICENCES("licences", "Licences");
@@ -696,7 +697,7 @@ object SettingsRegistry {
         { it.peopleEnabled }, { s, v -> s.copy(peopleEnabled = v) }, hidden,
     )
     val vaultLockAfter = ChoiceSetting(
-        "vaultLockAfterSec", "Lock the Vault", "When the Vault locks again after you leave it", Page.VAULT, false,
+        "vaultLockAfterSec", "Auto-lock", "When the Vault locks again after you leave it", Page.VAULT, false,
         listOf("vault", "lock", "timeout", "private", "pin"),
         listOf(Option(0, "Immediately"), Option(30, "After 30 seconds"), Option(60, "After 1 minute"), Option(300, "After 5 minutes")),
         { it.vaultLockAfterSec }, { s, v -> s.copy(vaultLockAfterSec = v) }, hidden,
@@ -788,7 +789,7 @@ object SettingsRegistry {
         )
         val backup = CardEntry(
             "backup", "Save or restore a settings file", "Look, theme, grid, viewer and delete options. Never photos", Page.BACKUP,
-            listOf("backup", "restore", "export", "import", "file", "json", "save", "load", "transfer", "new phone"),
+            listOf("backup", "back up settings", "settings file", "restore", "export", "import", "file", "json", "save", "load", "transfer", "new phone"),
         )
         val resetAll = CardEntry(
             "resetAll", "Reset all settings", "Back to how the app came", Page.BACKUP,

@@ -51,6 +51,7 @@ import com.markfoundry.gallery.ui.components.ToolbarAction
 import com.markfoundry.gallery.ui.components.dotSegmentOutline
 import com.markfoundry.gallery.ui.components.forDot
 import com.markfoundry.gallery.ui.components.dot.AlertDialog
+import com.markfoundry.gallery.ui.components.dot.FilledTonalButton
 import com.markfoundry.gallery.ui.components.dot.Switch
 import com.markfoundry.gallery.ui.components.dot.containerFill
 import com.markfoundry.gallery.ui.theme.GalleryShape
@@ -225,7 +226,7 @@ internal fun VaultSetup(controller: VaultController, session: VaultSession, onCl
             title = { Text(VaultCopy.STOP_SETUP) },
             text = { Text(VaultCopy.STOP_SETUP_BODY) },
             confirmButton = {
-                TextButton(onClick = {
+                FilledTonalButton(onClick = {
                     askStop = false
                     onClose()
                 }) { Text("Stop") }

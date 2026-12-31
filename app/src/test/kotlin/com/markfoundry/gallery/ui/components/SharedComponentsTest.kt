@@ -114,6 +114,28 @@ class SharedComponentsTest {
     }
 
     @Test
+    fun aLoneShortActionSitsBesideTheTextAndAnyOtherGoesUnderIt() {
+        fun actions(vararg labels: String) = labels.map { BannerAction(it) {} }
+        assertTrue(bannerInline(actions("Allow")))
+        assertTrue(bannerInline(actions("Open Trash")))
+        assertFalse("a long label would squeeze the text", bannerInline(actions("Battery saver settings")))
+        assertFalse("two actions share a row under the text", bannerInline(actions("Allow", "Not now")))
+        assertFalse(bannerInline(emptyList()))
+        assertEquals(10, BANNER_INLINE_MAX)
+        // Text over two lines is read from its first line: the icon goes up beside it.
+        assertEquals(2, BANNER_CENTRED_LINES)
+    }
+
+    @Test
+    fun groupHeadingsAreLighterThanButtonLabels() {
+        // titleSmall (group headings) and labelLarge (buttons, values) were the same style, so a heading read as a button.
+        val type = com.markfoundry.gallery.ui.theme.galleryTypography()
+        assertEquals(androidx.compose.ui.text.font.FontWeight(500), type.titleSmall.fontWeight)
+        assertEquals(androidx.compose.ui.text.font.FontWeight(600), type.labelLarge.fontWeight)
+        assertEquals(type.labelLarge.fontSize, type.titleSmall.fontSize)
+    }
+
+    @Test
     fun hapticsRespectTheSwitchAndThrottleFrequentTicks() {
         val done = mutableListOf<HapticFeedbackType>()
         val feedback = object : HapticFeedback {

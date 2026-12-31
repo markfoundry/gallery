@@ -195,7 +195,8 @@ private fun Fact(fact: FactText, index: Int, modifier: Modifier = Modifier) {
         Column(Modifier.weight(1f)) {
             // titleSmall is mono under Dot, and this title is a sentence: it stays sans there.
             Text(fact.title, style = if (dot) MaterialTheme.typography.bodyLarge else MaterialTheme.typography.titleSmall)
-            Text(fact.body, style = if (dot) MaterialTheme.typography.bodyMedium else MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            // Body size: these three sentences are what the user agrees to, not a caption.
+            Text(fact.body, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
 }

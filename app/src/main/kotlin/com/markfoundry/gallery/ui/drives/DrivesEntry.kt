@@ -26,6 +26,7 @@ import androidx.compose.material.icons.outlined.Backup
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.Usb
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -295,7 +296,7 @@ private fun DriveList(
                 }
                 item(key = "backup") {
                     SegmentedListItem(
-                        headline = "Back up photos",
+                        headline = "Backup",
                         supporting = "Copy new photos to a drive or folder",
                         shape = segmentShape(0, 1),
                         icon = Icons.Outlined.Backup,
@@ -312,15 +313,18 @@ private fun DriveList(
         AlertDialog(
             onDismissRequest = { removing = null },
             title = { Text("Remove ${grant.name}?") },
-            text = { Text("Photos stops showing it here. Nothing on the drive is changed, and you can add it again any time.") },
+            text = { Text("${AppInfo.NAME} stops showing it here. Nothing on the drive is changed, and you can add it again any time.") },
             confirmButton = {
-                TextButton(onClick = {
-                    removing = null
-                    val rest = grants.remove(grant.treeUri)
-                    store.update { it.remove(grant.treeUri) }
-                    // The system's permission goes back unless the backup still writes through it.
-                    if (DriveGrants.canRelease(grant.treeUri, rest, backupTree)) scope.launch(Dispatchers.IO) { SafGrants.release(context, grant.treeUri) }
-                }) { Text("Remove") }
+                TextButton(
+                    colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error),
+                    onClick = {
+                        removing = null
+                        val rest = grants.remove(grant.treeUri)
+                        store.update { it.remove(grant.treeUri) }
+                        // The system's permission goes back unless the backup still writes through it.
+                        if (DriveGrants.canRelease(grant.treeUri, rest, backupTree)) scope.launch(Dispatchers.IO) { SafGrants.release(context, grant.treeUri) }
+                    },
+                ) { Text("Remove") }
             },
             dismissButton = { TextButton(onClick = { removing = null }) { Text("Cancel") } },
         )

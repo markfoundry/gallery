@@ -11,6 +11,8 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -29,8 +31,10 @@ import androidx.compose.material.icons.outlined.Storage
 import androidx.compose.material.icons.outlined.TextFields
 import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material.icons.outlined.WifiOff
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
@@ -96,9 +100,10 @@ fun readPackageFacts(context: Context): PackageFacts {
 
 /**
  * The statement card (design 5.44): what the installed app can do on the network, read from its own permissions. With the
- * internet permission (every build that downloads models) it says the honest sentence: connects to download model files
- * you choose and, only if set up and allowed, to back up to a bucket of the user's own, never sends an identifier, then the paragraph on share links. A build
- * without it says it cannot connect at all. Either way the button opens the system App info page so it can be checked.
+ * internet permission (every build that downloads models) the card says one line ([PrivacyReport.PROMISE]) and "Details" opens the
+ * whole statement in a sheet: the honest sentence (connects to download model files you choose and, only if set up and allowed, to
+ * back up to a bucket of the user's own, never sends an identifier), then the paragraph on share links. A build without it says it
+ * cannot connect at all. Either way a button opens the system App info page so it can be checked.
  */
 @Composable
 fun InternetCard(requested: List<String>, onAppInfo: () -> Unit) {
@@ -106,6 +111,7 @@ fun InternetCard(requested: List<String>, onAppInfo: () -> Unit) {
     val statement = PrivacyReport.statement(requested)
     // Dot: the statement is an outlined card with no fill.
     val dot = LocalUiStyle.current.isDot
+    var details by remember { mutableStateOf(false) }
     Surface(
         shape = containerShape(GalleryShape.l),
         color = if (dot) Color.Transparent else c.tertiaryContainer,
@@ -116,13 +122,27 @@ fun InternetCard(requested: List<String>, onAppInfo: () -> Unit) {
             Icon(if (statement.connects) Icons.Outlined.CloudDownload else Icons.Outlined.WifiOff, contentDescription = null, modifier = Modifier.size(Spacing.icon))
             Column(Modifier.weight(1f)) {
                 Text(statement.title, style = MaterialTheme.typography.titleMedium, modifier = Modifier.semantics { heading() })
-                Text(statement.body, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(top = Spacing.xs))
-                statement.shareLinks?.let { Text(it, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(top = Spacing.s)) }
-                OutlinedButton(onClick = onAppInfo, modifier = Modifier.padding(top = Spacing.s)) { Text(dotCase("App info > Permissions")) }
+                Text(statement.promise, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(top = Spacing.xs))
+                // Wraps to two rows at a large text size or on a narrow phone.
+                FlowRow(Modifier.padding(top = Spacing.s), horizontalArrangement = Arrangement.spacedBy(Spacing.s)) {
+                    if (statement.connects) OutlinedButton(onClick = { details = true }) { Text(dotCase(DETAILS)) }
+                    TextButton(onClick = onAppInfo, colors = ButtonDefaults.textButtonColors(contentColor = LocalContentColor.current)) {
+                        Text(dotCase("App info > Permissions"))
+                    }
+                }
             }
         }
     }
+    if (details) {
+        DetailsSheet(statement.title, onDismiss = { details = false }) {
+            Text(statement.body, style = MaterialTheme.typography.bodyMedium)
+            statement.shareLinks?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
+        }
+    }
 }
+
+/** The label of every link that opens the whole text of a line in a sheet. */
+internal const val DETAILS = "Details"
 
 /**
  * Every permission the installed app requested, grouped in plain words with its live state and reason; each row
@@ -173,8 +193,10 @@ private fun PermissionRow(row: PrivacyReport.Row, facts: PrivacyReport.Facts, sh
         row.other -> null
         else -> ctx.actions.openAppInfo
     }
+    var details by remember { mutableStateOf(false) }
     RowSurface(shape, highlight = flash, onClick = opens, role = if (opens != null) Role.Button else null, onClickLabel = if (opens != null) "Open system settings" else null) {
-        RowContent(row.title, row.why) {
+        // A reason that is a list shows as one sentence; the whole reason is one tap away, under the same title.
+        RowContent(row.title, row.line, below = if (row.brief != null) ({ DetailsLink { details = true } }) else null) {
             if (state != null) RollingText(state, MaterialTheme.typography.labelLarge, MaterialTheme.colorScheme.onSurfaceVariant)
             if (opens != null) Chevron()
         }
@@ -193,6 +215,15 @@ private fun PermissionRow(row: PrivacyReport.Row, facts: PrivacyReport.Facts, sh
             }
         }
     }
+    if (details) {
+        DetailsSheet(row.title, onDismiss = { details = false }) { Text(row.why + ".", style = MaterialTheme.typography.bodyMedium) }
+    }
+}
+
+/** "Details" (or [label]) under a row's sentence, in the text column. */
+@Composable
+internal fun DetailsLink(label: String = DETAILS, onClick: () -> Unit) {
+    TextButton(onClick = onClick, contentPadding = PaddingValues(horizontal = 0.dp)) { Text(dotCase(label)) }
 }
 
 /** What the app keeps on this phone ([PrivacyReport.stored]), how big each group is, and People's and the Vault's state. */
@@ -266,6 +297,14 @@ internal fun storedSummary(group: PrivacyReport.StoreGroup): String = when (grou
     else -> (storedItems(group).map { it.what } + listOfNotNull(PrivacyReport.groupNote(group))).joinToString(". ")
 }
 
+/** One sentence for the row of each long group; [storedSummary] is the first paragraph of its "What is in it" sheet. */
+internal fun storedBrief(group: PrivacyReport.StoreGroup): String = when (group) {
+    PrivacyReport.StoreGroup.INDEXES -> "Lists made on this phone so ${AppInfo.NAME} starts fast and remembers its work, never the photos"
+    PrivacyReport.StoreGroup.CHOICES -> "Your settings and what you set up, such as albums, tags and backup folders"
+    PrivacyReport.StoreGroup.TEMPORARY -> "Copies and notes kept while work is under way, or so Undo can put a change back"
+    else -> storedSummary(group)
+}
+
 /** The titles of the three rows that open a "What is in it" sheet. */
 internal const val LIBRARY_INDEX = "Library index"
 internal const val SETTINGS_AND_CHOICES = "Settings and your choices"
@@ -291,20 +330,20 @@ fun OnDeviceRows(ctx: PageContext, flash: Boolean) {
     val context = LocalContext.current
     val data by produceState<OnDevice?>(null, ctx.settings) { value = withContext(Dispatchers.IO) { readOnDevice(context) } }
     val d = data
-    fun size(group: PrivacyReport.StoreGroup): String = d?.let { Formatter.formatShortFileSize(context, it.bytes[group] ?: 0L) } ?: "..."
+    fun size(group: PrivacyReport.StoreGroup): String = d?.let { Formatter.formatShortFileSize(context, it.bytes[group] ?: 0L) } ?: LOADING
     val open = ctx.actions.openRoute
     val rows = 9
     Column(verticalArrangement = Arrangement.spacedBy(Spacing.groupItemGap)) {
         val faceBytes = d?.bytes?.get(PrivacyReport.StoreGroup.PEOPLE) ?: 0L
         val face = when {
-            d == null -> "..."
+            d == null -> LOADING
             faceBytes > 0 -> size(PrivacyReport.StoreGroup.PEOPLE)
             else -> "None"
         }
         // People's claim is exact (review 25 Dec, P1 11): only face vectors and names are encrypted.
         val faceWhy = if (d?.peopleOn == true) PeopleText.PRIVACY_AT_REST else "People is off. No face data is made"
         val vault = when {
-            d == null -> "..."
+            d == null -> LOADING
             d.vaultSetUp -> size(PrivacyReport.StoreGroup.VAULT)
             else -> "Not set up"
         }
@@ -317,13 +356,13 @@ fun OnDeviceRows(ctx: PageContext, flash: Boolean) {
         }
         var details by remember { mutableStateOf<PrivacyReport.StoreGroup?>(null) }
         InfoRow(
-            LIBRARY_INDEX, storedSummary(PrivacyReport.StoreGroup.INDEXES),
+            LIBRARY_INDEX, storedBrief(PrivacyReport.StoreGroup.INDEXES),
             size(PrivacyReport.StoreGroup.INDEXES), Icons.Outlined.Storage, segmentShape(2, rows), false,
             onDetails = { details = PrivacyReport.StoreGroup.INDEXES },
         )
         // Smart search (owner request 12-25): the model folder and the index, each with its size; a tap opens its page.
         val smartWhy = when {
-            d == null -> "..."
+            d == null -> LOADING
             d.smartModels + d.smartIndex == 0L -> "Not set up. Nothing is stored"
             else -> "Model files ${Formatter.formatShortFileSize(context, d.smartModels)}, index ${Formatter.formatShortFileSize(context, d.smartIndex)}. " +
                 "Made and used on this phone; nothing is sent anywhere"
@@ -334,18 +373,18 @@ fun OnDeviceRows(ctx: PageContext, flash: Boolean) {
         )
         // Model downloads (owner decision 12-25): every model on this phone and its size; they can be deleted above.
         val modelsWhy = when {
-            d == null -> "..."
+            d == null -> LOADING
             d.models.isEmpty() -> "None downloaded. ${AppInfo.NAME} asks before it downloads one"
             else -> d.models.joinToString(", ") { (title, bytes) -> "$title ${Formatter.formatShortFileSize(context, bytes)}" }
         }
         // Not "Downloaded models": that is the name of the group of rows above, and one name should mean one thing on a page.
         InfoRow(
             "Model files", modelsWhy,
-            d?.let { Formatter.formatShortFileSize(context, it.models.sumOf { m -> m.second }) } ?: "...", Icons.Outlined.CloudDownload, segmentShape(4, rows), false,
+            d?.let { Formatter.formatShortFileSize(context, it.models.sumOf { m -> m.second }) } ?: LOADING, Icons.Outlined.CloudDownload, segmentShape(4, rows), false,
         )
         // Live Text (12-25): the words found in photos, kept as plain text in the app's own storage.
         val textWhy = when {
-            d == null -> "..."
+            d == null -> LOADING
             (d.bytes[PrivacyReport.StoreGroup.LIVE_TEXT] ?: 0L) == 0L -> "Nothing read yet. Nothing is stored"
             else -> "The words found in your photos, as plain text only ${AppInfo.NAME} can open. Made on this phone; nothing is sent anywhere"
         }
@@ -355,18 +394,25 @@ fun OnDeviceRows(ctx: PageContext, flash: Boolean) {
         )
         // The log file (12-29): what the app did, kept on this phone; the switch and the two buttons are under "Log file" below.
         val logWhy = when {
-            d == null -> "..."
+            d == null -> LOADING
             (d.bytes[PrivacyReport.StoreGroup.LOG] ?: 0L) == 0L -> "Nothing logged. Counts, ids and reasons only, never file or place names"
-            else -> "What ${AppInfo.NAME} did, as counts, ids and reasons, never file or place names, and no error messages in a release build. A computer can read it over USB; other apps cannot"
+            else -> "What ${AppInfo.NAME} did, as counts, ids and reasons, never file or place names"
         }
-        InfoRow("Log file", logWhy, size(PrivacyReport.StoreGroup.LOG), Icons.Outlined.Description, segmentShape(6, rows), false)
+        var logDetails by remember { mutableStateOf(false) }
         InfoRow(
-            SETTINGS_AND_CHOICES, storedSummary(PrivacyReport.StoreGroup.CHOICES),
+            "Log file", logWhy, size(PrivacyReport.StoreGroup.LOG), Icons.Outlined.Description, segmentShape(6, rows), false,
+            onDetails = { logDetails = true }, detailsLabel = DETAILS,
+        )
+        if (logDetails) {
+            DetailsSheet("Log file", onDismiss = { logDetails = false }) { Text(LOG_DETAILS, style = MaterialTheme.typography.bodyMedium) }
+        }
+        InfoRow(
+            SETTINGS_AND_CHOICES, storedBrief(PrivacyReport.StoreGroup.CHOICES),
             size(PrivacyReport.StoreGroup.CHOICES), Icons.Outlined.Tune, segmentShape(7, rows), false,
             onDetails = { details = PrivacyReport.StoreGroup.CHOICES },
         )
         InfoRow(
-            TEMPORARY_COPIES, storedSummary(PrivacyReport.StoreGroup.TEMPORARY),
+            TEMPORARY_COPIES, storedBrief(PrivacyReport.StoreGroup.TEMPORARY),
             size(PrivacyReport.StoreGroup.TEMPORARY), Icons.Outlined.ContentCopy, segmentShape(8, rows), false,
             onDetails = { details = PrivacyReport.StoreGroup.TEMPORARY },
         )
@@ -390,16 +436,10 @@ private fun InfoRow(
     shape: Shape,
     flash: Boolean,
     onDetails: (() -> Unit)? = null,
+    detailsLabel: String = WHAT_IS_IN_IT,
 ) {
     RowSurface(shape, highlight = flash) {
-        RowContent(
-            title, why, icon = icon, alignTop = true,
-            below = onDetails?.let { open ->
-                {
-                    TextButton(onClick = open, contentPadding = PaddingValues(horizontal = 0.dp)) { Text(dotCase(WHAT_IS_IN_IT)) }
-                }
-            },
-        ) {
+        RowContent(title, why, icon = icon, alignTop = true, below = onDetails?.let { open -> { DetailsLink(detailsLabel, open) } }) {
             RollingText(value, MaterialTheme.typography.labelLarge, MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
@@ -407,24 +447,42 @@ private fun InfoRow(
 
 internal const val WHAT_IS_IN_IT = "What is in it"
 
+/** The trailing size and the sentence of a row before its files were read: nothing, so no placeholder flashes. */
+private const val LOADING = ""
+
+/** The whole description of the log file, behind the row's "Details". */
+internal val LOG_DETAILS = "What ${AppInfo.NAME} did, as counts, ids and reasons, never file or place names, and no error messages in a release build. " +
+    "A computer can read it over USB; other apps cannot."
+
 /** The whole list of [group]: each file or folder the app keeps, in words, with its name under it. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun StoredSheet(group: PrivacyReport.StoreGroup, onDismiss: () -> Unit) {
+    DetailsSheet(storedSheetTitle(group), onDismiss) {
+        // The sentence the row shortens, then every file.
+        if (storedBrief(group) != storedSummary(group)) Text(storedSummary(group) + ".", style = MaterialTheme.typography.bodyMedium)
+        for (item in storedItems(group)) {
+            Column {
+                Text(item.what, style = MaterialTheme.typography.bodyMedium)
+                Text(item.path, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
+        PrivacyReport.groupNote(group)?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+    }
+}
+
+/** A sheet for text a row or a card shortens: [title], then [content] in a column that scrolls, clear of the gesture bar. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun DetailsSheet(title: String, onDismiss: () -> Unit, content: @Composable ColumnScope.() -> Unit) {
     val state = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = state) {
         Column(
             Modifier.verticalScroll(rememberScrollState()).padding(start = Spacing.l, end = Spacing.l, bottom = Spacing.l),
             verticalArrangement = Arrangement.spacedBy(Spacing.sm),
         ) {
-            Text(storedSheetTitle(group), style = MaterialTheme.typography.titleLarge, modifier = Modifier.semantics { heading() })
-            for (item in storedItems(group)) {
-                Column {
-                    Text(item.what, style = MaterialTheme.typography.bodyMedium)
-                    Text(item.path, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-            }
-            PrivacyReport.groupNote(group)?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+            Text(title, style = MaterialTheme.typography.titleLarge, modifier = Modifier.semantics { heading() })
+            content()
         }
     }
 }

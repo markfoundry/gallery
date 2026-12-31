@@ -116,6 +116,21 @@ class PrivacyStoredTextTest {
     }
 
     @Test
+    fun theRowsOfTheLongGroupsShowOneShortSentenceAndTheSheetKeepsTheWholeOne() {
+        for (group in covered.keys) {
+            val brief = storedBrief(group)
+            assertTrue("$group: $brief", brief.length < 90 && brief != storedSummary(group))
+        }
+        // The index row still says the lists are never the photos; the row of choices still does not claim to hold keys.
+        assertTrue(storedBrief(PrivacyReport.StoreGroup.INDEXES).endsWith("never the photos"))
+        // A group with no long sentence has no brief of its own.
+        assertEquals(storedSummary(PrivacyReport.StoreGroup.PEOPLE), storedBrief(PrivacyReport.StoreGroup.PEOPLE))
+        // The sheet opens with the sentence the row shortens.
+        val page = java.io.File("src/main/kotlin/com/markfoundry/gallery/ui/settings/PrivacyPage.kt").readText()
+        assertTrue(page.contains("if (storedBrief(group) != storedSummary(group)) Text(storedSummary(group)"))
+    }
+
+    @Test
     fun theIndexGroupDoesNotClaimItHoldsOnlyNamesAndDates() {
         val line = storedSummary(StoreGroup.INDEXES)
         assertTrue(line, "places" in line && "camera" in line)

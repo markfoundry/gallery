@@ -25,7 +25,7 @@ object DriveText {
     }
 
     /** The Utilities tab's "Drives" tool card: a count leads. */
-    fun toolLine(n: Int, locale: Locale = Locale.getDefault()): String = if (n == 0) "None added" else "${SizeFormat.count(n, locale)} added"
+    fun toolLine(n: Int, locale: Locale = Locale.getDefault()): String = if (n == 0) "None" else "${SizeFormat.count(n, locale)} added"
 
     /** "12 photos, 3 videos". */
     fun contents(photos: Int, videos: Int, locale: Locale = Locale.getDefault()): String {

@@ -16,7 +16,7 @@ class PushedTitleTest {
 
     @Test
     fun theLongestSettingsTitlesAreSixteenLettersAndStillFit() {
-        for (title in listOf("Theme and colour", "Delete and share", "Back up settings", "Vault settings", "Delete Vault")) {
+        for (title in listOf("Theme and colour", "Delete and share", "Settings file", "Vault settings", "Delete Vault")) {
             assertTrue(title, pushedTitleInDots(title))
         }
     }

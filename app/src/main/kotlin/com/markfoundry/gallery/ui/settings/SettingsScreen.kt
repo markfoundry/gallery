@@ -482,6 +482,11 @@ private fun PageScaffold(title: String, onBack: (() -> Unit)?, content: @Composa
     }
 }
 
+/** The labels of the three groups of rows on the home screen. */
+internal const val HOME_LOOK = "Look and behaviour"
+internal const val HOME_FEATURES = "Features"
+internal const val HOME_APP = "App"
+
 /** People's switch and whether the Vault is set up, read from their files (never by opening them). */
 private data class AreaFacts(val peopleOn: Boolean, val vaultSetUp: Boolean)
 
@@ -521,10 +526,11 @@ private fun HomeContent(ctx: PageContext, query: String, onQuery: (String) -> Un
     fun page(p: Page, summary: String = SettingsIndex.summary(p, s, ctx.env, privacy, smart, liveText)) =
         HomeRow(p.key, p.title, summary, p.icon) { ctx.actions.openPage(p, null) }
 
-    val groups: List<List<HomeRow>> = buildList {
-        add(listOf(page(Page.THEME), page(Page.GRID), page(Page.VIEWER), page(Page.DELETE_SHARE), page(Page.PRIVACY)))
+    // Three labelled groups: how the app looks and behaves, its features (each a page or a screen of its own), and the app itself.
+    val groups: List<Pair<String, List<HomeRow>>> = buildList {
+        add(HOME_LOOK to listOf(page(Page.THEME), page(Page.GRID), page(Page.VIEWER), page(Page.DELETE_SHARE), page(Page.PRIVACY)))
         add(
-            buildList {
+            HOME_FEATURES to buildList {
                 // Smart search (owner request 12-25): a settings page of its own, next to People.
                 add(page(Page.SMART_SEARCH))
                 add(page(Page.LIVE_TEXT))
@@ -533,12 +539,12 @@ private fun HomeContent(ctx: PageContext, query: String, onQuery: (String) -> Un
                     val a = areas
                     add(HomeRow("people", "People", if (a?.peopleOn == true) "On, face data stays on this phone" else "Off", Page.PEOPLE.icon) { open("people") })
                     add(HomeRow("vault", "Vault", if (a?.vaultSetUp == true) "Set up, locked with your PIN" else "Not set up", Page.VAULT.icon) { open("vault") })
-                    add(HomeRow("photobackup", "Back up photos", photoBackup, Icons.Outlined.Backup) { open("backup") }) // usbbackup
+                    // "Backup" is the photo backup (usbbackup); the settings file is in the last group, under its own name, so the two cannot be mixed up.
+                    add(HomeRow("photobackup", "Backup", photoBackup, Icons.Outlined.Backup) { open("backup") })
                 }
-                add(page(Page.BACKUP))
             },
         )
-        add(listOf(page(Page.ABOUT, "Version ${ctx.facts.versionName}, licences")))
+        add(HOME_APP to listOf(page(Page.BACKUP), page(Page.ABOUT, "Version ${ctx.facts.versionName}, licences")))
     }
 
     val motion = LocalMotion.current
@@ -569,8 +575,9 @@ private fun HomeContent(ctx: PageContext, query: String, onQuery: (String) -> Un
                     HomeLookCard(s, ctx.items, onApply = ctx.actions.applyLook, onOpen = { ctx.actions.openPage(Page.LOOK, null) }, highlight = false)
                 }
             }
-            groups.forEachIndexed { gi, rows ->
+            groups.forEachIndexed { gi, (label, rows) ->
                 item(key = "gap-$gi") { Spacer(animated().height(Spacing.groupGap - Spacing.groupItemGap * 2)) }
+                item(key = "label-$gi") { GroupLabel(label, animated()) }
                 itemsIndexed(rows, key = { _, r -> "home-${r.key}" }) { i, r ->
                     NavRow(r.title, r.summary.ifEmpty { null }, segmentShape(i, rows.size), onClick = r.onClick, modifier = animated(), icon = r.icon)
                 }

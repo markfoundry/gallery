@@ -19,8 +19,9 @@ object Spacing {
     val cardPadding: Dp = m
     val listItemHorizontal: Dp = 14.dp
     val listItemVertical: Dp = 10.dp
-    /** Between items of one group, and between groups. */
+    /** Between items of one group. */
     val groupItemGap: Dp = 3.dp
+    /** Between two groups of rows, on every page that lists groups (Settings, the Vault, People): one value, so the pages have one rhythm. */
     val groupGap: Dp = sm
     val sectionHeaderTop: Dp = 18.dp
     val sectionHeaderBottom: Dp = 10.dp

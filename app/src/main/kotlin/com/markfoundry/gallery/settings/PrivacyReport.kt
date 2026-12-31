@@ -21,13 +21,20 @@ object PrivacyReport {
     /** What a row is about. Its state on the page comes from [state]. */
     enum class Kind { INTERNET, PHOTOS, LOCATION, MEDIA_MANAGEMENT, BIOMETRIC, NOTIFICATIONS, BACKGROUND, LIBRARY, OTHER }
 
-    /** One row: [permissions] are the requested ones it stands for. */
-    data class Row(val kind: Kind, val title: String, val why: String, val permissions: List<String>) {
+    /**
+     * One row: [permissions] are the requested ones it stands for. [why] is the whole reason; a row whose reason runs long also has a
+     * [brief] of one sentence, and the page then shows the brief with the whole reason behind "Details", so nothing is left out.
+     */
+    data class Row(val kind: Kind, val title: String, val why: String, val permissions: List<String>, val brief: String? = null) {
+        /** The line under the title on the page. */
+        val line: String get() = brief ?: why
+
+
         /** Rows under "Other": added by libraries or unknown to this file. */
         val other: Boolean get() = kind == Kind.LIBRARY || kind == Kind.OTHER
     }
 
-    private class Known(val kind: Kind, val title: String, val why: String)
+    private class Known(val kind: Kind, val title: String, val why: String, val brief: String? = null)
 
     private val photos = setOf(
         P + "READ_MEDIA_IMAGES", P + "READ_MEDIA_VIDEO", P + "READ_MEDIA_VISUAL_USER_SELECTED", P + "READ_EXTERNAL_STORAGE",
@@ -38,19 +45,24 @@ object PrivacyReport {
         put(P + "ACCESS_MEDIA_LOCATION", Known(Kind.LOCATION, "Photo locations", "To show where a photo was taken and to group trips; places stay in a local index on this phone"))
         put(P + "MANAGE_MEDIA", Known(Kind.MEDIA_MANAGEMENT, "Media management", "To move and delete without a prompt each time"))
         for (p in listOf("USE_BIOMETRIC", "USE_FINGERPRINT")) put(P + p, Known(Kind.BIOMETRIC, "Fingerprint or face", "To open the Vault"))
-        put(P + "POST_NOTIFICATIONS", Known(Kind.NOTIFICATIONS, "Notifications", "To show the progress of a scan, a conversion or a compress, a backup, a restore from a cloud backup, a Free up space check, a copy from a drive or a model download"))
+        put(P + "POST_NOTIFICATIONS", Known(Kind.NOTIFICATIONS, "Notifications", "To show the progress of a scan, a conversion or a compress, a backup, a restore from a cloud backup, a Free up space check, a copy from a drive or a model download", brief = NOTIFICATIONS_BRIEF))
         // The ten foreground uses (docs/play/PERMISSIONS.md section 5): the three Scan now, a conversion in Cleanup, Convert or Compress of a selection, a model
         // download, a backup, Copy to phone, the Free up space check and a restore from the cloud backup. A foreground service with a notification, and the wake lock WorkManager holds while it runs.
         for (p in listOf("FOREGROUND_SERVICE", "FOREGROUND_SERVICE_DATA_SYNC", "FOREGROUND_SERVICE_MEDIA_PROCESSING", "FOREGROUND_SERVICE_SPECIAL_USE", "RUN_USER_INITIATED_JOBS", "WAKE_LOCK")) {
-            put(P + p, Known(Kind.BACKGROUND, "Work in the background", "To keep a scan, a conversion or a compress, a backup, a restore from a cloud backup, a Free up space check, a copy from a drive or a model download going after you leave the app, with a notification while it runs in the foreground"))
+            put(P + p, Known(Kind.BACKGROUND, "Work in the background", "To keep a scan, a conversion or a compress, a backup, a restore from a cloud backup, a Free up space check, a copy from a drive or a model download going after you leave the app, with a notification while it runs in the foreground", brief = BACKGROUND_BRIEF))
         }
         // Model downloads (owner decision 12-25): the connection, and WorkManager's wait for Wi-Fi. One row, one reason.
-        for (p in listOf("INTERNET", "ACCESS_NETWORK_STATE")) put(P + p, Known(Kind.INTERNET, "Internet", INTERNET_WHY))
+        for (p in listOf("INTERNET", "ACCESS_NETWORK_STATE")) put(P + p, Known(Kind.INTERNET, "Internet", INTERNET_WHY, brief = INTERNET_BRIEF))
         put(P + "RECEIVE_BOOT_COMPLETED", Known(Kind.LIBRARY, "Run at start-up", "Added by a library to restart scheduled work after a reboot"))
     }
 
     private const val INTERNET_WHY = "For model downloads you allow, which wait for Wi-Fi unless you allow mobile data, and for a cloud backup you set up and allow, encrypted on this phone first: a backup waits for an unmetered network, or uses mobile data for new items only after you allow it, and reading it back (the cloud library, a restore) uses mobile data only after you allow it, " +
         "and for the share links you make, through that cloud and, only if you set one up and allow it, a share service of your own"
+
+    /** One sentence each for the rows whose whole reason is a list: the page shows these, and the whole reason behind "Details". */
+    const val INTERNET_BRIEF = "For model downloads, your cloud backup and its share links, only when you allow them"
+    const val NOTIFICATIONS_BRIEF = "To show the progress of long work, such as a scan, a backup or a download"
+    const val BACKGROUND_BRIEF = "To keep long work going after you leave the app, with a notification"
 
     private const val INTERNAL_SUFFIX = ".DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION"
 
@@ -58,7 +70,13 @@ object PrivacyReport {
     fun offline(requested: List<String>): Boolean = INTERNET !in requested
 
     /** The statement card on the Privacy page, from the installed app's real permission list. [connects]: it can reach the network. */
-    data class Statement(val title: String, val body: String, val connects: Boolean, val shareLinks: String? = null)
+    data class Statement(val title: String, val body: String, val connects: Boolean, val shareLinks: String? = null) {
+        /** The one line the card shows. With a connection the whole statement ([body], [shareLinks]) is behind "Details"; without one the body is the line. */
+        val promise: String get() = if (connects) PROMISE else body
+    }
+
+    /** The card's one line. Each thing it names is said in full in [HONEST_SENTENCE] and [SHARE_PARAGRAPH], one tap away. */
+    const val PROMISE = "Connects only for what you allow: model downloads, your own cloud backup and share links."
 
     /** What a backup request does carry, said next to the promise that nothing identifies the user (sealed-bucket/spec/FORMAT.md section 9): the pages that make the promise say it too. */
     const val KEY_ID_CLAUSE = " A backup request carries the key ID of your cloud's key, in its signature, because your provider needs it to check the request; the application key itself is never sent."
@@ -121,7 +139,7 @@ object PrivacyReport {
      */
     fun rows(requested: List<String>): List<Row> {
         val byRow = LinkedHashMap<Pair<Kind, String>, MutableList<String>>()
-        val whys = HashMap<Pair<Kind, String>, String>()
+        val whys = HashMap<Pair<Kind, String>, Known>()
         for (p in requested.distinct()) {
             val k = when {
                 p in known -> known.getValue(p)
@@ -132,9 +150,9 @@ object PrivacyReport {
             }
             val id = k.kind to k.title
             byRow.getOrPut(id) { mutableListOf() } += p
-            whys[id] = k.why
+            whys[id] = k
         }
-        return byRow.map { (id, perms) -> Row(id.first, id.second, whys.getValue(id), perms) }.sortedBy { it.kind.ordinal }
+        return byRow.map { (id, perms) -> Row(id.first, id.second, whys.getValue(id).why, perms, whys.getValue(id).brief) }.sortedBy { it.kind.ordinal }
     }
 
     /** What is true right now, for the state label of a row. */

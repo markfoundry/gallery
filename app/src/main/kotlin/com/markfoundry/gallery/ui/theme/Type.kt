@@ -31,7 +31,8 @@ fun galleryTypography(density: UiDensity = UiDensity.COMFORTABLE, serifHeaders: 
         headlineSmall = style(24, 32, 500, 0.0),
         titleLarge = if (compact) style(20, 26, 500, 0.0) else style(22, 28, 500, 0.0),
         titleMedium = if (compact) style(14, 20, 600, 0.1) else style(16, 24, 600, 0.1),
-        titleSmall = style(14, 20, 600, 0.1),
+        // Lighter than labelLarge (600): a group heading must not read as a button label.
+        titleSmall = style(14, 20, 500, 0.1),
         bodyLarge = if (compact) style(15, 22, 400, 0.25) else style(16, 24, 400, 0.25),
         bodyMedium = style(14, 20, 400, 0.2),
         bodySmall = style(12, 16, 400, 0.3),

@@ -21,6 +21,14 @@ object SmartSearchText {
     const val PRIVACY = "Smart search never sends a photo or a search. ${AppInfo.NAME} goes online for it only to download the model files, and only after you say yes."
     const val DOWNLOAD = "Download (about 150 MB)"
 
+    /** The two sentences on the card at the top of the page; [about], [PRIVACY] and [ENGLISH] are behind [HOW_IT_WORKS]. */
+    const val LEAD = "Type what you are looking for, like bike or Christmas tree. It runs on this phone and never sends a photo or a search."
+    const val HOW_IT_WORKS = "How it works"
+
+    /** The link under the Model files line while nothing is on the phone, and the title of the sheet that names the files. */
+    const val FOLDER_LINK = "Files a folder needs"
+    val FOLDER_INTRO: String = "To add the model files yourself, pick a folder that has all ${SmartModelFiles.ALL.size} of these files."
+
     /** The files a folder must hold, by name, for "pick a folder": all of them, as the model state checks. */
     val FOLDER_FILES: String = "all ${SmartModelFiles.ALL.size} of these: " + SmartModelFiles.ALL.joinToString(", ") { it.name }
 
@@ -57,7 +65,8 @@ object SmartSearchText {
             if (m.missing.isNotEmpty()) {
                 append("Still needed: ").append(m.missing.joinToString(", "))
             } else {
-                append("Download the model files (about 150 MB), or pick a folder that has $FOLDER_FILES")
+                // The file names are behind [FOLDER_LINK]: five raw names in a row's line break mid-word.
+                append("About 150 MB. Download them, or add them from a folder")
             }
         }
     }

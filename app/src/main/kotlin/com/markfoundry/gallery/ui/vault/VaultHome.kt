@@ -396,7 +396,7 @@ private fun VaultGridPage(
                                 menu = false
                                 onPage(VaultPage.Export())
                             }
-                            MenuRow("Import from export file...", Icons.Outlined.FileOpen) {
+                            MenuRow(VaultCopy.IMPORT_FILE + "...", Icons.Outlined.FileOpen) {
                                 menu = false
                                 onPage(VaultPage.Export(importFile = true))
                             }
