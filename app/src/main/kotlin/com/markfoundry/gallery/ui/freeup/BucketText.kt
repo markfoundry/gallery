@@ -34,7 +34,8 @@ object BucketText {
         "${SizeFormat.items(count, locale)}, ${SizeFormat.bytes(bytes, locale)} can be checked"
 
     const val CHECK_BUTTON = "Check with your bucket"
-    const val CHECK_NOTE = "Uses an unmetered network. Nothing is removed in this step."
+    /** Wi-Fi only (an unmetered network): there is no mobile data ask, and a drop mid read-back files nothing for that copy. */
+    const val CHECK_NOTE = "Uses Wi-Fi only, never mobile data. If Wi-Fi drops while a copy is read back, the check stops and that copy is not counted as checked. Nothing is removed in this step."
 
     /** What the check downloads to read each copy back: "Checking copies in your bucket: about 1.2 GB will be downloaded." */
     fun download(bytes: Long, locale: Locale = Locale.getDefault()): String =
@@ -360,7 +361,7 @@ object BucketText {
         ).joinToString(" ")
 
     const val FREED_REFUSED_HOW =
-        "A photo still in Trash comes back with Restore in Trash. A photo already emptied from Trash comes back from the Cloud library once your bucket can be used again: pick it and use Restore."
+        "A photo still in Trash comes back with Restore in Trash. A photo already emptied from Trash comes back from the Cloud library once your bucket can be used again, if your backup still uses the key it was backed up under: pick it and use Restore."
 
     const val FREED_GONE_SECTION = "Not in your bucket"
 

@@ -61,7 +61,7 @@ class BucketPagesTest {
         assertEquals("1,240 items, 18.2 GB can be checked", h.sub)
         val check = p.actions().single { it.action == FreeUpAction.CHECK }
         assertEquals("Check with your bucket", check.label)
-        assertTrue(p.texts().contains("Uses an unmetered network. Nothing is removed in this step."))
+        assertTrue(p.texts().contains("Uses Wi-Fi only, never mobile data. If Wi-Fi drops while a copy is read back, the check stops and that copy is not counted as checked. Nothing is removed in this step."))
         assertTrue(p.blocks.contains(FreeUpBlock.Choices))
         // The drive's lines about the only copy and a memory card are not a bucket's.
         assertTrue(p.everyText().none { it.contains("memory card") || it.contains("only copy") })
@@ -403,7 +403,7 @@ class BucketPagesTest {
         assertTrue(off.onlyCopy, off.onlyCopy.endsWith(" Your bucket cannot be used now: cloud backup is not allowed. Allow this bucket in Back up photos."))
         assertFalse(off.onlyCopy, off.onlyCopy.contains("no longer uses") || off.onlyCopy.contains("They are in"))
         assertEquals(
-            "A photo still in Trash comes back with Restore in Trash. A photo already emptied from Trash comes back from the Cloud library once your bucket can be used again: pick it and use Restore.",
+            "A photo still in Trash comes back with Restore in Trash. A photo already emptied from Trash comes back from the Cloud library once your bucket can be used again, if your backup still uses the key it was backed up under: pick it and use Restore.",
             off.howToGetBack,
         )
         assertFalse(off.current)
