@@ -1,5 +1,6 @@
 package com.markfoundry.gallery.data
 
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -17,6 +18,67 @@ class RefreshGateTest {
         assertTrue(gate.finished(stamp(1)))
         assertFalse(gate.finished(stamp(2)))
         assertTrue(gate.request())
+    }
+
+    /** A full load per camera shot in an app nobody is looking at: nothing loads off screen, and coming back loads once. */
+    @Test
+    fun changesHeardOffScreenLoadNothingUntilTheAppIsBack() {
+        val gate = RefreshGate()
+        gate.request()
+        gate.started(Access.FULL)
+        gate.read(stamp(1))
+        gate.finished(stamp(1))
+        var loads = 0
+        // What the observer does with a change, and what resume does with the store's stamp.
+        fun change(visible: Boolean) {
+            if (gate.heard(visible) && gate.request()) loads++
+        }
+        fun resume(now: LibraryStamp) {
+            if (!gate.covers(now) && gate.request()) {
+                loads++
+                gate.started(Access.FULL)
+                gate.read(now)
+                gate.finished(now)
+            }
+        }
+        change(visible = false)
+        change(visible = false)
+        assertEquals(0, loads)
+        // Back in the app: one load, even if the store's stamp reads the same as before.
+        resume(stamp(1))
+        assertEquals(1, loads)
+        // And that load settles it: the next resume with nothing new loads nothing.
+        resume(stamp(1))
+        assertEquals(1, loads)
+    }
+
+    @Test
+    fun aChangeHeardOnScreenLoads() {
+        val gate = RefreshGate()
+        assertTrue(gate.heard(visible = true))
+        gate.request()
+        gate.started(Access.FULL)
+        gate.read(stamp(1))
+        gate.finished(stamp(1))
+        assertTrue("nothing was missed", gate.covers(stamp(1)))
+    }
+
+    /** A change heard off screen while a load runs: that load may have read the store before it, so resume still loads. */
+    @Test
+    fun aChangeMissedDuringALoadIsNotCoveredByThatLoad() {
+        val gate = RefreshGate()
+        gate.request()
+        gate.started(Access.FULL)
+        gate.read(stamp(1))
+        assertFalse(gate.heard(visible = false))
+        assertFalse(gate.finished(stamp(1)))
+        assertFalse(gate.covers(stamp(1)))
+        // The load resume asks for starts fresh and covers it.
+        assertTrue(gate.request())
+        gate.started(Access.FULL)
+        gate.read(stamp(1))
+        gate.finished(stamp(1))
+        assertTrue(gate.covers(stamp(1)))
     }
 
     @Test

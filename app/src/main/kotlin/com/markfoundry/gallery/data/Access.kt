@@ -8,6 +8,13 @@ import android.os.Build
 /** How much of the library the user has let us see. */
 enum class Access { NONE, PARTIAL, FULL }
 
+/**
+ * Why access is [Access.PARTIAL]: the user chose which photos to show ([CHOSEN], Android 14 and later), or one of the two
+ * kinds is allowed and the other is not (separate switches on Android 13). The second shows every photo or every video:
+ * nothing was "selected", and the words must not say so.
+ */
+enum class PartialKind { CHOSEN, PHOTOS_ONLY, VIDEOS_ONLY }
+
 object MediaAccess {
     /**
      * One request covers every Android version; unused permissions are simply not asked for. InlinedApi: READ_MEDIA_* are string
@@ -30,6 +37,21 @@ object MediaAccess {
         // Without this the GPS in EXIF is redacted.
         add(Manifest.permission.ACCESS_MEDIA_LOCATION)
     }.toTypedArray()
+
+    /** The kind of partial access from the two permissions as granted now ([images], [video]). */
+    fun partialKind(images: Boolean, video: Boolean): PartialKind = when {
+        images && !video -> PartialKind.PHOTOS_ONLY
+        video && !images -> PartialKind.VIDEOS_ONLY
+        else -> PartialKind.CHOSEN
+    }
+
+    /** [partialKind] of what is granted now; before Android 13 there is one permission and no such state. InlinedApi: as above. */
+    @Suppress("InlinedApi")
+    fun partialKind(context: Context, sdk: Int = Build.VERSION.SDK_INT): PartialKind {
+        if (sdk < 33) return PartialKind.CHOSEN
+        fun has(p: String) = context.checkSelfPermission(p) == PackageManager.PERMISSION_GRANTED
+        return partialKind(has(Manifest.permission.READ_MEDIA_IMAGES), has(Manifest.permission.READ_MEDIA_VIDEO))
+    }
 
     /** Check again every time the app resumes: the user can change this in system settings at any moment. InlinedApi: as above. */
     @Suppress("InlinedApi")

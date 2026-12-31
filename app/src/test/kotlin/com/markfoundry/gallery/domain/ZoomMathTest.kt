@@ -125,6 +125,20 @@ class ViewerPagingTest {
     private val abcd = listOf(1L, 2L, 3L, 4L)
 
     @Test
+    fun aRestoredViewerStartsOnThePhotoNotOnTheSavedPageNumber() {
+        // Opened from an album on photo 3 (page 2 of three); after the kill the list is the whole grid, where 3 is page 4.
+        val grid = listOf(8L, 9L, 1L, 2L, 3L)
+        assertEquals(4, ViewerPaging.startPage(grid, shownId = 3L, startId = 3L))
+        // The photo swiped to is the one that comes back, not the one the viewer was opened on.
+        assertEquals(3, ViewerPaging.startPage(grid, shownId = 2L, startId = 3L))
+        // What was on screen is gone: the one the session opens on; neither: the first.
+        assertEquals(4, ViewerPaging.startPage(grid, shownId = 7L, startId = 3L))
+        assertEquals(4, ViewerPaging.startPage(grid, shownId = null, startId = 3L))
+        assertEquals(0, ViewerPaging.startPage(grid, shownId = 7L, startId = null))
+        assertEquals(0, ViewerPaging.startPage(emptyList(), shownId = 1L, startId = 1L))
+    }
+
+    @Test
     fun staysOnTheSamePhotoWhenOthersChange() {
         // Photo 3 is shown; photo 1 was deleted elsewhere: 3 is now at index 1.
         assertEquals(1, ViewerPaging.reconcile(abcd, 2, listOf(2L, 3L, 4L)))

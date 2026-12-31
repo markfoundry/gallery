@@ -32,6 +32,7 @@ internal class RefreshGate {
     private var loadedStamp: LibraryStamp? = null
     private var runningAccess: Access? = null
     private var runningStamp: LibraryStamp? = null
+    private var missed = false
 
     /** True: start a load now. False: one is running and will run once more when it ends. */
     @Synchronized
@@ -41,7 +42,19 @@ internal class RefreshGate {
             return false
         }
         running = true
+        missed = false
         return true
+    }
+
+    /**
+     * The content observer heard a change. True: load once the burst settles ([visible]: a screen of the app shows). False:
+     * the app is not on screen, where every photo the camera takes would read the whole library again for nobody; the
+     * change is kept in mind instead, and the check on resume ([covers]) then loads whatever the store's stamp says.
+     */
+    @Synchronized
+    fun heard(visible: Boolean): Boolean {
+        if (!visible) missed = true
+        return visible
     }
 
     /** The running load reads with [access]; its stamp follows in [read]. */
@@ -65,6 +78,7 @@ internal class RefreshGate {
         runningStamp = null
         if (again) {
             again = false
+            missed = false
             return true
         }
         running = false
@@ -84,11 +98,12 @@ internal class RefreshGate {
     /**
      * True when the store at [stamp] needs no load: it is what the last load read, or a load with the same access is
      * reading it now (one that has not read its stamp yet started a moment ago, so it sees at least as much; changes
-     * made meanwhile reach the content observer, which always loads).
+     * made meanwhile reach the content observer, which loads while the app is on screen). Never after a change that was
+     * heard off screen and not loaded since ([heard]).
      */
     @Synchronized
     fun covers(stamp: LibraryStamp?): Boolean {
-        if (stamp == null || !stamp.comparable) return false
+        if (missed || stamp == null || !stamp.comparable) return false
         if (stamp == loadedStamp) return true
         return running && runningAccess == stamp.access && (runningStamp == null || runningStamp == stamp)
     }

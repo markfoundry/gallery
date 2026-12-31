@@ -11,6 +11,7 @@ import com.markfoundry.gallery.ui.components.RowsWithEnds
 import com.markfoundry.gallery.ui.theme.Spacing
 import java.io.File
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -174,5 +175,20 @@ class PhotosEndTest {
         assertEquals(1, Regex("""start = start,""").findAll(tab).count())
         assertEquals(1, Regex("""PhotosEnd\.jump\(target, [^\n]*, reduced\)""").findAll(tab).count())
         assertEquals(1, Regex("""!GridOrder\.staysAtFarEnd\(dragFraction, latestDirection, latestKeepsFarEnd\)""").findAll(code("ui/components/FastScroller.kt")).count())
+    }
+
+    /** Back after the album button left the app: it goes back to where the grid was, once, while the Albums are on screen. */
+    @Test
+    fun backAfterTheAlbumButtonReturnsToWhereTheGridWas() {
+        // 40 rows: the Albums are row 39.
+        assertTrue(PhotosEnd.backReturns(jumped = true, lastVisible = 39, rowCount = 40))
+        // Scrolled away from them by hand: Back is the tab's own again.
+        assertFalse(PhotosEnd.backReturns(jumped = true, lastVisible = 30, rowCount = 40))
+        // Reached by scrolling, not by the button: nothing to go back to.
+        assertFalse(PhotosEnd.backReturns(jumped = false, lastVisible = 39, rowCount = 40))
+        assertFalse(PhotosEnd.backReturns(jumped = true, lastVisible = -1, rowCount = 0))
+        val tab = java.io.File("src/main/kotlin/com/markfoundry/gallery/ui/library/PhotosTab.kt").readText()
+        assertTrue(tab.contains("BackHandler(enabled = jumpedFrom != null && albumsShown)"))
+        assertTrue(tab.contains("grid.scrollToItem(from.index, from.offset)"))
     }
 }

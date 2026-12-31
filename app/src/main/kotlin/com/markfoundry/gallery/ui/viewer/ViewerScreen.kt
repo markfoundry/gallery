@@ -138,6 +138,7 @@ import com.markfoundry.gallery.actions.RotateText
 import com.markfoundry.gallery.actions.WriteResult
 import com.markfoundry.gallery.backup.selected.SelectedText
 import com.markfoundry.gallery.data.LibraryViewModel
+import com.markfoundry.gallery.data.MediaAccess
 import com.markfoundry.gallery.data.MediaItem
 import com.markfoundry.gallery.data.MediaManage
 import com.markfoundry.gallery.data.MotionPhotoReader
@@ -309,8 +310,12 @@ private fun ViewerContent(
         if (snackbars.currentSnackbarData == null) say(message)
     }
 
-    val startPage = remember { items.indexOfFirst { it.id == startId }.coerceAtLeast(0) }
+    // The photo on screen, saved with the state. The pager saves a page number, which after a killed process comes back over
+    // a list built again (and so on another photo): the viewer starts on the photo, not on the number.
+    val shownId = rememberSaveable { mutableLongStateOf(startId ?: Long.MIN_VALUE) }
+    val startPage = remember { ViewerPaging.startPage(items.map { it.id }, shownId.longValue.takeIf { it != Long.MIN_VALUE }, startId) }
     val pager = rememberPagerState(initialPage = startPage) { items.size }
+    remember(pager) { if (pager.currentPage != startPage) pager.requestScrollToPage(startPage) }
 
     // Keep the same photo on screen when the list changes; when the shown one goes, move to the next.
     val ids = remember(items) { items.map { it.id } }
@@ -346,6 +351,7 @@ private fun ViewerContent(
     LaunchedEffect(pager.settledPage, ids) {
         items.getOrNull(pager.settledPage)?.let {
             target.id = it.id
+            shownId.longValue = it.id
             shown(it.id)
         }
     }
@@ -1083,7 +1089,7 @@ private fun ViewerContent(
                 confirmRemove = null
                 scope.launch {
                     // Checked again: a card put back since the photo failed to open means the file is there.
-                    val missing = withContext(Dispatchers.IO) { MissingFile.isMissing { context.contentResolver.openFileDescriptor(item.uri, "r")?.close() } }
+                    val missing = withContext(Dispatchers.IO) { MissingFile.isMissing(MediaAccess.current(context)) { context.contentResolver.openFileDescriptor(item.uri, "r")?.close() } }
                     if (missing) {
                         pending = Pending(item, sessionIndexOf(item), Change.DELETED)
                         actions.deletePermanently(listOf(item))

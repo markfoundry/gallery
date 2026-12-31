@@ -65,6 +65,13 @@ object PhotosEnd {
     fun albumsRow(rowCount: Int): Int = (rowCount - 1).coerceAtLeast(0)
 
     /**
+     * Whether Back goes to where the grid was before the album button took it to the Albums, as it would from a screen:
+     * only after such a jump ([jumped]) and while the Albums are still on screen ([lastVisible] is the last row shown).
+     * Scrolled away from them by hand, Back is the tab's own again. Without this, Back after the button left the app.
+     */
+    fun backReturns(jumped: Boolean, lastVisible: Int, rowCount: Int): Boolean = jumped && rowCount > 0 && lastVisible >= albumsRow(rowCount)
+
+    /**
      * The space above the parts. Bottom-up it is the bar's [clearance]: at the newest end the parts start at the bottom
      * edge of the screen, none of them under the bar, and scrolling down brings them up.
      */

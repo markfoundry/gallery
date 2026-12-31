@@ -20,6 +20,7 @@ import com.markfoundry.gallery.ui.cloudgrid.CloudGridSession
 import com.markfoundry.gallery.ui.cloudlib.CloudThumbKeyer
 import com.markfoundry.gallery.ui.cloudlib.CloudSendFiles
 import com.markfoundry.gallery.ui.cloudlib.ForegroundSweep
+import com.markfoundry.gallery.ui.people.FaceCrops
 import com.markfoundry.gallery.ui.privacy.PrivateBlur
 import com.markfoundry.gallery.ui.thumbs.MediaThumbFetcher
 import com.markfoundry.gallery.ui.thumbs.MediaThumbKeyer
@@ -51,18 +52,28 @@ class GalleryApp : Application(), SingletonImageLoader.Factory {
     }
 
     /**
-     * Memory short: the scans let go of what they cache. RUNNING_LOW and worse (older Android only) also empty the
-     * thumbnail cache, not just halve it as Coil does by itself; Coil handles UI_HIDDEN and BACKGROUND (the only levels
-     * Android 14 and later send) on its own. The grid reloads what it shows from the system's thumbnail cache.
+     * Memory short, or the app left the screen: the scans let go of what they cache, and the picture caches (the thumbnails
+     * and the face crops) shrink by [MemoryPolicy.cacheShare]. Coil by itself empties the thumbnail cache only at BACKGROUND
+     * and halves it at RUNNING_LOW; at UI_HIDDEN it does nothing unless told to, and UI_HIDDEN is the only level a process
+     * kept alive by a job ever gets on Android 14 and later. The grid reloads what it shows from the system's thumbnail cache.
      */
     override fun onTrimMemory(level: Int) {
         super.onTrimMemory(level)
         Perf.onTrim(level)
-        if (MemoryPolicy.rank(level) >= 2) SingletonImageLoader.get(this).memoryCache?.clear()
+        val share = MemoryPolicy.cacheShare(level)
+        if (share >= 1.0) return
+        FaceCrops.trim(share)
+        // Only a loader that exists: a process that never drew (a worker's) does not build one to empty it.
+        if (!loaderBuilt) return
+        SingletonImageLoader.get(this).memoryCache?.let { cache -> if (share <= 0.0) cache.clear() else cache.trimToSize((cache.maxSize * share).toLong()) }
     }
 
-    override fun newImageLoader(context: PlatformContext): ImageLoader =
-        ImageLoader.Builder(context)
+    @Volatile
+    private var loaderBuilt = false
+
+    override fun newImageLoader(context: PlatformContext): ImageLoader {
+        loaderBuilt = true
+        return ImageLoader.Builder(context)
             .components {
                 add(MediaThumbKeyer())
                 add(MediaThumbFetcher.Factory())
@@ -77,6 +88,7 @@ class GalleryApp : Application(), SingletonImageLoader.Factory {
             // cache only keeps bitmaps the grid has scrolled past, and each is also a texture the GPU holds (docs/EFFICIENCY.md).
             .memoryCache { MemoryCache.Builder().maxSizePercent(context, THUMBNAIL_CACHE_SHARE).build() }
             .build()
+    }
 
     private companion object {
         const val THUMBNAIL_CACHE_SHARE = 0.18

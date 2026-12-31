@@ -46,6 +46,10 @@ import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 
 /**
@@ -54,7 +58,12 @@ import kotlinx.coroutines.withContext
  */
 object FaceCrops {
     private const val SIDE_PX = 256
-    private val cache = LruCache<Long, Entry>(48)
+    private const val KEPT = 48
+    private val cache = LruCache<Long, Entry>(KEPT)
+
+    // A crop decodes the whole photo scaled so the face comes out SIDE_PX wide: up to the full 12 MP (48 MB) for a small
+    // face. A page of faces opening at once would hold twenty or more of those; two at a time fill the page almost as fast.
+    private val decodes = DecodeLimit(2)
 
     /** What a cached crop was made as: [blurred] is whether it is the blurred picture of a blurred folder. */
     internal data class Mark(val blurred: Boolean) {
@@ -79,6 +88,11 @@ object FaceCrops {
         cache.evictAll()
     }
 
+    /** Memory is wanted elsewhere (the app left the screen, or worse): keeps [share] of the crops, the last ones drawn. About 260 KB each. */
+    fun trim(share: Double) {
+        cache.trimToSize((KEPT * share).toInt())
+    }
+
     /** A crop already in memory that is right for [now] and [folderNow], so a page coming back draws it in its first frame. */
     fun cached(faceId: Long, now: PrivateFolders = PrivateBlur.current, folderNow: String? = null): ImageBitmap? =
         cache.get(faceId)?.takeIf { it.mark.validFor(now, folderNow) }?.image
@@ -87,35 +101,37 @@ object FaceCrops {
     suspend fun load(context: Context, face: FaceRef, now: PrivateFolders = PrivateBlur.current, folderNow: String? = null): ImageBitmap? {
         cached(face.faceId, now, folderNow)?.let { return it }
         return withContext(Dispatchers.IO) {
-            decodeOrNull {
-                // The library did not say where the photo is (People outside the library, a photo not in the list yet) while a
-                // folder is blurred: read it fresh, then look again, the crop in memory may be the right one for that folder.
-                // Inside the guard: a lookup that throws gives the silhouette, never a sharp face.
-                val folder = folderNow ?: if (now.any && !now.revealed) folderKey(context, face.photoId) else null
-                if (folderNow == null && folder != null) cached(face.faceId, now, folder)?.let { return@withContext it }
-                val uri = ContentUris.withAppendedId(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, face.photoId)
-                val bmp = ImageDecoder.decodeBitmap(ImageDecoder.createSource(context.contentResolver, uri)) { d, info, _ ->
-                    d.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
-                    val w = info.size.width
-                    val h = info.size.height
-                    // A square 1.6 times the face, scaled so it comes out about SIDE_PX wide.
-                    val side = max(face.box.w * w, face.box.h * h) * 1.6f
-                    val scale = min(1f, SIDE_PX / side)
-                    val tw = max(1, (w * scale).roundToInt())
-                    val th = max(1, (h * scale).roundToInt())
-                    d.setTargetSize(tw, th)
-                    val s = side * scale
-                    val cx = (face.box.x + face.box.w / 2f) * tw
-                    val cy = (face.box.y + face.box.h / 2f) * th
-                    val l = (cx - s / 2f).roundToInt().coerceIn(0, tw - 1)
-                    val t = (cy - s / 2f).roundToInt().coerceIn(0, th - 1)
-                    d.crop = Rect(l, t, (l + s.roundToInt()).coerceIn(l + 1, tw), (t + s.roundToInt()).coerceIn(t + 1, th))
+            decodes.limited {
+                decodeOrNull {
+                    // The library did not say where the photo is (People outside the library, a photo not in the list yet) while a
+                    // folder is blurred: read it fresh, then look again, the crop in memory may be the right one for that folder.
+                    // Inside the guard: a lookup that throws gives the silhouette, never a sharp face.
+                    val folder = folderNow ?: if (now.any && !now.revealed) folderKey(context, face.photoId) else null
+                    if (folderNow == null && folder != null) cached(face.faceId, now, folder)?.let { return@limited it }
+                    val uri = ContentUris.withAppendedId(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, face.photoId)
+                    val bmp = ImageDecoder.decodeBitmap(ImageDecoder.createSource(context.contentResolver, uri)) { d, info, _ ->
+                        d.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
+                        val w = info.size.width
+                        val h = info.size.height
+                        // A square 1.6 times the face, scaled so it comes out about SIDE_PX wide.
+                        val side = max(face.box.w * w, face.box.h * h) * 1.6f
+                        val scale = min(1f, SIDE_PX / side)
+                        val tw = max(1, (w * scale).roundToInt())
+                        val th = max(1, (h * scale).roundToInt())
+                        d.setTargetSize(tw, th)
+                        val s = side * scale
+                        val cx = (face.box.x + face.box.w / 2f) * tw
+                        val cy = (face.box.y + face.box.h / 2f) * th
+                        val l = (cx - s / 2f).roundToInt().coerceIn(0, tw - 1)
+                        val t = (cy - s / 2f).roundToInt().coerceIn(0, th - 1)
+                        d.crop = Rect(l, t, (l + s.roundToInt()).coerceIn(l + 1, tw), (t + s.roundToInt()).coerceIn(t + 1, th))
+                    }
+                    // statsblur: a face from a photo in a blurred folder is only ever kept (and drawn) blurred. The folder is the
+                    // photo's now (read fresh, never remembered: a photo moved since is blurred or not by its new folder).
+                    val blurred = now.any && !now.revealed && blurredFor(now, folder)
+                    val shown = if (blurred) blurredCopy(bmp) else bmp
+                    shown.asImageBitmap().also { cache.put(face.faceId, Entry(it, Mark(blurred))) }
                 }
-                // statsblur: a face from a photo in a blurred folder is only ever kept (and drawn) blurred. The folder is the
-                // photo's now (read fresh, never remembered: a photo moved since is blurred or not by its new folder).
-                val blurred = now.any && !now.revealed && blurredFor(now, folder)
-                val shown = if (blurred) blurredCopy(bmp) else bmp
-                shown.asImageBitmap().also { cache.put(face.faceId, Entry(it, Mark(blurred))) }
             }
         }
     }
@@ -134,6 +150,19 @@ object FaceCrops {
         val soft = ThumbBlur.blurred(pixels, source.width, source.height)
         source.recycle()
         return Bitmap.createBitmap(soft.pixels, soft.width, soft.height, Bitmap.Config.ARGB_8888)
+    }
+}
+
+/**
+ * At most [permits] blocks at a time; the others wait their turn without holding a thread. One that was cancelled while it
+ * waited (its tile scrolled away) runs nothing.
+ */
+internal class DecodeLimit(permits: Int) {
+    private val turns = Semaphore(permits)
+
+    suspend fun <T> limited(block: suspend () -> T): T = turns.withPermit {
+        currentCoroutineContext().ensureActive()
+        block()
     }
 }
 

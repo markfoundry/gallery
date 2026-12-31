@@ -36,6 +36,7 @@ import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.markfoundry.gallery.data.Access
 import com.markfoundry.gallery.domain.Album
 import com.markfoundry.gallery.ui.components.IconWell
 import com.markfoundry.gallery.ui.components.dotSegmentOutline
@@ -98,7 +99,7 @@ internal fun RemoveMissingDialog(isVideo: Boolean, onConfirm: () -> Unit, onDism
     )
 }
 
-/** When the viewer may offer "Remove from library": only when opening the file says it does not exist. */
+/** When the viewer may offer "Remove from library": only when opening the file says it does not exist, and the app sees the whole library. */
 internal object MissingFile {
     const val TITLE = "Remove from library?"
     const val REMOVE = "Remove"
@@ -107,8 +108,12 @@ internal object MissingFile {
     fun body(isVideo: Boolean) =
         "${if (isVideo) "This video" else "This photo"}'s file is no longer on this phone. Its entry will be removed from your library. This cannot be undone."
 
-    /** True only when [open] fails with FileNotFoundException; any other error (no permission, busy) is not "missing". */
-    fun isMissing(open: () -> Unit): Boolean = try {
+    /**
+     * True only when [open] fails with FileNotFoundException; any other error (no permission, busy) is not "missing". And
+     * only with [access] to the whole library: with access to chosen photos, the system answers a photo the user stopped
+     * sharing exactly like a deleted one, and Remove would then delete a file that is still there. [open] is not tried then.
+     */
+    fun isMissing(access: Access, open: () -> Unit): Boolean = access == Access.FULL && try {
         open()
         false
     } catch (e: java.io.FileNotFoundException) {

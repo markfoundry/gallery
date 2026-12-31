@@ -162,6 +162,17 @@ object ViewerPaging {
         return currentIndex.coerceIn(0, newIds.lastIndex)
     }
 
+    /**
+     * The page a viewer starts on in [ids]. A pager's saved page number is only right for the list it was saved over, and after
+     * the process was killed the list is built again (the whole Photos grid, whatever the viewer was opened from), so the page
+     * is found by the photo: [shownId], the one on screen when the state was saved, then [startId], the one the session opens
+     * on, else the first.
+     */
+    fun startPage(ids: List<Long>, shownId: Long?, startId: Long?): Int {
+        val shown = if (shownId != null) ids.indexOf(shownId) else -1
+        return (if (shown >= 0) shown else ids.indexOf(startId)).coerceAtLeast(0)
+    }
+
     /** [list] with [item] put back at [index] (an undone delete), unless it is already there. */
     fun <T> reinsert(list: List<T>, item: T, index: Int, same: (T, T) -> Boolean): List<T> {
         if (list.any { same(it, item) }) return list
