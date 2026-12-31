@@ -3,12 +3,16 @@ package com.markfoundry.sealedbucket.backup.cloud.rust
 import com.markfoundry.sealedbucket.ffi.HeaderRead
 import com.markfoundry.sealedbucket.ffi.IndexEntry
 import com.markfoundry.sealedbucket.ffi.LineRead
+import com.markfoundry.sealedbucket.ffi.MarkerRead
 import com.markfoundry.sealedbucket.ffi.contentRangeIs as ffiContentRangeIs
 import com.markfoundry.sealedbucket.ffi.contentRangeStarts as ffiContentRangeStarts
 import com.markfoundry.sealedbucket.ffi.isObjectUrl as ffiIsObjectUrl
 import com.markfoundry.sealedbucket.ffi.parseHeader as ffiParseHeader
 import com.markfoundry.sealedbucket.ffi.parseLine as ffiParseLine
 import com.markfoundry.sealedbucket.ffi.parseSegment as ffiParseSegment
+import com.markfoundry.sealedbucket.ffi.parseSegment2 as ffiParseSegment2
+import com.markfoundry.sealedbucket.ffi.readMarker as ffiReadMarker
+import com.markfoundry.sealedbucket.ffi.repairVersion as ffiRepairVersion
 import java.nio.CharBuffer
 import java.nio.charset.CharacterCodingException
 import java.nio.charset.CodingErrorAction
@@ -51,6 +55,36 @@ object RustReaders {
     /** A readable segment: its number, the numbers it replaces, its entries in order, and how many of its lines were damaged. */
     class Segment(val seq: Int, val replaces: List<Int>, val entries: List<Entry>, val damaged: Int)
 
+    /** A format 2 `del` line (spec/CLOUD_DELETE.md section 3.1). */
+    class Tombstone(val id: String, val atMs: Long, val purgeAfterMs: Long)
+
+    /**
+     * A readable segment by the format 2 rules (spec/CLOUD_DELETE.md section 3.2): its tombstones beside its entries, the damaged tombstones among
+     * its damaged lines, the lines this reader skips, and whether any line's `v` is an integer of 2 or more.
+     */
+    class Segment2(
+        val seq: Int,
+        val replaces: List<Int>,
+        val entries: List<Entry>,
+        val tombstones: List<Tombstone>,
+        val damaged: Int,
+        val damagedTombstones: Int,
+        val newer: Int,
+        val raisesMarker: Boolean,
+    )
+
+    /** What a `repo.json` is to a reader of format 2 (spec/CLOUD_DELETE.md section 4). */
+    sealed interface Marker {
+        /** A `gcb` of 1 or 2; [raisedMs] is the `r` of a 2, null when it has none ("just raised"). */
+        class Accepted(val version: Int, val raisedMs: Long?) : Marker
+
+        /** A warning, never a refusal; [says] is the 1 or 2 its text says, or null. */
+        class Damaged(val says: Int?) : Marker
+
+        /** A `gcb` above 2 in any spelling: refused, never written over. */
+        data object Newer : Marker
+    }
+
     /** What an object's first 24 bytes are, checked against the kind asked for. */
     sealed interface Header {
         /** One of ours of that kind; [salt] is its 16 bytes. */
@@ -77,8 +111,32 @@ object RustReaders {
 
     /** A segment's plaintext read whole, or null when it is unreadable (not UTF-8, or its first non-blank line is not a segment's header). */
     fun parseSegment(plain: ByteArray): Segment? = RustFormat.call { ffiParseSegment(plain) }?.let { s ->
-        Segment(s.seq, s.replaces, s.entries.map(::entryOf), s.damaged.coerceAtMost(Int.MAX_VALUE.toLong()).toInt())
+        Segment(s.seq, s.replaces, s.entries.map(::entryOf), count(s.damaged))
     }
+
+    /** A segment's plaintext by the format 2 rules, read whole, or null when it is unreadable as [parseSegment] says. */
+    fun parseSegment2(plain: ByteArray): Segment2? = RustFormat.call { ffiParseSegment2(plain) }?.let { s ->
+        Segment2(
+            seq = s.seq,
+            replaces = s.replaces,
+            entries = s.entries.map(::entryOf),
+            tombstones = s.tombstones.map { Tombstone(it.id, it.atMs, it.purgeAfterMs) },
+            damaged = count(s.damaged),
+            damagedTombstones = count(s.damagedTombstones),
+            newer = count(s.newer),
+            raisesMarker = s.raisesMarker,
+        )
+    }
+
+    /** The verdict on a `repo.json`'s bytes. */
+    fun readMarker(bytes: ByteArray): Marker = when (val m = RustFormat.call { ffiReadMarker(bytes) }) {
+        is MarkerRead.Accepted -> Marker.Accepted(m.version, m.raisedMs)
+        is MarkerRead.Damaged -> Marker.Damaged(m.says)
+        MarkerRead.Newer -> Marker.Newer
+    }
+
+    /** The version a repair of the marker writes: never lower than what the marker [says], the one [saved] on this device, or 2 when the index [raises] it. */
+    fun repairVersion(says: Int?, saved: Int?, raises: Boolean): Int = RustFormat.call { ffiRepairVersion(says, saved, raises) }
 
     /** The first 24 bytes of [header] checked as an object of [expectedKind]; a kind no header byte holds is [Header.OtherKind]. */
     fun parseHeader(header: ByteArray, expectedKind: Int): Header {
@@ -118,6 +176,8 @@ object RustReaders {
         atMs = e.atMs,
         rebuilt = e.rebuilt,
     )
+
+    private fun count(n: Long): Int = n.coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
 
     /** [text] as UTF-8, or null when it has none (a lone surrogate). */
     private fun utf8(text: String): ByteArray? = try {

@@ -1,7 +1,10 @@
 //! The readers as Kotlin and Swift see them, without UniFFI: every field of an entry where it belongs, each verdict typed,
 //! and numbers a host may pass that the format has no use for (negative, zero) answered as "no", never refused.
 
-use gcb_ffi::{HeaderRead, IndexEntry, LineRead, content_range_is, content_range_starts, is_object_url, parse_header, parse_line, parse_segment};
+use gcb_ffi::{
+    HeaderRead, IndexEntry, IndexTombstone, LineRead, MarkerRead, content_range_is, content_range_starts, is_object_url, parse_header, parse_line, parse_segment, parse_segment2,
+    read_marker, repair_version,
+};
 
 const ID: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
 
@@ -109,4 +112,34 @@ fn an_object_address_crosses_to_the_core_check() {
         assert!(!is_object_url(format!("{bad}{name}"), name.clone()), "{bad}");
     }
     assert!(!is_object_url(format!("https://h.example.org/b/{name}"), format!("t/{}", "a".repeat(32))));
+}
+
+#[test]
+fn a_format_2_segment_crosses_with_its_tombstones_and_counts() {
+    let del = format!("{{\"v\":2,\"k\":\"del\",\"id\":\"{ID}\",\"at\":7,\"pa\":9}}");
+    let bad_del = format!("{{\"v\":2,\"k\":\"del\",\"id\":\"{ID}\",\"at\":7,\"pa\":6}}");
+    let plain = ["{\"seg\":1,\"seq\":3,\"replaces\":[2]}", &line(), &del, &bad_del, "{\"v\":3}", "{\"v\":2,\"k\":\"other\"}", "not json"].join("\n");
+    let s = parse_segment2(plain.clone().into_bytes()).expect("a readable segment");
+    assert_eq!((s.seq, s.replaces.clone(), s.entries.clone()), (3, vec![2], vec![entry()]));
+    assert_eq!(s.tombstones, vec![IndexTombstone { id: ID.into(), at_ms: 7, purge_after_ms: 9 }]);
+    assert_eq!((s.damaged, s.damaged_tombstones, s.newer, s.raises_marker), (2, 1, 2, true));
+    // The version 1 reader of the same bytes skips every `v` 2 line: no tombstone, one damaged line.
+    let one = parse_segment(plain.into_bytes()).expect("a readable segment");
+    assert_eq!((one.entries.len(), one.damaged), (1, 1));
+    let plain_one = format!("{{\"seg\":1,\"seq\":1}}\n{}", line());
+    assert!(!parse_segment2(plain_one.into_bytes()).expect("a readable segment").raises_marker);
+    assert_eq!(parse_segment2(b"no header".to_vec()), None);
+}
+
+#[test]
+fn a_marker_crosses_with_its_verdict_typed() {
+    let read = |t: &str| read_marker(t.as_bytes().to_vec());
+    assert_eq!(read("{\"gcb\":1,\"check\":\"x\"}"), MarkerRead::Accepted { version: 1, raised_ms: None });
+    assert_eq!(read("{\"gcb\":2,\"check\":\"x\",\"r\":5}"), MarkerRead::Accepted { version: 2, raised_ms: Some(5) });
+    assert_eq!(read("{\"gcb\":2}"), MarkerRead::Accepted { version: 2, raised_ms: None });
+    assert_eq!(read("{\"gcb\":3}"), MarkerRead::Newer);
+    assert_eq!(read("{\"gcb\":\"3\"}"), MarkerRead::Newer);
+    assert_eq!(read("{\"gcb\":\"2\"}"), MarkerRead::Damaged { says: Some(2) });
+    assert_eq!(read(""), MarkerRead::Damaged { says: None });
+    assert_eq!((repair_version(None, None, false), repair_version(Some(1), None, true), repair_version(None, Some(2), false)), (1, 2, 2));
 }

@@ -30,7 +30,7 @@ sans-io: bytes in, bytes out, the time passed in. It has no sockets, files or cl
 The other crates: `host` (the `gcb` binary `tools/vectors/check.sh` drives, one JSON request on stdin), `ffi` (the phones'
 surface, exported through UniFFI with the `uniffi` feature: `Keys` holds M and the keys made from it, `Sealer` seals a stream
 pushed at most 1 MiB at a time, `open_chunk`, `plan_range` and `decrypt_range`, the key object and repo check, typed code
-verdicts, SigV4 at a given date and `presign_url`, the readers with typed verdicts (`parse_line`, `parse_segment` one call a segment, `parse_header`,
+verdicts, SigV4 at a given date and `presign_url`, the readers with typed verdicts (`parse_line`, `parse_segment` one call a segment, the format 2 readers `parse_segment2`, `read_marker` and `repair_version`, `parse_header`,
 `content_range_is`, `content_range_starts`, `is_object_url`), and the first four calls; one flat `FfiError`), `bindgen` (UniFFI's
 generator at the same version) and `wasm` (`openObject` through wasm-bindgen; it opens, it never seals).
 

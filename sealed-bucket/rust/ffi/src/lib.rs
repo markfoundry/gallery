@@ -23,7 +23,10 @@ pub use keys::{ItemKeys, Keys};
 pub use repo::{open_key_object, repo_check, repo_check_matches, seal_key_object};
 pub use sealer::{MAX_PUSH, Sealer};
 pub use sign::{Presigned, Signed, presign_url, sign_request_at};
-pub use text::{HeaderRead, IndexEntry, IndexSegment, LineRead, content_range_is, content_range_starts, is_object_url, parse_header, parse_line, parse_segment};
+pub use text::{
+    HeaderRead, IndexEntry, IndexSegment, IndexSegment2, IndexTombstone, LineRead, MarkerRead, content_range_is, content_range_starts, is_object_url, parse_header, parse_line,
+    parse_segment, parse_segment2, read_marker, repair_version,
+};
 
 use gcb_core::container;
 use gcb_core::format::{ID, KIND_ORIGINAL};
