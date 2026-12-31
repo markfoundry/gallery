@@ -296,7 +296,9 @@ class BucketBackupTarget(
         if (read.duplicateSeqs > 0 || read.strays > 0 || strayObjects > 0 || strayThumbs > 0) {
             log.w("BucketBackupTarget", "reconcile: index segments sharing a number=${read.duplicateSeqs}, strays under x/=${read.strays}, under o/=$strayObjects, under t/=$strayThumbs")
         }
-        val named = read.entries.mapTo(HashSet()) { it.id }
+        // An id deleted from the backup is named too: an object of it still in the bucket (held, or not erased yet) is never made into an entry again, and
+        // one that is gone is no loss, because only the entries of live ids are set beside the listing (spec/CLOUD_DELETE.md section 3.6).
+        val named = read.entries.mapTo(HashSet()) { it.id }.also { ids -> read.deleted.mapTo(ids) { it.tombstone.id } }
         val missing = read.entries.filter { objects[it.id] != CloudFormat.objectLength(CloudFormat.KIND_ORIGINAL, it.size) }.mapTo(LinkedHashSet()) { it.id }
         // Only a full entry counts as "indexed" for a file this run finds again: one made from an object's own block (a cut name, no hash) is written over by it.
         index.seed(read.entries.filterNot { it.rebuilt }.map { it.id })
