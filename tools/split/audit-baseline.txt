@@ -1,8 +1,8 @@
-# Test counts the final audit compares with (tools/split/final-audit.sh): split/ren 9095d206 (main 9ba97219 after the namespace
-# rename, which moves no test), one full --rerun-tasks run, 0 failures: 661 classes, 6,893 tests. A later run must have at least as
-# many classes and tests in total; tests move between modules (app to transport-jdk), so a module's own numbers are shown as a
-# difference only. The package's modules go by their Gradle names in sealed-bucket/kotlin.
+# Test counts the final audit compares with (tools/split/final-audit.sh): the R27 integration (main e3bdcf8f plus ten branches),
+# one full --rerun-tasks run: 737 classes, 7,844 tests. A later run must have at least as many classes and tests in total; tests
+# move between modules (app to transport-jdk), so a module's own numbers are shown as a difference only. The package's modules go
+# by their Gradle names in sealed-bucket/kotlin.
 # module classes tests skipped
-app 567 5875 11
-core 51 449 0
-transport-jdk 43 569 0
+app 636 6685 11
+core 53 488 0
+transport-jdk 48 671 0
