@@ -64,7 +64,15 @@ class DeleteTextTest {
         assertTrue("They are all on this phone too. Those copies stay." in allHere.facts)
         val noneHere = DeleteSheetPage.of(items(0, 4), 1_000, firstDelete = false, locale = uk)
         assertEquals(listOf("None of them is on this phone. After 30 days they cannot be got back."), noneHere.warnings)
-        assertTrue("no copy on this phone is promised to stay", noneHere.facts.none { "this phone" in it })
+        assertEquals(
+            "no copy is promised to stay",
+            listOf(
+                "4 items, 400 MB.", "They leave your cloud library on every device.",
+                "They are kept in \"Deleted from cloud\" for 30 days. Until then you can put them back.",
+                "After 30 days they are erased from your cloud and 400 MB is freed. That is permanent.",
+            ),
+            noneHere.facts,
+        )
         val one = DeleteSheetPage.of(items(0, 1), 1_000, firstDelete = true, locale = uk)
         assertEquals("Delete 1 item from the cloud?", one.title)
         assertEquals(listOf("It is not on this phone. After 30 days it cannot be got back.", DeleteText.FIRST_DELETE), one.warnings)
