@@ -186,3 +186,63 @@ object Purge {
         return kind.folder + id
     }
 }
+
+/**
+ * The purge's bucket on the phone (spec/CLOUD_DELETE.md section 6.2): the versions of a name where the provider keeps them (`ListObjectVersions`), one version
+ * with no id where it does not, and **the one caller of [S3Client.erase]**.
+ */
+@SealedBucketInternal
+class BucketPurge(private val s3: S3Client) : PurgeBucket {
+    /** Null until a listing said whether this provider keeps versions. */
+    private var versioned: Boolean? = null
+    private val first = HashMap<String, List<ObjectVersion>>()
+    private var preloaded = false
+
+    /**
+     * With many ids to look at, one listing of everything under `o/` and `t/` (about a request per thousand versions) in place of two per id. What it
+     * says may be minutes old by the time an id is reached, which is why each id's thumbnail is asked about again just before it is erased.
+     */
+    fun preload() {
+        for (kind in ErasableKind.entries) {
+            val all = s3.versions(kind.folder)
+            if (all == null) {
+                versioned = false
+                for (o in s3.listAll(kind.folder)) first[o.key] = listOf(ObjectVersion(null, o.modifiedMs ?: Long.MAX_VALUE, marker = false, latest = true))
+            } else {
+                versioned = true
+                first.putAll(all)
+            }
+        }
+        preloaded = true
+    }
+
+    override fun listed(kind: ErasableKind, id: String): List<ObjectVersion> {
+        val name = Purge.name(kind, id)
+        return if (preloaded) first[name] ?: present(name, emptyList()) else now(kind, id)
+    }
+
+    override fun now(kind: ErasableKind, id: String): List<ObjectVersion> {
+        val name = Purge.name(kind, id)
+        val all = if (versioned == false) null else s3.versions(name)
+        if (all == null) {
+            versioned = false
+            // One version, with no id: the erase is by name and final. A time that cannot be read is "written now": nothing of the id is erased.
+            return s3.list(name).objects.filter { it.key == name }.map { ObjectVersion(null, it.modifiedMs ?: Long.MAX_VALUE, marker = false, latest = true) }
+        }
+        versioned = true
+        return present(name, all[name].orEmpty())
+    }
+
+    /** A name that answers a plain read while the version listing has nothing for it is not understood: it counts as written now, and its id is kept. */
+    private fun present(name: String, versions: List<ObjectVersion>): List<ObjectVersion> =
+        if (versions.isEmpty() && s3.head(name) != null) listOf(ObjectVersion(null, Long.MAX_VALUE, marker = false, latest = true)) else versions
+
+    override fun erase(kind: ErasableKind, id: String, version: String?): Erased = when {
+        s3.erase(kind, id, version) -> Erased.GONE
+        // The key may not erase a version: the name is hidden instead, and the words never say "erased".
+        version != null -> hide(kind, id)
+        else -> Erased.REFUSED
+    }
+
+    override fun hide(kind: ErasableKind, id: String): Erased = if (s3.erase(kind, id, null)) Erased.HIDDEN else Erased.REFUSED
+}

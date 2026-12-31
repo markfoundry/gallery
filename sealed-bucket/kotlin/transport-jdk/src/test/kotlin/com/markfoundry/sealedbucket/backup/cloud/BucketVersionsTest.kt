@@ -50,6 +50,7 @@ class BucketVersionsTest {
     fun anHttpDateIsReadInItsThreeFormsAndNothingElseIs() {
         val at = 784_111_777_000L
         assertEquals(at, BucketClock.httpDate("Sun, 06 Nov 1994 08:49:37 GMT"))
+        assertEquals("a day in one digit, as some servers write it", at, BucketClock.httpDate("Sun, 6 Nov 1994 08:49:37 GMT"))
         assertEquals(at, BucketClock.httpDate("Sunday, 06-Nov-94 08:49:37 GMT"))
         assertEquals(at, BucketClock.httpDate("Sun Nov  6 08:49:37 1994"))
         for (bad in listOf("", "yesterday", "1994-11-06T08:49:37Z", "784111777")) assertNull(bad, BucketClock.httpDate(bad))

@@ -175,6 +175,63 @@ class Repository internal constructor(
         }
     }
 
+    /** The writer of deletions for this destination, or why there is none. [close] ends its requests and wipes its keys. */
+    @SealedBucketInternal
+    sealed interface RemovalsOpen {
+        class Ready(val removals: Removals, private val closing: () -> Unit) : RemovalsOpen, AutoCloseable {
+            override fun close() = closing()
+        }
+
+        class Cannot(val why: CloudWhy) : RemovalsOpen
+    }
+
+    /**
+     * **Not host API, and no screen calls it yet**: the one way to [Removals], the only writer of deletions (spec/CLOUD_DELETE.md section 5). Held back behind
+     * [SealedBucketInternal] until the screens that confirm a delete exist; a source scan in the app holds that nothing there opts in to it. Its files are
+     * stamped for this key and this place, as a run's are, so a request can never follow a change of destination.
+     */
+    @SealedBucketInternal
+    fun removals(ledger: com.markfoundry.sealedbucket.backup.BackupLedger, settled: RemovalSettled = RemovalSettled.None, stop: () -> Boolean = { false }): RemovalsOpen {
+        val to = destination()
+        val saved = load()
+        var s3: S3Client? = null
+        var keys: CloudKeys? = null
+        try {
+            why(to, saved)?.let {
+                saved?.wipe()
+                return RemovalsOpen.Cannot(it)
+            }
+            checkNotNull(to)
+            checkNotNull(saved)
+            val door = host.doors.open(to) { BucketCredentials(saved.keyId, saved.secret) } ?: run {
+                saved.wipe()
+                return RemovalsOpen.Cannot(CloudWhy.WRONG_ENDPOINT)
+            }
+            val client = S3Client(door, to.prefix, stop, log = host.log, clock = BucketClock(host.elapsedMs))
+            s3 = client
+            val own = CloudKeys(saved.master)
+            keys = own
+            saved.master.fill(0) // CloudKeys holds its own copy
+            val stamp = own.stamp(to.targetId)
+            val state = CloudState(File(host.keep, RepoFiles.STATE), stamp)
+            val removals = Removals(
+                client, own, saved.code, CloudIndex(client, own, File(host.keep, RepoFiles.JOURNAL), state, stamp = stamp), state,
+                RemovalQueue(File(host.keep, RepoFiles.REMOVALS), own, stamp), RemovalState(File(host.keep, RepoFiles.REMOVED), stamp),
+                ledger, to.targetId, saved.keyId, settled = settled, log = host.log,
+            )
+            return RemovalsOpen.Ready(removals) {
+                client.cancel()
+                own.wipe()
+                saved.wipe()
+            }
+        } catch (t: Throwable) {
+            saved?.wipe()
+            keys?.wipe()
+            s3?.cancel()
+            throw t
+        }
+    }
+
     /**
      * What a run reads to skip files the bucket holds (docs/CLOUD_BACKUP.md 13.14): the cloud library's index, with its saved list ([RepoFiles.LIBRARY],
      * shared with the screens), over a read-only session of the run's own. The session has copies of the keys and the code (it wipes its own once it

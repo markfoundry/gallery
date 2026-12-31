@@ -38,4 +38,10 @@ class Host(
      */
     val consent: BucketConsent,
     val log: CoreLog = CoreLog.None,
+    /**
+     * Milliseconds on a clock that only goes forward **and keeps counting while the device sleeps** (on Android `SystemClock.elapsedRealtime`): the bucket's
+     * own time is its last `Date` plus the time since on this clock ([BucketClock]). The default stops in sleep on some systems, which makes that time run
+     * late, never early: a hold then lasts longer, never shorter.
+     */
+    val elapsedMs: () -> Long = { System.nanoTime() / 1_000_000 },
 )

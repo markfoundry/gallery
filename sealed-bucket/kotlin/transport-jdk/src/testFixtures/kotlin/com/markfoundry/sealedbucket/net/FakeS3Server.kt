@@ -529,7 +529,7 @@ class FakeS3Server(
     }
 
     private fun httpDate(ms: Long): String =
-        java.time.format.DateTimeFormatter.RFC_1123_DATE_TIME.format(java.time.Instant.ofEpochMilli(ms).atZone(java.time.ZoneOffset.UTC))
+        IMF_FIXDATE.format(java.time.Instant.ofEpochMilli(ms).atZone(java.time.ZoneOffset.UTC))
 
     /** `ListObjectVersions`: the newest version of a name first, as S3 lists them. */
     private fun listVersions(r: Seen): Reply {
@@ -707,3 +707,6 @@ class FakeS3Server(
         private const val BAD_EXPIRES = "X-Amz-Expires is not 1 to 604800"
     }
 }
+
+/** The day in two digits, as RFC 9110 has it (Java's own RFC 1123 form writes "6 Mar"). */
+private val IMF_FIXDATE = java.time.format.DateTimeFormatter.ofPattern("EEE, dd MMM yyyy HH:mm:ss 'GMT'", java.util.Locale.ROOT)

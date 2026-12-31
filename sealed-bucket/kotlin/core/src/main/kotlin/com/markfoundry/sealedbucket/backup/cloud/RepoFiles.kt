@@ -17,6 +17,8 @@ internal object RepoFiles {
     const val SECRETS = "cloud-secrets.bin"
     const val JOURNAL = "cloud-index.journal"
     const val STATE = "cloud-state.json"
+    const val REMOVALS = "cloud-removals.json"
+    const val REMOVED = "cloud-removed.json"
     const val LIBRARY = SegmentCache.ROOT
     const val RESTORE_QUEUE = RestoreQueueFile.FILE_NAME
     const val SHARES = ShareList.FILE

@@ -117,6 +117,23 @@ class CloudRig(val dir: File, val server: FakeS3Server = FakeS3Server(), val pre
         return "x/$name"
     }
 
+    val removalsFile = File(dir, "cloud-removals.json")
+    val removedFile = File(dir, "cloud-removed.json")
+
+    /** The writer of deletions over this rig's files, made again (a "restart" reads its queue and records again). [place]: what its files are stamped for. */
+    fun removals(
+        ledger: com.markfoundry.sealedbucket.backup.BackupLedger,
+        phoneNow: () -> Long = { nowMs },
+        running: com.markfoundry.sealedbucket.backup.BackupRunning = com.markfoundry.sealedbucket.backup.BackupRunning(),
+        settled: RemovalSettled = RemovalSettled.None,
+        s3: S3Client = s3(),
+        place: String = targetId,
+    ): Removals {
+        val state = state()
+        val stamp = keys.stamp(place)
+        return Removals(s3, keys, code, index(s3, state), state, RemovalQueue(removalsFile, keys, stamp), RemovalState(removedFile, stamp), ledger, targetId, server.credentials.keyId, phoneNow, running, settled)
+    }
+
     /** A format 2 tombstone line (spec/CLOUD_DELETE.md section 3.1). */
     fun tombstone(id: String, atMs: Long, purgeAfterMs: Long): String = """{"v":2,"k":"del","id":"$id","at":$atMs,"pa":$purgeAfterMs}"""
 
