@@ -602,7 +602,8 @@ internal object FreeUpGate {
                     row == null && !local.absenceIsGone(r.volume) -> unread++
                     row == null -> settled += r.copy(state = FreeUpState.LEFT, why = FreeUpWhy.GONE).also { left++ }
                     // In Trash soon after a request of ours (an Allow that came late): ours only if its bytes there are the checked ones.
-                    row.trashed && r.askedOnce && FreeUpRules.answers(r, row) -> when (AfterMove.check(local, r, row, before = null)) {
+                    // Not when another Trash request of the app went out since ours: whose trash it is cannot be told (below, LEFT).
+                    row.trashed && r.askedOnce && FreeUpRules.answers(r, row) && FreeUpRules.noOtherTrashSince(r, otherTrashAt) -> when (AfterMove.check(local, r, row, before = null)) {
                         AfterMove.Verdict.SAME -> settled += r.copy(state = FreeUpState.IN_TRASH, why = null, trashedAt = nowMs, expiresSec = row.expiresSec).also { landedEarlier++ }
                         AfterMove.Verdict.CHANGED ->
                             r.copy(state = FreeUpState.LEFT, why = FreeUpWhy.CHANGED_WHILE_MOVED, trashedAt = nowMs, expiresSec = row.expiresSec).let {

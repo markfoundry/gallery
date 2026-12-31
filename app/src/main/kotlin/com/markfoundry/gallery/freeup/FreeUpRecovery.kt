@@ -249,8 +249,10 @@ class FreeUpRecovery(
     }
 
     /**
-     * An item our request was sent for that is in Trash now. Trashed within [FreeUpLimits.LATE_ALLOW_MS] of the request
-     * ([FreeUpRules.answers]), it is that request's Allow and its bytes there decide ([lateAnswer]). Later, it may be a dialog answered
+     * An item our request was sent for that is in Trash now. Never ours once another Trash request of this app went out since ours
+     * ([FreeUpRules.noOtherTrashSince]: the Vault after a Deny trashes the same bytes), and then not read. Else, trashed within
+     * [FreeUpLimits.LATE_ALLOW_MS] of the request ([FreeUpRules.answers]), it is that request's Allow and its bytes there decide
+     * ([lateAnswer]). Later, it may be a dialog answered
      * long after its wait only within a day of the request and with no other Trash request of this app since ([FreeUpRules.mayBeLateAllow],
      * decided before anything is read); then it is ours when its bytes there, read now, are the checked ones ([AfterMove.sameBytes]):
      * [FreeUpState.IN_TRASH] with no look after yet, so a bucket's copy is looked at again and it is in Freed up and Put them back.
@@ -258,7 +260,8 @@ class FreeUpRecovery(
      * (design 3.5: LEFT).
      */
     private fun trashedAfterAsking(r: FreeUpRecord, row: LocalRow, t: Long, changes: MutableList<FreeUpRecord>, out: RecoveryOutcome): RecoveryOutcome {
-        if (FreeUpRules.answers(r, row)) return lateAnswer(r, row, t, changes, out)
+        // Another Trash request of the app since ours: whose trash this is cannot be told, so it is never ours (and not read).
+        if (FreeUpRules.answers(r, row) && FreeUpRules.noOtherTrashSince(r, otherAt)) return lateAnswer(r, row, t, changes, out)
         if (FreeUpRules.mayBeLateAllow(r, row, otherAt)) {
             when (AfterMove.sameBytes(local, r)) {
                 true -> {

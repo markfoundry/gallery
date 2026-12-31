@@ -256,9 +256,20 @@ object FreeUpRules {
         val at = trashedAtMs(row)
         if (at <= 0 || r.sentAt <= 0) return false
         // From the first time it was asked (before any of its writes) to the window's end after the time it was really out.
-        val from = if (r.firstSentAt in 1..r.sentAt) r.firstSentAt else r.sentAt
+        val from = requestFrom(r)
         return at >= from - FreeUpLimits.TRASH_TIME_SLACK_MS && at <= r.sentAt + FreeUpLimits.LATE_ALLOW_MS
     }
+
+    /** When [r]'s last request started: its first stamp (before any of its writes) when it can be believed, else its second. */
+    private fun requestFrom(r: FreeUpRecord): Long = if (r.firstSentAt in 1..r.sentAt) r.firstSentAt else r.sentAt
+
+    /**
+     * No other Trash request of this app went out since [r]'s request started ([otherTrashAt], [InAppTrash.lastAt]: the Vault, JPG to
+     * HEIC, a delete). Without it, an item of [r]'s found in Trash may be that request's Allow or the other's trash of the same bytes
+     * (after a Deny, the Vault trashes the very bytes that were checked), so it is never taken as ours, in the window ([answers]) or
+     * after it ([mayBeLateAllow]), and never read.
+     */
+    fun noOtherTrashSince(r: FreeUpRecord, otherTrashAt: Long): Boolean = r.sentAt > 0 && otherTrashAt < requestFrom(r)
 
     /**
      * [row] in Trash outside [answers]'s window may still be a dialog of [r]'s request answered late (it stayed up past the wait), so
@@ -269,9 +280,9 @@ object FreeUpRules {
      */
     fun mayBeLateAllow(r: FreeUpRecord, row: LocalRow, otherTrashAt: Long): Boolean {
         val at = trashedAtMs(row)
-        if (at <= 0 || r.sentAt <= 0 || r.sha256.isEmpty()) return false
-        val from = if (r.firstSentAt in 1..r.sentAt) r.firstSentAt else r.sentAt
-        return otherTrashAt < from && at >= from - FreeUpLimits.TRASH_TIME_SLACK_MS && at <= from + FreeUpLimits.LATE_CLAIM_MS
+        if (at <= 0 || r.sentAt <= 0 || r.sha256.isEmpty() || !noOtherTrashSince(r, otherTrashAt)) return false
+        val from = requestFrom(r)
+        return at >= from - FreeUpLimits.TRASH_TIME_SLACK_MS && at <= from + FreeUpLimits.LATE_CLAIM_MS
     }
 
     /**

@@ -27,9 +27,12 @@ class BucketMoverTest {
     private val store by lazy { storeIn(tmp.root) }
     private var current: Pair<FreeUpDestination?, FreeUpRefusal?> = dest to null
 
-    private fun mover(batchSize: Int = FreeUpLimits.BATCH_SIZE) = FreeUpMover(
+    /** No other Trash request of the app since any request of these tests: a late Allow can be told from another feature's trash. */
+    private val noneSince: () -> Long = { 0L }
+
+    private fun mover(batchSize: Int = FreeUpLimits.BATCH_SIZE, otherTrashAt: () -> Long = { Long.MAX_VALUE }) = FreeUpMover(
         store, lib, BucketCopyReader(dest, session), FreeUpRunning(), clock::now, pause = { clock.t += it; yield() }, batchSize = batchSize, current = { current },
-        inFull = false,
+        inFull = false, otherTrashAt = otherTrashAt,
     )
 
     private fun path(id: Long) = FakeBucketSession.pathOf(id)
@@ -52,7 +55,8 @@ class BucketMoverTest {
         return out
     }
 
-    private fun move(m: FreeUpMover = mover()) = runBlocking { withTimeout(20_000) { m.move(requests, { false }) {} } }
+    private fun move(m: FreeUpMover = mover(), otherTrashAt: (() -> Long)? = null) =
+        runBlocking { withTimeout(20_000) { (if (otherTrashAt == null) m else mover(otherTrashAt = otherTrashAt)).move(requests, { false }) {} } }
 
     private fun stateOf(id: Long) = store.get(dest.target, id)?.state
 
@@ -287,7 +291,7 @@ class BucketMoverTest {
         store.put(store.get(dest.target, 1)!!.copy(batch = "m0/0", sentAt = clock.t - 60_000))
         lib.trash(1)
         requests.onAsk = { session.copies.remove(path(1)) }
-        val r = move()
+        val r = move(otherTrashAt = noneSince)
         assertEquals(1, r.landedEarlier)
         assertEquals(listOf(listOf(2L)), requests.trashCalls)
         assertEquals(FreeUpMover.goneBatchOf("m0"), store.get(dest.target, 1)!!.batch)
@@ -298,7 +302,7 @@ class BucketMoverTest {
         store.put(store.get(dest.target, 3)!!.copy(state = FreeUpState.IN_TRASH, batch = "m7/0", sentAt = clock.t - 60_000))
         lib.trash(3)
         session.copies.remove(path(3))
-        move()
+        move(otherTrashAt = noneSince)
         assertEquals(FreeUpMover.goneBatchOf("m7"), store.get(dest.target, 3)!!.batch)
         assertEquals(listOf(FreeUpMover.goneBatchOf("m0"), FreeUpMover.goneBatchOf("m7")), FreeUpCounts.summary(store.all(), null, clock.t, inFull = false).goneBatches)
     }
