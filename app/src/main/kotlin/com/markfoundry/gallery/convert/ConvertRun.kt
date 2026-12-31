@@ -20,7 +20,7 @@ interface RunPort {
     /** Removes a row the app made; true when it is gone (also when it already was). */
     fun delete(id: Long): Boolean
 
-    /** IS_TRASHED of the row, null when there is no such row. */
+    /** IS_TRASHED of the row, null when there is no such row. Throws when the library could not be read: that is not "gone". */
     fun trashed(id: Long): Boolean?
 
     fun freeBytes(): Long
@@ -72,7 +72,14 @@ class ConvertRun(
             }
         }
         for (e in run.waitingForTrash()) {
-            if (port.trashed(e.sourceId) != false) journal.trashed(e.sourceId)
+            val trashed = try {
+                port.trashed(e.sourceId)
+            } catch (x: Exception) {
+                // Not known now: the JPG keeps waiting, and the next recovery or dialog answer asks again.
+                log("recover: the library could not be read (${x.javaClass.simpleName}); a JPG keeps waiting for Trash")
+                continue
+            }
+            if (trashed != false) journal.trashed(e.sourceId)
         }
     }
 

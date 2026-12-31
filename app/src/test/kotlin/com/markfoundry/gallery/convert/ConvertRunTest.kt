@@ -109,7 +109,13 @@ class ConvertRunTest {
             return true
         }
 
-        override fun trashed(id: Long): Boolean? = rows[id]?.trashed
+        /** The library cannot be read for these ids (the provider restarting): the read throws. */
+        val unreadable = HashSet<Long>()
+
+        override fun trashed(id: Long): Boolean? {
+            if (id in unreadable) throw IllegalStateException("provider restarting")
+            return rows[id]?.trashed
+        }
 
         override fun freeBytes(): Long = free
 
@@ -211,6 +217,24 @@ class ConvertRunTest {
         runOf(j, port).recover(j.load()!!)
         assertEquals(Step.TRASHED, j.load()!!.entries.getValue(1).step)
         assertEquals(Step.REMAPPED, j.load()!!.entries.getValue(2).step)
+    }
+
+    @Test
+    fun aLibraryThatCannotBeReadIsNotAJpgThatIsGone() {
+        val port = FakePort(canManage = false)
+        val j = start(port, 1, 2)
+        assertEquals(ConvertRun.End.DONE, runOf(j, port).run({ false }))
+        // The JPG is still in the library, but the read fails for a moment: nothing is written down about it.
+        port.unreadable += 1L
+        port.rows.remove(2L)
+        runOf(j, port).recover(j.load()!!)
+        assertEquals(Step.REMAPPED, j.load()!!.entries.getValue(1).step)
+        // A row that is really gone is still noted (its HEIC is the only copy).
+        assertEquals(Step.TRASHED, j.load()!!.entries.getValue(2).step)
+        // Readable again and still not in Trash: it keeps waiting, to be offered again.
+        port.unreadable.clear()
+        runOf(j, port).recover(j.load()!!)
+        assertEquals(listOf(1L), j.load()!!.waitingForTrash().map { it.sourceId })
     }
 
     @Test

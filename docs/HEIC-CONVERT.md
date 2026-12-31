@@ -11,7 +11,9 @@ source licences).
   hidden until this phone's HEIC encoder has passed its self-test, and while there is nothing to say. Its line:
   the run's progress, "Paused at 120 of 1,508", "8 JPGs ready for Trash", "About 3.4 GB smaller" once estimated,
   else "1,508 JPGs, 6.6 GB" (quick rules only, no file read).
-- **Screen**: the file check ("Checking 300 of 1,508 JPGs"), then the number of JPGs and bytes, **the line under the
+- **Screen**: the file check ("Checking 300 of 1,508 JPGs"; since 12-31 a file already checked is read again only when its
+  size or date changed (`ScanMemo`, in memory), a burst of library changes is waited out for 0.4 s, and no check starts while
+  a run converts: it runs when the run ends, `ScanRules`), then the number of JPGs and bytes, **the line under the
   title** (see "Why Convert can be off" below: it always says what to expect, or the specific reason Convert is off),
   a collapsed **Details** row (the six sample photos at every quality tried), Quality (High (default) / Smaller),
   the choices (Include portraits; Trim odd-size photos, on; Include Ultra HDR photos, off; Include photos with extra

@@ -37,6 +37,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
@@ -59,7 +60,9 @@ import androidx.compose.ui.state.ToggleableState
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import com.markfoundry.gallery.actions.rememberMediaActions
 import com.markfoundry.gallery.convert.Allow
 import com.markfoundry.gallery.convert.ConvertEngine
@@ -182,6 +185,8 @@ internal fun HeicConvertScreen(items: List<MediaItem>?, onBack: () -> Unit) {
     }
     val estimate = s.estimates[preset]
     val smaller = s.estimates[QualityPreset.SMALLER]
+    // A call into the system's storage service, which can take a moment: never in composition. Below 0 is "not known yet".
+    val freeBytes by produceState(-1L, estimate, eligible, resumes) { value = withContext(Dispatchers.IO) { engine.freeBytes() } }
     val allowLocation = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         if (granted) items?.let { engine.scan(it, force = true) }
     }
@@ -264,7 +269,7 @@ internal fun HeicConvertScreen(items: List<MediaItem>?, onBack: () -> Unit) {
                 onOlder = { older = it },
                 onCharging = { charging = it },
                 onDetails = { detailsOpen = it },
-                freeBytes = remember(estimate, eligible, resumes) { engine.freeBytes() },
+                freeBytes = freeBytes,
                 refusal = refusal,
                 onRetry = { engine.estimate(preset, force = true) },
                 onConvert = { refusal = null; confirm = true },

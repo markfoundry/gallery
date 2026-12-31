@@ -395,7 +395,7 @@ class SingleEngine private constructor(private val app: Context) {
 
     /** Applies a HEIC's date rule and ends a photo in the journal, for [SingleSettle]. */
     private inner class SettlePort : SingleSettle.Port {
-        override fun inTrash(sourceId: Long) = library.state(sourceId)
+        override fun inTrash(sourceId: Long) = library.stateOrThrow(sourceId)
 
         override fun reverse(change: IdChange): Boolean {
             val failed = MediaIdRemap.apply(listOf(change))
@@ -480,7 +480,7 @@ class SingleEngine private constructor(private val app: Context) {
 
         override fun delete(id: Long) = library.delete(id)
 
-        override fun trashed(id: Long) = library.state(id)
+        override fun trashed(id: Long) = library.stateOrThrow(id)
 
         // A single photo keeps a smaller margin free than the bulk run's: the run's check is made the same as the sheet's.
         override fun freeBytes() = SingleSize.runFree(library.freeBytes())

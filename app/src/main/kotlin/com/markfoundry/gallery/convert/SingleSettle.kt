@@ -62,7 +62,7 @@ object SingleSettle {
     }
 
     interface Port {
-        /** IS_TRASHED of the JPG's row; null when the row is gone. */
+        /** IS_TRASHED of the JPG's row; null when the row is gone. Throws when the library could not be read (the JPG then stays undecided). */
         fun inTrash(sourceId: Long): Boolean?
 
         /** Moves the stores back to the JPG; false when one did not take it back. */
@@ -83,7 +83,13 @@ object SingleSettle {
         val pending = ArrayList<Entry>()
         val stuck = ArrayList<Entry>()
         for (e in waiting) {
-            when (fateOf(port.inTrash(e.sourceId), answered)) {
+            val inTrash = try {
+                port.inTrash(e.sourceId)
+            } catch (_: Exception) {
+                pending += e
+                continue
+            }
+            when (fateOf(inTrash, answered)) {
                 Fate.TRASHED, Fate.GONE -> {
                     port.keepDate(e, onJpg = false)
                     port.finish(e.sourceId, Fate.TRASHED)
