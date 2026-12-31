@@ -206,6 +206,10 @@ internal class BackupRun(private val app: Context, private val host: BackupHost)
         if (!BackupRunning.global.tryEnter()) {
             // A restore holds the same flag. Work that ended here would end the backup's whole chain with no message: it is run again instead.
             Log.i(TAG, "doWork: a run is going already, " + if (host.selected != null) "the selection waits behind it" else "this one waits for a restore or has nothing to do")
+            if (RunGuard.behindMobile(host.mobile) { BackupScheduler.mobileRunning(app) }) {
+                Log.i(TAG, "doWork: the mobile run is going, this one is run again after it")
+                return RunNext.AGAIN
+            }
             // A selection waits its turn behind the run that is going (docs/BACKUP_SELECTED.md): its work is tried again after the back-off, never dropped.
             return RunGuard.whenBusy(restoreActive = RestoreScheduler.active(app), ownFiles = host.keepsAsking || host.selected != null, behindSelection = host.selected == null && BackupScheduler.selectionRunning(app))
         }
@@ -223,6 +227,8 @@ internal class BackupRun(private val app: Context, private val host: BackupHost)
             BackupRunning.global.exit()
             // A selection that waited behind this run over the library goes next, now, and not when its growing back-off is over.
             if (host.selected == null) BackupScheduler.nudgeSelection(app)
+            // The Wi-Fi backup's look that came while this mobile run was going counted it as a run and started nothing: it is asked for once more.
+            if (host.mobile) BackupScheduler.lookAfterMobile(app)
         }
     }
 
@@ -1188,6 +1194,28 @@ object BackupScheduler {
         selectionRuns(pieces(WorkManager.getInstance(context.applicationContext).getWorkInfosByTag(TAG).get()))
     } catch (e: Exception) {
         false
+    }
+
+    /** The run that may use mobile data is going now ([TAG_MOBILE]). [work]: each piece's state and whether it carries that tag. */
+    internal fun mobileRuns(work: List<Pair<WorkInfo.State, Boolean>>): Boolean = work.any { (state, mobile) -> mobile && state == WorkInfo.State.RUNNING }
+
+    /** [mobileRuns] on this phone. Unreadable work is no mobile run: the caller then does what it always did. Blocking: off the main thread. */
+    fun mobileRunning(context: Context): Boolean = try {
+        mobileRuns(WorkManager.getInstance(context.applicationContext).getWorkInfosByTag(TAG).get().map { it.state to (TAG_MOBILE in it.tags) })
+    } catch (e: Exception) {
+        false
+    }
+
+    /**
+     * A mobile run has left its work: the Wi-Fi backup's look is queued ([CloudAuto.lookOnWifi]), as work that waits for the charger, an
+     * unmetered network and a battery that is not low like every look of it. It starts nothing itself. Blocking.
+     */
+    internal fun lookAfterMobile(context: Context) {
+        try {
+            CloudAuto.lookOnWifi(context.applicationContext)
+        } catch (e: Exception) {
+            Log.w("PhotoBackup", "lookAfterMobile: the look could not be queued, ${e.javaClass.simpleName}")
+        }
     }
 
     /**

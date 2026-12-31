@@ -117,4 +117,31 @@ class RunGuardTest {
         assertTrue(run.contains("only some photos and videos can be seen, those are backed up"))
         assertTrue(run.contains("the Photo locations permission is missing, copies are stored without their place"))
     }
+
+    @Test
+    fun aRunOnWifiOrAPressThatFindsTheMobileRunGoingIsRunAgainAndNotLost() {
+        assertTrue(RunGuard.behindMobile(mobile = false) { true })
+        assertFalse("only the mobile run is waited for this way", RunGuard.behindMobile(mobile = false) { false })
+        var asked = false
+        assertFalse("a mobile run does not wait for another", RunGuard.behindMobile(mobile = true) { asked = true; true })
+        assertFalse("and reads no work to know it", asked)
+        val running = androidx.work.WorkInfo.State.RUNNING
+        val waiting = androidx.work.WorkInfo.State.ENQUEUED
+        assertTrue(BackupScheduler.mobileRuns(listOf(waiting to false, running to true)))
+        assertFalse("one that only waits, a run that is not the mobile one, one that ended", BackupScheduler.mobileRuns(listOf(waiting to true, running to false, androidx.work.WorkInfo.State.SUCCEEDED to true)))
+        assertFalse(BackupScheduler.mobileRuns(emptyList()))
+        val worker = com.markfoundry.gallery.SourceScan.code(com.markfoundry.gallery.SourceScan.files().first { it.first == "backup/BackupWorker.kt" }.second)
+        val busy = worker.substringAfter("if (!BackupRunning.global.tryEnter()) {").substringBefore("try {")
+        val behind = busy.indexOf("if (RunGuard.behindMobile(host.mobile) { BackupScheduler.mobileRunning(app) }) {")
+        assertTrue("asked before the run is ended as one with nothing to do", behind in 0 until busy.indexOf("return RunGuard.whenBusy("))
+        assertTrue(busy.substring(behind).substringBefore("}\n").contains("return RunNext.AGAIN"))
+        // And the look of the Wi-Fi backup that came while the mobile run was going is asked for once more when that run leaves, under its own constraints.
+        val leaving = worker.substringAfter("BackupRunning.global.exit()").substringBefore("private fun crashed(")
+        assertTrue(leaving.contains("if (host.mobile) BackupScheduler.lookAfterMobile(app)"))
+        assertTrue(worker.substringAfter("internal fun lookAfterMobile(context: Context) {").substringBefore("\n    }\n").contains("CloudAuto.lookOnWifi(context.applicationContext)"))
+        val look = CloudAuto.constraints().build()
+        assertTrue("the charger and Wi-Fi, as every look of it", look.requiresCharging() && look.requiredNetworkType == androidx.work.NetworkType.UNMETERED && look.requiresBatteryNotLow())
+        val auto = com.markfoundry.gallery.SourceScan.code(com.markfoundry.gallery.SourceScan.files().first { it.first == "backup/CloudAuto.kt" }.second)
+        assertTrue(auto.substringAfter("internal fun lookOnWifi(app: Context) {").substringBefore("\n    }\n").contains("OneTimeWorkRequestBuilder<CloudAutoWorker>().setConstraints(constraints().build())"))
+    }
 }

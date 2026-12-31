@@ -24,6 +24,13 @@ internal object RunGuard {
     fun whenBusy(restoreActive: Boolean, ownFiles: Boolean = false, behindSelection: Boolean = false): RunNext =
         if (restoreActive || ownFiles || behindSelection) RunNext.AGAIN else RunNext.DONE
 
+    /**
+     * Another run holds the flag and it is the one that may use mobile data ([mobileRunning]): it takes a few new files and ends. A run that
+     * is not of that kind ([mobile] false: the Wi-Fi backup's, a press) is run again after the back-off, under the constraints it always
+     * had. Ended here it would be lost, and what the mobile run does not take would wait for the next look, hours later.
+     */
+    fun behindMobile(mobile: Boolean, mobileRunning: () -> Boolean): Boolean = !mobile && mobileRunning()
+
     /** The library could not be read. The count is the run's own: WorkManager's attempt count grows with every slice of a long backup. */
     fun libraryFailed(state: BackupWatchState): Step =
         if (state.libraryFails < MAX_LIBRARY_FAILS) Step(RunNext.AGAIN, state.copy(libraryFails = state.libraryFails + 1), gaveUp = false)
