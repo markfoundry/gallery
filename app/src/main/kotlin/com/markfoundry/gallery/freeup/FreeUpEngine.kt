@@ -35,10 +35,15 @@ object FreeUpLimits {
     const val TRASH_KEEPS_MS = 30L * 24 * 60 * 60 * 1000
 
     /**
-     * A trash found after a request whose answer was not seen counts as that request's Allow only when it happened within this
-     * long after the request was sent: later, the Vault, JPG to HEIC or the user may have trashed the same bytes.
+     * A trash found after a request whose answer was not seen counts as that request's Allow when it happened within this long
+     * after the request was sent. Later, the Vault, JPG to HEIC or the user may have trashed the same bytes: it is taken as a
+     * dialog answered late only within [LATE_CLAIM_MS], with no other Trash request of this app sent since ([InAppTrash]) and the
+     * checked bytes read there ([FreeUpRules.mayBeLateAllow]).
      */
     const val LATE_ALLOW_MS = 10L * 60 * 1000
+
+    /** The longest a dialog of ours is taken to have stayed up: a trash later than this after the request is never ours. */
+    const val LATE_CLAIM_MS = 24L * 60 * 60 * 1000
 
     /**
      * This much before the request was first written still counts as its answer: DATE_EXPIRES is in whole seconds. The window starts

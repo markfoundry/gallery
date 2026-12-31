@@ -55,7 +55,7 @@ fun MediaActions.freeUpRequests(): TrashRequests {
         override val answered: Int get() = ProcessDialogs.ANSWERED.get()
         override val unasked: Int get() = ProcessDialogs.UNASKED.get()
 
-        override fun trash(items: List<MediaItem>) = actions.trash(items)
+        override fun trash(items: List<MediaItem>) = actions.trashForFreeUp(items)
 
         override fun restore(items: List<MediaItem>) = actions.restore(items)
     }
@@ -75,7 +75,9 @@ internal class FreeUpService(private val app: Context) : FreeUpEngine {
      */
     private val startedElapsed = SystemClock.elapsedRealtime()
     private val sent = SentTimes()
-    private val recovery = FreeUpRecovery(store, local, FreeUpRunning.global, startedElapsed, elapsed = SystemClock::elapsedRealtime, sent = sent)
+    private val recovery = FreeUpRecovery(
+        store, local, FreeUpRunning.global, startedElapsed, elapsed = SystemClock::elapsedRealtime, sent = sent, otherTrashAt = { InAppTrash.lastAt(app) },
+    )
 
     private val now: Long get() = System.currentTimeMillis()
 
@@ -256,6 +258,7 @@ internal class FreeUpService(private val app: Context) : FreeUpEngine {
     private fun mover(dest: FreeUpDestination, offered: Map<Long, Int>? = null, copies: CopyReader = readerOf(dest), inFull: Boolean = false) = FreeUpMover(
         store, local, copies, FreeUpRunning.global,
         elapsed = SystemClock::elapsedRealtime, sent = sent, current = ::current, offered = offered, inFull = inFull,
+        otherTrashAt = { InAppTrash.lastAt(app) },
     )
 
     override suspend fun move(requests: TrashRequests, stop: () -> Boolean, progress: (MoveProgress) -> Unit): MoveResult = withContext(Dispatchers.IO) {

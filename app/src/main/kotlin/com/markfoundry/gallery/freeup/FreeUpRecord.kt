@@ -169,7 +169,10 @@ data class FreeUpRecord(
     /** Checked against a bucket (its target is a cloud one): only such a record has a look after its move ([lookedAfter]). */
     val ofBucket: Boolean get() = target.startsWith(FreeUpDestination.BUCKET_PREFIX)
 
-    /** A Trash request was sent for it once: if it is ever found in Trash, its bytes there decide whether it is ours. */
+    /**
+     * A Trash request was sent for it once: found in Trash in that request's window, its bytes there decide whether it is ours
+     * ([FreeUpRules.answers]); later only as [FreeUpRules.mayBeLateAllow] allows (within a day, no other Trash request of the app since).
+     */
     val askedOnce: Boolean get() = sentAt > 0
 
     /** Kept because its photo changed after its request went out: a late Allow of that request may still trash it. */

@@ -40,6 +40,8 @@ internal fun FreeUpRecord.item(): MediaItem = MediaItem(
  * change, or the drive gone, ends the move. [offered]: when given, the ids the rules offer now with their group's size in the
  * library, so an item checked on Monday and put in an album on Tuesday stays (only those and whole groups of them move). [inFull]: the
  * kept choices' "Check videos in full": a copy only spot-checked is then not enough ([FreeUpRules.isValid]) and stays for a new check.
+ * [otherTrashAt]: when this app last sent another feature's Trash request ([InAppTrash.lastAt]); by default one just did, so the gate
+ * takes nothing in Trash after the late Allow's window as ours ([FreeUpRules.mayBeLateAllow]).
  */
 class FreeUpMover(
     private val store: FreeUpStore,
@@ -55,6 +57,7 @@ class FreeUpMover(
     private val current: () -> Pair<FreeUpDestination?, FreeUpRefusal?> = { copies.destination to null },
     private val offered: Map<Long, Int>? = null,
     private val inFull: Boolean = false,
+    private val otherTrashAt: () -> Long = { Long.MAX_VALUE },
 ) {
     private data class Tally(
         var end: MoveEnd = MoveEnd.DONE,
@@ -170,7 +173,7 @@ class FreeUpMover(
         if (candidates.isEmpty()) return MoveEnd.DONE
         // 2 and 3, under the locks: looked at once more, written MOVING, asked, waited for.
         var changedEarlier: List<FreeUpRecord> = emptyList()
-        val asked = FreeUpGate.release(candidates, local, now()) { sending, before ->
+        val asked = FreeUpGate.release(candidates, local, now(), otherTrashAt()) { sending, before ->
             tally.inUse += before.inUse
             // A late Allow that trashed a photo changed since its check is counted once (below): as put back, or as changed when its
             // Restore is declined; never in both.
@@ -545,8 +548,9 @@ internal sealed interface Gated {
 internal object FreeUpGate {
     /**
      * The look, counted: [settled] are the records whose state it changed (changed, gone, in Trash), [rows] the row values just
-     * before. [landedEarlier]: in Trash already from an earlier request of ours, its bytes there the checked ones (now IN_TRASH);
-     * [changedInTrash]: in Trash from an earlier request but changed since the check (now LEFT, to be put back).
+     * before. [landedEarlier]: in Trash already from an earlier request of ours, in its late Allow's window or answered late as
+     * [FreeUpRules.mayBeLateAllow] allows, its bytes there the checked ones (now IN_TRASH); [changedInTrash]: in Trash from an earlier
+     * request within that window but changed since the check (now LEFT, to be put back).
      */
     class Before(
         val settled: List<FreeUpRecord>,
@@ -560,7 +564,8 @@ internal object FreeUpGate {
         val changedInTrash: List<FreeUpRecord> = emptyList(),
     )
 
-    suspend fun release(batch: List<FreeUpRecord>, local: LocalPort, nowMs: Long, send: suspend (sending: List<FreeUpRecord>, before: Before) -> Gated?): Gated? =
+    /** [otherTrashAt]: when this app last sent another feature's Trash request ([InAppTrash.lastAt]). */
+    suspend fun release(batch: List<FreeUpRecord>, local: LocalPort, nowMs: Long, otherTrashAt: Long, send: suspend (sending: List<FreeUpRecord>, before: Before) -> Gated?): Gated? =
         PhotoWriteLocks.tryWithLocks(batch.map { it.mediaId }) { held ->
             val settled = ArrayList<FreeUpRecord>()
             val rows = HashMap<Long, LocalRow>()
@@ -595,9 +600,13 @@ internal object FreeUpGate {
                             }
                         AfterMove.Verdict.UNKNOWN -> unread++
                     }
-                    // Long after: still ours when its bytes there, read now, are the checked ones (a dialog answered late), with a look after to come.
-                    row.trashed && r.askedOnce && AfterMove.sameBytes(local, r) ->
-                        settled += r.copy(state = FreeUpState.IN_TRASH, why = null, trashedAt = nowMs, expiresSec = row.expiresSec, lookedAfter = false).also { landedEarlier++ }
+                    // Long after: a dialog answered late only within a day and with no other Trash request of this app since; then ours
+                    // when its bytes there, read now, are the checked ones, with a look after to come. Unreadable now: left as it is.
+                    row.trashed && r.askedOnce && FreeUpRules.mayBeLateAllow(r, row, otherTrashAt) -> when (AfterMove.sameBytes(local, r)) {
+                        true -> settled += r.copy(state = FreeUpState.IN_TRASH, why = null, trashedAt = nowMs, expiresSec = row.expiresSec, lookedAfter = false).also { landedEarlier++ }
+                        false -> settled += r.copy(state = FreeUpState.LEFT, why = FreeUpWhy.ALREADY_IN_TRASH).also { left++ }
+                        null -> unread++
+                    }
                     row.trashed -> settled += r.copy(state = FreeUpState.LEFT, why = FreeUpWhy.ALREADY_IN_TRASH).also { left++ }
                     row.sizeBytes != r.sizeBytes || row.modifiedSec * 1000 != r.modifiedMs || row.generation != r.generation ->
                         settled += r.copy(state = FreeUpState.NO_MATCH, why = FreeUpWhy.PHOTO_CHANGED, sha256 = "", verifiedAt = 0).also { changed++ }

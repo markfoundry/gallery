@@ -307,6 +307,21 @@ class FreeUpGuardsTest {
     }
 
     @Test
+    fun everyTrashOfTheAppButFreeUpSpacesOwnKeepsItsTime() {
+        // Text only (the requests need Android): the Vault, JPG to HEIC and every delete go through MediaActions.trash, which keeps
+        // the time; Free up space's own requests do not, or its late Allow could never be its own.
+        val actions = source("actions/MediaActions.kt")
+        assertTrue(actions.contains("fun trash(items: List<MediaItem>): Job? = engine.run(BulkKind.TRASH, items, marking = { InAppTrash.sent(app) })"))
+        assertTrue(actions.contains("internal fun trashForFreeUp(items: List<MediaItem>): Job? = engine.run(BulkKind.TRASH, items)\n"))
+        assertTrue(source("freeup/FreeUp.kt").contains("override fun trash(items: List<MediaItem>) = actions.trashForFreeUp(items)"))
+        assertTrue(source("actions/OriginalWrites.kt").contains("if (copies.isNotEmpty()) InAppTrash.sent(app)"))
+        // No other way into Trash: the engine's runs and the one direct write of the app's own copies.
+        val all = SourceScan.files().map { (rel, f) -> rel to SourceScan.code(f) }
+        assertEquals(listOf("actions/MediaActions.kt"), all.filter { (_, t) -> t.contains("BulkKind.TRASH, items") }.map { it.first })
+        assertEquals(setOf("actions/MediaActions.kt", "actions/OriginalWrites.kt"), all.filter { (_, t) -> t.contains("IS_TRASHED, 1") || t.contains("createTrashRequest(") || t.contains("IS_TRASHED, if") || t.contains("MediaColumns.IS_TRASHED, trashed") }.map { it.first }.toSet())
+    }
+
+    @Test
     fun theMoveRunsTheRulesAgainWithTheChoicesOfTheCheck() {
         val service = source("freeup/FreeUp.kt")
         val move = service.substring(service.indexOf("override suspend fun move("), service.indexOf("private fun endOf("))

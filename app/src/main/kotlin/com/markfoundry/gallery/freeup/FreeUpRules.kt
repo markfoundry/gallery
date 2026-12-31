@@ -253,6 +253,20 @@ object FreeUpRules {
         return at >= from - FreeUpLimits.TRASH_TIME_SLACK_MS && at <= r.sentAt + FreeUpLimits.LATE_ALLOW_MS
     }
 
+    /**
+     * [row] in Trash outside [answers]'s window may still be a dialog of [r]'s request answered late (it stayed up past the wait), so
+     * the bytes there are read ([AfterMove.sameBytes]) only when all of these hold: a checked hash is kept, it went to Trash from just
+     * before the request to [FreeUpLimits.LATE_CLAIM_MS] after it, and no other Trash request of this app went out since the request
+     * ([otherTrashAt], [InAppTrash.lastAt]: after a Deny, the Vault trashes the very bytes that were checked, and putting those back
+     * would undo the Vault). Decided before anything is read.
+     */
+    fun mayBeLateAllow(r: FreeUpRecord, row: LocalRow, otherTrashAt: Long): Boolean {
+        val at = trashedAtMs(row)
+        if (at <= 0 || r.sentAt <= 0 || r.sha256.isEmpty()) return false
+        val from = if (r.firstSentAt in 1..r.sentAt) r.firstSentAt else r.sentAt
+        return otherTrashAt < from && at >= from - FreeUpLimits.TRASH_TIME_SLACK_MS && at <= from + FreeUpLimits.LATE_CLAIM_MS
+    }
+
     /** The provider's tags of [records]' copies as their checks read them back ([FreeUpRecord.copyTag]), by copy path: none for those it gave none. */
     fun copyTags(records: Collection<FreeUpRecord>): Map<String, String> = records.filter { it.copyTag.isNotEmpty() }.associate { it.destPath to it.copyTag }
 

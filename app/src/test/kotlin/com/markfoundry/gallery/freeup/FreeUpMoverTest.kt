@@ -33,7 +33,9 @@ class FreeUpMoverTest {
     private val store by lazy { storeIn(tmp.root) }
     private val running = FreeUpRunning()
 
-    private fun mover(c: CopyReader = copies) = FreeUpMover(store, lib, c, running, clock::now, pause = { clock.t += it; yield() })
+    /** [otherTrashAt]: when the app last sent another feature's Trash request; by default, as in the app's own default, just now. */
+    private fun mover(c: CopyReader = copies, otherTrashAt: () -> Long = { Long.MAX_VALUE }) =
+        FreeUpMover(store, lib, c, running, clock::now, pause = { clock.t += it; yield() }, otherTrashAt = otherTrashAt)
 
     /** [n] photos checked a moment ago at the current destination, with their copies on the drive. */
     private fun checked(ids: LongRange, size: Int = 64, group: (Long) -> String = { "" }): List<FreeUpRecord> {
@@ -54,7 +56,8 @@ class FreeUpMoverTest {
         return out
     }
 
-    private fun move(stop: () -> Boolean = { false }) = runBlocking { withTimeout(20_000) { mover().move(requests, stop) {} } }
+    private fun move(stop: () -> Boolean = { false }, otherTrashAt: () -> Long = { Long.MAX_VALUE }) =
+        runBlocking { withTimeout(20_000) { mover(otherTrashAt = otherTrashAt).move(requests, stop) {} } }
 
     private fun stateOf(id: Long) = store.get(dest.target, id)?.state
 
@@ -609,7 +612,7 @@ class FreeUpMoverTest {
         lib.unreadable = setOf(2L)
         lib.trash(2) // the same, but its bytes in Trash cannot be read: the row values alone are not enough so late
         lib.trash(3) // never asked for by us: trashed by something else
-        val r = move()
+        val r = move(otherTrashAt = { sent - 60_000 }) // no other Trash request of the app since the request
         assertTrue("nothing left to ask for", requests.trashCalls.isEmpty())
         assertEquals(FreeUpState.IN_TRASH, stateOf(1))
         assertFalse(store.get(dest.target, 1)!!.lookedAfter)
@@ -625,14 +628,25 @@ class FreeUpMoverTest {
     fun aTrashLongAfterAnEarlierRequestIsNotTakenAsItsAllowAtTheGate() {
         checked(1L..2L)
         store.put(store.get(dest.target, 1)!!.copy(batch = "m0/0", sentAt = clock.t - 3_600_000)) // declined an hour ago
-        lib.editSilently(1) // edited since, then the Vault took it now: not the bytes that were checked
-        lib.trash(1)
+        lib.trash(1) // the Vault took it now
         val r = move()
         assertEquals(listOf(listOf(2L)), requests.trashCalls)
         assertEquals(FreeUpState.LEFT, stateOf(1))
         assertEquals(FreeUpWhy.ALREADY_IN_TRASH, store.get(dest.target, 1)!!.why)
         assertEquals(0, r.landedEarlier)
         assertEquals(1, r.alreadyInTrash)
+    }
+
+    @Test
+    fun aVaultTrashAfterADenyIsNotTakenAsALateAllowAtTheGateNorRead() {
+        checked(1L..2L)
+        store.put(store.get(dest.target, 1)!!.copy(batch = "m0/0", sentAt = clock.t - 3_600_000)) // declined an hour ago
+        lib.trash(1) // the Vault's request, half an hour ago, trashed the very bytes that were checked
+        val r = move(otherTrashAt = { clock.t - 30 * 60_000 })
+        assertEquals(listOf(listOf(2L)), requests.trashCalls)
+        assertEquals(FreeUpState.LEFT to FreeUpWhy.ALREADY_IN_TRASH, store.get(dest.target, 1)!!.let { it.state to it.why })
+        assertEquals(0, r.landedEarlier)
+        assertTrue(lib.opens.none { it.first == 1L && it.second })
     }
 
     @Test

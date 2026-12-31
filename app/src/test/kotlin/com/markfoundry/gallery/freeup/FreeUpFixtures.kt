@@ -104,6 +104,12 @@ class FakeLibrary(private val clock: FakeClock = FakeClock()) : LocalPort {
         e.bytes = b
     }
 
+    /** A change to the row only (a favourite, a tag): a new generation, the bytes as they are. */
+    fun touch(id: Long) {
+        val e = entries.getValue(id)
+        e.row = e.row.copy(generation = e.row.generation + 1)
+    }
+
     fun trash(id: Long) {
         val e = entries[id] ?: return
         if (e.row.trashed) return
