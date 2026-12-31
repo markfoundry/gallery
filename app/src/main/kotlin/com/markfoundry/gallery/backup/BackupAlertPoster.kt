@@ -100,6 +100,8 @@ internal object BackupAlertPoster {
         manager.cancel(BackupAlerts.NOTIFICATION_ID)
         // A run of the whole library that left nothing: no large file waits either.
         manager.cancel(BackupAlerts.LARGE_NOTIFICATION_ID)
+        // Nor does a new item wait for the day's mobile data.
+        manager.cancel(BackupAlerts.MOBILE_NOTIFICATION_ID)
     }
 
     /** A selection runs with the foreground: its "needs the app open" notice says nothing any more. */

@@ -2,6 +2,7 @@ package com.markfoundry.gallery.backup
 
 import androidx.work.WorkInfo
 import com.markfoundry.gallery.AppInfo
+import com.markfoundry.gallery.domain.SizeFormat
 import com.markfoundry.gallery.perf.Reason
 import com.markfoundry.sealedbucket.backup.BackupEnd
 import com.markfoundry.sealedbucket.backup.BackupResult
@@ -38,6 +39,9 @@ internal data class BackupAlert(val kind: Kind, val title: String, val text: Str
 
         /** A selection's work was ended: its files cannot finish in a backup in the background ([SelectedPark]). */
         SELECTED_WAITING,
+
+        /** New items wait only because today's limit for mobile data is used ([MobileData]). */
+        MOBILE_LIMIT,
     }
 }
 
@@ -59,6 +63,9 @@ internal object BackupAlerts {
     /** Large files that wait, and a selection that waits for the app, each have their own: neither may take the place of a failure nobody has seen. */
     const val LARGE_NOTIFICATION_ID = 4132
     const val SELECTED_NOTIFICATION_ID = 4133
+
+    /** New items that wait for today's mobile data limit: quiet, and never in the place of a failure. */
+    const val MOBILE_NOTIFICATION_ID = 4135
 
     /** The same kind is said at most once in this long. */
     const val SAME_KIND_GAP_MS = 24 * 60 * 60_000L
@@ -130,14 +137,22 @@ internal object BackupAlerts {
     /** [n] files of a selection wait for a run with the app open. */
     fun selectedWaiting(n: Int, locale: Locale = Locale.getDefault()): BackupAlert = BackupAlert(BackupAlert.Kind.SELECTED_WAITING, BigFiles.pickedTitle(n, locale), BigFiles.PICKED_TEXT)
 
+    /** [n] new items wait for Wi-Fi or for tomorrow: today's limit for mobile data leaves no room for them. Said once a day at most ([mayPost]). */
+    fun mobileLimit(n: Int, locale: Locale = Locale.getDefault()): BackupAlert = BackupAlert(
+        BackupAlert.Kind.MOBILE_LIMIT,
+        if (n == 1) "1 new item waits for Wi-Fi" else "${SizeFormat.count(n, locale)} new items wait for Wi-Fi",
+        "Today's limit for mobile data leaves no room. They go on Wi-Fi, or tomorrow.",
+    )
+
     /**
      * The id a kind is posted under: one for the notices of a pause, a failure or a wait (a new one replaces the old), and one of its own for
-     * [autoOn], for [largeWaiting] and for [selectedWaiting], which must not take a failure's place.
+     * [autoOn], for [largeWaiting], for [selectedWaiting] and for [mobileLimit], which must not take a failure's place.
      */
     fun idOf(kind: BackupAlert.Kind): Int = when (kind) {
         BackupAlert.Kind.AUTO_ON -> AUTO_NOTIFICATION_ID
         BackupAlert.Kind.LARGE_WAITING -> LARGE_NOTIFICATION_ID
         BackupAlert.Kind.SELECTED_WAITING -> SELECTED_NOTIFICATION_ID
+        BackupAlert.Kind.MOBILE_LIMIT -> MOBILE_NOTIFICATION_ID
         else -> NOTIFICATION_ID
     }
 
