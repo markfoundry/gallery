@@ -303,6 +303,8 @@ object PrivacyReport {
         Stored(StoreGroup.TEMPORARY, Folder.CACHE, "cloud-open", "A photo too big to open in memory, open from the cloud backup now, decrypted; deleted when it is closed, at the next start and with Stop using"),
         Stored(StoreGroup.TEMPORARY, Folder.CACHE, "cloud-send", "A photo or video while Send from the cloud backup gets it ready, decrypted; deleted when it is ready, on Cancel, on a failure and at the next start"),
         Stored(StoreGroup.TEMPORARY, Folder.NO_BACKUP, "cloud-restore.json", "A restore from the cloud backup, from the tap until its card is cleared (it stays after the restore ends, for that card and Try again): which backed-up files (by their encrypted id, never a name), how far each is, and the hidden file each one is written into. While it runs its steps are kept beside it in a .log file, which holds the same and no more. Gone with Clear and Stop using"),
+        // Delete from cloud (DeleteNotes): the app's own notes beside the package's queue. Object ids, sizes, counts and times only.
+        Stored(StoreGroup.TEMPORARY, Folder.NO_BACKUP, "cloud-delete-notes.json", "What this phone notes of the deletes you asked for in the cloud library: the size of each item and whether it is a video (by its id in the cloud, never a name), what the last delete did, as counts, why it did not finish, when the cloud was last checked for items to erase, and which deleted items were erased or left alone. Nothing in it can delete anything. Gone with Stop using"),
         // Share links (sealed-bucket/spec/WEB_SHARING.md section 7): the links this phone made and the share site, both of the destination, both gone with Stop using.
         Stored(
             StoreGroup.VAULT, Folder.NO_BACKUP, "cloud-shares.json",

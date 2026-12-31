@@ -50,6 +50,7 @@ share links, and above all **the Vault**. None of it is in the bucket today and 
 | `no_backup/cloud-state.json` | Open multipart upload ids, when the list was last checked, losses, the next segment number, the stamp | 151 B (measured) | Worked out again from the bucket (first use is a full check) | code, drill (b) |
 | `no_backup/cloud-library/` | The index segments as last read, still encrypted | About the size of `x/` (10 KB for 31 entries) | The bucket | code, drill |
 | `no_backup/cloud-restore.json` (and `.log` while it runs) | A restore's queue and how far each file is; the log holds the steps since the queue was last written whole | Small | The restore is started again | code |
+| `no_backup/cloud-delete-notes.json` | The app's own notes of the deletes asked for on this phone: sizes by object id, the last run's counts, why it did not finish, when the cloud was last looked at for items to erase, the ids erased or left alone | Small | Not rebuilt and not needed: a deleted item then shows without its size. Nothing that is deleted or kept depends on it | code |
 
 ## 3. Caches (category A): rebuilt from the photos
 
