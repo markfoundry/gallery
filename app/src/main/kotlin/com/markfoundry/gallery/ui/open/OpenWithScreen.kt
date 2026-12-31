@@ -129,8 +129,10 @@ internal fun OpenWithScreen(incoming: List<Incoming>, onClose: () -> Unit, blurI
     val opened by produceState<Resolved<Opened>?>(null, incoming) {
         // What is this app's own (its private folders, its own file provider) is dropped before anything is shown, whoever sent it and
         // with whatever grant: Share and Open with would hand it on (OwnFiles). Built once, here, off the main thread.
-        val own = withContext(Dispatchers.IO) { OwnFiles.of(context) }
-        val theirs = withContext(Dispatchers.IO) { incoming.filterNot { own.rejects(it.uri) } }
+        val (own, theirs) = withContext(Dispatchers.IO) {
+            val own = OwnFiles.of(context)
+            own to incoming.filterNot { own.rejects(it.uri) }
+        }
         // The first file shows as soon as it is read; many files, or one a slow provider holds, no longer keep the screen black.
         OpenResolve.all(theirs, ResolveWork, late = ::unanswered) { i, inc -> resolve(context, inc, i, own) }.collect { value = it }
     }
