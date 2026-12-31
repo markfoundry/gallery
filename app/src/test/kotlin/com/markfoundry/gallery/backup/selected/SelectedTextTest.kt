@@ -101,14 +101,14 @@ class SelectedTextTest {
         assertEquals("1 selected item was not backed up: 1 is too big for this destination", tooBig.line)
         val sent = SelectedSet(listOf(SelectedRequest("r1", "t", 2, 0, false, 1)), listOf(SelectedRow("r1", item(1), uploaded = true), SelectedRow("r1", item(2), SelectedFailure.NOT_COPIED)))
         val notListed = SelectedText.card(sent, "t", running = false, queued = false, locale = uk)!!
-        assertEquals("1 selected item was sent, but the bucket's list of files could not be updated. Not backed up yet: a restore would not find it.", notListed.line)
+        assertEquals("1 selected item was sent, but the cloud backup's list of files could not be updated. Not backed up yet: a restore would not find it.", notListed.line)
         assertEquals(SelectedText.RETRY, notListed.action)
-        assertEquals("Updating the bucket's list for 1 selected item", SelectedText.card(sent, "t", running = true, queued = false, locale = uk)!!.line)
+        assertEquals("Updating the cloud backup's list for 1 selected item", SelectedText.card(sent, "t", running = true, queued = false, locale = uk)!!.line)
         // Sent by a run that was killed before it asked the index: nothing is said to have failed, and Back up goes on.
         val neverAsked = SelectedText.card(sent.copy(unasked = setOf("t")), "t", running = false, queued = false, locale = uk)!!
         assertEquals("1 selected item is not backed up yet", neverAsked.line)
         assertEquals(SelectedText.BACK_UP, neverAsked.action)
-        assertEquals("Updating the bucket's list for 1 selected item", SelectedText.card(sent.copy(unasked = setOf("t")), "t", running = false, queued = true, locale = uk)!!.line)
+        assertEquals("Updating the cloud backup's list for 1 selected item", SelectedText.card(sent.copy(unasked = setOf("t")), "t", running = false, queued = true, locale = uk)!!.line)
         assertNull("another destination's set says nothing here", SelectedText.card(set(3), "other", running = false, queued = false, locale = uk))
     }
 

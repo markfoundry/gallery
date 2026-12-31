@@ -57,10 +57,10 @@ class BackupAlertsTest {
         assertEquals(BackupAlert.Kind.FAILED, failed.kind)
         assertEquals("3 files could not be copied", failed.title)
         assertEquals("Open Back up photos to see what to do.", failed.text)
-        assertEquals("The bucket refused the key", BackupAlerts.ending(result(BackupEnd.Cloud(CloudWhy.WRONG_KEY)), cloud = true)!!.title)
-        assertEquals("Could not reach the bucket", BackupAlerts.ending(result(BackupEnd.Cloud(CloudWhy.NO_CONNECTION)), cloud = true)!!.title)
+        assertEquals("Your cloud refused the key", BackupAlerts.ending(result(BackupEnd.Cloud(CloudWhy.WRONG_KEY)), cloud = true)!!.title)
+        assertEquals("Could not reach the cloud", BackupAlerts.ending(result(BackupEnd.Cloud(CloudWhy.NO_CONNECTION)), cloud = true)!!.title)
         assertEquals("Not enough room on this phone", BackupAlerts.ending(result(BackupEnd.PhoneFull), cloud = true)!!.title)
-        assertEquals("2 files in the bucket are missing or unreadable", BackupAlerts.ending(result(BackupEnd.Complete, lost = 2), cloud = true)!!.title)
+        assertEquals("2 files in the cloud are missing or unreadable", BackupAlerts.ending(result(BackupEnd.Complete, lost = 2), cloud = true)!!.title)
         // A drive's name is the user's own text: the notice says "the drive".
         assertEquals("The drive is full", BackupAlerts.ending(result(BackupEnd.DriveFull), cloud = false)!!.title)
     }

@@ -93,14 +93,14 @@ class BackupMessagesTest {
     @Test
     fun aFileTooBigForABucketDoesNotTalkAboutADriveOrFat32() {
         val one = BackupMessages.finish(BackupResult(BackupEnd.Complete, 5, 0, 0, 0, 0, skipped = 1), "bucket", Locale.US, cloud = true)!!
-        assertEquals("1 file is too big for a bucket", one.title)
+        assertEquals("1 file is too big for the cloud", one.title)
         assertFalse(one.body, "FAT32" in one.body || "drive" in one.body)
-        assertEquals("3 files are too big for a bucket", BackupMessages.finish(BackupResult(BackupEnd.Complete, 0, 0, 0, 0, 0, skipped = 3), "bucket", Locale.US, cloud = true)!!.title)
+        assertEquals("3 files are too big for the cloud", BackupMessages.finish(BackupResult(BackupEnd.Complete, 0, 0, 0, 0, 0, skipped = 3), "bucket", Locale.US, cloud = true)!!.title)
         val both = BackupMessages.finish(BackupResult(BackupEnd.Complete, 5, 0, 2, 0, 0, skipped = 1), "bucket", Locale.US, cloud = true)!!
         assertFalse(both.body, "FAT32" in both.body)
         val oneFailed = BackupMessages.finish(BackupResult(BackupEnd.Complete, 5, 0, 1, 0, 0, skipped = 1), "bucket", Locale.US, cloud = true)!!
         assertFalse(oneFailed.body, "FAT32" in oneFailed.body)
-        assertTrue(oneFailed.body, "604 GB" in oneFailed.body && "9,000 parts" in oneFailed.body && "500 GB" !in oneFailed.body && "limit of the app's and not of the bucket" in oneFailed.body)
+        assertTrue(oneFailed.body, "604 GB" in oneFailed.body && "9,000 parts" in oneFailed.body && "500 GB" !in oneFailed.body && "limit of the app's and not of your cloud" in oneFailed.body)
     }
 
     @Test
@@ -114,16 +114,16 @@ class BackupMessagesTest {
     fun whatTheBucketsOwnListNamesAndTheBucketLacksIsSaidOnEveryRunNotOnlyOnABadOne() {
         val clean = BackupMessages.finish(BackupResult(BackupEnd.Complete, 3, 0, 0, 10, 0, lost = 2), "")!!
         assertEquals(BackupMessage.Tone.WARNING, clean.tone)
-        assertEquals("2 files in the bucket are missing or unreadable", clean.title)
+        assertEquals("2 files in the cloud are missing or unreadable", clean.title)
         assertTrue(clean.body, "older versions" in clean.body)
         assertTrue("only a file that is still on the phone can be copied again: ${clean.body}", "still on this phone" in clean.body && "stays missing" in clean.body)
-        assertEquals("1 file in the bucket is missing or unreadable", BackupMessages.finish(BackupResult(BackupEnd.Complete, 0, 0, 0, 0, 0, lost = 1), "")!!.title)
+        assertEquals("1 file in the cloud is missing or unreadable", BackupMessages.finish(BackupResult(BackupEnd.Complete, 0, 0, 0, 0, 0, lost = 1), "")!!.title)
         // Added to another ending, never replacing it.
         val withFailure = BackupMessages.finish(BackupResult(BackupEnd.Complete, 3, 0, 1, 10, 0, lost = 2), "")!!
         assertEquals("1 file could not be copied", withFailure.title)
-        assertTrue(withFailure.body, "2 files in the bucket are missing or unreadable" in withFailure.body)
+        assertTrue(withFailure.body, "2 files in the cloud are missing or unreadable" in withFailure.body)
         val stopped = BackupMessages.finish(BackupResult(BackupEnd.Cloud(com.markfoundry.sealedbucket.backup.cloud.CloudWhy.NO_CONNECTION), 0, 0, 0, 0, 0, lost = 1), "")!!
-        assertEquals("Could not reach the bucket", stopped.title)
+        assertEquals("Could not reach the cloud", stopped.title)
         assertTrue(stopped.body, "missing or unreadable" in stopped.body)
         assertNull(BackupMessages.finish(BackupResult(BackupEnd.Complete, 3, 0, 0, 10, 0, lost = 0), ""))
     }
@@ -132,15 +132,15 @@ class BackupMessagesTest {
     fun anIndexPartThatCannotBeReadIsNotSaidToBeAFileThatIsCopiedAgain() {
         val m = BackupMessages.finish(BackupResult(BackupEnd.Complete, 0, 0, 0, 0, 0, damaged = 2), "")!!
         assertEquals(BackupMessage.Tone.WARNING, m.tone)
-        assertEquals("The bucket's list of files is incomplete (2 parts of it cannot be read)", m.title)
+        assertEquals("The cloud backup's list of files is incomplete (2 parts of it cannot be read)", m.title)
         assertTrue(m.body, "files themselves are not affected" in m.body)
         // A cloud run starts only when the user presses Back up now, so it is not said to go on by itself: 500 each time, until every file is back.
         assertTrue(m.body, "up to 500 each time you back up, until every file is back in it" in m.body && "a few hundred" !in m.body)
         assertFalse("a part of a list is not copied again: ${m.body}", "copied again" in m.body)
-        assertEquals("The bucket's list of files is incomplete (1 part of it cannot be read)", BackupMessages.finish(BackupResult(BackupEnd.Complete, 0, 0, 0, 0, 0, damaged = 1), "")!!.title)
+        assertEquals("The cloud backup's list of files is incomplete (1 part of it cannot be read)", BackupMessages.finish(BackupResult(BackupEnd.Complete, 0, 0, 0, 0, 0, damaged = 1), "")!!.title)
         // Both together: the files first, then the list.
         val both = BackupMessages.finish(BackupResult(BackupEnd.Complete, 0, 0, 0, 0, 0, lost = 1, damaged = 1), "")!!
-        assertEquals("1 file in the bucket is missing or unreadable", both.title)
+        assertEquals("1 file in the cloud is missing or unreadable", both.title)
         assertTrue(both.body, "copied again" in both.body && "list of files is incomplete" in both.body)
     }
 
@@ -169,17 +169,17 @@ class BackupMessagesTest {
     fun filesSkippedAsDuplicatesAreSaidAfterAnyEndingAndAloneAfterACleanOne() {
         val clean = BackupResult(BackupEnd.Complete, 3, 0, 0, 0, 0, duplicates = 12, duplicateBytes = 1_400_000_000)
         assertEquals(
-            BackupMessage(BackupMessage.Tone.INFO, "Backed up", "12 files were already in the bucket and were skipped (1.4 GB)."),
+            BackupMessage(BackupMessage.Tone.INFO, "Backed up", "12 files were already in the cloud and were skipped (1.4 GB)."),
             BackupMessages.finish(clean, "b on h", Locale.US, cloud = true),
         )
-        assertEquals("1 file was already in the bucket and was skipped (4.2 MB).", BackupMessages.duplicates(clean.copy(duplicates = 1, duplicateBytes = 4_200_000), Locale.US))
-        assertEquals("1,234 files were already in the bucket and were skipped (40.0 GB).", BackupMessages.duplicates(clean.copy(duplicates = 1234, duplicateBytes = 40_000_000_000), Locale.US))
+        assertEquals("1 file was already in the cloud and was skipped (4.2 MB).", BackupMessages.duplicates(clean.copy(duplicates = 1, duplicateBytes = 4_200_000), Locale.US))
+        assertEquals("1,234 files were already in the cloud and were skipped (40.0 GB).", BackupMessages.duplicates(clean.copy(duplicates = 1234, duplicateBytes = 40_000_000_000), Locale.US))
         assertNull("none skipped: nothing to say", BackupMessages.finish(clean.copy(duplicates = 0, duplicateBytes = 0), "b on h", Locale.US, cloud = true))
         val stopped = BackupMessages.finish(clean.copy(end = BackupEnd.Stopped, duplicates = 2, duplicateBytes = 9_000_000), "b on h", Locale.US, cloud = true)!!
         assertEquals("Stopped", stopped.title)
-        assertEquals("3 files were copied. Back up again to go on from there. 2 files were already in the bucket and were skipped (9.0 MB).", stopped.body)
+        assertEquals("3 files were copied. Back up again to go on from there. 2 files were already in the cloud and were skipped (9.0 MB).", stopped.body)
         val lost = BackupMessages.finish(clean.copy(lost = 1), "b on h", Locale.US, cloud = true)!!
-        assertTrue(lost.body, lost.body.endsWith(" 12 files were already in the bucket and were skipped (1.4 GB)."))
+        assertTrue(lost.body, lost.body.endsWith(" 12 files were already in the cloud and were skipped (1.4 GB)."))
         for (m in listOf(stopped, lost)) assertFalse("no em dash", '—' in m.body)
     }
 

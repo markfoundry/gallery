@@ -116,7 +116,7 @@ class CloudResilienceWordsTest {
         assertTrue("one file used its tries and the run ended: $keys", keys.size <= 2)
         assertTrue("five tries and not five per file: ${rig.server.requests("PUT").size}", rig.server.requests("PUT").size <= 6)
         val m = BackupMessages.cloud(CloudWhy.UNVERIFIABLE_ETAG, r)
-        assertEquals("This bucket's answers cannot be checked", m.title)
+        assertEquals("This cloud's answers cannot be checked", m.title)
         assertTrue(m.body, "ETag" in m.body && "another endpoint or another provider" in m.body && "bills for" in m.body)
     }
 }
