@@ -204,10 +204,10 @@ object BackupPageText {
     fun layout(a: BackupArrangement): String = "Files go in folders like ${a.example}"
 
     /** Shown when the Photo locations permission is off: without it Android blanks the place inside every photo it hands over. */
-    const val PLACES_HIDDEN = "Android hides where a photo was taken unless ${AppInfo.NAME} has the Photo locations permission, so copies would have no place. Allow it in the app's settings to keep it."
+    const val PLACES_HIDDEN = "Without the Photo locations permission, copies do not keep where a photo was taken."
 
     /** The same for a bucket, where a copy is made once: one made without the place stays without it. */
-    const val PLACES_HIDDEN_CLOUD = "Android hides where a photo was taken unless ${AppInfo.NAME} has the Photo locations permission. Copies made without it have no place, and they are not sent again when you allow it later."
+    const val PLACES_HIDDEN_CLOUD = "$PLACES_HIDDEN Copies made without it have no place, and they are not sent again when you allow it later."
     const val PLACES_BUTTON = "Allow"
 
     fun placesHidden(cloud: Boolean): String = if (cloud) PLACES_HIDDEN_CLOUD else PLACES_HIDDEN

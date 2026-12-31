@@ -1137,7 +1137,7 @@ private fun StatusCard(
 private fun Headline(icon: ImageVector, title: String, detail: String, live: Boolean = true) {
     Row(verticalAlignment = Alignment.Top, horizontalArrangement = Arrangement.spacedBy(Spacing.sm)) {
         IconWell(icon)
-        Column(Modifier.weight(1f).padding(top = Spacing.xs)) {
+        Column(Modifier.weight(1f).padding(top = Spacing.xs), verticalArrangement = Arrangement.spacedBy(Spacing.xs)) {
             Text(
                 title,
                 style = MaterialTheme.typography.titleLarge,

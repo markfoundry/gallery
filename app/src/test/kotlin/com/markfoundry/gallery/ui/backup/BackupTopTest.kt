@@ -165,6 +165,16 @@ class BackupTopTest {
     }
 
     @Test
+    fun theBarStaysWhereItWasWhenMoreFilesArriveBetweenTwoTurns() {
+        val p = RunProgress()
+        val f1 = p.fraction(p.show(BackupWorkState(running = true, done = 400, total = 1_000)))
+        // New photos arrived: the next turn has more left than the first one had. The total grows, the bar does not fall.
+        val two = p.show(BackupWorkState(running = true, done = 0, total = 900))
+        assertEquals(400 to 1_300, two.done to two.total)
+        assertEquals(f1, p.fraction(two), 0f)
+    }
+
+    @Test
     fun theProgressStartsOverWhenNoWorkIsLeftAndTheRunsOwnCountsAreNotChanged() {
         val p = RunProgress()
         val real = BackupWorkState(running = true, done = 9, total = 10)

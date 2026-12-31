@@ -160,7 +160,7 @@ class BackupPageTextTest {
     @Test
     fun thePlacesNoteNamesThePermissionAndTheEffect() {
         assertTrue(BackupPageText.PLACES_HIDDEN.contains("Photo locations"))
-        assertTrue(BackupPageText.PLACES_HIDDEN.contains("copies would have no place"))
+        assertTrue(BackupPageText.PLACES_HIDDEN.contains("copies do not keep where a photo was taken"))
         // A bucket gets the banner too, with what is true of it: a copy made without the place is not sent again later.
         assertEquals(BackupPageText.PLACES_HIDDEN, BackupPageText.placesHidden(cloud = false))
         val cloud = BackupPageText.placesHidden(cloud = true)
