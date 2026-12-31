@@ -440,6 +440,11 @@ object SettingsRegistry {
         listOf("screenshot", "screen capture", "hide", "clutter", "timeline"),
         { it.hideScreenshots }, { s, v -> s.copy(hideScreenshots = v) },
     )
+    val backupMarks = ToggleSetting(
+        "showBackupMarks", "Show backup marks", "A small cloud with a tick on photos and videos that are backed up to your cloud", Page.GRID, true,
+        listOf("backup", "backed up", "cloud", "mark", "badge", "tick", "uploaded"),
+        { it.showBackupMarks }, { s, v -> s.copy(showBackupMarks = v) },
+    )
     val pinchToZoom = ToggleSetting(
         "pinchToZoomColumns", "Pinch to change columns", "Pinch the grid in or out to see more or fewer photos", Page.GRID, true,
         listOf("pinch", "zoom", "gesture", "columns"),
@@ -718,6 +723,8 @@ object SettingsRegistry {
         // Private blur (statsblur): additive, at the end.
         hideRecentsPreview, blurInViewer,
         liveTextEnabled, liveTextIndex, liveTextCharging,
+        // Backup marks (12-31): additive, at the end.
+        backupMarks,
         appIcon,
         keepLogFile,
     )

@@ -105,6 +105,8 @@ data class AppSettings(
     val showVideoBadge: Boolean = true,
     val showFavoriteBadge: Boolean = true,
     val hideScreenshots: Boolean = false,
+    /** A small mark on the tiles of photos and videos that are backed up to the cloud as they are now (docs/CLOUD_GRID.md). */
+    val showBackupMarks: Boolean = true,
     val sortKey: SortKey = SortKey.TAKEN,
     val sortDescending: Boolean = true,
     val startTab: StartTab = StartTab.PHOTOS,
@@ -213,6 +215,7 @@ data class AppSettings(
         .put("showVideoBadge", showVideoBadge)
         .put("showFavoriteBadge", showFavoriteBadge)
         .put("hideScreenshots", hideScreenshots)
+        .put("showBackupMarks", showBackupMarks)
         .put("sortKey", sortKey.name)
         .put("sortDescending", sortDescending)
         .put("startTab", startTab.name)
@@ -329,6 +332,7 @@ data class AppSettings(
             showVideoBadge = o.optBoolean("showVideoBadge", d.showVideoBadge),
             showFavoriteBadge = o.optBoolean("showFavoriteBadge", d.showFavoriteBadge),
             hideScreenshots = o.optBoolean("hideScreenshots", d.hideScreenshots),
+            showBackupMarks = o.optBoolean("showBackupMarks", d.showBackupMarks),
             sortKey = enumOr(o.optString("sortKey"), d.sortKey),
             sortDescending = o.optBoolean("sortDescending", d.sortDescending),
             startTab = enumOr(o.optString("startTab"), d.startTab),

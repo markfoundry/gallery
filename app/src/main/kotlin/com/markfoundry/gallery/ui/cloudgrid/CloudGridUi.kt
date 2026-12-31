@@ -37,20 +37,35 @@ import com.markfoundry.gallery.ui.components.SelectionToolbar
 import com.markfoundry.gallery.ui.components.ToolbarAction
 import com.markfoundry.gallery.ui.components.dot.AlertDialog
 import com.markfoundry.gallery.ui.components.dot.FilterChip
+import androidx.compose.ui.platform.testTag
 import com.markfoundry.gallery.ui.components.dot.dotCase
 import com.markfoundry.gallery.ui.theme.GalleryShape
 import com.markfoundry.gallery.ui.theme.Spacing
 import kotlinx.coroutines.launch
 
-/** "All / On this phone / Cloud only", above the first section of Photos; drawn only while something was moved to the cloud. */
+/**
+ * "All / On this phone / Cloud only / Not backed up (n)", above the first section of Photos: [chips] says which ([CloudGridRules.chips]).
+ * The count is read here from [marks], so a backup that runs draws this row again and nothing else of the screen.
+ */
 @Composable
-fun GridFilterChips(filter: GridFilter, onChoose: (GridFilter) -> Unit, modifier: Modifier = Modifier) {
+fun GridFilterChips(
+    filter: GridFilter,
+    chips: List<GridFilter>,
+    marks: androidx.compose.runtime.State<com.markfoundry.gallery.cloudgrid.BackupMarks>,
+    onChoose: (GridFilter) -> Unit,
+    modifier: Modifier = Modifier,
+) {
     Row(
         modifier = modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = Spacing.screenMargin, vertical = Spacing.xs),
         horizontalArrangement = Arrangement.spacedBy(Spacing.s),
     ) {
-        for (chip in GridFilter.entries) {
-            FilterChip(selected = chip == filter, onClick = { onChoose(chip) }, label = { Text(dotCase(CloudGridText.label(chip))) })
+        for (chip in chips) {
+            FilterChip(
+                selected = chip == filter,
+                onClick = { onChoose(chip) },
+                label = { Text(dotCase(CloudGridText.label(chip, marks.value.notBackedUp))) },
+                modifier = Modifier.testTag(CloudGridRules.chipTag(chip)),
+            )
         }
     }
 }
@@ -70,7 +85,7 @@ fun UnshownLine(count: Int, onOpenBackup: () -> Unit) {
 @Composable
 fun EmptyFilterLine(filter: GridFilter) {
     Text(
-        if (filter == GridFilter.CLOUD_ONLY) CloudGridText.EMPTY_CLOUD else CloudGridText.EMPTY_PHONE,
+        CloudGridText.empty(filter),
         style = androidx.compose.material3.MaterialTheme.typography.bodyMedium,
         color = androidx.compose.material3.MaterialTheme.colorScheme.onSurfaceVariant,
         modifier = Modifier.padding(horizontal = Spacing.screenMargin, vertical = Spacing.m),

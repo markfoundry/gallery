@@ -172,6 +172,7 @@ class LibraryViewModel(private val app: Application) : AndroidViewModel(app) {
             },
             warn = { Log.w(TAG, it) },
             trash = _trashed,
+            marks = backupMarks,
             onFirstTiles = { Log.i(TAG, "grid: first moved tiles, $it, ${android.os.SystemClock.elapsedRealtime() - android.os.Process.getStartElapsedRealtime()} ms after the process started") },
         )
     }
@@ -206,6 +207,20 @@ class LibraryViewModel(private val app: Application) : AndroidViewModel(app) {
      */
     fun keepPreviews() {
         viewModelScope.launch(Dispatchers.IO) { com.markfoundry.gallery.cloudgrid.PreviewKeeper.phone(app).kick() }
+    }
+
+    /**
+     * Which files are backed up to the cloud as they are now (docs/CLOUD_GRID.md, "Backup marks"): made off the main thread from the
+     * backup's ledger, only while a screen collects it and only with a cloud destination set up.
+     */
+    val backupMarks: StateFlow<com.markfoundry.gallery.cloudgrid.BackupMarks> by lazy {
+        com.markfoundry.gallery.cloudgrid.BackupMarksSource(
+            viewModelScope, items,
+            place = com.markfoundry.gallery.backup.BackupStores.config(app).flow.map { com.markfoundry.gallery.cloudgrid.MarksPlace(it.cloudTarget, it.folderOnThisPhone) },
+            ledgerChanged = com.markfoundry.gallery.backup.SqliteBackupLedger.changes,
+            rows = { target -> com.markfoundry.gallery.backup.BackupStores.ledger(app).records(target) },
+            warn = { Log.w(TAG, it) },
+        ).marks
     }
 
     /** [com.markfoundry.gallery.cloudgrid.GridTimeline]: what Photos draws. */

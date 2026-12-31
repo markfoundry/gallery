@@ -105,8 +105,9 @@ class SettingsRegistryTest {
         // save choice (12-25, copy or replace) 19. Smart search (12-25) adds its switch and its two indexing switches,
         // all on a page of their own: 22. "Autoplay videos" replaced "Play automatically" and "Start muted" and the
         // preview strip came in: still 22. "Hide app preview in recent apps" (Privacy) makes 23. Live Text (12-25) adds its three switches: 26.
-        // "App icon" (Theme and colour, 26 Dec) is the 27th.
-        assertEquals(27, simple.size)
+        // "App icon" (Theme and colour, 26 Dec) is the 27th, "Show backup marks" (Grid, 31 Dec, asked for by the owner) the 28th.
+        assertEquals(28, simple.size)
+        assertTrue(SettingsRegistry.backupMarks in simple)
         assertTrue(SettingsRegistry.videoAutoplayMode in simple)
         assertTrue(SettingsRegistry.previewStrip in simple)
         assertTrue(SettingsRegistry.gridDirection in simple)

@@ -21,6 +21,7 @@ object BadgeSizes {
     val dotPlayGlyph: Dp = 11.dp
     val dotHeartGlyph: Dp = 16.dp
     val dotHeartShadow: Dp = 2.dp
+    val backedUpGlyph: Dp = 13.dp
 }
 
 /** Icon wells (design 2.8 and 6.5): box, corner and icon for lists and tool cards, medium cards, empty states. */

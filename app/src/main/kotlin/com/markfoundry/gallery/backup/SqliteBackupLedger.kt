@@ -158,6 +158,7 @@ class SqliteBackupLedger(context: Context) : BackupLedger {
             put("at", record.atMs)
         }
         db().insertWithOnConflict("copied", null, values, SQLiteDatabase.CONFLICT_REPLACE)
+        changed()
     }
 
     @Synchronized
@@ -187,14 +188,28 @@ class SqliteBackupLedger(context: Context) : BackupLedger {
         db.delete("runs", "target = ?", arrayOf(target))
         db.delete("skipped", "target = ?", arrayOf(target))
         db.delete("finish", "target = ?", arrayOf(target))
+        changed()
     }
 
     @Synchronized
     override fun forget(target: String, key: String): Unit = guarded {
         db().delete("copied", "target = ? AND key = ?", arrayOf(target, key))
+        changed()
     }
 
     companion object {
+        private val _changes = kotlinx.coroutines.flow.MutableStateFlow(0L)
+
+        /**
+         * Counts every change of the rows of copied files (a file copied, a row or a destination forgotten), in this process: what shows
+         * which files are backed up reads the rows again when it moves (the grid's backup marks, coalesced there). A count only.
+         */
+        val changes: kotlinx.coroutines.flow.StateFlow<Long> get() = _changes
+
+        private fun changed() {
+            _changes.value++
+        }
+
         const val FILE_NAME = "backup-ledger.db"
         private const val SCHEMA = 2
 

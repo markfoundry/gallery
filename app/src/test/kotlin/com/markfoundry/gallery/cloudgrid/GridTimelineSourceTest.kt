@@ -7,6 +7,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.emitAll
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -31,6 +32,8 @@ class GridTimelineSourceTest {
     @Volatile private var copies: Map<String, List<PhoneCopy>> = emptyMap()
     @Volatile private var unshown = 0
     private val trash = MutableStateFlow<List<MediaItem>>(emptyList())
+    private val marks = MutableStateFlow(BackupMarks.NONE)
+    private val marksAsked = AtomicInteger()
 
     private fun source() = GridTimelineSource(
         scope, local, version, place, hidden,
@@ -40,6 +43,10 @@ class GridTimelineSourceTest {
             MovedRead(records.toList(), copies, unshown = unshown)
         },
         warn = { warned += it }, onFirstTiles = { firstTiles += it }, trash = trash,
+        marks = kotlinx.coroutines.flow.flow {
+            marksAsked.incrementAndGet()
+            emitAll(marks)
+        },
     )
 
     @After
@@ -227,5 +234,40 @@ class GridTimelineSourceTest {
         s.look()
         await("one photo, the phone's") { s.timeline.value.tiles.items.isEmpty() }
         assertSame(local.value, s.timeline.value.shown)
+    }
+
+    private fun marksOf(vararg backedUp: MediaItem) = BackupMarks.of(
+        local.value!!,
+        backedUp.associate { (it.relativePath + it.name) to com.markfoundry.sealedbucket.domain.BackupRecord(it.relativePath + it.name, it.sizeBytes, it.modifiedSec * 1000, "o/x", 1) },
+    )
+
+    /** With no "Not backed up" filter the marks are not asked for: a backup that runs lays nothing out again. */
+    @Test
+    fun theMarksAreNotAskedForWithoutTheNotBackedUpFilter() {
+        val files = local.value!!
+        marks.value = marksOf(files[0])
+        val s = source()
+        await("the library") { s.timeline.value.shown != null }
+        Thread.sleep(200)
+        assertEquals(0, marksAsked.get())
+        val before = s.timeline.value
+        marks.value = marksOf(files[0], files[1])
+        Thread.sleep(200)
+        assertSame("the marks changed and the grid's list did not", before, s.timeline.value)
+    }
+
+    /** "Not backed up" shows the phone's files with no mark and follows the marks while it is on. */
+    @Test
+    fun theNotBackedUpFilterFollowsTheMarks() {
+        val files = local.value!!
+        marks.value = marksOf(files[0], files[1])
+        val s = source()
+        s.filter.value = GridFilter.NOT_BACKED_UP
+        await("only what is backed up is gone") { s.timeline.value.filter == GridFilter.NOT_BACKED_UP && s.timeline.value.shown?.isEmpty() == true }
+        marks.value = marksOf(files[0])
+        await("the file that is not backed up") { s.timeline.value.shown == listOf(files[1]) }
+        assertTrue("a filter is on: the chips stay", s.timeline.value.active)
+        s.filter.value = GridFilter.ALL
+        await("all again") { s.timeline.value.shown === files }
     }
 }

@@ -127,7 +127,7 @@ class CloudGridRulesTest {
         assertTrue("text = { Text(CloudGridText.removeBody(timeline.tiles.lost(id))) }," in java.io.File(main, "ui/cloudgrid/CloudGridUi.kt").readText())
         // Text only: Photos draws the line for photos that cannot be shown, with the way to the Back up page.
         val tab = java.io.File(main, "ui/library/PhotosTab.kt").readText()
-        assertTrue("if (timeline.showFilter || timeline.unshown > 0) {" in tab)
+        assertTrue("if (chips.isNotEmpty() || timeline.unshown > 0) {" in tab)
         assertTrue("if (timeline.unshown > 0) com.markfoundry.gallery.ui.cloudgrid.UnshownLine(timeline.unshown) { onOpenRoute(com.markfoundry.gallery.ui.Route.BACKUP) }" in tab)
     }
 
@@ -204,7 +204,7 @@ class CloudGridRulesTest {
 
     @Test
     fun theWordsAreTheOnesSignedOff() {
-        assertEquals(listOf("All", "On this phone", "Cloud only"), GridFilter.entries.map(CloudGridText::label))
+        assertEquals(listOf("All", "On this phone", "Cloud only", "Not backed up (0)"), GridFilter.entries.map { CloudGridText.label(it) })
         assertEquals("No photo you moved to your bucket is shown here.", CloudGridText.EMPTY_CLOUD)
         // No sentence of this screen uses the word that is another maker's brand name, and none has a long dash.
         val all = listOf(
@@ -302,5 +302,215 @@ class CloudGridRulesTest {
             link = { Link.UNMETERED }, phone = { throw UnsupportedOperationException() }, ledger = ledger, uriOf = { "" },
         )
         assertEquals("the grid's session is told the phone is offline: a kept thumbnail opens, nothing is fetched", Link.NONE, CloudGridSession.offline(host).link())
+    }
+
+    // ------------------------------------------------------------------------------------------------------------ backup marks
+
+    private fun marksOf(vararg backedUp: MediaItem, all: List<MediaItem>) = com.markfoundry.gallery.cloudgrid.BackupMarks.of(
+        all,
+        backedUp.associate { (it.relativePath + it.name) to com.markfoundry.sealedbucket.domain.BackupRecord(it.relativePath + it.name, it.sizeBytes, it.modifiedSec * 1000, "o/x", 1_798_675_200_000) },
+    )
+
+    private val none = com.markfoundry.gallery.cloudgrid.BackupMarks.NONE
+    private val main: java.io.File by lazy {
+        generateSequence(java.io.File("").absoluteFile) { it.parentFile }.map { java.io.File(it, "app/src/main/kotlin/com/markfoundry/gallery") }.first { it.isDirectory }
+    }
+
+    private fun text(path: String) = java.io.File(main, path).readText()
+
+    @Test
+    fun aTileShowsTheBackupMarkOnlyForAFileTheMarksHave() {
+        val a = phoneFile(1, id = 11)
+        val b = phoneFile(3, id = 13)
+        val marks = marksOf(a, all = listOf(a, b))
+        assertTrue(CloudGridRules.marked(marks, 11))
+        assertFalse("not backed up", CloudGridRules.marked(marks, 13))
+        assertFalse("a grid with no marks (the switch is off, or not Photos)", CloudGridRules.marked(null, 11))
+        assertFalse(CloudGridRules.marked(none, 11))
+    }
+
+    @Test
+    fun aPhotoThatIsOnlyInTheCloudNeverShowsTheBackupMark() {
+        val a = phoneFile(1, id = 11)
+        assertFalse("it has its own badge", CloudGridRules.marked(marksOf(a, all = listOf(a)), -11))
+    }
+
+    @Test
+    fun theSwitchOffHandsTheGridNoMarks() {
+        assertEquals("marks", CloudGridRules.marksFor(true, "marks"))
+        assertNull(CloudGridRules.marksFor(false, "marks"))
+    }
+
+    @Test
+    fun theSwitchIsOnUnlessTheUserTurnsItOffAndSaysWhatItDoes() {
+        assertTrue(com.markfoundry.gallery.settings.AppSettings().showBackupMarks)
+        val setting = com.markfoundry.gallery.settings.SettingsRegistry.backupMarks
+        assertEquals("Show backup marks", setting.title)
+        assertEquals("A small cloud with a tick on photos and videos that are backed up to your cloud", setting.summary)
+        assertEquals("backed up", CloudGridText.SPOKEN_BACKED_UP)
+    }
+
+    @Test
+    fun theSwitchIsKept() {
+        val setting = com.markfoundry.gallery.settings.SettingsRegistry.backupMarks
+        val off = setting.set(com.markfoundry.gallery.settings.AppSettings(), false)
+        assertFalse(setting.get(off))
+        assertTrue("\"showBackupMarks\":false" in off.toJson())
+        assertFalse(com.markfoundry.gallery.settings.AppSettings.fromJson(off.toJson()).showBackupMarks)
+    }
+
+    @Test
+    fun theNotBackedUpChipIsThereOnlyWhileACloudIsSetUp() {
+        assertEquals(listOf(GridFilter.ALL, GridFilter.ON_PHONE, GridFilter.CLOUD_ONLY), CloudGridRules.chips(hasTiles = true, marksActive = false, filter = GridFilter.ALL))
+    }
+
+    @Test
+    fun theCloudChipsAreThereOnlyWhileSomethingWasMoved() {
+        assertEquals(listOf(GridFilter.ALL, GridFilter.NOT_BACKED_UP), CloudGridRules.chips(hasTiles = false, marksActive = true, filter = GridFilter.ALL))
+    }
+
+    @Test
+    fun theChipsAndTheirWords() {
+        val all = GridFilter.ALL
+        assertEquals("nothing moved, no cloud: the grid as it always was", emptyList<GridFilter>(), CloudGridRules.chips(hasTiles = false, marksActive = false, filter = all))
+        assertEquals(GridFilter.entries.toList(), CloudGridRules.chips(hasTiles = true, marksActive = true, filter = all))
+        // A filter that is on keeps its chip, so it can be taken off.
+        assertEquals(listOf(all, GridFilter.NOT_BACKED_UP), CloudGridRules.chips(false, false, GridFilter.NOT_BACKED_UP))
+        assertEquals(listOf(all, GridFilter.ON_PHONE, GridFilter.CLOUD_ONLY), CloudGridRules.chips(false, false, GridFilter.CLOUD_ONLY))
+        assertEquals("Not backed up (1,204)", CloudGridText.label(GridFilter.NOT_BACKED_UP, 1_204))
+        assertEquals("Not backed up (0)", CloudGridText.label(GridFilter.NOT_BACKED_UP, 0))
+        assertEquals("Everything here is backed up.", CloudGridText.empty(GridFilter.NOT_BACKED_UP))
+        assertEquals(CloudGridText.EMPTY_CLOUD, CloudGridText.empty(GridFilter.CLOUD_ONLY))
+        assertEquals(CloudGridText.EMPTY_PHONE, CloudGridText.empty(GridFilter.ON_PHONE))
+        assertEquals(
+            listOf("photos-filter-all-chip", "photos-filter-on-phone-chip", "photos-filter-cloud-only-chip", "photos-filter-not-backed-up-chip"),
+            GridFilter.entries.map(CloudGridRules::chipTag),
+        )
+    }
+
+    @Test
+    fun theNotBackedUpFilterShowsThePhonesFilesThatAreNotBackedUp() {
+        val a = phoneFile(1, id = 11)
+        val b = phoneFile(3, id = 13)
+        val local = listOf(a, b)
+        val marks = marksOf(a, all = local)
+        val tiles = MovedTiles.of(listOf(moved(2)), local)
+        assertEquals("no moved photo, nothing that is backed up", listOf(b), MovedTiles.merged(local, tiles, GridFilter.NOT_BACKED_UP, marks))
+    }
+
+    @Test
+    fun theNotBackedUpFilterLeavesOutAFileInTrashAndTheOtherFiltersDoNotAskTheMarks() {
+        val a = phoneFile(1, id = 11)
+        val trashed = phoneFile(5, id = 15).copy(expiresSec = 9)
+        val local = listOf(a, trashed)
+        val marks = marksOf(a, all = local)
+        assertEquals(emptyList<MediaItem>(), MovedTiles.merged(local, MovedTiles.EMPTY, GridFilter.NOT_BACKED_UP, marks))
+        assertEquals(local, MovedTiles.merged(local, MovedTiles.EMPTY, GridFilter.ON_PHONE, marks))
+    }
+
+    @Test
+    fun withNoCloudSetUpTheNotBackedUpFilterHoldsNothingBack() {
+        val local = listOf(phoneFile(1, id = 11))
+        assertEquals(local, MovedTiles.merged(local, MovedTiles.EMPTY, GridFilter.NOT_BACKED_UP))
+    }
+
+    private fun info(item: MediaItem, m: com.markfoundry.gallery.cloudgrid.BackupMarks) = CloudGridText.backupInfo(m, item, ZoneOffset.UTC, Locale.UK)
+
+    @Test
+    fun infoSaysWhenAFileWasBackedUp() {
+        val a = phoneFile(1, id = 11)
+        assertEquals("Backed up to your cloud on 31 December 2026", info(a, marksOf(a, all = listOf(a))))
+    }
+
+    @Test
+    fun infoSaysThatAFileIsNotBackedUpYet() {
+        val a = phoneFile(1, id = 11)
+        val b = phoneFile(3, id = 13)
+        assertEquals("Not backed up yet", info(b, marksOf(a, all = listOf(a, b))))
+    }
+
+    @Test
+    fun infoHasNoLineForAFileInTrash() {
+        val trashed = phoneFile(5, id = 15).copy(expiresSec = 9)
+        assertNull(info(trashed, marksOf(all = listOf(trashed))))
+    }
+
+    @Test
+    fun infoHasNoLineWithNoCloudSetUp() {
+        assertNull(info(phoneFile(1, id = 11), none))
+    }
+
+    // Text only, from here: where the marks are read and what is wired. A tile reads them while drawing; the Photos tab hands the State on.
+
+    @Test
+    fun theTileDrawsTheMarkInItsDrawPass() {
+        val draw = text("ui/components/MediaTile.kt").substringAfter("            drawTileBadges(full, badges, item.isVideo").substringBefore("\n        }\n")
+        assertTrue("            if (CloudGridRules.marked(shared.marks?.value, id)) drawBackedUpMark(full, badges)" in draw)
+    }
+
+    @Test
+    fun theTileReadsTheMarksOnlyWhileDrawingAndForItsSpokenWords() {
+        val tile = text("ui/components/MediaTile.kt")
+        assertEquals("one read in the draw pass, one in the spoken words", 2, Regex("marks\\?\\.value").findAll(tile).count())
+        assertTrue("fun describe(item: MediaItem): String =\n        source?.describe?.invoke(item) ?: (tileDescription(item) + if (CloudGridRules.marked(marks?.value, item.id)) \", \${CloudGridText.SPOKEN_BACKED_UP}\" else \"\")" in tile)
+        val grid = text("ui/components/MediaGrid.kt")
+        assertTrue("TileShared(corner, checks, press, a11y, loads, scope, tokens.tileFit, tileSource, dot, motion, backupMarks)" in grid)
+        assertTrue("            a11y.marks = backupMarks\n" in grid)
+        assertFalse("the grid itself never reads them", "backupMarks.value" in grid || "backupMarks?.value" in grid)
+    }
+
+    @Test
+    fun thePhotosTabReadsOnlyWhetherThereAreMarks() {
+        val tab = text("ui/library/PhotosTab.kt")
+        assertTrue("val backupMarks = vm.backupMarks.collectAsStateWithLifecycle()" in tab)
+        assertEquals("through a derived state, once", 1, Regex("backupMarks\\.value").findAll(tab).count())
+        assertTrue("val marksActive by remember { derivedStateOf { backupMarks.value.active } }" in tab)
+        assertTrue("val chips = CloudGridRules.chips(hasCloudTiles, marksActive, filter)" in tab)
+        assertTrue("GridFilterChips(filter, chips, backupMarks, onChoose = { vm.gridFilter.value = it })" in tab)
+    }
+
+    @Test
+    fun thePhotosTabGivesTheGridTheMarksByTheSwitch() {
+        assertTrue("backupMarks = CloudGridRules.marksFor(settings.showBackupMarks, backupMarks)," in text("ui/library/PhotosTab.kt"))
+    }
+
+    @Test
+    fun theChipSaysTheCountAndHasItsTag() {
+        val ui = text("ui/cloudgrid/CloudGridUi.kt")
+        assertTrue("label = { Text(dotCase(CloudGridText.label(chip, marks.value.notBackedUp))) }," in ui)
+        assertTrue("modifier = Modifier.testTag(CloudGridRules.chipTag(chip))," in ui)
+        assertTrue("        CloudGridText.empty(filter),\n" in ui)
+    }
+
+    @Test
+    fun theMarkIsACloudWithATickOverItsShadow() {
+        val badge = text("ui/components/Badge.kt")
+        assertTrue("not the cloud-only badge's cloud", "val backedUp = rememberVectorPainter(Icons.Filled.CloudDone)" in badge)
+        assertTrue("drawShadowedGlyph(badges.backedUp, left, box.top + inset, glyph, BACKED_UP_ALPHA)" in badge)
+    }
+
+    @Test
+    fun theViewersInfoGetsTheLine() {
+        assertTrue("backupLine = com.markfoundry.gallery.ui.cloudgrid.CloudGridText.backupInfo(backupMarks, current)," in text("ui/viewer/ViewerScreen.kt"))
+        assertTrue("InfoRows(if (backupLine != null) rows + InfoRowData(Icons.Outlined.Cloud, backupLine, null) else rows, dot)" in text("ui/viewer/InfoSheet.kt"))
+    }
+
+    /** The rows are read again when the ledger writes a row, forgets one or forgets a destination. */
+    @Test
+    fun everyWriteOfACopiedRowTicksTheLedgersCounter() {
+        val ledger = text("backup/SqliteBackupLedger.kt")
+        assertEquals(3, Regex("\n        changed\\(\\)\n").findAll(ledger).count())
+        for (write in listOf("override fun record(", "override fun clear(", "override fun forget(")) {
+            assertTrue(write, "changed()" in ledger.substringAfter(write).substringBefore("\n    }\n"))
+        }
+    }
+
+    /** Only a cloud destination's ledger is asked; a drive as the destination has no marks. */
+    @Test
+    fun theMarksAreMadeFromTheCloudDestinationsRowsAndTheLedgersCounter() {
+        val vm = text("data/LibraryViewModel.kt")
+        assertTrue("MarksPlace(it.cloudTarget, it.folderOnThisPhone)" in vm)
+        assertTrue("ledgerChanged = com.markfoundry.gallery.backup.SqliteBackupLedger.changes," in vm)
+        assertTrue("            marks = backupMarks,\n" in vm)
     }
 }

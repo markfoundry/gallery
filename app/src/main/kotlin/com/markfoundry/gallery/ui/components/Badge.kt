@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.CloudDone
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material3.Icon
@@ -55,6 +56,10 @@ private val PillGap = BadgeSizes.pillGap
 private val PillPadVertical = BadgeSizes.pillPadVertical
 private val CirclePad = BadgeSizes.circlePad
 private val ShadowOffset = 1.dp
+private val BackedUpGlyph = BadgeSizes.backedUpGlyph
+
+/** The backup mark is quiet: a little under full white over its shadow, so it reads on a light and on a dark photo and does not shout. */
+private const val BACKED_UP_ALPHA = 0.85f
 
 // Dot (DESIGN-DOT 5, "Badges"): black 70% pills, an 11 dp play glyph, a 16 dp signal-red heart with a 2 dp shadow.
 private val DotPill = Color.Black.copy(alpha = 0.7f)
@@ -77,6 +82,8 @@ internal class TileBadges(
     val play: Painter,
     val heart: Painter,
     val check: Painter,
+    /** The backup mark: a cloud with a tick (docs/CLOUD_GRID.md, "Backup marks"). Not the cloud-only badge's plain cloud. */
+    val backedUp: Painter,
     val measurer: TextMeasurer,
     val text: TextStyle,
     val dot: Boolean = false,
@@ -96,14 +103,15 @@ internal fun rememberTileBadges(
     val play = rememberVectorPainter(Icons.Filled.PlayArrow)
     val heart = rememberVectorPainter(Icons.Filled.Favorite)
     val check = rememberVectorPainter(Icons.Filled.Check)
+    val backedUp = rememberVectorPainter(Icons.Filled.CloudDone)
     val base = MaterialTheme.typography.labelSmall
     val dot = LocalUiStyle.current.isDot
     val signal = MaterialTheme.colorScheme.error
-    return remember(showVideo, showFavorite, style, play, heart, check, measurer, base, fontScale, dot, signal) {
+    return remember(showVideo, showFavorite, style, play, heart, check, backedUp, measurer, base, fontScale, dot, signal) {
         // Undo the part of the font scale above the cap, so the pill never outgrows a small tile.
         val cap = if (fontScale > BADGE_MAX_FONT_SCALE) BADGE_MAX_FONT_SCALE / fontScale else 1f
         val text = base.copy(color = Color.White, fontSize = base.fontSize * cap, lineHeight = 14.sp * cap)
-        TileBadges(showVideo, showFavorite, style, play, heart, check, measurer, text, dot, signal, gif = measurer.measure("GIF", text))
+        TileBadges(showVideo, showFavorite, style, play, heart, check, backedUp, measurer, text, dot, signal, gif = measurer.measure("GIF", text))
     }
 }
 
@@ -186,6 +194,17 @@ internal fun DrawScope.drawTileBadges(
             }
         }
     }
+}
+
+/**
+ * The backup mark at the top end of [box], [BadgeInset] in: a small white cloud with a tick over its own shadow, no pill. The bottom
+ * corners are the favourite's and the video's, the top start is the selection ring's. Drawn in the tile's own pass: no node, no layout.
+ */
+internal fun DrawScope.drawBackedUpMark(box: Rect, badges: TileBadges) {
+    val inset = BadgeInset.toPx()
+    val glyph = BackedUpGlyph.toPx()
+    val left = if (layoutDirection == LayoutDirection.Rtl) box.left + inset else box.right - inset - glyph
+    drawShadowedGlyph(badges.backedUp, left, box.top + inset, glyph, BACKED_UP_ALPHA)
 }
 
 /** How long a favourite heart takes to pop in or out. */

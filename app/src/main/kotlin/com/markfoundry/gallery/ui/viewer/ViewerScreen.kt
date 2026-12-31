@@ -902,7 +902,10 @@ private fun ViewerContent(
         }
 
         if (sheet.isOpen && offers(PageAction.DETAILS)) {
+            // Collected only while Info is open: when this file was backed up as it is now, or that it is not yet.
+            val backupMarks by vm.backupMarks.collectAsStateWithLifecycle()
             InfoSheet(
+                backupLine = com.markfoundry.gallery.ui.cloudgrid.CloudGridText.backupInfo(backupMarks, current),
                 state = sheet,
                 item = current,
                 viewerHeightPx = height.floatValue,
