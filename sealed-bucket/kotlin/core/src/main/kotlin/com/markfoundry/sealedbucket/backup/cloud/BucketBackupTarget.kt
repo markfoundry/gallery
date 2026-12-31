@@ -653,19 +653,23 @@ class BucketBackupTarget(
                 if (head == null || head.length != total) throw IOException("the stored object is not the length it should be")
                 val sent = CloudKeys.hex(sha.digest())
                 index.add(entry.copy(sha256 = sent, atMs = now()))
-                // Only a bucket whose own tag of the stored object is the checksum of the bytes sent vouches for them: any other form keeps none.
-                // The tag is kept as the bucket wrote it, so a later HEAD's answer is compared with the same text.
-                val given = head.etag?.trim()?.trim('"')
-                if (given != null && given.equals(sealedTag, ignoreCase = true)) stored[hex] = StoredCopy(sent, given) else stored.remove(hex)
+                stored.remove(hex)
                 if (byContent != null) uploaded.putIfAbsent(sent, hex to source.sizeBytes)
                 lostIds.remove(hex)
                 if (index.pendingCount() >= flushEvery) flushQuietly()
+                // Last, once nothing of the commit can fail any more, so a commit that ends part way leaves no record for a later row of
+                // this id. Only a bucket whose own tag of the stored object is the checksum of the bytes sent vouches for them (any other
+                // form keeps none), and the tag is kept as the bucket wrote it, so a later HEAD's answer is compared with the same text.
+                val given = head.etag?.trim()?.trim('"')
+                if (given != null && given.equals(sealedTag, ignoreCase = true)) stored[hex] = StoredCopy(sent, given)
             }
         }
 
         private fun md5(bytes: ByteArray, length: Int = bytes.size): ByteArray = MessageDigest.getInstance("MD5").apply { update(bytes, 0, length) }.digest()
 
         override fun discard() {
+            // Whatever an earlier try of this file recorded is not this one's: a row written for it later keeps none.
+            stored.remove(hex)
             val upload = uploadId
             if (upload != null && !closed) {
                 try {

@@ -106,6 +106,27 @@ class BucketBackupEngineTest {
     }
 
     @Test
+    fun aTryThatIsThrownAwayLeavesNoRecordForALaterRowOfTheSameFile() {
+        val a = phone.add(1, size = 3000)
+        val target = rig.target()
+        target.preflight()
+        fun upload(commit: Boolean) = target.startFile(a).also { f ->
+            f.output.write(phone.content(1))
+            f.finish()
+            if (commit) f.commit(a.name, a.modifiedMs)
+        }
+        // An upload that committed left its record; a later try of the same file that is thrown away takes it with it, so a row written
+        // for the file afterwards (found already there) keeps nothing of an upload that is not its own.
+        upload(commit = true)
+        upload(commit = false).discard()
+        assertNull(target.storedAs(a))
+        // And a committed upload's record is given once.
+        upload(commit = true)
+        assertEquals(hexOf("SHA-256", phone.content(1)), target.storedAs(a)?.sha256)
+        assertNull(target.storedAs(a))
+    }
+
+    @Test
     fun anUploadInPartsKeepsItsTagOnlyWhenTheBucketsTagIsTheOneItsPartsMake() {
         val size = 9 * 1024 * 1024
         // S3's own form for parts (the MD5 of the parts' MD5s and their count): kept, and it is what a HEAD answers.
