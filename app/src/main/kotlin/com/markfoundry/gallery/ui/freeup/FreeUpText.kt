@@ -498,12 +498,12 @@ object FreeUpText {
                 "Free up space asks to put the ones in Trash back the next time ${AppInfo.NAME} opens. To do it now, Restore them in Trash."
         }
 
-    /** Checked after the confirm came up ([MoveResult.notCounted]): not what it said, so not moved. */
+    /** Ready to move only after the confirm came up ([MoveResult.notCounted]): not what it said, so not moved. */
     fun notCounted(count: Int, locale: Locale = Locale.getDefault()): String =
         if (count == 1) {
-            "1 more was checked while you decided, so it was not moved and stays on this phone. Move to Trash again to move it."
+            "1 more became ready to move while you decided, so it was not moved and stays on this phone. Move to Trash again to move it."
         } else {
-            "${n(count, locale)} more were checked while you decided, so they were not moved and stay on this phone. Move to Trash again to move them."
+            "${n(count, locale)} more became ready to move while you decided, so they were not moved and stay on this phone. Move to Trash again to move them."
         }
 
     /** The counts of what was left alone, each one only when it is not zero. */

@@ -260,10 +260,10 @@ class BucketPagesTest {
         val expired = MoveResult(MoveEnd.DONE, moved = 1, movedBytes = 1, batch = "m1", expired = 2)
         assertTrue(BucketText.leftLines(expired, US).contains("2 were checked more than a day before Android was asked, so they were not moved. Check them again."))
         assertTrue(FreeUpText.leftLines(expired.copy(expired = 1), "Stick", US).contains("1 was checked more than a day before Android was asked, so it was not moved. Check it again."))
-        // Checked after the confirm came up: not what it said, so they stay.
+        // Ready to move only after the confirm came up: not what it said, so they stay.
         val late = MoveResult(MoveEnd.DONE, moved = 1, movedBytes = 1, batch = "m1", notCounted = 2)
-        assertTrue(BucketText.leftLines(late, US).contains("2 more were checked while you decided, so they were not moved and stay on this phone. Move to Trash again to move them."))
-        assertTrue(FreeUpText.leftLines(late.copy(notCounted = 1), "Stick", US).contains("1 more was checked while you decided, so it was not moved and stays on this phone. Move to Trash again to move it."))
+        assertTrue(BucketText.leftLines(late, US).contains("2 more became ready to move while you decided, so they were not moved and stay on this phone. Move to Trash again to move them."))
+        assertTrue(FreeUpText.leftLines(late.copy(notCounted = 1), "Stick", US).contains("1 more became ready to move while you decided, so it was not moved and stays on this phone. Move to Trash again to move it."))
     }
 
     @Test
