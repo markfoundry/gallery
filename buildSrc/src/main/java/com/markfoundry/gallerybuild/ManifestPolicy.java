@@ -40,9 +40,7 @@ public final class ManifestPolicy {
             // Model downloads only (owner decision 12-25): the connection, and whether the phone is on Wi-Fi.
             "android.permission.INTERNET", "android.permission.ACCESS_NETWORK_STATE",
             // Vault fingerprint unlock.
-            "android.permission.USE_BIOMETRIC",
-            // Utilities > Audio, asked for only when it opens (formats).
-            "android.permission.READ_MEDIA_AUDIO");
+            "android.permission.USE_BIOMETRIC");
 
     /** Permissions that must never be in the release manifest, whoever adds them. */
     public static final Set<String> NEVER = Set.of("android.permission.RECEIVE_BOOT_COMPLETED");

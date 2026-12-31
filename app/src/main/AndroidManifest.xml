@@ -6,9 +6,7 @@
     <uses-permission android:name="android.permission.READ_MEDIA_IMAGES" />
     <uses-permission android:name="android.permission.READ_MEDIA_VIDEO" />
     <uses-permission android:name="android.permission.READ_MEDIA_VISUAL_USER_SELECTED" />
-    <!-- Utilities > Audio only, asked for when the user opens it, never at first start (formats). Below Android 13
-         READ_EXTERNAL_STORAGE covers audio. -->
-    <uses-permission android:name="android.permission.READ_MEDIA_AUDIO" />
+    <!-- Below Android 13 READ_EXTERNAL_STORAGE is what reads photos and videos. -->
     <uses-permission
         android:name="android.permission.READ_EXTERNAL_STORAGE"
         android:maxSdkVersion="32" />
@@ -108,7 +106,7 @@
             </intent-filter>
         </activity-alias>
 
-        <!-- formats: "Open with" for photos, videos and audio and share-in of photos and videos, from content: and
+        <!-- formats: "Open with" and share-in for photos and videos, from content: and
              file: Uris. Reads only what the sender granted; never takes a persistable grant.
              Never in the app's own task (core-8): no task affinity, and every start is a document of its own (documentLaunchMode
              "always"), so a second photo opened while the first one is still up (Home between them, or an `am start`: a start in a
@@ -130,8 +128,6 @@
                 <data android:scheme="file" />
                 <data android:mimeType="image/*" />
                 <data android:mimeType="video/*" />
-                <data android:mimeType="audio/*" />
-                <data android:mimeType="application/ogg" />
             </intent-filter>
             <intent-filter>
                 <action android:name="android.intent.action.SEND" />
