@@ -260,8 +260,10 @@ fun CloudLibraryScreen(
                 sharing?.let { ToolbarAction(ShareWords.TITLE, Icons.Outlined.Link, { sharingIds = tiles.restorable(selection.ids) }, enabled = page.selectEnabled && count > 0) },
                 // Opens the confirm sheet only: nothing is deleted by this tap. Off until the list of this visit is complete and the phone was
                 // looked at (the sheet says which of them stay on this phone).
+                // While it is off its label says why (read by TalkBack and shown on a long press).
                 deletes?.let {
-                    ToolbarAction(DeleteText.ACTION, Icons.Outlined.Delete, { deleting = CloudTiles.deleteItems(tiles.rows, tiles.idsOf(selection.ids)) }, enabled = page.selectEnabled && selection.ids.isNotEmpty() && tiles.rows !is MarksPending, destructive = true)
+                    val off = page.deleteOff ?: DeleteText.OFF_PHONE.takeIf { tiles.rows is MarksPending }
+                    ToolbarAction(CloudLibraryPage.deleteLabel(off), Icons.Outlined.Delete, { deleting = CloudTiles.deleteItems(tiles.rows, tiles.idsOf(selection.ids)) }, enabled = off == null && page.selectEnabled && selection.ids.isNotEmpty(), destructive = true)
                 },
             ),
         )

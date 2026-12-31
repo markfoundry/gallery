@@ -79,6 +79,11 @@ data class LibraryPage(
     /** Select, select-all and Restore wait until the list of this visit is complete. */
     val selectEnabled: Boolean = false,
     val showChips: Boolean = false,
+    /**
+     * Why "Delete from cloud" is off, in a sentence for its label, or null when it may be asked ([CloudLibraryPage.deleteOff]): stricter than
+     * [selectEnabled], which a saved list that could not be checked and a list read in part also have.
+     */
+    val deleteOff: String? = DeleteText.OFF_LIST,
 )
 
 object CloudLibraryPage {
@@ -106,6 +111,17 @@ object CloudLibraryPage {
 
     /** Whether the bucket is being asked in [state] (the tiles may be fetched), or cannot be now (offline, mobile data not allowed, refused). */
     fun asks(state: LibraryState): Boolean = state !is LibraryState.Offline && state !is LibraryState.NeedsMeteredOk && state !is LibraryState.Refused
+
+    /**
+     * Why nothing may be deleted from the cloud in [state], or null. Only from the list of this visit, complete and fresh: checked against the
+     * cloud now ([LibraryState.Ready.fresh]), its files listed and compared to the end with none left out ([LibraryHealth.complete]). A saved
+     * list that could not be checked, a list still being checked and a list read in part show items to choose, and none of them may be deleted.
+     */
+    fun deleteOff(state: LibraryState): String? =
+        if (state is LibraryState.Ready && state.fresh && state.health.complete) null else DeleteText.OFF_LIST
+
+    /** The label of the bin: the action, and while it is off the reason ([off]; the phone not looked at yet is the screen's own, [DeleteText.OFF_PHONE]). */
+    fun deleteLabel(off: String?): String = if (off == null) DeleteText.ACTION else "${DeleteText.ACTION}. $off"
 
     private fun working(title: String, progress: Float?) =
         LibraryPage(PageKind.WORKING, LibraryRows.EMPTY, message = PageMessage(title, null, null), progress = progress)
@@ -167,7 +183,7 @@ object CloudLibraryPage {
             h.objects == ObjectsCheck.PARTIAL || h.hidden > 0 -> PageStatus(CloudLibraryText.soFar(count, bytes, locale))
             else -> PageStatus(CloudLibraryText.inCloud(count, bytes, locale))
         }
-        return LibraryPage(PageKind.GRID, s.rows, banner = banner, status = status, selectEnabled = true, showChips = true)
+        return LibraryPage(PageKind.GRID, s.rows, banner = banner, status = status, selectEnabled = true, showChips = true, deleteOff = deleteOff(s))
     }
 
     private fun offline(s: LibraryState.Offline, zone: ZoneId, locale: Locale): LibraryPage {

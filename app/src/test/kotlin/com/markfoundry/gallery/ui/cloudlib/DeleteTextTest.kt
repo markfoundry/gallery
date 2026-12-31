@@ -45,7 +45,7 @@ class DeleteTextTest {
                 "They leave your cloud library on every device.",
                 "9 are on this phone too. Those copies stay.",
                 "They are kept in \"Deleted from cloud\" for 30 days. Until then you can put them back.",
-                "After 30 days they are erased from your cloud and 1.2 GB is freed. That is permanent.",
+                "After 30 days or more they are erased from your cloud and 1.2 GB is freed. That is permanent.",
             ),
             p.facts,
         )
@@ -70,7 +70,7 @@ class DeleteTextTest {
             listOf(
                 "4 items, 400 MB.", "They leave your cloud library on every device.",
                 "They are kept in \"Deleted from cloud\" for 30 days. Until then you can put them back.",
-                "After 30 days they are erased from your cloud and 400 MB is freed. That is permanent.",
+                "After 30 days or more they are erased from your cloud and 400 MB is freed. That is permanent.",
             ),
             noneHere.facts,
         )
@@ -112,19 +112,19 @@ class DeleteTextTest {
         fun card(s: DeletesState) = DeleteCardPage.of(s, uk)
         assertNull(card(DeletesState()))
         val waiting = card(DeletesState(waitingDeletes = 12, cancellable = 12))!!
-        assertEquals("12 items will be deleted from the cloud when your cloud can be reached on Wi-Fi.", waiting.text)
+        assertEquals("A request to delete or erase 12 items is saved on this phone. It is sent when your cloud can be reached on Wi-Fi.", waiting.text)
         assertTrue(waiting.canCancel)
         assertFalse(waiting.isResult)
         assertEquals(BannerTone.NEUTRAL, waiting.tone)
-        assertEquals("1 item will be deleted from the cloud when the backup or restore has finished.", card(DeletesState(waitingDeletes = 1, wait = DeleteWait.BUSY))!!.text)
+        assertEquals("A request to delete or erase 1 item is saved on this phone. It is sent when the backup or restore has finished.", card(DeletesState(waitingDeletes = 1, wait = DeleteWait.BUSY))!!.text)
         assertFalse("a run has started on them: no cancel", card(DeletesState(waitingDeletes = 1, wait = DeleteWait.BUSY))!!.canCancel)
-        assertEquals("3 items will be deleted from the cloud later. Waiting for your cloud to give its time.", card(DeletesState(waitingDeletes = 3, wait = DeleteWait.TIME))!!.text)
-        assertEquals("3 items will be deleted from the cloud later. Waiting for your cloud to confirm a change.", card(DeletesState(waitingDeletes = 3, wait = DeleteWait.CONFIRM))!!.text)
+        assertEquals("A request to delete or erase 3 items is saved on this phone. It is sent later. Waiting for your cloud to give its time.", card(DeletesState(waitingDeletes = 3, wait = DeleteWait.TIME))!!.text)
+        assertEquals("A request to delete or erase 3 items is saved on this phone. It is sent later. Waiting for your cloud to confirm a change.", card(DeletesState(waitingDeletes = 3, wait = DeleteWait.CONFIRM))!!.text)
         val cannot = card(DeletesState(waitingDeletes = 3, wait = DeleteWait.CANNOT, refused = CloudWhy.NEWER_FORMAT))!!
-        assertTrue(cannot.text.startsWith("3 items will be deleted from the cloud when your cloud can be used again. "))
+        assertTrue(cannot.text.startsWith("A request to delete or erase 3 items is saved on this phone. It is sent when your cloud can be used again. "))
         assertEquals(BannerTone.WARNING, cannot.tone)
         assertEquals(
-            "2 items will be deleted from the cloud when your cloud can be reached on Wi-Fi. 1 item will be put back in the cloud when your cloud can be reached on Wi-Fi.",
+            "A request to delete or erase 2 items is saved on this phone. It is sent when your cloud can be reached on Wi-Fi. 1 item will be put back in the cloud when your cloud can be reached on Wi-Fi.",
             card(DeletesState(waitingDeletes = 2, waitingPutBacks = 1))!!.text,
         )
         // What waits is said before an older result.
@@ -134,8 +134,8 @@ class DeleteTextTest {
     @Test
     fun theResultSaysWhatWasDoneAndErasedOnlyOfWhatIsGone() {
         fun words(r: DeleteResult) = DeleteText.result(r, uk)
-        assertEquals(listOf("Deleted 12 items from the cloud. They stay held for 30 days, then 340 MB is freed in your cloud."), words(DeleteResult(held = 12, heldBytes = 340_000_000)))
-        assertEquals(listOf("Deleted 1 item from the cloud. It stays held for 30 days, then it is erased."), words(DeleteResult(held = 1)))
+        assertEquals(listOf("Deleted 12 items from the cloud. They stay held for 30 days or more. After that 340 MB is freed in your cloud."), words(DeleteResult(held = 12, heldBytes = 340_000_000)))
+        assertEquals(listOf("Deleted 1 item from the cloud. It stays held for 30 days or more. After that it is erased."), words(DeleteResult(held = 1)))
         assertEquals(listOf("3 items will be erased from your cloud. That takes a day or more."), words(DeleteResult(erasing = 3)))
         assertEquals(listOf("Erased 5 items from your cloud. 120 MB is freed."), words(DeleteResult(erased = 5, erasedBytes = 120_000_000)))
         assertEquals(listOf("Erased 5 items from your cloud."), words(DeleteResult(erased = 5)))
@@ -180,19 +180,19 @@ class DeleteTextTest {
             ),
         )
         val p = HeldPage.of(list, now, locale = uk)
-        assertEquals("Items here are erased from your cloud 30 days after you delete them.", p.top)
+        assertEquals("Items here are erased from your cloud after 30 days or more.", p.top)
         assertNull(p.message)
         assertNull(p.banner)
         assertEquals(
             listOf(
-                "Erased in about 12 days", "Erased in about 1 day", "Being erased. It can still be put back.", "Being erased", "Kept. Put it back to restore it.",
+                "Kept for about 12 more days, then erased", "Kept for about 1 more day, then erased", "Being erased. It can still be put back.", "Being erased", "Kept. Put it back to restore it.",
                 "Erased from the cloud. Still on this phone.", "Erased from the cloud. Backed up again at the next backup.", "A request for this item is waiting.",
             ),
             p.rows.map { it.kind },
         )
         assertEquals("2.1 MB, on this phone", p.rows[0].facts)
         assertNull("nothing is said of a phone copy this phone does not know of", p.rows[1].facts)
-        assertEquals("Photo, 2.1 MB, on this phone, Erased in about 12 days", p.rows[0].label)
+        assertEquals("Photo, 2.1 MB, on this phone, Kept for about 12 more days, then erased", p.rows[0].label)
         assertEquals("Video, Being erased. It can still be put back.", p.rows[2].label)
         assertEquals("Item, Being erased", p.rows[3].label)
         // put back, erase now, back up again
@@ -201,6 +201,88 @@ class DeleteTextTest {
             p.rows.map { listOf(it.putBack, it.eraseNow, it.backUpAgain) },
         )
         assertEquals("Erase all now takes exactly what can be erased now", listOf(id(1), id(2), id(5)), p.eraseAll.map { it.id })
+    }
+
+    @Test
+    fun aWaitingEraseNowIsNotSaidToBeDeletedLater() {
+        // A delete and an "Erase now" wait in one count; an item asked to be erased now is deleted already. No sentence says "will be deleted".
+        for (w in DeleteWait.entries) {
+            val said = DeleteText.waiting(DeletesState(waitingDeletes = 3, wait = w), uk)!!
+            assertTrue(said, said.startsWith("A request to delete or erase 3 items is saved on this phone. It is sent "))
+            assertFalse(said, "will be deleted" in said || "will be erased" in said)
+        }
+    }
+
+    @Test
+    fun withAKeyThatCanOnlyHideTheSheetAndTheCardPromiseNoErasure() {
+        // An earlier run found that the key cannot erase files: the remembered fact is read when the sheet and the card are built.
+        val sheet = DeleteSheetPage.of(items(onPhone = 9, notOnPhone = 3), librarySize = 1_000, firstDelete = false, cannotErase = true, locale = uk)
+        assertEquals("After 30 days they stay hidden and still stored in your cloud. The key this app uses cannot erase files, so no space is freed.", sheet.facts.last())
+        assertEquals(DeleteText.CANNOT_ERASE, sheet.warnings.first())
+        for (s in sheet.facts) assertFalse(s, "erased" in s || " MB is freed" in s || " GB is freed" in s || "permanent" in s)
+        assertEquals("After 30 days it stays hidden and still stored in your cloud. The key this app uses cannot erase files, so no space is freed.", DeleteText.after(1, 5, 30, uk, cannotErase = true))
+        // The card of a run that deleted and did not look for items to erase itself (its own result does not say the key cannot erase).
+        val run = DeleteResult(held = 12, heldBytes = 340_000_000, erasing = 2)
+        val words = DeleteText.result(run, uk, cannotErase = true)
+        assertEquals(
+            listOf(
+                "Deleted 12 items from the cloud. They stay held for 30 days or more. They stay hidden and still stored after that.",
+                "2 items stay hidden in your cloud and are not erased.",
+                DeleteText.CANNOT_ERASE,
+            ),
+            words,
+        )
+        for (s in words.dropLast(1)) assertFalse(s, "freed" in s || "will be erased" in s)
+        assertEquals("the run's own word is enough", words, DeleteText.result(run.copy(cannotErase = true), uk))
+        val card = DeleteCardPage.of(DeletesState(result = run), uk, cannotErase = true)!!
+        assertEquals(BannerTone.WARNING, card.tone)
+        assertTrue(card.text.endsWith(DeleteText.CANNOT_ERASE))
+        // Nothing of the fact is said by a result it does not concern.
+        assertEquals(listOf("Put 2 items back in the cloud."), DeleteText.result(DeleteResult(putBack = 2), uk, cannotErase = true))
+    }
+
+    @Test
+    fun noDayOfErasureIsPromised() {
+        assertEquals("Items here are erased from your cloud after 30 days or more.", DeleteText.heldTop(30))
+        assertEquals("Items here are hidden on every device. They stay stored in your cloud.", DeleteText.heldTop(30, cannotErase = true))
+        assertTrue(DeleteText.after(2, 5, 30, uk).startsWith("After 30 days or more they are erased"))
+        assertTrue("30 days or more" in DeleteText.result(DeleteResult(held = 1), uk).single())
+        assertEquals(DeleteText.heldTop(30, cannotErase = true), HeldPage.of(HeldList(known = true, cannotErase = true), now, locale = uk).top)
+    }
+
+    @Test
+    fun beingErasedIsSaidOnlyWhileARunCanErase() {
+        val due = listOf(held(4, HeldKind.HELD), held(1, HeldKind.BEING_ERASED, pa = now - 1), held(2, HeldKind.DUE, pa = now - 2 * day), held(3, HeldKind.DUE, pa = now - 2 * day, phoneKey = "k", again = true))
+        fun kinds(list: HeldList, state: DeletesState? = null) = HeldPage.of(list, now, state, locale = uk).rows.map { it.kind }
+        assertEquals(
+            listOf("Kept for about 12 more days, then erased", "Being erased. It can still be put back.", "Being erased", "Being erased. Backed up again at the next backup."),
+            kinds(HeldList(known = true, items = due)),
+        )
+        // The key can only hide (the list's own fact, or the last run's).
+        val key = listOf(
+            "Kept for about 12 more days. This key cannot erase files.", "Hidden, waiting. This key cannot erase files. It can still be put back.",
+            "Hidden, waiting. This key cannot erase files.", "Hidden, waiting. This key cannot erase files. Backed up again at the next backup.",
+        )
+        assertEquals(key, kinds(HeldList(known = true, items = due, cannotErase = true)))
+        assertEquals(key, kinds(HeldList(known = true, items = due), DeletesState(result = DeleteResult(cannotErase = true))))
+        // Erasing is paused, or the cloud refused the last run.
+        val paused = kinds(HeldList(known = true, items = due), DeletesState(result = DeleteResult(erasePaused = true)))
+        assertEquals("Hidden, waiting. Part of your cloud's list cannot be read. It can still be put back.", paused[1])
+        assertEquals("Hidden, waiting. Part of your cloud's list cannot be read.", paused[2])
+        assertEquals("an item in its hold is not erased by any run yet", "Kept for about 12 more days, then erased", paused[0])
+        val refused = kinds(HeldList(known = true, items = due), DeletesState(wait = DeleteWait.CANNOT, refused = CloudWhy.WRONG_KEY))
+        assertEquals("Hidden, waiting. Your cloud cannot be used now.", refused[2])
+        for (rows in listOf(key, paused, refused)) for (s in rows) assertFalse(s, "Being erased" in s)
+        assertEquals("Item, Hidden, waiting. This key cannot erase files.", HeldPage.of(HeldList(known = true, items = due, cannotErase = true), now, locale = uk).rows[2].label)
+    }
+
+    @Test
+    fun theFirstDeleteWarningPromisesNoUpdateThatIsNotOut() {
+        assertEquals(
+            "After this, older versions of the app and other apps that use this cloud cannot open this backup until they are updated. An update may not be out yet.",
+            DeleteText.FIRST_DELETE,
+        )
+        assertFalse("must be updated" in DeleteText.FIRST_DELETE)
     }
 
     @Test

@@ -345,4 +345,37 @@ class CloudLibraryPageTest {
             for (word in listOf("bucket", " parts", "ledger", "checksum", "index", "batch")) assertTrue("$state: $word", said.none { it.contains(word, ignoreCase = true) })
         }
     }
+
+    @Test
+    fun deleteFromCloudIsOffUntilTheListOfThisVisitIsCompleteAndFresh() {
+        val checked = LibraryHealth(objects = ObjectsCheck.CHECKED)
+        val ready = page(LibraryState.Ready(list, checked, saved, fresh = true))
+        assertNull("complete and checked against the cloud now", ready.deleteOff)
+        assertEquals("Delete from cloud", CloudLibraryPage.deleteLabel(ready.deleteOff))
+        // Every other list shows items that can be chosen (Select is on for the Ready ones) and none of them may be deleted.
+        val off = mapOf(
+            "a saved list that could not be checked" to LibraryState.Ready(list, checked, saved, fresh = false),
+            "its files not compared" to LibraryState.Ready(list, LibraryHealth(), saved, fresh = true),
+            "still being checked" to LibraryState.Ready(list, LibraryHealth(objects = ObjectsCheck.CHECKING), saved, fresh = true),
+            "read in part" to LibraryState.Ready(list, LibraryHealth(objects = ObjectsCheck.PARTIAL), saved, fresh = true),
+            "files left out" to LibraryState.Ready(list, LibraryHealth(objects = ObjectsCheck.CHECKED, hidden = 2), saved, fresh = true),
+            "reading" to LibraryState.Reading(1, 3, list, saved),
+            "offline" to LibraryState.Offline(list, saved),
+            "mobile data" to LibraryState.NeedsMeteredOk(4_000_000, list, saved),
+            "refused" to LibraryState.Refused(CloudWhy.NO_CONNECTION, list, saved),
+        )
+        for ((what, state) in off) {
+            val p = page(state)
+            assertEquals(what, DeleteText.OFF_LIST, p.deleteOff)
+            assertEquals(what, DeleteText.OFF_LIST, CloudLibraryPage.deleteOff(state))
+            assertEquals(what, "Delete from cloud. Off until the list of this visit is complete and checked against your cloud.", CloudLibraryPage.deleteLabel(p.deleteOff))
+        }
+        assertTrue("Select and Restore stay on for a saved list: only the bin is stricter", page(off.getValue("a saved list that could not be checked")).selectEnabled)
+        // The bin follows the page's rule and says why it is off; the phone not looked at yet is the second reason.
+        val screen = java.io.File("src/main/kotlin/com/markfoundry/gallery/ui/cloudlib/CloudLibraryScreen.kt").readText()
+        assertTrue(screen.contains("val off = page.deleteOff ?: DeleteText.OFF_PHONE.takeIf { tiles.rows is MarksPending }"))
+        assertTrue(screen.contains("ToolbarAction(CloudLibraryPage.deleteLabel(off), Icons.Outlined.Delete,"))
+        assertTrue(screen.contains("enabled = off == null && page.selectEnabled && selection.ids.isNotEmpty(), destructive = true)"))
+        assertEquals("the bin is the only way to the confirm sheet", 1, Regex("""deleting = CloudTiles\.deleteItems\(""").findAll(screen).count())
+    }
 }

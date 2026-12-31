@@ -26,6 +26,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -36,6 +37,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
@@ -44,6 +46,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.markfoundry.gallery.backup.cloud.removal.CloudDeleteFacts
 import com.markfoundry.gallery.backup.cloud.removal.CloudDeletes
 import com.markfoundry.gallery.backup.cloud.removal.DeleteAsked
 import com.markfoundry.gallery.backup.cloud.removal.DeleteItem
@@ -58,7 +61,9 @@ import com.markfoundry.gallery.ui.components.dot.ModalBottomSheet
 import com.markfoundry.gallery.ui.components.dot.dotCase
 import com.markfoundry.gallery.ui.freeup.DetailsRow
 import com.markfoundry.gallery.ui.theme.Spacing
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /** The card of what waits to be deleted and what the last run did: one quiet banner, at most two buttons. Nothing when there is nothing to say. */
 @Composable
@@ -66,7 +71,8 @@ fun DeleteCard(deletes: CloudDeletes, onShow: () -> Unit, modifier: Modifier = M
     val state by deletes.state.collectAsStateWithLifecycle()
     val locale = LocalConfiguration.current.locales[0]
     val scope = rememberCoroutineScope()
-    val page = DeleteCardPage.of(state, locale) ?: return
+    val cannotErase by rememberCannotErase(state)
+    val page = DeleteCardPage.of(state, locale, cannotErase) ?: return
     // A Cancel that took nothing back (a run is inside, or it has started on them): said under the card until the card changes.
     var notCancelled by remember(state) { mutableStateOf(false) }
     val actions = when {
@@ -75,6 +81,16 @@ fun DeleteCard(deletes: CloudDeletes, onShow: () -> Unit, modifier: Modifier = M
         else -> emptyList()
     }
     Banner(if (notCancelled) "${page.text} ${DeleteText.NOT_CANCELLED}" else page.text, modifier = modifier, tone = page.tone, actions = actions, live = true)
+}
+
+/**
+ * Whether an earlier run found that the key in use can only hide ([CloudDeleteFacts.cannotErase]), read off the main thread and again when [key]
+ * changes: the sheet and the card then promise no erasure. False until it is read.
+ */
+@Composable
+private fun rememberCannotErase(key: Any?): State<Boolean> {
+    val app = LocalContext.current.applicationContext
+    return produceState(false, key) { value = withContext(Dispatchers.IO) { CloudDeleteFacts.cannotErase(app) } }
 }
 
 /** The count typed before a red button works: digits only, the number keyboard. */
@@ -124,7 +140,8 @@ fun DeleteSheet(deletes: CloudDeletes, items: List<DeleteItem>, librarySize: Int
     val locale = LocalConfiguration.current.locales[0]
     val scope = rememberCoroutineScope()
     val firstDelete by produceState(false, deletes) { value = deletes.firstDelete() }
-    val page = remember(items, librarySize, firstDelete, locale) { DeleteSheetPage.of(items, librarySize, firstDelete, locale = locale) }
+    val cannotErase by rememberCannotErase(deletes)
+    val page = remember(items, librarySize, firstDelete, cannotErase, locale) { DeleteSheetPage.of(items, librarySize, firstDelete, cannotErase, locale = locale) }
     var typed by remember(items) { mutableStateOf("") }
     var refused by remember(items) { mutableStateOf<String?>(null) }
     var asking by remember(items) { mutableStateOf(false) }
@@ -163,6 +180,7 @@ fun HeldSheet(deletes: CloudDeletes, onDismiss: () -> Unit) {
     val scope = rememberCoroutineScope()
     var again by remember { mutableIntStateOf(0) }
     val list by produceState<HeldList?>(null, deletes, again) { value = deletes.held() }
+    val state by deletes.state.collectAsStateWithLifecycle()
     // The items an erase is being confirmed for (the second step), exactly as the list showed them.
     var erasing by remember { mutableStateOf<List<HeldItem>?>(null) }
     var typed by remember { mutableStateOf("") }
@@ -202,7 +220,7 @@ fun HeldSheet(deletes: CloudDeletes, onDismiss: () -> Unit) {
                 }
             } else {
                 val now = remember(known) { System.currentTimeMillis() }
-                val page = remember(known, now, locale) { HeldPage.of(known, now, locale = locale) }
+                val page = remember(known, now, state, locale) { HeldPage.of(known, now, state, locale = locale) }
                 Text(page.message ?: page.top, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = Spacing.sm))
                 page.banner?.let { Banner(it, modifier = Modifier.padding(top = Spacing.sm), tone = BannerTone.WARNING) }
                 said?.let { Said(it) }

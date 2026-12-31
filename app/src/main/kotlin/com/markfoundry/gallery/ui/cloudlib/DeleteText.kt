@@ -32,6 +32,10 @@ object DeleteText {
     const val BACK_UP_AGAIN = "Back up again"
     const val LOADING = "Reading what was deleted"
 
+    /** Why the bin is off, said in its label. */
+    const val OFF_LIST = "Off until the list of this visit is complete and checked against your cloud."
+    const val OFF_PHONE = "Off until this phone has been looked at."
+
     private fun n(count: Int, locale: Locale) = SizeFormat.count(count, locale)
     private fun items(count: Int, locale: Locale) = SizeFormat.items(count, locale)
     private fun they(count: Int) = if (count == 1) "It" else "They"
@@ -56,9 +60,16 @@ object DeleteText {
     fun held(count: Int, days: Int): String =
         "${they(count)} ${are(count)} kept in \"$HELD_TITLE\" for $days days. Until then you can put ${if (count == 1) "it" else "them"} back."
 
-    /** What is permanent, and how much room it gives back. */
-    fun after(count: Int, bytes: Long, days: Int, locale: Locale = Locale.getDefault()): String =
-        "After $days days ${they(count).lowercase()} ${are(count)} erased from your cloud and ${SizeFormat.bytes(bytes, locale)} is freed. That is permanent."
+    /**
+     * What is permanent, and how much room it gives back: no day is promised (an item is erased a day or more after its hold ends, by a run on
+     * Wi-Fi). [cannotErase]: an earlier run found that the key in use can only hide, so nothing is said to be erased or freed.
+     */
+    fun after(count: Int, bytes: Long, days: Int, locale: Locale = Locale.getDefault(), cannotErase: Boolean = false): String =
+        if (cannotErase) {
+            "After $days days ${they(count).lowercase()} ${if (count == 1) "stays" else "stay"} hidden and still stored in your cloud. The key this app uses cannot erase files, so no space is freed."
+        } else {
+            "After $days days or more ${they(count).lowercase()} ${are(count)} erased from your cloud and ${SizeFormat.bytes(bytes, locale)} is freed. That is permanent."
+        }
 
     /** The warning: the items with no copy on this phone are gone for good once the hold is over. */
     fun notOnPhone(count: Int, notOnPhone: Int, days: Int, locale: Locale = Locale.getDefault()): String? = when {
@@ -70,7 +81,8 @@ object DeleteText {
     }
 
     fun largePart(count: Int, librarySize: Int, locale: Locale = Locale.getDefault()): String = "This is a large part of your backup (${n(count, locale)} of ${n(librarySize, locale)})."
-    const val FIRST_DELETE = "After this, older versions of the app on your other devices must be updated to open this backup."
+    /** No updated build is promised: the other readers of format 2 (the iPhone app, the web viewer) are not released yet. */
+    const val FIRST_DELETE = "After this, older versions of the app and other apps that use this cloud cannot open this backup until they are updated. An update may not be out yet."
     const val NOT_BACKED_UP_AGAIN = "A photo you delete from the cloud is not backed up again by itself. If you move or edit it on this phone, it is backed up as a new item."
     const val NOTHING_YET = "Nothing is erased when you tap Delete. The request is saved on this phone and sent on Wi-Fi, after any backup or restore has finished."
     const val SOONER = "To erase sooner, open \"$HELD_TITLE\" and choose Erase now. That takes a day or more."
@@ -98,25 +110,35 @@ object DeleteText {
         if (state.waiting == 0) return null
         val end = whenReached(state.wait, state)
         return buildList {
-            if (state.waitingDeletes > 0) add("${items(state.waitingDeletes, locale)} will be deleted from the cloud $end")
+            // A delete and an "Erase now" wait in one count, and an item asked to be erased now is deleted already: said as what was asked.
+            if (state.waitingDeletes > 0) add("A request to delete or erase ${items(state.waitingDeletes, locale)} is saved on this phone. It is sent $end")
             if (state.waitingPutBacks > 0) add("${items(state.waitingPutBacks, locale)} will be put back in the cloud $end")
         }.joinToString(" ")
     }
 
-    /** What the last run did, one sentence per thing that happened. "Erased" is said only of what is gone. */
-    fun result(r: DeleteResult, locale: Locale = Locale.getDefault()): List<String> = buildList {
+    /**
+     * What the last run did, one sentence per thing that happened. "Erased" is said only of what is gone. [cannotErase]: this run, or an earlier
+     * one, found that the key in use can only hide: then nothing is promised to be erased or freed.
+     */
+    fun result(r: DeleteResult, locale: Locale = Locale.getDefault(), cannotErase: Boolean = false): List<String> = buildList {
+        val hides = cannotErase || r.cannotErase
         if (r.held > 0) {
-            val then = r.heldBytes?.let { "then ${SizeFormat.bytes(it, locale)} is freed in your cloud." } ?: "then ${they(r.held).lowercase()} ${are(r.held)} erased."
-            add("Deleted ${items(r.held, locale)} from the cloud. ${they(r.held)} ${if (r.held == 1) "stays" else "stay"} held for ${r.holdDays} days, $then")
+            val then = when {
+                hides -> "${they(r.held)} ${if (r.held == 1) "stays" else "stay"} hidden and still stored after that."
+                else -> r.heldBytes?.let { "After that ${SizeFormat.bytes(it, locale)} is freed in your cloud." } ?: "After that ${they(r.held).lowercase()} ${are(r.held)} erased."
+            }
+            add("Deleted ${items(r.held, locale)} from the cloud. ${they(r.held)} ${if (r.held == 1) "stays" else "stay"} held for ${r.holdDays} days or more. $then")
         }
-        if (r.erasing > 0) add("${items(r.erasing, locale)} will be erased from your cloud. That takes a day or more.")
+        if (r.erasing > 0) {
+            add(if (hides) "${items(r.erasing, locale)} ${if (r.erasing == 1) "stays" else "stay"} hidden in your cloud and ${are(r.erasing)} not erased." else "${items(r.erasing, locale)} will be erased from your cloud. That takes a day or more.")
+        }
         if (r.erased > 0) add("Erased ${items(r.erased, locale)} from your cloud." + (r.erasedBytes?.let { " ${SizeFormat.bytes(it, locale)} is freed." } ?: ""))
         if (r.putBack > 0) add("Put ${items(r.putBack, locale)} back in the cloud.")
         if (r.putBackElsewhere > 0) add("${items(r.putBackElsewhere, locale)} ${wasWere(r.putBackElsewhere)} put back on another device and ${wasWere(r.putBackElsewhere)} not erased.")
         if (r.erasedElsewhere > 0) add("${items(r.erasedElsewhere, locale)} ${wasWere(r.erasedElsewhere)} erased on another device and ${wasWere(r.erasedElsewhere)} not put back.")
         if (r.erasedBefore > 0) add("${items(r.erasedBefore, locale)} ${wasWere(r.erasedBefore)} erased before ${if (r.erasedBefore == 1) "it" else "they"} could be put back.")
         if (r.tooLate > 0) add("${items(r.tooLate, locale)} could no longer be put back.")
-        if (r.cannotErase) add(CANNOT_ERASE)
+        if (r.cannotErase || (hides && r.held + r.erasing > 0)) add(CANNOT_ERASE)
         if (r.erasePaused) add(ERASE_PAUSED)
     }
 
@@ -128,19 +150,48 @@ object DeleteText {
     // -------------------------------------------------------------------------------------------------------------- the list of deleted items
 
     fun heldMenu(count: Int?, locale: Locale = Locale.getDefault()): String = if (count == null || count == 0) HELD_TITLE else "$HELD_TITLE (${n(count, locale)})"
-    fun heldTop(days: Int): String = "Items here are erased from your cloud $days days after you delete them."
+    /** No day is promised: an item is erased a day or more after its hold ends, and with a key that can only hide ([cannotErase]) never. */
+    fun heldTop(days: Int, cannotErase: Boolean = false): String =
+        if (cannotErase) "Items here are hidden on every device. They stay stored in your cloud." else "Items here are erased from your cloud after $days days or more."
     const val HELD_EMPTY = "Nothing is waiting to be erased."
     const val HELD_UNKNOWN = "The list of your cloud has not been read in full yet, so deleted items are not shown. Open the Cloud library on Wi-Fi, wait for it to finish, and try again."
 
-    /** Where one item is, in a sentence. */
-    fun kind(item: HeldItem, nowMs: Long): String = when {
+    /** Why nothing here is being erased now, as far as this phone knows: said in place of "Being erased". */
+    enum class NotErasing(val words: String) {
+        /** The key in use can only hide. */
+        KEY("This key cannot erase files."),
+
+        /** The last run paused erasing: part of the list cannot be read. */
+        LIST("Part of your cloud's list cannot be read."),
+
+        /** The last run was refused by the cloud. */
+        CLOUD("Your cloud cannot be used now."),
+    }
+
+    /** [NotErasing] from what the list read ([cannotErase]) and what the last run said ([state]); null: nothing known stops the next run from erasing. */
+    fun notErasing(cannotErase: Boolean, state: DeletesState?): NotErasing? = when {
+        cannotErase || state?.result?.cannotErase == true -> NotErasing.KEY
+        state?.result?.erasePaused == true -> NotErasing.LIST
+        state?.wait == DeleteWait.CANNOT -> NotErasing.CLOUD
+        else -> null
+    }
+
+    /**
+     * Where one item is, in a sentence. "Being erased" is said only while nothing known stops a run from erasing ([stopped] null): otherwise the
+     * item is hidden and waiting, with the reason. An item in its hold is said to be kept, and "then erased" only with a key that can erase.
+     */
+    fun kind(item: HeldItem, nowMs: Long, stopped: NotErasing? = null): String = when {
         item.asked -> "A request for this item is waiting."
-        item.kind == HeldKind.HELD -> CloudDeleteRules.daysLeft(item.purgeAfterMs, nowMs).let { if (it == 1) "Erased in about 1 day" else "Erased in about $it days" }
-        item.kind == HeldKind.BEING_ERASED -> "Being erased. It can still be put back."
+        item.kind == HeldKind.HELD -> CloudDeleteRules.daysLeft(item.purgeAfterMs, nowMs).let { d ->
+            "Kept for about ${if (d == 1) "1 more day" else "$d more days"}" + if (stopped == NotErasing.KEY) ". ${NotErasing.KEY.words}" else ", then erased"
+        }
         item.kind == HeldKind.KEPT -> "Kept. Put it back to restore it."
         item.kind == HeldKind.ERASED_ON_PHONE -> if (item.againAsked) "Erased from the cloud. Backed up again at the next backup." else "Erased from the cloud. Still on this phone."
-        item.againAsked -> "Being erased. Backed up again at the next backup."
-        else -> "Being erased"
+        else -> listOfNotNull(
+            if (stopped == null) "Being erased" else "Hidden, waiting. ${stopped.words.removeSuffix(".")}",
+            "It can still be put back".takeIf { item.kind == HeldKind.BEING_ERASED },
+            "Backed up again at the next backup".takeIf { item.kind != HeldKind.BEING_ERASED && item.againAsked },
+        ).let { parts -> if (parts.size == 1 && stopped == null) parts[0] else parts.joinToString(". ") + "." }
     }
 
     /** The size, when this phone knows it, and whether a file of it is known to be here. Nothing is said of a phone copy that is not known. */
@@ -149,8 +200,8 @@ object DeleteText {
             .joinToString(", ").replaceFirstChar { it.uppercase() }.ifEmpty { null }
 
     /** What TalkBack reads for a row: what it is, its facts, where it is. */
-    fun rowLabel(item: HeldItem, nowMs: Long, locale: Locale = Locale.getDefault()): String =
-        listOfNotNull(when (item.isVideo) { true -> "Video"; false -> "Photo"; null -> "Item" }, facts(item, locale), kind(item, nowMs)).joinToString(", ")
+    fun rowLabel(item: HeldItem, nowMs: Long, stopped: NotErasing? = null, locale: Locale = Locale.getDefault()): String =
+        listOfNotNull(when (item.isVideo) { true -> "Video"; false -> "Photo"; null -> "Item" }, facts(item, locale), kind(item, nowMs, stopped)).joinToString(", ")
 
     fun eraseTitle(count: Int, cannotErase: Boolean, locale: Locale = Locale.getDefault()): String =
         if (cannotErase) "Hide ${items(count, locale)} in your cloud?" else "Erase ${items(count, locale)} from your cloud?"
@@ -194,7 +245,15 @@ data class DeleteSheetPage(
     fun mayConfirm(typed: String): Boolean = CloudDeleteRules.mayConfirm(count, typed)
 
     companion object {
-        fun of(items: List<DeleteItem>, librarySize: Int, firstDelete: Boolean, days: Int = CloudDeleteRules.HOLD_DAYS, locale: Locale = Locale.getDefault()): DeleteSheetPage {
+        /** [cannotErase]: an earlier run found that the key in use can only hide ([CloudDeleteFacts.cannotErase]); the sheet then promises no erasure. */
+        fun of(
+            items: List<DeleteItem>,
+            librarySize: Int,
+            firstDelete: Boolean,
+            cannotErase: Boolean = false,
+            days: Int = CloudDeleteRules.HOLD_DAYS,
+            locale: Locale = Locale.getDefault(),
+        ): DeleteSheetPage {
             val chosen = items.distinctBy { it.id }
             val count = chosen.size
             if (count == 0) return DeleteSheetPage(DeleteText.ACTION, listOf(DeleteText.NOTHING_CHOSEN), emptyList(), emptyList(), 0, 0, "", DeleteText.ACTION)
@@ -205,9 +264,10 @@ data class DeleteSheetPage(
                 DeleteText.leaves(count),
                 DeleteText.phoneCopies(count, onPhone, locale),
                 DeleteText.held(count, days),
-                DeleteText.after(count, bytes, days, locale),
+                DeleteText.after(count, bytes, days, locale, cannotErase),
             )
             val warnings = listOfNotNull(
+                DeleteText.CANNOT_ERASE.takeIf { cannotErase },
                 DeleteText.notOnPhone(count, count - onPhone, days, locale),
                 DeleteText.largePart(count, librarySize, locale).takeIf { CloudDeleteRules.largePart(count, librarySize) },
                 DeleteText.FIRST_DELETE.takeIf { firstDelete },
@@ -221,11 +281,13 @@ data class DeleteSheetPage(
 /** What the card says: what waits (with Cancel while a run has not started on it), else what the last run did (Show, OK). Null: no card. */
 data class DeleteCardPage(val text: String, val tone: BannerTone, val canCancel: Boolean, val isResult: Boolean) {
     companion object {
-        fun of(state: DeletesState, locale: Locale = Locale.getDefault()): DeleteCardPage? {
+        /** [cannotErase]: an earlier run found that the key in use can only hide ([CloudDeleteFacts.cannotErase]). */
+        fun of(state: DeletesState, locale: Locale = Locale.getDefault(), cannotErase: Boolean = false): DeleteCardPage? {
             DeleteText.waiting(state, locale)?.let { return DeleteCardPage(it, if (state.wait == DeleteWait.CANNOT) BannerTone.WARNING else BannerTone.NEUTRAL, state.cancellable > 0, isResult = false) }
             val r = state.result?.takeUnless { it.nothing } ?: return null
-            val warn = r.cannotErase || r.erasePaused || r.erasedBefore > 0 || r.tooLate > 0 || r.erasedElsewhere > 0
-            return DeleteCardPage(DeleteText.result(r, locale).joinToString(" "), if (warn) BannerTone.WARNING else BannerTone.NEUTRAL, canCancel = false, isResult = true)
+            val words = DeleteText.result(r, locale, cannotErase)
+            val warn = DeleteText.CANNOT_ERASE in words || r.erasePaused || r.erasedBefore > 0 || r.tooLate > 0 || r.erasedElsewhere > 0
+            return DeleteCardPage(words.joinToString(" "), if (warn) BannerTone.WARNING else BannerTone.NEUTRAL, canCancel = false, isResult = true)
         }
     }
 }
@@ -236,11 +298,15 @@ data class HeldRow(val item: HeldItem, val kind: String, val facts: String?, val
 /** What the list of deleted items shows. [message]: said in place of the rows (not read whole, or nothing there). */
 data class HeldPage(val top: String, val message: String?, val banner: String?, val rows: List<HeldRow>, val eraseAll: List<HeldItem>) {
     companion object {
-        fun of(list: HeldList, nowMs: Long, days: Int = CloudDeleteRules.HOLD_DAYS, locale: Locale = Locale.getDefault()): HeldPage {
+        /** [state]: what waits and what the last run said, for why nothing is being erased now ([DeleteText.notErasing]). */
+        fun of(list: HeldList, nowMs: Long, state: DeletesState? = null, days: Int = CloudDeleteRules.HOLD_DAYS, locale: Locale = Locale.getDefault()): HeldPage {
             if (!list.known) return HeldPage(DeleteText.heldTop(days), DeleteText.HELD_UNKNOWN, null, emptyList(), emptyList())
-            val rows = list.items.map { HeldRow(it, DeleteText.kind(it, nowMs), DeleteText.facts(it, locale), DeleteText.rowLabel(it, nowMs, locale), it.canPutBack, it.canEraseNow, it.canBackUpAgain) }
+            val stopped = DeleteText.notErasing(list.cannotErase, state)
+            val rows = list.items.map {
+                HeldRow(it, DeleteText.kind(it, nowMs, stopped), DeleteText.facts(it, locale), DeleteText.rowLabel(it, nowMs, stopped, locale), it.canPutBack, it.canEraseNow, it.canBackUpAgain)
+            }
             return HeldPage(
-                DeleteText.heldTop(days), DeleteText.HELD_EMPTY.takeIf { rows.isEmpty() }, DeleteText.CANNOT_ERASE.takeIf { list.cannotErase }, rows,
+                DeleteText.heldTop(days, list.cannotErase), DeleteText.HELD_EMPTY.takeIf { rows.isEmpty() }, DeleteText.CANNOT_ERASE.takeIf { list.cannotErase }, rows,
                 eraseAll = list.items.filter { it.canEraseNow },
             )
         }
