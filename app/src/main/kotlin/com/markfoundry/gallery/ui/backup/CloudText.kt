@@ -96,7 +96,10 @@ object CloudText {
 
     fun consentBody(host: String, bucket: String): String =
         "${AppInfo.NAME} will connect to $host and use your cloud storage named $bucket. Every photo and video is encrypted on this phone before it leaves it. $WHAT_GOES_WITH_THEM " +
-            "$WHAT_READING_SHOWS $WHAT_SHARING_WRITES Nothing is sent or read until you allow this."
+            "$WHAT_READING_SHOWS $WHAT_SHARING_WRITES $WHAT_DELETING_SENDS Nothing is sent or read until you allow this."
+
+    /** Delete from cloud (sealed-bucket/spec/CLOUD_DELETE.md section 10) goes under the same switch: the sheet says what is sent for it, and that nothing is erased unasked. */
+    const val WHAT_DELETING_SENDS = "And it lets you delete items from the cloud in the Cloud library: requests to delete the items you chose are sent, and nothing is erased unless you ask."
 
     /** Share links (sealed-bucket/spec/WEB_SHARING.md section 7) write to the bucket under the same switch: the sheet says so, and what a link gives. */
     const val WHAT_SHARING_WRITES = "It also lets you make share links in the Cloud library: each puts one more file in the cloud, encrypted on this phone, " +

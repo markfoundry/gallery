@@ -650,7 +650,7 @@ class PrivacyClaimsTest {
         val stop = com.markfoundry.gallery.ui.backup.CloudText.FORGET_TITLE
         for (path in listOf("docs/play/PRIVACY-POLICY.md", "site/privacy.html", "PRIVACY.md")) {
             val body = unescape(text(path))
-            for (fact in listOf("thumbnail", "an index of them", "a fingerprint", "whether its folder is one you blur", "never deletes", "key ID", "unmetered network")) {
+            for (fact in listOf("thumbnail", "an index of them", "a fingerprint", "whether its folder is one you blur", "only when you ask for it", "Nothing is erased before the 30 days are over".takeIf { path != "PRIVACY.md" } ?: "nothing is erased before that", "key ID", "unmetered network")) {
                 assertTrue("$path: $fact", body.contains(fact))
             }
             val row = cells(path, "A cloud backup")[1]

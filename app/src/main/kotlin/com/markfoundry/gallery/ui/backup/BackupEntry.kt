@@ -830,7 +830,7 @@ private fun BackupPage(
             Text(
                 if (isCloud) {
                     MobileText.privacyLead(mobileOn) +
-                        "${CloudText.WHAT_GOES_WITH_THEM} ${CloudText.WHAT_READING_SHOWS} Neither backup deletes anything from the phone, and this one never deletes anything from the cloud. " +
+                        "${CloudText.WHAT_GOES_WITH_THEM} ${CloudText.WHAT_READING_SHOWS} Neither backup deletes anything from the phone, and this one deletes from the cloud only what you choose in the Cloud library and confirm. " +
                         "Taking backed-up photos off the phone is a separate step, Utilities > Cleanup > Free up space, which you start yourself and which moves them to Trash first."
                 } else {
                     "Backup copies go only to the folder, drive or cloud you choose. Nothing is sent anywhere else. " +
