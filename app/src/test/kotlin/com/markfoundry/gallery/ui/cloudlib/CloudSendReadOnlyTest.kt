@@ -15,6 +15,7 @@ import com.markfoundry.sealedbucket.backup.cloud.library.LibraryOpen
 import com.markfoundry.sealedbucket.backup.cloud.library.LibraryParts
 import com.markfoundry.sealedbucket.backup.cloud.library.LibraryState
 import com.markfoundry.sealedbucket.backup.cloud.library.LibraryVisit
+import com.markfoundry.sealedbucket.backup.cloud.library.ObjectsCheck
 import com.markfoundry.sealedbucket.backup.cloud.library.Link
 import com.markfoundry.sealedbucket.backup.cloud.library.SealedStore
 import com.markfoundry.sealedbucket.backup.cloud.library.SegmentCache
@@ -27,7 +28,10 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.job
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeoutOrNull
 import org.junit.After
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
@@ -90,11 +94,13 @@ class CloudSendReadOnlyTest {
         LibraryBucket.put(rig, LibraryKit.name(1), 1, items.map { it.entry })
         library.screenStarted()
         library.read(scope, allowMetered = false)
-        val end = System.currentTimeMillis() + 15_000
-        while (library.state.value !is LibraryState.Ready) {
-            if (System.currentTimeMillis() > end) fail("the visit did not settle: ${library.state.value.javaClass.simpleName}")
-            Thread.sleep(10)
+        // The list is Ready while the look at the bucket's own objects still goes on behind it ("Checking"), and that look lists o/. A test that
+        // counted the bucket's requests from the first Ready counted that listing as the send's whenever it was sent a moment later. The visit
+        // is settled when that look has ended too; the time only ends a run that hangs.
+        val settled = runBlocking {
+            withTimeoutOrNull(60_000) { library.state.first { it is LibraryState.Ready && it.health.objects != ObjectsCheck.CHECKING } }
         }
+        if (settled == null) fail("the visit did not settle: ${library.state.value.javaClass.simpleName}")
         return library
     }
 
