@@ -170,11 +170,16 @@ class Removals(
      * runs it on an unmetered network, after each backup run and at app start. [stop] is asked between ids.
      */
     fun run(purge: Boolean = true, stop: () -> Boolean = { false }): RemovalRun {
-        if (!purge && queue.rows().isEmpty() && records.putBacks().isEmpty() && index.graves().isEmpty()) return RemovalRun(RemovalEnd.DONE)
         // Never beside a backup or a restore: they read and write the same journal, state and ledger.
         if (!running.tryEnter()) return RemovalRun(RemovalEnd.BUSY)
         val tally = Tally()
         return try {
+            // Read again at each run, with every other writer of them shut out: this writer may have been kept across a backup or another writer's run,
+            // and must never save what it read before over what they saved since.
+            index.reopen()
+            state.reopen()
+            records.reopen()
+            if (!purge && queue.rows().isEmpty() && records.putBacks().isEmpty() && index.graves().isEmpty()) return RemovalRun(RemovalEnd.DONE)
             inside(purge, stop, tally)
         } catch (e: InterruptedIOException) {
             tally.run(RemovalEnd.UNREACHABLE)
@@ -219,6 +224,8 @@ class Removals(
         var read = index.read()
         var view = checkNotNull(read.view)
         val rows = queue.rows()
+        // The ids put back by an earlier run: a look at them in this run is their second.
+        val lookedAtBefore = records.putBacks()
         // A tombstone is to be written: a queued delete or Erase now, or one an earlier run left in the journal.
         val writesTombstones = rows.any { r -> r.action != RemovalAction.PUT_BACK && r.items.any { it.step == RemovalStep.QUEUED } } || index.graves().isNotEmpty()
         // The marker: repaired when it is missing or not this repository's, raised when a tombstone is to be written or the list already holds one,
@@ -300,8 +307,9 @@ class Removals(
         queue.settle(found.marked, found.done)
         // The segment, at once. A tombstone is in the journal only when the marker read back as 2 above (a put back's entry is a version 1 line).
         check(isTwo || index.graves().isEmpty()) { "a tombstone under a marker that does not say 2" }
-        index.flushRemoval(putBacks.map { it.second })
+        // A put back is on record before its entry is stored: a kill right after the segment still leaves the look at its two objects to the next run.
         for ((ref, _) in putBacks) records.putBack(ref.second, again = true)
+        index.flushRemoval(putBacks.map { it.second })
         queue.settle(marked = buried + putBacks.map { it.first })
 
         // Step 5: the list read again, and every marked id settled by what it says now.
@@ -339,7 +347,7 @@ class Removals(
         if (deleted.isNotEmpty()) settled.deleted(deleted)
 
         // A put back is looked at once more, in the run that made it and in the next one: its original must still be there.
-        if (checkPutBacks(view, isTwo, tally)) {
+        if (checkPutBacks(view, isTwo, tally, lookedAtBefore - putBacks.mapTo(HashSet()) { it.first.second })) {
             read = index.read()
             view = checkNotNull(read.view)
         }
@@ -474,10 +482,10 @@ class Removals(
 
     /**
      * The look after a put back (section 5.2, step 4), for every id on record: only a missing original hides the item again (a version left is copied
-     * back first); a missing thumbnail is written again as an empty one. An id that was looked at in an earlier run too leaves the record. True when a line
-     * was written (the list is read again).
+     * back first); a missing thumbnail is written again as an empty one. An id of [lookedAtBefore] (on record before this run, and not put back by it)
+     * leaves the record after this look. True when a line was written (the list is read again).
      */
-    private fun checkPutBacks(view: IndexView, isTwo: Boolean, tally: Tally): Boolean {
+    private fun checkPutBacks(view: IndexView, isTwo: Boolean, tally: Tally, lookedAtBefore: Set<String>): Boolean {
         var wrote = false
         for (id in records.putBacks()) {
             if (view.of(id).deleted) {
@@ -509,13 +517,10 @@ class Removals(
                 else -> Unit
             }
             // Looked at in the run that put it back: once more in the next one, then the record goes.
-            if (id !in lookedAtBefore) lookedAtBefore += id else records.putBack(id, again = false)
+            if (id in lookedAtBefore) records.putBack(id, again = false)
         }
         return wrote
     }
-
-    /** Ids on the put back record when this writer was made: a look at them in this run is their second. */
-    private val lookedAtBefore: MutableSet<String> = records.putBacks().toMutableSet()
 
     private companion object {
         const val TAG = "Removals"

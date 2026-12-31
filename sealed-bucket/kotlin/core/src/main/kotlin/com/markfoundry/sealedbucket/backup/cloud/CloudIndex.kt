@@ -127,6 +127,19 @@ class CloudIndex(
         return at + 4 + n
     }
 
+    /**
+     * What was read of the journal is given up: the next question reads the file again. For a holder that outlives other work on the same journal (the
+     * removal writer, kept across a backup), called with that work shut out: a rewrite from what was read before would drop what a backup left since.
+     */
+    @Synchronized
+    fun reopen() {
+        pending.clear()
+        graves.clear()
+        known = null
+        numbersChecked = false
+        loaded = false
+    }
+
     @Synchronized
     fun pendingCount(): Int {
         load()

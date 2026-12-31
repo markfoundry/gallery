@@ -1144,6 +1144,81 @@ class RemovalsTest {
         assertEquals(1, w.removals().pending().size)
     }
 
+    // ------------------------------------------------------------------------------------------------ a writer kept across other work
+
+    @Test
+    fun aWriterKeptAcrossABackupReadsItsFilesAgainAtEachRun() {
+        val w = World()
+        val ids = w.backup(2)
+        w.pass(HOUR)
+        val kept = w.removals()
+        // Its first run reads the journal, the state and the records as they are now.
+        assertEquals(RemovalEnd.DONE, kept.run().end)
+        // A backup since: one more segment (the next number is spent), and an entry that waits in the journal for its flush.
+        w.backup(1)
+        val waiting = w.view().of(ids[1]).entry!!.copy(atMs = w.phoneNow + 1)
+        w.rig.index().add(waiting)
+        assertTrue(kept.request(ids.take(1), RemovalMode.Delete(30)) is Asked.Queued)
+        assertEquals(1, kept.run().marked)
+        assertEquals("the backup's waiting entry is still in the journal", 1, w.rig.index().pendingCount())
+        val read = w.rig.index().read()
+        assertEquals("and no segment number was used twice", 0, read.duplicateSeqs)
+        assertEquals(emptyList<Int>(), read.gaps)
+    }
+
+    @Test
+    fun aWriterKeptAcrossAnotherWritersPutBackStillLooksAtItAgain() {
+        val w = World()
+        val ids = w.backup(1)
+        w.pass(HOUR)
+        val kept = w.removals()
+        assertEquals(RemovalEnd.DONE, kept.run().end)
+        w.delete(ids)
+        w.removals().request(ids, RemovalMode.PutBack, mapOf(ids[0] to w.winner(ids[0])))
+        assertEquals(1, w.removals().run().putBack)
+        // A purge elsewhere was at its erase while the entry was written.
+        w.server.objects.remove("o/${ids[0]}")
+        w.pass(HOUR)
+        assertEquals("the record of the put back is read at this run, not when the writer was made", 1, kept.run().erasedBefore)
+        assertTrue(w.view().of(ids[0]).deleted)
+    }
+
+    @Test
+    fun aPutBackKilledRightAfterItsSegmentWasStoredIsStillLookedAtAgain() {
+        fun given(w: World): List<String> {
+            val ids = w.backup(1)
+            w.pass(HOUR)
+            w.delete(ids)
+            w.pass(HOUR)
+            assertTrue(w.removals().request(ids, RemovalMode.PutBack, mapOf(ids[0] to w.winner(ids[0]))) is Asked.Queued)
+            return ids
+        }
+        // Which request of the run stores the segment.
+        val rehearsal = World()
+        given(rehearsal)
+        var count = 0
+        var segmentAt = 0
+        rehearsal.server.onRequest = { r ->
+            count++
+            if (r.method == "PUT" && r.key.startsWith("x/")) segmentAt = count
+        }
+        rehearsal.removals().run()
+        rehearsal.server.onRequest = null
+        assertTrue(segmentAt > 0)
+
+        val w = World()
+        val ids = given(w)
+        assertTrue(w.killedAt(segmentAt, landed = true) { w.removals().run() })
+        assertFalse("the entry reached the bucket", w.view().of(ids[0]).deleted)
+        // The purge it raced took the original.
+        w.server.objects.remove("o/${ids[0]}")
+        val run = w.removals().run()
+        assertEquals(RemovalEnd.DONE, run.end)
+        assertEquals("an entry with no object does not stay live", 1, run.erasedBefore)
+        assertTrue(w.view().of(ids[0]).deleted)
+        assertEquals(setOf("o/${ids[0]}"), w.removedPlaces())
+    }
+
     private class Marker(val version: Int, val raisedMs: Long?)
 
     private companion object {

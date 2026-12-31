@@ -247,6 +247,16 @@ class RemovalState(private val file: File?, private val stamp: String? = null) {
         }
     }
 
+    /** What was read is given up: the next question reads the file again (a run reads the records as another writer's run left them). */
+    @Synchronized
+    fun reopen() {
+        kept.clear()
+        erased.clear()
+        putBacks.clear()
+        cannotEraseKey = null
+        loaded = false
+    }
+
     private fun save() {
         val f = file ?: return
         f.parentFile?.mkdirs()

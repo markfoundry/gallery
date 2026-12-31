@@ -11,7 +11,7 @@ designed from facts. It is not that design.
   override is listed where it is the package's). A constructor row is one a host can call; a property row of a class with a
   constructor list is one of its `val`/`var` parameters, and a property row shows its type only. A string in a signature reads `"..."`.
 
-1362 declarations a host may call (1335 in `kotlin/core`, 27 in `kotlin/transport-jdk`); 638 held back.
+1363 declarations a host may call (1336 in `kotlin/core`, 27 in `kotlin/transport-jdk`); 640 held back.
 
 ## What a host may call
 
@@ -392,6 +392,7 @@ designed from facts. It is not that design.
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/CloudSetup.kt` | `CloudSetup.Opened.Failed.cause` | val | `IOException` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/CloudState.kt` | `CloudState` | class | `class CloudState(...)` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/CloudState.kt` | `CloudState()` | constructor | `CloudState(private val file: File?, private val stamp: String? = null)` |
+| `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/CloudState.kt` | `CloudState.reopen` | fun | `fun reopen()` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/CloudState.kt` | `CloudState.add` | fun | `fun add(name: String, uploadId: String)` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/CloudState.kt` | `CloudState.remove` | fun | `fun remove(name: String, uploadId: String)` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/CloudState.kt` | `CloudState.all` | fun | `fun all(): List<Pair<String, String>>` |
@@ -1484,6 +1485,7 @@ designed from facts. It is not that design.
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/CloudIndex.kt` | `IndexRead.segmentsAt` | val | `List<SegmentAt>` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/CloudIndex.kt` | `CloudIndex` | class | `class CloudIndex(...)` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/CloudIndex.kt` | `CloudIndex()` | constructor | `CloudIndex(private val s3: S3Client, private val keys: CloudKeys, private val journal: File?, private val state: CloudState = CloudState(null), private val r...` |
+| `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/CloudIndex.kt` | `CloudIndex.reopen` | fun | `fun reopen()` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/CloudIndex.kt` | `CloudIndex.pendingCount` | fun | `fun pendingCount(): Int` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/CloudIndex.kt` | `CloudIndex.graves` | fun | `fun graves(): List<Tombstone>` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/CloudIndex.kt` | `CloudIndex.bury` | fun | `fun bury(t: Tombstone)` |
@@ -1632,6 +1634,7 @@ designed from facts. It is not that design.
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/RemovalFiles.kt` | `RemovalQueue.settle` | fun | `fun settle(marked: Collection<Pair<Long, String>> = emptyList(), done: Collection<Pair<Long, String>> = emptyList())` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/RemovalFiles.kt` | `RemovalState` | class | `class RemovalState(...)` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/RemovalFiles.kt` | `RemovalState()` | constructor | `RemovalState(private val file: File?, private val stamp: String? = null)` |
+| `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/RemovalFiles.kt` | `RemovalState.reopen` | fun | `fun reopen()` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/RemovalFiles.kt` | `RemovalState.keptUnder` | fun | `fun keptUnder(id: String): Tombstone?` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/RemovalFiles.kt` | `RemovalState.erased` | fun | `fun erased(): Set<String>` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/RemovalFiles.kt` | `RemovalState.cannotErase` | fun | `fun cannotErase(keyId: String): Boolean` |
