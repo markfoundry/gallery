@@ -5,6 +5,7 @@ import com.markfoundry.gallery.freeup.FreeUpDestination
 import com.markfoundry.gallery.freeup.FreeUpMover
 import com.markfoundry.gallery.freeup.FreeUpRecord
 import com.markfoundry.gallery.freeup.FreeUpRefusal
+import com.markfoundry.gallery.freeup.ReadLevel
 import com.markfoundry.gallery.freeup.RefusedBucket
 import java.time.Instant
 import java.time.ZoneId
@@ -52,6 +53,9 @@ object FreedList {
         val times = freed.map { it.verifiedAt }.filter { it > 0 }
         return if (times.isEmpty()) null else times.min()..times.max()
     }
+
+    /** How many of [items] went on a Quick check: their copies were not read back, and their section says so. */
+    fun quick(items: List<FreeUpRecord>): Int = items.count { it.readLevel == ReadLevel.QUICK }
 
     /** The name the latest of [items] with a name carries, or null when none does (older records have none). */
     private fun nameOf(items: List<FreeUpRecord>): String? = items.filter { it.destName.isNotBlank() }.maxByOrNull { it.freedAt }?.destName
@@ -115,9 +119,9 @@ object FreedList {
         title = if (current || refusedNow != null) BucketText.FREED_SECTION else BucketText.FREED_OTHER_SECTION,
         line = FreeUpText.monthLine(items.size, items.sumOf { it.sizeBytes }, locale),
         onlyCopy = when {
-            current -> BucketText.freedOnlyCopy(checked(items), zone, locale, notLookedAfter = items.count { !it.lookedAfter })
-            refusedNow != null -> BucketText.freedRefused(checked(items), refusedNow, zone, locale, notLookedAfter = items.count { !it.lookedAfter })
-            else -> BucketText.freedElsewhere(checked(items), zone, locale)
+            current -> BucketText.freedOnlyCopy(checked(items), zone, locale, notLookedAfter = items.count { !it.lookedAfter }, quick = quick(items))
+            refusedNow != null -> BucketText.freedRefused(checked(items), refusedNow, zone, locale, notLookedAfter = items.count { !it.lookedAfter }, quick = quick(items))
+            else -> BucketText.freedElsewhere(checked(items), zone, locale, quick = quick(items))
         },
         howToGetBack = when {
             current -> BucketText.FREED_HOW_TO_GET_BACK

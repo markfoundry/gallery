@@ -5,6 +5,10 @@ import com.markfoundry.gallery.freeup.CheckMethod
 import com.markfoundry.gallery.freeup.FreeUpCheckState
 import com.markfoundry.gallery.freeup.FreeUpDestination
 import com.markfoundry.gallery.freeup.FreeUpOptions
+import com.markfoundry.gallery.freeup.FreeUpRecord
+import com.markfoundry.gallery.freeup.FreeUpRefusal
+import com.markfoundry.gallery.freeup.FreeUpState
+import com.markfoundry.gallery.freeup.ReadLevel
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -33,10 +37,10 @@ class QuickCheckPagesTest {
             both.toString(),
             both.contains(
                 "Quick check: your cloud is asked for the size and checksum of 1,200 copies. About 1 in 20 of them is read back. If one of those does not match, " +
-                    "the Quick check stops and the items still on this phone are read back in full. 40 items have no record the Quick check can use, so they are read back in full.",
+                    "the Quick check stops and the items still on this phone are checked as a full check does. 40 items have no record the Quick check can use, so they are checked as a full check does.",
             ),
         )
-        assertEquals("1 item has no record the Quick check can use, so it is read back in full.", BucketText.quickNote(0, 1, US))
+        assertEquals("1 item has no record the Quick check can use, so it is checked as a full check does.", BucketText.quickNote(0, 1, US))
         assertEquals("Quick check: your cloud is asked for the size and checksum of 1 copy, and it is read back too.", BucketText.quickNote(1, 0, US))
         // The full read-back says none of it.
         assertTrue(texts(ui(quick = 0, full = 0, method = CheckMethod.FULL)).none { it.contains("Quick check") })
@@ -69,6 +73,33 @@ class QuickCheckPagesTest {
     }
 
     @Test
+    fun freedUpNeverSaysAQuickCheckedCopyWasVerified() {
+        val utc = java.time.ZoneOffset.UTC
+        val day = 1_799_000_000_000L..1_799_000_000_000L
+        val how = "the check compared the size and checksum the cloud reports for the copy. It did not read the copy back."
+        val on = BucketText.freedOnlyCopy(day, utc, US).removePrefix("They are in your cloud, verified").substringBefore(".")
+        assertEquals("They are in your cloud, checked$on. For 2 of them $how ${BucketText.RECOVERY_CODE}", BucketText.freedOnlyCopy(day, utc, US, quick = 2))
+        assertEquals(
+            "They were checked in your cloud$on. For 1 of them $how The copy of 1 of them could not be looked at after its move. ${BucketText.RECOVERY_CODE}",
+            BucketText.freedOnlyCopy(day, utc, US, notLookedAfter = 1, quick = 1),
+        )
+        assertTrue(BucketText.freedElsewhere(day, utc, US, quick = 3).startsWith("They were checked in the cloud they were backed up to$on. For 3 of them $how Your backup no longer uses"))
+        assertTrue(BucketText.freedRefused(day, FreeUpRefusal.BUCKET_NO_CONSENT, utc, US, quick = 1).startsWith("They were checked in your cloud$on. For 1 of them $how "))
+        for (line in listOf(
+            BucketText.freedOnlyCopy(day, utc, US, quick = 1), BucketText.freedOnlyCopy(day, utc, US, notLookedAfter = 2, quick = 1),
+            BucketText.freedElsewhere(day, utc, US, quick = 1), BucketText.freedRefused(day, FreeUpRefusal.BUCKET_NO_CONSENT, utc, US, quick = 1),
+        )) assertFalse(line, line.contains("verified"))
+        // With none Quick-checked the words are as they were.
+        assertEquals(BucketText.freedOnlyCopy(day, utc, US), BucketText.freedOnlyCopy(day, utc, US, quick = 0))
+        assertEquals(BucketText.freedElsewhere(day, utc, US), BucketText.freedElsewhere(day, utc, US, quick = 0))
+        // The list counts them from the records: only those of the Quick check's level.
+        fun freed(id: Long, level: ReadLevel) = FreeUpRecord(
+            "cloud:x/", "s", id, "k$id", "n$id", "DCIM/", "image/jpeg", false, false, 10, 0, 0, "sha", "p$id", false, id, "", FreeUpState.FREED, verifiedAt = day.first, readLevel = level,
+        )
+        assertEquals(2, FreedList.quick(listOf(freed(1, ReadLevel.QUICK), freed(2, ReadLevel.WHOLE), freed(3, ReadLevel.QUICK), freed(4, ReadLevel.SPOT))))
+    }
+
+    @Test
     fun aQuickCheckThatStoppedItselfIsSaidWithTheChecksEnd() {
         val u = ui(quick = 0, full = 0).copy(check = FreeUpCheckState(lastEnd = CheckEnd.DONE, quickDropped = true))
         assertTrue(texts(u).toString(), texts(u).any { it.contains(BucketText.QUICK_DROPPED) })
@@ -83,6 +114,9 @@ class QuickCheckPagesTest {
         assertFalse(BucketText.QUICK_DROPPED.contains("Every item was"))
         assertTrue(BucketText.QUICK_DROPPED.contains("How to check is on Full again, and nothing the Quick check passed counts as checked now."))
         assertTrue(BucketText.QUICK_DROPPED.contains("check again if this check did not finish"))
+        // A full check spot-checks an item over 32 MiB: no line says every copy is read back in full.
+        assertTrue(BucketText.QUICK_DROPPED.contains("Items still on this phone are checked as a full check does"))
+        assertFalse((BucketText.QUICK_DROPPED + BucketText.quickNote(1_200, 40, US) + BucketText.quickNote(0, 1, US)).contains("in full"))
         assertTrue(BucketText.QUICK_DROPPED.contains("Items already in Trash were not checked again."))
     }
 }

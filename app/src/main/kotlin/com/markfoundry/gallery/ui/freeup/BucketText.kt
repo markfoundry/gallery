@@ -77,12 +77,12 @@ object BucketText {
         when (quick) {
             0 -> null
             1 -> "Quick check: your cloud is asked for the size and checksum of 1 copy, and it is read back too."
-            else -> "Quick check: your cloud is asked for the size and checksum of ${n(quick, locale)} copies. About 1 in ${FreeUpLimits.QUICK_WINDOW} of them is read back. If one of those does not match, the Quick check stops and the items still on this phone are read back in full."
+            else -> "Quick check: your cloud is asked for the size and checksum of ${n(quick, locale)} copies. About 1 in ${FreeUpLimits.QUICK_WINDOW} of them is read back. If one of those does not match, the Quick check stops and the items still on this phone are checked as a full check does."
         },
         when (full) {
             0 -> null
-            1 -> "1 item has no record the Quick check can use, so it is read back in full."
-            else -> "${n(full, locale)} items have no record the Quick check can use, so they are read back in full."
+            1 -> "1 item has no record the Quick check can use, so it is checked as a full check does."
+            else -> "${n(full, locale)} items have no record the Quick check can use, so they are checked as a full check does."
         },
     ).joinToString(" ")
 
@@ -92,7 +92,7 @@ object BucketText {
      */
     const val QUICK_DROPPED = "The Quick check stopped itself: a copy read back from your cloud did not match this phone's file, or could not be read. " +
         "How to check is on Full again, and nothing the Quick check passed counts as checked now. " +
-        "Items still on this phone are checked by reading their copies back in full: check again if this check did not finish. " +
+        "Items still on this phone are checked as a full check does: check again if this check did not finish. " +
         "Items already in Trash were not checked again."
 
     /**
@@ -419,27 +419,43 @@ object BucketText {
     const val FREED_OTHER_SECTION = "In the cloud they were backed up to"
 
     /** Freed up's line for photos freed against a bucket, or a key, the backup no longer uses: a past check there, and no look from here. */
-    fun freedElsewhere(checked: LongRange?, zone: ZoneId = ZoneId.systemDefault(), locale: Locale = Locale.getDefault()): String =
-        "They were verified in the cloud they were backed up to${onDays(checked, zone, locale)}. Your backup no longer uses that cloud or key, so this phone cannot look at them."
+    fun freedElsewhere(checked: LongRange?, zone: ZoneId = ZoneId.systemDefault(), locale: Locale = Locale.getDefault(), quick: Int = 0): String =
+        listOfNotNull(
+            "They were ${if (quick > 0) "checked" else "verified"} in the cloud they were backed up to${onDays(checked, zone, locale)}.",
+            quickHow(quick, locale),
+            "Your backup no longer uses that cloud or key, so this phone cannot look at them.",
+        ).joinToString(" ")
+
+    /**
+     * For [quick] freed photos that went on a Quick check: what that check did, so no line says their copies were verified (read
+     * back). Null when none did.
+     */
+    private fun quickHow(quick: Int, locale: Locale): String? = when {
+        quick <= 0 -> null
+        quick == 1 -> "For 1 of them the check compared the size and checksum the cloud reports for the copy. It did not read the copy back."
+        else -> "For ${n(quick, locale)} of them the check compared the size and checksum the cloud reports for the copy. It did not read the copy back."
+    }
 
     const val FREED_OTHER_HOW =
         "A photo still in Trash comes back with Restore in Trash. A photo already emptied from Trash is only in that cloud, under the key it was backed up with: this phone cannot restore it now."
 
     /** Where the photos freed against a bucket are: in it, as last verified, and what a new phone needs. */
-    fun freedOnlyCopy(checked: LongRange?, zone: ZoneId = ZoneId.systemDefault(), locale: Locale = Locale.getDefault(), notLookedAfter: Int = 0): String {
+    fun freedOnlyCopy(checked: LongRange?, zone: ZoneId = ZoneId.systemDefault(), locale: Locale = Locale.getDefault(), notLookedAfter: Int = 0, quick: Int = 0): String {
         val on = onDays(checked, zone, locale)
+        val verified = if (quick > 0) "checked" else "verified"
         // Some whose copy could not be looked at after their move: a past check is all that is said, never "they are in your bucket".
-        if (notLookedAfter > 0) return "They were verified in your cloud$on. ${notLookedSince(notLookedAfter, locale)} $RECOVERY_CODE"
-        return "They are in your cloud${if (on.isEmpty()) "" else ", verified$on"}. $RECOVERY_CODE"
+        if (notLookedAfter > 0) return listOfNotNull("They were $verified in your cloud$on.", quickHow(quick, locale), notLookedSince(notLookedAfter, locale), RECOVERY_CODE).joinToString(" ")
+        return listOfNotNull("They are in your cloud${if (on.isEmpty()) "" else ", $verified$on"}.", quickHow(quick, locale), RECOVERY_CODE).joinToString(" ")
     }
 
     private fun notLookedSince(count: Int, locale: Locale): String =
         if (count == 1) "The copy of 1 of them could not be looked at after its move." else "The copies of ${n(count, locale)} of them could not be looked at after their move."
 
     /** Freed up's line for photos freed against the backup's bucket when it cannot be used now ([refusal], why): a past check there, and that. */
-    fun freedRefused(checked: LongRange?, refusal: FreeUpRefusal, zone: ZoneId = ZoneId.systemDefault(), locale: Locale = Locale.getDefault(), notLookedAfter: Int = 0): String =
+    fun freedRefused(checked: LongRange?, refusal: FreeUpRefusal, zone: ZoneId = ZoneId.systemDefault(), locale: Locale = Locale.getDefault(), notLookedAfter: Int = 0, quick: Int = 0): String =
         listOfNotNull(
-            "They were verified in your cloud${onDays(checked, zone, locale)}.",
+            "They were ${if (quick > 0) "checked" else "verified"} in your cloud${onDays(checked, zone, locale)}.",
+            quickHow(quick, locale),
             notLookedSince(notLookedAfter, locale).takeIf { notLookedAfter > 0 },
             FreeUpTrashText.bucketCannotBeUsed(refusal),
         ).joinToString(" ")
