@@ -90,10 +90,10 @@ class FreeUpTextTest {
         add(FreeUpText.nothingEligible(mapOf(KeptReason.RECENT to 3, KeptReason.FAVOURITE to 1, KeptReason.ID_DATA to 2), 30))
         add(FreeUpText.moving(2_000, 9_790, US))
         add(FreeUpText.checking(1_204, 9_812, US))
-        FreeUpText.cardStatus(1_204 to 9_812, 0, 0, 0, drive, US)?.let(::add)
-        FreeUpText.cardStatus(null, 41_000_000_000L, 0, 0, drive, US)?.let(::add)
-        FreeUpText.cardStatus(null, 0, 41_000_000_000L, 0, drive, US)?.let(::add)
-        FreeUpText.cardStatus(null, 0, 0, 41_000_000_000L, drive, US)?.let(::add)
+        FreeUpText.cardStatus(1_204 to 9_812, 0, 0, 0, US)?.let(::add)
+        FreeUpText.cardStatus(null, 41_000_000_000L, 0, 0, US)?.let(::add)
+        FreeUpText.cardStatus(null, 0, 41_000_000_000L, 0, US)?.let(::add)
+        FreeUpText.cardStatus(null, 0, 0, 41_000_000_000L, US)?.let(::add)
         addAll(
             listOf(
                 FreeUpText.TITLE, FreeUpText.FREED_TITLE, FreeUpText.CHECK_NOTE, FreeUpText.STAYS_HEADING, FreeUpText.CHOICES_HEADING, FreeUpText.KINDS_TITLE,
@@ -200,14 +200,14 @@ class FreeUpTextTest {
 
     @Test
     fun everyRefusalSaysWhatToDo() {
-        assertEquals("Back up to a USB drive or a memory card first. Free up space removes only photos with a checked copy on one.", FreeUpText.refusal(FreeUpRefusal.NO_DESTINATION, drive))
+        assertEquals("Free up space removes only photos that have a checked copy on a drive or in your cloud.", FreeUpText.refusal(FreeUpRefusal.NO_DESTINATION, drive))
         assertEquals(
             "Backup SSD is on this phone. A copy here does not free space. Back up to a USB drive or a memory card.",
             FreeUpText.refusal(FreeUpRefusal.ON_THIS_PHONE, drive),
         )
         assertEquals("Backup SSD is not connected. Plug it in to check the copies.", FreeUpText.refusal(FreeUpRefusal.NOT_CONNECTED, drive))
         assertEquals(
-            "${AppInfo.NAME} can no longer open Backup SSD. Choose it again on the Back up page.",
+            "${AppInfo.NAME} can no longer open Backup SSD. Choose it again on the Backup page.",
             FreeUpText.refusal(FreeUpRefusal.NO_GRANT, drive),
         )
         assertEquals(
@@ -221,7 +221,7 @@ class FreeUpTextTest {
             FreeUpText.refusal(FreeUpRefusal.IN_ANDROID_FOLDER, drive),
         )
         // A bucket whose saved settings or key cannot be used now (BucketText has the rest of a bucket's refusals).
-        assertEquals("Your cloud cannot be used now. Open Back up to see why.", FreeUpText.refusal(FreeUpRefusal.CLOUD_DESTINATION, drive))
+        assertEquals("Your cloud cannot be used now. Open Backup to see why.", FreeUpText.refusal(FreeUpRefusal.CLOUD_DESTINATION, drive))
         assertEquals(FreeUpAction.BACK_UP_PHOTOS, FreeUpText.refusalAction(FreeUpRefusal.IN_ANDROID_FOLDER))
         assertEquals(FreeUpAction.BACK_UP_PHOTOS, FreeUpText.refusalAction(FreeUpRefusal.CLOUD_DESTINATION))
         // The only refusal with nothing to tap is the one that passes by itself.
@@ -276,8 +276,8 @@ class FreeUpTextTest {
 
     @Test
     fun theLabelsAndTheLinesOfRoundElevenAreSaidAsWritten() {
-        assertEquals("See them", FreeUpText.actionLabel(FreeUpAction.FREED_UP))
-        assertEquals("Open Back up", FreeUpText.actionLabel(FreeUpAction.BACK_UP_PHOTOS))
+        assertEquals("Show", FreeUpText.actionLabel(FreeUpAction.FREED_UP))
+        assertEquals("Open Backup", FreeUpText.actionLabel(FreeUpAction.BACK_UP_PHOTOS))
         assertEquals("Open Drives and folders", FreeUpText.actionLabel(FreeUpAction.DRIVES))
         assertEquals("64 backed up too recently to check", FreeUpText.kept(KeptReason.COPY_JUST_WRITTEN, 64, drive, 30, US))
         assertEquals(
@@ -325,7 +325,7 @@ class FreeUpTextTest {
         // Android 11 has no such access: the second sentence is left out.
         assertEquals("Android asks you to allow this once for every 200 items, about 49 times in all.", FreeUpText.mediaManagement(ManageStatus.UNSUPPORTED, 9_790, US))
         assertEquals("Android asks you to allow this once.", FreeUpText.mediaManagement(ManageStatus.UNSUPPORTED, 150, US))
-        assertEquals("Media management is allowed, so Android will not ask for each batch.", FreeUpText.mediaManagement(ManageStatus.ALLOWED, 9_790, US))
+        assertEquals("Media management is allowed, so Android will not ask each time.", FreeUpText.mediaManagement(ManageStatus.ALLOWED, 9_790, US))
         assertEquals(49, FreeUpText.batches(9_790))
         assertEquals(1, FreeUpText.batches(200))
         assertEquals(2, FreeUpText.batches(201))
@@ -450,7 +450,7 @@ class FreeUpTextTest {
             line(MoveEnd.DONE, MoveResult(MoveEnd.DONE, moved = 2_000, notMoved = 500, landedEarlier = 5)),
         )
         assertEquals("200 items stay on this phone, checked until 15 Jan, 8:00 AM.", line(MoveEnd.DECLINED))
-        assertEquals("The next batch was not allowed. 200 items stay on this phone, checked until 15 Jan, 8:00 AM.", line(MoveEnd.DECLINED, base.copy(moved = 400)))
+        assertEquals("The next request was not allowed. 200 items stay on this phone, checked until 15 Jan, 8:00 AM.", line(MoveEnd.DECLINED, base.copy(moved = 400)))
         assertEquals(
             "Stopped: 4,000 moved to Trash. 5,790 items stay on this phone, checked until 15 Jan, 8:00 AM, not moved yet.",
             line(MoveEnd.STOPPED, MoveResult(MoveEnd.STOPPED, moved = 4_000, notMoved = 5_790)),
@@ -503,11 +503,11 @@ class FreeUpTextTest {
 
     @Test
     fun theCardSaysWhatIsGoingOnInTheOrderThatMatters() {
-        assertEquals("Checking copies: 1,204 of 9,812", FreeUpText.cardStatus(1_204 to 9_812, 41_000_000_000L, 5_000_000_000L, 9_000_000_000L, drive, US))
-        assertEquals("41.0 GB checked. Open to finish", FreeUpText.cardStatus(null, 41_000_000_000L, 5_000_000_000L, 9_000_000_000L, drive, US))
-        assertEquals("5.0 GB of photos in Trash. Delete those photos in Trash to free the space", FreeUpText.cardStatus(null, 0, 5_000_000_000L, 9_000_000_000L, drive, US))
-        assertEquals("About 9.0 GB is backed up on Backup SSD. Check the copies to free it.", FreeUpText.cardStatus(null, 0, 0, 9_000_000_000L, drive, US))
-        assertNull(FreeUpText.cardStatus(null, 0, 0, 0, drive, US))
+        assertEquals("Checking copies: 1,204 of 9,812", FreeUpText.cardStatus(1_204 to 9_812, 41_000_000_000L, 5_000_000_000L, 9_000_000_000L, US))
+        assertEquals("41.0 GB checked. Open to finish", FreeUpText.cardStatus(null, 41_000_000_000L, 5_000_000_000L, 9_000_000_000L, US))
+        assertEquals("5.0 GB in Trash. Open to free it", FreeUpText.cardStatus(null, 0, 5_000_000_000L, 9_000_000_000L, US))
+        assertEquals("About 9.0 GB can be checked and freed", FreeUpText.cardStatus(null, 0, 0, 9_000_000_000L, US))
+        assertNull(FreeUpText.cardStatus(null, 0, 0, 0, US))
     }
 
     @Test

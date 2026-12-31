@@ -103,6 +103,8 @@ class CleanupHeroTest {
         assertNull(hero.moreLine(us))
         assertEquals("Checking your library. ${Hero.PROMISE}", hero.spoken(us))
         assertEquals("a report that is not there yet", "Checking your library. ${Hero.PROMISE}", CleanupOverview.hero(null).spoken(us))
+        // No number yet, so the line over it does not promise one.
+        assertEquals("Looking for space to free", hero.lead)
         assertFalse(CleanupOverview.hero(CleanupReport()).checking)
     }
 
@@ -145,7 +147,7 @@ class CleanupHeroTest {
         val drive = BackupConfig(treeUri = "$ext/tree/1234-ABCD%3ABackup")
         val onThePhone = BackupConfig(treeUri = "$ext/tree/primary%3ADCIM")
         val bucket = BackupConfig(cloudTarget = "b2:bucket")
-        assertEquals("Needs a drive backup first", CleanupOverview.freeUpLine(null, none))
+        assertEquals("Needs a backup first", CleanupOverview.freeUpLine(null, none))
         // A bucket has Free up space of its own (sealed-bucket/spec/CLOUD_DELETE.md section 11): the card has its own line, or none.
         assertNull("a bucket needs no drive", CleanupOverview.freeUpLine(null, bucket))
         assertNull("the backup is not read yet: nothing rather than a line that may change", CleanupOverview.freeUpLine(null, null))

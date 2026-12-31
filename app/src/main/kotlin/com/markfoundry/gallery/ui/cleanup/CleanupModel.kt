@@ -44,9 +44,9 @@ data class OverviewRow(
     val preview: List<MediaItem>,
     val progress: Float?,
 ) {
-    /** "214 items, 1.1 GB", "Checking...", "Nothing found". */
+    /** "214 items, 1.1 GB", "Checking…", "Nothing found". */
     fun supporting(locale: Locale = Locale.getDefault()): String = when (status) {
-        RowStatus.CHECKING -> "Checking..."
+        RowStatus.CHECKING -> "Checking…"
         RowStatus.EMPTY -> "Nothing found"
         RowStatus.READY -> "$count, ${CleanupFormat.size(bytes, locale)}"
     }
@@ -127,8 +127,8 @@ object CleanupOverview {
     }
 
     /**
-     * The line of the Free up space card: its own [status] when it has one; otherwise, when the backup has no drive (nothing chosen, or a
-     * bucket, which Free up space does not work with), where things stand. [backup] null means the backup is not read yet, and then the
+     * The line of the Free up space card: its own [status] when it has one; otherwise, when no backup is chosen or it goes to a folder on
+     * this phone, where things stand. [backup] null means the backup is not read yet, and then the
      * card says nothing rather than something that may be wrong a moment later.
      */
     fun freeUpLine(status: String?, backup: BackupConfig?): String? = status ?: when {
@@ -140,8 +140,8 @@ object CleanupOverview {
         else -> null
     }
 
-    /** Free up space only moves photos that have a checked copy on a drive. */
-    const val NEEDS_DRIVE = "Needs a drive backup first"
+    /** Free up space only moves photos that have a checked copy, on a drive or in the cloud. */
+    const val NEEDS_DRIVE = "Needs a backup first"
 
     /** A folder on this phone's own storage is refused (a copy there does not free space), so the card says why it cannot start. */
     const val NEEDS_DRIVE_NOT_PHONE = "Needs a drive or card, not this phone"
@@ -165,8 +165,12 @@ object DotLegend {
 
 /** The summary card's numbers (see [CleanupOverview.hero]). */
 data class Hero(val checking: Boolean, val preselected: Boolean, val bytes: Long, val moreBytes: Long) {
-    /** The small line above the number. */
-    val lead: String get() = if (checking || preselected) "You could free up to" else "Found to review"
+    /** The small line above the number. While checking there is no number yet, so it does not promise one. */
+    val lead: String get() = when {
+        checking -> "Looking for space to free"
+        preselected -> "You could free up to"
+        else -> "Found to review"
+    }
 
     /** The line under the number that says how much more is found beyond it, each item counted once (the bar's lists can hold an item twice), or null when the number counts it all. */
     fun moreLine(locale: Locale = Locale.getDefault()): String? =

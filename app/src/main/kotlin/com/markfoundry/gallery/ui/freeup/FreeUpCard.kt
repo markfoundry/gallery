@@ -59,7 +59,6 @@ internal fun rememberFreeUpCardStatus(enabled: Boolean = true, engine: FreeUpEng
                     checkedBytes = f.summary.verifiedBytes,
                     inTrashBytes = f.summary.inTrashBytes,
                     offerBytes = f.offer?.bytes ?: 0L,
-                    drive = f.offer?.destination?.name ?: f.summary.destination?.name.orEmpty(),
                 )
             }
         },

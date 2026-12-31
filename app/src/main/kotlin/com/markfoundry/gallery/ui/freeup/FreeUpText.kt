@@ -72,6 +72,18 @@ object FreeUpText {
 
     fun cardNote(drive: String): String = "If ${drive(drive)} is a memory card in this phone, the copy is lost with the phone."
 
+    /** The one line of Choose that is always in view: what can leave, where it goes and for how long. The rest is behind [HOW_IT_WORKS]. */
+    const val PROMISE = "Only photos with a matching copy go to Trash, where they stay ${Trash.RETENTION_DAYS} days."
+
+    /** The same for Ready, where the copies are checked already. */
+    const val READY_PROMISE = "They go to Trash first, and you can put them back for ${Trash.RETENTION_DAYS} days."
+
+    /** The row that opens the longer words of a step (what a check reads, the only copy, what always stays). */
+    const val HOW_IT_WORKS = "How it works"
+
+    /** Under the title while the engine's first answer is read. */
+    const val LOADING = "Reading your backup…"
+
     const val CHECK_NOTE = "Checking moves nothing. It reads every copy in full and can take a while. You can leave this screen: the check goes on."
 
     const val STAYS_HEADING = "Stays on this phone"
@@ -187,10 +199,10 @@ object FreeUpText {
     fun refusal(r: FreeUpRefusal, drive: String): String {
         val d = drive(drive)
         return when (r) {
-            FreeUpRefusal.NO_DESTINATION -> "Back up to a USB drive or a memory card first. Free up space removes only photos with a checked copy on one."
+            FreeUpRefusal.NO_DESTINATION -> "Free up space removes only photos that have a checked copy on a drive or in your cloud."
             FreeUpRefusal.ON_THIS_PHONE -> "${driveFirst(drive)} is on this phone. A copy here does not free space. Back up to a USB drive or a memory card."
-            FreeUpRefusal.UNKNOWN_STORAGE -> "${AppInfo.NAME} cannot tell which storage $d is on. Choose a USB drive or a memory card on the Back up page."
-            FreeUpRefusal.NO_GRANT -> "${AppInfo.NAME} can no longer open $d. Choose it again on the Back up page."
+            FreeUpRefusal.UNKNOWN_STORAGE -> "${AppInfo.NAME} cannot tell which storage $d is on. Choose a USB drive or a memory card on the Backup page."
+            FreeUpRefusal.NO_GRANT -> "${AppInfo.NAME} can no longer open $d. Choose it again on the Backup page."
             FreeUpRefusal.NOT_CONNECTED -> "${driveFirst(drive)} is not connected. Plug it in to check the copies."
             FreeUpRefusal.LOCATION_ACCESS_OFF -> LOCATION_FIRST
             FreeUpRefusal.NO_PHOTO_ACCESS -> "${AppInfo.NAME} cannot read your photos and videos. Allow it to see photos and videos in the phone's settings."
@@ -202,6 +214,26 @@ object FreeUpText {
             FreeUpRefusal.BUCKET_OTHER_BACKUP, FreeUpRefusal.BUCKET_UNREACHABLE, FreeUpRefusal.BUCKET_REPOSITORY_DAMAGED, FreeUpRefusal.BUCKET_LIST_DAMAGED,
             -> BucketText.refusal(r) ?: BucketText.CANNOT_USE
         }
+    }
+
+    /** The few words over a refusal's sentence: the state, as a title (never a sentence, never the drive's name). */
+    fun refusalTitle(r: FreeUpRefusal?): String = when (r) {
+        null -> "Could not read your backup"
+        FreeUpRefusal.NO_DESTINATION -> "Back up first"
+        FreeUpRefusal.ON_THIS_PHONE -> "Backup is on this phone"
+        FreeUpRefusal.UNKNOWN_STORAGE -> "Unknown storage"
+        FreeUpRefusal.NO_GRANT -> "Drive access lost"
+        FreeUpRefusal.NOT_CONNECTED -> "Drive not connected"
+        FreeUpRefusal.LOCATION_ACCESS_OFF -> "Photo locations are off"
+        FreeUpRefusal.NO_PHOTO_ACCESS -> "No access to photos"
+        FreeUpRefusal.VAULT_IMPORT_OPEN -> "Vault is busy"
+        FreeUpRefusal.BACKUP_RUNNING -> "Backup is running"
+        FreeUpRefusal.IN_ANDROID_FOLDER -> "Choose another folder"
+        FreeUpRefusal.BUCKET_OFFLINE -> "No Wi-Fi"
+        FreeUpRefusal.BUCKET_UNREACHABLE -> "Could not reach your cloud"
+        FreeUpRefusal.BUCKET_NO_CONSENT -> "Cloud backup is off"
+        FreeUpRefusal.BUCKET_LIST_DAMAGED, FreeUpRefusal.BUCKET_REPOSITORY_DAMAGED -> "Free up space is paused"
+        FreeUpRefusal.CLOUD_DESTINATION, FreeUpRefusal.BUCKET_WRONG_KEY, FreeUpRefusal.BUCKET_NEWER_FORMAT, FreeUpRefusal.BUCKET_OTHER_BACKUP -> "Cloud backup needs a look"
     }
 
     const val LOCATION_FIRST = "Allow photo locations first. Without it ${AppInfo.NAME} cannot read the photos exactly as they are."
@@ -227,7 +259,7 @@ object FreeUpText {
     fun actionLabel(a: FreeUpAction, count: Int = 0, locale: Locale = Locale.getDefault()): String = when (a) {
         FreeUpAction.CHECK -> checkButton(count, locale)
         FreeUpAction.STOP_CHECK, FreeUpAction.STOP_MOVE -> "Stop"
-        FreeUpAction.GO_ON -> "Go on"
+        FreeUpAction.GO_ON -> "Continue"
         FreeUpAction.MOVE -> "Move ${items(count, locale)} to Trash"
         FreeUpAction.CONFIRM_MOVE -> "Move to Trash"
         FreeUpAction.CANCEL_MOVE -> "Cancel"
@@ -236,14 +268,14 @@ object FreeUpText {
         FreeUpAction.LOOK_AGAIN -> "Look again"
         FreeUpAction.OPEN_TRASH -> "Open Trash"
         FreeUpAction.BACK_UP_AGAIN -> "Back up again"
-        FreeUpAction.SHOW_THEM -> "Show them"
-        FreeUpAction.CHOOSE_AGAIN -> "Change what is checked"
-        FreeUpAction.SEE_CHECKED -> "Back to the checked copies"
+        FreeUpAction.SHOW_THEM -> "Show"
+        FreeUpAction.CHOOSE_AGAIN -> "Change choices"
+        FreeUpAction.SEE_CHECKED -> "Back to results"
         FreeUpAction.DONE -> "Done"
-        FreeUpAction.FREED_UP -> "See them"
-        FreeUpAction.BACK_UP_PHOTOS -> "Open Back up"
+        FreeUpAction.FREED_UP -> "Show"
+        FreeUpAction.BACK_UP_PHOTOS -> "Open Backup"
         FreeUpAction.BACK_UP_NOW -> "Back up now"
-        FreeUpAction.OPEN_VAULT -> "Open the Vault"
+        FreeUpAction.OPEN_VAULT -> "Open Vault"
         FreeUpAction.TRY_AGAIN -> "Try again"
         FreeUpAction.SETTINGS_PAGE -> "Open settings"
         FreeUpAction.ALLOW_LOCATION -> "Allow photo locations"
@@ -359,7 +391,7 @@ object FreeUpText {
         val asks = batches(count)
         val ask = if (asks == 1) "Android asks you to allow this once." else "Android asks you to allow this once for every ${FreeUpLimits.BATCH_SIZE} items, about ${n(asks, locale)} times in all."
         return when (status) {
-            ManageStatus.ALLOWED -> "Media management is allowed, so Android will not ask for each batch."
+            ManageStatus.ALLOWED -> "Media management is allowed, so Android will not ask each time."
             ManageStatus.NOT_ALLOWED -> "$ask Allow media management to skip that."
             ManageStatus.UNSUPPORTED -> ask
         }
@@ -378,10 +410,12 @@ object FreeUpText {
      * the batch it is on ([FreeUpScreen]: a move goes on only while a person is here to answer Android's dialogs), so the page says to
      * stay. The screen is kept on while it moves, so only an owner who switches it off stops it.
      */
+    const val MOVING_STAY = "Stay on this screen. Leaving it or turning the screen off stops the move."
+
+    /** The longer words of Moving, behind [HOW_IT_WORKS]. */
     const val MOVING_NOTE =
-        "Each photo is checked once more before it moves, so the number can drop. Android may ask you to allow it. Leave these photos as they are until this is done. " +
-            "Stay on this screen: leaving it, leaving the app or turning the screen off stops the move after the batch it is on."
-    const val STOPPING = "Stopping after this batch."
+        "Each photo is checked once more before it moves, so the number can drop. Android may ask you to allow it. Leave these photos as they are until this is done."
+    const val STOPPING = "Stopping after these photos."
 
     // ---- Result (screen 5) ----
 
@@ -458,7 +492,7 @@ object FreeUpText {
             MoveEnd.DONE ->
                 if (stay > 0) "${n(r.moved, locale)} moved to Trash. ${items(stay, locale)} ${stays(stay)} on this phone$until, not moved yet." else null
             MoveEnd.DECLINED ->
-                if (r.moved == 0) "${items(stay, locale)} ${stays(stay)} on this phone$until." else "The next batch was not allowed. ${items(stay, locale)} ${stays(stay)} on this phone$until."
+                if (r.moved == 0) "${items(stay, locale)} ${stays(stay)} on this phone$until." else "The next request was not allowed. ${items(stay, locale)} ${stays(stay)} on this phone$until."
             MoveEnd.STOPPED ->
                 "Stopped: ${n(r.moved, locale)} moved to Trash." +
                     if (stay > 0) " ${items(stay, locale)} ${stays(stay)} on this phone$until, not moved yet." else ""
@@ -642,13 +676,12 @@ object FreeUpText {
         checkedBytes: Long,
         inTrashBytes: Long,
         offerBytes: Long,
-        drive: String,
         locale: Locale = Locale.getDefault(),
     ): String? = when {
         checking != null -> "Checking copies: ${n(checking.first, locale)} of ${n(checking.second, locale)}"
         checkedBytes > 0 -> "${SizeFormat.bytes(checkedBytes, locale)} checked. Open to finish"
-        inTrashBytes > 0 -> "${SizeFormat.bytes(inTrashBytes, locale)} of photos in Trash. Delete those photos in Trash to free the space"
-        offerBytes > 0 -> "About ${SizeFormat.bytes(offerBytes, locale)} is backed up on ${drive(drive)}. Check the copies to free it."
+        inTrashBytes > 0 -> "${SizeFormat.bytes(inTrashBytes, locale)} in Trash. Open to free it"
+        offerBytes > 0 -> "About ${SizeFormat.bytes(offerBytes, locale)} can be checked and freed"
         else -> null
     }
 
@@ -725,7 +758,17 @@ object FreeUpText {
     /** The row's way to the drive: its name when it is the backup drive now. */
     fun openDrive(drive: String?): String = if (drive == null) "Open the drive" else "Open ${drive(drive)}"
 
-    const val FREED_EMPTY = "Nothing has been freed yet."
+    const val FREED_EMPTY = "Nothing freed yet"
+    const val FREED_EMPTY_BODY = "Photos that Free up space takes off this phone are listed here once they leave Trash."
+
+    /** The row of Freed up that opens how a photo comes back and what a copy is not. */
+    const val FREED_HOW_TITLE = "How to get a photo back"
+
+    /** While Freed up reads its record. */
+    const val FREED_LOADING = "Reading what was freed…"
+
+    /** A sheet's list with nothing in it (what it listed was put right since it opened). */
+    const val SHEET_EMPTY = "Nothing here now."
 
     fun freedInTrash(count: Int, locale: Locale = Locale.getDefault()): String =
         if (count == 1) "1 item is in Trash. It is listed here once Trash is emptied." else "${n(count, locale)} items are in Trash. They are listed here once Trash is emptied."

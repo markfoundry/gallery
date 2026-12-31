@@ -115,7 +115,7 @@ internal fun HeicToolCard(items: List<MediaItem>?, onOpen: () -> Unit, modifier:
 
 /** The lines the card and the screen share. */
 internal object HeicStatus {
-    const val TITLE = "Save space: JPG to HEIC"
+    const val TITLE = "Convert JPGs to HEIC"
 
     /** The estimate of the photos a new run takes by default (High, else Smaller when only that would work). */
     private fun saving(s: ConvertEngine.State): Long {

@@ -117,6 +117,11 @@ class FreeUpPagesTest {
         for (said in listOf(FreeUpText.onlyCopy(DRIVE), FreeUpText.cardNote(DRIVE))) {
             assertFalse(said, p.blocks.filterIsInstance<FreeUpBlock.Text>().single { it.text == said }.quiet)
         }
+        // One promise is in view; the longer words are the page's still, drawn behind its "How it works" row.
+        val inView = p.blocks.filterIsInstance<FreeUpBlock.Text>().filterNot { it.detail }.map { it.text }
+        assertEquals(listOf(FreeUpText.PROMISE), inView)
+        val behind = p.blocks.filterIsInstance<FreeUpBlock.Text>().filter { it.detail }.map { it.text }
+        assertEquals(listOf(FreeUpText.explain(DRIVE), FreeUpText.onlyCopy(DRIVE), FreeUpText.cardNote(DRIVE), FreeUpText.ALWAYS_KEPT, FreeUpText.CHECK_NOTE), behind)
         assertTrue(p.blocks.contains(FreeUpBlock.Choices))
         assertEquals(listOf("1,340 from the last 30 days", "212 favourites"), p.blocks.filterIsInstance<FreeUpBlock.Stays>().single().rows)
         assertEquals(FreeUpAction.CHECK, p.buttons()!!.primary!!.action)
@@ -491,9 +496,13 @@ class FreeUpPagesTest {
         assertTrue(p.buttons()!!.secondary.single().enabled)
         assertTrue(p.texts().contains(FreeUpText.MOVING_NOTE))
         assertTrue("the user is told to leave the photos alone while they move", FreeUpText.MOVING_NOTE.contains("Leave these photos as they are until this is done."))
-        // And that leaving the screen or the app, or turning the screen off, stops the move after its batch: what FreeUpScreen does (Back, the arrow,
-        // ON_STOP, dispose); it keeps the screen on while moving, so the timeout is not one of them.
-        assertTrue(FreeUpText.MOVING_NOTE.endsWith("Stay on this screen: leaving it, leaving the app or turning the screen off stops the move after the batch it is on."))
+        // And that leaving the screen or the app, or turning the screen off, stops the move: what FreeUpScreen does (Back, the arrow,
+        // ON_STOP, dispose); it keeps the screen on while moving, so the timeout is not one of them. That line is in view while photos
+        // move (never behind the "How it works" row); the longer note is behind it.
+        val stay = p.blocks.filterIsInstance<FreeUpBlock.Text>().single { it.text == FreeUpText.MOVING_STAY }
+        assertFalse("staying is in view", stay.detail || stay.quiet)
+        assertEquals("Stay on this screen. Leaving it or turning the screen off stops the move.", FreeUpText.MOVING_STAY)
+        assertTrue(p.blocks.filterIsInstance<FreeUpBlock.Text>().single { it.text == FreeUpText.MOVING_NOTE }.detail)
         assertNull(p.confirm)
     }
 

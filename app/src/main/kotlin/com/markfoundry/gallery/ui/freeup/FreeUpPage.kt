@@ -136,7 +136,8 @@ sealed interface FreeUpBlock {
     /** The big number and the line under it. */
     data class Headline(val big: String, val sub: String?, val live: Boolean = false) : FreeUpBlock
 
-    data class Text(val text: String, val quiet: Boolean = false) : FreeUpBlock
+    /** [detail]: one of the longer words of a step, drawn together behind one "How it works" row at the foot of the page. */
+    data class Text(val text: String, val quiet: Boolean = false, val detail: Boolean = false) : FreeUpBlock
 
     data class Note(val text: String, val tone: NoteTone, val actions: List<PageAction> = emptyList()) : FreeUpBlock
 
@@ -307,18 +308,19 @@ object FreeUpPages {
         } else {
             add(FreeUpBlock.Text(FreeUpText.nothingEligible(offer.kept, ui.options.effectiveAgeDays)))
         }
-        add(FreeUpBlock.Text(FreeUpText.explain(drive)))
-        // What can be lost is not the quietest text on the page: the only copy and the memory card are said as plainly as the rest.
-        add(FreeUpBlock.Text(FreeUpText.onlyCopy(drive)))
-        add(FreeUpBlock.Text(FreeUpText.cardNote(drive)))
+        // One promise in view; how a check works, the only copy and the memory card are a tap away, said as plainly as each other.
+        add(FreeUpBlock.Text(FreeUpText.PROMISE))
+        add(FreeUpBlock.Text(FreeUpText.explain(drive), detail = true))
+        add(FreeUpBlock.Text(FreeUpText.onlyCopy(drive), detail = true))
+        add(FreeUpBlock.Text(FreeUpText.cardNote(drive), detail = true))
         add(FreeUpBlock.Choices)
         val rows = KeptReason.entries.mapNotNull { r -> offer.kept[r]?.takeIf { it > 0 }?.let { FreeUpText.kept(r, it, drive, ui.options.effectiveAgeDays, locale) } }
         if (rows.isNotEmpty()) add(FreeUpBlock.Stays(rows))
-        if ((offer.kept[KeptReason.COPY_JUST_WRITTEN] ?: 0) > 0) add(FreeUpBlock.Text(FreeUpText.recentCopiesHowTo(drive), quiet = true))
-        add(FreeUpBlock.Text(FreeUpText.ALWAYS_KEPT, quiet = true))
+        if ((offer.kept[KeptReason.COPY_JUST_WRITTEN] ?: 0) > 0) add(FreeUpBlock.Text(FreeUpText.recentCopiesHowTo(drive), quiet = true, detail = true))
+        add(FreeUpBlock.Text(FreeUpText.ALWAYS_KEPT, quiet = true, detail = true))
         if (offer.count > 0) {
             add(FreeUpBlock.Buttons(act(FreeUpAction.CHECK, offer.count, locale, enabled = !ui.busy)))
-            add(FreeUpBlock.Text(FreeUpText.CHECK_NOTE, quiet = true))
+            add(FreeUpBlock.Text(FreeUpText.CHECK_NOTE, quiet = true, detail = true))
         }
     }
 
@@ -343,13 +345,13 @@ object FreeUpPages {
         add(FreeUpBlock.Choices)
         val rows = KeptReason.entries.mapNotNull { r -> offer.kept[r]?.takeIf { it > 0 }?.let { BucketText.kept(r, it, ui.options.effectiveAgeDays, locale) } }
         if (rows.isNotEmpty()) add(FreeUpBlock.Stays(rows))
-        add(FreeUpBlock.Text(FreeUpText.ALWAYS_KEPT, quiet = true))
+        add(FreeUpBlock.Text(FreeUpText.ALWAYS_KEPT, quiet = true, detail = true))
         if (offer.count > 0) {
             add(FreeUpBlock.Buttons(PageAction(FreeUpAction.CHECK, BucketText.CHECK_BUTTON, enabled = !ui.busy)))
             // Each copy is read back: what that downloads, and which are only spot-checked (guard 5).
             if (offer.readBackBytes > 0) add(FreeUpBlock.Text(BucketText.download(offer.readBackBytes, locale), quiet = true))
-            if (offer.spotChecked > 0) add(FreeUpBlock.Text(BucketText.spotChecked(offer.spotChecked, locale), quiet = true))
-            add(FreeUpBlock.Text(BucketText.CHECK_NOTE, quiet = true))
+            if (offer.spotChecked > 0) add(FreeUpBlock.Text(BucketText.spotChecked(offer.spotChecked, locale), quiet = true, detail = true))
+            add(FreeUpBlock.Text(BucketText.CHECK_NOTE, quiet = true, detail = true))
         }
     }
 
@@ -412,7 +414,8 @@ object FreeUpPages {
                 add(FreeUpBlock.Note(FreeUpText.noMatch(noMatch, locale), NoteTone.WARNING, actions))
             }
             if (s.verified > 0) {
-                add(FreeUpBlock.Text(FreeUpText.readyOnlyCopy(drive, s.verified, locale)))
+                add(FreeUpBlock.Text(FreeUpText.READY_PROMISE))
+                add(FreeUpBlock.Text(FreeUpText.readyOnlyCopy(drive, s.verified, locale), detail = true))
                 FreeUpText.mediaManagement(ui.manage, s.verified, locale)?.let { line ->
                     val actions = if (ui.manage == ManageStatus.NOT_ALLOWED) listOf(act(FreeUpAction.ALLOW_MEDIA_MANAGEMENT, locale = locale)) else emptyList()
                     add(FreeUpBlock.Note(line, NoteTone.NEUTRAL, actions))
@@ -456,6 +459,7 @@ object FreeUpPages {
                 add(FreeUpBlock.Kept(BucketText.keptCount(kept, locale), rows))
             }
             if (s.verified > 0) {
+                add(FreeUpBlock.Text(FreeUpText.READY_PROMISE))
                 add(FreeUpBlock.Text(BucketText.RECOVERY_CODE))
                 FreeUpText.mediaManagement(ui.manage, s.verified, locale)?.let { line ->
                     val actions = if (ui.manage == ManageStatus.NOT_ALLOWED) listOf(act(FreeUpAction.ALLOW_MEDIA_MANAGEMENT, locale = locale)) else emptyList()
@@ -481,7 +485,9 @@ object FreeUpPages {
         return buildList {
             add(FreeUpBlock.Progress(fraction, FreeUpText.moving(m.moved, m.total, locale), if (m.stopping) FreeUpText.STOPPING else null))
             add(FreeUpBlock.Buttons(null, listOf(act(FreeUpAction.STOP_MOVE, locale = locale, enabled = !m.stopping))))
-            add(FreeUpBlock.Text(FreeUpText.MOVING_NOTE, quiet = true))
+            // Staying is what the owner must do now, so it is in view; why the count can drop is behind the row.
+            add(FreeUpBlock.Text(FreeUpText.MOVING_STAY))
+            add(FreeUpBlock.Text(FreeUpText.MOVING_NOTE, quiet = true, detail = true))
         }
     }
 

@@ -2317,3 +2317,36 @@ it, the summary and the Trash confirm are given the backup's bucket that cannot 
 up and the card's counts). The 24 hour re-check per batch is the
 drive's too, so its expired line can show for a drive.
 
+
+## 15. Screen polish (31 Dec, branch `chore/ui-polish-freeup`)
+
+From the 31 Dec audit of the Utilities pages. Words, layout and motion only: no rule, state or engine call changed, and
+`FreeUpPages` still decides every block. Where a sentence quoted in sections 13 and 14 differs from the list below, this
+list is what the app says now.
+
+- **One state at the top.** While the first answer is read the page shows "Reading your backup…" over a moving bar. A
+  refusal is the page's top, not a notice card: a few words (`FreeUpText.refusalTitle`, "Back up first", "Drive not
+  connected"), the refusal's sentence, and its button as the page's one filled button.
+- **Steps change with a fade.** `AnimatedContent` keyed on the step: the new step fades in (150 ms) and settles up 12 dp,
+  the old one fades out in 100 ms. Inside a step the page only updates. Reduced motion keeps a 100 ms fade and nothing
+  moves.
+- **Display type is for numbers.** `HeadlineParts` draws the number at the start of a headline big and its words as a
+  title; a headline with no number ("Moved 212 items to Trash.") is a title. A screen reader still hears the sentence
+  as it was written.
+- **One line in view, the rest behind a row.** Choose shows `PROMISE`, Ready shows `READY_PROMISE`, Moving shows
+  `MOVING_STAY` (staying on the screen is what keeps a move going, so it is never hidden). How a check works, the only
+  copy, the memory card, what always stays and the notes of the check are `FreeUpBlock.Text(detail = true)` and are
+  drawn together in one closed "How it works" row at the foot of the page. The confirm before a move is unchanged.
+- **Buttons.** "Continue" (was "Go on"), "Change choices", "Back to results", "Show", "Open Backup", "Open Vault". Put
+  them back under a warning is tonal, so the page has one filled button.
+- **Plain words.** No "batch" ("Stopping after these photos.", "The next request was not allowed."), no "checksum"
+  ("the fingerprint your backup recorded"), "its start and end are read back" for a spot-check.
+- **Cleanup card.** Its line is at most 45 characters: "5.0 GB in Trash. Open to free it", "About 9.0 GB can be checked
+  and freed". With no backup chosen it says "Needs a backup first" (a cloud backup counts too).
+- **Freed up.** A moving bar while its record is read, an empty state ("Nothing freed yet"), and how a photo comes back
+  with what a copy is not behind one "How to get a photo back" row under each drive.
+- **Sheets.** A moving bar while the list is read, "Nothing here now." when it is empty.
+
+Tests: `FreeUpPartsTest` (the headline split loses no word, every refusal has a title, the lines in view are under 90
+characters, the old button words are gone), `FreeUpPagesTest` (which lines are in view and which are behind the row).
+Not seen on a phone or emulator beyond the blocked page: every other step needs a removable drive or a cloud.

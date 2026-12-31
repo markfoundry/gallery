@@ -97,6 +97,7 @@ import com.markfoundry.gallery.ui.albums.PushedTopBar
 import com.markfoundry.gallery.ui.albums.appear
 import com.markfoundry.gallery.ui.albums.barClearance
 import com.markfoundry.gallery.ui.components.DISABLED_ALPHA
+import com.markfoundry.gallery.ui.settings.GroupLabel
 import com.markfoundry.gallery.ui.components.EmptyState
 import com.markfoundry.gallery.ui.components.EmptyTone
 import com.markfoundry.gallery.ui.components.LocalToolCardIsRow
@@ -118,7 +119,7 @@ import kotlinx.coroutines.delay
 /**
  * Cleanup overview (design 5.34): a summary card with what could be freed, one bar segment per category and the
  * promise that nothing goes without review; then one row per category. While a first analysis runs every unfinished
- * row says "Checking..." over a small wavy progress and the total says "Checking your library"; rows open as their
+ * row says "Checking…" over a small wavy progress and the total says "Checking your library"; rows open as their
  * category finishes. A category with nothing stays, dimmed, "Nothing found". Opening this deletes and selects nothing.
  */
 @OptIn(ExperimentalMaterial3Api::class)
@@ -218,7 +219,10 @@ private fun OverviewBody(
             }
             // heicconv
             item(key = "tools", contentType = "tools") {
-                Box(Modifier.padding(top = Spacing.groupGap - Spacing.groupItemGap)) { ToolCards(onOpenFreeUp, freeUpStatus, tools) }
+                Column {
+                    GroupLabel(TOOLS_LABEL)
+                    ToolCards(onOpenFreeUp, freeUpStatus, tools)
+                }
             }
         }
     }
@@ -262,6 +266,9 @@ private fun RescanLine(working: Boolean) {
 }
 
 private const val RESCAN_LINE_AFTER_MS = 400L
+
+/** Over the rows that open another tool (Free up space, the HEIC converter), which are not lists to review. */
+private const val TOOLS_LABEL = "More ways to save space"
 
 /**
  * "You could free up to 6.2 GB" (5.34): what the default selections remove (duplicate copies), keepers never; when
@@ -432,7 +439,8 @@ private fun DotSegmentRows(segments: List<Pair<CleanupKind, Long>>, modifier: Mo
 
 /**
  * One category (5.34): an 8 x 40 dp colour key, the name, "{count}, {size}", two 44 dp previews and a chevron; 72 dp.
- * Checking: "Checking..." over a small wavy progress (flat under reduced motion), not tappable. Nothing found: dimmed.
+ * Checking: "Checking…" over a small wavy progress (flat under reduced motion), not tappable. Nothing found: only the colour key
+ * is dimmed and the name is in the quieter text colour, so the row reads as "none", not as switched off or broken.
  */
 @Composable
 private fun CategoryRow(row: OverviewRow, shape: androidx.compose.ui.graphics.Shape, onClick: () -> Unit) {
@@ -462,8 +470,7 @@ private fun CategoryRow(row: OverviewRow, shape: androidx.compose.ui.graphics.Sh
         Row(
             Modifier
                 .heightIn(min = CleanupSpec.overviewRow)
-                .padding(horizontal = Spacing.listItemHorizontal, vertical = Spacing.listItemVertical)
-                .alpha(dim),
+                .padding(horizontal = Spacing.listItemHorizontal, vertical = Spacing.listItemVertical),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(Spacing.listItemHorizontal),
         ) {
@@ -471,6 +478,7 @@ private fun CategoryRow(row: OverviewRow, shape: androidx.compose.ui.graphics.Sh
                 Box(
                     Modifier
                         .size(CleanupSpec.keyWidth, CleanupSpec.keyHeight)
+                        .alpha(dim)
                         .background(CleanupSpec.colorOf(row.kind, scheme), RoundedCornerShape(Spacing.xs)),
                 )
             }
@@ -478,6 +486,7 @@ private fun CategoryRow(row: OverviewRow, shape: androidx.compose.ui.graphics.Sh
                 Text(
                     row.kind.title,
                     style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Medium),
+                    color = if (row.status == RowStatus.EMPTY) scheme.onSurfaceVariant else scheme.onSurface,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )

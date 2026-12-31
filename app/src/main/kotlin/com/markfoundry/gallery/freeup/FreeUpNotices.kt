@@ -180,8 +180,8 @@ object FreeUpTrashText {
      * the consent, else where to see why.
      */
     fun bucketCannotBeUsed(r: FreeUpRefusal): String =
-        if (r == FreeUpRefusal.BUCKET_NO_CONSENT) "Your cloud cannot be used now: cloud backup is not allowed. Allow this cloud in Back up photos."
-        else "Your cloud cannot be used now. Open Back up to see why."
+        if (r == FreeUpRefusal.BUCKET_NO_CONSENT) "Your cloud cannot be used now: cloud backup is not allowed. Allow this cloud in Backup."
+        else "Your cloud cannot be used now. Open Backup to see why."
 
     /** When Free up space could not tell (its list or the Trash could not be read): the confirm asks and says so, rather than say nothing. */
     const val UNKNOWN = "Free up space could not tell whether any of these were freed up."
