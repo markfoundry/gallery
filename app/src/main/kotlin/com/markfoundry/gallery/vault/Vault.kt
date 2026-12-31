@@ -288,9 +288,16 @@ class Vault(
     fun biometricStart(): BiometricStart {
         val bio = platform.biometric ?: return BiometricStart.Unavailable
         val iv = hierarchy.biometricIv() ?: return BiometricStart.Off
-        if (!bio.isAvailable()) return BiometricStart.Unavailable
-        return when (val c = bio.decryptCipher(iv)) {
-            is BiometricCipher.Ready -> BiometricStart.Prompt(c.cipher)
+        val cipher = try {
+            if (!bio.isAvailable()) return BiometricStart.Unavailable
+            bio.decryptCipher(iv)
+        } catch (_: Exception) {
+            // A keystore or biometric service error must never reach the screen that asked: fingerprint unlock stays on for next time.
+            BiometricCipher.Unavailable
+        }
+        return when (cipher) {
+            is BiometricCipher.Ready -> BiometricStart.Prompt(cipher.cipher)
+            BiometricCipher.Unavailable -> BiometricStart.Unavailable
             BiometricCipher.Invalidated, BiometricCipher.Missing -> {
                 hierarchy.removeBiometric()
                 biometricInvalidated = true

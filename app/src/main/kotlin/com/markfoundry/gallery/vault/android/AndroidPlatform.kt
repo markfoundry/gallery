@@ -21,6 +21,7 @@ import java.io.FileOutputStream
 import java.security.GeneralSecurityException
 import java.security.KeyStore
 import java.security.ProviderException
+import java.security.UnrecoverableKeyException
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
@@ -103,11 +104,22 @@ internal class KeystoreBiometricKeys(private val context: Context, private val a
     }
 
     override fun decryptCipher(iv: ByteArray): BiometricCipher {
-        val key = runCatching { keyStore().getKey(alias, null) as? SecretKey }.getOrNull() ?: return BiometricCipher.Missing
+        val key = try {
+            keyStore().getKey(alias, null) as? SecretKey
+        } catch (_: UnrecoverableKeyException) {
+            // How older Android reports a key that new biometrics made unusable.
+            return BiometricCipher.Invalidated
+        } catch (_: Exception) {
+            return BiometricCipher.Unavailable
+        } ?: return BiometricCipher.Missing
         return try {
             BiometricCipher.Ready(Cipher.getInstance(GCM).apply { init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(128, iv)) })
         } catch (_: KeyPermanentlyInvalidatedException) {
             BiometricCipher.Invalidated
+        } catch (_: GeneralSecurityException) {
+            BiometricCipher.Unavailable
+        } catch (_: ProviderException) { // keystore daemon trouble
+            BiometricCipher.Unavailable
         }
     }
 

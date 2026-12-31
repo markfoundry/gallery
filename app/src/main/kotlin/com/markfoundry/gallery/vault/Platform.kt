@@ -60,6 +60,9 @@ sealed interface BiometricCipher {
     data object Invalidated : BiometricCipher
 
     data object Missing : BiometricCipher
+
+    /** The keystore could not make it this time (a passing error): the key and what it unlocks are kept, and the PIN is the way in. */
+    data object Unavailable : BiometricCipher
 }
 
 class KeyUnavailableException(message: String, cause: Throwable? = null) : GeneralSecurityException(message, cause)
