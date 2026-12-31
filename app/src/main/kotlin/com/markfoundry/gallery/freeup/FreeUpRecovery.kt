@@ -414,6 +414,26 @@ object AfterMove {
         }
     }
 
+    /**
+     * [r]'s photo in Trash read whole now: true when its bytes are the checked ones, never the row values alone; false when they are
+     * not, change while read or cannot be read in Trash at all; null when nothing is known now (photo location access off, the row
+     * gone meanwhile): the record is then left as it is. What a request of ours answered long after its window needs
+     * ([FreeUpRules.mayBeLateAllow]) before the photo counts as ours. Kept for Move to cloud's callers; Free up space reads with
+     * [inTrash], once, for the claim and the changed photo alike.
+     */
+    fun sameBytes(local: LocalPort, r: FreeUpRecord): Boolean? {
+        val read = try {
+            BracketedRead.read(local, r.ref, trashed = true)
+        } catch (e: LocationAccessLost) {
+            return null
+        }
+        return when (read) {
+            is LocalRead.Read -> read.print.size == r.sizeBytes && r.sha256.isNotEmpty() && read.print.sha256 == r.sha256
+            LocalRead.Gone -> null
+            LocalRead.Changing, LocalRead.NotRead -> false
+        }
+    }
+
     fun check(local: LocalPort, r: FreeUpRecord, trashedRow: LocalRow, before: LocalRow?): Verdict {
         val read = try {
             BracketedRead.read(local, r.ref, trashed = true)
