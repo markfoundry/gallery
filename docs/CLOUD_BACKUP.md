@@ -184,7 +184,7 @@ names; the app's `CloudStores.forgetNow` and `clearLocal` are this sequence over
 
 **A second host's restore** goes through `Repository.restore(parts)` (`backup/cloud/restore/RestoreJob.kt`), where `parts` is a
 `LibraryHost` (the network now, the phone's media library as a `PhoneSide`, the backup ledger). The job is the queue file
-(`cloud-restore.json` in `keep`, its format and stored names unchanged) and one engine run; scheduling, notices and any gate of the host's
+(`cloud-restore.json` in `keep`, its stored names unchanged, with its step log `cloud-restore.json.log` beside it while it runs, 13.19) and one engine run; scheduling, notices and any gate of the host's
 own stay the host's. Its queue operations need no key and no network (`state`, `stop`, `continueNow`, `retryFailed`, `pause`, and `clear`,
 which deletes the hidden rows the queue names before the file). A host with no gates of its own calls `begin(items, allowMetered, phone)`
 (false: the destination cannot be read now, or a queue of it has not ended; a queue another destination left is forgotten first; an
@@ -241,7 +241,7 @@ confirm.
   free), what is open now decrypted in `cache/cloud-open` (deleted on close, swept on a thread at app start, removed by Stop using). Both are
   measured against the free space of the cache folder's volume. The library's saved list is `no_backup/cloud-library` (the index's segment cache).
 - **The restore** (`restore/`): a durable queue (`no_backup/cloud-restore.json`: object ids, steps, the hidden row's address and the bytes written,
-  never a name), the engine (`RestoreEngine`: match, room, a hidden row whose address is saved before a byte is written, fetch in windows, verify,
+  never a name; a going restore adds one line a step to `cloud-restore.json.log` instead of writing the list again, 13.19), the engine (`RestoreEngine`: match, room, a hidden row whose address is saved before a byte is written, fetch in windows, verify,
   the file's own date, publish, record the ledger row), the phone port (`AndroidRestorePhone`) and the worker (`RestoreWorker`).
 - **The phone port** writes only into **a new hidden (`IS_PENDING`) row of this app**: in the folder the file came from, else under
   `Pictures/Restored/<folder>`, else `Pictures/Restored/` (a folder with a `.` or `..` part only ever goes there). Open, publish and delete look at
@@ -1597,9 +1597,9 @@ metered, validated and roaming.
 - **What is sent.** The same encrypted objects to the same bucket through the same engine, target and ledger as every run: a mobile run
   only narrows the list of files it is given. Its log lines hold counts and one-word reasons.
 
-**Not counted against the limit:** what a run adds besides the files themselves (thumbnails, the index, metadata), bytes of a file the
-bucket turned out to hold already are counted although they were not sent, and "Back up selected" on mobile data, which asks with its own
-size each time. A file with no camera date whose copy also has a new last change (a screenshot copied today) cannot be told from a new
+**Not counted against the limit:** what a run adds besides the files themselves (thumbnails, the index, metadata), a file the bucket
+turned out to hold already (nothing is sent for it: the progress says its bytes apart, `BackupProgress.bytesSkipped`, and the meter leaves
+them out, 13.19), and "Back up selected" on mobile data, which asks with its own size each time. A file with no camera date whose copy also has a new last change (a screenshot copied today) cannot be told from a new
 one and reads as new; the limit a day bounds what that can cost.
 
 The work and its rules are in docs/BACKUP_UNATTENDED.md section 13.
@@ -1643,8 +1643,63 @@ footnote, unchanged: when the automatic backup starts and what makes it wait, th
 phone's own steps, what Stop using forgets, and what leaves this phone. A row says "Wi-Fi"; the sheet keeps "an unmetered network
 (usually Wi-Fi)", which is the rule.
 
-Not done here: the notification "Backup paused" that stays while a later run copies files (stability review, area B, finding 2) needs the
-worker to clear it, which is not a change of the page. The notification channel is still named "Back up photos".
+The notification "Backup paused" that stayed while a later run copied files (stability review, area B, finding 2) is taken down by the
+worker at the run's first sent bytes (`BackupAlerts.pauseEndedBy`, docs/BACKUP_UNATTENDED.md section 4). The notification channel is
+still named "Back up photos".
+
+### 13.19 Robustness: the restore's step log, a part that stands still, skipped files and the limit a day
+
+**A restore no longer writes its whole queue at every step.** Before, each step of each item (the hidden row, each synced count, the publish,
+the ledger row) wrote the whole list again: about 2.3 MB a save for 15,000 items, 139 GB over the restore in the test that counts it. Now
+`RestoreQueueFile.save` adds **one synced line** to `no_backup/cloud-restore.json.log` when the save changes one item of a going queue
+(`RestoreQueueLog`): the same test writes 27 MB in all (six whole saves and 60,000 lines).
+
+- **The queue is the file plus the lines of its own generation.** A going queue's file names a random generation (`gen`) and is version 2;
+  the log's first line names the log's version and that generation, and each line after it a step: its number (1, 2, 3, in order), the item's
+  place and the item as it is now. Ids, a hidden row's address and byte counts only, as in the file.
+- **Folded back into the file** (one whole save, a new generation, the log removed after the rename) on any save that is not one item's step
+  (Stop, Continue, Try again, a pause, the run's end, an orphan row), on the first save of each queue object (so of each run: a run never
+  adds a line after what an earlier process left) and once the log is as large as the file (64 KiB for a small queue).
+- **A kill at any point reads back as the queue before that save or after it.** A last line with no line end did not happen, and neither did a last line that has its
+  end and does not parse (a sector torn at power loss): the queue is the one before that save. A log of another
+  generation is one the file already holds (a kill between the rename and the removal) and is not read. A step is saved before the step after
+  it begins, as before.
+- **Never a guess.** A log of this generation that is not exactly this queue's steps (a newer log version, a name this build does not know, a
+  line before the last that does not parse, a number out of turn, another item or size at that place, a row that is not MediaStore's) makes the whole queue
+  unreadable: `load` answers null, nothing runs, Stop changes nothing, as for a queue file that is not whole.
+- **Older and newer builds.** A file of the build before (version 1, no generation) is read as it is, and a log beside it is not its own. A
+  queue that is not going is written as version 1 again, with no log. A going queue is version 2 so that an older build reads it as no queue
+  rather than as the file without its steps.
+- **A save that fails** (a full phone) may leave its line whole or cut: the engine does nothing more in that run, as after a kill at that
+  save, and the next save is whole.
+- Clear and Stop using remove the file, then the log (`RestoreQueueFile.delete`); the rows named only in the log are deleted with the rest
+  (`uris` reads both). The Privacy page counts the log with the queue and says it.
+
+Tests: `RestoreQueueLogTest` (the bytes for 15,000 items, a kill before, half way through and after each save around every fold, each kind
+of log that is not this queue's, the older file, the fold on Stop from the keyless view), `RestoreEngineTest` (a kill at every step of a
+run, the saves now lines), `RepositoryForgetTest` (rows named only in the log).
+
+**A request body that stops going out ends that request, and only that one.** A socket write has no timeout: with the network up and the
+path to the bucket dead mid-part, an upload stood in the write until TCP gave up, the run could not leave (Stop is looked at between slices
+of the body, not inside a write) and a new start found a run going. `JdkTransport.send` now writes a body through a watched stream, in
+pieces of 16 KiB: when the piece in hand has not returned for 60 s (`WRITE_STALL_MS`), one shared watcher thread closes **that connection**.
+The write fails, the request is a connection that broke (`NetError.Unreachable`), and the client asks again as for any dropped request (or
+ends, when the run was told to stop meanwhile). Nothing else changes: `cancelAll` (which a restore's Stop and Back on the setup page use)
+would have refused every later request of the transport, and the run's last write of the index goes through the same one. A slow
+connection that keeps moving is never cut, however long the part takes (16 KiB in 60 s is the floor).
+
+Tests: `JdkTransportTest` (a server that reads nothing: the request ends at the stall time and the same transport sends the next body
+whole; a server that reads slowly: never cut), `ParallelUploadsTest.aPartThatStopsGoingOutIsCutAndSentAgainAndTheRunEndsWithItsIndexWritten`
+(the real engine: the part is sent again, the run ends complete, the index names every file). Not proved here: the same on a phone's own
+network stack with a real dead path (the code relies on `HttpURLConnection.disconnect()` from another thread ending a blocked write, as
+`cancelAll` already does for a restore).
+
+**A file the bucket already holds no longer counts against the limit a day.** The run's progress adds a skipped file's size to `bytesDone`
+(the bar moves as for a copied one), and the mobile meter counted every rise of it, so a phone full of files the bucket held used up the
+day's limit while sending nothing. `BackupProgress` now also says `bytesSkipped` (the part of `bytesDone` that was not sent; 0 by default,
+so nothing else that makes or reads a progress changes), and `MobileMeter.seen(progress)` counts `bytesDone - bytesSkipped`. The bar, the
+notification and the log line are as they were. Kotlin only: the Swift and JS packages have no run progress. Tests: `DuplicatesTest` (the
+engine's own progress in a run of twins and in a run that sends nothing), `MobileDataTest`, `MobileWiringTest`.
 
 ## 14. Delete from cloud: what is built, and the order of the rest
 

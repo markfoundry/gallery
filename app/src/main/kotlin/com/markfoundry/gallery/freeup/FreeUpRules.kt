@@ -366,10 +366,11 @@ object FreeUpRules {
     /**
      * A Quick check stopped itself: whatever choices [store] keeps now (this check's, or a later start's) go back to the full
      * read-back, marked as stopped, before anything else is written. False when they could not be written: the store then believes
-     * no choices at all, and nothing moves. Choices that cannot be read are left so.
+     * no choices at all, and nothing moves. Choices that cannot be read are left so (they move nothing as they are), but [refused]
+     * is still written into their file ([FreeUpStore.refuse]): a kill before the copy's own record is filed must not lose it.
      */
     fun keepFull(store: FreeUpStore, refused: String? = null): Boolean {
-        val kept = store.options() ?: return true
+        val kept = store.options() ?: return refused == null || store.refuse(refused)
         return store.saveOptions(kept.copy(method = CheckMethod.FULL), quickStopped = true, refuse = refused)
     }
 
@@ -434,6 +435,13 @@ object FreeUpRules {
     fun movable(r: FreeUpRecord, destination: FreeUpDestination, nowMs: Long, inFull: Boolean, proofs: Map<Long, UploadProof>?): Boolean =
         isValid(r, destination, nowMs, inFull, quick = proofs != null) &&
             (r.readLevel != ReadLevel.QUICK || proofs?.get(r.mediaId) == UploadProof(r.sha256, r.copyTag))
+
+    /**
+     * [r]'s Quick check was taken back while its Trash request was out: it waits for recovery to settle that request (a late Allow,
+     * or its time running out, up to [FreeUpLimits.VALID_MS]). Until then a check does not read it again and it is not offered: the
+     * offer's counts and the check's work are the same items.
+     */
+    fun waitsForRecovery(r: FreeUpRecord?): Boolean = r != null && r.revoked && r.askedOnce && r.state == FreeUpState.VERIFIED
 
     /** States in which the item is in a step of its own: it is not offered again until that settles. */
     private val busy = setOf(FreeUpState.MOVING, FreeUpState.IN_TRASH, FreeUpState.EMPTYING, FreeUpState.FREED, FreeUpState.RESTORED)
@@ -543,7 +551,7 @@ object FreeUpRules {
             item.id in facts.vaultOffered -> KeptReason.VAULT
             // The volume rules are a drive's: a bucket is on no storage of this phone.
             !destination.isBucket && sameVolume(facts.volumes[item.id], destination.volumeId) -> KeptReason.SAME_VOLUME
-            record != null && record.state in busy -> KeptReason.IN_PROGRESS
+            record != null && (record.state in busy || waitsForRecovery(record)) -> KeptReason.IN_PROGRESS
             else -> null
         }
     }

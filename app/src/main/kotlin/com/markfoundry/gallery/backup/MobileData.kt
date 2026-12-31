@@ -7,6 +7,7 @@ import com.markfoundry.gallery.data.MediaItem
 import com.markfoundry.gallery.domain.BackupConfig
 import com.markfoundry.gallery.domain.CloudConfig
 import com.markfoundry.gallery.ui.models.Connection
+import com.markfoundry.sealedbucket.backup.BackupProgress
 import com.markfoundry.sealedbucket.backup.LedgerFacts
 import com.markfoundry.sealedbucket.domain.BackupSource
 import java.time.Instant
@@ -169,6 +170,9 @@ internal class MobileMeter(
     private var seen = 0L
     private var counted = 0L
     private var at = clock()
+
+    /** A run's progress: what it sent so far. A file the bucket already held moves the bar and sends nothing, so it is not counted. */
+    fun seen(p: BackupProgress) = seen(p.bytesDone - p.bytesSkipped)
 
     @Synchronized
     fun seen(bytesDone: Long) {

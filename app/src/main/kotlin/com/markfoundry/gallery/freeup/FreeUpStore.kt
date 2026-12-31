@@ -172,6 +172,19 @@ class FreeUpStore(val dir: File) {
         return (0 until kept.length()).mapTo(HashSet()) { kept.optString(it) }
     }
 
+    /**
+     * [key] is kept as refused whatever the state of the choices: added to their file as it is (a save that did not finish, choices
+     * this version cannot read), or to a file that holds nothing else when there is none to read, which is still no choices
+     * ([decodeOptions]). The marker of an unfinished save stays. False when it could not be written.
+     */
+    @Synchronized
+    fun refuse(key: String): Boolean {
+        val file = File(dir, OPTIONS)
+        val o = DurableJson.load(file, DurableJson::isObject).text?.let { runCatching { JSONObject(it) }.getOrNull() } ?: JSONObject()
+        o.put(QUICK_REFUSED, JSONArray((refusedCopies() + key).sorted()))
+        return (dir.mkdirs() || dir.isDirectory) && DurableJson.write(file, o.toString())
+    }
+
     /** [key] was read back and is the same: it is no longer kept as refused. A write that fails leaves it refused. */
     @Synchronized
     fun unrefuse(key: String) {
@@ -323,7 +336,8 @@ class FreeUpStore(val dir: File) {
                     // Since round 6 too: a record from before, or one of a level this version does not know, was not read back as far as
                     // this check asks; it is checked again (FreeUpRules.isValid), and never left out for it.
                     readLevel = ReadLevel.entries.firstOrNull { it.name == o.optString("readLevel") } ?: ReadLevel.NONE,
-                    // Since the Quick check: written only when true. A version that does not know it reads the level as none.
+                    // Since the Quick check, with the Quick level itself: written only when true, missing is false. A version from before
+                    // knows neither and reads the level as none (checked again); none knows the level and not this.
                     revoked = o.optBoolean("revoked", false),
                 ).takeIf { it.target.isNotEmpty() && it.mediaId > 0 }
             } catch (e: Exception) {

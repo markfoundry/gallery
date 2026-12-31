@@ -3,9 +3,12 @@ package com.markfoundry.sealedbucket.net
 import java.io.FilterInputStream
 import java.io.IOException
 import java.io.InputStream
+import java.io.OutputStream
 import java.net.HttpURLConnection
 import java.net.URL
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.ScheduledThreadPoolExecutor
+import java.util.concurrent.TimeUnit
 
 /**
  * The one place a connection is opened: `HttpsURLConnection` from the JDK, no OkHttp, no new dependency. One GET per
@@ -13,9 +16,10 @@ import java.util.concurrent.ConcurrentHashMap
  * `Cache-Control: no-cache` and `Pragma: no-cache`, Android's own stack adds nothing), and no cookie jar is installed. It sets exactly the
  * headers it is given, so the default user agent (which names the Android version and the phone) is never sent.
  * Cleartext is refused unless [allowCleartext], which only tests and the debug harness pass. [send] is the same for a bucket:
- * any method, a streamed body, no redirects, and only the headers it is handed.
+ * any method, a streamed body, no redirects, and only the headers it is handed. A body that stops going out for [stallMs] ends that one
+ * request as a broken connection (a socket write has no timeout of its own); the transport goes on working.
  */
-class JdkTransport @TestOnlyNetworkHook internal constructor(private val allowCleartext: Boolean) : HttpTransport, BucketTransport {
+class JdkTransport @TestOnlyNetworkHook internal constructor(private val allowCleartext: Boolean, private val stallMs: Long = WRITE_STALL_MS) : HttpTransport, BucketTransport {
     constructor() : this(allowCleartext = false)
 
     /** The bucket connections that are open, so [cancelAll] can close them (internal: its test adds ones whose disconnect throws). */
@@ -98,7 +102,9 @@ class JdkTransport @TestOnlyNetworkHook internal constructor(private val allowCl
      * One request to a bucket, with any method. A body is streamed to the socket with a fixed length (`setFixedLengthStreamingMode`),
      * so a large part is never held twice and a redirect cannot make the library send it again; headers are exactly the ones given plus
      * `Accept-Encoding: identity`. An answer that is not 2xx carries up to 4 KiB of its error text. The connect timeout is 20 s and the
-     * read timeout 60 s: a bucket that goes quiet ends the request instead of holding it for ever.
+     * read timeout 60 s: a bucket that goes quiet ends the request instead of holding it for ever. So does a body no byte of which goes out
+     * for [stallMs] (a path that died mid-part): **that connection only** is closed, the request fails as a connection that broke
+     * ([NetError.Unreachable], tried again like any other), and nothing else of the transport changes, unlike [cancelAll].
      */
     override fun send(request: BucketRequest): HttpResponse {
         val address = try {
@@ -132,7 +138,13 @@ class JdkTransport @TestOnlyNetworkHook internal constructor(private val allowCl
             request.body?.let { body ->
                 connection.doOutput = true
                 connection.setFixedLengthStreamingMode(body.length)
-                connection.outputStream.use { out -> body.writeTo(out) }
+                val watched = Watched(connection)
+                val look = watch.scheduleWithFixedDelay({ watched.look(stallMs) }, stallMs / 4 + 1, stallMs / 4 + 1, TimeUnit.MILLISECONDS)
+                try {
+                    WatchedStream(connection.outputStream, watched).use { out -> body.writeTo(out) }
+                } finally {
+                    look.cancel(false)
+                }
             }
             val code = connection.responseCode
             val answer = LinkedHashMap<String, String>()
@@ -183,10 +195,74 @@ class JdkTransport @TestOnlyNetworkHook internal constructor(private val allowCl
             return false
         }
 
+        /** How long a request's body may stand still in one write before its connection is closed under it. */
+        const val WRITE_STALL_MS = 60_000L
+
+        /** One quiet thread looks at the bodies being written; it ends when none is. */
+        private val watch = ScheduledThreadPoolExecutor(1) { r -> Thread(r, "bucket-write-watch").apply { isDaemon = true } }.apply {
+            removeOnCancelPolicy = true
+            setKeepAliveTime(10, TimeUnit.SECONDS)
+            allowCoreThreadTimeOut(true)
+        }
+
         const val CONNECT_TIMEOUT_MS = 20_000
         const val READ_TIMEOUT_MS = 20_000
         const val BUCKET_READ_TIMEOUT_MS = 60_000
         const val ERROR_BODY_CAP = 4096
+    }
+}
+
+/** One request's body on its way out: since when the write in hand has not returned ([IDLE]: none is in hand). */
+internal class Watched(private val connection: HttpURLConnection) {
+    @Volatile var since = IDLE
+    @Volatile private var closed = false
+
+    /** Closes the connection, once, when the write in hand has stood for [stallMs]: the write then fails, as on a socket that broke. */
+    fun look(stallMs: Long) {
+        val from = since
+        if (closed || from == IDLE || System.nanoTime() - from < TimeUnit.MILLISECONDS.toNanos(stallMs)) return
+        closed = true
+        try {
+            connection.disconnect()
+        } catch (_: RuntimeException) {
+            // The JDK's own disconnect can throw; the socket is closed all the same or the next look is too late to matter.
+        }
+    }
+
+    companion object {
+        const val IDLE = Long.MIN_VALUE
+    }
+}
+
+/** The stream a body is written to: each write goes on in pieces of [PIECE], and [watched] knows since when the piece in hand has not returned. */
+internal class WatchedStream(private val out: OutputStream, private val watched: Watched) : OutputStream() {
+    override fun write(b: Int) = timed { out.write(b) }
+
+    override fun write(b: ByteArray, off: Int, len: Int) {
+        var at = off
+        while (at < off + len) {
+            val n = minOf(PIECE, off + len - at)
+            timed { out.write(b, at, n) }
+            at += n
+        }
+    }
+
+    override fun flush() = timed { out.flush() }
+
+    override fun close() = timed { out.close() }
+
+    private inline fun timed(block: () -> Unit) {
+        watched.since = System.nanoTime().let { if (it == Watched.IDLE) it + 1 else it }
+        try {
+            block()
+        } finally {
+            watched.since = Watched.IDLE
+        }
+    }
+
+    private companion object {
+        /** Small enough that a slow connection that still moves finishes one well inside the stall time. */
+        const val PIECE = 16 * 1024
     }
 }
 

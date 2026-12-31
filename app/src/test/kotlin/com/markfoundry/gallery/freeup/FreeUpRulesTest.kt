@@ -220,6 +220,27 @@ class FreeUpRulesTest {
     }
 
     @Test
+    fun aStampTakenBackWhileItsRequestIsOutIsNotOfferedSoTheCountsAreWhatACheckReads() {
+        val a = lib.add(1)
+        lib.add(2)
+        val quick = FreeUpRecord(
+            dest.target, dest.stamp, 1, "k", a.name, a.relativePath, a.mime, false, false, a.sizeBytes, a.modifiedSec * 1000, 0, "x", "d", false, 0, "",
+            FreeUpState.VERIFIED, verifiedAt = clock.t - 60_000, readLevel = ReadLevel.QUICK, copyTag = "t", revoked = true, sentAt = clock.t - 30_000,
+        )
+        // The check leaves it for recovery (FreeUpChecker, by the same rule): the offer does not count it as still to check.
+        assertTrue(FreeUpRules.waitsForRecovery(quick))
+        val o = offer(records = mapOf(1L to quick))
+        assertEquals(listOf(2L), o.candidates.map { it.item.id })
+        assertEquals(1, o.kept[KeptReason.IN_PROGRESS])
+        // Taken back with no request out, it is checked again and so offered; one that is still a check is offered as checked.
+        for (r in listOf(quick.copy(sentAt = 0), quick.copy(revoked = false), quick.copy(state = FreeUpState.NO_MATCH))) {
+            assertFalse(FreeUpRules.waitsForRecovery(r))
+            assertEquals(2, offer(records = mapOf(1L to r)).candidates.size)
+        }
+        assertFalse(FreeUpRules.waitsForRecovery(null))
+    }
+
+    @Test
     fun aBucketIsRefusedBeforeAnyLedgerRowIsReadSoARowHeldByAnotherFilesObjectNeverFreesAPhoto() {
         // A bucket's rows (an uploaded file's, or one recorded as held by another file's object, sealed-bucket/spec/DEDUP.md) are filed under its cloud id. Free up space
         // refuses a bucket before it has a destination, and every destination it can have reads a drive's rows.

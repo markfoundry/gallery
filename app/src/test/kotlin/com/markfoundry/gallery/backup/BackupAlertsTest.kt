@@ -151,6 +151,71 @@ class BackupAlertsTest {
     }
 
     @Test
+    fun aRunThatCopiesTakesDownANoticeThatSaysTheBackupIsPausedAndNoOther() {
+        fun said(vararg kinds: Pair<BackupAlert.Kind, Long>) = BackupWatchState(said = kinds.associate { it.first.name to it.second })
+        val pauses = listOf(BackupAlert.Kind.PAUSED_NO_NETWORK, BackupAlert.Kind.PAUSED_BATTERY_SAVER, BackupAlert.Kind.PAUSED_LOW_BATTERY, BackupAlert.Kind.PAUSED_MEMORY)
+        for (k in pauses) {
+            assertEquals(k, BackupAlerts.pauseEndedBy(1, wholePlan = true, said(k to 100)))
+            assertNull("$k: nothing sent yet (the run may pause again before it copies)", BackupAlerts.pauseEndedBy(0, wholePlan = true, said(k to 100)))
+            assertNull("$k: a few chosen files or a mobile run say nothing of the library", BackupAlerts.pauseEndedBy(1, wholePlan = false, said(k to 100)))
+        }
+        assertNull("nothing was said", BackupAlerts.pauseEndedBy(1, wholePlan = true, BackupWatchState()))
+        // One id: the last one said is the one on screen. An error, files that failed or waited a day, Android's limit: each stays.
+        for (k in listOf(BackupAlert.Kind.ERROR, BackupAlert.Kind.FAILED, BackupAlert.Kind.STALE, BackupAlert.Kind.TIME_LIMIT)) {
+            assertNull(k.name, BackupAlerts.pauseEndedBy(1, wholePlan = true, said(k to 100)))
+            assertNull("$k replaced the pause", BackupAlerts.pauseEndedBy(1, wholePlan = true, said(BackupAlert.Kind.PAUSED_NO_NETWORK to 100, k to 200)))
+            assertEquals("the pause replaced $k", BackupAlert.Kind.PAUSED_NO_NETWORK, BackupAlerts.pauseEndedBy(1, wholePlan = true, said(k to 100, BackupAlert.Kind.PAUSED_NO_NETWORK to 200)))
+        }
+        // Notices with an id of their own are not in its place, whenever they were said.
+        for (k in listOf(BackupAlert.Kind.LARGE_WAITING, BackupAlert.Kind.SELECTED_WAITING, BackupAlert.Kind.MOBILE_LIMIT, BackupAlert.Kind.AUTO_ON)) {
+            assertEquals(k.name, BackupAlert.Kind.PAUSED_MEMORY, BackupAlerts.pauseEndedBy(1, wholePlan = true, said(BackupAlert.Kind.PAUSED_MEMORY to 100, k to 200)))
+            assertNull(k.name, BackupAlerts.pauseEndedBy(1, wholePlan = true, said(k to 200)))
+        }
+        // The worker asks once a run, at the first bytes it sends (a file the bucket already held sends none), and only the one id goes.
+        val worker = SourceScan.code(SourceScan.files().first { it.first == "backup/BackupWorker.kt" }.second)
+        val progress = worker.substringAfter("progress = { p ->").substringBefore("hold = vaultOpen")
+        assertTrue(progress.contains("val sent = p.bytesDone - p.bytesSkipped"))
+        assertTrue(progress.indexOf("if (sent > 0 && saidCopying.compareAndSet(false, true)) BackupTell.copying(app, sent, wholePlan)") in 0 until progress.indexOf("if (updates.due()) {"))
+        val poster = SourceScan.code(SourceScan.files().first { it.first == "backup/BackupAlertPoster.kt" }.second)
+        // Decided and forgotten in one step of the store, then the notice goes.
+        assertTrue(poster.contains("BackupAlerts.pauseEndedBy(sentBytes, wholePlan, s)?.let { kind -> BackupAlerts.forgotten(kind, s).also { cleared = true } } ?: s"))
+        assertTrue(poster.contains("if (cleared) BackupAlertPoster.clearStatus(context)"))
+        assertEquals(
+            "the large files', a selection's and mobile data's notices stay",
+            "= NotificationManagerCompat.from(context.applicationContext).cancel(BackupAlerts.NOTIFICATION_ID)",
+            poster.substringAfter("fun clearStatus(context: Context) ").substringBefore("\n"),
+        )
+    }
+
+    @Test
+    fun aPauseThatComesBackTheSameDayAfterARunCopiedIsSaidAgain() {
+        // 20:00 Wi-Fi drops and "Backup paused" is said; 20:10 a run copies and takes it down; 20:20 Wi-Fi drops again.
+        val min = 60_000L
+        val k = BackupAlert.Kind.PAUSED_NO_NETWORK
+        var s = BackupAlerts.posted(k, BackupWatchState(), 0)
+        assertFalse("the same pause is held back for a day while its notice is up", BackupAlerts.mayPost(k, s, 20 * min))
+        s = BackupAlerts.forgotten(BackupAlerts.pauseEndedBy(1, wholePlan = true, s)!!, s)
+        assertTrue("its notice went, so the pause that comes back is said", BackupAlerts.mayPost(k, s, 20 * min))
+        s = BackupAlerts.posted(k, s, 20 * min)
+        assertFalse("and held back again while that one is up", BackupAlerts.mayPost(k, s, 30 * min))
+        // Only that kind is forgotten.
+        val both = BackupAlerts.posted(BackupAlert.Kind.FAILED, BackupAlerts.posted(k, BackupWatchState(), 5), 1)
+        assertEquals(mapOf(BackupAlert.Kind.FAILED.name to 1L), BackupAlerts.forgotten(k, both).said)
+    }
+
+    @Test
+    fun anErrorsNoticeStaysWhileTheRetryCopiesSoARunThatGivesUpIsNeverSilent() {
+        // Run 1 crashes: "stopped by an error" is said. The retry copies a little: the notice stays, and stays said.
+        val s = BackupAlerts.posted(BackupAlert.Kind.ERROR, BackupWatchState(), 0)
+        assertNull(BackupAlerts.pauseEndedBy(1_000_000, wholePlan = true, s))
+        // It crashes again and then gives up: both are held back by the day's rule, and the first notice is still there to say it.
+        assertFalse(BackupAlerts.mayPost(BackupAlert.Kind.ERROR, s, 10 * 60_000L))
+        // A pause said before the error is not what is on screen: nothing is taken down and nothing forgotten.
+        val after = BackupAlerts.posted(BackupAlert.Kind.ERROR, BackupAlerts.posted(BackupAlert.Kind.PAUSED_MEMORY, BackupWatchState(), 0), 50)
+        assertNull(BackupAlerts.pauseEndedBy(1, wholePlan = true, after))
+    }
+
+    @Test
     fun onlyARunOfTheWholeLibraryThatEndedWithNothingLeftTakesANoticeDown() {
         assertTrue(BackupAlerts.clearsNotice(result(BackupEnd.Complete), wholePlan = true))
         assertFalse("a few chosen files say nothing of the library", BackupAlerts.clearsNotice(result(BackupEnd.Complete), wholePlan = false))

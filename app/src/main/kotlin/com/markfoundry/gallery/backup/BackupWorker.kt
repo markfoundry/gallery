@@ -398,6 +398,9 @@ internal class BackupRun(private val app: Context, private val host: BackupHost)
         val engine = BackupEngine(target, picked?.ledger(BackupStores.ledger(app)) ?: BackupStores.ledger(app), MediaStoreReader(app), config.arrangement)
         val vaultOpen = VaultImportHold.watcher(vaultDir)
         val updates = BackupThrottle(UPDATE_EVERY_MS)
+        // Asked once a run, at the first bytes it sends: a "Backup paused" notice from before says nothing true beside a backup that copies.
+        // (Bytes taken for sending, not yet a part the cloud answered for: a run cut right here pauses again, and that pause is said again.)
+        val saidCopying = java.util.concurrent.atomic.AtomicBoolean()
         // What a mobile run sends is counted against the day's limit as it goes.
         val meter = if (mobile) MobileRun.meter(app) else null
         // What the run says in the log (docs/CLOUD_BACKUP.md 13.15): the plan with the network and the charger, a line a minute, the pauses.
@@ -416,7 +419,9 @@ internal class BackupRun(private val app: Context, private val host: BackupHost)
                 BackupControl(
                     stop = stop,
                     progress = { p ->
-                        meter?.seen(p.bytesDone)
+                        meter?.seen(p)
+                        val sent = p.bytesDone - p.bytesSkipped
+                        if (sent > 0 && saidCopying.compareAndSet(false, true)) BackupTell.copying(app, sent, wholePlan)
                         // The notification and the page follow the run at the same pace, once a second at most.
                         if (updates.due()) {
                             host.progress(p, shown)

@@ -11,19 +11,20 @@ designed from facts. It is not that design.
   override is listed where it is the package's). A constructor row is one a host can call; a property row of a class with a
   constructor list is one of its `val`/`var` parameters, and a property row shows its type only. A string in a signature reads `"..."`.
 
-1358 declarations a host may call (1331 in `kotlin/core`, 27 in `kotlin/transport-jdk`); 479 held back.
+1360 declarations a host may call (1333 in `kotlin/core`, 27 in `kotlin/transport-jdk`); 479 held back.
 
 ## What a host may call
 
 | file | declaration | kind | signature, or a property's type |
 |---|---|---|---|
 | `kotlin/core/com/markfoundry/sealedbucket/backup/BackupEngine.kt` | `BackupProgress` | data class | `class BackupProgress(...)` |
-| `kotlin/core/com/markfoundry/sealedbucket/backup/BackupEngine.kt` | `BackupProgress()` | constructor | `BackupProgress(val done: Int, val total: Int, val bytesDone: Long, val bytesTotal: Long, val current: String)` |
+| `kotlin/core/com/markfoundry/sealedbucket/backup/BackupEngine.kt` | `BackupProgress()` | constructor | `BackupProgress(val done: Int, val total: Int, val bytesDone: Long, val bytesTotal: Long, val current: String, val bytesSkipped: Long = 0)` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/BackupEngine.kt` | `BackupProgress.done` | val | `Int` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/BackupEngine.kt` | `BackupProgress.total` | val | `Int` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/BackupEngine.kt` | `BackupProgress.bytesDone` | val | `Long` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/BackupEngine.kt` | `BackupProgress.bytesTotal` | val | `Long` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/BackupEngine.kt` | `BackupProgress.current` | val | `String` |
+| `kotlin/core/com/markfoundry/sealedbucket/backup/BackupEngine.kt` | `BackupProgress.bytesSkipped` | val | `Long` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/BackupEngine.kt` | `BackupControl` | class | `class BackupControl(...)` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/BackupEngine.kt` | `BackupControl()` | constructor | `BackupControl(val stop: () -> Boolean = { false }, val progress: (BackupProgress) -> Unit = {}, val hold: () -> Boolean = { false }, val between: () -> Boole...` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/BackupEngine.kt` | `BackupControl.stop` | val | `() -> Boolean` |
@@ -957,7 +958,7 @@ designed from facts. It is not that design.
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/restore/RestoreQueue.kt` | `QueueData.orphans` | val | `List<String>` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/restore/RestoreQueue.kt` | `QueueData.state` | fun | `fun state(): RestoreState` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/restore/RestoreQueue.kt` | `RestoreQueueFile` | class | `class RestoreQueueFile(...)` |
-| `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/restore/RestoreQueue.kt` | `RestoreQueueFile()` | constructor | `RestoreQueueFile(private val file: File, private val stamp: String?, private val writer: (File, ByteArray) -> Unit = ::writeSynced)` |
+| `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/restore/RestoreQueue.kt` | `RestoreQueueFile()` | constructor | `RestoreQueueFile(private val file: File, private val stamp: String?, private val writer: (File, ByteArray) -> Unit = ::writeSynced, private val appender: (Fi...` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/restore/RestoreQueue.kt` | `RestoreQueueFile.load` | fun | `fun load(): QueueData?` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/restore/RestoreQueue.kt` | `RestoreQueueFile.save` | fun | `fun save(data: QueueData): Unit` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/restore/RestoreQueue.kt` | `RestoreQueueFile.begin` | fun | `fun begin(items: List<Pair<String, Long>>, allowMetered: Boolean): QueueData?` |
@@ -970,6 +971,7 @@ designed from facts. It is not that design.
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/restore/RestoreQueue.kt` | `RestoreQueueFile.VERSION` | const val | `(inferred)` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/restore/RestoreQueue.kt` | `RestoreQueueFile.FILE_NAME` | const val | `(inferred)` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/restore/RestoreQueue.kt` | `RestoreQueueFile.writeSynced` | fun | `fun writeSynced(file: File, bytes: ByteArray)` |
+| `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/restore/RestoreQueue.kt` | `RestoreQueueFile.appendSynced` | fun | `fun appendSynced(file: File, bytes: ByteArray)` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/share/ServiceRegistrar.kt` | `ServiceWhy` | enum class | `class ServiceWhy` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/share/ServiceRegistrar.kt` | `ServiceFailed` | class | `class ServiceFailed(...) : IOException("...")` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/share/ServiceRegistrar.kt` | `ServiceFailed()` | constructor | `ServiceFailed(val why: ServiceWhy)` |

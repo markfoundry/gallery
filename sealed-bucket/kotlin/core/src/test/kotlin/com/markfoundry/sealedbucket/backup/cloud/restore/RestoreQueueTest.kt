@@ -177,10 +177,10 @@ class RestoreQueueTest {
             RestoreQueueFile.writeSynced(f, bytes)
             events += "worker out"
         })
-        val card = RestoreQueueFile(file, null) { f, bytes ->
+        val card = RestoreQueueFile(file, null, writer = { f, bytes ->
             events += "card in"
             RestoreQueueFile.writeSynced(f, bytes)
-        }
+        })
         val a = Thread { worker.pause(RestoreStatus.PAUSED_NETWORK) }.also { it.start() }
         inA.await()
         val b = Thread { card.stop() }.also { it.start() }

@@ -666,6 +666,22 @@ class QuickCheckTest {
     private fun proofsOf(candidates: List<FreeUpCandidate>) = FreeUpRules.movePlan(FreeUpOptions(method = CheckMethod.QUICK), candidates).proofs
 
     @Test
+    fun aRecordThatIsNotOfferedAndWhoseRowChangedTooIsCountedOnceWithThoseThatStay() {
+        val all = (1L..4L).map { photo(it) }
+        checker(pick = { 0 }).check(all, CheckControl())
+        // Since the check: 3's row was written again (another tag), 4's too and 4 is no longer offered (an album), 2 is only no longer offered.
+        val now = all.map { c -> if (c.item.id >= 3L) c.copy(record = c.record.copy(copyTag = tag(900 + c.item.id))) else c }
+        val m = FreeUpMover(
+            store, lib, reader, FreeUpRunning(), clock::now, pause = { clock.t += it; yield() }, current = { dest to null },
+            offered = mapOf(1L to 1, 3L to 1), inFull = false, proofs = proofsOf(now),
+        )
+        val r = move(m)
+        assertEquals(listOf(listOf(1L)), requests.trashCalls)
+        assertEquals("the four the summary counted are one moved and three that stay", 3, r.notOffered)
+        assertEquals(4, r.moved + r.notOffered)
+    }
+
+    @Test
     fun aMixedBatchMovesExactlyTheProvenOnes() {
         // 1 to 4 pass the Quick check (1 is read back); 5 has no upload record and is read back; 6's copy is not the file.
         val all = (1L..4L).map { photo(it) } + photo(5, proof = false) + photo(6, proof = false)

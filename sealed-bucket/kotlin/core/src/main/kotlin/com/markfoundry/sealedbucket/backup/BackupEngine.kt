@@ -17,8 +17,11 @@ import java.util.Locale
 import java.util.zip.CRC32
 import kotlin.math.abs
 
-/** How far a run has got: files and bytes, and the name of the file it is on. */
-data class BackupProgress(val done: Int, val total: Int, val bytesDone: Long, val bytesTotal: Long, val current: String)
+/**
+ * How far a run has got: files and bytes, and the name of the file it is on. [bytesSkipped]: the part of [bytesDone] that is files the
+ * destination already held (nothing was sent for them): the bar counts them, a count of what went over the network leaves them out.
+ */
+data class BackupProgress(val done: Int, val total: Int, val bytesDone: Long, val bytesTotal: Long, val current: String, val bytesSkipped: Long = 0)
 
 /**
  * What the caller can do to a run: [stop] is asked between chunks of a file, [progress] is told as it goes, and [hold]
@@ -239,7 +242,7 @@ class BackupEngine(
 
             // A file skipped as a duplicate moves the bar as far as one copied.
             fun report(current: String, partial: Long = 0) {
-                control.progress(BackupProgress(t.done, jobs.size, t.bytes + t.duplicateBytes + partial, needed, current))
+                control.progress(BackupProgress(t.done, jobs.size, t.bytes + t.duplicateBytes + partial, needed, current, t.duplicateBytes))
                 // A drive copies one file at a time; a bucket's uploads say it from their own loop (KeyedUploads).
                 if (keyed == null) control.notes.heartbeat(t.done, jobs.size, t.bytes + partial, 1)
             }

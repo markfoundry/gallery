@@ -28,6 +28,18 @@ internal object BackupTell {
         BackupAlerts.pausedKind(reason, stopCode)?.let { tell(context, BackupAlerts.paused(it)) }
     }
 
+    /**
+     * A run sends files ([sentBytes] so far): a notice that says the backup is paused is taken down, and forgotten as said, in one step
+     * ([BackupAlerts.pauseEndedBy], [BackupAlerts.forgotten]).
+     */
+    fun copying(context: Context, sentBytes: Long, wholePlan: Boolean) {
+        var cleared = false
+        BackupWatch.store(context.applicationContext).update { s ->
+            BackupAlerts.pauseEndedBy(sentBytes, wholePlan, s)?.let { kind -> BackupAlerts.forgotten(kind, s).also { cleared = true } } ?: s
+        }
+        if (cleared) BackupAlertPoster.clearStatus(context)
+    }
+
     /** How a run ended: told when it ended badly, and an older notice is taken down when it ended with nothing left to do. */
     fun ended(context: Context, result: BackupResult, cloud: Boolean, wholePlan: Boolean = true, leftOut: Int = 0) {
         val alert = BackupAlerts.ending(result, cloud)
@@ -94,7 +106,7 @@ internal object BackupAlertPoster {
         return allowed && manager.areNotificationsEnabled() && channelOn
     }
 
-    /** The alert on screen says nothing any more (a run goes, or ended well): it is taken down. */
+    /** The alert on screen says nothing any more (a run ended well): it is taken down, with what waited for it. */
     fun clear(context: Context) {
         val manager = NotificationManagerCompat.from(context.applicationContext)
         manager.cancel(BackupAlerts.NOTIFICATION_ID)
@@ -103,6 +115,9 @@ internal object BackupAlertPoster {
         // Nor does a new item wait for the day's mobile data.
         manager.cancel(BackupAlerts.MOBILE_NOTIFICATION_ID)
     }
+
+    /** The one status notice only (a pause): what waits for large files, a selection or mobile data is not a run's to take down as it starts. */
+    fun clearStatus(context: Context) = NotificationManagerCompat.from(context.applicationContext).cancel(BackupAlerts.NOTIFICATION_ID)
 
     /** A selection runs with the foreground: its "needs the app open" notice says nothing any more. */
     fun clearSelected(context: Context) = NotificationManagerCompat.from(context.applicationContext).cancel(BackupAlerts.SELECTED_NOTIFICATION_ID)

@@ -126,6 +126,45 @@ class QuickChoicesTest {
     }
 
     @Test
+    fun aRefusedCopyIsKeptEvenWhenTheChoicesCannotBeReadAtTheStop() {
+        val key = FreeUpStore.refusedKey("cloud:h/b/", "o/abc")
+        val other = FreeUpStore.refusedKey("cloud:h/b/", "o/def")
+        // A save of new choices that did not finish (its marker stays): no choices are believed, mid-run.
+        val store = storeIn(tmp.root)
+        assertTrue(store.saveOptions(quick, refuse = other))
+        val saving = File(store.dir, FreeUpStore.OPTIONS_SAVING).apply { createNewFile() }
+        assertNull(store.options())
+        assertTrue(FreeUpRules.keepFull(store, key))
+        // The process dies before the copy's own record is filed: the key is in the file all the same.
+        val again = storeIn(tmp.root)
+        assertEquals(setOf(key, other), again.refusedCopies())
+        assertNull("the choices are still not believed", again.options())
+        assertTrue("the marker of the unfinished save stays", saving.exists())
+        assertFalse(again.quickStopped())
+        // The next start's save keeps it, and the choices it wrote are the ones kept.
+        assertTrue(again.saveOptions(quick))
+        assertEquals(setOf(key, other), storeIn(tmp.root).refusedCopies())
+        assertEquals(quick, storeIn(tmp.root).options())
+        // Choices this version cannot read (a method it does not know): the key is added and nothing else of the file changes.
+        val odd = storeIn(tmp.newFolder())
+        odd.dir.mkdirs()
+        File(odd.dir, FreeUpStore.OPTIONS).writeText(FreeUpStore.encodeOptions(quick).put("method", "faster").toString())
+        assertTrue(FreeUpRules.keepFull(odd, key))
+        assertEquals(setOf(key), odd.refusedCopies())
+        assertEquals("faster", org.json.JSONObject(File(odd.dir, FreeUpStore.OPTIONS).readText()).getString("method"))
+        assertNull(odd.options())
+        // No file at all: one that holds the key and no choices.
+        val none = storeIn(tmp.newFolder())
+        assertTrue(FreeUpRules.keepFull(none, key))
+        assertEquals(setOf(key), none.refusedCopies())
+        assertNull("a file with only refused copies is no choices, never the defaults", none.options())
+        // With nothing refused, unreadable choices are left exactly as they are.
+        val untouched = storeIn(tmp.newFolder())
+        assertTrue(FreeUpRules.keepFull(untouched))
+        assertFalse(File(untouched.dir, FreeUpStore.OPTIONS).exists())
+    }
+
+    @Test
     fun choicesThatCannotBeKeptAtAStopAreNotBelievedAtAll() {
         val store = storeIn(tmp.root)
         assertTrue(store.saveOptions(quick))

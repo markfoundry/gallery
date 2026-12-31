@@ -302,7 +302,7 @@ object PrivacyReport {
         ),
         Stored(StoreGroup.TEMPORARY, Folder.CACHE, "cloud-open", "A photo too big to open in memory, open from the cloud backup now, decrypted; deleted when it is closed, at the next start and with Stop using"),
         Stored(StoreGroup.TEMPORARY, Folder.CACHE, "cloud-send", "A photo or video while Send from the cloud backup gets it ready, decrypted; deleted when it is ready, on Cancel, on a failure and at the next start"),
-        Stored(StoreGroup.TEMPORARY, Folder.NO_BACKUP, "cloud-restore.json", "A restore from the cloud backup, from the tap until its card is cleared (it stays after the restore ends, for that card and Try again): which backed-up files (by their encrypted id, never a name), how far each is, and the hidden file each one is written into. Gone with Clear and Stop using"),
+        Stored(StoreGroup.TEMPORARY, Folder.NO_BACKUP, "cloud-restore.json", "A restore from the cloud backup, from the tap until its card is cleared (it stays after the restore ends, for that card and Try again): which backed-up files (by their encrypted id, never a name), how far each is, and the hidden file each one is written into. While it runs its steps are kept beside it in a .log file, which holds the same and no more. Gone with Clear and Stop using"),
         // Share links (sealed-bucket/spec/WEB_SHARING.md section 7): the links this phone made and the share site, both of the destination, both gone with Stop using.
         Stored(
             StoreGroup.VAULT, Folder.NO_BACKUP, "cloud-shares.json",
@@ -355,6 +355,8 @@ object PrivacyReport {
     fun companions(path: String): List<String> = when {
         // The list of links and the share site are sealed whole and put in place through a temporary file; neither is ever moved aside.
         path == ShareList.FILE || path == ShareSiteStore.FILE -> listOf(".tmp")
+        // A going restore adds its steps to a log beside the queue instead of writing the queue again (docs/CLOUD_BACKUP.md 13.19).
+        path == "cloud-restore.json" -> listOf(".tmp", ".bak", ".log")
         path.endsWith(".json") -> listOf(".tmp", ".bak")
         // A preferences file is copied to .bak while it is rewritten, and the copy goes once the write is done.
         path.endsWith(".xml") -> listOf(".bak")

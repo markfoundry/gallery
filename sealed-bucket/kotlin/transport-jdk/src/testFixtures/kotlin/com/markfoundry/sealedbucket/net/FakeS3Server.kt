@@ -157,6 +157,13 @@ class FakeS3Server(
      */
     @Volatile var encryptionHeaders: Map<String, String> = emptyMap()
 
+    /**
+     * The next this many requests with a body of [DEAF_FROM] bytes or more are read up to the end of their head and no further: the connection
+     * stays open and takes nothing more (a path to the bucket that died mid-part). Each is counted in [deafened] and held until [close].
+     */
+    val deafTo = java.util.concurrent.atomic.AtomicInteger()
+    val deafened = java.util.concurrent.atomic.AtomicInteger()
+
     /** Called for every request as it arrives, before it is answered (a test that needs something to happen "in the middle" of a call). */
     @Volatile var onRequest: ((Seen) -> Unit)? = null
 
@@ -187,6 +194,8 @@ class FakeS3Server(
                 } catch (_: Exception) {
                     break
                 }
+                // A small window, so a body that is not read fills it (and the sender's own buffer) long before it is all sent.
+                if (deafTo.get() > 0) client.receiveBufferSize = 16 * 1024
                 pool.execute { handle(client) }
             }
         }
@@ -271,6 +280,11 @@ class FakeS3Server(
         val (method, target) = lines.first().split(' ').let { it[0] to it[1] }
         val headers = lines.drop(1).associate { it.substringBefore(':').trim().lowercase() to it.substringAfter(':').trim() }
         val length = headers["content-length"]?.toLong() ?: 0L
+        if (length >= DEAF_FROM && deafTo.getAndUpdate { if (it > 0) it - 1 else 0 } > 0) {
+            deafened.incrementAndGet()
+            // Until close() interrupts this thread: nothing is read, nothing is answered.
+            Thread.sleep(Long.MAX_VALUE)
+        }
         val body = ByteArray(length.toInt())
         var got = 0
         while (got < body.size) {
@@ -577,6 +591,9 @@ class FakeS3Server(
     }
 
     companion object {
+        /** The smallest body [deafTo] counts: a part, never the small requests around it. */
+        const val DEAF_FROM = 1L shl 20
+
         /** A part but the last is at least 5 MB (Backblaze and S3). */
         const val MIN_PART = 5_000_000
 
