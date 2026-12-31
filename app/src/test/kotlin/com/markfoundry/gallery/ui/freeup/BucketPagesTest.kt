@@ -163,7 +163,8 @@ class BucketPagesTest {
             val other = page(u)
             assertTrue(other.step.toString(), other.actions().any { it.action == FreeUpAction.PUT_BACK_GONE })
             assertTrue(other.everyText().any { it == "1 photo in Trash has no copy in the cloud it was backed up to as it was checked: the copy is gone, or changed since. Put it back on this phone." })
-            assertTrue(other.everyText().none { it.contains("your cloud") })
+            // The general line of a page with no destination ("a checked copy on a drive or in your cloud") is about no photo of these.
+            assertTrue(other.everyText().none { it.contains("your cloud") && "on a drive or in your cloud" !in it })
             assertTrue(other.everyText().none { it.contains("delete those photos in Trash") })
         }
         // Under a move's result, with an old bucket's among them.

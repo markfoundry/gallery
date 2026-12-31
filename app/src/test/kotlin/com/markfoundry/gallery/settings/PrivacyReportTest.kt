@@ -151,7 +151,7 @@ class PrivacyReportTest {
         assertEquals("Connects only for what you allow: model downloads, your own cloud backup and share links.", on.promise)
         assertTrue(on.promise.length < 90)
         // The line promises nothing the statement does not say: each thing it names is in the whole text.
-        for (named in listOf("download model files", "back up to a bucket of your own", "share link")) assertTrue(named, named in on.body)
+        for (named in listOf("download model files", "back up to cloud storage of your own", "share link")) assertTrue(named, named in on.body)
         assertTrue("the whole statement is still what Details opens", on.body == PrivacyReport.HONEST_SENTENCE && on.shareLinks == PrivacyReport.SHARE_PARAGRAPH)
         // A build that cannot go online has nothing behind a sheet: its two sentences are the line.
         val off = PrivacyReport.statement(merged - PrivacyReport.INTERNET)
