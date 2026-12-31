@@ -10,10 +10,12 @@ import com.markfoundry.sealedbucket.backup.cloud.CloudWhy
 import com.markfoundry.sealedbucket.backup.cloud.CoreLog
 import com.markfoundry.sealedbucket.backup.cloud.Repository
 import com.markfoundry.sealedbucket.backup.cloud.S3Error
+import com.markfoundry.sealedbucket.backup.cloud.S3Head
 import com.markfoundry.sealedbucket.backup.cloud.Utf8
 import java.io.IOException
 import java.io.InterruptedIOException
 import java.security.MessageDigest
+import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.CoroutineScope
 
 /** What [CopyCheck.verify] found for one object. Only [Whole] can let a photo leave the phone, and only when its size and hash are the original's. */
@@ -101,7 +103,8 @@ internal class CopyCheckStats(val segments: Int, val unreadable: Int, val gaps: 
  * Made by [CopyCheck.of]: the marker accepted (version 1, strict), the key object there and opening to this phone's key, then **the index read
  * whole from the bucket** (every segment fetched now, never the saved list) with no unreadable segment, gap, bad line or newer line. [verify] answers
  * [BucketCopy.Whole] only for a live entry with a hash and the file's size whose object's first 2,088 bytes were read now. [look] is the last look
- * before a move and the look after it: the segments new since the last read, and a `HEAD` of every object with its exact length.
+ * before a move and the look after it: the segments new since the last read, and a `HEAD` of every object with its exact length and, when the
+ * provider gives one, the `ETag` the read-back was answered with ([tagOf]).
  *
  * [wanted]: the object paths (`o/<id>`) the caller will ask about; only their entries are kept (every segment is still read and counted). Null keeps all.
  */
@@ -137,6 +140,9 @@ class CopyCheck internal constructor(
 
     /** The entries of the wanted ids, by id, in listing order, from every segment read so far. */
     private val lines = HashMap<String, MutableList<CloudEntry>>()
+
+    /** Object path to the provider's `ETag` of the bytes [verify] read back (unquoted), when every answer of that read gave the same one. */
+    private val readTags = ConcurrentHashMap<String, String>()
 
     /** A damage seen by a later read, or a read of the list that failed: every answer after it is "not checked". */
     @Volatile private var spoiled = false
@@ -315,9 +321,12 @@ class CopyCheck internal constructor(
 
     /**
      * The copy at [objectPath] (`o/<id>`) of a file of [size] bytes: [BucketCopy.Whole] with the entry's hash only when guards 3, 5 and 6 hold. Any doubt is
-     * another answer and keeps the photo. [stop] is asked before each window of the read-back: true ends it there, [BucketCopy.NotChecked]. Blocking.
+     * another answer and keeps the photo. [stop] is asked before each window of the read-back: true ends it there, [BucketCopy.NotChecked]. Every
+     * answer of the read-back must carry the same `ETag` (or none): another one partway is an object written again while it was read, not checked.
+     * That `ETag` is [tagOf] after a [BucketCopy.Whole]. Blocking.
      */
     fun verify(objectPath: String, size: Long, stop: () -> Boolean = { false }): BucketCopy {
+        readTags.remove(objectPath)
         val id = idOf(objectPath) ?: return BucketCopy.Missing
         if (spoiled || reader.closed) return BucketCopy.NotChecked
         if (wanted != null && objectPath !in wanted) return BucketCopy.NotChecked
@@ -327,13 +336,22 @@ class CopyCheck internal constructor(
         val hash = entry.sha256
         if (entry.rebuilt || hash == null) return BucketCopy.NoHash
         if (reader.gate(allowMetered = false) != null) return BucketCopy.NotChecked
-        val fetch = RangeFetch { from, to -> reader.reads.getRanged(objectPath, from, to) }
+        val answered = HashSet<String?>()
+        val fetch = RangeFetch { from, to -> reader.reads.getRanged(objectPath, from, to).also { answered += etagOf(it.etag) } }
         return try {
             // Read now, never the phone's kept head: the store is not given.
             val obj = CloudChunks.head(reader, id, size, fetch, store = null)
             // The bytes read must be the entry's: the caller compares that hash with the file's own, read fresh on the phone.
             val read = contentHash(obj, fetch, stop)
-            if (read != null && !read.equals(hash, ignoreCase = true)) BucketCopy.NotSame else BucketCopy.Whole(entry.size, read ?: hash)
+            when {
+                // Another ETag partway: what was read is not known to be one object.
+                answered.size > 1 -> BucketCopy.NotChecked
+                read != null && !read.equals(hash, ignoreCase = true) -> BucketCopy.NotSame
+                else -> {
+                    answered.singleOrNull()?.let { readTags[objectPath] = it }
+                    BucketCopy.Whole(entry.size, read ?: hash)
+                }
+            }
         } catch (e: ChunkRefused) {
             if (e.why == OpenWhy.DAMAGED) BucketCopy.NotSame else BucketCopy.NotChecked
         } catch (e: S3Error) {
@@ -368,6 +386,12 @@ class CopyCheck internal constructor(
         return null
     }
 
+    /**
+     * The provider's `ETag` of the bytes the last [verify] of [objectPath] read back, when it said [BucketCopy.Whole] and every answer gave the
+     * same one; null when the provider gave none. A caller that keeps it passes it to a later check's [look] and [lookAfter].
+     */
+    fun tagOf(objectPath: String): String? = readTags[objectPath]
+
     /** Before each window of a read-back: not stopped, and still on an unmetered network. */
     private fun goOn(stop: () -> Boolean) {
         if (stop()) throw ChunkRefused(OpenWhy.CLOSED, "stopped")
@@ -377,9 +401,11 @@ class CopyCheck internal constructor(
     /**
      * The last look before a move, and the look after it (guard 6): the segments new since the last read (any damage or newer line in them, a segment
      * gone, or a request for the list that failed makes every answer [BucketLook.NOT_CHECKED], and so does every later answer of this check), each object's entry still live with [expected]'s
-     * size and hash, and a `HEAD` of it with exactly the length that size makes. [expected]: object path to the size and hash the check verified. Blocking.
+     * size and hash, and a `HEAD` of it with exactly the length that size makes and the `ETag` the read-back was answered with ([sameWrite]).
+     * [expected]: object path to the size and hash the check verified; [tags]: object path to the `ETag` its read-back gave ([tagOf]), kept by
+     * the caller across checks (this check's own when not given). Blocking.
      */
-    fun look(expected: Map<String, BucketCopy.Whole>): Map<String, BucketLook> {
+    fun look(expected: Map<String, BucketCopy.Whole>, tags: Map<String, String> = emptyMap()): Map<String, BucketLook> {
         val none = expected.mapValues { BucketLook.NOT_CHECKED }
         if (spoiled || reader.closed) return none
         val again = try {
@@ -399,12 +425,12 @@ class CopyCheck internal constructor(
         }
         val out = HashMap<String, BucketLook>()
         for ((path, want) in expected) {
-            out[path] = lookAt(path, want)
+            out[path] = lookAt(path, want, tags)
         }
         return out
     }
 
-    private fun lookAt(path: String, want: BucketCopy.Whole): BucketLook {
+    private fun lookAt(path: String, want: BucketCopy.Whole, tags: Map<String, String>): BucketLook {
         val id = idOf(path) ?: return BucketLook.MISSING
         if (wanted != null && path !in wanted) return BucketLook.NOT_CHECKED
         if (id in reader.lostIds) return BucketLook.MISSING
@@ -416,16 +442,31 @@ class CopyCheck internal constructor(
         } catch (e: IOException) {
             return BucketLook.NOT_CHECKED
         } ?: return BucketLook.MISSING
-        return if (head.length == CloudFormat.objectLength(CloudFormat.KIND_ORIGINAL, want.size)) BucketLook.THERE else if (head.length < 0) BucketLook.NOT_CHECKED else BucketLook.OTHER_SIZE
+        if (head.length < 0) return BucketLook.NOT_CHECKED
+        if (head.length != CloudFormat.objectLength(CloudFormat.KIND_ORIGINAL, want.size)) return BucketLook.OTHER_SIZE
+        return sameWrite(path, head, tags)
+    }
+
+    /**
+     * The object a `HEAD` found, of the right length, against the `ETag` its read-back was answered with ([tags], else this check's own):
+     * [BucketLook.THERE] when it is the same, or when none was kept (a provider that gives none: the length alone decides);
+     * [BucketLook.OTHER_SIZE] when it is another one (the object was written again since: other bytes of the same length, maybe);
+     * [BucketLook.NOT_CHECKED] when one was kept and the `HEAD` gave none.
+     */
+    private fun sameWrite(path: String, head: S3Head, tags: Map<String, String>): BucketLook {
+        val kept = etagOf(tags[path]) ?: readTags[path] ?: return BucketLook.THERE
+        val now = etagOf(head.etag) ?: return BucketLook.NOT_CHECKED
+        return if (now == kept) BucketLook.THERE else BucketLook.OTHER_SIZE
     }
 
     /**
      * The look after a move (guard 6), which is never silent: a `HEAD` of every object **whatever the state of the list**, because a definite
      * answer needs no list. No object is [BucketLook.MISSING], another length [BucketLook.OTHER_SIZE]. [BucketLook.THERE] only when the new
      * segments read whole too and the entry is still live with [expected]'s size and hash (as [look] has it). [BucketLook.NOT_CHECKED] only
-     * when no `HEAD` could be made (the network, a closed check) or when the list cannot vouch for an object of the right length. Blocking.
+     * when no `HEAD` could be made (the network, a closed check) or when the list cannot vouch for an object of the right length. The `ETag`
+     * is compared as [look] does ([tags]): another one is [BucketLook.OTHER_SIZE] whatever the list. Blocking.
      */
-    fun lookAfter(expected: Map<String, BucketCopy.Whole>): Map<String, BucketLook> {
+    fun lookAfter(expected: Map<String, BucketCopy.Whole>, tags: Map<String, String> = emptyMap()): Map<String, BucketLook> {
         if (reader.closed) return expected.mapValues { BucketLook.NOT_CHECKED }
         val listed = !spoiled && try {
             gate()
@@ -441,11 +482,11 @@ class CopyCheck internal constructor(
             false
         }
         val out = HashMap<String, BucketLook>()
-        for ((path, want) in expected) out[path] = afterAt(path, want, listed)
+        for ((path, want) in expected) out[path] = afterAt(path, want, listed, tags)
         return out
     }
 
-    private fun afterAt(path: String, want: BucketCopy.Whole, listed: Boolean): BucketLook {
+    private fun afterAt(path: String, want: BucketCopy.Whole, listed: Boolean, tags: Map<String, String>): BucketLook {
         val id = idOf(path) ?: return BucketLook.MISSING
         if (reader.gate(allowMetered = false) != null) return BucketLook.NOT_CHECKED
         val head = try {
@@ -455,6 +496,8 @@ class CopyCheck internal constructor(
         } ?: return BucketLook.MISSING
         if (head.length < 0) return BucketLook.NOT_CHECKED
         if (head.length != CloudFormat.objectLength(CloudFormat.KIND_ORIGINAL, want.size)) return BucketLook.OTHER_SIZE
+        val write = sameWrite(path, head, tags)
+        if (write != BucketLook.THERE) return write
         // The object is there with the right length: only a list read whole now says it is still this file's.
         if (!listed || (wanted != null && path !in wanted)) return BucketLook.NOT_CHECKED
         if (id in reader.lostIds) return BucketLook.MISSING
@@ -471,6 +514,9 @@ class CopyCheck internal constructor(
         internal const val OBJECT = "o/"
         private const val LIST_PAGE = 1000
         private const val TOO_LARGE = "TooLarge"
+
+        /** An `ETag` as compared here: without its quotes and a weak `W/`; null when there is none. */
+        private fun etagOf(raw: String?): String? = raw?.trim()?.removePrefix("W/")?.trim('"')?.takeIf { it.isNotEmpty() }
 
         /**
          * A [CopyCheck] of [repository] now (docs/CLOUD_DELETE.md section 11), over a read-only session of it ([Repository.checkReader], which

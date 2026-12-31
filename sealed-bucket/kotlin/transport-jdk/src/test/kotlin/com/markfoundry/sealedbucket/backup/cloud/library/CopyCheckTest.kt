@@ -32,6 +32,8 @@ import kotlinx.coroutines.cancel
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -521,6 +523,71 @@ class CopyCheckTest {
         val check = ready()
         segment(2, ea.copy(atMs = 20, sha256 = "a".repeat(64)))
         assertEquals(mapOf(path(1) to BucketLook.OTHER_SIZE), check.look(mapOf(path(1) to whole(a))))
+    }
+
+    /** Photo [n]'s object with one byte of its chunk [i] flipped: other bytes of the same length, so another ETag. */
+    private fun flipIn(n: Int, i: Long) = stored(n) { b -> b.also { it[at(i) + 10] = (it[at(i) + 10].toInt() xor 1).toByte() } }
+
+    @Test
+    fun anObjectWrittenAgainWithOtherBytesOfTheSameLengthSinceItsReadBackIsNotThere() {
+        val (a, ea) = original(1)
+        segment(1, ea)
+        val check = ready()
+        assertEquals(whole(a), check.verify(path(1), a.size.toLong()))
+        val tag = check.tagOf(path(1))
+        val md5 = MessageDigest.getInstance("MD5").digest(rig.server.objects.getValue(path(1)).bytes).joinToString("") { "%02x".format(it) }
+        assertEquals("the ETag the read-back was answered with, without its quotes", md5, tag)
+        // Between the read-back and the move: the entry as it was, the object of the same length, other bytes.
+        flipIn(1, 0)
+        val expected = mapOf(path(1) to whole(a))
+        assertEquals(mapOf(path(1) to BucketLook.OTHER_SIZE), check.look(expected))
+        // A move made later in a session of its own, with the ETag the check's caller kept: before and after.
+        val later = ready()
+        assertEquals(mapOf(path(1) to BucketLook.OTHER_SIZE), later.look(expected, mapOf(path(1) to tag!!)))
+        assertEquals(mapOf(path(1) to BucketLook.OTHER_SIZE), later.lookAfter(expected, mapOf(path(1) to "\"$tag\"")))
+        // With no ETag kept, the length alone is looked at, and the swap is not seen.
+        assertEquals(mapOf(path(1) to BucketLook.THERE), later.look(expected))
+    }
+
+    @Test
+    fun anUnchangedObjectIsThereByItsETagAndAHeadThatGivesNoneChecksNothing() {
+        val (a, ea) = original(1)
+        segment(1, ea)
+        val tag = ready().let { it.verify(path(1), a.size.toLong()); it.tagOf(path(1))!! }
+        val later = ready()
+        val expected = mapOf(path(1) to whole(a))
+        assertEquals(mapOf(path(1) to BucketLook.THERE), later.look(expected, mapOf(path(1) to "\"$tag\"")))
+        assertEquals(mapOf(path(1) to BucketLook.THERE), later.lookAfter(expected, mapOf(path(1) to tag)))
+        rig.server.readsWithoutEtag = true
+        assertEquals(mapOf(path(1) to BucketLook.NOT_CHECKED), later.look(expected, mapOf(path(1) to tag)))
+        assertEquals(mapOf(path(1) to BucketLook.NOT_CHECKED), later.lookAfter(expected, mapOf(path(1) to tag)))
+    }
+
+    @Test
+    fun aProviderThatGivesNoETagIsLookedAtByTheLengthAlone() {
+        rig.server.readsWithoutEtag = true
+        val (a, ea) = original(1)
+        segment(1, ea)
+        val check = ready()
+        assertEquals(whole(a), check.verify(path(1), a.size.toLong()))
+        assertNull(check.tagOf(path(1)))
+        flipIn(1, 0)
+        assertEquals(mapOf(path(1) to BucketLook.THERE), check.look(mapOf(path(1) to whole(a))))
+    }
+
+    @Test
+    fun anObjectWrittenAgainBetweenTheAnswersOfOneReadBackIsNotChecked() {
+        val (plain, e) = original(1, size = 3 * chunk)
+        segment(1, e)
+        val check = backed(CopyReadBack(wholeUpTo = chunk.toLong()))
+        // A middle chunk, which a spot check never reads, changes right before its last chunk is asked for: only the ETag tells.
+        val last = "bytes=${at(2)}-"
+        rig.server.onRequest = { seen -> if (seen.method == "GET" && seen.key == path(1) && seen.headers["range"]?.startsWith(last) == true) flipIn(1, 1) }
+        assertEquals(BucketCopy.NotChecked, check.verify(path(1), plain.size.toLong()))
+        assertNull(check.tagOf(path(1)))
+        rig.server.onRequest = null
+        assertEquals(whole(plain), check.verify(path(1), plain.size.toLong()))
+        assertNotNull(check.tagOf(path(1)))
     }
 
     @Test

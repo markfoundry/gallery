@@ -94,6 +94,9 @@ class FakeS3Server(
     /** When set, a `Range` header is ignored and the whole object comes back with `200` (a server that does not honour it). */
     @Volatile var ignoresRange = false
 
+    /** When set, a HEAD or a GET of an object answers no `ETag` (a provider that gives none on reads). */
+    @Volatile var readsWithoutEtag = false
+
     /** A listing that never ends: every page answers as the first one, with the same continuation token. */
     @Volatile var listGoesRound = false
 
@@ -516,14 +519,16 @@ class FakeS3Server(
                 val o = objects[key] ?: return if (r.method == "HEAD") Reply(404) else error(404, "NoSuchKey")
                 val range = if (ignoresRange) null else r.headers["range"]?.let { Regex("""bytes=(\d+)-(\d*)""").matchEntire(it) }
                 val meta = o.meta.map { it.key to it.value }
+                // A real provider answers a ranged GET with the object's own ETag too.
+                val tag = if (readsWithoutEtag) emptyList() else listOf("ETag" to etag(o.bytes))
                 if (range == null) {
-                    val headers = listOf("ETag" to etag(o.bytes), "Accept-Ranges" to "bytes") + meta
+                    val headers = tag + listOf("Accept-Ranges" to "bytes") + meta
                     return if (r.method == "HEAD") Reply(200, headers, ByteArray(0), o.bytes.size) else Reply(200, headers, o.bytes)
                 }
                 val from = range.groupValues[1].toInt() + rangeShift
                 val to = minOf(o.bytes.size - 1, (range.groupValues[2].toIntOrNull() ?: (o.bytes.size - 1)) + rangeShift)
                 if (from >= o.bytes.size) return Reply(416, listOf("Content-Range" to "bytes */${o.bytes.size}"))
-                Reply(206, listOf("Content-Range" to "bytes $from-$to/${contentRangeTotal(key) ?: (o.bytes.size + contentRangeTotalShift)}") + meta, o.bytes.copyOfRange(from, to + 1))
+                Reply(206, listOf("Content-Range" to "bytes $from-$to/${contentRangeTotal(key) ?: (o.bytes.size + contentRangeTotalShift)}") + tag + meta, o.bytes.copyOfRange(from, to + 1))
             }
             else -> error(400, "InvalidRequest", "not supported by the fake")
         }

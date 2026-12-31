@@ -11,7 +11,7 @@ designed from facts. It is not that design.
   override is listed where it is the package's). A constructor row is one a host can call; a property row of a class with a
   constructor list is one of its `val`/`var` parameters, and a property row shows its type only. A string in a signature reads `"..."`.
 
-1300 declarations a host may call (1273 in `kotlin/core`, 27 in `kotlin/transport-jdk`); 394 held back.
+1301 declarations a host may call (1274 in `kotlin/core`, 27 in `kotlin/transport-jdk`); 396 held back.
 
 ## What a host may call
 
@@ -729,8 +729,9 @@ designed from facts. It is not that design.
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/library/CopyCheck.kt` | `CopyCheck.targetId` | val | `String` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/library/CopyCheck.kt` | `CopyCheck.stamp` | val | `String` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/library/CopyCheck.kt` | `CopyCheck.verify` | fun | `fun verify(objectPath: String, size: Long, stop: () -> Boolean = { false }): BucketCopy` |
-| `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/library/CopyCheck.kt` | `CopyCheck.look` | fun | `fun look(expected: Map<String, BucketCopy.Whole>): Map<String, BucketLook>` |
-| `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/library/CopyCheck.kt` | `CopyCheck.lookAfter` | fun | `fun lookAfter(expected: Map<String, BucketCopy.Whole>): Map<String, BucketLook>` |
+| `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/library/CopyCheck.kt` | `CopyCheck.tagOf` | fun | `fun tagOf(objectPath: String): String?` |
+| `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/library/CopyCheck.kt` | `CopyCheck.look` | fun | `fun look(expected: Map<String, BucketCopy.Whole>, tags: Map<String, String> = emptyMap()): Map<String, BucketLook>` |
+| `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/library/CopyCheck.kt` | `CopyCheck.lookAfter` | fun | `fun lookAfter(expected: Map<String, BucketCopy.Whole>, tags: Map<String, String> = emptyMap()): Map<String, BucketLook>` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/library/CopyCheck.kt` | `CopyCheck.close` | fun | `fun close()` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/library/CopyCheck.kt` | `CopyCheck.of` | fun | `fun of(repository: Repository, scope: CoroutineScope, link: () -> Link, wanted: Collection<String>? = null, log: CoreLog = CoreLog.None, readBack: CopyReadBa...` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/library/CopyCheck.kt` | `CopyCheck.refusalOf` | fun | `fun refusalOf(repository: Repository, scope: CoroutineScope, link: () -> Link, log: CoreLog = CoreLog.None): Open.Cannot?` |
@@ -1392,10 +1393,11 @@ designed from facts. It is not that design.
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/CloudFormat.kt` | `CloudSeal.seal` | fun | `fun seal(ikm: ByteArray, kind: Int, id: ByteArray, plain: ByteArray): ByteArray` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/CloudFormat.kt` | `CloudSeal.open` | fun | `fun open(ikm: ByteArray, kind: Int, id: ByteArray, bytes: ByteArray): ByteArray` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/CloudFormat.kt` | `RangedAnswer` | class | `class RangedAnswer(...)` |
-| `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/CloudFormat.kt` | `RangedAnswer()` | constructor | `RangedAnswer(val status: Int, val contentRange: String?, val bytes: ByteArray)` |
+| `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/CloudFormat.kt` | `RangedAnswer()` | constructor | `RangedAnswer(val status: Int, val contentRange: String?, val bytes: ByteArray, val etag: String? = null)` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/CloudFormat.kt` | `RangedAnswer.status` | val | `Int` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/CloudFormat.kt` | `RangedAnswer.contentRange` | val | `String?` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/CloudFormat.kt` | `RangedAnswer.bytes` | val | `ByteArray` |
+| `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/CloudFormat.kt` | `RangedAnswer.etag` | val | `String?` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/CloudFormat.kt` | `contentRangeIs` | fun | `fun contentRangeIs(header: String?, from: Long, to: Long, total: Long): Boolean` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/CloudFormat.kt` | `contentRangeStarts` | fun | `fun contentRangeStarts(header: String?, count: Int, total: Long? = null): Boolean` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/CloudIndex.kt` | `IndexRead` | class | `class IndexRead(...)` |
@@ -1456,9 +1458,10 @@ designed from facts. It is not that design.
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/S3Client.kt` | `S3Object.key` | val | `String` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/S3Client.kt` | `S3Object.size` | val | `Long` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/S3Client.kt` | `S3Head` | class | `class S3Head(...)` |
-| `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/S3Client.kt` | `S3Head()` | constructor | `S3Head(val length: Long, val tag: String?)` |
+| `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/S3Client.kt` | `S3Head()` | constructor | `S3Head(val length: Long, val tag: String?, val etag: String? = null)` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/S3Client.kt` | `S3Head.length` | val | `Long` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/S3Client.kt` | `S3Head.tag` | val | `String?` |
+| `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/S3Client.kt` | `S3Head.etag` | val | `String?` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/S3Client.kt` | `S3Upload` | class | `class S3Upload(...)` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/S3Client.kt` | `S3Upload()` | constructor | `S3Upload(val key: String, val uploadId: String, val initiatedMs: Long)` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/S3Client.kt` | `S3Upload.key` | val | `String` |
