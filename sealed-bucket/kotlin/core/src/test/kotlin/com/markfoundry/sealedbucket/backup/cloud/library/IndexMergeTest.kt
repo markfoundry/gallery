@@ -26,6 +26,74 @@ class IndexMergeTest {
 
     private fun ids(rows: LibraryRows) = (0 until rows.size).map { rows.id(it) }
 
+    /** A bucket whose segments are given as their lines, so a test can put a format 2 line beside the entries. */
+    private fun lines(vararg segs: Pair<Int, List<String>>, replaces: Map<Int, List<Int>> = emptyMap()): Plains = Plains(
+        segs.withIndex().associate { (i, s) ->
+            val header = """{"seg":1,"seq":${s.first},"replaces":${replaces[s.first].orEmpty()}}"""
+            LibraryKit.name(i + 1) to (listOf(header) + s.second).joinToString("\n").toByteArray()
+        },
+    )
+
+    private fun del(n: Int, at: Long, pa: Long = at) = """{"v":2,"k":"del","id":"${LibraryKit.id(n)}","at":$at,"pa":$pa}"""
+
+    @Test
+    fun anIdALaterTombstoneDecidesIsNoRowNoCopyAndNoHolderWhateverSegmentHoldsTheTombstone() {
+        val bytes = LibraryKit.sha("the same bytes")
+        // 1 and 2 are one file written twice (2 shows, 1 is its older copy); 3 is another photo.
+        val a1 = e(1, name = "A.jpg", mod = 5, at = 10, sha = bytes).copy(size = 777)
+        val a2 = e(2, name = "A.jpg", mod = 30, at = 11, sha = bytes).copy(size = 777)
+        val other = e(3, at = 12)
+        val plain = lines(1 to listOf(a1, a2, other).map { it.toJson() })
+        assertEquals(2, plain.merge().rows.size)
+        // The tombstone of the row shown is listed before the entries' segment as well as after it: the order of reading decides nothing.
+        for (first in listOf(true, false)) {
+            val entries = 1 to listOf(a1, a2, other).map { it.toJson() }
+            val tomb = 2 to listOf(del(2, at = 12))
+            val built = (if (first) lines(tomb, entries) else lines(entries, tomb)).merge()
+            assertEquals(setOf(LibraryKit.id(2)), built.deleted)
+            assertEquals("the older copy is the row now, the deleted write is neither a row nor a copy", listOf(0, 0), listOf(a1, other).map { built.rows.olderCount(built.rows.indexOf(it.id)) })
+            assertEquals(-1, built.rows.indexOf(a2.id))
+            assertEquals(setOf(a1.id, other.id), built.rows.everyWhere().map { it.id }.toSet())
+            assertEquals("its bytes are not counted either", 2, built.rows.entryCount)
+            assertEquals("a tombstone is neither damage nor a line this reader skips", 0, built.stats.badLines + built.stats.newer)
+        }
+    }
+
+    @Test
+    fun aTieGoesToTheEntryAndARebuiltEntryLaterThanTheTombstoneKeepsTheItem() {
+        val full = e(1, at = 10)
+        val rebuilt = e(1, name = "IMG_", sha = null, at = 20, rebuilt = true)
+        // Equal to the entry's `at`: live. Later than the full entry and earlier than the rebuilt one: live, with the full entry shown.
+        assertEquals(1, lines(1 to listOf(full.toJson(), del(1, at = 10))).merge().rows.size)
+        val kept = lines(1 to listOf(full.toJson(), rebuilt.toJson(), del(1, at = 15))).merge()
+        assertEquals(emptySet<String>(), kept.deleted)
+        assertEquals(1, kept.rows.size)
+        // One past the latest of every entry: deleted.
+        assertEquals(0, lines(1 to listOf(full.toJson(), rebuilt.toJson(), del(1, at = 21))).merge().rows.size)
+    }
+
+    @Test
+    fun aDamagedTombstoneAndOneInAReplacedSegmentDeleteNothingAndALineOfALaterKindIsCounted() {
+        val a = e(1, at = 10)
+        val damaged = lines(1 to listOf(a.toJson(), del(1, at = 50, pa = 49), """{"v":2,"k":"later","id":"${a.id}"}""", """{"v":3}""")).merge()
+        assertEquals(1, damaged.rows.size)
+        assertEquals(1, damaged.stats.badLines)
+        assertEquals(1, damaged.stats.damagedTombstones)
+        assertEquals(2, damaged.stats.newer)
+        val replaced = lines(1 to listOf(a.toJson()), 2 to listOf(del(1, at = 50)), 3 to listOf(e(2).toJson()), replaces = mapOf(3 to listOf(2))).merge()
+        assertEquals("the tombstone's segment is not read", 2, replaced.rows.size)
+        assertEquals(emptySet<String>(), replaced.deleted)
+    }
+
+    @Test
+    fun anEntryMadeFromAnObjectsOwnRecordNeverBringsADeletedIdBack() {
+        val a = e(1, at = 10)
+        val plain = lines(1 to listOf(a.toJson(), e(2).toJson(), del(1, at = 50)))
+        val record = e(1, name = "IMG_", sha = null, at = 60, rebuilt = true)
+        val built = IndexMerge.build(plain.byName.keys.sorted(), { plain.byName[it] }, 0, emptySet(), { false }, extra = listOf(record, e(3, sha = null, rebuilt = true)))
+        assertEquals(setOf(LibraryKit.id(2), LibraryKit.id(3)), built.rows.everyWhere().map { it.id }.toSet())
+    }
+
     @Test
     fun rowsAreNewestFirstWithNoDateLastAndTheIdBreaksATie() {
         val b = bucket(seg(1, e(1, taken = 50), e(2, taken = 0), e(3, taken = 90), e(4, taken = 50), e(5, taken = 0), e(6, taken = -7)))

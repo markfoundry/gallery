@@ -159,6 +159,12 @@ class WebFixturesTest {
             for (file in files) entries.put(json(file[0]).put("older", JSONArray(file.drop(1).map(::json))))
             check(built.rows.everyWhere().map { it.id }.toSet() == merged.keys) { "the app's rows and their copies are the merged entries" }
             val s = built.stats
+            // The file pins **version 1's** count of bad lines (its own parser's, over the segments read); the app reads by format 2 rules, where the
+            // `v` 2 line with no kind is damage too: that count is the one `vectors/lines2/repo-format2.json` holds.
+            val replacedSeqs = parsed.flatMap { (_, seg) -> seg.replaces.filter { it != seg.seq } }.toSet()
+            val badLinesV1 = parsed.filter { it.second.seq !in replacedSeqs }.sumOf { it.second.malformed }
+            val format2 = JSONObject(java.io.File("../../vectors/lines2/repo-format2.json").readText()).getJSONObject("stats").getInt("badLines")
+            check(s.badLines == format2) { "the app's reader counts ${s.badLines} bad lines in vectors/repo, repo-format2.json says $format2" }
             val block = CloudEntry.fromJson(Utf8.strict(CloudFormat.openMeta(master, originalId, original))!!)!!
             val ranges = JSONArray()
             for ((a, b) in listOf(0L to 99L, 1_048_000L to 1_049_000L, 1_048_576L to 1_048_576L, 2_000_000L to plain.size - 1L, 0L to plain.size - 1L)) {
@@ -175,7 +181,7 @@ class WebFixturesTest {
                 .put("thumbnail", JSONObject().put("id", e1.id).put("size", thumbPlain.size).put("sha256", sha256Hex(thumbPlain)))
                 .put("segments", JSONArray(parsed.map { (name, seg) -> JSONObject().put("name", name).put("seq", seg.seq).put("entries", seg.entries.size).put("badLines", seg.malformed) }))
                 .put("entries", entries)
-                .put("stats", JSONObject().put("segments", s.segments).put("unreadable", s.unreadable).put("gaps", s.gaps).put("maxSeq", s.maxSeq).put("duplicateSeqs", s.duplicateSeqs).put("strays", s.strays).put("badLines", s.badLines))
+                .put("stats", JSONObject().put("segments", s.segments).put("unreadable", s.unreadable).put("gaps", s.gaps).put("maxSeq", s.maxSeq).put("duplicateSeqs", s.duplicateSeqs).put("strays", s.strays).put("badLines", badLinesV1))
                 .put("idCheck", JSONObject().put("source", source).put("size", plain.size).put("modifiedMs", mod).put("id", e1.id))
         }
     }

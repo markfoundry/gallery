@@ -359,7 +359,8 @@ class LibraryIndex(
                     val o = page.objects[k]
                     val name = o.key.removePrefix(O)
                     // A stray (no id for a name) and an object too short to be an original are not files of ours: left alone, as the backup's check leaves them.
-                    if (PackedRows.parseId(name, raw) == null || o.size < CloudChunks.HEAD || last.built.rows.holds(raw)) continue
+                    // Nor is an object of an id deleted from the backup "unnamed": a tombstone names it, and it is never shown again from its own record.
+                    if (PackedRows.parseId(name, raw) == null || o.size < CloudChunks.HEAD || last.built.rows.holds(raw) || name in last.built.deleted) continue
                     if (unnamed.size < MAX_UNLISTED) unnamed += name to o.size else uncounted++
                 }
                 token = page.next
