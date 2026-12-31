@@ -361,8 +361,8 @@ only by a run that has the foreground: a press of "Back up now", or an automatic
 | Back up page, after a slice that copied nothing | "The backup stopped going on by itself: its last turn in the background copied nothing. Tap Back up now." | 3a |
 | Back up page, after a Stop | "You stopped the backup, so it does not start by itself for a day. Tap Back up now, or turn the automatic backup off and on, to start it again." | 3 |
 | Notification, large files | "N large files are waiting for Back up now" (singular: "1 large file is waiting for Back up now") / "They are too big for a backup in the background. Open Back up photos and tap Back up now." | 3a |
-| Notification, a selection that needs the app (id 4133) | "N selected files need the app open to back up" (singular: "1 selected file needs the app open to back up") / "Too big for a backup in the background. Open Back up photos, tap Back up and keep the app open." | 11 |
-| Back up page, the selection's card when its work was ended | "N selected items are too big for a backup in the background. Tap Back up and keep the app open until it is done." (singular: "1 selected item is ...") Button: "Back up" | 11 |
+| Notification, a selection that needs the app (id 4133) | "N selected files need the app open to back up" (singular: "1 selected file needs the app open to back up") / "They could not finish in a backup in the background. Open Back up photos, tap Back up and keep the app open." | 11 |
+| Back up page, the selection's card when its work was ended | "N selected items are not backed up yet: a backup in the background could not finish. Tap Back up and keep the app open until it is done." (singular: "1 selected item is ...") Button: "Back up" | 11 |
 | Back up page, banner when no notice could say it | "Automatic backup is on: <app> backs up to your bucket by itself while the phone charges on Wi-Fi. The switch "Back up automatically while charging on Wi-Fi" below turns it off." Button: "OK" | 3 |
 | PRIVACY.md, the privacy policy, the site's privacy page, the Play declaration | the "When" passages now say that a backup to a bucket starts by itself while charging on an unmetered network, on from setup, with the switch's name | 3 |
 | Notification, once, older setups | "Automatic backup is on" / "<app> now backs up to your bucket by itself while the phone charges on Wi-Fi. You can turn this off in Back up photos." | 3 |
@@ -414,8 +414,8 @@ only by a run that has the foreground: a press of "Back up now", or an automatic
 11. **A Stop pressed while only a selection was queued or running** holds the selection (its card), not the automatic backup of the
     library. A Stop that met the library's work, a transfer job, or nothing at all holds the automatic backup for a day as before, and
     the page says so. A Stop from Android's list of running apps follows the same rule by the run it ended.
-12. **A selected file too big for the background waits for the app to be open** (section 11): its work ends after two cuts and a notice
-    says so. With "Only while charging" on it needs the charger too, as "Back up now" does. Sending a selection as a transfer job on
+12. **A selected file that cannot finish in the background waits for the app to be open** (section 11): its work ends after two cuts
+    and a notice says so. A queued selection goes before the automatic backup, and waits only for a run over the library that is going. With "Only while charging" on it needs the charger too, as "Back up now" does. Sending a selection as a transfer job on
     Android 14 and newer (no ten-minute slices) is the better answer and is not built.
 
 ## 11. "Back up selected" in this runner (the merge, `BackupWorker.kt`)
@@ -498,17 +498,38 @@ fake slice clock):
 - The run counts cuts for a selection as for every run, and sends its big files alone, after the small ones.
 - A file with two counted cuts is not handed to the engine by a run in the background (`SelectedRun.notGiven`: it stays waiting in the
   set, it has not failed). When nothing of the set may be taken, or a slice copied nothing and counted no cut, or the run went through
-  what it took and files were left out, **the work ends**: nothing is queued again, `BackupWatchState.selectedParkedAtMs` is written,
-  and a notice of its own says "N selected files need the app open to back up" / "Too big for a backup in the background. Open Back up
-  photos, tap Back up and keep the app open." The card says "N selected items are too big for a backup in the background. Tap Back up
-  and keep the app open until it is done." A 2 GB video costs two slices (3 GB at 20 Mbit/s), once.
+  what it took and files were left out, **the work ends**: nothing is queued again, the kind of work is marked in
+  `BackupWatchState.selectedParked`, and a notice of its own says "N selected files need the app open to back up" / "They could not
+  finish in a backup in the background. Open Back up photos, tap Back up and keep the app open." The card says "N selected items are
+  not backed up yet: a backup in the background could not finish. Tap Back up and keep the app open until it is done." The words name
+  no cause: it can be a file too big for ten minutes, a line that stalled, or a slice that only met files the bucket had. A 2 GB video
+  costs two slices (3 GB at 20 Mbit/s), once.
 - Opening the app queues the set again (`SelectedQueue.onAppOpened`, as for any set without work), and so does Back up on the card. A
-  run that gets the foreground takes every file and clears the mark and the notice. One that starts in the background again ends at
-  once and sends nothing.
-- It never writes the library's hold (`noProgressAtMs`), and a selection that only **waits** no longer keeps the automatic backup from
-  starting (`BackupScheduler.holdsAutomatic`: the library's own work, a transfer job, or a selection that is running now).
+  run that gets the foreground takes every file. One that starts in the background again ends at once: that is decided **before the
+  bucket is asked anything** (the foreground is asked for first, and without it no cloud session is opened).
+- **The mark is kept per kind of work** (the requests that wait for Wi-Fi, those that may use mobile data) and goes, with the notice
+  once no kind is marked, when that kind runs with the foreground, finishes or has nothing waiting, on Stop, and on "Remove from list"
+  (`SelectedPark.clear`). So a later, unrelated selection's card does not say it.
+- It never writes the library's hold (`noProgressAtMs`).
+- **Who goes first.** A selection's work that is queued or blocked keeps the automatic backup of the library from starting
+  (`BackupScheduler.activeNow` counts it, as before this branch): between two slices a selection is only queued, and an automatic
+  start in that gap would take the one run at a time and leave the user's own request behind the whole library. A parked selection has
+  no work, so it holds nothing. The other way round, a selection **yields only to a run over the library that is going**: its work is
+  run again while that run goes, and when the run leaves, the selection's work is queued afresh (`BackupScheduler.nudgeSelection`,
+  `waitsOutBackOff`), so it goes next and at once instead of at the end of a back-off that grew with every wait. With battery use
+  Unrestricted a run over the library can go for six hours: the selection then waits that long, once.
+- A Stop in Android's list of running apps is not asked for again: the stopped work is taken out (`SliceEnd.afterStop` gives DONE for
+  it, for every kind of run), and work that still comes for a set the user stopped does nothing (`SelectedRun.stopped`) until Back up
+  on its card.
 - `SelectedBackups.await` does not return for such a request until a run with the app open has taken it. "Move to cloud" must bound
   its wait, as the function's own note says.
+
+**A limit that stays.** Only Android's time limit counts a cut. A slice that Android ends for another reason (the app's standby
+bucket or quota, Doze, the network or the charger going) is run again by WorkManager, and a big file in flight starts again from its
+first byte each time. Nothing bounds that but WorkManager's back-off: 30 seconds times the start count, so about 5 minutes after ten
+such stops and at most 5 hours. On a line of 20 Mbit/s a 1 GB video (400 seconds alone) is sent again in full at each stop that comes
+before it ends. Counting such a stop as a cut would leave a file out for a week because the Wi-Fi dropped twice, so it is not done;
+resumable uploads (section 7) are the answer.
 
 **Left as it is, for the owner.** "Back up" on a selection does **not** end the day's hold of a Stop for the automatic backup:
 choosing three photos is not asking for the whole library again. "Back up now" still does. The rest is in section 10 (points 11, 12).
@@ -531,7 +552,9 @@ They catch a removed call; they do not prove the call does what it says. Listed 
 | `BackupPageTextTest`, `BackupStatusTest`, `BackupAlertsTest` | the banners' wiring, `partial` on the overview, the channel's importance, the one-time notice's two call sites | the words and rules are called directly |
 
 Named one by one, the tests of this branch that read source and nothing else: `SelectedParkTest.theRunEndsTheWorkSaysSoAndNeverHoldsTheAutomaticBackup`
-(where the run parks a selection; the rule and the slices are run in the same class), the pins of `stop` reading what it meets, `BigFilesTest.theRunTakesTheSameThreeSteps` (except its
+(where the run parks a selection; the rule and the slices are run in the same class), `aSetThatCouldOnlyParkAgainIsDecidedBeforeTheBucketIsAskedAnything`,
+`stopIsTakenOffTheMainThreadByEveryCaller`, the call sites of `nudgeSelection`, `selectionRunning` and `activeSelected` (their rules
+are pure and run: `waitsOutBackOff`, `selectionRuns`, `activeSelected`), `BigFilesTest.theRunTakesTheSameThreeSteps` (except its
 last lines, which call the run log), `CloudAutoLookTest.stopStartAndTheSystemsOwnStopAllGoThroughTheSameMemory` (the job's `onStopJob`
 and the worker's stop reason are covered by nothing else), `CloudAutoWorkTest`'s wiring tests, `BackupAlertsTest` (where the one-time
 notice is posted, `canShow`, the channel's importance, the notice id at the call site), `BackupJobsTest` (`keepsAsking`),
