@@ -99,6 +99,36 @@ class Repository internal constructor(
         }
     }
 
+    /**
+     * What the requests saved on this device ask of this place and no run has settled yet, **read only**: [leaving], the ids of every request to delete
+     * or to erase now (until a run settles one, the list in the bucket may still call its item live); [comingBack], the ids of every put back.
+     */
+    class Waiting(val leaving: Set<String>, val comingBack: Set<String>)
+
+    /**
+     * [Waiting], read from the saved queue of this key and place, or null when nothing could start from what is saved (it is then not known). **It
+     * writes nothing, opens no door and can cause no delete**: a host asks it before it vouches for a copy in the bucket (Free up space), because an
+     * item with a delete that waits is hidden, and later erased, by the next run, whatever the bucket says of it now.
+     */
+    fun waiting(): Waiting? {
+        val to = destination()
+        val saved = load() ?: return null
+        return try {
+            if (why(to, saved) != null) return null
+            val keys = CloudKeys(saved.master)
+            try {
+                val targetId = checkNotNull(to).targetId
+                val rows = RemovalQueue(File(host.keep, RepoFiles.removalQueue(targetId)), keys, keys.stamp(targetId)).rows()
+                val (back, away) = rows.partition { it.action == RemovalAction.PUT_BACK }
+                Waiting(away.flatMapTo(LinkedHashSet()) { r -> r.items.map { it.id } }, back.flatMapTo(LinkedHashSet()) { r -> r.items.map { it.id } })
+            } finally {
+                keys.wipe()
+            }
+        } finally {
+            saved.wipe()
+        }
+    }
+
     // The restore to the phone.
 
     /**
