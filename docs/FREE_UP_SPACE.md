@@ -368,7 +368,9 @@ too, with what the batches before it moved and the move's id (round 7: it gave a
 Open Trash and no Put them back though those photos were in Trash); the batch that could not be written and the rest are
 counted as not moved. The Trash
 screen's own Restore and Empty go through `ActionEngine`, which asks in turns of 2,000 (`ActionEngine.MAX_URIS`) for a Restore
-or a permanent delete bigger than that, counts what really left the Trash after each answer, stops at the first turn that did
+or a permanent delete bigger than that (since 12-31 also for a Trash or Favourites change bigger than that, which Android 16
+refuses as one request; the Vault asks for its originals in requests of at most 2,000 itself), counts what really changed
+in the library after each answer, stops at the first turn that did
 not all happen and says how far it got ("Restored 2,000 of 4,500 items", "Deleted ..."); up to 2,000 it is one request, as
 before. A permanent delete in turns reads the Trash again before each turn (round 4), and a direct one (media management)
 before each chunk of 50 (round 5; it read the Trash once at the start). The direct delete itself deletes a row only while it

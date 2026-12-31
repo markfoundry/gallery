@@ -36,6 +36,8 @@ object VaultCopy {
     const val BIOMETRIC_CHANGED = "Fingerprints changed on this phone. Enter your PIN to turn fingerprint unlock back on."
     const val DAMAGED_FILE = "This file is damaged or is not a Vault export"
     const val DAMAGED_ITEM = "This item is damaged and cannot be opened."
+    /** The viewer could not draw or play an item whose stored file is fine: never a reason to delete it. */
+    const val CANNOT_SHOW_ITEM = "Cannot show this item here."
     const val TRASH_NOTE = "The originals are in Trash for 30 days. Empty Trash to remove them from this phone sooner."
 
     fun pinProblem(p: PinRules.Problem): String = when (p) {

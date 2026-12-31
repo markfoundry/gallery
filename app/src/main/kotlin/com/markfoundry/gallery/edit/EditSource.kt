@@ -4,6 +4,7 @@ import android.content.ContentResolver
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.BitmapRegionDecoder
+import android.graphics.ColorSpace
 import android.graphics.ImageDecoder
 import android.graphics.Rect
 import android.net.Uri
@@ -29,6 +30,13 @@ class EditPreview(
 object EditSource {
     private val regionMimes = setOf("image/jpeg", "image/jpg", "image/png", "image/webp")
 
+    /**
+     * Every decode is asked for sRGB. The editor works on sRGB pixels and the saved file carries no colour profile, which
+     * readers take as sRGB; `Bitmap.getPixels` already converts to it, and this makes a wide-gamut photo (Display P3)
+     * come out of the decoder converted too, so the edit is never the source's numbers under the wrong profile.
+     */
+    private val SRGB = ColorSpace.get(ColorSpace.Named.SRGB)
+
     /** Rows per decoded band for the export: bands of about 4 MP (16 MB) whatever the width. */
     private const val BAND_PIXELS = 4_000_000
 
@@ -47,6 +55,7 @@ object EditSource {
                     val opts = BitmapFactory.Options().apply {
                         inSampleSize = sample
                         inPreferredConfig = Bitmap.Config.ARGB_8888
+                        inPreferredColorSpace = SRGB
                     }
                     val bitmap = dec.decodeRegion(Rect(0, 0, dec.width, dec.height), opts)
                     if (bitmap != null) return preview(frame, bitmap, maxSide, features)
@@ -62,6 +71,7 @@ object EditSource {
             val (w, h) = Resample.fit(info.size.width, info.size.height, maxSide)
             d.setTargetSize(w, h)
             d.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
+            d.setTargetColorSpace(SRGB)
         }
         // The frame must have the decoded picture's shape (ImageDecoder returns upright pixels).
         if ((bitmap.width > bitmap.height) != (full.width > full.height) && bitmap.width != bitmap.height) {
@@ -94,7 +104,10 @@ object EditSource {
                     try {
                         val rows = (BAND_PIXELS / dec.width).coerceIn(16, dec.height)
                         val buf = IntArray(dec.width * rows)
-                        val opts = BitmapFactory.Options().apply { inPreferredConfig = Bitmap.Config.ARGB_8888 }
+                        val opts = BitmapFactory.Options().apply {
+                            inPreferredConfig = Bitmap.Config.ARGB_8888
+                            inPreferredColorSpace = SRGB
+                        }
                         var y = 0
                         while (y < dec.height) {
                             val n = minOf(rows, dec.height - y)
@@ -118,6 +131,7 @@ object EditSource {
         val bitmap = ImageDecoder.decodeBitmap(ImageDecoder.createSource(resolver, uri)) { d, info, _ ->
             DecodeBudget.check(info.size.width, info.size.height, wholeBudget)
             d.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
+            d.setTargetColorSpace(SRGB)
         }
         try {
             val spill = SpillRaster.create(file, bitmap.width, bitmap.height, ::reserveOnDisk)

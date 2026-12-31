@@ -101,18 +101,12 @@ fun showVaultBiometricPrompt(
     onResult: (BiometricOutcome) -> Unit,
 ): CancellationSignal {
     val executor = activity.mainExecutor
-    val prompt = BiometricPrompt.Builder(activity)
-        .setTitle(title)
-        .setAllowedAuthenticators(BiometricManager.Authenticators.BIOMETRIC_STRONG)
-        .setConfirmationRequired(false)
-        .setNegativeButton(negative, executor) { _, _ -> onResult(BiometricOutcome.UsePin) }
-        .build()
     val cancel = CancellationSignal()
     // Without USE_BIOMETRIC the system refuses; that reads as an error, and the PIN stays the way in.
     val callback = object : BiometricPrompt.AuthenticationCallback() {
         override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
             val c = result.cryptoObject?.cipher
-            onResult(if (c != null) BiometricOutcome.Success(c) else BiometricOutcome.Error(-1, "no cipher"))
+            onResult(if (c != null) BiometricOutcome.Success(c) else BiometricOutcome.Error(-1, PROMPT_FAILED))
         }
 
         override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
@@ -121,9 +115,19 @@ fun showVaultBiometricPrompt(
         }
     }
     try {
-        prompt.authenticate(BiometricPrompt.CryptoObject(cipher), cancel, executor, callback)
-    } catch (e: SecurityException) {
-        onResult(BiometricOutcome.Error(-1, e.message ?: "biometric not allowed"))
+        BiometricPrompt.Builder(activity)
+            .setTitle(title)
+            .setAllowedAuthenticators(BiometricManager.Authenticators.BIOMETRIC_STRONG)
+            .setConfirmationRequired(false)
+            .setNegativeButton(negative, executor) { _, _ -> onResult(BiometricOutcome.UsePin) }
+            .build()
+            .authenticate(BiometricPrompt.CryptoObject(cipher), cancel, executor, callback)
+    } catch (_: RuntimeException) {
+        // Not allowed, a screen that is going away, a biometric service that refuses: said in plain words, never a crash.
+        onResult(BiometricOutcome.Error(-1, PROMPT_FAILED))
     }
     return cancel
 }
+
+/** Shown when the prompt could not open or gave nothing back. */
+private const val PROMPT_FAILED = "Fingerprint unlock is not available right now. Enter your PIN."

@@ -31,6 +31,18 @@ class SingleSettleTest {
         }
     }
 
+    @Test
+    fun aJpgWhoseRowCouldNotBeReadStaysUndecided() {
+        val port = object : SingleSettle.Port by FakePort(mapOf(2L to true)) {
+            override fun inTrash(sourceId: Long): Boolean? = if (sourceId == 1L) throw IllegalStateException("provider restarting") else true
+        }
+        val out = SingleSettle.settle(listOf(entry(1), entry(2)), answered = true, port)
+        // Not "gone" (which would end it as trashed) and not "declined" (which would move its stores back).
+        assertEquals(listOf(1L), out.pending.map { it.sourceId })
+        assertEquals(listOf(2L), out.trashed.map { it.sourceId })
+        assertTrue(out.declined.isEmpty())
+    }
+
     // --- the wait for the system's dialog
 
     @Test

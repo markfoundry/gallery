@@ -75,6 +75,9 @@ internal sealed interface SaveResult {
     /** "Restore original" put the bytes from before the last replace back; [all]: later changes chained onto it went too. */
     class Restored(val all: Boolean = false) : SaveResult
 
+    /** A replace or restore ended in an error nothing expected: the photo is checked and put right when the app next starts. */
+    data object Unfinished : SaveResult
+
     companion object {
         /** What a failed save tells the user: out of memory and the decode budget are "too large", the rest "failed". */
         fun of(error: Throwable): SaveResult = when {
@@ -131,6 +134,18 @@ internal enum class EditorBack {
  * comes WITHOUT a dispatcher: `withContext(NonCancellable + Dispatchers.IO)` changes the dispatcher, and switching back from a cancelled
  * coroutine throws on the way, so [clearSaving] would never run (the same trap as `ActionEngine.finish`).
  */
+/**
+ * How a replace that wrote the original ends. Keeping the date in Photos ([keepDate], for a photo dated only by its file's last
+ * change) is best effort: the photo is already written, so a date store that cannot be written (a full disk) is logged and the
+ * replace still ends as replaced, never as a crash.
+ */
+internal fun replacedResult(item: MediaItem, undoable: Boolean, keepDate: (Long) -> Unit): SaveResult {
+    ReplaceRules.keepDate(item)?.let { ms ->
+        runCatching { keepDate(ms) }.onFailure { Log.w("EditorSession", "replacedResult: could not keep the date", it) }
+    }
+    return SaveResult.Replaced(item, undoable)
+}
+
 internal suspend fun finishReplace(io: CoroutineDispatcher = Dispatchers.IO, deleteRender: () -> Unit, clearSaving: () -> Unit) {
     withContext(NonCancellable) {
         withContext(io) { deleteRender() }
@@ -246,6 +261,12 @@ internal class EditorSession(handle: SavedStateHandle) : ViewModel() {
             } catch (e: OutOfMemoryError) {
                 Log.w(TAG, "EditorSession.save: out of memory for ${item.id}", e)
                 SaveResult.of(e)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                // This scope has no handler: anything else would end the app instead of saying the save failed.
+                Log.w(TAG, "EditorSession.save: failed", e)
+                SaveResult.Failed
             } finally {
                 saving = null
             }
@@ -269,9 +290,8 @@ internal class EditorSession(handle: SavedStateHandle) : ViewModel() {
                 rendered = r
                 saving = RENDER_SHARE
                 when (val out = writes.replace(item, r.file)) {
-                    is ReplaceOutcome.Replaced -> {
-                        ReplaceRules.keepDate(item)?.let { ms -> DateOverrideStore.get(app).set(listOf(item to ms), estimated = setOf(item.id)) }
-                        SaveResult.Replaced(item, out.undoable)
+                    is ReplaceOutcome.Replaced -> replacedResult(item, out.undoable) { ms ->
+                        DateOverrideStore.get(app).set(listOf(item to ms), estimated = setOf(item.id))
                     }
                     ReplaceOutcome.Declined, ReplaceOutcome.NeedsAccess -> SaveResult.Declined
                     is ReplaceOutcome.Failed -> SaveResult.ReplaceFailed(out.problem)
@@ -282,6 +302,12 @@ internal class EditorSession(handle: SavedStateHandle) : ViewModel() {
             } catch (e: OutOfMemoryError) {
                 Log.w(TAG, "EditorSession.replace: out of memory for ${item.id}", e)
                 SaveResult.of(e)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w(TAG, "EditorSession.replace: failed (rendered=${rendered != null})", e)
+                // Before the write nothing was touched; after it the write's own note puts the photo right at the next start.
+                if (rendered == null) SaveResult.Failed else SaveResult.Unfinished
             } finally {
                 finishReplace(deleteRender = { rendered?.dir?.deleteRecursively() }, clearSaving = { saving = null })
             }
@@ -299,6 +325,11 @@ internal class EditorSession(handle: SavedStateHandle) : ViewModel() {
                     ReplaceOutcome.Declined, ReplaceOutcome.NeedsAccess -> SaveResult.Declined
                     is ReplaceOutcome.Failed -> SaveResult.ReplaceFailed(out.problem, restoring = true)
                 }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w(TAG, "EditorSession.restore: failed", e)
+                SaveResult.Unfinished
             } finally {
                 saving = null
             }

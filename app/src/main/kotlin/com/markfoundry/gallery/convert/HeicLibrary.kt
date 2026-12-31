@@ -11,6 +11,7 @@ import com.markfoundry.gallery.log.Log
 import com.markfoundry.gallery.actions.LibraryCopies
 import java.io.File
 import java.io.FileOutputStream
+import java.io.IOException
 
 /**
  * The converter's writes to MediaStore (plan g, step 3, and Undo): the HEIC goes in as a hidden row next to its JPG,
@@ -124,15 +125,20 @@ class HeicLibrary(context: Context) {
     /** True while the row is there, trashed or pending included. */
     fun exists(id: Long): Boolean = state(id) != null
 
-    /** IS_TRASHED of the row, or null when there is no such row. */
-    fun state(id: Long): Boolean? {
+    /** IS_TRASHED of the row, or null when there is no such row (and also when the library could not be read: see [stateOrThrow]). */
+    fun state(id: Long): Boolean? = runCatching { stateOrThrow(id) }.getOrNull()
+
+    /**
+     * [state] for a caller that writes "in Trash or gone" down for good: a library that could not be read for a moment (the
+     * provider restarting, access just narrowed) throws here instead of looking like a row that is gone.
+     */
+    fun stateOrThrow(id: Long): Boolean? {
         val args = Bundle().apply {
             putInt(MediaStore.QUERY_ARG_MATCH_PENDING, MediaStore.MATCH_INCLUDE)
             putInt(MediaStore.QUERY_ARG_MATCH_TRASHED, MediaStore.MATCH_INCLUDE)
         }
-        return runCatching {
-            resolver.query(uriOf(id), arrayOf(MediaStore.MediaColumns.IS_TRASHED), args, null)?.use { c -> if (c.moveToFirst()) c.getInt(0) == 1 else null }
-        }.getOrNull()
+        val cursor = resolver.query(uriOf(id), arrayOf(MediaStore.MediaColumns.IS_TRASHED), args, null) ?: throw IOException("the library could not be read")
+        return cursor.use { c -> if (c.moveToFirst()) c.getInt(0) == 1 else null }
     }
 
     /** Free bytes on the volume photos are written to (cache-clearable space counted). */

@@ -222,6 +222,29 @@ class VaultStoreTest {
     }
 
     @Test
+    fun anItemThatCouldNotBeShownIsDamagedOnlyWhenItsFileFailsTheCheck() {
+        // The viewer failed to draw it (memory, a format, the player): the stored file is whole, so it is not damaged.
+        val intact = put(bytesOf(300_000, 21))
+        assertEquals(ViewFailure.CANNOT_SHOW, store.whyNotShown(intact.uuid))
+        val broken = put(bytesOf(300_000, 22))
+        store.mediaFile(broken.uuid).flipByte(150_000, 0x01)
+        assertEquals(ViewFailure.DAMAGED, store.whyNotShown(broken.uuid))
+        val missing = put(bytesOf(100, 23))
+        assertTrue(store.mediaFile(missing.uuid).delete())
+        assertEquals(ViewFailure.DAMAGED, store.whyNotShown(missing.uuid))
+    }
+
+    @Test
+    fun anItemIsNeverCalledDamagedWhenTheCheckCouldNotRun() {
+        val a = put(bytesOf(100, 24))
+        // Not an item of this vault (removed meanwhile): nothing to judge.
+        assertEquals(ViewFailure.CANNOT_SHOW, store.whyNotShown(VaultStore.newUuid()))
+        // Locked: the keys are gone, so a failed read says nothing about the file.
+        store.close()
+        assertEquals(ViewFailure.CANNOT_SHOW, store.whyNotShown(a.uuid))
+    }
+
+    @Test
     fun aClosedStoreRefusesEverything() {
         val a = put(bytesOf(100, 17))
         store.close()

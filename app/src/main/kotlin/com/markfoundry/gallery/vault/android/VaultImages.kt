@@ -17,10 +17,13 @@ import coil3.request.Options
 import com.markfoundry.gallery.data.decodeOrNull
 import com.markfoundry.gallery.vault.VaultItem
 import com.markfoundry.gallery.vault.VaultStore
+import com.markfoundry.gallery.vault.readSized
 import com.markfoundry.gallery.vault.sampleSizeFor
 import java.nio.ByteBuffer
 import java.nio.channels.SeekableByteChannel
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
 /** A vault image for Coil: the item's thumbnail, or the full picture for the viewer, at about [sizePx]. */
@@ -43,18 +46,31 @@ class VaultImageFetcher(
         val s = store()?.takeIf { it.isOpen && it.sessionId == data.sessionId } ?: return@withContext null
         val bitmap = try {
             when {
-                data.full -> decode(s.openMedia(data.uuid).use { it.readBytes() }, data.sizePx)
+                data.full -> photo(s)
                 else -> s.readThumb(data.uuid)?.let { decode(it, data.sizePx) } ?: madeThumb(s)
             }
         } catch (_: Exception) {
+            null
+        } catch (_: OutOfMemoryError) {
+            // Too big for the heap right now: the page says it cannot show it, and the file is untouched.
             null
         } ?: return@withContext null
         ImageFetchResult(image = bitmap.asImage(), isSampled = true, dataSource = DataSource.MEMORY)
     }
 
-    private fun madeThumb(s: VaultStore): Bitmap? {
+    private suspend fun madeThumb(s: VaultStore): Bitmap? {
         val item = s.item(data.uuid) ?: return null
-        return if (item.isVideo) videoFrame(s, data.sizePx) else decode(s.openMedia(data.uuid).use { it.readBytes() }, data.sizePx)
+        return if (item.isVideo) videoFrame(s, data.sizePx) else photo(s)
+    }
+
+    /**
+     * The whole photo decrypted into one array of its recorded size and decoded at about [VaultImage.sizePx].
+     * One at a time: the viewer asks for the page on each side too, and three 60 MB files at once is what
+     * ran the heap out.
+     */
+    private suspend fun photo(s: VaultStore): Bitmap? = wholeFile.withLock {
+        val size = s.item(data.uuid)?.sizeBytes ?: 0L
+        decode(s.openMedia(data.uuid).use { it.readSized(size) }, data.sizePx)
     }
 
     private fun videoFrame(s: VaultStore, target: Int): Bitmap? {
@@ -84,6 +100,8 @@ class VaultImageFetcher(
     }
 
     private companion object {
+        val wholeFile = Mutex()
+
         fun decode(bytes: ByteArray, target: Int): Bitmap? = decodeOrNull {
             ImageDecoder.decodeBitmap(ImageDecoder.createSource(ByteBuffer.wrap(bytes))) { decoder, info, _ ->
                 decoder.setTargetSampleSize(sampleSizeFor(info.size.width, info.size.height, target))

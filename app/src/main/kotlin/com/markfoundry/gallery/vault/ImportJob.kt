@@ -77,24 +77,33 @@ interface ImportSource {
 
 /** Moves originals to the system Trash, through `MediaActions.trash` in the app. */
 fun interface OriginalsTrasher {
-    /** One batch (at most one system dialog). Returns the source ids now CONFIRMED in Trash by asking the library again. */
+    /** One batch (a system dialog per [TRASH_REQUEST_MAX] items at most). Returns the source ids now CONFIRMED in Trash by asking the library again. */
     suspend fun trash(items: List<ImportCandidate>): Set<Long>
 }
 
+/** Android 16 refuses a Trash request for more items than this, so the originals are asked for in requests of at most this many. */
+const val TRASH_REQUEST_MAX = 2000
+
 /**
- * How a trasher decides: ask ([request], at most one system dialog) only for items not in Trash yet, then believe
- * only what the library says afterwards ([trashedNow]), since a dialog can be cancelled without saying so. Without a
- * way to ask ([request] null), only what is already in Trash counts.
+ * How a trasher decides: ask ([request], one system dialog at most) only for items not in Trash yet, then believe
+ * only what the library says afterwards ([trashedNow]), since a dialog can be cancelled without saying so. More than
+ * [maxPerRequest] are asked for in requests of that many, one after the other; the first that does not all land
+ * (declined, or it could not be shown) ends it, so a "no" is not followed by more dialogs. Without a way to ask
+ * ([request] null), only what is already in Trash counts.
  */
 internal suspend fun confirmTrash(
     items: List<ImportCandidate>,
     trashedNow: suspend (List<ImportCandidate>) -> Set<Long>,
+    maxPerRequest: Int = TRASH_REQUEST_MAX,
     request: (suspend (List<ImportCandidate>) -> Unit)?,
 ): Set<Long> {
     val before = trashedNow(items)
     val rest = items.filter { it.sourceId !in before }
     if (rest.isEmpty() || request == null) return before
-    request(rest)
+    for (part in rest.chunked(maxPerRequest)) {
+        request(part)
+        if (trashedNow(part).size < part.size) break
+    }
     return trashedNow(items)
 }
 

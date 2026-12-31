@@ -40,7 +40,15 @@ class ActionEngineTest {
             return true
         }
 
-        override fun setFavorite(item: MediaItem, favorite: Boolean) = item.id !in refuse
+        val favorites: MutableSet<Long> = Collections.synchronizedSet(HashSet())
+
+        override fun setFavorite(item: MediaItem, favorite: Boolean): Boolean {
+            if (item.id in refuse) return false
+            if (favorite) favorites += item.id else favorites -= item.id
+            return true
+        }
+
+        override fun nowFavorite(items: List<MediaItem>): Set<Long> = items.mapNotNullTo(HashSet()) { it.id.takeIf { id -> id in favorites } }
 
         /** Runs after each delete for good, with its id (another app restores a photo here). */
         var onDelete: (Long) -> Unit = {}
@@ -496,6 +504,45 @@ class ActionEngineTest {
         engine(trashOf(2000), few, scope).run(BulkKind.RESTORE, items(2000))!!.join()
         assertEquals(1, few.requests.size)
         assertTrue(few.asked.isEmpty())
+    }
+
+    @Test
+    fun aTrashOrFavouritesChangeTooBigForOneRequestAsksInTurnsToo() = runBlocking {
+        // One request for all five would be refused by Android and nothing would change.
+        val library = FakeLibrary(canManage = false)
+        val screen = FakeScreen().apply {
+            answer = { kind, items ->
+                items.forEach {
+                    when (kind) {
+                        BulkKind.TRASH -> library.trashed += it.id
+                        BulkKind.FAVORITE -> library.favorites += it.id
+                        else -> library.favorites -= it.id
+                    }
+                }
+                true
+            }
+        }
+        engine(library, screen, scope, maxUris = 2).run(BulkKind.TRASH, items(5))!!.join()
+        assertEquals(listOf(2, 2, 1), screen.asked.map { it.second.size })
+        assertTrue(screen.requests.isEmpty())
+        assertEquals(setOf(1L, 2L, 3L, 4L, 5L), library.trashed.toSet())
+        assertEquals(1, screen.changed)
+        assertNull(screen.stopped)
+
+        screen.asked.clear()
+        engine(library, screen, scope, maxUris = 2).run(BulkKind.FAVORITE, items(5))!!.join()
+        assertEquals(listOf(BulkKind.FAVORITE to 2, BulkKind.FAVORITE to 2, BulkKind.FAVORITE to 1), screen.asked.map { it.first to it.second.size })
+        assertEquals(setOf(1L, 2L, 3L, 4L, 5L), library.favorites.toSet())
+        assertNull(screen.stopped)
+
+        // A declined turn ends it and says how far it got, by what the library shows.
+        screen.asked.clear()
+        val allow = screen.answer
+        screen.answer = { kind, items -> if (screen.asked.size == 2) true else allow(kind, items) }
+        engine(library, screen, scope, maxUris = 2).run(BulkKind.UNFAVORITE, items(5))!!.join()
+        assertEquals(2, screen.asked.size)
+        assertEquals(Triple(BulkKind.UNFAVORITE, listOf(1L, 2L), 5), screen.stopped)
+        assertEquals(setOf(3L, 4L, 5L), library.favorites.toSet())
     }
 
     @Test

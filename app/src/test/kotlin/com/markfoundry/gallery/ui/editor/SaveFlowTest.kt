@@ -2,8 +2,11 @@ package com.markfoundry.gallery.ui.editor
 
 import com.markfoundry.gallery.actions.ReplaceProblem
 import com.markfoundry.gallery.actions.UndoPlan
+import com.markfoundry.gallery.data.DateSource
 import com.markfoundry.gallery.edit.ReplaceBlock
 import com.markfoundry.gallery.settings.SaveEditMode
+import com.markfoundry.gallery.testItem
+import java.io.IOException
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -27,6 +30,35 @@ class SaveFlowTest {
         assertTrue(SaveFlow.canRemember(settingsReachable = true, block = ReplaceBlock.HEIC))
         assertFalse(SaveFlow.canRemember(settingsReachable = true, block = ReplaceBlock.UNDO_PENDING))
         assertFalse(SaveFlow.canRemember(settingsReachable = false, block = null))
+    }
+
+    @Test
+    fun aDateThatCannotBeKeptAfterAReplaceIsNotACrashAndStillEndsAsReplaced() {
+        // Dated only by the file's last change: the replace keeps that date, through a store that can fail (a full disk).
+        val item = testItem(7).copy(dateSource = DateSource.MODIFIED)
+        var kept = 0L
+        val fine = replacedResult(item, undoable = true) { kept = it } as SaveResult.Replaced
+        assertEquals(item.takenMs, kept)
+        assertTrue(fine.undoable)
+        val failing = replacedResult(item, undoable = false) { throw IOException("disk full") }
+        assertTrue(failing is SaveResult.Replaced)
+        assertFalse((failing as SaveResult.Replaced).undoable)
+        // A photo with its own date has nothing to keep.
+        var asked = false
+        replacedResult(testItem(8), undoable = true) { asked = true }
+        assertFalse(asked)
+    }
+
+    @Test
+    fun anUnexpectedErrorInASaveReplaceOrRestoreIsCaughtInTheSessionsOwnScope() {
+        // These run in viewModelScope, which has no handler: every one must end in a result, with cancellation passed on.
+        val text = com.markfoundry.gallery.SourceScan.code(java.io.File(com.markfoundry.gallery.SourceScan.main, "ui/editor/EditorSession.kt"))
+        val session = text.substring(text.indexOf("class EditorSession("))
+        for (name in listOf("fun save(", "fun replace(", "fun restore(")) {
+            val body = session.substring(session.indexOf(name)).substringBefore("\n    fun ")
+            assertTrue(name, body.contains("catch (e: CancellationException) {"))
+            assertTrue(name, body.contains("catch (e: Exception) {"))
+        }
     }
 
     @Test

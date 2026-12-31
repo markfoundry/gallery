@@ -38,6 +38,9 @@ class FakeBiometricKeys(var enrolled: Boolean = true) : BiometricKeys {
     private var key: SecretKey? = null
     var invalidated = false
 
+    /** The keystore throws this when asked for the cipher (a daemon error, a key it will not load). */
+    var cipherFails: Exception? = null
+
     override fun isAvailable() = enrolled
 
     override fun newEncryptCipher(): Cipher {
@@ -48,6 +51,7 @@ class FakeBiometricKeys(var enrolled: Boolean = true) : BiometricKeys {
     }
 
     override fun decryptCipher(iv: ByteArray): BiometricCipher {
+        cipherFails?.let { throw it }
         if (invalidated) return BiometricCipher.Invalidated
         val k = key ?: return BiometricCipher.Missing
         return BiometricCipher.Ready(Cipher.getInstance("AES/GCM/NoPadding").apply { init(Cipher.DECRYPT_MODE, k, GCMParameterSpec(128, iv)) })

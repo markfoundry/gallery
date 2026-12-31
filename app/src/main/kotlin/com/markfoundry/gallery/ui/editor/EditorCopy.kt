@@ -87,6 +87,8 @@ object EditorCopy {
     }
     const val REPLACE_DECLINED = "Nothing changed. Android was not allowed to change this photo."
     const val UNDO_GONE = "The original is no longer kept. Nothing changed."
+    /** A replace or restore that ended in an unexpected error: what is true now is not known here. */
+    const val CHANGE_UNFINISHED = "Could not finish changing this photo. Open it again to check it."
 
     /** What a failed replace or restore did, in one line (5.46: what happened, then what is true now). */
     fun replaceFailed(problem: ReplaceProblem): String = when (problem) {

@@ -21,6 +21,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -155,13 +156,34 @@ class ConvertEngine private constructor(private val app: Context) {
 
     /**
      * The file check (plan d): quick rules for every JPG, then each one's first 256 KB and last 64 KB. Kept until the
-     * library changes; [force] runs it again.
+     * library changes; [force] runs it again. Called from the screen on every library change, so nothing is worked out
+     * here: the newest request waits a moment for the next ([ScanRules.SETTLE_MS], not for the first check or a forced
+     * one) and is then looked at off the main thread. While a run converts it waits for the run's end ([ScanStep.AFTER_RUN]).
      */
     fun scan(items: List<MediaItem>, force: Boolean = false) {
+        synchronized(askLock) {
+            val settle = !force && (_state.value.scan != null || scanJob?.isActive == true)
+            scanAskJob?.cancel()
+            scanAskJob = scope.launch {
+                if (settle) delay(ScanRules.SETTLE_MS)
+                scanAsk.withLock { beginScan(items, force) }
+            }
+        }
+    }
+
+    private fun beginScan(items: List<MediaItem>, force: Boolean) {
+        if (_state.value.running) {
+            afterRun = items to (force || afterRun?.second == true)
+            return
+        }
         val jpgs = visible(items)
         // HEICs count too: one deleted (Undo all) lets its JPG back in ("already has a HEIC").
         val key = ConvertPlan.fingerprint(jpgs) * 31 + heicNames(items).hashCode()
-        if (!force && (_state.value.scan?.key == key || (scanJob?.isActive == true && scanKey == key))) return
+        val step = ScanRules.step(running = false, force, sameAsShown = _state.value.scan?.key == key, sameAsChecking = scanJob?.isActive == true && scanKey == key)
+        if (step != ScanStep.START) return
+        // A forced check follows a change in what the app may read (location access), so every file is read again.
+        if (force) memo.clear()
+        memo.keepOnly(jpgs.mapTo(HashSet()) { it.id })
         scanKey = key
         scanJob?.cancel()
         val generation = scanGenerations.incrementAndGet()
@@ -180,7 +202,7 @@ class ConvertEngine private constructor(private val app: Context) {
                     pass.forEachIndexed { i, item ->
                         job.ensureActive()
                         val v = try {
-                            converter.inspect(item.id, Allow.ALL)
+                            memo.verdict(item) { converter.inspect(item.id, Allow.ALL) }
                         } catch (e: Exception) {
                             Log.w(TAG, "scan: ${item.id} unreadable", e)
                             SkipRules.Verdict.Skip(SkipReason.UNREADABLE)
@@ -202,6 +224,15 @@ class ConvertEngine private constructor(private val app: Context) {
     }
 
     @Volatile private var scanKey = 0L
+
+    /** One request for the file check is looked at at a time; [scanAskJob] is the newest, still settling or being looked at. */
+    private val askLock = Any()
+    private val scanAsk = ReentrantLock()
+    private var scanAskJob: Job? = null
+    private val memo = ScanMemo()
+
+    /** The library (and whether the check was forced) of a request that came while a run was converting. */
+    @Volatile private var afterRun: Pair<List<MediaItem>, Boolean>? = null
 
     fun eligible(allow: Allow, olderThanWeek: Boolean): Eligible? = _state.value.scan?.let {
         ConvertPlan.eligible(it.candidates, it.skipped, it.nowMs, allow, olderThanWeek)
@@ -357,6 +388,11 @@ class ConvertEngine private constructor(private val app: Context) {
             runLock.unlock()
             SingleGate.gate.leave(RunGate.Who.BULK)
             reloadNow()
+            // The file check that was held back for the run.
+            afterRun?.let { (items, force) ->
+                afterRun = null
+                scan(items, force)
+            }
         }
     }
 
@@ -424,7 +460,11 @@ class ConvertEngine private constructor(private val app: Context) {
 
     private fun confirmNow() {
         val run = journal.load() ?: return
-        for (e in run.waitingForTrash()) if (library.state(e.sourceId) != false) journal.trashed(e.sourceId)
+        for (e in run.waitingForTrash()) {
+            // A library that cannot be read says nothing: the JPG keeps waiting (never noted as in Trash by mistake).
+            val known = runCatching { library.stateOrThrow(e.sourceId) }
+            if (known.isSuccess && known.getOrNull() != false) journal.trashed(e.sourceId)
+        }
         reloadNow()
     }
 
@@ -510,7 +550,7 @@ internal class AndroidRunPort(private val converter: PhotoConverter?, private va
 
     override fun delete(id: Long) = library.delete(id)
 
-    override fun trashed(id: Long) = library.state(id)
+    override fun trashed(id: Long) = library.stateOrThrow(id)
 
     override fun freeBytes() = library.freeBytes()
 

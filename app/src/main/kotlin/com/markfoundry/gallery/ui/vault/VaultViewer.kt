@@ -52,6 +52,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
@@ -121,11 +122,14 @@ import com.markfoundry.gallery.ui.viewer.topScrim
 import com.markfoundry.gallery.ui.viewer.viewerColors
 import com.markfoundry.gallery.ui.viewer.zoomGestures
 import com.markfoundry.gallery.vault.VaultItem
+import com.markfoundry.gallery.vault.ViewFailure
 import com.markfoundry.gallery.vault.VaultStore
 import com.markfoundry.gallery.vault.android.VaultDataSource
 import com.markfoundry.gallery.vault.android.VaultImages.vaultImage
 import kotlin.math.max
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 
 /**
  * The vault viewer: black, swipe between items, pinch and double tap to zoom, swipe down to close. Photos are
@@ -221,11 +225,11 @@ internal fun VaultViewer(
             val item = items.getOrNull(page) ?: return@HorizontalPager
             val isCurrent = page == pager.currentPage
             val onTap = { chrome = !chrome }
-            val onRemove = { confirmDelete = item }
+            val failed = FailedActions(canMoveOut = !movingOut, onMoveOut = { onMoveOut(item) }, onRemove = { confirmDelete = item })
             if (item.isVideo) {
-                VaultVideoPage(store, item, player, isCurrent, chrome, colors, onTap, onRemove)
+                VaultVideoPage(store, item, player, isCurrent, chrome, colors, onTap, failed)
             } else {
-                VaultPhotoPage(store, item, if (isCurrent) zoom else null, ZoomLimits.doubleTapScale(doubleTapPercent), colors, onTap, onRemove, onClose)
+                VaultPhotoPage(store, item, if (isCurrent) zoom else null, ZoomLimits.doubleTapScale(doubleTapPercent), colors, onTap, failed, onClose)
             }
         }
 
@@ -290,14 +294,15 @@ private fun VaultPhotoPage(
     doubleTap: Float,
     colors: ViewerColors,
     onTap: () -> Unit,
-    onRemove: () -> Unit,
+    failed: FailedActions,
     onClose: () -> Unit,
 ) {
     val context = LocalContext.current
     val configuration = LocalConfiguration.current
     val density = LocalDensity.current
     val scope = rememberCoroutineScope()
-    var damaged by remember(item.uuid) { mutableStateOf(false) }
+    var notShown by remember(item.uuid) { mutableStateOf(false) }
+    val failure = viewFailure(store, item.uuid, notShown)
     val screenPx = with(density) { max(configuration.screenWidthDp, configuration.screenHeightDp).dp.roundToPx() }
     val thumb = remember(store.sessionId, item.uuid) { ImageRequest.Builder(context).vaultImage(context, store, item, THUMB_PX).build() }
     val full = remember(store.sessionId, item.uuid, screenPx) { ImageRequest.Builder(context).vaultImage(context, store, item, screenPx, full = true).build() }
@@ -342,7 +347,7 @@ private fun VaultPhotoPage(
                 },
         ) {
             AsyncImage(model = thumb, contentDescription = null, contentScale = ContentScale.Fit, modifier = Modifier.fillMaxSize())
-            if (!damaged) {
+            if (!notShown) {
                 AsyncImage(
                     model = full,
                     contentDescription = null,
@@ -352,17 +357,35 @@ private fun VaultPhotoPage(
                         val size = s.painter.intrinsicSize
                         if (state != null && size.width > 0f) state.imageSize = size
                     },
-                    onError = { damaged = true },
+                    onError = { notShown = true },
                 )
             }
         }
-        if (damaged) DamagedNotice(colors, onRemove)
+        // Try again puts the full picture back in the page, which fetches it afresh.
+        if (failure != null) FailedNotice(failure, colors, failed, onRetry = { notShown = false })
     }
 }
 
-/** Design 5.31: an item that fails to decrypt or decode says so and offers to remove it; it never crashes. */
+/** What a page that could not show its item offers. */
+private class FailedActions(val canMoveOut: Boolean, val onMoveOut: () -> Unit, val onRemove: () -> Unit)
+
+/**
+ * Why [uuid] is not on screen, or null while it is. A failed decode or playback is "cannot show" at once; it becomes
+ * "damaged" only after the stored file itself failed its check, so an intact item is never offered for deletion.
+ */
 @Composable
-private fun DamagedNotice(colors: ViewerColors, onRemove: () -> Unit) {
+private fun viewFailure(store: VaultStore, uuid: String, notShown: Boolean): ViewFailure? =
+    produceState(if (notShown) ViewFailure.CANNOT_SHOW else null, store, uuid, notShown) {
+        value = if (notShown) ViewFailure.CANNOT_SHOW else null
+        if (notShown) value = withContext(Dispatchers.IO) { store.whyNotShown(uuid) }
+    }.value
+
+/**
+ * Design 5.31: an item that fails to decrypt says so and offers to remove it; it never crashes. One that is intact but
+ * could not be drawn or played here only offers another try and the way out of the Vault.
+ */
+@Composable
+private fun FailedNotice(failure: ViewFailure, colors: ViewerColors, actions: FailedActions, onRetry: () -> Unit) {
     // The page is always black: under Dot the notice gets the dark scheme (its button is black on black in the light theme).
     OnBlack {
         Column(
@@ -374,8 +397,14 @@ private fun DamagedNotice(colors: ViewerColors, onRemove: () -> Unit) {
             verticalArrangement = Arrangement.spacedBy(Spacing.sm),
         ) {
             Icon(Icons.Outlined.BrokenImage, contentDescription = null, tint = colors.content)
-            Text(VaultCopy.DAMAGED_ITEM, color = colors.content, style = MaterialTheme.typography.bodyMedium)
-            FilledTonalButton(onClick = onRemove) { Text(dotCase("Remove")) }
+            if (failure == ViewFailure.DAMAGED) {
+                Text(VaultCopy.DAMAGED_ITEM, color = colors.content, style = MaterialTheme.typography.bodyMedium)
+                FilledTonalButton(onClick = actions.onRemove) { Text(dotCase("Remove")) }
+            } else {
+                Text(VaultCopy.CANNOT_SHOW_ITEM, color = colors.content, style = MaterialTheme.typography.bodyMedium)
+                FilledTonalButton(onClick = onRetry) { Text(dotCase("Try again")) }
+                FilledTonalButton(onClick = actions.onMoveOut, enabled = actions.canMoveOut) { Text(dotCase("Move out of Vault")) }
+            }
         }
     }
 }
@@ -389,11 +418,12 @@ private fun VaultVideoPage(
     chrome: Boolean,
     colors: ViewerColors,
     onTap: () -> Unit,
-    onRemove: () -> Unit,
+    failed: FailedActions,
 ) {
     val context = LocalContext.current
     val motion = LocalMotion.current
     val loaded = isCurrent && player.loaded == item.uuid
+    val failure = viewFailure(store, item.uuid, loaded && player.failed)
     val dot = LocalUiStyle.current.isDot
     val poster = remember(store.sessionId, item.uuid) { ImageRequest.Builder(context).vaultImage(context, store, item, THUMB_PX).build() }
     val aspect = when {
@@ -422,8 +452,8 @@ private fun VaultVideoPage(
                 AsyncImage(model = poster, contentDescription = null, contentScale = ContentScale.Fit, modifier = Modifier.fillMaxSize())
             }
         }
-        if (loaded && player.failed) {
-            DamagedNotice(colors, onRemove)
+        if (failure != null) {
+            FailedNotice(failure, colors, failed, onRetry = player::retry)
         } else {
             AnimatedVisibility(chrome || !player.playing, enter = fadeIn(motion.effects()), exit = fadeOut(motion.effects())) {
                 IconButton(
@@ -446,7 +476,7 @@ private fun VaultVideoPage(
             }
         }
         AnimatedVisibility(
-            visible = loaded && chrome && !player.failed,
+            visible = loaded && chrome && failure == null,
             enter = fadeIn(motion.effects()),
             exit = fadeOut(motion.effects()),
             modifier = Modifier
@@ -609,6 +639,12 @@ private class VaultPlayer(context: Context, store: VaultStore) {
         }
         player.setMediaItem(PlayerItem.fromUri(VaultDataSource.uriFor(item.uuid)))
         player.playWhenReady = true
+        player.prepare()
+    }
+
+    /** Another try at the loaded video after an error. */
+    fun retry() {
+        failed = false
         player.prepare()
     }
 

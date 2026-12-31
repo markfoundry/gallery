@@ -334,6 +334,24 @@ class VaultTest {
     }
 
     @Test
+    fun aKeystoreErrorAtTheFingerprintPromptIsNotACrashAndKeepsFingerprintUnlockOn() {
+        val (v, _) = env.created()
+        v.enableBiometric(v.biometricEnrollCipher()!!)
+        v.lock()
+        for (error in listOf(java.security.ProviderException("keystore daemon"), java.security.InvalidKeyException("not now"), IllegalStateException("service gone"))) {
+            env.bio!!.cipherFails = error
+            assertEquals(BiometricStart.Unavailable, v.biometricStart())
+            val locked = v.state.value as VaultState.Locked
+            assertTrue(locked.biometricOn)
+            assertFalse(locked.biometricInvalidated)
+        }
+        // The error passed: the same fingerprint opens the Vault, with nothing to turn back on.
+        env.bio!!.cipherFails = null
+        val prompt = v.biometricStart() as BiometricStart.Prompt
+        assertEquals(UnlockResult.Opened, v.unlockWithBiometric(prompt.cipher))
+    }
+
+    @Test
     fun biometricUnlockAndWhatHappensWhenFingerprintsChange() {
         val (v, _) = env.created()
         assertEquals(BiometricStart.Off, v.also { it.lock() }.biometricStart())

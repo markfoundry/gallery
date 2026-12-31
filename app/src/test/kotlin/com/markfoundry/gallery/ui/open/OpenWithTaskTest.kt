@@ -69,12 +69,16 @@ class OpenWithTaskTest {
     @Test
     fun theAppsOwnFilesAreDroppedBeforeAnythingIsShownOrHandedOn() {
         val screen = code("OpenWithScreen.kt")
-        // Built once, off the main thread (inside the IO block that reads the files), and the filtered list is the one that is resolved:
-        // nothing the screen shows or Share and Open with hand on was ever a rejected Uri.
+        // Built once, off the main thread (inside the IO block), and the filtered list is the only one that is read (the first file
+        // at once, the rest a few at a time): nothing the screen shows or Share and Open with hand on was ever a rejected Uri.
         val block = screen.substring(screen.indexOf("withContext(Dispatchers.IO) {"), screen.indexOf("val list = opened"))
         assertEquals(1, Regex("""OwnFiles\.of\(""").findAll(screen).count())
         assertTrue(block.contains("val own = OwnFiles.of(context)"))
-        assertTrue(block.contains("incoming.filterNot { own.rejects(it.uri) }.mapIndexed { i, inc -> resolve(context, inc, i, own) }"))
+        assertTrue(block.contains("own to incoming.filterNot { own.rejects(it.uri) }"))
+        assertTrue(block.contains("OpenResolve.all(theirs, ResolveWork, late = ::unanswered) { i, inc -> resolve(context, inc, i, own) }"))
+        // The one call that reads a file, and the one use of the raw list.
+        assertEquals(1, Regex("""resolve\(context,""").findAll(screen).count())
+        assertEquals(1, Regex("""incoming\.""").findAll(screen).count())
         // The activity hands the screen the raw list and builds nothing itself (no file system on the main thread).
         val activity = code("OpenWithActivity.kt")
         assertFalse(activity.contains("OwnFiles"))
