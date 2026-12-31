@@ -141,7 +141,7 @@ Photos can carry the place they were taken. With the photo-location permission t
 | Recent searches | Settings > Privacy > Clear recent searches |
 | The log file | Settings > Privacy > Log file > Clear log |
 | The Vault | Vault settings > Delete Vault |
-| A cloud backup | Utilities > Back up photos > Stop using this cloud: the app forgets the cloud, its key and the recovery code on this phone. Stopping deletes nothing in the cloud. To delete items there, use Delete from cloud in the Cloud library before you stop (they are erased after 30 days), or your provider's own tools |
+| A cloud backup | Utilities > Back up photos > Stop using this cloud: the app forgets the cloud, its key and the recovery code on this phone. Stopping deletes nothing in the cloud, and after it the app erases nothing there: a delete that was not sent yet is dropped, and items you deleted that are not erased yet stay stored. To have the app erase items, use Delete from cloud in the Cloud library and keep using the cloud until they are erased (30 days or more, with a key that can delete files). After you stop, remove what is left with your provider's own tools |
 | A share link | Utilities > Back up photos > Share links > Cancel link, for a live link made with your share service (Cancel all links ends every link it made). A link made without it cannot be cancelled early and works until its end, at most 7 days. Remove from list takes a link off this phone only |
 | Everything the app keeps | Android Settings > Apps > <app name> > Storage > Clear storage, or uninstall the app |
 
