@@ -27,14 +27,43 @@ object InAppTrash {
         if (!sent(dirOf(context), System.currentTimeMillis())) Log.w(TAG, "sent: the time could not be kept")
     }
 
-    /** 0 when none was ever sent; [Long.MAX_VALUE] when the kept time cannot be read (then nothing is taken as a late Allow). */
-    fun lastAt(context: Context): Long = lastAt(dirOf(context))
+    /**
+     * When the last one went out. With no time kept yet (a new install, or an update from a build that kept none, whose Vault may
+     * have trashed something an hour ago) the first look keeps now and gives it: nothing asked before this build ran is ever taken
+     * as a late Allow. [Long.MAX_VALUE] when the time cannot be read or kept (then nothing is).
+     */
+    fun lastAt(context: Context): Long = lastAt(dirOf(context), System.currentTimeMillis())
 
     /** False when the write failed (this process still knows the time). */
     @Synchronized
     internal fun sent(dir: File, nowMs: Long): Boolean {
-        val at = maxOf(nowMs, latest, lastAt(dir).takeIf { it != Long.MAX_VALUE } ?: 0L)
+        val at = maxOf(nowMs, latest, read(dir)?.takeIf { it != Long.MAX_VALUE } ?: 0L)
         latest = at
+        return write(dir, at)
+    }
+
+    @Synchronized
+    internal fun lastAt(dir: File, nowMs: Long): Long {
+        read(dir)?.let { return maxOf(it, latest) }
+        val at = maxOf(nowMs, latest)
+        if (!write(dir, at)) return Long.MAX_VALUE
+        latest = at
+        return at
+    }
+
+    /** The kept time; null when none was ever kept; [Long.MAX_VALUE] for a damaged file or a write that never finished (its temporary file is still there). */
+    private fun read(dir: File): Long? {
+        val file = File(dir, FILE)
+        if (File(dir, "$FILE.tmp").exists()) return Long.MAX_VALUE
+        if (!file.exists()) return null
+        return try {
+            JSONObject(file.readText()).getLong("at")
+        } catch (e: Exception) {
+            Long.MAX_VALUE
+        }
+    }
+
+    private fun write(dir: File, at: Long): Boolean {
         val file = File(dir, FILE)
         val tmp = File(dir, "$FILE.tmp")
         return try {
@@ -47,19 +76,6 @@ object InAppTrash {
             tmp.renameTo(file)
         } catch (e: IOException) {
             false
-        }
-    }
-
-    /** A write that never finished (its temporary file is still there) or a damaged file reads as unknown: [Long.MAX_VALUE]. */
-    @Synchronized
-    internal fun lastAt(dir: File): Long {
-        val file = File(dir, FILE)
-        if (File(dir, "$FILE.tmp").exists()) return Long.MAX_VALUE
-        if (!file.exists()) return latest
-        return try {
-            maxOf(JSONObject(file.readText()).getLong("at"), latest)
-        } catch (e: Exception) {
-            Long.MAX_VALUE
         }
     }
 
