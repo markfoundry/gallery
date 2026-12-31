@@ -123,6 +123,10 @@ class CloudDeleteEndToEndTest {
         assertEquals("the work is asked for", 1, asks)
         assertEquals("a tap reaches no cloud", from, rig.server.requests.size)
         assertEquals(DeletesState(waitingDeletes = 1, cancellable = 1), card())
+        // A second request that names the waiting item is refused whole, and the answer keeps why: how many already wait.
+        assertEquals(DeleteAsked.Refused(alreadyAsked = 1), requests().saveDelete(listOf(item(ids[0]), item(ids[1]))))
+        assertEquals("1 of these already waits for an earlier request. Nothing was changed.", DeleteText.refused(DeleteAsked.Refused(alreadyAsked = 1), uk))
+        assertEquals("nothing of it was saved", DeletesState(waitingDeletes = 1, cancellable = 1), card())
         assertFalse("no delete was ever seen in this cloud: the run does not look for items to erase", CloudDeleteGate.looks(sawFormat(), notes()!!.lookedAtMs(), System.currentTimeMillis()))
 
         assertEquals(RemovalEnd.DONE, work())

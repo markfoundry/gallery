@@ -44,13 +44,16 @@ internal class DeleteRequests(
         }
     }
 
-    /** Saved only when the writer says it queued the request; a refusal with its reason, and any other answer, is "not now": nothing is assumed done. */
+    /**
+     * Saved only when the writer says it queued the request; a refusal keeps its reason (the destination's, or that some of the items already
+     * wait), and any other answer is "not now": nothing is assumed done.
+     */
     private fun answered(asked: Asked, count: Int): DeleteAsked = when (asked) {
         is Asked.Queued -> {
             saved()
             DeleteAsked.Saved(count)
         }
-        is Asked.Refused -> DeleteAsked.Refused(asked.why)
+        is Asked.Refused -> DeleteAsked.Refused(asked.why, asked.alreadyAsked.size)
         else -> DeleteAsked.Refused()
     }
 

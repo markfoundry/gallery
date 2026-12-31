@@ -10,8 +10,11 @@ data class DeleteItem(val id: String, val sizeBytes: Long, val isVideo: Boolean,
 sealed interface DeleteAsked {
     data class Saved(val count: Int) : DeleteAsked
 
-    /** Nothing was saved. [why]: the destination's own reason, or null when the request itself could not be taken. */
-    data class Refused(val why: CloudWhy? = null) : DeleteAsked
+    /**
+     * Nothing was saved. [why]: the destination's own reason, or null when the request itself could not be taken. [alreadyAsked]: how many of
+     * the items an earlier request that still waits names (one of them refuses the whole request, and asking again does not change that).
+     */
+    data class Refused(val why: CloudWhy? = null, val alreadyAsked: Int = 0) : DeleteAsked
 }
 
 /**
@@ -75,6 +78,8 @@ data class DeletesState(
     val wait: DeleteWait = DeleteWait.NETWORK,
     val refused: CloudWhy? = null,
     val result: DeleteResult? = null,
+    /** Of the deletes and erases, the ones a run has started on (its line is recorded or stored): they may be applied in the cloud already. */
+    val begunDeletes: Int = 0,
 ) {
     val waiting: Int get() = waitingDeletes + waitingPutBacks
 }

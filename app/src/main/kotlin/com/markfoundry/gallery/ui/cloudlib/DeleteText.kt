@@ -93,8 +93,15 @@ object DeleteText {
     fun typeLabel(count: Int): String = "Type $count to confirm"
     fun deleteButton(count: Int, locale: Locale = Locale.getDefault()): String = "Delete ${n(count, locale)} from cloud"
 
-    /** Why a tap on the red button saved nothing. */
-    fun refused(asked: DeleteAsked.Refused): String = asked.why?.let { "${CloudLibraryText.refusedTitle(it)}. Nothing was deleted." } ?: "That could not be done now. Nothing was deleted. Try again in a moment."
+    /** Some of what was chosen is named by an earlier request that waits: the whole request was refused, and a second try changes nothing. */
+    fun alreadyWait(count: Int, locale: Locale = Locale.getDefault()): String =
+        "${n(count, locale)} of these already ${if (count == 1) "waits" else "wait"} for an earlier request. Nothing was changed."
+
+    /** Why a tap on the red button saved nothing. "Try again" is said only when a second try can work. */
+    fun refused(asked: DeleteAsked.Refused, locale: Locale = Locale.getDefault()): String = when {
+        asked.alreadyAsked > 0 -> alreadyWait(asked.alreadyAsked, locale)
+        else -> asked.why?.let { "${CloudLibraryText.refusedTitle(it)}. Nothing was deleted." } ?: "That could not be done now. Nothing was deleted. Try again in a moment."
+    }
 
     // ---------------------------------------------------------------------------------------------------------------------------- the card
 
@@ -106,13 +113,19 @@ object DeleteText {
         DeleteWait.CANNOT -> "when your cloud can be used again." + (state.refused?.let { " ${CloudLibraryText.refusedTitle(it)}." } ?: "")
     }
 
-    /** What waits: nothing has reached the cloud for these yet. */
+    /**
+     * What waits. Only what no run has started on is said to be saved here and still to be sent; what a run started on
+     * ([DeletesState.begunDeletes]) may be applied in the cloud already, and is said so.
+     */
     fun waiting(state: DeletesState, locale: Locale = Locale.getDefault()): String? {
         if (state.waiting == 0) return null
         val end = whenReached(state.wait, state)
+        val begun = state.begunDeletes.coerceIn(0, state.waitingDeletes)
+        val unsent = state.waitingDeletes - begun
         return buildList {
             // A delete and an "Erase now" wait in one count, and an item asked to be erased now is deleted already: said as what was asked.
-            if (state.waitingDeletes > 0) add("A request to delete or erase ${items(state.waitingDeletes, locale)} is saved on this phone. It is sent $end")
+            if (unsent > 0) add("A request to delete or erase ${items(unsent, locale)} is saved on this phone. It is sent $end")
+            if (begun > 0) add("A request to delete or erase ${items(begun, locale)} was started and may be applied in your cloud already. It is finished $end")
             if (state.waitingPutBacks > 0) add("${items(state.waitingPutBacks, locale)} will be put back in the cloud $end")
         }.joinToString(" ")
     }
@@ -225,6 +238,13 @@ object DeleteText {
     fun askedErase(count: Int, locale: Locale = Locale.getDefault()): String = "Saved. ${items(count, locale)} will be erased. That takes a day or more."
     const val ASKED_AGAIN = "It is backed up again at the next backup."
     const val NOT_ASKED = "That could not be done now. Nothing was changed. Try again in a moment."
+
+    /** What a put back or an erase in the list was answered with: [ok] when it was saved, else why not. */
+    fun asked(answer: DeleteAsked, ok: String, locale: Locale = Locale.getDefault()): String = when {
+        answer is DeleteAsked.Saved -> ok
+        answer is DeleteAsked.Refused && answer.alreadyAsked > 0 -> alreadyWait(answer.alreadyAsked, locale)
+        else -> NOT_ASKED
+    }
 
     /** The saved requests could not be opened for a Cancel: nothing changed, and a second try can work. */
     const val NOT_CANCELLED = "Could not cancel now. Nothing was changed. Try again in a moment."

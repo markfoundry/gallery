@@ -129,7 +129,8 @@ class CloudDeleteGateTest {
         )
         val s = CloudDeleteGate.state(rows, DeleteWait.BUSY, CloudWhy.NEWER_FORMAT, DeleteResult(held = 1))
         // Of the four deletes and erases, the two no run has touched. No put back is Cancel's, taken or not.
-        assertEquals(DeletesState(waitingDeletes = 4, waitingPutBacks = 3, cancellable = 2, wait = DeleteWait.BUSY, refused = CloudWhy.NEWER_FORMAT, result = DeleteResult(held = 1)), s)
+        // The two a run has taken (one line recorded, one stored) may be in the cloud already: counted apart, never as "not sent".
+        assertEquals(DeletesState(waitingDeletes = 4, waitingPutBacks = 3, cancellable = 2, wait = DeleteWait.BUSY, refused = CloudWhy.NEWER_FORMAT, result = DeleteResult(held = 1), begunDeletes = 2), s)
         assertEquals(DeletesState(), CloudDeleteGate.state(emptyList(), DeleteWait.NETWORK, null, null))
         // Every item taken by a run: nothing to cancel, so the card offers no Cancel.
         val taken = listOf(RemovalRow(1, RemovalAction.DELETE, 30, 0, mutableListOf(RemovalItem(id(1), null, wrote = t))), RemovalRow(2, RemovalAction.PUT_BACK, 0, 0, mutableListOf(RemovalItem(id(2), t, claimed = true))))

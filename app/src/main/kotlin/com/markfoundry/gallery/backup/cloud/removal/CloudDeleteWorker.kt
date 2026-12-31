@@ -124,7 +124,9 @@ internal object CloudDeleteGate {
     fun state(rows: List<RemovalRow>, wait: DeleteWait, refused: CloudWhy?, result: DeleteResult?): DeletesState {
         val (putBackRows, deleteRows) = rows.partition { it.action == RemovalAction.PUT_BACK }
         val cancellable = deleteRows.sumOf { r -> r.items.count { it.step == RemovalStep.QUEUED && it.wrote == null && !it.claimed } }
-        return DeletesState(deleteRows.sumOf { it.items.size }, putBackRows.sumOf { it.items.size }, cancellable, wait, refused, result)
+        // What a run has taken may be in the cloud already (a run that stored the line and then lost the cloud leaves it marked): never "not sent".
+        val begun = deleteRows.sumOf { r -> r.items.count { it.step == RemovalStep.MARKED || it.wrote != null } }
+        return DeletesState(deleteRows.sumOf { it.items.size }, putBackRows.sumOf { it.items.size }, cancellable, wait, refused, result, begun)
     }
 }
 

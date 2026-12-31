@@ -109,6 +109,36 @@ class DeleteTextTest {
     }
 
     @Test
+    fun aRefusalBecauseSomeAlreadyWaitSaysHowManyAndNeverToTryAgain() {
+        // One id that an earlier request names refuses the whole request, and a second try is refused the same way.
+        assertEquals("3 of these already wait for an earlier request. Nothing was changed.", DeleteText.refused(DeleteAsked.Refused(alreadyAsked = 3), uk))
+        assertEquals("1 of these already waits for an earlier request. Nothing was changed.", DeleteText.refused(DeleteAsked.Refused(alreadyAsked = 1), uk))
+        assertEquals("1,200 of these already wait for an earlier request. Nothing was changed.", DeleteText.refused(DeleteAsked.Refused(alreadyAsked = 1_200), uk))
+        for (n in 1..3) assertFalse(DeleteText.refused(DeleteAsked.Refused(alreadyAsked = n), uk).contains("again", ignoreCase = true))
+        // The list of deleted items answers a put back and an erase the same way.
+        assertEquals("saved", DeleteText.asked(DeleteAsked.Saved(1), "saved", uk))
+        assertEquals("1 of these already waits for an earlier request. Nothing was changed.", DeleteText.asked(DeleteAsked.Refused(alreadyAsked = 1), "saved", uk))
+        assertEquals(DeleteText.NOT_ASKED, DeleteText.asked(DeleteAsked.Refused(), "saved", uk))
+        assertEquals(DeleteText.NOT_ASKED, DeleteText.asked(DeleteAsked.Refused(CloudWhy.NO_CONNECTION), "saved", uk))
+    }
+
+    @Test
+    fun whatARunHasStartedOnIsNeverSaidToBeOnlySavedOnThisPhone() {
+        fun card(s: DeletesState) = DeleteCardPage.of(s, uk)!!
+        // A run stored the line and lost the cloud before it settled: the item is deleted on every device, and the card must not say "is sent when".
+        val begun = card(DeletesState(waitingDeletes = 1, begunDeletes = 1))
+        assertEquals("A request to delete or erase 1 item was started and may be applied in your cloud already. It is finished when your cloud can be reached on Wi-Fi.", begun.text)
+        assertFalse("saved on this phone" in begun.text || "It is sent" in begun.text)
+        assertEquals(
+            "A request to delete or erase 2 items is saved on this phone. It is sent when the backup or restore has finished. " +
+                "A request to delete or erase 3 items was started and may be applied in your cloud already. It is finished when the backup or restore has finished.",
+            card(DeletesState(waitingDeletes = 5, begunDeletes = 3, cancellable = 2, wait = DeleteWait.BUSY)).text,
+        )
+        // Never more than what waits.
+        assertEquals(card(DeletesState(waitingDeletes = 2, begunDeletes = 2)).text, card(DeletesState(waitingDeletes = 2, begunDeletes = 9)).text)
+    }
+
+    @Test
     fun theCardSaysWhatWaitsAndForWhat() {
         fun card(s: DeletesState) = DeleteCardPage.of(s, uk)
         assertNull(card(DeletesState()))
