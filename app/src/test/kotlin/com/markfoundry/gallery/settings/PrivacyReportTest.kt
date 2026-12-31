@@ -104,6 +104,9 @@ class PrivacyReportTest {
         assertEquals("Internet", internet.title)
         assertEquals(setOf(PrivacyReport.INTERNET, "android.permission.ACCESS_NETWORK_STATE"), internet.permissions.toSet())
         assertEquals("For model downloads you allow, which wait for Wi-Fi unless you allow mobile data, and for a cloud backup you set up and allow, encrypted on this phone first: a backup waits for an unmetered network, and reading it back (the cloud library, a restore) uses mobile data only after you allow it, and for the share links you make, through that bucket and, only if you set one up and allow it, a share service of your own", internet.why)
+        // The page shows one sentence for it; the whole reason above is behind the row's Details, so nothing is left out.
+        assertEquals("For model downloads, your cloud backup and its share links, only when you allow them", internet.brief)
+        assertEquals(internet.brief, internet.line)
         assertFalse(internet.other)
         assertEquals(1, rows.count { it.kind == PrivacyReport.Kind.INTERNET })
         assertFalse(PrivacyReport.offline(merged))
@@ -126,6 +129,35 @@ class PrivacyReportTest {
         assertEquals("This build cannot connect to anything. Model files can only be added from a folder.", off.body)
         assertFalse(off.connects)
         assertEquals(null, off.shareLinks)
+    }
+
+    @Test
+    fun aRowShowsOneShortSentenceAndKeepsItsWholeReason() {
+        val rows = PrivacyReport.rows(merged)
+        // Every line a row shows is one sentence under 100 characters; a row with a brief still holds the whole reason for its Details sheet.
+        for (row in rows) assertTrue("${row.title}: ${row.line}", row.line.length < 100)
+        val brief = rows.filter { it.brief != null }
+        assertEquals(listOf("Internet", "Notifications", "Work in the background"), brief.map { it.title })
+        for (row in brief) assertTrue(row.title, row.why.length > row.line.length && row.why != row.line)
+        // A short reason is its own line: no Details for it.
+        assertEquals("To show your library", rows[1].line)
+        assertNull(rows[1].brief)
+        // The brief names nothing the whole reason does not.
+        val things = listOf("scan", "backup", "download")
+        for (t in things) assertTrue(t, t in PrivacyReport.NOTIFICATIONS_BRIEF && t in rows.single { it.title == "Notifications" }.why)
+    }
+
+    @Test
+    fun theCardSaysOneLineAndTheWholeStatementStaysBehindIt() {
+        val on = PrivacyReport.statement(merged)
+        assertEquals("Connects only for what you allow: model downloads, your own cloud backup and share links.", on.promise)
+        assertTrue(on.promise.length < 90)
+        // The line promises nothing the statement does not say: each thing it names is in the whole text.
+        for (named in listOf("download model files", "back up to a bucket of your own", "share link")) assertTrue(named, named in on.body)
+        assertTrue("the whole statement is still what Details opens", on.body == PrivacyReport.HONEST_SENTENCE && on.shareLinks == PrivacyReport.SHARE_PARAGRAPH)
+        // A build that cannot go online has nothing behind a sheet: its two sentences are the line.
+        val off = PrivacyReport.statement(merged - PrivacyReport.INTERNET)
+        assertEquals(off.body, off.promise)
     }
 
     @Test
