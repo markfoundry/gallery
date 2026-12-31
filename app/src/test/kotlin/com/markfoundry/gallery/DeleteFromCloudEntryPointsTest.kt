@@ -52,13 +52,89 @@ class DeleteFromCloudEntryPointsTest {
         }
     }
 
+    private val sheetsFile = File("src/main/kotlin/com/markfoundry/gallery/ui/cloudlib/DeleteSheets.kt")
+
+    /** A call that deletes or erases, as a screen makes it. */
+    private val deleting = Regex("""\bdeletes\.delete\(|\.eraseNow\(""")
+
+    /** What runs by itself when a screen is drawn or changes, with no tap: nothing that deletes may sit in one. */
+    private val effects = listOf("LaunchedEffect", "SideEffect", "DisposableEffect", "produceState", "snapshotFlow", "derivedStateOf", "remember", "rememberSaveable", "rememberUpdatedState")
+
+    /** Every call of [name] in [text]: its arguments (empty without a list) and the span of its trailing block (null without one). */
+    private fun callsWithBlock(text: String, name: String): List<Pair<String, IntRange?>> = Regex("""(?<![\w.])${Regex.escape(name)}\s*(?=[({])""").findAll(text).map { m ->
+        var i = m.range.last + 1
+        var args = ""
+        if (text[i] == '(') {
+            val end = SourceScan.close(text, i)
+            args = text.substring(i + 1, end)
+            i = end + 1
+            while (i < text.length && text[i].isWhitespace()) i++
+        }
+        val block = if (i < text.length && text[i] == '{') i..SourceScan.close(text, i) else null
+        args to block
+    }.toList()
+
+    /** Why [text] may not ship: a deleting call outside the click of a red button that waits for the typed count, or inside something that runs with no tap. */
+    private fun unguarded(text: String): List<String> {
+        val clicks = callsWithBlock(text, "RedButton").filter { (args, block) -> block != null && "enabled = page.mayConfirm(typed)" in args }.map { it.second!! }
+        val alone = effects.flatMap { name -> callsWithBlock(text, name).mapNotNull { (_, block) -> block?.let { name to it } } }
+        return deleting.findAll(text).flatMap { call ->
+            val at = call.range.first
+            val line = text.substring(0, at).count { it == '\n' } + 1
+            buildList {
+                if (clicks.none { at in it }) add("line $line: ${call.value} is not in the click of a red button that waits for the typed count")
+                alone.filter { at in it.second }.forEach { add("line $line: ${call.value} runs inside ${it.first}, with no tap") }
+            }
+        }.toList()
+    }
+
     @Test
     fun theRedButtonOfEachConfirmStepIsOffUntilTheCountIsTyped() {
-        val sheets = File("src/main/kotlin/com/markfoundry/gallery/ui/cloudlib/DeleteSheets.kt").readText()
-        // Every call that deletes or erases sits in a RedButton's click, and each RedButton is enabled by its page's own rule.
-        val buttons = Regex("""RedButton\(([^)]*\))""").findAll(sheets).map { it.groupValues[1] }.toList().filter { "label: String" !in it }
+        val sheets = SourceScan.code(sheetsFile)
+        // Every RedButton that is drawn is enabled by its page's own rule, and each has a click.
+        val buttons = callsWithBlock(sheets, "RedButton").filter { "label: String" !in it.first }
         assertEquals("the delete sheet and the erase step", 2, buttons.size)
-        for (b in buttons) assertTrue(b, "enabled = page.mayConfirm(typed)" in b)
-        assertEquals("no other button deletes or erases", 2, Regex("""deletes\.delete\(|deletes\.eraseNow\(""").findAll(sheets).count())
+        for ((args, block) in buttons) assertTrue(args, "enabled = page.mayConfirm(typed)" in args && block != null)
+        assertEquals("no other button deletes or erases", 2, deleting.findAll(sheets).count())
+    }
+
+    @Test
+    fun aDeleteOrAnEraseIsCalledOnlyInsideTheClickOfItsRedButtonNeverByItself() {
+        // In every source that ships: the call sits in the block that runs on the tap, and in nothing that runs when a screen is drawn.
+        val sources = shipped().filter { it.extension == "kt" }
+        val found = sources.flatMap { f -> unguarded(SourceScan.code(f)).map { "${f.path}: $it" } }
+        assertEquals(emptyList<String>(), found)
+        assertEquals("both calls were looked at", 2, deleting.findAll(SourceScan.code(sheetsFile)).count())
+
+        // The check itself: the same call moved out of the click, or into an effect, is found.
+        val good = """RedButton(page.button, enabled = page.mayConfirm(typed) && !asking.value) { scope.launch { deletes.delete(items) } }"""
+        assertEquals(emptyList<String>(), unguarded(good))
+        val inEffect = """LaunchedEffect(asking) { if (asking) deletes.delete(items) }
+            RedButton(page.button, enabled = page.mayConfirm(typed)) { asking = true }"""
+        assertEquals(2, unguarded(inEffect).size)
+        assertTrue(unguarded(inEffect).any { "LaunchedEffect" in it })
+        val effectInClick = """RedButton(page.button, enabled = page.mayConfirm(typed)) { val x = remember { deletes.eraseNow(chosen) } }"""
+        assertTrue(unguarded(effectInClick).single().contains("remember"))
+        val otherButton = """RedButton(page.button, enabled = page.mayConfirm(typed)) { }
+            TextButton(onClick = { scope.launch { deletes.delete(items) } }) { }"""
+        assertTrue(unguarded(otherButton).single().contains("not in the click"))
+        val noCount = """RedButton(page.button, enabled = true) { scope.launch { deletes.eraseNow(chosen) } }"""
+        assertTrue(unguarded(noCount).single().contains("not in the click"))
+        val asArgument = """RedButton(page.button, enabled = page.mayConfirm(typed), onClick = deletes.delete(items)) { }"""
+        assertTrue("a call made while the button is drawn is not its click", unguarded(asArgument).single().contains("not in the click"))
+    }
+
+    @Test
+    fun theDeleteSheetCannotBeLeftBetweenTheTapAndItsAnswer() {
+        val sheets = SourceScan.code(sheetsFile)
+        val sheet = sheets.substring(sheets.indexOf("fun DeleteSheet(")).let { it.substring(0, SourceScan.close(it, it.indexOf('{', it.indexOf(')'))) + 1) }
+        // The save and its answer are one piece that a closed sheet does not cut, and the sheet stays until it is answered.
+        assertTrue(sheet.contains("askedInOnePiece({ deletes.delete(items) })"))
+        assertTrue(sheets.contains("internal suspend fun <T> askedInOnePiece(ask: suspend () -> T, then: (T) -> Unit) = withContext(NonCancellable) { then(ask()) }"))
+        assertTrue(sheet.contains("val leave = { if (!asking.value) onDismiss() }"))
+        assertTrue(sheet.contains("val mayLeave = remember(asking) { { _: SheetValue -> !asking.value } }"))
+        assertTrue(sheet.contains("ModalBottomSheet(onDismissRequest = leave, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true, confirmValueChange = mayLeave))"))
+        assertEquals("no way out of the sheet goes round it", 0, Regex("""onDismiss\b(?!\()""").findAll(sheet.substringAfter("val leave")).count())
+        assertTrue(sheet.contains("TextButton(onClick = leave, enabled = !asking.value"))
     }
 }
