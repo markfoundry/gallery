@@ -21,6 +21,7 @@ import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import com.markfoundry.gallery.AppLaunch
 import com.markfoundry.gallery.R
+import com.markfoundry.gallery.perf.ForegroundStart
 import java.util.UUID
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
@@ -49,16 +50,8 @@ class ConvertWorker(context: Context, params: WorkerParameters) : CoroutineWorke
     override suspend fun getForegroundInfo(): ForegroundInfo = ConvertNotifications.progress(applicationContext, id, null)
 
     /** Refused when the run started in the background (it waited for the charger): it goes on as plain background work. */
-    private suspend fun goForeground(): Boolean = try {
-        setForeground(ConvertNotifications.progress(applicationContext, id, null))
-        true
-    } catch (e: IllegalStateException) {
-        Log.w(TAG, "goForeground: not allowed now, converting in the background", e)
-        false
-    } catch (e: SecurityException) {
-        Log.w(TAG, "goForeground: refused, converting in the background", e)
-        false
-    }
+    private suspend fun goForeground(): Boolean =
+        ForegroundStart.shared.attempt(TAG, "converting in the background") { setForeground(ConvertNotifications.progress(applicationContext, id, null)) }
 
     private companion object {
         const val TAG = "HeicConvert"

@@ -151,6 +151,76 @@ class EngineTest {
     }
 
     @Test
+    fun releaseLetsGoOfTheFacesAndTheNextReadLoadsTheSame() {
+        // Review 12-31 (C4): the grouping stayed on the heap for the life of the process once People was used.
+        var loads = 0
+        val tables = InMemoryFaceTables()
+        val cipher = testCipher()
+        val engine = PeopleEngine(enabled = { true }, openStore = { FaceStore(tables, cipher) }, onLoaded = { loads++ })
+        val h = EngineHarness(tables = tables, cipher = cipher)
+        val (a, r) = filled(h)
+        h.engine.rename(a, "Asha")
+        val undo = h.engine.merge(a, listOf(r))!!
+        val before = h.engine.people()
+        val markers = h.engine.markers()
+
+        assertTrue(h.engine.release())
+        assertFalse(h.engine.isOpen)
+        assertTrue("the store is closed, not left open", tables.closed)
+        assertTrue("nothing held: nothing to do, still true", h.engine.release())
+
+        tables.closed = false
+        assertEquals(before, h.engine.people())
+        assertEquals(markers, h.engine.markers())
+        assertEquals(2, h.opens)
+        // An Undo from before the release still works on what was loaded again.
+        assertTrue(h.engine.undo(undo))
+        assertEquals(listOf(5, 4), h.engine.people().map { it.photoCount })
+        assertEquals("Asha", h.engine.person(a)!!.summary.name)
+
+        // The owner is told at each load, so it can let go again later.
+        assertEquals(0, loads)
+        engine.people()
+        assertEquals(1, loads)
+        engine.people()
+        assertEquals(1, loads)
+    }
+
+    @Test
+    fun theRuntimeLetsGoOnAShortageAndWhenIdleOffTheTrimmingThread() {
+        val src = java.io.File("src/main/kotlin/com/markfoundry/gallery/ml/PeopleRuntime.kt").readText()
+        assertTrue("Perf.onShortage { scope.launch { engine.release() } }" in src)
+        assertTrue("onLoaded = ::releaseWhenIdle" in src)
+        assertTrue("while (Perf.appVisible || !engine.release(IDLE_MS))" in src)
+    }
+
+    @Test
+    fun releaseWaitsUntilNothingUsedTheFacesForTheIdleTime() {
+        val h = EngineHarness(now = 1_000)
+        filled(h)
+        h.now = 60_999
+        assertFalse("used 59,999 ms ago", h.engine.release(idleMs = 60_000))
+        assertTrue(h.engine.isOpen)
+        h.engine.people()
+        h.now = 120_998
+        assertFalse("a read counts as use", h.engine.release(idleMs = 60_000))
+        h.now = 120_999
+        assertTrue(h.engine.release(idleMs = 60_000))
+        assertFalse(h.engine.isOpen)
+    }
+
+    @Test
+    fun aScanWriteAfterAReleaseLoadsAndGoesOn() {
+        val h = EngineHarness()
+        filled(h)
+        h.engine.release()
+        h.tables.closed = false
+        assertTrue(h.engine.applyBatch(h.engine.epoch, listOf(PhotoOutcome(ScanItem(7, 1), listOf(result(s.face(asha)))))))
+        assertEquals(7, h.tables.photos.size)
+        assertEquals(listOf(5, 5), h.engine.people().map { it.photoCount })
+    }
+
+    @Test
     fun actionsPersistAndUndoRestoresThem() {
         val h = EngineHarness()
         val (a, r) = filled(h)

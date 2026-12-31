@@ -2,6 +2,7 @@ package com.markfoundry.gallery.ml
 
 import android.app.PendingIntent
 import android.content.Context
+import android.os.Build
 import com.markfoundry.gallery.ForegroundTypes
 import com.markfoundry.gallery.log.Log
 import androidx.core.app.NotificationChannelCompat
@@ -13,6 +14,7 @@ import androidx.work.CoroutineWorker
 import androidx.work.ExistingPeriodicWorkPolicy
 import androidx.work.ExistingWorkPolicy
 import androidx.work.ForegroundInfo
+import androidx.work.ListenableWorker
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkInfo
@@ -22,6 +24,7 @@ import androidx.work.WorkerParameters
 import androidx.work.workDataOf
 import com.markfoundry.gallery.AppLaunch
 import com.markfoundry.gallery.R
+import com.markfoundry.gallery.perf.ForegroundStart
 import com.markfoundry.gallery.perf.JobPriority
 import com.markfoundry.gallery.perf.Perf
 import com.markfoundry.gallery.perf.ScanJob
@@ -38,11 +41,18 @@ import kotlinx.coroutines.withContext
  * checkpoint, and a stopped worker (charger unplugged, the system's time limit) picks up where it left off.
  *
  * "Scan now" runs as a foreground service with a progress notification (owner decision 10; the manifest
- * declares its type). Background passes never show a notification.
+ * declares its type). Background passes never show a notification. A "Scan now" that is run again, or that starts with no
+ * screen showing, is a background pass too ([WorkerPass.manual]).
  */
 class ScanWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
-    override suspend fun doWork(): Result {
-        val manual = inputData.getBoolean(KEY_MANUAL, false)
+    override suspend fun doWork(): Result = try {
+        pass()
+    } finally {
+        logStop(TAG)
+    }
+
+    private suspend fun pass(): Result {
+        val manual = WorkerPass.manual(inputData.getBoolean(KEY_MANUAL, false), runAttemptCount, Perf.appVisible)
         val runtime = PeopleRuntime.get(applicationContext)
         val job = ScanJob(JOB, if (manual) JobPriority.MANUAL else JobPriority.AUTOMATIC, onlyWhileCharging = runtime.prefs.value.onlyWhileCharging)
         // One heavy scan at a time (Perf.gate). "Scan now" waits a little before it shows its notification: a scan that only
@@ -91,16 +101,8 @@ class ScanWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
      * for the battery), or when today's foreground time is used up (Android 15). The scan then carries on as plain
      * background work, which the system may stop sooner; the next run resumes from the checkpoint.
      */
-    private suspend fun goForeground(): Boolean = try {
-        setForeground(ScanNotifications.info(applicationContext, id, ScanProgress(ScanPhase.RUNNING, manual = true)))
-        true
-    } catch (e: IllegalStateException) {
-        Log.w(TAG, "goForeground: not allowed now, scanning in the background", e)
-        false
-    } catch (e: SecurityException) {
-        Log.w(TAG, "goForeground: refused, scanning in the background", e)
-        false
-    }
+    private suspend fun goForeground(): Boolean =
+        ForegroundStart.shared.attempt(TAG, "scanning in the background") { setForeground(ScanNotifications.info(applicationContext, id, ScanProgress(ScanPhase.RUNNING, manual = true))) }
 
     companion object {
         const val KEY_MANUAL = "manual"
@@ -110,6 +112,23 @@ class ScanWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
         private const val TAG = "PeopleScan"
     }
 }
+
+/**
+ * One line when this run was stopped (the system, Pause, a newer request), with Android's stop code (-1 before Android 12):
+ * without it nothing says why a pass keeps starting again.
+ */
+internal fun ListenableWorker.logStop(tag: String) {
+    if (!isStopped) return
+    val code = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) stopReason else -1
+    Log.i(tag, "doWork: stopped, code=$code attempt=$runAttemptCount")
+}
+
+/** A piece of "Scan now" work as [ScanNowPolicy] reads it. */
+internal fun WorkInfo.asScanNow(): ScanNowPolicy.Work = ScanNowPolicy.Work(
+    running = state == WorkInfo.State.RUNNING,
+    waiting = state == WorkInfo.State.ENQUEUED || state == WorkInfo.State.BLOCKED,
+    onlyWhileCharging = constraints.requiresCharging(),
+)
 
 /**
  * A quiet progress channel for work the user started: People's scan, and Smart search indexing (`ml/smart`), which
@@ -187,6 +206,7 @@ object ScanScheduler {
             .setConstraints(constraints(ScanPolicy.now()))
             .setInputData(workDataOf(ScanWorker.KEY_MANUAL to true))
             .setBackoffCriteria(BackoffPolicy.LINEAR, ScanPolicy.RETRY_MINUTES, TimeUnit.MINUTES)
+            .setBackoffForSystemInterruptions()
             .addTag(ScanPolicy.UNIQUE_NOW)
             .build()
         WorkManager.getInstance(context).enqueueUniqueWork(ScanPolicy.UNIQUE_NOW, ExistingWorkPolicy.KEEP, request)
@@ -201,6 +221,7 @@ object ScanScheduler {
             .setConstraints(constraints(ScanPolicy.background(onlyWhileCharging).copy(requiresDeviceIdle = false)))
             .setInitialDelay(ScanPolicy.RETRY_MINUTES, TimeUnit.MINUTES)
             .setBackoffCriteria(BackoffPolicy.LINEAR, ScanPolicy.RETRY_MINUTES, TimeUnit.MINUTES)
+            .setBackoffForSystemInterruptions()
             .addTag(ScanPolicy.UNIQUE_CATCH_UP)
             .build()
         WorkManager.getInstance(context).enqueueUniqueWork(ScanPolicy.UNIQUE_CATCH_UP, ExistingWorkPolicy.KEEP, request)

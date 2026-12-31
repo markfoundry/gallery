@@ -17,6 +17,7 @@ import com.markfoundry.gallery.R
 import com.markfoundry.gallery.backup.BackupNotice
 import com.markfoundry.gallery.backup.BackupThrottle
 import com.markfoundry.gallery.data.drive.DriveCopyRequest
+import com.markfoundry.gallery.perf.ForegroundStart
 import java.io.File
 import java.util.UUID
 import kotlin.coroutines.cancellation.CancellationException
@@ -80,16 +81,8 @@ class DriveCopyWorker(context: Context, params: WorkerParameters) : CoroutineWor
     override suspend fun getForegroundInfo(): ForegroundInfo = DriveCopyNotifier(applicationContext, id).info(DriveCopyNotices.of(null))
 
     /** Android may refuse (the work began in the background, or today's dataSync time is used up): it then runs as plain work. */
-    private suspend fun goForeground(notifier: DriveCopyNotifier): Boolean = try {
-        setForeground(notifier.info(DriveCopyNotices.of(null)))
-        true
-    } catch (e: IllegalStateException) {
-        Log.w(TAG, "goForeground: not allowed now, copying in the background, ${e.javaClass.simpleName}")
-        false
-    } catch (e: SecurityException) {
-        Log.w(TAG, "goForeground: refused, copying in the background, ${e.javaClass.simpleName}")
-        false
-    }
+    private suspend fun goForeground(notifier: DriveCopyNotifier): Boolean =
+        ForegroundStart.shared.attempt(TAG, "copying in the background") { setForeground(notifier.info(DriveCopyNotices.of(null))) }
 
     companion object {
         const val UNIQUE = "drive-copy"

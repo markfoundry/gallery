@@ -34,6 +34,13 @@ internal object WorkerPass {
     }
 
     /**
+     * Whether a "Scan now" worker runs as a manual pass: only on its first try, and only with a screen of the app showing. A pass
+     * that WorkManager runs again, or one that starts with no screen (it waited for the charger), cannot show its notification, so
+     * it is an automatic pass: paced as one, held by the battery rules, and the automatic scans do not give way to it.
+     */
+    fun manual(asked: Boolean, attempt: Int, appVisible: Boolean): Boolean = asked && attempt == 0 && appVisible
+
+    /**
      * What a worker whose pass stopped early (and must go on soon) answers. A one-time worker retries with its linear back-off.
      * A [periodic] one is constrained to an idle phone, and WorkManager refuses a back-off on those, so it ends normally and
      * a one-time catch-up pass (no idle constraint, linear back-off) goes on from the checkpoint.

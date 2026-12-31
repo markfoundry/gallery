@@ -110,7 +110,7 @@ fun LiveTextSync(settings: AppSettings, ui: LiveTextUi) {
         withContext(Dispatchers.IO) {
             LiveTextScheduler.sync(context, settings, newPhotos = behind)
             // A "Scan now" waiting for the charger follows a changed charging choice.
-            if (ui.work.waiting) LiveTextScheduler.scanNow(context, settings.liveTextCharging)
+            LiveTextScheduler.followCharging(context, settings.liveTextCharging)
         }
     }
 }

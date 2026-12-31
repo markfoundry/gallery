@@ -129,7 +129,7 @@ fun SmartSearchSync(settings: AppSettings, ui: SmartUi) {
         withContext(Dispatchers.IO) {
             SmartScheduler.sync(context, settings, newPhotos = behind)
             // A "Scan now" waiting for the charger follows a changed charging choice.
-            if (ui.work.waiting) SmartScheduler.scanNow(context, settings.smartSearchCharging)
+            SmartScheduler.followCharging(context, settings.smartSearchCharging)
         }
     }
 }

@@ -120,7 +120,15 @@ from its still. Results are kept in memory, by photo and modified time, 24 at a 
 - **Schedule** (`LiveTextWorker`): WorkManager unique work `livetext-scan-now`, `-catchup`, `-daily` (24 h, idle). "Only
   while charging" (default on) and "battery not low" are constraints on all of them, "Scan now" included. "Scan now" runs in
   the foreground (the manifest's existing dataSync service) with a progress notice on its own quiet channel; automatic
-  passes never show one. Opening Search keeps the index up with new photos, like Smart search.
+  passes never show one. Opening Search keeps the index up with new photos, like Smart search. **A "Scan now" is a manual pass
+  only on its first try and with a screen of the app showing** (`WorkerPass.manual`): one that WorkManager runs again, or one
+  that starts with no screen (it waited for the charger), cannot show its notification, so it runs as an automatic pass (0.4 of
+  a core, the battery rules, and the automatic scans do not give way to it). Asking for "Scan now" again while one is queued or
+  running changes nothing, its wait included (`ScanNowPolicy`); the Settings page and Search queue nothing when they are shown,
+  they only replace a waiting "Scan now" when "Only while charging" changed (`followCharging`). A stop by the system counts as
+  a try, so the linear back-off applies to it too (`setBackoffForSystemInterruptions`: WorkManager otherwise starts the work
+  again at once, which is how one day's log held 1,234 starts). Each stopped run logs its stop code once, and a refused
+  foreground start is logged once an hour per worker (`perf/ForegroundStart`); a stop is never logged as a refusal.
 - **Pausing for the phone** (`TextPass`, `TextScanner`, docs/EFFICIENCY.md): the index pass is CPU and model-memory bound, so it
   takes the app's one-heavy-scan-at-a-time gate (job "Live Text": automatic for the scheduled and catch-up passes, manual for
   "Scan now"), runs on the scan thread and averages at most 0.4 of a core (0.8 for "Scan now"; a trickle while a finger is on

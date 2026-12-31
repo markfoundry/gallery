@@ -25,6 +25,7 @@ import com.markfoundry.gallery.domain.SizeFormat
 import com.markfoundry.gallery.net.DownloadFailure
 import com.markfoundry.gallery.net.DownloadResult
 import com.markfoundry.gallery.net.ModelDownloader
+import com.markfoundry.gallery.perf.ForegroundStart
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
@@ -123,16 +124,8 @@ class ModelDownloadWorker(context: Context, params: WorkerParameters) : Coroutin
     private fun barValue(done: Long, total: Long): Int = if (total > Int.MAX_VALUE) ((done * PER_MILLE) / total).toInt() else done.toInt().coerceAtLeast(0)
 
     /** Android may refuse (the work began in the background, or today's dataSync time is used up): it then runs as plain work. */
-    private suspend fun goForeground(model: CatalogModel, done: Long, total: Long): Boolean = try {
-        setForeground(info(model, done, total))
-        true
-    } catch (e: IllegalStateException) {
-        Log.w(TAG, "goForeground: not allowed now, downloading in the background", e)
-        false
-    } catch (e: SecurityException) {
-        Log.w(TAG, "goForeground: refused, downloading in the background", e)
-        false
-    }
+    private suspend fun goForeground(model: CatalogModel, done: Long, total: Long): Boolean =
+        ForegroundStart.shared.attempt(TAG, "downloading in the background") { setForeground(info(model, done, total)) }
 
     companion object {
         const val KEY_MODEL = "model"

@@ -8,6 +8,7 @@ import androidx.work.CoroutineWorker
 import androidx.work.ExistingPeriodicWorkPolicy
 import androidx.work.ExistingWorkPolicy
 import androidx.work.ForegroundInfo
+import androidx.work.OneTimeWorkRequest
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkInfo
@@ -16,10 +17,16 @@ import androidx.work.WorkQuery
 import androidx.work.WorkerParameters
 import androidx.work.workDataOf
 import com.markfoundry.gallery.R
+import com.markfoundry.gallery.ml.ExistingWork
 import com.markfoundry.gallery.ml.NoticeChannel
 import com.markfoundry.gallery.ml.ScanNotifications
+import com.markfoundry.gallery.ml.ScanNowPolicy
 import com.markfoundry.gallery.ml.ScanPolicy
+import com.markfoundry.gallery.ml.WorkerPass
 import com.markfoundry.gallery.ml.WorkerVerdict
+import com.markfoundry.gallery.ml.asScanNow
+import com.markfoundry.gallery.ml.logStop
+import com.markfoundry.gallery.perf.ForegroundStart
 import com.markfoundry.gallery.perf.Perf
 import com.markfoundry.gallery.perf.ScanRunner
 import com.markfoundry.gallery.settings.AppSettings
@@ -31,7 +38,8 @@ import kotlinx.coroutines.flow.map
 /**
  * Runs one Live Text indexing pass through [LiveTextRuntime.runScan]: WorkManager, its one foreground service with the
  * foreground type already in the manifest, and the shared progress notification on Live Text's own quiet channel. "Scan now"
- * runs in the foreground with the notification; automatic passes never show one. Every pass is resumable.
+ * runs in the foreground with the notification; automatic passes never show one. Every pass is resumable. A "Scan now" that
+ * is run again, or that starts with no screen showing, is an automatic pass ([WorkerPass.manual]).
  *
  * A pass takes the one-heavy-scan-at-a-time gate and is paced ([TextPass], docs/EFFICIENCY.md). A pass that stops early (the
  * gate was busy, the phone said pause, a more important scan took over) is run again soon from its checkpoint: a one-time pass
@@ -39,8 +47,14 @@ import kotlinx.coroutines.flow.map
  * WorkManager refuses a back-off on, so it ends normally and starts a one-time catch-up pass ([LiveTextScheduler.catchUp]).
  */
 class LiveTextScanWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
-    override suspend fun doWork(): Result {
-        val manual = inputData.getBoolean(KEY_MANUAL, false)
+    override suspend fun doWork(): Result = try {
+        pass()
+    } finally {
+        logStop(TAG)
+    }
+
+    private suspend fun pass(): Result {
+        val manual = WorkerPass.manual(inputData.getBoolean(KEY_MANUAL, false), runAttemptCount, Perf.appVisible)
         val runtime = LiveTextRuntime.get(applicationContext)
         // "Scan now" waits a little for the gate before it shows a notification: a scan that only waits for another says so in
         // Settings and is tried again soon, instead of an "Indexing text" notice with nothing happening.
@@ -76,16 +90,8 @@ class LiveTextScanWorker(context: Context, params: WorkerParameters) : Coroutine
     private fun info(p: TextProgress) = ScanNotifications.progress(applicationContext, id, CHANNEL, TextNotices.notice(p))
 
     /** Android may refuse (the work began in the background, or today's foreground time is used up): it then runs as plain work. */
-    private suspend fun goForeground(): Boolean = try {
-        setForeground(info(TextProgress(TextPhase.RUNNING, manual = true)))
-        true
-    } catch (e: IllegalStateException) {
-        Log.w(TAG, "goForeground: not allowed now, indexing in the background", e)
-        false
-    } catch (e: SecurityException) {
-        Log.w(TAG, "goForeground: refused, indexing in the background", e)
-        false
-    }
+    private suspend fun goForeground(): Boolean =
+        ForegroundStart.shared.attempt(TAG, "indexing in the background") { setForeground(info(TextProgress(TextPhase.RUNNING, manual = true))) }
 
     companion object {
         const val KEY_MANUAL = "manual"
@@ -116,19 +122,36 @@ object LiveTextScheduler {
         .setRequiresDeviceIdle(idle)
         .build()
 
-    /** "Scan now" (and Resume): replaces a queued one so a changed charging choice applies. */
+    /**
+     * The "Scan now" request. A stop by the system counts as a try and gets the back-off too: WorkManager otherwise starts the
+     * work again at once, for as long as the system keeps stopping it.
+     */
+    internal fun nowRequest(onlyWhileCharging: Boolean): OneTimeWorkRequest = OneTimeWorkRequestBuilder<LiveTextScanWorker>()
+        .setConstraints(constraints(onlyWhileCharging))
+        .setInputData(workDataOf(LiveTextScanWorker.KEY_MANUAL to true))
+        .setBackoffCriteria(BackoffPolicy.LINEAR, ScanPolicy.RETRY_MINUTES, TimeUnit.MINUTES)
+        .setBackoffForSystemInterruptions()
+        .addTag(NOW)
+        .build()
+
+    /** "Scan now" (and Resume). One that is queued or running already stays as it is, its wait included ([ScanNowPolicy]). */
     fun scanNow(context: Context, onlyWhileCharging: Boolean) {
         LiveTextRuntime.get(context).setPaused(false)
-        val request = OneTimeWorkRequestBuilder<LiveTextScanWorker>()
-            .setConstraints(constraints(onlyWhileCharging))
-            .setInputData(workDataOf(LiveTextScanWorker.KEY_MANUAL to true))
-            .setBackoffCriteria(BackoffPolicy.LINEAR, ScanPolicy.RETRY_MINUTES, TimeUnit.MINUTES)
-            .addTag(NOW)
-            .build()
         val wm = WorkManager.getInstance(context)
-        val running = wm.getWorkInfosForUniqueWork(NOW).get().any { it.state == WorkInfo.State.RUNNING }
-        wm.enqueueUniqueWork(NOW, if (running) ExistingWorkPolicy.KEEP else ExistingWorkPolicy.REPLACE, request)
+        val policy = when (ScanNowPolicy.existing(queuedNow(wm), onlyWhileCharging)) {
+            ExistingWork.KEEP -> ExistingWorkPolicy.KEEP
+            ExistingWork.REPLACE -> ExistingWorkPolicy.REPLACE
+        }
+        wm.enqueueUniqueWork(NOW, policy, nowRequest(onlyWhileCharging))
     }
+
+    /** A "Scan now" that waits follows a changed charging choice. Nothing else is queued or restarted: the pages call this each time they are shown. */
+    fun followCharging(context: Context, onlyWhileCharging: Boolean) {
+        val wm = WorkManager.getInstance(context)
+        if (ScanNowPolicy.chargingChanged(queuedNow(wm), onlyWhileCharging)) wm.enqueueUniqueWork(NOW, ExistingWorkPolicy.REPLACE, nowRequest(onlyWhileCharging))
+    }
+
+    private fun queuedNow(wm: WorkManager): List<ScanNowPolicy.Work> = wm.getWorkInfosForUniqueWork(NOW).get().map { it.asScanNow() }
 
     /**
      * What should be scheduled for [s]: with Live Text and its index on, its model files on the phone and not paused, a daily
@@ -170,6 +193,7 @@ object LiveTextScheduler {
             .setConstraints(constraints(onlyWhileCharging))
             .apply { if (delayed) setInitialDelay(ScanPolicy.RETRY_MINUTES, TimeUnit.MINUTES) }
             .setBackoffCriteria(BackoffPolicy.LINEAR, ScanPolicy.RETRY_MINUTES, TimeUnit.MINUTES)
+            .setBackoffForSystemInterruptions()
             .addTag(CATCH_UP)
             .build()
         WorkManager.getInstance(context).enqueueUniqueWork(CATCH_UP, ExistingWorkPolicy.KEEP, request)

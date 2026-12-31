@@ -124,7 +124,7 @@ class TextWiringGuardTest {
         needsIn(body(src, "fun pause(context: Context)"), "LiveTextScheduler.pause", "Perf.status.clear(LiveTextRuntime.JOB)")
         needsIn(body(src, "fun stopAll(context: Context)"), "LiveTextScheduler.stopAll", "Perf.status.clear(LiveTextRuntime.JOB)")
         val backoff = "setBackoffCriteria(BackoffPolicy.LINEAR, ScanPolicy.RETRY_MINUTES, TimeUnit.MINUTES)"
-        needsIn(body(src, "fun scanNow(context: Context, onlyWhileCharging: Boolean)"), "scanNow", backoff)
+        needsIn(src.substringAfter("internal fun nowRequest(onlyWhileCharging: Boolean)").substringBefore(".build()"), "nowRequest", backoff)
         needsIn(body(src, "fun catchUp(context: Context, onlyWhileCharging: Boolean, delayed: Boolean = true)"), "catchUp", backoff, "setInitialDelay(ScanPolicy.RETRY_MINUTES, TimeUnit.MINUTES)", "ExistingWorkPolicy.KEEP")
         needsIn(body(src, "fun sync(context: Context, s: AppSettings, newPhotos: Boolean = false)"), "sync", "if (newPhotos) catchUp(context, s.liveTextCharging, delayed = false)")
     }
