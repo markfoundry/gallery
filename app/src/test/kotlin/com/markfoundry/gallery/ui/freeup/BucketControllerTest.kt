@@ -71,6 +71,19 @@ class BucketControllerTest {
     }
 
     @Test
+    fun aStopWhoseKeptChoicesCannotBeReadStillShowsFullWhenItsCheckEnds() {
+        quickCheckRunning()
+        // The stop could not keep its choices (a full phone): nothing kept says it stopped, only the check's own end does.
+        engine.savedOptionsAnswer = null
+        engine.quickStoppedAnswer = false
+        engine.check.value = FreeUpCheckState(lastEnd = CheckEnd.DONE, quickDropped = true)
+        waitFor("Full on the screen") { c.ui.value.options.method == com.markfoundry.gallery.freeup.CheckMethod.FULL && !c.ui.value.busy }
+        c.check()
+        waitFor("the next start") { engine.count("startCheck") == 2 }
+        assertEquals(com.markfoundry.gallery.freeup.CheckMethod.FULL, engine.startedWith!!.method)
+    }
+
+    @Test
     fun aStopThatLeftNoOutputIsStillSeenAtTheNextCheckAndOnlyPickingQuickAgainStartsOne() {
         quickCheckRunning()
         // The work was cancelled after its Quick check stopped itself: no output says so, only the kept choices do.

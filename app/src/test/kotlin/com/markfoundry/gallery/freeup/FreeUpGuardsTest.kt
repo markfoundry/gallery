@@ -193,6 +193,8 @@ class FreeUpGuardsTest {
         assertTrue(source("freeup/FreeUp.kt").contains("override suspend fun quickStopped(): Boolean = withContext(Dispatchers.IO) { store.quickStopped() }"))
         assertTrue(worker.contains("quick = options.method == CheckMethod.QUICK && !quickDropped,"))
         assertTrue(worker.contains("KEY_QUICK_DROPPED to quickDropped"))
+        // The offer counts as Quick only what the check will Quick-check: an upload record, and not an item Check videos in full wants whole.
+        assertTrue(source("freeup/FreeUp.kt").contains("unchecked.filter { FreeUpRules.uploadProof(it.record) != null && FreeUpRules.quickTakes(it.item.sizeBytes, options.checkVideosInFull) }"))
         // The store's summary and the move take the method from the kept choices only.
         assertTrue(source("freeup/FreeUpCounts.kt").contains("quick = o?.method == CheckMethod.QUICK"))
         assertTrue(source("freeup/FreeUpRules.kt").contains("if (options.method != CheckMethod.QUICK) null else"))
