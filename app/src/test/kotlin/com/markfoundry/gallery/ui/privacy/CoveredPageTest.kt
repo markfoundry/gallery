@@ -14,6 +14,8 @@ class CoveredPageTest {
         PageAction.COPY_OR_MOVE, PageAction.ROTATE,
         // Convert and Compress decode the photo and write a sharp copy beside it (heicsingle).
         PageAction.CONVERT, PageAction.COMPRESS,
+        // Back up hands a copy to the destination (a sharp one, to a drive): the page is shown first (docs/BACKUP_SELECTED.md).
+        PageAction.BACK_UP,
     )
 
     @Test

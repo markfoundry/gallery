@@ -138,9 +138,10 @@ class LibraryIndexPropertyTest {
         assertEquals("$where: badLines", v1.badLines, stats.badLines)
         assertEquals("$where: health", LibraryHealth(unreadable = v1.unreadable, gaps = v1.gaps.size, badLines = v1.badLines), done.health)
 
-        // The rows: one per file (folder and name), the newest copy shown, sorted by date taken with none last, the id breaking a tie.
+        // The rows: one per file (the same folder, name, size and bytes; an entry with no hash is a file of its own), the newest copy shown, sorted
+        // by date taken with none last, the id breaking a tie.
         val expected = v1.entries
-        val groups = expected.groupBy { it.folder to it.name }.values.map { g -> g.sortedWith(compareByDescending<CloudEntry> { it.modifiedMs }.thenByDescending { it.atMs }.thenBy { it.id }) }
+        val groups = expected.groupBy { if (it.sha256 == null) it.id else listOf(it.folder, it.name, it.size, it.sha256) }.values.map { g -> g.sortedWith(compareByDescending<CloudEntry> { it.modifiedMs }.thenByDescending { it.atMs }.thenBy { it.id }) }
         val shown = groups.sortedWith(compareBy<List<CloudEntry>>({ it[0].takenMs == 0L }, { -it[0].takenMs }, { it[0].id }))
         val rows = done.rows
         assertEquals("$where: rows", shown.size, rows.size)

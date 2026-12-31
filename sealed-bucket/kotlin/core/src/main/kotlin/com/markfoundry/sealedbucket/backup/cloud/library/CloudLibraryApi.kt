@@ -26,7 +26,7 @@ interface CloudLibrary {
     /** The entry of [id] with its name and folder (Info, restore); null when the list does not name it. Names are read only through here. */
     suspend fun details(id: String): CloudEntry?
 
-    /** The older copies of the file [id] is the newest of (same folder and name, older modified time), newest first; empty when there are none. */
+    /** The older copies of the file [id] is the newest of (same folder, name and bytes, written at another time), newest first; empty when there are none. */
     suspend fun olderCopies(id: String): List<CloudEntry>
 
     /** Info's "On this phone": where the file of [id] is on this phone, as far as it was checked. */
@@ -87,6 +87,21 @@ sealed interface PhonePlace {
     data object NotChecked : PhonePlace
 }
 
+/** How far a visit has set the list beside the bucket's own objects (one listing of `o/`, a page of 1,000 names a request). */
+enum class ObjectsCheck {
+    /** Not looked at: a saved list, or a visit that has not come to it yet. */
+    NOT_CHECKED,
+
+    /** Being looked at now ("Checking your library"); the rows are what the list names so far. */
+    CHECKING,
+
+    /** Every object was listed and compared with the list. */
+    CHECKED,
+
+    /** The look could not be finished (the network, mobile data not allowed, a listing that does not end): files may be in the bucket and not here. */
+    PARTIAL,
+}
+
 /** What the list could not say. Counts only. */
 data class LibraryHealth(
     /** Index segments that do not open or have no valid first line. */
@@ -99,13 +114,29 @@ data class LibraryHealth(
     val lost: Int = 0,
     /** The bucket's key object is missing: the list was read with this phone's key, and the next backup writes the key object again. */
     val keyObjectMissing: Boolean = false,
+    /** Whether the bucket's own objects were compared with the list in this visit. */
+    val objects: ObjectsCheck = ObjectsCheck.NOT_CHECKED,
+    /** Files in the bucket that no part of the list names, shown here from their own records (the next backup writes them into the list). */
+    val unlisted: Int = 0,
+    /** Files in the bucket that no part of the list names and that are **not** shown: their records could not be read in this visit. */
+    val hidden: Int = 0,
+    /** Whether another look could show some of [hidden] (a read failed, or records were kept for the next). False: only the backup's own check adds them. */
+    val moreToRead: Boolean = false,
 ) {
-    val complete: Boolean get() = unreadable == 0 && gaps == 0 && badLines == 0
+    /** A part of the list cannot be read (a segment, a number no segment carries, a line). What it named may still be shown: [complete] says. */
+    val damaged: Boolean get() = unreadable != 0 || gaps != 0 || badLines != 0
+
+    /**
+     * **Everything the bucket holds is in the rows**: its objects were listed in this visit and each one is named, by the list or by its own record.
+     * A damaged part of the list does not take this away once that is so (what it named is shown from the objects themselves); a look that was
+     * not made, or not finished, or that left files out, always does.
+     */
+    val complete: Boolean get() = objects == ObjectsCheck.CHECKED && hidden == 0
 }
 
 /**
- * The list as compact columns, sorted by date taken, newest first (date 0 last). One row per file: older copies of the same folder and name are
- * folded under the newest ([olderCount]). No name and no folder here: [CloudLibrary.details].
+ * The list as compact columns, sorted by date taken, newest first (date 0 last). One row per file: copies with the same folder, name and bytes are
+ * folded under the newest ([olderCount]); two files that share a name and differ in content are two rows. No name and no folder here: [CloudLibrary.details].
  */
 interface LibraryRows {
     val size: Int
@@ -134,7 +165,7 @@ interface LibraryRows {
     /** The last backup check found the object missing. */
     fun lost(i: Int): Boolean
 
-    /** Older copies of the same file in the bucket ("+N older"). */
+    /** Other copies of the same file with the same bytes in the bucket ("+N older"). */
     fun olderCount(i: Int): Int
 
     /** The row of [id], or -1. */

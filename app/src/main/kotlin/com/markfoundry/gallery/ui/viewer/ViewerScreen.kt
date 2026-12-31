@@ -42,6 +42,7 @@ import androidx.compose.material.icons.automirrored.outlined.OpenInNew
 import androidx.compose.material.icons.automirrored.outlined.RotateLeft
 import androidx.compose.material.icons.automirrored.outlined.RotateRight
 import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.outlined.Backup
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.DeleteForever
 import androidx.compose.material.icons.outlined.DeleteOutline
@@ -135,6 +136,7 @@ import com.markfoundry.gallery.actions.MediaFolders
 import com.markfoundry.gallery.actions.RotateOutcome
 import com.markfoundry.gallery.actions.RotateText
 import com.markfoundry.gallery.actions.WriteResult
+import com.markfoundry.gallery.backup.selected.SelectedText
 import com.markfoundry.gallery.data.LibraryViewModel
 import com.markfoundry.gallery.data.MediaItem
 import com.markfoundry.gallery.data.MediaManage
@@ -150,6 +152,7 @@ import com.markfoundry.gallery.domain.ViewerPaging
 import com.markfoundry.gallery.ml.cutout.CutoutSupport
 import com.markfoundry.gallery.settings.AppSettings
 import com.markfoundry.gallery.ui.albums.LocalAlbumHub
+import com.markfoundry.gallery.ui.backup.LocalBackUpSelected
 import com.markfoundry.gallery.ui.map.MapFocus
 import com.markfoundry.gallery.ui.privacy.BlurredViewerPage
 import com.markfoundry.gallery.ui.privacy.CoveredPage
@@ -297,6 +300,7 @@ private fun ViewerContent(
     val touchExploration = rememberTouchExploration(context)
     val albums by vm.albums.collectAsStateWithLifecycle()
     val albumHub = LocalAlbumHub.current // albums3: Add to album
+    val backUpSelected = LocalBackUpSelected.current
     fun say(message: String) {
         scope.launch { snackbars.showSnackbar(message, duration = SnackbarDuration.Short) }
     }
@@ -812,6 +816,8 @@ private fun ViewerContent(
                             covered = currentCovered,
                             onFolder = { action -> folderPick = action to current },
                             onAddToAlbum = albumHub?.let { hub -> { hub.addToAlbum(listOf(current)) } }, // albums3
+                            // The page is shown (a covered one does not offer it), so nothing of it is refused as blurred.
+                            onBackUp = backUpSelected?.let { backUp -> { backUp(listOf(current), covered = { false }) } },
                             onSetAs = { if (!ViewerIntents.setAs(context, current)) say("No app on this phone can use this") },
                             onOpenWith = { if (!ViewerIntents.openWith(context, current)) say("No app on this phone can open this") },
                             onPrint = { if (!ViewerPrint.print(context, current)) say("Could not print. Printing is not available on this phone.") },
@@ -1202,6 +1208,7 @@ private fun moreMenu(
     covered: Boolean = false, // blurfix2: a covered page offers only what never draws the photo
     onConvert: (() -> Unit)? = null, // heicsingle
     onCompress: (() -> Unit)? = null, // heicsingle
+    onBackUp: (() -> Unit)? = null,
 ): List<MenuEntry> {
     if (item.expiresSec > 0) {
         return if (CoveredPage.offers(PageAction.OPEN_WITH, covered)) listOf(MenuEntry("Open with...", Icons.AutoMirrored.Outlined.OpenInNew, onClick = onOpenWith)) else emptyList()
@@ -1209,6 +1216,8 @@ private fun moreMenu(
     return buildList {
         // albums3: the picker of the user's own albums (photos from anywhere, nothing moved).
         add(MenuEntry("Add to album", Icons.Outlined.PhotoAlbum, enabled = onAddToAlbum != null) { onAddToAlbum?.invoke() })
+        // Backs up this one item, the phone's copy kept; only an item of the library on a page that is shown (docs/BACKUP_SELECTED.md).
+        if (onBackUp != null && item.id >= 0 && item.source == null && CoveredPage.offers(PageAction.BACK_UP, covered)) add(MenuEntry(SelectedText.MENU, Icons.Outlined.Backup, onClick = onBackUp))
         if (CoveredPage.offers(PageAction.COPY_OR_MOVE, covered)) {
             add(MenuEntry("Move to folder...", Icons.Outlined.DriveFileMove) { onFolder(FolderAction.MOVE) })
             add(MenuEntry("Copy to folder...", Icons.Outlined.ContentCopy) { onFolder(FolderAction.COPY) })

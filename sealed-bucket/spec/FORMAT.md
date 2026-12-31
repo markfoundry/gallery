@@ -217,10 +217,12 @@ last byte, and for a file found again after a lost ledger, which is not read aga
 - A line whose `v` is more than 1 is **skipped** by a version 1 reader, never guessed at, whatever else is in it, and is not damage. **A line that is
   not JSON, has no `id`, `n` or `s`, or has a field of the wrong type, is damage**: counted the way an unreadable segment is (below), never skipped silently.
 - **`rb`** (`true`, written only when true) marks an entry that was **rebuilt from an object's own metadata block** because no segment named it: its `n` and `d`
-  may be cut and it has no `h256`. A reader that merges **prefers an entry without `rb`** of the same id whatever the times, and the phone writes a full entry
+  may be cut and, as version 1's phone writes it, it has no `h256` (a writer may add one after reading the object back: the note at the end of this point; a vector line with both is left for the format review, the vectors tree is unchanged). A reader that merges **prefers an entry without `rb`** of the same id whatever the times, and the phone writes a full entry
   over a rebuilt one when it finds the file again (**a rebuilt entry does not count as "indexed" for that file**: the phone's own set of ids it has settled leaves rebuilt entries
   out, in the journal and in the reader's seed, so the full entry of a file found again is still written). A reader that does not know `rb` merges by `at` alone, and a rebuilt entry carries the block's own `at`,
-  not the time it was rebuilt, so it does not win by being new.
+  not the time it was rebuilt, so it does not win by being new. **A rebuilt entry may be written again with an `h256`** once a writer has read
+  the object back and hashed its content ([LIBRARY_CHECK.md](LIBRARY_CHECK.md) section 4; built in the Kotlin core and **off in the app**, for the format review to turn on): the hash is of the object's own bytes, and a reader keeps it as it
+  keeps any non-null `h256` of that id.
 - **Cutting to fit.** If the metadata block's JSON is over 2046 bytes, `d` is emptied first and then `n` is shortened **8 Unicode code points at a time**
   (never half of a surrogate pair), until it fits. The index segment keeps the entry whole. **A reader checks only that the block's `n` is a prefix of the
   index entry's `n`** (and its `d` empty or a prefix of the entry's), never that it is cut at any particular place.
@@ -277,11 +279,13 @@ if a very long path needs it) and in an **index segment**, so that listing a lib
   the three kinds apart (`x/`, `o/`, `t/`) and logs the counts only, never a name, and **leaves it alone: it is never fetched, never adopted, and never takes one of the 500 places of a check**.
 - **What a gap cannot say.** A segment's number is only known from the segments that are there: **removing the segment with the
   highest number leaves no gap** (nothing later says it was there). The reconcile covers that case another way: the objects it
-  listed are in the `o/` listing, so each one that no entry names is rebuilt from its own metadata block (below).
+  listed are in the `o/` listing, so each one that no entry names is rebuilt from its own metadata block (below). **The phone's library does
+  the same look read-only at every visit** ([LIBRARY_CHECK.md](LIBRARY_CHECK.md) section 2): it lists `o/`, shows each object no entry names from its own block,
+  and calls its list complete only when every object was compared; what it finds makes the reconcile due in the next run.
 - **An orphan `t/<id>`.** A kill between the thumbnail `PUT` and the object leaves a thumbnail with no `o/<id>`. It is never
   listed or read in version 1 and never removed (it is a few tens of kilobytes); the file's next upload writes `t/<id>` again
   under the same name. Phase 2's compaction may prune them.
-- **Reconcile.** At most once in seven days, the first time a phone uses a repository, and **in the same run that finds the key object gone** (a wiped or
+- **Reconcile.** At most once in seven days, the first time a phone uses a repository, **in the first run after the phone's library saw an object no entry names**, and **in the same run that finds the key object gone** (a wiped or
   replaced folder: the preflight writes `k` again, records that the check is due now before it writes, and the engine plans again, so the ledger's rows are not
   believed over a bucket that is empty; **it also restarts the segment numbering**: the number of the next segment is worked out again from the segments the bucket holds, which for an emptied folder is 1,
   so the new segments do not leave the gaps 1 to N-1 that the list would call incomplete for ever, and for a folder that only lost its key object it is the highest number there plus one; **a folder that kept its key object and
@@ -297,8 +301,10 @@ if a very long path needs it) and in an **index segment**, so that listing a lib
     run reads again and **goes on after the last object the unfinished check looked at** (`adoptFrom` in `cloud-state.json`: an object that was looked at and left alone, someone else's or one that does not open,
     is not read again), so the weekly pause starts once the last object in the bucket's order has been looked at, even when objects are left alone for ever);
   - a segment that does not open, or a number no segment carries, is counted as damage (the larger of the two counts, since an
-    unreadable segment also leaves a gap) and said the same way. The objects it listed are rebuilt from their blocks; the
-    warning stays until a compaction (phase 2) writes a segment that replaces it. Nothing is lost beyond the list.
+    unreadable segment also leaves a gap) and said the same way. The objects it listed are rebuilt from their blocks. **The
+    warning is said only while an object that no entry names is left after the check**: once every object in `o/` has an entry, nothing
+    is missing from the list, and a gap that no later segment can fill is not called damage for ever ([LIBRARY_CHECK.md](LIBRARY_CHECK.md) section 3). No
+    segment with a non-empty `replaces` is written for it. Nothing is lost beyond the list.
   A check that cannot be made now (offline) is skipped and tried again next run; one that finds the bucket unusable ends the run.
 - Nothing is ever removed from an index in version 1 (section 11).
 

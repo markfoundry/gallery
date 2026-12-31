@@ -1,5 +1,6 @@
 package com.markfoundry.gallery.domain
 
+import com.markfoundry.sealedbucket.backup.BackupTargetIds
 import org.json.JSONObject
 
 /**
@@ -44,6 +45,11 @@ data class CloudConfig(
     val savedCapBytes: Long = 0,
     /** "Skip files already backed up" (on by default): a file whose exact bytes the bucket holds is not uploaded again (sealed-bucket/spec/DEDUP.md). */
     val skipDuplicates: Boolean = true,
+    /**
+     * The user typed the recovery code (the last four characters, or all of it) back from their own copy, for this destination. Never the code or any part of it.
+     * Off after every setup of a new repository, so the Back up page reminds until it is checked; on after an existing backup was opened by typing its whole code.
+     */
+    val codeConfirmed: Boolean = false,
 ) {
     val configured: Boolean get() = host.isNotEmpty() && bucket.isNotEmpty() && region.isNotEmpty()
 
@@ -54,6 +60,18 @@ data class CloudConfig(
 
     /** The page's name for the destination: `bucket on host`, and the folder when there is one. */
     val displayName: String get() = if (prefix.isEmpty()) "$bucket on $host" else "$bucket/${prefix.trimEnd('/')} on $host"
+
+    /** The ledger id of the destination ([BackupTargetIds.cloud]): what a confirmation is for. */
+    val target: String get() = BackupTargetIds.cloud(host, bucket, prefix)
+
+    /** The code was checked for the destination [place] (as the page showed it): a config that is for another place by now takes nothing. */
+    fun withCodeConfirmedFor(place: String): CloudConfig = if (target == place) copy(codeConfirmed = true) else this
+
+    /**
+     * This config, made by a setup, with the user's rules for this phone taken from [old]: "Only while charging", the saved copies' cap and "Skip files already backed up".
+     * [codeConfirmed] is not one of them: it is about the destination this config is for, so a new setup starts without it.
+     */
+    fun withRulesOf(old: CloudConfig): CloudConfig = copy(chargingOnly = old.chargingOnly, savedCapBytes = old.savedCapBytes, skipDuplicates = old.skipDuplicates)
 
     fun withConsent(on: Boolean): CloudConfig = if (on) copy(consentHost = host, consentBucket = bucket) else copy(consentHost = "", consentBucket = "")
 
@@ -69,6 +87,7 @@ data class CloudConfig(
         .put("chargingOnly", chargingOnly)
         .put("savedCapBytes", savedCapBytes)
         .put("skipDuplicates", skipDuplicates)
+        .put("codeConfirmed", codeConfirmed)
         .toString()
 
     companion object {
@@ -87,6 +106,7 @@ data class CloudConfig(
                 chargingOnly = o.optBoolean("chargingOnly", true),
                 savedCapBytes = o.optLong("savedCapBytes", 0),
                 skipDuplicates = o.optBoolean("skipDuplicates", true),
+                codeConfirmed = o.optBoolean("codeConfirmed", false),
             )
         }
     }

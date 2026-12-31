@@ -31,6 +31,28 @@ object CloudLibraryText {
     const val CHIP_NOT_RESTORED = "Not restored"
 
     const val CHECKING_NEW = "Checking for new items"
+
+    /** The list is shown and the bucket's own files are being compared with it (sealed-bucket/spec/LIBRARY_CHECK.md): more items may still be added. */
+    const val CHECKING_LIBRARY = "Checking your library"
+
+    /** The comparison could not be finished (the network, mobile data): the list may lack items, and is never called complete. */
+    const val COULD_NOT_CHECK = "Could not check everything in your bucket. Some items may be missing here; they are not gone."
+
+    /** Items the bucket holds that no part of its list names: shown from their own records, and written into the list by the next backup. */
+    fun repairing(count: Int, locale: Locale = Locale.getDefault()): String =
+        "${SizeFormat.count(count, locale)} ${if (count == 1) "item in your bucket is" else "items in your bucket are"} not in the list yet. " +
+            "${if (count == 1) "It is" else "They are"} shown here, and the next backup adds ${if (count == 1) "it" else "them"} to the list."
+
+    /** Items the bucket holds that could not be shown in this visit (their details could not be read, or there are more than one visit reads). */
+    fun notShown(count: Int, locale: Locale = Locale.getDefault()): String =
+        "${SizeFormat.count(count, locale)} ${if (count == 1) "item in your bucket is" else "items in your bucket are"} not shown here yet. " +
+            "${if (count == 1) "It is" else "They are"} not gone. Try again to read more."
+
+    /** The same, when another visit would read the same ones again (more than one look keeps, or no room to keep what was read): the backup's own check adds them. */
+    fun notShownForNow(count: Int, locale: Locale = Locale.getDefault()): String =
+        "${SizeFormat.count(count, locale)} ${if (count == 1) "item in your bucket is" else "items in your bucket are"} not shown here yet. " +
+            "${if (count == 1) "It is" else "They are"} not gone. The next backups add ${if (count == 1) "it" else "them"} to the list."
+
     const val WORKING_TITLE = "Reading the list of the bucket"
     const val USE_MOBILE_DATA = "Use mobile data this time"
     const val OPEN_BACKUP = "Open Back up"
@@ -51,6 +73,9 @@ object CloudLibraryText {
      * Try again that goes on with it), and the list it reads must not go from under it.
      */
     fun clearSavedOff(status: RestoreStatus): String? = if (status == RestoreStatus.IDLE) null else CLEAR_SAVED_WHILE_RESTORE
+
+    /** No item could be shown and the bucket is not known to be empty (items not shown, a comparison that did not finish, a part of the list unread): the reason is the body. */
+    const val NOT_READ_TITLE = "No items to show yet"
 
     const val EMPTY_TITLE = "Nothing in the bucket yet"
     const val EMPTY_BODY = "Photos show here after a backup."
@@ -136,6 +161,10 @@ object CloudLibraryText {
         val head = "${SizeFormat.items(entryCount, locale)}, ${SizeFormat.bytes(entryBytes, locale)} in the bucket."
         return if (savedAtMs > 0) "$head List as of ${time(savedAtMs, zone, locale)}" else head
     }
+
+    /** The footer while the list is not known to hold everything (the bucket is still being compared, or could not be): no total is claimed. */
+    fun footerSoFar(entryCount: Int, entryBytes: Long, locale: Locale = Locale.getDefault()): String =
+        "${SizeFormat.items(entryCount, locale)}, ${SizeFormat.bytes(entryBytes, locale)} listed so far."
 
     /** The bottom bar's button: "Restore 12 (340 MB)". */
     fun restoreButton(count: Int, bytes: Long, locale: Locale = Locale.getDefault()): String =

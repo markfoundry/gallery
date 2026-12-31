@@ -31,6 +31,8 @@ class IndexStats(
  * listed first), each parsed by [CloudEntry.parseSegment] and folded into columns at once:
  * - an entry of the same id replaces the one kept when it is later (`at`), a full entry always beats a rebuilt one, and the first of equal ones stays;
  * - the plaintext hash is the one of the latest write that has one (so the segment it came from is remembered, for [LibraryIndex.entry]);
+ * - entries are one row only when they are **the same file with the same bytes**: the same folder, name and size and the same plaintext hash. Two
+ *   photos that share a folder and a name and differ in content are two rows, and an entry with no hash is always a row of its own;
  * - a segment whose number another segment lists in `replaces` is not read for its entries (a list that has any is merged again without them).
  */
 internal object IndexMerge {
@@ -40,7 +42,8 @@ internal object IndexMerge {
      * [names] are the segments (32 hex characters each) in the order the bucket lists them; [plain] opens one: the plaintext of the segment, or null when it is not
      * there or does not open. [strays] are the objects under `x/` that are no segment's (counted, never read). [privateFolder] (and [privateMarks], when given)
      * say whether a folder is marked private: asked when a row is drawn, never baked into the rows ([FolderMarks]). [check] is called before each segment (it
-     * throws to stop).
+     * throws to stop). [extra] are entries no segment holds, made from the own records of objects the list does not name ([LibraryIndex.checkObjects]):
+     * folded last, as the entries of one more segment called [UNLISTED], so the same rules decide (a full entry of the same id always beats them).
      */
     fun build(
         names: List<String>,
@@ -49,6 +52,7 @@ internal object IndexMerge {
         lostIds: Set<String>,
         privateFolder: (String) -> Boolean,
         privateMarks: (() -> Set<String>)? = null,
+        extra: List<CloudEntry> = emptyList(),
         check: () -> Unit = {},
     ): Built {
         val seqOf = IntArray(names.size)
@@ -83,6 +87,7 @@ internal object IndexMerge {
                 for (e in seg.entries) acc.fold(e, si)
             }
         }
+        for (e in extra) acc.fold(e, names.size)
         val numbers = HashSet<Int>(seqs).also { it += replaced }
         val stats = IndexStats(
             segments = names.size + strays,
@@ -93,8 +98,12 @@ internal object IndexMerge {
             strays = strays,
             badLines = kept.sumOf { malformed[it] },
         )
-        return acc.finish(names, stats, lostIds, privateFolder, privateMarks)
+        return acc.finish(if (extra.isEmpty()) names else names + UNLISTED, stats, lostIds, privateFolder, privateMarks)
     }
+
+    /** The name the entries of [build]'s `extra` are filed under among the rows' segments: no segment's name (those are 32 hex characters), and never read from the saved copies. */
+    const val UNLISTED = "o"
+
 
     /**
      * The entries merged so far, as columns that grow with the number of ids (about 100 bytes each, and the distinct names, folders and mime types once). Ids are
@@ -117,6 +126,9 @@ internal object IndexMerge {
         private var seg = IntArray(cap)
         private var hashSeg = IntArray(cap)
         private var hashAt = LongArray(cap)
+        /** The plaintext hash kept for each id (32 bytes each), where [hashed] says there is one of 64 lower-case hex characters. */
+        private var hashes = ByteArray(cap * ID)
+        private var hashed = BooleanArray(cap)
         private var table = IntArray(cap * 2)
         private val strings = ArrayList<String>()
         private val interned = HashMap<String, Int>()
@@ -135,6 +147,7 @@ internal object IndexMerge {
                 setBest(slot, e, si)
                 hashSeg[slot] = if (e.sha256 != null) si else -1
                 hashAt[slot] = e.atMs
+                keepHash(slot, e.sha256)
                 return
             }
             val bestRebuilt = flags[found].toInt() and REBUILT != 0
@@ -144,7 +157,15 @@ internal object IndexMerge {
             if (e.sha256 != null && (hashSeg[found] < 0 || e.atMs > hashAt[found])) {
                 hashSeg[found] = si
                 hashAt[found] = e.atMs
+                keepHash(found, e.sha256)
             }
+        }
+
+        /** A hash that is not 64 lower-case hex characters says nothing about the bytes: the entry is then never taken for a copy of another. */
+        private fun keepHash(slot: Int, sha256: String?) {
+            val raw = sha256?.let { PackedRows.parseId(it, idBuf) }
+            hashed[slot] = raw != null
+            if (raw != null) System.arraycopy(raw, 0, hashes, slot * ID, ID)
         }
 
         private fun setBest(slot: Int, e: CloudEntry, si: Int) {
@@ -215,11 +236,34 @@ internal object IndexMerge {
             seg = seg.copyOf(cap)
             hashSeg = hashSeg.copyOf(cap)
             hashAt = hashAt.copyOf(cap)
+            hashes = hashes.copyOf(cap * ID)
+            hashed = hashed.copyOf(cap)
         }
 
         // ------------------------------------------------------------------------------------------------------------ the rows
 
-        private fun group(slot: Int): Long = (folder[slot].toLong() shl 32) or (name[slot].toLong() and 0xFFFFFFFFL)
+        /**
+         * What makes two entries one file: the same folder, name and size **and the same plaintext hash**. Only then is one the row and the other its
+         * copy; with another hash they are two photos that share a name (two phones, a counter that started again), and each is a row.
+         */
+        private inner class Same(val slot: Int) {
+            override fun hashCode(): Int = 31 * (31 * folder[slot] + name[slot]) + hashOf(hashes, slot * ID)
+
+            override fun equals(other: Any?): Boolean = other is Same && folder[slot] == folder[other.slot] && name[slot] == name[other.slot] &&
+                size[slot] == size[other.slot] && PackedRows.compare(hashes, slot * ID, hashes, other.slot * ID) == 0
+        }
+
+        /** For each entry the one shown for its file: itself when it has no hash (nothing proves it is a copy of another), else the newest of its [Same]. */
+        private fun leaders(): IntArray {
+            val best = HashMap<Same, Int>()
+            for (s in 0 until n) {
+                if (!hashed[s]) continue
+                val key = Same(s)
+                val cur = best[key]
+                if (cur == null || newer(s, cur)) best[key] = s
+            }
+            return IntArray(n) { s -> if (hashed[s]) best.getValue(Same(s)) else s }
+        }
 
         /** [a] is the copy to show of its file rather than [b]: the newest `mod`, then the later `at`, then the smaller id (so no order of reading decides it). */
         private fun newer(a: Int, b: Int): Boolean {
@@ -238,14 +282,9 @@ internal object IndexMerge {
         }
 
         fun finish(names: List<String>, stats: IndexStats, lostIds: Set<String>, privateFolder: (String) -> Boolean, privateMarks: (() -> Set<String>)?): Built {
-            // One copy of each file (the same folder and name) is a row, the others are its older copies.
-            val leaderOf = HashMap<Long, Int>()
-            for (s in 0 until n) {
-                val key = group(s)
-                val cur = leaderOf[key]
-                if (cur == null || newer(s, cur)) leaderOf[key] = s
-            }
-            val leaders = leaderOf.values.sortedWith { a, b -> before(a, b) }
+            // One copy of each file (the same folder, name, size and bytes) is a row, the others are its older copies.
+            val leaderOf = leaders()
+            val leaders = (0 until n).filter { leaderOf[it] == it }.sortedWith { a, b -> before(a, b) }
             val rows = leaders.size
             val rowOfSlot = IntArray(n) { -1 }
             leaders.forEachIndexed { row, s -> rowOfSlot[s] = row }
@@ -253,7 +292,7 @@ internal object IndexMerge {
             val olderSlots = ArrayList<Int>()
             for (s in 0 until n) {
                 if (rowOfSlot[s] >= 0) continue
-                olderCount[rowOfSlot[leaderOf.getValue(group(s))]]++
+                olderCount[rowOfSlot[leaderOf[s]]]++
                 olderSlots += s
             }
 
@@ -295,8 +334,8 @@ internal object IndexMerge {
             val byId = (0 until rows).sortedWith { a, b -> PackedRows.compare(outIds, a * ID, outIds, b * ID) }.toIntArray()
 
             val olderSorted = olderSlots.sortedWith { a, b ->
-                val ra = rowOfSlot[leaderOf.getValue(group(a))]
-                val rb = rowOfSlot[leaderOf.getValue(group(b))]
+                val ra = rowOfSlot[leaderOf[a]]
+                val rb = rowOfSlot[leaderOf[b]]
                 when {
                     ra != rb -> ra.compareTo(rb)
                     mod[a] != mod[b] -> mod[b].compareTo(mod[a])
@@ -310,7 +349,7 @@ internal object IndexMerge {
             val olderSeg = IntArray(k)
             val olderHashSeg = IntArray(k)
             for ((j, s) in olderSorted.withIndex()) {
-                olderOwner[j] = rowOfSlot[leaderOf.getValue(group(s))]
+                olderOwner[j] = rowOfSlot[leaderOf[s]]
                 System.arraycopy(ids, s * ID, olderIds, j * ID, ID)
                 olderSeg[j] = seg[s]
                 olderHashSeg[j] = hashSeg[s]
@@ -331,7 +370,8 @@ internal object IndexMerge {
 
             val packed = PackedRows(
                 rows, n, total, outIds, outTaken, outBytes, outW, outH, outMime, mimeTable.toTypedArray(), outFlags, olderCount, outSeg, outHashSeg, byId,
-                names.toTypedArray(), olderOwner, olderIds, olderSeg, olderHashSeg, outFolder, FolderMarks(folderTable.toTypedArray(), privateFolder, privateMarks),
+                names.toTypedArray(), olderOwner, olderIds, olderSeg, olderHashSeg,
+                (0 until k).sortedWith { a, b -> PackedRows.compare(olderIds, a * ID, olderIds, b * ID) }.toIntArray(), outFolder, FolderMarks(folderTable.toTypedArray(), privateFolder, privateMarks),
             )
             return Built(packed, stats, lost)
         }

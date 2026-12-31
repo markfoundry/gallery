@@ -3,11 +3,15 @@ package com.markfoundry.sealedbucket.backup.cloud
 /**
  * What the bucket's index says each content is stored as (spec/DEDUP.md section 3): the SHA-256 of a file's bytes, the id of an object
  * that holds them, and its size. Packed and sorted by hash, then id (72 bytes an entry: 100,000 files are about 7 MB), and read-only once
- * built, so the uploads of a run share it. An entry the index has no hash for is never added, so it never matches.
+ * built, so the uploads of a run share it. An entry the index has no hash for never matches by hash: it is kept apart, by its size
+ * ([unhashed]), for a run that reads such an object back to learn what it holds.
  */
 @SealedBucketInternal
-class ContentIds private constructor(private val shas: ByteArray, private val ids: ByteArray, private val sizes: LongArray) {
+class ContentIds private constructor(private val shas: ByteArray, private val ids: ByteArray, private val sizes: LongArray, private val bare: Map<Long, List<String>>) {
     val size: Int get() = sizes.size
+
+    /** The ids of the objects of exactly [size] bytes of content that the index has no hash for, the smallest id first; none when there is none. */
+    fun unhashed(size: Long): List<String> = bare[size].orEmpty()
 
     /** The objects whose content hashes to [sha256] (64 lower-case hex), as (id, size), the smallest id first; none when the index has none. */
     fun holders(sha256: String): List<Pair<String, Long>> {
@@ -33,6 +37,12 @@ class ContentIds private constructor(private val shas: ByteArray, private val id
         private var ids = ByteArray(START * BYTES)
         private var sizes = LongArray(START)
         private var n = 0
+        private val bare = HashMap<Long, MutableList<String>>()
+
+        /** An entry with no hash: found only by its size. An id that is not 64 lower-case hex is left out. */
+        fun addUnhashed(id: String, size: Long) {
+            if (CloudKeys.fromHex(id)?.size == BYTES) bare.getOrPut(size) { ArrayList(1) }.add(id)
+        }
 
         fun add(sha256: String, id: String, size: Long) {
             val sha = CloudKeys.fromHex(sha256)?.takeIf { it.size == BYTES } ?: return
@@ -57,7 +67,7 @@ class ContentIds private constructor(private val shas: ByteArray, private val id
                 System.arraycopy(ids, from * BYTES, d, to * BYTES, BYTES)
                 z[to] = sizes[from]
             }
-            return ContentIds(s, d, z)
+            return ContentIds(s, d, z, bare.mapValues { it.value.sorted() })
         }
     }
 

@@ -25,25 +25,50 @@ object BackupSelection {
         val chosen = albums.mapTo(HashSet(), ::normal)
         val out = ArrayList<BackupSource>()
         for (item in items) {
-            if (item.id < 0 || item.source != null || item.expiresSec > 0) continue
-            if (insideFolder != null && isInside(item.relativePath, insideFolder)) continue
+            if (!canBackUp(item, insideFolder)) continue
             if (normal(Albums.keyOf(item)) !in chosen) continue
-            out += BackupSource(
-                key = item.relativePath + item.name,
-                name = item.name,
-                relativePath = item.relativePath,
-                sizeBytes = item.sizeBytes,
-                modifiedMs = item.modifiedSec * 1000,
-                dateMs = dateOf(item),
-                mediaId = item.id,
-                mime = item.mime,
-                untyped = item.untyped,
-                width = item.width,
-                height = item.height,
-            )
+            out += sourceOf(item)
         }
         return withOwnKeys(out)
     }
+
+    /**
+     * Exactly the files with these library [ids] ("Back up" of a selection), whatever folders are chosen, in the order of [items]. The same files are
+     * never taken as in [sources] (the Trash, a file that is not in the library, the backup's own folder), and each gets the key an album run gives
+     * it: a folder and a name that two files of the library share is "key#id" here too, so both kinds of run read and write one ledger row per file.
+     */
+    fun explicit(items: List<MediaItem>, ids: Set<Long>, insideFolder: String? = null): List<BackupSource> {
+        if (ids.isEmpty()) return emptyList()
+        val picked = ArrayList<BackupSource>()
+        for (item in items) if (item.id in ids && canBackUp(item, insideFolder)) picked += sourceOf(item)
+        if (picked.isEmpty()) return picked
+        // How many files of the whole library have each picked key: a twin that was not picked still makes the key a shared one.
+        val wanted = picked.mapTo(HashSet()) { it.key }
+        val counts = HashMap<String, Int>()
+        for (item in items) {
+            val key = item.relativePath + item.name
+            if (key in wanted && canBackUp(item, insideFolder)) counts.merge(key, 1, Int::plus)
+        }
+        return picked.map { if ((counts[it.key] ?: 0) > 1) it.copy(key = "${it.key}#${it.mediaId}") else it }
+    }
+
+    /** Whether a backup may take [item] at all: in the library, not in the Trash, and not a copy in the backup's own folder. */
+    fun canBackUp(item: MediaItem, insideFolder: String? = null): Boolean =
+        item.id >= 0 && item.source == null && item.expiresSec <= 0 && !(insideFolder != null && isInside(item.relativePath, insideFolder))
+
+    private fun sourceOf(item: MediaItem) = BackupSource(
+        key = item.relativePath + item.name,
+        name = item.name,
+        relativePath = item.relativePath,
+        sizeBytes = item.sizeBytes,
+        modifiedMs = item.modifiedSec * 1000,
+        dateMs = dateOf(item),
+        mediaId = item.id,
+        mime = item.mime,
+        untyped = item.untyped,
+        width = item.width,
+        height = item.height,
+    )
 
     /**
      * The library merges the phone and its memory cards, and a folder and a name can exist on both: one key would give
