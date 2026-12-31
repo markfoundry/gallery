@@ -1850,14 +1850,26 @@ only for the Cloud library's visit, and both red buttons are off until the count
 
 **The screens (the app's `ui/cloudlib`, words in `DeleteText`).**
 
-- **Delete from cloud**: the Cloud library's selection bar (the bin, off until the list of this visit is complete and the phone was looked at).
+- **Delete from cloud**: the Cloud library's selection bar. The bin is off, with the reason in its label, until the list of this visit is
+  complete and fresh (`CloudLibraryPage.deleteOff`: a `Ready` list checked against the cloud now, its files compared to the end with none left
+  out; a saved list that could not be checked and a list read in part keep Select and Restore and never the bin) and the phone was looked at.
   The confirm sheet says how many and how much, that they leave the library on every device, which copies on this phone stay, the 30 days in
   "Deleted from cloud", what is permanent after them, and in red: how many are not on this phone, a large part of the backup, the first delete in
   this cloud. The red button works only once the count is typed (`CloudDeleteRules.mayConfirm`; asked for every delete and every erase, which is
   stricter than decision D6). The tap saves the request on this phone and asks for the worker; nothing is sent from the tap.
 - **The card** in the Cloud library: what waits and for what (Wi-Fi, a backup or restore going, the cloud's time, its confirmation, a refusal),
   with Cancel while no run has started on it; then what the last run did, from `RemovalRun`'s counts ("Deleted 12 items from the cloud. They stay
-  held for 30 days, then 340 MB is freed in your cloud."). "Erased" is said only of what the purge says is gone, never with a key that cannot erase.
+  held for 30 days or more. After that 340 MB is freed in your cloud."). "Erased" is said only of what the purge says is gone, never with a key that cannot erase.
+  What waits is said as what was asked ("A request to delete or erase 12 items is saved on this phone. It is sent when ..."): a delete and an
+  Erase now wait in one count, and an item asked to be erased now is deleted already.
+- **No promise the key cannot keep, and no day.** The sheet and the card read the remembered "this key can only hide" (`CloudDeleteFacts.cannotErase`,
+  the notes' own fact, read only): with it the sheet says the items stay hidden and still stored and that no space is freed, and the card says
+  the same of what a run deleted. Without it the words say "after 30 days or more" (an item is erased a day or more after its hold ends, by a run
+  on Wi-Fi). In the list, "Being erased" is said only while nothing known stops a run from erasing; otherwise "Hidden, waiting" with the reason
+  (`DeleteText.notErasing`: the key cannot erase, part of the list cannot be read, the cloud refused the last run). Known gap: "part of the list
+  cannot be read" is known only from the last run's result while its card has not been dismissed; the notes do not keep it.
+- **The first delete** warns that older versions of the app and other apps that use the cloud cannot open the backup until they are updated,
+  and that an update may not be out yet (no released iPhone or viewer build reads format 2).
 - **Deleted from cloud** (the library's menu, and Show on the card): the lines of the list read whole in this visit (`LibraryVisit.deleted`), each
   with Put back, Erase now (a second step with the typed count) or Back up again (only once it can no longer be put back and its file is on this
   phone), and Erase all now. A put back and an erase hand back exactly the line that was shown (`seenOf`). No thumbnail is drawn: the list of a
@@ -1872,6 +1884,20 @@ only for the Cloud library's visit, and both red buttons are off until the count
   app's own `cloud-delete-notes.json`, stamped, cleared with the destination; nothing in it can cause a delete.
 - **Elsewhere**: the library says "N deletions in the list could not be read" (`LibraryHealth.damagedDeletes`); a backup's end says the files it
   left out as deleted, with a message that is shown anyway; the consent sheet and the privacy pages say the app erases only when asked.
+- **The Backup page** never says "Everything is backed up" while files are left out as deleted (`BackupOverview.removed`, from the plan's own
+  count): "Everything else is backed up" with "N files were deleted from your cloud and are left out." (`BackupTop.removed`), also beside a count
+  of files that wait.
+- **Free up space and a delete that waits.** A delete saved on this phone has not reached the cloud: its list still calls the item live, and
+  the copy is erased later. Free up space therefore asks this phone before it vouches for any copy (`BucketCopies.leaving`: every id of a waiting
+  delete or erase, through the package's read-only `Repository.waiting`, and every copy the ledger's `removed` table holds). Such a copy is "not
+  backed up" in the offer and the counts, at the check, in the Quick check, at the last look before the move (asked again at every look, so a
+  Quick-checked record does not outlive a delete saved since) and at the look after it (a photo already in Trash is filed as copy gone, so Put
+  them back takes it). With the saved requests unreadable nothing is vouched for. Nothing is written: `Repository.waiting` opens the sealed queue
+  of this key and place, reads it and wipes its keys; it opens no door.
+- **Stop using this cloud** drops the requests that were not sent (`forgetLocal`) and ends every later erase in that cloud (the worker skips with
+  no cloud set up), so items deleted and not erased yet stay stored. Its confirm says so when a request waits or a deleted item may not be erased
+  yet (`CloudDeleteFacts.left`, `StopLeavesText`), and the privacy pages say the same: keep using the cloud until the items are erased, or remove
+  what is left with the provider's own tools.
 
 **Not built in the screens round.** The phone gallery's tick box "Also delete from the cloud" (D3), "From the cloud and this phone", the viewer's
 menu entry, the choice of 7 or 90 days, the warning and tick box for items in share links (D10; the sheet's details say links work until the items
