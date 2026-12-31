@@ -37,6 +37,7 @@ import com.markfoundry.gallery.freeup.FreeUpLimits
 import com.markfoundry.gallery.freeup.FreeUpRecord
 import com.markfoundry.gallery.freeup.FreeUpWhy
 import com.markfoundry.gallery.ui.components.dot.Checkbox
+import com.markfoundry.gallery.ui.components.dot.LinearProgressIndicator
 import com.markfoundry.gallery.ui.components.dot.ModalBottomSheet
 import com.markfoundry.gallery.ui.components.dot.dotCase
 import com.markfoundry.gallery.ui.components.segmentShape
@@ -73,12 +74,12 @@ private const val CHOICE_ROWS = 5
  * choices have 13.2's words: "Older than", and the two switches say "Include" and are off until turned on.
  */
 @Composable
-internal fun ChoicesGroup(ui: FreeUpUi, controller: FreeUpController, onFolders: () -> Unit) {
+internal fun ChoicesGroup(ui: FreeUpUi, controller: FreeUpController, onFolders: () -> Unit, modifier: Modifier = Modifier) {
     val o = ui.options
     val ages = FreeUpLimits.AGE_CHOICES
     // A bucket has one more: whether a video is read back in full.
     val rows = if (ui.bucket) CHOICE_ROWS + 1 else CHOICE_ROWS
-    Column {
+    Column(modifier) {
         GroupLabel(FreeUpText.CHOICES_HEADING)
         Column(verticalArrangement = Arrangement.spacedBy(Spacing.groupItemGap)) {
             RowSurface(segmentShape(0, rows), Modifier.testTag("freeup-age-pick")) {
@@ -166,7 +167,15 @@ internal fun FreeUpFoldersSheet(folders: List<FolderChoice>, chosen: Set<String>
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.padding(horizontal = Spacing.screenMargin),
         )
-        LazyColumn(Modifier.navigationBarsPadding().padding(top = Spacing.s)) {
+        if (folders.isEmpty()) {
+            Text(
+                FreeUpText.foldersSummary(0, 0),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = Spacing.screenMargin, vertical = Spacing.m),
+            )
+        }
+        LazyColumn(Modifier.navigationBarsPadding().padding(top = Spacing.s, bottom = Spacing.l)) {
             items(folders, key = { it.key }) { folder ->
                 val on = FolderPicks.isOn(folders, chosen, folder.key)
                 Row(
@@ -225,7 +234,17 @@ internal fun NoMatchSheet(
         if (read != null && rows == null) {
             Text(FreeUpText.COULD_NOT_READ_SHEET, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(horizontal = Spacing.screenMargin, vertical = Spacing.s))
         }
-        LazyColumn(Modifier.navigationBarsPadding().padding(top = Spacing.s)) {
+        // Reading: a moving bar. Read and nothing to list (it was put right since): said, so the sheet is never a title over nothing.
+        if (read == null) LinearProgressIndicator(Modifier.fillMaxWidth().padding(horizontal = Spacing.screenMargin, vertical = Spacing.m))
+        if (rows != null && rows.isEmpty()) {
+            Text(
+                FreeUpText.SHEET_EMPTY,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = Spacing.screenMargin, vertical = Spacing.m),
+            )
+        }
+        LazyColumn(Modifier.navigationBarsPadding().padding(top = Spacing.s, bottom = Spacing.l)) {
             items(rows.orEmpty(), key = { it.storeKey }) { r ->
                 Column(Modifier.fillMaxWidth().heightIn(min = Spacing.touchTarget).padding(horizontal = Spacing.screenMargin, vertical = Spacing.xs)) {
                     Text(r.name, style = MaterialTheme.typography.bodyLarge)

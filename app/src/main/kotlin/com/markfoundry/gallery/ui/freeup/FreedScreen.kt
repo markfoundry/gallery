@@ -16,6 +16,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Info
+import androidx.compose.material.icons.outlined.SdStorage
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -41,6 +42,7 @@ import com.markfoundry.gallery.ui.albums.PushedTopBar
 import com.markfoundry.gallery.ui.components.Banner
 import com.markfoundry.gallery.ui.components.BannerAction
 import com.markfoundry.gallery.ui.components.BannerTone
+import com.markfoundry.gallery.ui.components.EmptyState
 import com.markfoundry.gallery.ui.components.dot.dotCase
 import com.markfoundry.gallery.ui.drives.DriveStart
 import com.markfoundry.gallery.ui.settings.GroupLabel
@@ -109,8 +111,12 @@ fun FreedScreen(
             if (couldNotRead) {
                 item(key = "could-not-read") { Banner(FreeUpText.COULD_NOT_READ_LIST, icon = Icons.Outlined.Info, tone = BannerTone.WARNING) }
             }
+            // Not read yet: a title and a moving bar, never a blank page under the title.
+            if (read == null) item(key = "loading") { LoadingCard(FreeUpText.FREED_LOADING) }
             if (list != null && list.isEmpty()) {
-                item(key = "empty") { Text(FreeUpText.FREED_EMPTY, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(horizontal = Spacing.xs)) }
+                item(key = "empty") {
+                    EmptyState(Icons.Outlined.SdStorage, FreeUpText.FREED_EMPTY, Modifier.fillParentMaxHeight(EMPTY_SHARE), body = FreeUpText.FREED_EMPTY_BODY)
+                }
             }
             if (!list.isNullOrEmpty()) {
                 item(key = "head") {
@@ -135,14 +141,12 @@ fun FreedScreen(
                             Text(section.line, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                         Text(section.onlyCopy, style = MaterialTheme.typography.bodyMedium)
-                        Text(section.howToGetBack, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }
-                // How to get a copy back comes first (above); what a copy is not comes after it, once for every drive.
-                if (s == 0) {
-                    item(key = "lost") {
-                        Text(page.whatIsLost, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(horizontal = Spacing.xs))
-                    }
+                // Where the only copy is stays in view; how a photo comes back is one row to open, and what a copy is not is said in
+                // it after that, once (under the first drive).
+                item(key = "how:$s") {
+                    DetailsRow(FreeUpText.FREED_HOW_TITLE, listOfNotNull(section.howToGetBack, page.whatIsLost.takeIf { s == 0 }))
                 }
                 for (month in section.months) {
                     item(key = "m:$s:${month.title}") {
@@ -160,6 +164,9 @@ fun FreedScreen(
         }
     }
 }
+
+/** The share of the page the empty state is centred in (the Trash note may sit above it). */
+private const val EMPTY_SHARE = 0.8f
 
 /** A freed photo: its name (wrapped, never cut), what is known of it, and where its copy is, with a way to open the drive there. */
 @Composable
