@@ -43,7 +43,9 @@ class UploadSlots internal constructor(private val slots: Int, private val memor
 
     /**
      * The plan position of the file to start now (counted as running from now), or null when none may start. [limit]: at most this many at once,
-     * now. [bigLimit]: of those, at most this many big files (under one is one); the small files' lanes are not counted by it.
+     * now. [bigLimit]: of those, at most this many big files; the small files' lanes are not counted by it. **Under one: big files go alone**,
+     * one at a time and only when nothing else is in flight and no small file waits, so every small file goes first and a big one then has the
+     * line to itself.
      */
     fun take(limit: Int = slots, bigLimit: Int = Int.MAX_VALUE): Int? {
         val open = limit.coerceIn(1, slots)
@@ -51,7 +53,7 @@ class UploadSlots internal constructor(private val slots: Int, private val memor
         val s = small.firstOrNull()
         val b = big.firstOrNull()
         val order = if (s != null && b != null && b.index < s.index) listOf(b, s) else listOfNotNull(s, b)
-        val w = order.firstOrNull { fits(it, open, bigLimit.coerceAtLeast(1)) } ?: return null
+        val w = order.firstOrNull { fits(it, open, bigLimit) } ?: return null
         (if (w.small) small else big).removeFirst()
         running[w.index] = w
         held += w.memory
@@ -60,6 +62,7 @@ class UploadSlots internal constructor(private val slots: Int, private val memor
     }
 
     private fun fits(w: Waiting, open: Int, bigLimit: Int): Boolean {
+        if (!w.small && bigLimit < 1) return running.isEmpty() && small.isEmpty()
         if (running.isEmpty()) return true
         val withinBudget = held + w.memory <= memoryBudget
         if (w.small) return withinBudget || smallRunning == 0

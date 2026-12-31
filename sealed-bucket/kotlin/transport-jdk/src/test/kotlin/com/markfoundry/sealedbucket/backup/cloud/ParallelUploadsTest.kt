@@ -292,6 +292,32 @@ class ParallelUploadsTest {
         assertEquals(0, uploadThreads())
     }
 
+    @Test
+    fun aHostThatAsksForBigFilesAloneGetsEveryPhotoInBeforeTheFirstVideoStarts() {
+        val videos = (1L..2L).map { video(it, 1).copy(sizeBytes = UploadSlots.SMALL_BELOW + 1) }
+        val photos = (4L..9L).map { phone.add(it, size = 2000 + it.toInt()) }
+        val made = SourceReader { s -> if (s.mediaId <= 3) Made(s.sizeBytes, s.mediaId) else reader.open(s) }
+        val photoObjects = photos.map { "o/" + rig.idOf(it) }.toSet()
+        val photosIn = java.util.concurrent.atomic.AtomicInteger()
+        val photosAtVideoStart = CopyOnWriteArrayList<Int>()
+        val videosAtOnce = java.util.concurrent.atomic.AtomicInteger()
+        val mostVideosAtOnce = java.util.concurrent.atomic.AtomicInteger()
+        rig.server.onRequest = { s ->
+            if (s.method == "HEAD" && s.key in photoObjects) photosIn.incrementAndGet()
+            if (s.method == "POST" && s.has("uploads")) {
+                photosAtVideoStart += photosIn.get()
+                mostVideosAtOnce.accumulateAndGet(videosAtOnce.incrementAndGet(), ::maxOf)
+            }
+            if (s.method == "POST" && s.has("uploadId")) videosAtOnce.decrementAndGet()
+        }
+        // The videos are first in the plan, and the host asks for big files alone (a run in the background, cut after ten minutes).
+        val result = engine(rig.target(uploads = 4), reader = made).run(videos + photos, BackupControl(bigUploadsAllowed = { 0 }))
+        assertEquals("every photo was in before either video began", listOf(photos.size, photos.size), photosAtVideoStart.toList())
+        assertEquals("and the videos went one at a time", 1, mostVideosAtOnce.get())
+        assertEquals(8, result.copied)
+        assertEquals(0, uploadThreads())
+    }
+
     // --------------------------------------------------------------------------------------------- the order of a commit
 
     @Test

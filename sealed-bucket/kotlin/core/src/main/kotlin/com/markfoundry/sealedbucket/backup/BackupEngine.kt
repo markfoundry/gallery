@@ -50,7 +50,8 @@ class BackupControl(
     val urgentPause: () -> PauseKind? = { null },
     /**
      * Of [uploadsAllowed], how many may be files of [UploadSlots.SMALL_BELOW] or more. A host whose run can be cut short (on the phone: a run
-     * in the background, which Android ends after ten minutes) says one, so that long uploads do not share the line and all miss the cut.
+     * in the background, which Android ends after ten minutes) says one, so that long uploads do not share the line and all miss the cut,
+     * or **zero for big files alone**: every small file first, then one big file at a time with nothing beside it ([UploadSlots.take]).
      */
     val bigUploadsAllowed: () -> Int = { UploadSlots.MAX },
 )

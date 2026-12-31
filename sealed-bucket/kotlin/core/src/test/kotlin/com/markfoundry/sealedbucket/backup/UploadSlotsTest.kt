@@ -182,8 +182,32 @@ class UploadSlotsTest {
         s.ended(0)
         assertEquals(listOf(1), generateSequence { s.take(4, bigLimit = 1) }.toList())
         assertEquals("without the limit the next one starts beside it", 5, s.take(4))
-        // Under one is one, and a file always starts when nothing runs.
-        val t = slots(2, video, video)
-        assertEquals(listOf(0), generateSequence { t.take(2, bigLimit = 0) }.toList())
+    }
+
+    @Test
+    fun underOneBigFilesGoAloneAfterEverySmallFile() {
+        // Videos first in the plan, and still every photo goes before them: a run that can be cut short copies what is sure to fit first.
+        val s = slots(4, video, video, photo, photo, photo, photo, photo)
+        assertEquals("the photos, four at once", listOf(2, 3, 4, 5), generateSequence { s.take(4, bigLimit = 0) }.toList())
+        s.ended(2)
+        assertEquals("the last photo, and no video beside photos", listOf(6), generateSequence { s.take(4, bigLimit = 0) }.toList())
+        s.ended(3); s.ended(4); s.ended(5)
+        assertEquals("one photo is still in flight: the video waits for the line", null, s.take(4, bigLimit = 0))
+        s.ended(6)
+        assertEquals("then one video, alone", listOf(0), generateSequence { s.take(4, bigLimit = 0) }.toList())
+        s.ended(0)
+        assertEquals(listOf(1), generateSequence { s.take(4, bigLimit = 0) }.toList())
+        s.ended(1)
+        assertEquals(null, s.take(4, bigLimit = 0))
+        // A photo that waits again (it gave its slot back) goes beside a video that is in flight, as ever: nothing ever stalls.
+        val t = slots(4, video, photo)
+        assertEquals(listOf(1), generateSequence { t.take(4, bigLimit = 0) }.toList())
+        t.ended(1)
+        assertEquals(listOf(0), generateSequence { t.take(4, bigLimit = 0) }.toList())
+        t.putBack(1, 1, 1)
+        assertEquals(1, t.take(4, bigLimit = 0))
+        // Only videos: one at a time.
+        val v = slots(2, video, video)
+        assertEquals(listOf(0), generateSequence { v.take(2, bigLimit = 0) }.toList())
     }
 }
