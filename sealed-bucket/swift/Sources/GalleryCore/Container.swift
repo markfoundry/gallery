@@ -10,6 +10,8 @@ public enum CloudFormat {
     public static let kindKey: UInt8 = 4
     /// A share manifest (spec/WEB_SHARING.md section 3): the segment container, sealed with a link's own `S`, never with the master key.
     public static let kindShare: UInt8 = 5
+    /// A batch of user data, `u/<32 hex>`: the segment container under the master key. This reader lists none of them.
+    public static let kindUserData: UInt8 = 6
 
     public static let header = 24
     public static let salt = 16

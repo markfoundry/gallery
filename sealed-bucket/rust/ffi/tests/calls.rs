@@ -14,7 +14,7 @@ fn every_kind_seals_and_opens_through_the_calls() {
     let meta = format!("{{\"id\":\"{}\",\"n\":\"a.mp4\",\"s\":3}}", gcb_core::to_hex(&id));
     let sealed = seal_object(m.to_vec(), 1, id.to_vec(), b"abc".to_vec(), Some(meta.into_bytes())).unwrap();
     assert_eq!(open_object(m.to_vec(), 1, id.to_vec(), sealed.clone()).unwrap(), b"abc");
-    for kind in 2..=5 {
+    for kind in 2..=6 {
         let s = seal_object(m.to_vec(), kind, id.to_vec(), vec![kind; 70_000], None).unwrap();
         assert_eq!(open_object(m.to_vec(), kind, id.to_vec(), s.clone()).unwrap(), vec![kind; 70_000]);
         // The key from the header opens it too: what a share item's K_t is.

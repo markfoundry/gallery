@@ -235,7 +235,11 @@ class S3Client(
 
     // ----------------------------------------------------------------------------------------------------- bucket level
 
-    class Page(val objects: List<S3Object>, val next: String?)
+    /**
+     * [next]: the token of the page after this one, null when there is none to ask for. [unfinished]: the bucket said more names follow
+     * and gave no token for them, so the listing ended before its end; a reader that must know it saw everything checks it.
+     */
+    class Page @JvmOverloads constructor(val objects: List<S3Object>, val next: String?, val unfinished: Boolean = false)
 
     /** One page of `ListObjectsV2` under [name] (a path relative to the prefix, such as `o/`). */
     fun list(name: String, maxKeys: Int = 1000, token: String? = null): Page {
@@ -251,7 +255,8 @@ class S3Client(
                 S3Object(unescape(k).removePrefix(prefix), tag(m.groupValues[1], "Size")?.toLongOrNull() ?: 0L)
             }.toList()
             val truncated = tag(xml, "IsTruncated") == "true"
-            return Page(objects, if (truncated) tag(xml, "NextContinuationToken")?.let(::unescape) else null)
+            val next = if (truncated) tag(xml, "NextContinuationToken")?.let(::unescape) else null
+            return Page(objects, next, unfinished = truncated && next == null)
         }
     }
 

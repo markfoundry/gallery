@@ -1133,7 +1133,7 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_gcb_ffi_checksum_method_keys_object_key() and 0xFFFF) != 24138) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_gcb_ffi_checksum_method_keys_open() and 0xFFFF) != 13224) {
+    if ((lib.uniffi_gcb_ffi_checksum_method_keys_open() and 0xFFFF) != 62516) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_gcb_ffi_checksum_method_keys_open_chunk() and 0xFFFF) != 43429) {
@@ -1142,7 +1142,7 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_gcb_ffi_checksum_method_keys_open_meta() and 0xFFFF) != 47445) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_gcb_ffi_checksum_method_keys_seal() and 0xFFFF) != 62724) {
+    if ((lib.uniffi_gcb_ffi_checksum_method_keys_seal() and 0xFFFF) != 706) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_gcb_ffi_checksum_method_keys_sealer() and 0xFFFF) != 40915) {
@@ -1651,7 +1651,7 @@ public interface KeysInterface {
     fun `objectKey`(`kind`: kotlin.UByte, `id`: kotlin.ByteArray, `header`: kotlin.ByteArray): kotlin.ByteArray
     
     /**
-     * A whole small object (kinds 2 to 5) opened under M. An original is opened a chunk at a time ([`Keys::open_chunk`]).
+     * A whole small object (kinds 2 to 6) opened under M. An original is opened a chunk at a time ([`Keys::open_chunk`]).
      */
     fun `open`(`kind`: kotlin.UByte, `id`: kotlin.ByteArray, `sealed`: kotlin.ByteArray): kotlin.ByteArray
     
@@ -1666,7 +1666,7 @@ public interface KeysInterface {
     fun `openMeta`(`id`: kotlin.ByteArray, `headAndMeta`: kotlin.ByteArray): kotlin.ByteArray
     
     /**
-     * A whole small object (kinds 2 to 5) sealed under M with a fresh salt. An original goes through [`Keys::sealer`].
+     * A whole small object (kinds 2 to 6) sealed under M with a fresh salt. An original goes through [`Keys::sealer`].
      */
     fun `seal`(`kind`: kotlin.UByte, `id`: kotlin.ByteArray, `plain`: kotlin.ByteArray): kotlin.ByteArray
     
@@ -1900,7 +1900,7 @@ open class Keys: Disposable, AutoCloseable, KeysInterface
 
     
     /**
-     * A whole small object (kinds 2 to 5) opened under M. An original is opened a chunk at a time ([`Keys::open_chunk`]).
+     * A whole small object (kinds 2 to 6) opened under M. An original is opened a chunk at a time ([`Keys::open_chunk`]).
      */
     @Throws(FfiException::class)override fun `open`(`kind`: kotlin.UByte, `id`: kotlin.ByteArray, `sealed`: kotlin.ByteArray): kotlin.ByteArray {
             return FfiConverterByteArray.lift(
@@ -1962,7 +1962,7 @@ open class Keys: Disposable, AutoCloseable, KeysInterface
 
     
     /**
-     * A whole small object (kinds 2 to 5) sealed under M with a fresh salt. An original goes through [`Keys::sealer`].
+     * A whole small object (kinds 2 to 6) sealed under M with a fresh salt. An original goes through [`Keys::sealer`].
      */
     @Throws(FfiException::class)override fun `seal`(`kind`: kotlin.UByte, `id`: kotlin.ByteArray, `plain`: kotlin.ByteArray): kotlin.ByteArray {
             return FfiConverterByteArray.lift(

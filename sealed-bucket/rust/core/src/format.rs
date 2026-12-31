@@ -8,6 +8,8 @@ pub const KIND_THUMB: u8 = 2;
 pub const KIND_INDEX: u8 = 3;
 pub const KIND_KEY: u8 = 4;
 pub const KIND_SHARE: u8 = 5;
+/// A batch of user data, `u/<32 hex>` (docs/USER_DATA_SYNC.md section 2): the container of a segment, sealed with the master key.
+pub const KIND_USER_DATA: u8 = 6;
 
 pub const HEADER: usize = 24;
 pub const SALT: usize = 16;
@@ -24,7 +26,7 @@ const MAGIC: &[u8; 3] = b"GCB";
 pub fn chunk_log2(kind: u8) -> Result<u8> {
     match kind {
         KIND_ORIGINAL => Ok(20),
-        KIND_THUMB | KIND_INDEX | KIND_KEY | KIND_SHARE => Ok(16),
+        KIND_THUMB | KIND_INDEX | KIND_KEY | KIND_SHARE | KIND_USER_DATA => Ok(16),
         _ => Err(Error::Refused("no such kind")),
     }
 }

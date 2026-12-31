@@ -113,13 +113,13 @@ impl Keys {
         })
     }
 
-    /// A whole small object (kinds 2 to 5) sealed under M with a fresh salt. An original goes through [`Keys::sealer`].
+    /// A whole small object (kinds 2 to 6) sealed under M with a fresh salt. An original goes through [`Keys::sealer`].
     pub fn seal(&self, kind: u8, id: Vec<u8>, plain: Vec<u8>) -> Result<Vec<u8>, FfiError> {
         let id = small(kind, &id)?;
         self.with(|h| Ok(container::seal(&h.master[..], kind, &id, &plain, None)?))
     }
 
-    /// A whole small object (kinds 2 to 5) opened under M. An original is opened a chunk at a time ([`Keys::open_chunk`]).
+    /// A whole small object (kinds 2 to 6) opened under M. An original is opened a chunk at a time ([`Keys::open_chunk`]).
     pub fn open(&self, kind: u8, id: Vec<u8>, sealed: Vec<u8>) -> Result<Vec<u8>, FfiError> {
         let id = small(kind, &id)?;
         self.with(|h| Ok(container::open_small(&h.master[..], kind, &id, &sealed)?))

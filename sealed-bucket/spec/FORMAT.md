@@ -34,8 +34,9 @@ means ascending by key, compared as UTF-8 bytes (S3 and B2 list so).
 | `t/<id>` | sealed, kind 2 | Its thumbnail (about 320 px on the long side, JPEG), encrypted the same way |
 | `x/<segment>` | sealed, kind 3 | One index segment: the metadata of many files, encrypted |
 | `s/<shareId>` | sealed, kind 5 | One share link's manifest, sealed with the link's own secret `S`, not with `M` (`WEB_SHARING.md` section 3). Never listed or read by a reader of version 1, and not a stray |
+| `u/<batch>` | sealed, kind 6 | One batch of the user's own data (tags, albums, choices), sealed with `M` as a segment is. **Only the container is specified here; nothing writes or reads one yet.** Never listed or read by a reader of version 1 or of format 2, not a stray, and no part of the list's health |
 
-`<id>` is 64 lower-case hex characters, `<segment>` and `<shareId>` 32. Nothing in a key or in a header names a file, a folder, a date, a
+`<id>` is 64 lower-case hex characters, `<segment>`, `<shareId>` and `<batch>` 32. Nothing in a key or in a header names a file, a folder, a date, a
 person or a mime type. **Sizes are visible** (the length of an object is its file size plus a fixed overhead): accepted,
 and said in the threat model (section 9). `Content-Type` is always `application/octet-stream`: the real mime type lives
 in the encrypted metadata, because it says what the file is.
@@ -78,11 +79,12 @@ in the encrypted metadata, because it says what the file is.
   counter from ever being used twice: AES-GCM does **not** refuse a repeated key and nonce, so the cipher is no safety net here.
 - The metadata block of an original has its own key: the same HKDF with info `"gcb1/meta" || kind || id` (the same header
   salt), and its own authenticated data, `"gcb1/meta" || "gcb1" || header (24 bytes) || id (32 bytes)` (section 4).
-- **What the `id` field is for kinds 3, 4 and 5.** An original's and a thumbnail's `id` is the object's id (32 bytes). **A
+- **What the `id` field is for kinds 3 to 6.** An original's and a thumbnail's `id` is the object's id (32 bytes). **A
   segment (kind 3) uses its own name**: the 16 random bytes of `x/<32 hex>`, then 16 zero bytes (32 in all), both in the key's
   `info` and in the authenticated data, so a segment copied to another name, or two swapped, does not open. The key object
   (kind 4) uses 32 zero bytes. **A share manifest (kind 5)** uses its name as a segment does (the 16 bytes of `s/<32 hex>`, then 16
-  zero bytes), and its key is made from the link's `S` in place of `M`: `HKDF(S, salt, "gcb1/obj" || 0x05 || id32)`.
+  zero bytes), and its key is made from the link's `S` in place of `M`: `HKDF(S, salt, "gcb1/obj" || 0x05 || id32)`. **A batch of user data
+  (kind 6)** uses its name as a segment does (the 16 bytes of `u/<32 hex>`, then 16 zero bytes) under `M`: `HKDF(M, salt, "gcb1/obj" || 0x06 || id32)`.
 - Every key is wiped from memory after use where the JVM lets us; no key, code, secret or id is ever written to a log. **Where, exactly:** the master key
   of a setup step, of a loaded secrets file, of the recovery-code dialog and of a key object's plaintext; the recovery code's bytes (`CloudCode.wipe()`) of a
   typed code once its one try is over, of a loaded file, of a run's target when the run ends, of the page's pending code when the page goes, and of the code
@@ -115,7 +117,7 @@ All integers are big-endian.
 header (24 bytes)
   0   3  "GCB"
   3   1  version (1)
-  4   1  kind (1 original, 2 thumbnail, 3 index segment, 4 key, 5 share manifest)
+  4   1  kind (1 original, 2 thumbnail, 3 index segment, 4 key, 5 share manifest, 6 batch of user data)
   5   1  chunk size as a power of two (20 = 1 MiB for originals; 16 = 64 KiB for the rest)
   6   2  reserved, zero
   8  16  random salt
@@ -126,12 +128,12 @@ chunks: n = max(1, ceil(P / C)) chunks of AES-256-GCM, every one C plaintext byt
   nonce  = 12 bytes: bytes 0 to 2 are zero, **bytes 3 to 10 are the 64-bit chunk counter (0, 1, 2 ...) in big-endian**,
            byte 11 is the flag (0 = more follow, 1 = the last chunk)
   aad    = "gcb1" || header (24 bytes) || id (32 bytes: the object's id for kinds 1 and 2, **the segment's name padded with
-           16 zero bytes for kinds 3 and 5, 32 zero bytes for kind 4**)
+           16 zero bytes for kinds 3, 5 and 6, 32 zero bytes for kind 4**)
   output = ciphertext || 16-byte tag
 ```
 
 - **The only headers accepted** are version 1, the expected kind, zero in the reserved bytes, and the chunk exponent that
-  kind has: **20 for kind 1 and 16 for kinds 2, 3, 4 and 5** (a kind this version does not know has none). Any other exponent is refused (a reader never takes a chunk size
+  kind has: **20 for kind 1 and 16 for kinds 2, 3, 4, 5 and 6** (a kind this version does not know has none). Any other exponent is refused (a reader never takes a chunk size
   from an object: a hostile one could ask for a huge buffer).
 - **The metadata block's** authenticated data is `"gcb1/meta" || "gcb1" || header (24 bytes) || id (32 bytes)`, its key is
   the one of section 2, its nonce is 12 zero bytes (the key is used once), and its plaintext is `u16 length || JSON || zero
@@ -140,7 +142,7 @@ chunks: n = max(1, ceil(P / C)) chunks of AES-256-GCM, every one C plaintext byt
 - **Length is a function of the plaintext length `P`:** the fixed overhead (24 bytes of header, and 2064 more for kind 1) plus
   `P` plus **16 bytes per chunk**, `n = max(1, ceil(P / C))` chunks: `24 [+ 2064 for kind 1] + P + 16 * n`. A target can say
   what a complete object must weigh before it is uploaded, and `HEAD` can check it.
-- **The inverse, for kinds 2, 3, 4 and 5, which carry no authenticated length.** A kind 1 object's block says `P` (authenticated). A thumbnail, a segment or the
+- **The inverse, for kinds 2 to 6, which carry no authenticated length.** A kind 1 object's block says `P` (authenticated). A thumbnail, a segment or the
   key object does not, so a reader works the chunk count out of **the object's length `L`**: with `body = L - 24` and `step = C + 16`, **`n = ceil(body / step)`
   (at least 1) and `P = body - 16 * n`**. The object is well formed only if `body` is at least 16, and the **last chunk (`body - (n - 1) * step` bytes) is at least 16
   bytes, and 17 or more unless the content is empty** (`n = 1`): **a full chunk followed by an empty last chunk is not canonical and is refused**, since no
@@ -237,7 +239,7 @@ last byte, and for a file found again after a lost ledger, which is not read aga
   5. **C5, an object address only java.net.URI takes**: Rust takes RFC 3986 characters and a server's host (a DNS name or a dotted IPv4 address, as
      java.net.URI reads one) and refuses everything java.net.URI refused; it is the stricter on a bracketed IPv6 host, a character outside ASCII and a
      bracket in the query. The presigner writes a DNS host (`BucketEndpoint.host` refuses addresses and brackets) and percent-encodes its path and query.
-  6. **C6, an expected kind the format does not have**: Kotlin threw `IllegalArgumentException`, Rust says another kind of object. No caller asks for one.
+  6. **C6, an expected kind the format does not have** (7 and above; 6 was one until the batch of user data took it): Kotlin threw `IllegalArgumentException`, Rust says another kind of object. No caller asks for one.
 
 It is written **twice**: in the object itself (the metadata block, padded to 2048 bytes; `d`, then `n`, are cut to fit
 if a very long path needs it) and in an **index segment**, so that listing a library does not cost one request per photo.
@@ -559,7 +561,7 @@ The target sits behind `BackupTarget` ([`BucketBackupTarget`](../kotlin/core/src
 (`WebFixturesTest`, `WebShareFixturesTest`, `VectorsTest`) and fail on when the code makes other bytes: a repository and a share as the bucket
 holds them, 14 SigV4 requests (the four AWS examples above, the fifth vector, three presigned ones, six of the app's own) and recovery codes with
 every verdict. The viewer, the share service, `sealed-bucket/tools/b2-check`, the iPhone core and the Rust crate read the same files. `sealed-bucket/tools/vectors/check.sh`
-(offline, about 20 seconds once the app is built) has Kotlin, Swift, JS and Rust (when `sealed-bucket/rust/` is in the tree) seal 7 objects with fresh salts,
+(offline, about 20 seconds once the app is built) has Kotlin, Swift, JS and Rust (when `sealed-bucket/rust/` is in the tree) seal 8 objects with fresh salts,
 open every other port's, refuse one changed byte and sign the 14 requests; it prints the matrix and exits 1 on any red cell. One divergence is
 known and left out of the vectors: a Vault code pasted with a line end is a mistyped code to the app and the iPhone, a Vault code to the viewer.
 

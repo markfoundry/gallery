@@ -232,14 +232,19 @@ class NetworkOnlyInNetTest {
     }.toSet()
 
     @Test
-    fun theLoopbackNetIsOnlyInTheModelDownloadHarness() {
+    fun theLoopbackNetIsOnlyInTheModelDownloadHarnessAndTheRebuildDrill() {
         // The transport's fixtures are on the debug build's classpath (for the harness), so in a debug build every main source could reach a
         // cleartext transport or a fake server and only a release compile would notice. No LoopbackNet in app/src/main; in app/src/debug only
         // ml/ModelDownloadHarnessActivity.kt, and no other fixture of the transport anywhere in the app's code.
         val names = jdkFixtures()
         assertTrue(names.toString(), names.containsAll(setOf("LoopbackNet", "FakeS3Server", "FakeShareService", "PlainGet")))
         assertEquals("app/src/main names a fixture of the transport", emptySet<Pair<String, String>>(), naming(File("src/main"), names))
-        assertEquals("debug code reaches the transport's fixtures only for the model download harness", setOf("kotlin/com/markfoundry/gallery/ml/ModelDownloadHarnessActivity.kt" to "LoopbackNet"), naming(File("src/debug"), names))
+        // And the rebuild drill's doors to the fake bucket on the computer (docs/REBUILD_DRILL.md), which exist only while its port file is there.
+        assertEquals(
+            "debug code reaches the transport's fixtures only for the model download harness and the rebuild drill",
+            setOf("kotlin/com/markfoundry/gallery/ml/ModelDownloadHarnessActivity.kt" to "LoopbackNet", "kotlin/com/markfoundry/gallery/cloudlib/DrillHarness.kt" to "LoopbackNet"),
+            naming(File("src/debug"), names),
+        )
     }
 
     /** A call of [name] (`forTests(`, `JdkTransport(` with an argument) or a named argument (`allowCleartext =`). */

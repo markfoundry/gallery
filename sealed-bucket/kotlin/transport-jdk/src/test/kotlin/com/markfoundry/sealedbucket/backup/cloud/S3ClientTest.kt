@@ -288,6 +288,25 @@ class S3ClientTest {
     }
 
     @Test
+    fun aPageThatSaysMoreFollowAndGivesNoTokenIsMarkedUnfinished() {
+        for (n in 1..5) rig.server.objects["pre/q/$n"] = com.markfoundry.sealedbucket.net.FakeS3Server.Stored(ByteArray(1), emptyMap())
+        val whole = rig.s3().list("q/")
+        assertEquals(5, whole.objects.size)
+        assertEquals(null, whole.next)
+        assertEquals(false, whole.unfinished)
+        rig.server.listPageSize = 2
+        val first = rig.s3().list("q/")
+        assertEquals(2, first.objects.size)
+        assertEquals(false, first.unfinished)
+        assertEquals(true, first.next != null)
+        rig.server.listDropsToken = true
+        val cut = rig.s3().list("q/")
+        assertEquals(2, cut.objects.size)
+        assertEquals(null, cut.next)
+        assertEquals("more follow, and nothing to ask for them with", true, cut.unfinished)
+    }
+
+    @Test
     fun aListingPagesThroughEveryObjectUnderAPrefixAndHandsBackKeysWithoutIt() {
         for (n in 1..25) rig.server.objects["pre/o/%03d".format(n)] = FakeS3Server.Stored(ByteArray(n), emptyMap())
         rig.server.objects["pre/x/other"] = FakeS3Server.Stored(ByteArray(1), emptyMap())

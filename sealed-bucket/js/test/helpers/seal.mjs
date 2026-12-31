@@ -3,7 +3,7 @@
 
 import { createCipheriv, hkdfSync, randomBytes } from 'node:crypto';
 
-const LOG2 = { 1: 20, 2: 16, 3: 16, 4: 16, 5: 16 };
+const LOG2 = { 1: 20, 2: 16, 3: 16, 4: 16, 5: 16, 6: 16 };
 export const chunkOf = (kind) => 2 ** LOG2[kind];
 
 /** A 24-byte header; `over` changes any of its fields (version, kind, log2, reserved). */

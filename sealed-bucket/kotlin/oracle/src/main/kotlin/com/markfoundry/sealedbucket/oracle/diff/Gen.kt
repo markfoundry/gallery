@@ -73,7 +73,7 @@ class Gen(val seed: Long) {
     }
 
     fun idFor(kind: Int): ByteArray = when (kind) {
-        CloudFormat.KIND_INDEX, CloudFormat.KIND_SHARE -> bytes(16).copyOf(32)
+        CloudFormat.KIND_INDEX, CloudFormat.KIND_SHARE, CloudFormat.KIND_USER_DATA -> bytes(16).copyOf(32)
         CloudFormat.KIND_KEY -> ByteArray(32)
         else -> bytes(32)
     }

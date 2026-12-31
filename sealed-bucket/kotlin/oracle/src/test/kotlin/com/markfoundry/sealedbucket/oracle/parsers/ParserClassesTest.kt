@@ -119,8 +119,12 @@ class ParserClassesTest {
     @Test
     fun c6AKindTheFormatDoesNotKnowThrowsAnotherExceptionInKotlin() = check(
         listOf(
-            Case("header", byteArrayOf(0x47, 0x43, 0x42, 1, 6, 16, 0, 0) + ByteArray(16), listOf("6")) to "XI XI X",
+            // Kind 6 (a batch of user data) is a kind now: its own header is read by all three, and 7 is the first the format does not know.
+            Case("header", byteArrayOf(0x47, 0x43, 0x42, 1, 6, 16, 0, 0) + ByteArray(16), listOf("6")) to "H H H",
+            Case("header", byteArrayOf(0x47, 0x43, 0x42, 1, 7, 16, 0, 0) + ByteArray(16), listOf("7")) to "XI XI X",
             Case("header", byteArrayOf(0x47, 0x43, 0x42, 1, 3, 16, 0, 0) + ByteArray(16), listOf("6")) to "X X X",
+            Case("header", byteArrayOf(0x47, 0x43, 0x42, 1, 6, 16, 0, 0) + ByteArray(16), listOf("3")) to "X X X",
+            Case("header", byteArrayOf(0x47, 0x43, 0x42, 1, 6, 20, 0, 0) + ByteArray(16), listOf("6")) to "X X X",
             Case("header", byteArrayOf(0x47, 0x43, 0x42, 1, 3, 16, 0, 0) + ByteArray(16), listOf("3")) to "H H H",
         ),
     )
