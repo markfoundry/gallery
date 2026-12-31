@@ -177,7 +177,12 @@ fun CloudViewerEntry(
     // been swiped to, so no page of it was opened by a tap (docs/PRIVATE-BLUR.md).
     val restored = remember(visit) { visit.viewerIds == null }
     CountedScreen(visit.library)
-    if (expected != null) LaunchedEffect(visit) { CloudViewerModel.readListOnce(visit.library, visit.viewModelScope) }
+    // Opened from Photos: the bucket's list is asked for at each start of the viewer (after the screen was counted, so a session can open).
+    val recheck = { CloudViewerModel.readList(visit.library, visit.viewModelScope) }
+    if (expected != null) LifecycleStartEffect(visit) {
+        recheck()
+        onStopOrDispose { }
+    }
     val sharing = remember(visit, context) { phoneShareParts(context, visit.library) }
     CloudViewerScreen(
         visit.library, visit.restore, start.first, start.second,
@@ -198,6 +203,7 @@ fun CloudViewerEntry(
         lostToo = lostToo,
         infoNote = infoNote,
         expected = expected ?: { false },
+        recheck = recheck,
         stripLocationOnShare = settings.stripLocationOnShare,
     )
 }

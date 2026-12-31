@@ -6,6 +6,7 @@ import com.markfoundry.sealedbucket.backup.cloud.CloudWhy
 import com.markfoundry.sealedbucket.backup.cloud.library.ChunkSourceException
 import com.markfoundry.sealedbucket.backup.cloud.library.LibraryHealth
 import com.markfoundry.sealedbucket.backup.cloud.library.LibraryState
+import com.markfoundry.sealedbucket.backup.cloud.library.ObjectsCheck
 import com.markfoundry.sealedbucket.backup.cloud.library.OpenWhy
 import com.markfoundry.sealedbucket.backup.cloud.library.PhonePlace
 import java.io.IOException
@@ -325,22 +326,46 @@ class CloudViewerModelTest {
 
     /**
      * A photo Free up space moved, opened from Photos, on a phone whose saved list does not name it (it was backed up after the last visit
-     * of the Cloud library, or no list was ever saved): it is loading while the bucket's list is read, never "not in the bucket".
+     * of the Cloud library, or no list was ever saved): it is loading while the bucket is asked, never "not in the bucket".
      */
     @Test
-    fun aFreedPhotoTheSavedListDoesNotNameIsLoadingOrUncheckedAndGoneOnlyWhenAFreshListSaysSo() {
+    fun aFreedPhotoTheSavedListDoesNotNameIsLoadingOrUncheckedAndGoneOnlyWhenACompleteFreshListSaysSo() {
         val rows = com.markfoundry.sealedbucket.backup.cloud.library.LibraryRows.EMPTY
+        val checked = LibraryHealth(objects = ObjectsCheck.CHECKED)
         fun facts(state: LibraryState, expected: Boolean = true) = CloudViewerModel.factsOf(null, state, expected)
         assertNull("nothing asked yet: loading", facts(LibraryState.Idle))
         assertNull("being read: loading", facts(LibraryState.Reading(0, 0, null, 0)))
-        for (state in listOf(LibraryState.Offline(null, 0), LibraryState.NeedsMeteredOk(1, null, 0), LibraryState.Refused(CloudWhy.NO_CONNECTION, null, 0), LibraryState.Ready(rows, LibraryHealth(), 0, fresh = false))) {
+        // The list is shown before the bucket's objects were compared with it: a file of a backup cut short before its part of the list
+        // was written is named only by that look. Until it ends, not named is no verdict.
+        assertNull("the objects are still compared: loading", facts(LibraryState.Ready(rows, LibraryHealth(objects = ObjectsCheck.CHECKING), 0, fresh = true)))
+        val could = listOf(
+            LibraryState.Offline(null, 0), LibraryState.NeedsMeteredOk(1, null, 0), LibraryState.Refused(CloudWhy.NO_CONNECTION, null, 0),
+            LibraryState.Ready(rows, checked, 0, fresh = false),
+            // A look at the objects that could not be finished, was never made, or left files out: never "gone".
+            LibraryState.Ready(rows, LibraryHealth(objects = ObjectsCheck.PARTIAL), 0, fresh = true),
+            LibraryState.Ready(rows, LibraryHealth(), 0, fresh = true),
+            LibraryState.Ready(rows, LibraryHealth(objects = ObjectsCheck.CHECKED, hidden = 1), 0, fresh = true),
+        )
+        for (state in could) {
             val f = facts(state)!!
-            assertTrue("$state: could not be checked, so nothing is opened", f.lost && f.unchecked)
-            assertEquals("Your bucket could not be checked for this file now. Try again on Wi-Fi.", CloudViewerModel.lostNotice(f.unchecked).text)
+            assertTrue("$state: could not be checked, so nothing is opened", f.lost && f.unchecked && !f.refused)
+            val notice = CloudViewerModel.lostNotice(f.unchecked, f.refused)
+            assertEquals("Your bucket could not be checked for this file now. Try again on Wi-Fi.", notice.text)
+            assertEquals("the notice can be acted on", NoticeAction.TRY_AGAIN, notice.action)
         }
-        val gone = facts(LibraryState.Ready(rows, LibraryHealth(), 0, fresh = true))!!
-        assertTrue("the bucket's own list, read now, does not name it", gone.lost && !gone.unchecked)
-        assertEquals("This file is not in the bucket any more.", CloudViewerModel.lostNotice(gone.unchecked).text)
+        // The key, the consent, another backup: Wi-Fi does not help, the Back up page does.
+        for (why in listOf(CloudWhy.NO_SECRETS, CloudWhy.WRONG_CODE)) {
+            val f = facts(LibraryState.Refused(why))!!
+            assertTrue(f.lost && f.unchecked && f.refused)
+            val notice = CloudViewerModel.lostNotice(f.unchecked, f.refused)
+            assertEquals("Your bucket cannot be read on this phone now. Open Back up to see why.", notice.text)
+            assertEquals(NoticeAction.OPEN_BACKUP, notice.action)
+        }
+        val gone = facts(LibraryState.Ready(rows, checked, 0, fresh = true))!!
+        assertTrue("the bucket's own list, read now with every object compared, does not name it", gone.lost && !gone.unchecked)
+        val missing = CloudViewerModel.lostNotice(gone.unchecked, gone.refused)
+        assertEquals("This file is not in the bucket any more.", missing.text)
+        assertNull("nothing to try for a file that is gone", missing.action)
         // An id nobody vouches for (the Cloud library's own viewer) is gone as ever, whatever the state.
         assertSame(ViewerFacts.GONE, facts(LibraryState.Idle, expected = false))
         // What the saved list does name is shown from it at once.
@@ -348,15 +373,70 @@ class CloudViewerModelTest {
         assertSame(known, CloudViewerModel.factsOf(known, LibraryState.Idle, expected = true))
     }
 
-    /** Opened from Photos, the viewer reads the bucket's list once, and never on mobile data without the user's word. */
+    /** What the viewer makes of the lists' answer: "named by no list" goes through the rule above, anything else is shown as it is. */
     @Test
-    fun theListIsReadOnceForAViewerOpenedFromPhotos() {
+    fun namedByNoListIsNoVerdictForAPhotoTheOpenerVouchesFor() {
+        val reading = LibraryState.Reading(0, 0, null, 0)
+        assertNull("the lists are still read", CloudViewerModel.listed(null, reading, expected = true))
+        assertNull("named by no list, vouched for, the bucket is being asked: loading", CloudViewerModel.listed(ViewerFacts.GONE, reading, expected = true))
+        assertSame(ViewerFacts.UNCHECKED, CloudViewerModel.listed(ViewerFacts.GONE, LibraryState.Offline(null, 0), expected = true))
+        assertSame("nobody vouches for it: gone", ViewerFacts.GONE, CloudViewerModel.listed(ViewerFacts.GONE, reading, expected = false))
+        val known = ViewerFacts.GONE.copy(lost = false)
+        assertSame(known, CloudViewerModel.listed(known, reading, expected = true))
+        // Text only: the viewer's pages take their facts through this rule, the Photos viewer vouches by the tiles' rule, and its
+        // entry asks for the list at each start.
+        val main = generateSequence(java.io.File("").absoluteFile) { it.parentFile }.map { java.io.File(it, "app/src/main/kotlin/com/markfoundry/gallery") }.first { it.isDirectory }
+        val viewer = java.io.File(main, "ui/cloudlib/CloudViewer.kt").readText()
+        assertTrue("return CloudViewerModel.listed(rememberSaved(library, rows, id), state, expected)" in viewer)
+        assertTrue("rememberListed(library, rows, id, state, id != null && expected(id))" in viewer)
+        assertTrue("NoticeAction.TRY_AGAIN -> CloudViewerModel.tryAgain(facts.unchecked, onRecheck) { tries++ }" in viewer)
+        assertTrue("snapshotFlow { pager.settledPage to bindKey }" in viewer)
+        val routes = java.io.File(main, "ui/cloudlib/CloudRoutes.kt").readText()
+        assertTrue(Regex("if \\(expected != null\\) LifecycleStartEffect\\(visit\\) \\{\\s+recheck\\(\\)").containsMatchIn(routes))
+        assertTrue("val recheck = { CloudViewerModel.readList(visit.library, visit.viewModelScope) }" in routes)
+        assertTrue("        recheck = recheck,\n" in routes)
+        val grid = java.io.File(main, "ui/cloudgrid/CloudGridUi.kt").readText()
+        assertTrue("expected = { id -> CloudGridRules.expected(timeline.tiles.has(id), timeline.tiles.lost(id)) }," in grid)
+    }
+
+    /**
+     * Opened from Photos, the viewer asks for the bucket's list at every start, whatever the state says, and never on mobile data without
+     * the user's word: an offline answer, a list that was fresh once and a read the screen's stop ended are all asked again (the read
+     * itself skips a list checked in the last minute).
+     */
+    @Test
+    fun theListIsAskedForAtEveryStartOfAViewerOpenedFromPhotos() {
         val scope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Job())
-        val idle = FakeLibrary()
-        assertTrue(CloudViewerModel.readListOnce(idle, scope))
-        assertEquals(listOf(scope to false), idle.reads)
-        val busy = FakeLibrary(LibraryState.Reading(0, 0, null, 0))
-        assertFalse(CloudViewerModel.readListOnce(busy, scope))
-        assertTrue(busy.reads.isEmpty())
+        val rows = com.markfoundry.sealedbucket.backup.cloud.library.LibraryRows.EMPTY
+        val states = listOf(
+            LibraryState.Idle,
+            // A visit that already has a fresh list: photos freed since are not in it.
+            LibraryState.Ready(rows, LibraryHealth(objects = ObjectsCheck.CHECKED), 0, fresh = true),
+            // An offline visit: the phone may be on Wi-Fi now.
+            LibraryState.Offline(null, 0),
+            LibraryState.Refused(CloudWhy.NO_CONNECTION, null, 0),
+            // A read the screen's stop ended leaves this behind, and nothing ends it but a new read.
+            LibraryState.Reading(0, 0, null, 0),
+        )
+        for (state in states) {
+            val library = FakeLibrary(state)
+            CloudViewerModel.readList(library, scope)
+            assertEquals("$state", listOf(scope to false), library.reads)
+        }
+        // "Try again" over a page that could not be checked reads the list again; over any other page it is the page's own retry.
+        var rechecks = 0
+        var retries = 0
+        CloudViewerModel.tryAgain(unchecked = true, recheck = { rechecks++ }, retry = { retries++ })
+        assertEquals(1 to 0, rechecks to retries)
+        CloudViewerModel.tryAgain(unchecked = false, recheck = { rechecks++ }, retry = { retries++ })
+        assertEquals(1 to 1, rechecks to retries)
+    }
+
+    /** A freed video the saved list does not name: its player is bound when its facts come with the list, not only after a swipe away and back. */
+    @Test
+    fun aVideoIsBoundAgainWhenTheFactsOfAVouchedPageBecomeKnown() {
+        assertFalse(CloudViewerModel.bindKey(expected = true, known = false))
+        assertTrue("the key changes when the facts come", CloudViewerModel.bindKey(expected = true, known = true))
+        assertTrue("a page nobody vouches for is never bound again", CloudViewerModel.bindKey(expected = false, known = false) && CloudViewerModel.bindKey(expected = false, known = true))
     }
 }

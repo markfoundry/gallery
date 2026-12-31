@@ -9,6 +9,7 @@ import com.markfoundry.sealedbucket.backup.cloud.library.ChunkSourceException
 import com.markfoundry.sealedbucket.backup.cloud.library.CloudLibrary
 import com.markfoundry.sealedbucket.backup.cloud.library.LibraryRows
 import com.markfoundry.sealedbucket.backup.cloud.library.LibraryState
+import com.markfoundry.sealedbucket.backup.cloud.library.ObjectsCheck
 import com.markfoundry.sealedbucket.backup.cloud.library.OpenWhy
 import com.markfoundry.sealedbucket.backup.cloud.library.PhonePlace
 import java.time.Instant
@@ -39,7 +40,7 @@ sealed interface PhotoPage {
 }
 
 /** A page whose item no list names: see [CloudViewerModel.unlisted]. */
-enum class Unlisted { LOADING, UNCHECKED, GONE }
+enum class Unlisted { LOADING, UNCHECKED, REFUSED, GONE }
 
 /** What the viewer knows of an item before it opens: from the list's rows, so no name or folder is needed. */
 data class ViewerFacts(
@@ -55,6 +56,8 @@ data class ViewerFacts(
     val onPhone: Boolean? = false,
     /** Not known to be gone: the bucket's list could not be read now, and the list saved on this phone does not name the item. */
     val unchecked: Boolean = false,
+    /** With [unchecked]: the bucket cannot be read on this phone at all (the key, the consent), so Wi-Fi does not help. */
+    val refused: Boolean = false,
 ) {
     /** These facts, and lost when the opener knows the copy is gone ([lost]) though the list does not say so. */
     fun lostIf(lost: Boolean): ViewerFacts = if (lost && !this.lost) copy(lost = true) else this
@@ -65,6 +68,9 @@ data class ViewerFacts(
 
         /** An item the opener knows to be in the bucket, which could not be looked up now: nothing is opened, and it is not called missing. */
         val UNCHECKED = GONE.copy(unchecked = true)
+
+        /** As [UNCHECKED], when the bucket refuses this phone. */
+        val REFUSED = UNCHECKED.copy(refused = true)
 
         /**
          * From the entry itself, when the list does not name the item (a viewer that came back after the process ended, before any list was read):
@@ -142,39 +148,75 @@ object CloudViewerModel {
         )
     }
 
-    /** The notice over a page whose item the last backup check found missing: nothing is asked of the bucket. */
     /**
-     * The bucket's list is read for a viewer opened from Photos, once: only while nothing was asked yet ([LibraryState.Idle]), and never on
-     * mobile data without the user's word (the read's own rule). Returns whether it asked.
+     * The bucket's list is asked for, for a viewer opened from Photos: at each start of the viewer and at "Try again", never on mobile data
+     * without the user's word (the read's own rule). **Whatever the state says**: a state is no proof that a read is running (one the
+     * screen's stop ended leaves "reading" behind; an offline answer stays until asked again), and the read itself skips a list checked
+     * against the bucket in the last minute and takes the place of one still running.
      */
-    fun readListOnce(library: CloudLibrary, scope: kotlinx.coroutines.CoroutineScope): Boolean {
-        if (library.state.value !is LibraryState.Idle) return false
+    fun readList(library: CloudLibrary, scope: kotlinx.coroutines.CoroutineScope) {
         library.read(scope, false)
-        return true
     }
 
-    fun lostNotice(unchecked: Boolean = false): ViewerNotice = ViewerNotice(if (unchecked) CloudViewerText.UNCHECKED else CloudViewerText.MISSING)
-
     /**
-     * What a page is when neither the list shown nor the list saved on this phone names its item. [expected]: the opener knows the item is in
-     * the bucket (Photos: this phone moved it there and its copy was checked). The saved list is only as new as the last visit of the Cloud
-     * library, so for such an item "not named" is no verdict until the bucket's list was read in this visit:
-     * [Unlisted.LOADING] while it is being read, [Unlisted.UNCHECKED] when it could not be (offline, mobile data not allowed, refused),
-     * and [Unlisted.GONE] only when a list read from the bucket just now does not name it. Without [expected] it is gone, as ever.
+     * The notice over a page whose item is not shown: the last backup check found it missing (nothing is asked of the bucket, nothing to
+     * try); or, [unchecked], the bucket could not be asked now: "Try again" reads the list again, and when the bucket [refused] this
+     * phone (the key, the consent, another backup) the way on is the Back up page, not Wi-Fi.
      */
+    fun lostNotice(unchecked: Boolean = false, refused: Boolean = false): ViewerNotice = when {
+        !unchecked -> ViewerNotice(CloudViewerText.MISSING)
+        refused -> ViewerNotice(CloudViewerText.UNCHECKED_REFUSED, NoticeAction.OPEN_BACKUP)
+        else -> ViewerNotice(CloudViewerText.UNCHECKED, NoticeAction.TRY_AGAIN, error = false)
+    }
+
+    /** "Try again" on a page: for an item that could not be checked, the list is read again ([recheck]); else the page's own [retry]. */
+    fun tryAgain(unchecked: Boolean, recheck: () -> Unit, retry: () -> Unit) {
+        if (unchecked) recheck() else retry()
+    }
+
     /** The facts of a page from what the saved list's entry gave ([fromEntry], null: it does not name the item) and [unlisted]; null: still loading. */
     fun factsOf(fromEntry: ViewerFacts?, state: LibraryState, expected: Boolean): ViewerFacts? = fromEntry ?: when (unlisted(state, expected)) {
         Unlisted.LOADING -> null
         Unlisted.UNCHECKED -> ViewerFacts.UNCHECKED
+        Unlisted.REFUSED -> ViewerFacts.REFUSED
         Unlisted.GONE -> ViewerFacts.GONE
     }
 
+    /**
+     * The facts of a page from what the lists gave ([saved]: null while they are read, [ViewerFacts.GONE] when neither the list shown nor
+     * the list saved on this phone names the item): "named by no list" is a verdict for an item the opener knows only by [unlisted].
+     */
+    fun listed(saved: ViewerFacts?, state: LibraryState, expected: Boolean): ViewerFacts? =
+        if (saved === ViewerFacts.GONE) factsOf(null, state, expected) else saved
+
+    /**
+     * What a page is when neither the list shown nor the list saved on this phone names its item. [expected]: the opener knows the item is in
+     * the bucket (Photos: this phone moved it there and its copy was checked). The saved list is only as new as the last visit of the Cloud
+     * library, so for such an item "not named" is no verdict until the bucket was asked in this visit: [Unlisted.LOADING] while its list is
+     * being read **and while its objects are still compared with the list** (a file of a backup cut short is named by its own record only
+     * then); [Unlisted.UNCHECKED] when that could not be done or finished (offline, mobile data not allowed, a look cut short, files left
+     * out); [Unlisted.REFUSED] when the bucket cannot be read on this phone at all; and [Unlisted.GONE] **only when a list read now, with
+     * every object compared, does not name it**. Without [expected] it is gone, as ever.
+     */
     fun unlisted(state: LibraryState, expected: Boolean): Unlisted = when {
         !expected -> Unlisted.GONE
         state is LibraryState.Idle || state is LibraryState.Reading -> Unlisted.LOADING
-        state is LibraryState.Ready -> if (state.fresh) Unlisted.GONE else Unlisted.UNCHECKED
+        state is LibraryState.Ready -> when {
+            !state.fresh -> Unlisted.UNCHECKED
+            state.health.complete -> Unlisted.GONE
+            state.health.objects == ObjectsCheck.CHECKING -> Unlisted.LOADING
+            else -> Unlisted.UNCHECKED
+        }
+        state is LibraryState.Refused && state.why != CloudWhy.NO_CONNECTION -> Unlisted.REFUSED
         else -> Unlisted.UNCHECKED
     }
+
+    /**
+     * The key the settled page's video is bound under: it changes when the facts of a page the opener vouches for ([expected]) become
+     * [known], so a video whose facts came with the bucket's list is bound then and not only after a swipe away and back. Always true
+     * for a page nobody vouches for: nothing is bound again for it.
+     */
+    fun bindKey(expected: Boolean, known: Boolean): Boolean = !expected || known
 
     /**
      * The notice of a video that stopped: [unplayable] (the player cannot decode it) has its own words and nothing to try; else the source's reason
@@ -206,6 +248,7 @@ object CloudViewerText {
     const val DAMAGED = "This copy does not pass its check. It may be damaged, or not from this backup. Nothing was shown."
     const val MISSING = "This file is not in the bucket any more."
     const val UNCHECKED = "Your bucket could not be checked for this file now. Try again on Wi-Fi."
+    const val UNCHECKED_REFUSED = "Your bucket cannot be read on this phone now. Open Back up to see why."
     // Saved copies (docs/CLOUD_BACKUP.md 13.9): what was opened opens again offline; these are for what is not saved on this phone.
     const val PHOTO_OFFLINE = "This photo is not saved on this phone, and the phone is offline. Connect to the internet to open it."
     const val VIDEO_OFFLINE = "This video is not saved on this phone, and the phone is offline. Connect to the internet to play it."
