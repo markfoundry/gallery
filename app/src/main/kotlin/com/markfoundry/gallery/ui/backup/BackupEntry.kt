@@ -972,6 +972,7 @@ private fun BackupPage(
                             if (!forgotten) {
                                 val why = when (end) {
                                     CloudStores.ForgetEnd.RESTORE_RUNNING -> CloudText.RESTORE_DID_NOT_STOP
+                                    CloudStores.ForgetEnd.DELETE_RUNNING -> CloudText.DELETE_DID_NOT_STOP
                                     CloudStores.ForgetEnd.UNAVAILABLE -> CloudText.FORGET_UNAVAILABLE
                                     else -> CloudText.COULD_NOT_FORGET
                                 }

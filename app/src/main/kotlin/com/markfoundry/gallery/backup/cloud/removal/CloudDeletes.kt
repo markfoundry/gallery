@@ -14,6 +14,15 @@ sealed interface DeleteAsked {
     data class Refused(val why: CloudWhy? = null) : DeleteAsked
 }
 
+/**
+ * What Cancel on the card did. [cancelled]: items taken back, of which nothing reached the cloud. [startedDeletes] and [startedErases]: items a
+ * run had already started on (or finished), which no cancel takes back: asking again changes nothing for them. A put back that waits is
+ * never cancelled from the card and is in none of the three.
+ */
+data class DeleteCancelled(val cancelled: Int, val startedDeletes: Int = 0, val startedErases: Int = 0) {
+    val started: Int get() = startedDeletes + startedErases
+}
+
 /** Why what was asked has not been done yet. */
 enum class DeleteWait {
     /** No run has looked at it yet, or the cloud could not be reached: it goes on Wi-Fi. */
@@ -61,7 +70,7 @@ data class DeletesState(
     /** Items asked to be deleted or erased that no run has applied yet. */
     val waitingDeletes: Int = 0,
     val waitingPutBacks: Int = 0,
-    /** Of those, the ones no run has started on: Cancel takes exactly these back. */
+    /** Of the deletes and erases, the ones no run has started on: Cancel takes exactly these back. Never a put back. */
     val cancellable: Int = 0,
     val wait: DeleteWait = DeleteWait.NETWORK,
     val refused: CloudWhy? = null,
@@ -142,8 +151,11 @@ interface CloudDeletes {
     /** The phone's file of [item] is sent again as a new copy by the next backup. */
     suspend fun backUpAgain(item: HeldItem): Boolean
 
-    /** Takes back every request no run has started on; how many items. */
-    suspend fun cancel(): Int
+    /**
+     * Takes back every delete and erase no run has started on, and says how many, and how many a run had started on. **A put back that waits
+     * is left alone**: dropped, its item would be erased when its hold ends. Null: the saved requests could not be opened now, nothing changed.
+     */
+    suspend fun cancel(): DeleteCancelled?
 
     /** The last result was read: its card goes. */
     fun dismissResult()

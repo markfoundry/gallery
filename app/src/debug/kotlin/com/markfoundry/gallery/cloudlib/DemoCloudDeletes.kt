@@ -2,6 +2,7 @@ package com.markfoundry.gallery.cloudlib
 
 import com.markfoundry.gallery.backup.cloud.removal.CloudDeletes
 import com.markfoundry.gallery.backup.cloud.removal.DeleteAsked
+import com.markfoundry.gallery.backup.cloud.removal.DeleteCancelled
 import com.markfoundry.gallery.backup.cloud.removal.DeleteItem
 import com.markfoundry.gallery.backup.cloud.removal.DeleteResult
 import com.markfoundry.gallery.backup.cloud.removal.DeleteWait
@@ -74,7 +75,7 @@ class DemoCloudDeletes(scenario: String, private val list: String = "some", priv
 
     override suspend fun backUpAgain(item: HeldItem): Boolean = true
 
-    override suspend fun cancel(): Int = _state.value.cancellable.also { _state.value = DeletesState() }
+    override suspend fun cancel(): DeleteCancelled = DeleteCancelled(_state.value.cancellable).also { _state.value = DeletesState() }
 
     override fun dismissResult() {
         _state.value = _state.value.copy(result = null)

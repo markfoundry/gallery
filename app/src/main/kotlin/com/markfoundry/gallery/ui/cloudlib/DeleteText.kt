@@ -2,6 +2,7 @@ package com.markfoundry.gallery.ui.cloudlib
 
 import com.markfoundry.gallery.backup.cloud.removal.CloudDeleteRules
 import com.markfoundry.gallery.backup.cloud.removal.DeleteAsked
+import com.markfoundry.gallery.backup.cloud.removal.DeleteCancelled
 import com.markfoundry.gallery.backup.cloud.removal.DeleteItem
 import com.markfoundry.gallery.backup.cloud.removal.DeleteResult
 import com.markfoundry.gallery.backup.cloud.removal.DeleteWait
@@ -173,7 +174,30 @@ object DeleteText {
     fun askedErase(count: Int, locale: Locale = Locale.getDefault()): String = "Saved. ${items(count, locale)} will be erased. That takes a day or more."
     const val ASKED_AGAIN = "It is backed up again at the next backup."
     const val NOT_ASKED = "That could not be done now. Nothing was changed. Try again in a moment."
+
+    /** The saved requests could not be opened for a Cancel: nothing changed, and a second try can work. */
     const val NOT_CANCELLED = "Could not cancel now. Nothing was changed. Try again in a moment."
+
+    /** Said on the card while a delete and a put back both wait: its Cancel never drops a put back (dropped, the item would be erased when its hold ends). */
+    const val CANCEL_KEEPS_PUT_BACKS = "Cancel takes back the delete only. A put back is not cancelled."
+
+    /**
+     * A run had already started on these when Cancel was tapped ([deletes] to be held, [erases] to be erased within a day). A second try can
+     * never take them back, so nothing here invites one. A delete can be put back once it is applied; nothing is promised of an erase.
+     */
+    fun alreadyStarted(deletes: Int, erases: Int): String? {
+        val count = deletes + erases
+        if (count <= 0) return null
+        val said = "${they(count)} already started, so ${they(count).lowercase()} cannot be taken back."
+        return when {
+            deletes <= 0 -> said
+            erases <= 0 -> "$said You can put ${if (count == 1) "it" else "them"} back after."
+            else -> "$said What was deleted can be put back after."
+        }
+    }
+
+    /** What a Cancel on the card is answered with, when there is something to say (null: the card itself shows what is left). */
+    fun cancelSaid(answer: DeleteCancelled?): String? = if (answer == null) NOT_CANCELLED else alreadyStarted(answer.startedDeletes, answer.startedErases)
 }
 
 /**
@@ -218,11 +242,16 @@ data class DeleteSheetPage(
     }
 }
 
-/** What the card says: what waits (with Cancel while a run has not started on it), else what the last run did (Show, OK). Null: no card. */
+/** What the card says: what waits (with Cancel while a delete or an erase waits that no run has started on), else what the last run did (Show, OK). Null: no card. */
 data class DeleteCardPage(val text: String, val tone: BannerTone, val canCancel: Boolean, val isResult: Boolean) {
     companion object {
         fun of(state: DeletesState, locale: Locale = Locale.getDefault()): DeleteCardPage? {
-            DeleteText.waiting(state, locale)?.let { return DeleteCardPage(it, if (state.wait == DeleteWait.CANNOT) BannerTone.WARNING else BannerTone.NEUTRAL, state.cancellable > 0, isResult = false) }
+            DeleteText.waiting(state, locale)?.let {
+                // Cancel is offered only for what it can take back, and says what it leaves alone.
+                val canCancel = state.cancellable > 0
+                val text = if (canCancel && state.waitingPutBacks > 0) "$it ${DeleteText.CANCEL_KEEPS_PUT_BACKS}" else it
+                return DeleteCardPage(text, if (state.wait == DeleteWait.CANNOT) BannerTone.WARNING else BannerTone.NEUTRAL, canCancel, isResult = false)
+            }
             val r = state.result?.takeUnless { it.nothing } ?: return null
             val warn = r.cannotErase || r.erasePaused || r.erasedBefore > 0 || r.tooLate > 0 || r.erasedElsewhere > 0
             return DeleteCardPage(DeleteText.result(r, locale).joinToString(" "), if (warn) BannerTone.WARNING else BannerTone.NEUTRAL, canCancel = false, isResult = true)
