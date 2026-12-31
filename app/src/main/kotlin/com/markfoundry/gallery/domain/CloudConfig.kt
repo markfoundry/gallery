@@ -52,7 +52,22 @@ data class CloudConfig(
      * Off after every setup of a new repository, so the Back up page reminds until it is checked; on after an existing backup was opened by typing its whole code.
      */
     val codeConfirmed: Boolean = false,
+    /**
+     * "Back up new items on mobile data" (off by default, and off for every file saved before it existed). It counts only with [mobileConsentAtMs]:
+     * [mobileAllowed].
+     */
+    val mobileData: Boolean = false,
+    /** When the user allowed mobile data (epoch ms), or 0: only photos and videos added from then on go over it (`MobileData.isNew`). */
+    val mobileConsentAtMs: Long = 0,
+    /** At most how much goes over mobile data in a day (100 MB, 300 MB or 1 GB); 0, or anything else: the default, 300 MB (`MobileData.limitOrDefault`). */
+    val mobileLimitBytes: Long = 0,
 ) {
+    /** Mobile data is allowed for new items: the switch is on and the moment it was allowed is on record. */
+    val mobileAllowed: Boolean get() = mobileData && mobileConsentAtMs > 0
+
+    /** The user allowed mobile data at [nowMs] (the sheet's "Allow mobile data"), or turned it off again: off forgets the moment, so a later on starts from then. */
+    fun withMobileData(on: Boolean, nowMs: Long): CloudConfig = if (on) copy(mobileData = true, mobileConsentAtMs = nowMs) else copy(mobileData = false, mobileConsentAtMs = 0)
+
     val configured: Boolean get() = host.isNotEmpty() && bucket.isNotEmpty() && region.isNotEmpty()
 
     /** The user allowed exactly this host and bucket. */
@@ -71,9 +86,11 @@ data class CloudConfig(
 
     /**
      * This config, made by a setup, with the user's rules for this phone taken from [old]: "Only while charging", the saved copies' cap, "Skip files already backed up" and "Back up automatically".
-     * [codeConfirmed] is not one of them: it is about the destination this config is for, so a new setup starts without it.
+     * [codeConfirmed] is not one of them: it is about the destination this config is for, so a new setup starts without it. Nor is the permission
+     * for mobile data: it was given for the backup that was set up then, and a new destination asks again (the limit that was chosen is kept).
      */
-    fun withRulesOf(old: CloudConfig): CloudConfig = copy(chargingOnly = old.chargingOnly, savedCapBytes = old.savedCapBytes, skipDuplicates = old.skipDuplicates, autoBackup = old.autoBackup)
+    fun withRulesOf(old: CloudConfig): CloudConfig =
+        copy(chargingOnly = old.chargingOnly, savedCapBytes = old.savedCapBytes, skipDuplicates = old.skipDuplicates, autoBackup = old.autoBackup).copy(mobileLimitBytes = old.mobileLimitBytes)
 
     fun withConsent(on: Boolean): CloudConfig = if (on) copy(consentHost = host, consentBucket = bucket) else copy(consentHost = "", consentBucket = "")
 
@@ -91,6 +108,9 @@ data class CloudConfig(
         .put("skipDuplicates", skipDuplicates)
         .put("autoBackup", autoBackup)
         .put("codeConfirmed", codeConfirmed)
+        .put("mobileData", mobileData)
+        .put("mobileConsentAt", mobileConsentAtMs)
+        .put("mobileLimitBytes", mobileLimitBytes)
         .toString()
 
     companion object {
@@ -111,6 +131,9 @@ data class CloudConfig(
                 skipDuplicates = o.optBoolean("skipDuplicates", true),
                 autoBackup = o.optBoolean("autoBackup", true),
                 codeConfirmed = o.optBoolean("codeConfirmed", false),
+                mobileData = o.optBoolean("mobileData", false),
+                mobileConsentAtMs = o.optLong("mobileConsentAt", 0),
+                mobileLimitBytes = o.optLong("mobileLimitBytes", 0),
             )
         }
     }

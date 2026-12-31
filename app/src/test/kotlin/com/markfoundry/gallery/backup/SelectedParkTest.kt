@@ -180,7 +180,7 @@ class SelectedParkTest {
     @Test
     fun theCutsOfASelectionsRunAreCountedByTheSameCallAsEveryRuns() {
         // One statement for both kinds of run, with no condition before it.
-        assertTrue(run.contains("\n        val cutCounted = BigFiles.remember(watch, runLog.cut, runLog.copiedIds, background, BackupWhy.isTimeLimit(stoppedBy), System.currentTimeMillis())\n"))
+        assertTrue(run.contains("\n        val cutCounted = BigFiles.remember(watch, runLog.cut, runLog.copiedIds, background && !mobile, BackupWhy.isTimeLimit(stoppedBy), System.currentTimeMillis())\n"))
         assertFalse(run.contains("BigFiles.afterSlice("))
         // The call itself, on a real file.
         val store = store()

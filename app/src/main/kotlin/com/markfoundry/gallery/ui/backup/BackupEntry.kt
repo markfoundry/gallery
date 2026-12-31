@@ -63,6 +63,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.liveRegion
@@ -89,6 +90,8 @@ import com.markfoundry.gallery.backup.BackupWatch
 import com.markfoundry.gallery.backup.BackupWatchState
 import com.markfoundry.gallery.backup.BackupWorkState
 import com.markfoundry.gallery.backup.CloudAuto
+import com.markfoundry.gallery.backup.MobileData
+import com.markfoundry.gallery.backup.MobileRun
 import com.markfoundry.gallery.backup.SafBackupTarget
 import com.markfoundry.gallery.backup.selected.SelectedBackups
 import com.markfoundry.gallery.backup.selected.SelectedSet
@@ -239,6 +242,8 @@ private fun BackupPage(
     // What Stop using says first about the links made on this phone (how many still work), read before its question opens.
     var forgetLinks by rememberSaveable { mutableStateOf("") }
     var allowAsk by rememberSaveable { mutableStateOf(false) }
+    // "Back up new items on mobile data" asks before it turns on: that answer is the permission.
+    var mobileAsk by rememberSaveable { mutableStateOf(false) }
     var showCode by remember { mutableStateOf(false) }
     // The recovery code's screens: the check of a typed copy, and which ask the screen-lock confirmation in flight is for. Never saved with the screen's state: a rebuilt screen opens nothing.
     var checkCode by remember { mutableStateOf(false) }
@@ -305,7 +310,7 @@ private fun BackupPage(
             CodeAccess.Next.Type -> checkCode = true
         }
     }
-    val overview by produceState<BackupOverview?>(null, items, config, work.active) {
+    val overview by produceState<BackupOverview?>(null, items, config, work.active, cloud.mobileAllowed, cloud.mobileLimitBytes) {
         val list = items
         // The library changes in bursts (a camera roll syncing, a scan): wait for it to settle before planning the whole ledger.
         if (list != null) delay(OVERVIEW_SETTLE_MS)
@@ -314,7 +319,12 @@ private fun BackupPage(
     }
 
     // "Keep backups going": what on this phone holds a backup back, read each time the page comes to the front. Only a bucket's backup runs unattended.
-    val keepGoing by produceState<KeepGoing.Phone?>(null, isCloud, reload) { value = if (isCloud) withContext(Dispatchers.IO) { KeepGoingPhone.read(context) } else null }
+    val mobileOn = isCloud && cloud.autoBackup && cloud.mobileAllowed
+    val keepGoingRead by produceState<KeepGoing.Phone?>(null, isCloud, reload) { value = if (isCloud) withContext(Dispatchers.IO) { KeepGoingPhone.read(context) } else null }
+    // The card is told by the page, which has the stores open, whether new items may go on mobile data.
+    val keepGoing = keepGoingRead?.copy(mobileAllowed = mobileOn)
+    // The link as it is when the page comes to the front, read only while new items may go on mobile data: roaming and Data Saver are said in words.
+    val mobileLink by produceState<MobileData.Link?>(null, mobileOn, reload) { value = if (mobileOn) withContext(Dispatchers.IO) { MobileRun.link(context) } else null }
     val watch = rememberOpenedStore(BackupWatch::store).valueOr(BackupWatchState())
     // Counted up when Android answers the permission request, so the banner goes as soon as it is allowed.
     var placesAsked by remember { mutableIntStateOf(0) }
@@ -452,6 +462,13 @@ private fun BackupPage(
                         )
                     }
                 }
+                // What new items wait for while they may go on mobile data: the limit, roaming, Data Saver.
+                val mobileLine = MobileText.line(mobileOn && !work.running, mobileLink, overview?.mobileNew ?: 0, overview?.mobileWaiting ?: 0, MobileData.spent(watch, MobileData.dayOf(System.currentTimeMillis())), cloud.mobileLimitBytes)
+                if (mobileLine != null) {
+                    item(key = "mobile-line") {
+                        Banner(text = mobileLine, icon = Icons.Outlined.Info, tone = BannerTone.NEUTRAL, modifier = Modifier.padding(top = Spacing.s))
+                    }
+                }
                 if (truth.isNotEmpty()) {
                     item(key = "truth") {
                         Banner(text = truth.joinToString("\n"), icon = Icons.Outlined.Info, tone = BannerTone.NEUTRAL, modifier = Modifier.padding(top = Spacing.s))
@@ -530,7 +547,7 @@ private fun BackupPage(
                     item(key = "cloud-destination") {
                         NavRow(
                             title = "Destination",
-                            summary = config.destName + "\n" + BackupPageText.cloudDestination(hasKey, cloud.allowed, cloud.chargingOnly),
+                            summary = config.destName + "\n" + MobileText.destination(BackupPageText.cloudDestination(hasKey, cloud.allowed, cloud.chargingOnly), mobileOn, hasKey && cloud.allowed),
                             shape = segmentShape(0, cloudRows),
                             onClick = onOpenCloud,
                             icon = Icons.Outlined.Cloud,
@@ -587,7 +604,7 @@ private fun BackupPage(
                             role = Role.Switch,
                             semantics = { toggleableState = ToggleableState(cloud.chargingOnly) },
                         ) {
-                            RowContent(title = CloudText.CHARGING_TITLE, supporting = CloudText.CHARGING_SUMMARY) { SettingSwitch(cloud.chargingOnly, enabled = true, onChange = null) }
+                            RowContent(title = CloudText.CHARGING_TITLE, supporting = MobileText.chargingSummary(mobileOn)) { SettingSwitch(cloud.chargingOnly, enabled = true, onChange = null) }
                         }
                     }
                     item(key = "cloud-auto") {
@@ -607,10 +624,51 @@ private fun BackupPage(
                             RowContent(title = CloudText.AUTO_TITLE, supporting = CloudText.autoSummary(cloud.autoBackup)) { SettingSwitch(cloud.autoBackup, enabled = true, onChange = null) }
                         }
                     }
+                    item(key = "cloud-mobile") {
+                        // Off by default. On only through the question (the permission); off at once, and its run stops with it. Without the automatic backup there is nothing it adds to.
+                        val usable = MobileText.enabled(cloud.autoBackup, cloud.mobileAllowed)
+                        RowSurface(
+                            segmentShape(4 + below, cloudRows),
+                            modifier = Modifier.testTag("backup-mobile-data-switch"),
+                            enabled = usable,
+                            onClick = {
+                                if (cloud.mobileAllowed) {
+                                    cloudState?.update { it.withMobileData(false, 0) }
+                                    CloudAuto.ensure(context)
+                                    BackupScheduler.cancelMobile(context)
+                                } else {
+                                    mobileAsk = true
+                                }
+                            },
+                            role = Role.Switch,
+                            semantics = { toggleableState = ToggleableState(cloud.mobileAllowed) },
+                        ) {
+                            RowContent(title = MobileText.TITLE, supporting = MobileText.summary(cloud.autoBackup, cloud.mobileAllowed, cloud.mobileLimitBytes), enabled = usable) {
+                                SettingSwitch(cloud.mobileAllowed, enabled = usable, onChange = null)
+                            }
+                        }
+                    }
+                    item(key = "cloud-mobile-limit") {
+                        // Read by the next look and the next run; what was sent today stays counted whatever is chosen.
+                        RowSurface(segmentShape(5 + below, cloudRows)) {
+                            Column(Modifier.padding(horizontal = Spacing.listItemHorizontal, vertical = Spacing.listItemVertical)) {
+                                Text(MobileText.LIMIT_TITLE, style = MaterialTheme.typography.bodyLarge)
+                                Text(MobileText.LIMIT_SUMMARY, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                SegmentedChoice(
+                                    labels = MobileText.limitLabels(),
+                                    selected = MobileText.limitIndex(cloud.mobileLimitBytes),
+                                    onSelect = { i -> cloudState?.update { it.copy(mobileLimitBytes = MobileData.LIMITS[i]) } },
+                                    enabled = mobileOn,
+                                    description = MobileText.LIMIT_TITLE,
+                                    modifier = Modifier.padding(top = Spacing.s).testTag("backup-mobile-data-limit-choice"),
+                                )
+                            }
+                        }
+                    }
                     item(key = "cloud-duplicates") {
                         // Read by the next run: one that is going keeps what it started with.
                         RowSurface(
-                            segmentShape(4 + below, cloudRows),
+                            segmentShape(6 + below, cloudRows),
                             onClick = { cloudState?.update { it.copy(skipDuplicates = !it.skipDuplicates) } },
                             role = Role.Switch,
                             semantics = { toggleableState = ToggleableState(cloud.skipDuplicates) },
@@ -622,7 +680,7 @@ private fun BackupPage(
                         NavRow(
                             title = CloudText.SHOW_CODE_ROW,
                             summary = CloudText.SHOW_CODE_SUMMARY,
-                            shape = segmentShape(5 + below, cloudRows),
+                            shape = segmentShape(7 + below, cloudRows),
                             onClick = { askForCode(CodeAccess.Ask.SHOW) },
                             icon = Icons.Outlined.Key,
                         )
@@ -631,7 +689,7 @@ private fun BackupPage(
                         NavRow(
                             title = CloudText.FORGET_TITLE,
                             summary = CloudText.FORGET_SUMMARY,
-                            shape = segmentShape(6 + below, cloudRows),
+                            shape = segmentShape(8 + below, cloudRows),
                             onClick = {
                                 scope.launch {
                                     forgetLinks = ShareLinksText.stopUsingLine(withContext(Dispatchers.IO) { ShareStores.liveLinks(context) })
@@ -734,7 +792,7 @@ private fun BackupPage(
                 item(key = "privacy") {
                     Text(
                         if (isCloud) {
-                            "Photos and videos are encrypted on this phone, then sent on an unmetered network (usually Wi-Fi) to the cloud you chose, and only while you allow it. " +
+                            MobileText.privacyLead(mobileOn) +
                                 "${CloudText.WHAT_GOES_WITH_THEM} ${CloudText.WHAT_READING_SHOWS} Neither backup deletes anything from the phone, and this one never deletes anything from the cloud. " +
                                 "Taking backed-up photos off the phone is a separate step, Utilities > Cleanup > Free up space, which you start yourself and which moves them to Trash first."
                         } else {
@@ -771,6 +829,25 @@ private fun BackupPage(
                 }) { Text(CloudText.CONSENT_ALLOW_SHORT) }
             },
             dismissButton = { TextButton(onClick = { allowAsk = false }) { Text(CloudText.CANCEL) } },
+        )
+    }
+    if (mobileAsk) {
+        AlertDialog(
+            onDismissRequest = { mobileAsk = false },
+            title = { Text(MobileText.ASK_TITLE) },
+            text = { Text(MobileText.askBody(cloud.mobileLimitBytes)) },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        mobileAsk = false
+                        // The moment it was allowed is kept: only what the library gets from now on goes over mobile data.
+                        cloudState?.update { it.withMobileData(true, System.currentTimeMillis()) }
+                        CloudAuto.ensure(context)
+                    },
+                    modifier = Modifier.testTag("backup-mobile-data-allow-btn"),
+                ) { Text(MobileText.ALLOW) }
+            },
+            dismissButton = { TextButton(onClick = { mobileAsk = false }, modifier = Modifier.testTag("backup-mobile-data-not-now-btn")) { Text(MobileText.NOT_NOW) } },
         )
     }
     if (showCode) RecoveryCodeDialog(cloud, onDismiss = { showCode = false })
@@ -887,12 +964,12 @@ private fun BackupPage(
     }
 }
 
-private const val CLOUD_ROWS = 8
+private const val CLOUD_ROWS = 10
 
 /** The Cloud library's rows under the Destination when it is shown: the library, its Saved copies and Share links. */
 private const val LIBRARY_ROWS = 3
 
-/** The rows of the bucket's group: the seven, and the Cloud library's under the Destination when it is shown. */
+/** The rows of the bucket's group: its own, and the Cloud library's under the Destination when it is shown. */
 private fun cloudRowCount(libraryRow: Boolean) = if (libraryRow) CLOUD_ROWS + LIBRARY_ROWS else CLOUD_ROWS
 
 /** The names of the chosen folders that exist on this phone now. */
@@ -952,7 +1029,8 @@ private fun StatusCard(
                     Column(Modifier.weight(1f)) {
                         Text(config.destName.ifBlank { "Backup" }, style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
                         Text(
-                            if (config.isCloud) BackupPageText.cloudDestination(hasKey, cloud.allowed, cloud.chargingOnly) else BackupPageText.destination(dest.state, dest.freeBytes),
+                            if (config.isCloud) MobileText.destination(BackupPageText.cloudDestination(hasKey, cloud.allowed, cloud.chargingOnly), cloud.autoBackup && cloud.mobileAllowed, hasKey && cloud.allowed)
+                            else BackupPageText.destination(dest.state, dest.freeBytes),
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -971,7 +1049,8 @@ private fun StatusCard(
                     // A cloud run that could not reach the bucket waits out a short delay of its own: it says so, and "Back up now" tries at once.
                     val retryLine = if (config.isCloud && work.queued) BackupPageText.cloudRetry(retryAt, nowMs) else null
                     Text(
-                        if (config.isCloud && work.queued) BackupPageText.cloudQueuedLine(retryAt, startsAt, nowMs, BackupScheduler.needsCharger(work.queuedAuto, cloud.chargingOnly)) else BackupPageText.progress(work),
+                        // The mobile run alone waits for other things than the Wi-Fi backup does.
+                        if (config.isCloud && work.queued) MobileText.queuedLine(work.queuedMobile, retryAt, startsAt, nowMs) ?: BackupPageText.cloudQueuedLine(retryAt, startsAt, nowMs, BackupScheduler.needsCharger(work.queuedAuto, cloud.chargingOnly)) else BackupPageText.progress(work),
                         style = MaterialTheme.typography.bodyMedium,
                     )
                     // "Paused: phone is warm", "Slowed: low memory" (perf/ScanBudget): why a run that has begun or is queued is not moving.

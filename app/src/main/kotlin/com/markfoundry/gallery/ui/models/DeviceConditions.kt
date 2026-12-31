@@ -42,6 +42,30 @@ object DeviceConditions {
         else -> Connection.MOBILE
     }
 
+    /**
+     * The network the phone is on is a roaming one (mobile data away from the home network). With no network there is nothing to say, and
+     * the answer is no. Read when asked, like [connection]: for the backup that may use mobile data, which never does while roaming.
+     */
+    fun roaming(context: Context): Boolean {
+        val manager = context.getSystemService(ConnectivityManager::class.java) ?: return false
+        val caps = manager.getNetworkCapabilities(manager.activeNetwork) ?: return false
+        return roamingOf(notRoaming = caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_ROAMING))
+    }
+
+    internal fun roamingOf(notRoaming: Boolean): Boolean = !notRoaming
+
+    /**
+     * Data Saver is on and keeps this app off mobile data in the background (the user has not put the app on Data Saver's own list of
+     * exceptions). Only read, to say so on the Back up page: nothing here asks for an exception or works around it.
+     */
+    fun dataSaverBlocks(context: Context): Boolean {
+        val manager = context.getSystemService(ConnectivityManager::class.java) ?: return false
+        return dataSaverBlocksOf(manager.restrictBackgroundStatus)
+    }
+
+    /** [status]: `ConnectivityManager.getRestrictBackgroundStatus`. Off, or on with this app excepted, blocks nothing. */
+    internal fun dataSaverBlocksOf(status: Int): Boolean = status == ConnectivityManager.RESTRICT_BACKGROUND_STATUS_ENABLED
+
     /** The system's "battery low" state (WorkManager's `requiresBatteryNotLow` waits while it is true; API 28 and up has the flag). */
     fun batteryLow(context: Context): Boolean =
         context.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))?.getBooleanExtra(BatteryManager.EXTRA_BATTERY_LOW, false) == true

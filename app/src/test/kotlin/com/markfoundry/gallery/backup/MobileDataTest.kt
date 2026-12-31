@@ -1,0 +1,193 @@
+package com.markfoundry.gallery.backup
+
+import androidx.work.NetworkType
+import com.markfoundry.gallery.backup.MobileData.Link
+import com.markfoundry.gallery.backup.MobileData.No
+import com.markfoundry.gallery.domain.BackupConfig
+import com.markfoundry.gallery.domain.CloudConfig
+import com.markfoundry.gallery.ui.models.Connection
+import com.markfoundry.sealedbucket.domain.BackupSource
+import java.time.ZoneId
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/** "Back up new items on mobile data": which items, how much a day, on which link. The rules alone, no phone. */
+class MobileDataTest {
+    private val consent = 1_800_000_000_000L
+    private val utc = ZoneId.of("UTC")
+    private val bucket = BackupConfig(cloudTarget = "cloud:h/b/", destName = "b on h")
+    private val allowed = CloudConfig(mobileData = true, mobileConsentAtMs = consent)
+
+    private fun source(id: Long, size: Long) = BackupSource("DCIM/Camera/IMG_$id.jpg", "IMG_$id.jpg", "DCIM/Camera/", size, 0, 0, id, "image/jpeg")
+
+    @Test
+    fun onlyAnItemAddedAtOrAfterTheConsentIsNew() {
+        assertTrue(MobileData.isNew(consent / 1000, consent))
+        assertTrue(MobileData.isNew(consent / 1000 + 1, consent))
+        assertFalse("the second before", MobileData.isNew(consent / 1000 - 1, consent))
+        assertFalse("the old library", MobileData.isNew(1_700_000_000, consent))
+        assertFalse("no date added is never new", MobileData.isNew(0, consent))
+        assertFalse("no consent, nothing is new", MobileData.isNew(consent / 1000 + 5, 0))
+        assertTrue("the consent's own second counts whole", MobileData.isNew((consent + 999) / 1000, consent + 999))
+    }
+
+    @Test
+    fun theLimitIsOneOfThreeAndAnythingElseIsTheDefault() {
+        assertEquals(listOf(100_000_000L, 300_000_000L, 1_000_000_000L), MobileData.LIMITS)
+        assertEquals(300_000_000L, MobileData.DEFAULT_LIMIT)
+        for (l in MobileData.LIMITS) assertEquals(l, MobileData.limitOrDefault(l))
+        assertEquals(MobileData.DEFAULT_LIMIT, MobileData.limitOrDefault(0))
+        assertEquals("never an unlimited day from a damaged file", MobileData.DEFAULT_LIMIT, MobileData.limitOrDefault(Long.MAX_VALUE))
+        assertEquals(MobileData.DEFAULT_LIMIT, MobileData.limitOrDefault(-1))
+    }
+
+    @Test
+    fun theDayIsTheLocalCalendarDay() {
+        val midnightUtc = 1_800_057_600_000L // 2027-01-16T00:00:00Z
+        assertEquals(MobileData.dayOf(midnightUtc, utc), MobileData.dayOf(midnightUtc + 86_399_999, utc))
+        assertEquals(MobileData.dayOf(midnightUtc, utc) + 1, MobileData.dayOf(midnightUtc + 86_400_000, utc))
+        assertEquals(MobileData.dayOf(midnightUtc, utc) - 1, MobileData.dayOf(midnightUtc - 1, utc))
+        // Half past five in the morning in India is still the day before in UTC.
+        val kolkata = ZoneId.of("Asia/Kolkata")
+        assertEquals(MobileData.dayOf(midnightUtc, utc), MobileData.dayOf(midnightUtc - 60_000, kolkata))
+    }
+
+    @Test
+    fun whatWasSentIsCountedForTheDayAndANewDayStartsAtZero() {
+        var s = BackupWatchState()
+        assertEquals(0, MobileData.spent(s, 100))
+        s = MobileData.add(s, 100, 40)
+        s = MobileData.add(s, 100, 2)
+        assertEquals(100L, s.mobileDay)
+        assertEquals(42, MobileData.spent(s, 100))
+        assertEquals("the next day starts at nothing", 0, MobileData.spent(s, 101))
+        s = MobileData.add(s, 101, 7)
+        assertEquals(101L, s.mobileDay)
+        assertEquals(7, MobileData.spent(s, 101))
+    }
+
+    @Test
+    fun aClockSetBackDoesNotGiveTheDayBack() {
+        var s = MobileData.add(BackupWatchState(), 100, 90)
+        assertEquals("yesterday by the clock is still the day that was counted", 90, MobileData.spent(s, 99))
+        s = MobileData.add(s, 99, 5)
+        assertEquals("the largest day seen is kept", 100L, s.mobileDay)
+        assertEquals(95, MobileData.spent(s, 99))
+        assertEquals(95, MobileData.spent(s, 100))
+        assertEquals(0, MobileData.spent(s, 101))
+    }
+
+    @Test
+    fun nothingIsAddedForNothingSentAndTheSameObjectIsKept() {
+        val s = MobileData.add(BackupWatchState(), 100, 10)
+        assertTrue(MobileData.add(s, 100, 0) === s)
+        assertTrue(MobileData.add(s, 100, -5) === s)
+    }
+
+    @Test
+    fun whatIsLeftOfTodayNeverGoesBelowZero() {
+        val s = MobileData.add(BackupWatchState(), 100, 250)
+        assertEquals(50, MobileData.left(300, s, 100))
+        assertEquals(0, MobileData.left(200, s, 100))
+        assertEquals(300, MobileData.left(300, s, 101))
+    }
+
+    private val added = mapOf(1L to consent / 1000 + 10, 2L to consent / 1000 + 20, 3L to consent / 1000 + 30, 9L to 1_700_000_000L)
+
+    @Test
+    fun aRunTakesOnlyNewItemsThatFitWhatIsLeftSmallestFirst() {
+        val pending = listOf(source(1, 60), source(2, 30), source(3, 50), source(9, 1))
+        val plan = MobileData.take(pending, { added[it] ?: 0 }, consent, left = 100)
+        assertEquals("the old item never goes, however small", 3, plan.fresh)
+        assertEquals(listOf(2L, 3L), plan.taken.map { it.mediaId })
+        assertEquals("the one that does not fit waits whole", 1, plan.waiting)
+        assertEquals(80, plan.taken.sumOf { it.sizeBytes })
+    }
+
+    @Test
+    fun aFileThatFillsWhatIsLeftExactlyGoesAndOneByteMoreWaits() {
+        assertEquals(1, MobileData.take(listOf(source(1, 100)), { added[it] ?: 0 }, consent, left = 100).taken.size)
+        val over = MobileData.take(listOf(source(1, 101)), { added[it] ?: 0 }, consent, left = 100)
+        assertTrue(over.taken.isEmpty())
+        assertEquals(1, over.waiting)
+    }
+
+    @Test
+    fun withNothingLeftNothingIsTakenAndWithNoConsentNothingIsNew() {
+        val pending = listOf(source(1, 10), source(2, 10))
+        val none = MobileData.take(pending, { added[it] ?: 0 }, consent, left = 0)
+        assertTrue(none.taken.isEmpty())
+        assertEquals(2, none.waiting)
+        val never = MobileData.take(pending, { added[it] ?: 0 }, consentAtMs = 0, left = 1_000)
+        assertEquals(0, never.fresh)
+        assertTrue(never.taken.isEmpty())
+        assertEquals(0, MobileData.take(pending, { 0 }, consent, left = 1_000).fresh)
+    }
+
+    @Test
+    fun anEmptyFileStillCountsAsAFileAndASkippedBigOneDoesNotHoldTheSmallOnesBehind() {
+        val plan = MobileData.take(listOf(source(1, 500), source(2, 0), source(3, 40)), { added[it] ?: 0 }, consent, left = 50)
+        assertEquals(listOf(2L, 3L), plan.taken.map { it.mediaId })
+    }
+
+    @Test
+    fun theLinkDecidesBeforeAnythingIsRead() {
+        assertNull(MobileData.linkNo(Link(Connection.MOBILE, roaming = false, dataSaver = false)))
+        assertEquals("on Wi-Fi the other work decides, with its charger", No.ON_WIFI, MobileData.linkNo(Link(Connection.WIFI, roaming = false, dataSaver = false)))
+        assertEquals(No.ON_WIFI, MobileData.linkNo(Link(Connection.WIFI, roaming = true, dataSaver = true)))
+        assertEquals(No.NO_NETWORK, MobileData.linkNo(Link(Connection.NONE, roaming = false, dataSaver = false)))
+        assertEquals(No.ROAMING, MobileData.linkNo(Link(Connection.MOBILE, roaming = true, dataSaver = false)))
+        assertEquals(No.DATA_SAVER, MobileData.linkNo(Link(Connection.MOBILE, roaming = false, dataSaver = true)))
+        assertEquals("a blocked app sees no network: the reason is Data Saver", No.DATA_SAVER, MobileData.linkNo(Link(Connection.NONE, roaming = false, dataSaver = true)))
+        assertEquals(No.DATA_SAVER, MobileData.linkNo(Link(Connection.MOBILE, roaming = true, dataSaver = true)))
+    }
+
+    @Test
+    fun itIsWantedOnlyForABucketWithBothSwitchesOnAndAConsentOnRecord() {
+        assertTrue(MobileData.wanted(bucket, allowed))
+        assertFalse("off by default", MobileData.wanted(bucket, CloudConfig()))
+        assertFalse("the automatic backup is off", MobileData.wanted(bucket, allowed.copy(autoBackup = false)))
+        assertFalse("a switch with no consent time is no consent", MobileData.wanted(bucket, CloudConfig(mobileData = true)))
+        assertFalse("a drive", MobileData.wanted(BackupConfig(treeUri = "content://tree/1"), allowed))
+        assertFalse(MobileData.wanted(BackupConfig(), allowed))
+    }
+
+    @Test
+    fun itsWorkWaitsForANetworkThatIsNotRoamingAndABatteryThatIsNotLowAndNoCharger() {
+        val c = MobileData.constraints().build()
+        assertEquals(NetworkType.NOT_ROAMING, c.requiredNetworkType)
+        assertTrue(c.requiresBatteryNotLow())
+        assertFalse(c.requiresCharging())
+    }
+
+    @Test
+    fun theMeterCountsWhatWasSentOffWifiOnly() {
+        var wifi = false
+        var now = 0L
+        val counted = ArrayList<Long>()
+        val meter = MobileMeter(onWifi = { wifi }, add = { counted += it }, clock = { now }, everyMs = 1_000, everyBytes = 100)
+        meter.seen(40)
+        assertTrue("under a step and under a second: nothing written yet", counted.isEmpty())
+        meter.seen(120)
+        assertEquals(listOf(120L), counted)
+        now = 500
+        meter.seen(150)
+        assertEquals(listOf(120L), counted)
+        now = 1_600
+        meter.seen(151)
+        assertEquals("a second on, the rest is written", listOf(120L, 31L), counted)
+        wifi = true
+        meter.seen(400)
+        assertEquals("sent on Wi-Fi: not counted", listOf(120L, 31L), counted)
+        wifi = false
+        meter.seen(390)
+        meter.seen(420)
+        meter.close()
+        assertEquals("and never counted later either; a count that goes back adds nothing", listOf(120L, 31L, 20L), counted)
+        meter.close()
+        assertEquals(171, counted.sum())
+    }
+}

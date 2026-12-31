@@ -49,7 +49,7 @@ object PrivacyReport {
         put(P + "RECEIVE_BOOT_COMPLETED", Known(Kind.LIBRARY, "Run at start-up", "Added by a library to restart scheduled work after a reboot"))
     }
 
-    private const val INTERNET_WHY = "For model downloads you allow, which wait for Wi-Fi unless you allow mobile data, and for a cloud backup you set up and allow, encrypted on this phone first: a backup waits for an unmetered network, and reading it back (the cloud library, a restore) uses mobile data only after you allow it, " +
+    private const val INTERNET_WHY = "For model downloads you allow, which wait for Wi-Fi unless you allow mobile data, and for a cloud backup you set up and allow, encrypted on this phone first: a backup waits for an unmetered network, or uses mobile data for new items only after you allow it, and reading it back (the cloud library, a restore) uses mobile data only after you allow it, " +
         "and for the share links you make, through that cloud and, only if you set one up and allow it, a share service of your own"
 
     private const val INTERNAL_SUFFIX = ".DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION"

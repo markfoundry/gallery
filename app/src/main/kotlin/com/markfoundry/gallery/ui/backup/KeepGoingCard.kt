@@ -52,7 +52,7 @@ internal object KeepGoingPhone {
         val details = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", context.packageName, null))
         val intent = when (blocker) {
             KeepGoing.Blocker.BATTERY_SAVER -> Intent(Settings.ACTION_BATTERY_SAVER_SETTINGS)
-            KeepGoing.Blocker.MOBILE_DATA -> Intent(Settings.ACTION_WIFI_SETTINGS)
+            KeepGoing.Blocker.MOBILE_DATA, KeepGoing.Blocker.MOBILE_DATA_NEW_ONLY -> Intent(Settings.ACTION_WIFI_SETTINGS)
             KeepGoing.Blocker.NOT_UNRESTRICTED -> details
             KeepGoing.Blocker.NOTIFICATIONS_OFF -> Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
         }

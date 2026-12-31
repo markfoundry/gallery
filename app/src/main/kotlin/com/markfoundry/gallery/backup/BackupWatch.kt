@@ -49,6 +49,11 @@ internal data class BackupWatchState(
     val selectedParked: Map<String, Long> = emptyMap(),
     /** When the user was told that the automatic backup is on (epoch ms), or 0 ([BackupAlerts.autoOn]). */
     val autoToldAtMs: Long = 0,
+    /** The local calendar day ([MobileData.dayOf]) that [mobileBytes] were sent over mobile data on: the largest day seen, so a clock set back resets nothing. */
+    val mobileDay: Long = 0,
+    val mobileBytes: Long = 0,
+    /** When the backup that may use mobile data last started a run (epoch ms), or 0: its own gap, apart from the Wi-Fi backup's ([lastAutoStartMs]). */
+    val lastMobileStartMs: Long = 0,
 ) {
     fun toJson(): String = JSONObject()
         .put("version", VERSION)
@@ -69,6 +74,9 @@ internal data class BackupWatchState(
         .put("bigSince", bigSinceMs)
         .put("pickedParked", JSONObject().also { o -> selectedParked.forEach { (k, v) -> o.put(k, v) } })
         .put("autoToldAt", autoToldAtMs)
+        .put("mobileDay", mobileDay)
+        .put("mobileBytes", mobileBytes)
+        .put("mobileAt", lastMobileStartMs)
         .toString()
 
     companion object {
@@ -79,7 +87,7 @@ internal data class BackupWatchState(
             val said = o.optJSONObject("said")?.let { s -> s.keys().asSequence().mapNotNull { k -> s.optLong(k, -1).takeIf { it >= 0 }?.let { k to it } }.toMap() }
             val cuts = o.optJSONObject("cuts")?.let { c -> c.keys().asSequence().mapNotNull { k -> k.toLongOrNull()?.let { id -> c.optInt(k, 0).takeIf { it > 0 }?.let { id to it } } }.toMap() }
             val cutAt = o.optJSONObject("cutAt")?.let { c -> c.keys().asSequence().mapNotNull { k -> k.toLongOrNull()?.let { id -> c.optLong(k, 0).takeIf { it > 0 }?.let { id to it } } }.toMap() }
-            return BackupWatchState(cutAtMs = cutAt ?: emptyMap(), bigSinceMs = o.optLong("bigSince", 0), selectedParked = o.optJSONObject("pickedParked")?.let { p -> p.keys().asSequence().mapNotNull { k -> p.optLong(k, 0).takeIf { it > 0 }?.let { k to it } }.toMap() } ?: emptyMap(), userStopAtMs = o.optLong("userStopAt", 0), noProgressAtMs = o.optLong("noProgressAt", 0), cuts = cuts ?: emptyMap(), bigFromBytes = o.optLong("bigFrom", 0), bigAtMs = o.optLong("bigAt", 0), autoToldAtMs = o.optLong("autoToldAt", 0), said = said ?: emptyMap(), foregroundLimitAtMs = o.optLong("limitAt", 0), lastAutoStartMs = o.optLong("autoAt", 0), pendingSinceMs = o.optLong("pendingSince", 0), lastCopiedAtMs = o.optLong("copiedAt", 0), libraryFails = o.optInt("libraryFails", 0), errors = o.optInt("errors", 0), errorAtMs = o.optLong("errorAt", 0))
+            return BackupWatchState(cutAtMs = cutAt ?: emptyMap(), bigSinceMs = o.optLong("bigSince", 0), selectedParked = o.optJSONObject("pickedParked")?.let { p -> p.keys().asSequence().mapNotNull { k -> p.optLong(k, 0).takeIf { it > 0 }?.let { k to it } }.toMap() } ?: emptyMap(), userStopAtMs = o.optLong("userStopAt", 0), noProgressAtMs = o.optLong("noProgressAt", 0), cuts = cuts ?: emptyMap(), bigFromBytes = o.optLong("bigFrom", 0), bigAtMs = o.optLong("bigAt", 0), autoToldAtMs = o.optLong("autoToldAt", 0), mobileDay = o.optLong("mobileDay", 0), mobileBytes = o.optLong("mobileBytes", 0).coerceAtLeast(0), lastMobileStartMs = o.optLong("mobileAt", 0), said = said ?: emptyMap(), foregroundLimitAtMs = o.optLong("limitAt", 0), lastAutoStartMs = o.optLong("autoAt", 0), pendingSinceMs = o.optLong("pendingSince", 0), lastCopiedAtMs = o.optLong("copiedAt", 0), libraryFails = o.optInt("libraryFails", 0), errors = o.optInt("errors", 0), errorAtMs = o.optLong("errorAt", 0))
         }
     }
 }

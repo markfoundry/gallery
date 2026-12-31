@@ -58,7 +58,8 @@ internal object BackupJobs {
     fun merge(work: BackupWorkState, job: JobState): BackupWorkState = when {
         work.running -> work
         job.running -> BackupWorkState(running = true, done = job.done, total = job.total, bytesDone = job.bytesDone, bytesTotal = job.bytesTotal)
-        job.queued -> work.copy(queued = true)
+        // A press's job waits for Wi-Fi: the line of the mobile run alone is not the one to show.
+        job.queued -> work.copy(queued = true, queuedMobile = false)
         else -> work
     }
 

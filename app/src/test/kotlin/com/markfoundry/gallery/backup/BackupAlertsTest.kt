@@ -130,6 +130,7 @@ class BackupAlertsTest {
                 // Neither may replace a failure nobody has seen.
                 BackupAlert.Kind.LARGE_WAITING -> BackupAlerts.LARGE_NOTIFICATION_ID
                 BackupAlert.Kind.SELECTED_WAITING -> BackupAlerts.SELECTED_NOTIFICATION_ID
+                BackupAlert.Kind.MOBILE_LIMIT -> BackupAlerts.MOBILE_NOTIFICATION_ID
                 else -> BackupAlerts.NOTIFICATION_ID
             }
             assertEquals("$kind", own, BackupAlerts.idOf(kind))
@@ -182,7 +183,7 @@ class BackupAlertsTest {
     @Test
     fun theWordsHaveNoDashAndNameNoFile() {
         val pauses = listOf(BackupAlert.Kind.PAUSED_BATTERY_SAVER, BackupAlert.Kind.PAUSED_LOW_BATTERY, BackupAlert.Kind.PAUSED_NO_NETWORK, BackupAlert.Kind.PAUSED_MEMORY).map(BackupAlerts::paused)
-        val all = pauses + BackupAlerts.timeLimit() + BackupAlerts.error() + BackupAlerts.autoOn() + BackupAlerts.largeWaiting(3, Locale.UK) + BackupAlerts.selectedWaiting(3, Locale.UK) + BackupAlerts.stale(3, Locale.UK) +
+        val all = pauses + BackupAlerts.timeLimit() + BackupAlerts.error() + BackupAlerts.autoOn() + BackupAlerts.largeWaiting(3, Locale.UK) + BackupAlerts.selectedWaiting(3, Locale.UK) + BackupAlerts.mobileLimit(3, Locale.UK) + BackupAlerts.stale(3, Locale.UK) +
             listOfNotNull(BackupAlerts.ending(result(BackupEnd.Complete, failed = 2), cloud = true), BackupAlerts.ending(result(BackupEnd.Cloud(CloudWhy.FULL)), cloud = true))
         assertEquals("every kind has words", BackupAlert.Kind.entries.toSet(), all.map { it.kind }.toSet())
         val words = all.flatMap { listOf(it.title, it.text) } + BackupAlerts.CHANNEL_NAME + BackupAlerts.CHANNEL_DESCRIPTION

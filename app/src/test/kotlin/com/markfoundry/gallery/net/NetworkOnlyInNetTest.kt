@@ -42,7 +42,7 @@ class NetworkOnlyInNetTest {
     /** file (relative to the package root) to the names it may use, with the reason. */
     private val allowed: Map<String, Map<String, String>> = mapOf(
         "domain/StatsSlice.kt" to mapOf("java.net." to "URLEncoder and URLDecoder only turn a folder name into a route argument and back; they open no connection"),
-        "ui/models/DeviceConditions.kt" to mapOf("ConnectivityManager" to "only reads the capabilities of the active network (has internet, is validated, is not metered) to say whether the phone is on Wi-Fi, on mobile data or offline, for the helper lines of the first-run step and the wait lines of the status row; it opens no connection and registers no callback"),
+        "ui/models/DeviceConditions.kt" to mapOf("ConnectivityManager" to "only reads the capabilities of the active network (has internet, is validated, is not metered, is not roaming) and whether Data Saver restricts the app, to say whether the phone is on Wi-Fi, on mobile data, roaming or offline, for the helper lines of the first-run step, the wait lines of the status row and the backup that may use mobile data; it opens no connection and registers no callback"),
     )
 
     /** Calls that hand an address or a file to a platform reader which would fetch an http address on its own: only these files, each with its reason. */
