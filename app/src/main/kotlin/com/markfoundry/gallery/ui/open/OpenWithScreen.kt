@@ -45,6 +45,8 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import com.markfoundry.gallery.data.DateSource
 import com.markfoundry.gallery.data.MediaItem
@@ -60,6 +62,8 @@ import com.markfoundry.gallery.ui.components.EmptyState
 import com.markfoundry.gallery.ui.components.ScreenToolbar
 import com.markfoundry.gallery.ui.components.ToolbarAction
 import com.markfoundry.gallery.ui.components.ToolbarIconButton
+import com.markfoundry.gallery.ui.components.dot.CircularProgressIndicator
+import com.markfoundry.gallery.ui.components.dot.OnBlack
 import com.markfoundry.gallery.ui.privacy.BlurredViewerPage
 import com.markfoundry.gallery.ui.privacy.CoveredPage
 import com.markfoundry.gallery.ui.privacy.PageAction
@@ -80,7 +84,10 @@ import com.markfoundry.gallery.ui.viewer.rememberViewerVideo
 import com.markfoundry.gallery.ui.viewer.rememberZoomState
 import com.markfoundry.gallery.ui.viewer.viewerColors
 import java.io.File
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 
 /** One handed-over file, as far as the app could tell: [gone] when it could not be read at all. */
@@ -119,18 +126,19 @@ internal data class Opened(
 @Composable
 internal fun OpenWithScreen(incoming: List<Incoming>, onClose: () -> Unit, blurInViewer: Boolean = false) {
     val context = LocalContext.current
-    val opened by produceState<List<Opened>?>(null, incoming) {
-        value = withContext(Dispatchers.IO) {
-            // What is this app's own (its private folders, its own file provider) is dropped before anything is shown, whoever sent it and
-            // with whatever grant: Share and Open with would hand it on (OwnFiles). Built once, here, off the main thread.
-            val own = OwnFiles.of(context)
-            incoming.filterNot { own.rejects(it.uri) }.mapIndexed { i, inc -> resolve(context, inc, i, own) }
-        }
+    val opened by produceState<Resolved<Opened>?>(null, incoming) {
+        // What is this app's own (its private folders, its own file provider) is dropped before anything is shown, whoever sent it and
+        // with whatever grant: Share and Open with would hand it on (OwnFiles). Built once, here, off the main thread.
+        val own = withContext(Dispatchers.IO) { OwnFiles.of(context) }
+        val theirs = withContext(Dispatchers.IO) { incoming.filterNot { own.rejects(it.uri) } }
+        // The first file shows as soon as it is read; many files, or one a slow provider holds, no longer keep the screen black.
+        OpenResolve.all(theirs, ResolveWork, late = ::unanswered) { i, inc -> resolve(context, inc, i, own) }.collect { value = it }
     }
-    val list = opened
+    val list = opened?.items
+    val complete = opened?.complete == true
     when {
-        list == null -> Box(Modifier.fillMaxSize().background(Color.Black))
-        list.isEmpty() || list.all { it.gone } -> Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).statusBarsPadding()) {
+        list == null -> Box(Modifier.fillMaxSize().background(Color.Black), contentAlignment = Alignment.Center) { SlowSpinner() }
+        complete && (list.isEmpty() || list.all { it.gone }) -> Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).statusBarsPadding()) {
             EmptyState(
                 Icons.Outlined.BrokenImage,
                 if (list.isEmpty()) "Nothing to open" else "This file is no longer available",
@@ -139,7 +147,7 @@ internal fun OpenWithScreen(incoming: List<Incoming>, onClose: () -> Unit, blurI
                 onAction = onClose,
             )
         }
-        list.size == 1 && list[0].kind == FormatKind.AUDIO -> {
+        complete && list.size == 1 && list[0].kind == FormatKind.AUDIO -> {
             val track = list[0].track()
             AudioPlayerScreen(
                 track,
@@ -318,6 +326,26 @@ private fun openInApp(context: Context, libraryId: Long, onClose: () -> Unit) {
     if (started) onClose()
 }
 
+/** The reads of handed-over files: they block in other apps' providers and cannot be interrupted, so a wait that gave up leaves them here. */
+private val ResolveWork = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+/** A file whose provider did not answer in time: shown as not available, with what the sender said about it. */
+private fun unanswered(index: Int, inc: Incoming): Opened {
+    val uri = Uri.parse(inc.uri)
+    val name = uri.lastPathSegment.orEmpty().substringAfterLast('/')
+    return Opened(uri, inc.mime ?: "application/octet-stream", name, 0L, FormatSupport.kindOf(inc.mime ?: "", name), gone = true, index = index)
+}
+
+/** The wait for the first file, shown only when it is not quick (most are read within a frame or two). */
+@Composable
+private fun SlowSpinner() {
+    val slow by produceState(false) {
+        delay(SPINNER_AFTER_MS)
+        value = true
+    }
+    if (slow) OnBlack { CircularProgressIndicator(Modifier.semantics { contentDescription = "Opening" }) }
+}
+
 /** Reads what can be known about one handed-over Uri: name, size, a readable stream, and its real MIME type. */
 private fun resolve(context: Context, inc: Incoming, index: Int, own: OwnFiles): Opened {
     val uri = Uri.parse(inc.uri)
@@ -411,3 +439,4 @@ internal object HandOff {
 }
 
 private const val DOUBLE_TAP_SCALE = 2.5f
+private const val SPINNER_AFTER_MS = 400L
