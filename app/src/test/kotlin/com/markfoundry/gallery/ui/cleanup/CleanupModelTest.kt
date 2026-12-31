@@ -212,6 +212,27 @@ class SetReviewTest {
     }
 
     @Test
+    fun aHugeReviewIsSavedWithoutItsLibrarySizedPartsSoGoingToTheBackgroundCannotCrash() {
+        // 8,000 duplicate sets of two, as on a library of 100,000 items: the keys alone are over 1 MB in saved state.
+        val sets = (1..8_000).map { i -> set("d:" + i.toString().padStart(64, '0'), i * 2L, i * 2L + 1) }
+        val r = SetReview().prepare(sets, preselect = true).keep(sets[0], sets[0].items[1].id)
+        assertTrue(SetReview.savedBytes(r.selected, r.seen) > 1_000_000)
+        val saved = r.save()
+        val bytes = saved.sumOf { part ->
+            when (part) {
+                is LongArray -> part.size * 8L
+                is Array<*> -> part.sumOf { (it as String).length * 2L + 8 }
+                else -> error("unexpected part")
+            }
+        }
+        assertTrue("saved $bytes bytes", bytes < 300_000)
+        // The choice made by hand survives, and the restored screen starts from the suggested selection again.
+        val back = SetReview.restore(saved).prepare(sets, preselect = true)
+        assertEquals(sets[0].items[1].id, back.keeperOf(sets[0]))
+        assertEquals(r.selected, back.selected)
+    }
+
+    @Test
     fun reviewSetsPutTheSuggestionFirst() {
         val items = (1L..3L).map { testItem(it) }
         assertEquals(listOf(2L, 1L, 3L), ReviewSet.of(SimilarSet(items[1], items)).items.map { it.id })

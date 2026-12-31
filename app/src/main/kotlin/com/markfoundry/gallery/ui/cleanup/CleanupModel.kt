@@ -401,17 +401,31 @@ data class SetReview(
         )
     }
 
-    /** A flat form for saved instance state. */
-    fun save(): List<Any> = listOf(
-        selected.toLongArray(),
-        keepers.keys.toTypedArray(),
-        keepers.values.toLongArray(),
-        warned.toTypedArray(),
-        insisted.toTypedArray(),
-        seen.toTypedArray(),
-    )
+    /**
+     * A flat form for saved instance state. [selected] and [seen] grow with the library (every copy, every set ever shown),
+     * and saved state shares one transaction of about 1 MB with the whole app: past [MAX_SAVED_BYTES] they are left out
+     * rather than crash the app when it goes to the background. A screen restored without them starts from the suggested
+     * selection again; the choices made by hand ([keepers], [warned], [insisted]) are always kept.
+     */
+    fun save(): List<Any> {
+        val fits = savedBytes(selected, seen) <= MAX_SAVED_BYTES
+        return listOf(
+            if (fits) selected.toLongArray() else LongArray(0),
+            keepers.keys.toTypedArray(),
+            keepers.values.toLongArray(),
+            warned.toTypedArray(),
+            insisted.toTypedArray(),
+            if (fits) seen.toTypedArray() else emptyArray(),
+        )
+    }
 
     companion object {
+        /** The most [selected] and [seen] may take in saved state. */
+        const val MAX_SAVED_BYTES = 200_000
+
+        /** About what a Parcel takes: 8 bytes an id; a string is two bytes a character plus its length and padding. */
+        fun savedBytes(selected: Set<Long>, seen: Set<String>): Long = selected.size * 8L + seen.sumOf { it.length * 2L + 8 }
+
         @Suppress("UNCHECKED_CAST")
         fun restore(saved: List<Any>): SetReview {
             val keys = saved[1] as Array<String>
