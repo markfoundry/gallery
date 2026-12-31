@@ -68,6 +68,9 @@ data class VaultItem(
 
 class VaultLockedException : IllegalStateException("vault is locked")
 
+/** Why the viewer could not show an item. Only [DAMAGED] may offer to remove it: the Vault has no Trash. */
+enum class ViewFailure { CANNOT_SHOW, DAMAGED }
+
 /** The user stopped a long job; whatever was half done for the current item has been removed. */
 class StoppedException : IOException("stopped")
 
@@ -231,6 +234,24 @@ class VaultStore internal constructor(
         } catch (_: GeneralSecurityException) {
             false
         }
+    }
+
+    /**
+     * What to say after an item failed to display. A failed decode or playback says nothing about the stored
+     * file (memory, a format this phone cannot draw, a busy codec), so the file itself is checked: it is
+     * [ViewFailure.DAMAGED] only when it is still an item of this open vault and fails [verify]. Reads the
+     * whole file, so call it off the main thread.
+     */
+    fun whyNotShown(uuid: String): ViewFailure {
+        fun stillHere() = isOpen && item(uuid) != null
+        if (!stillHere()) return ViewFailure.CANNOT_SHOW
+        val intact = try {
+            verify(uuid)
+        } catch (_: RuntimeException) {
+            // Locked while reading: no verdict.
+            return ViewFailure.CANNOT_SHOW
+        }
+        return if (intact || !stillHere()) ViewFailure.CANNOT_SHOW else ViewFailure.DAMAGED
     }
 
     internal fun writeThumb(uuid: String, jpeg: ByteArray) =
