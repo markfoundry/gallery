@@ -6,10 +6,13 @@ import com.markfoundry.sealedbucket.backup.cloud.library.CachePolicy.HOUR_MS
 import java.io.File
 import java.io.RandomAccessFile
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.CyclicBarrier
 import java.util.concurrent.Executors
+import java.util.concurrent.Future
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
 import kotlin.concurrent.thread
 import kotlin.random.Random
 import org.junit.Assert.assertArrayEquals
@@ -403,43 +406,73 @@ class SealedStoreTest {
         assertEquals(SavedCopies(0, 0), s.saved())
     }
 
+    /**
+     * One round per chunk, started together at a barrier: the writer puts chunk i while four readers read it (kept or not yet: whole or none),
+     * the chunk before it (kept in an earlier round: always there, and whole while another chunk is written beside it) and the chunk after it
+     * (not kept yet: never there). Every answer is decided by the rounds, none by which thread ran first: the test this replaces let the
+     * readers run freely and asked that some read had found a chunk, which no read had when the readers finished before the first put.
+     */
     @Test
     fun readersAndAWriterOfOneObjectAtOnceSeeWholeChunksOrNone() {
         val s = store()
         val chunks = 48
+        val readers = 4
         val length = lengthOf(chunks.toLong() * c)
         assertTrue(s.putHead(id(1), head(1), length, 0))
-        val pool = Executors.newFixedThreadPool(5)
-        val go = CountDownLatch(1)
+        val pool = Executors.newFixedThreadPool(readers + 1)
         val wrong = AtomicInteger()
         val seen = AtomicInteger()
-        try {
-            pool.submit {
-                go.await()
-                for (i in 0L until chunks) s.putChunk(id(1), i, sealed(1, i, length), 0, step)
+        val missing = AtomicInteger()
+        val early = AtomicInteger()
+        val refused = AtomicInteger()
+        // The bytes of the round's chunk and of the one before, made once per round before anyone starts it.
+        val round = AtomicInteger(-1)
+        val now = AtomicReference<ByteArray>()
+        val before = AtomicReference<ByteArray?>()
+        val barrier = CyclicBarrier(readers + 1) {
+            before.set(now.get())
+            now.set(sealed(1, round.incrementAndGet().toLong(), length))
+        }
+        // A thread that fails ends the others at once (they are interrupted at the barrier), and its failure is the test's.
+        fun task(work: (Long) -> Unit) = pool.submit {
+            try {
+                for (i in 0L until chunks) {
+                    barrier.await()
+                    work(i)
+                }
+            } catch (t: Throwable) {
+                pool.shutdownNow()
+                throw t
             }
-            repeat(4) { t ->
-                pool.submit {
-                    go.await()
-                    repeat(400) { k ->
-                        val i = ((k * 7 + t) % chunks).toLong()
-                        val got = s.chunk(id(1), i)
-                        if (got != null) {
+        }
+        try {
+            val tasks = ArrayList<Future<*>>()
+            tasks += task { i -> if (!s.putChunk(id(1), i, now.get(), 0, step)) refused.incrementAndGet() }
+            repeat(readers) {
+                tasks += task { i ->
+                    s.chunk(id(1), i)?.let { got -> if (!got.contentEquals(now.get())) wrong.incrementAndGet() }
+                    if (i > 0) {
+                        val got = s.chunk(id(1), i - 1)
+                        if (got == null) missing.incrementAndGet() else {
                             seen.incrementAndGet()
-                            if (!got.contentEquals(sealed(1, i, length))) wrong.incrementAndGet()
+                            if (!got.contentEquals(before.get())) wrong.incrementAndGet()
                         }
                     }
+                    if (i + 1 < chunks && s.chunk(id(1), i + 1) != null) early.incrementAndGet()
                 }
             }
-            go.countDown()
-            pool.shutdown()
-            assertTrue(pool.awaitTermination(60, TimeUnit.SECONDS))
+            // No answer depends on this time: it only ends a run that hangs.
+            for (t in tasks) t.get(10, TimeUnit.MINUTES)
         } finally {
             pool.shutdownNow()
         }
-        assertEquals(0, wrong.get())
+        assertEquals("a chunk read is the chunk put, whole", 0, wrong.get())
+        assertEquals("every put was kept", 0, refused.get())
+        assertEquals("a kept chunk is there for every reader while another is written", 0, missing.get())
+        assertEquals("no chunk is there before it is put", 0, early.get())
+        assertEquals(readers * (chunks - 1), seen.get())
         assertEquals(chunks, (0L until chunks).count { s.has(id(1), it) })
-        assertTrue("$seen", seen.get() > 0)
+        for (i in 0L until chunks) assertArrayEquals("chunk $i", sealed(1, i, length), s.chunk(id(1), i))
     }
 
     @Test
