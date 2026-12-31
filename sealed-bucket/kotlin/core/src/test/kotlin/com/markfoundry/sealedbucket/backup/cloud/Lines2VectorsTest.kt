@@ -138,4 +138,38 @@ class Lines2VectorsTest {
             assertEquals(c.getString("name"), c.getInt("write"), RustReaders.repairVersion(int("says"), int("saved"), c.getBoolean("raises")))
         }
     }
+
+    /** The same cases through [CloudRepo], which is what a run, a setup and a reader call: the verdict they act on, and the version a repair of each would write. */
+    @Test
+    fun everyMarkerCaseGivesItsVerdictThroughTheReaderARunUses() {
+        val cases = cases("markers.json")
+        val failed = ArrayList<String>()
+        for (c in cases) {
+            val bytes = if (c.has("hex")) CloudKeys.fromHex(c.getString("hex"))!! else c.getString("text").toByteArray()
+            val repo = CloudRepo.parseRepo(bytes)
+            val got = when {
+                CloudRepo.isNewer(bytes) -> "newer"
+                repo?.accepted == true -> "accepted ${repo.version}"
+                else -> "damaged repaired to ${CloudRepo.repairVersion(bytes, raises = false)}"
+            }
+            val want = when (val v = c.getString("verdict")) {
+                "accepted" -> "accepted ${c.getInt("version")}"
+                "damaged" -> "damaged repaired to ${if (c.isNull("says")) 1 else c.getInt("says")}"
+                else -> v
+            }
+            if (want != got) failed += "${c.getString("name")}: expected [$want], got [$got]"
+        }
+        assertEquals("${failed.size} of ${cases.size} marker cases differ", "", failed.joinToString("\n"))
+    }
+
+    @Test
+    fun everyRepairARunCanMakeWritesTheHighestVersionSeen() {
+        // A format saved on this phone is not kept yet (it comes with the writers): those cases are the Rust reader's alone.
+        val cases = cases("markers.json", "repairs").filter { it.isNull("saved") }
+        assertEquals(4, cases.size)
+        for (c in cases) {
+            val marker = if (c.isNull("says")) null else """{"gcb":"${c.getInt("says")}"}""".toByteArray()
+            assertEquals(c.getString("name"), c.getInt("write"), CloudRepo.repairVersion(marker, c.getBoolean("raises")))
+        }
+    }
 }
