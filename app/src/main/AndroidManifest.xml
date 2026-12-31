@@ -71,11 +71,15 @@
 
         <!-- The app itself. It has no launcher entry of its own: the two aliases below are the entries, and only one is enabled
              (icon/AppIconSwitcher, docs/ICON.md "Light and dark"). Still exported, as it was when it carried the launcher filter:
-             an old home-screen shortcut or `am start -n` that names it keeps working. -->
+             an old home-screen shortcut or `am start -n` that names it keeps working.
+             singleTop: a start whose intent differs from the one the task began with (the other launcher entry after an icon change,
+             a shortcut, `am start -n`) reaches the screen that is already on top (onNewIntent) instead of adding another whole
+             copy of the app over it. Not singleTask: that would close an editor or picker the app opened above itself. -->
         <activity
             android:name=".MainActivity"
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|uiMode"
             android:exported="true"
+            android:launchMode="singleTop"
             android:windowSoftInputMode="adjustResize" />
 
         <!-- The launcher entries. Exactly one is enabled at a time; the app enables one and then disables the other, so it always has one.

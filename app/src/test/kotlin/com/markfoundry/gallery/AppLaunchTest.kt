@@ -45,6 +45,24 @@ class AppLaunchTest {
         assertEquals(0x10000000 or 0x00200000 or 0x20000000, AppLaunch.FLAGS)
     }
 
+    /**
+     * A start with an intent other than the one the task began with (the other launcher entry, `am start -n`) put another whole
+     * copy of the main screen on top each time: 35 copies and 312 MB in a monkey run. singleTop hands it to the copy on top.
+     * Never singleTask or singleInstance: they close what the app opened above itself (an editor, a picker).
+     */
+    @Test
+    fun aStartWithAnotherIntentReachesTheScreenOnTopInsteadOfStackingACopy() {
+        val manifest = java.io.File("src/main/AndroidManifest.xml").readText()
+        val main = manifest.substring(manifest.indexOf("android:name=\".MainActivity\"")).substringBefore("/>")
+        assertTrue(main, main.contains("android:launchMode=\"singleTop\""))
+        assertFalse(manifest.contains("launchMode=\"singleTask\""))
+        assertFalse(manifest.contains("launchMode=\"singleInstance"))
+        // The new intent is kept and read like a first one.
+        val activity = java.io.File("src/main/kotlin/com/markfoundry/gallery/MainActivity.kt").readText()
+        val onNew = activity.substring(activity.indexOf("override fun onNewIntent(")).substringBefore("\n    }")
+        assertTrue(onNew, onNew.contains("setIntent(intent)") && onNew.contains("AppLaunch.routeIn(intent)"))
+    }
+
     @Test
     fun theViewerRequestIsOnlyEverARealLibraryId() {
         // The extra comes in an intent that any app can send to the exported main screen: only a MediaStore id (positive) is read.
