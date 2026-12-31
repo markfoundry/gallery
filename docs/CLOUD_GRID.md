@@ -138,7 +138,7 @@ feature, its gate and its screens are not in this branch; what depends on it sta
 | TalkBack, after the tile's usual words | "only in your bucket" / "only in your bucket, in Trash on this phone until 30 January" |
 | TalkBack, a photo whose copy was found missing | "no longer in your bucket" / "no longer in your bucket, in Trash on this phone until 30 January" |
 | Cloud viewer, a photo whose copy was found missing | "This file is not in the bucket any more." (the viewer's existing words; the design says "This photo is no longer in your bucket") |
-| Cloud viewer, a freed photo the bucket could not be asked about | "Your bucket could not be checked for this file now. Try again on Wi-Fi." with "Try again" / "Your bucket cannot be read on this phone now. Open Back up to see why." with "Open Back up" |
+| Cloud viewer, a freed photo the bucket could not be asked about | "Your bucket could not be checked for this file now. Try again on Wi-Fi." with "Try again" / "Your cloud cannot be read on this phone now. Open Back up to see why." with "Open Back up" |
 | Photos, moved photos of a bucket this phone cannot read | "1 photo in your bucket cannot be shown now. Tap to open Back up." / "14,800 photos in your bucket cannot be shown now. Tap to open Back up." |
 | Cloud viewer opened from Photos, second action | "Remove from Photos" |
 | Its question | "Remove from Photos?" / "It stays in your bucket and in the Cloud library, where you can show it in the Photos tab again. No file is deleted." / for a lost copy: "Its copy is no longer in your bucket. This only takes it out of the Photos tab." / buttons "Remove", "Cancel" |
@@ -253,7 +253,7 @@ user's mobile-data rule allows it, with its own states for loading, offline and 
     it** (a file of a backup cut short is named only by that look);
   - "Your bucket could not be checked for this file now. Try again on Wi-Fi." with "Try again" when that could not be done or
     finished (offline, mobile data, a look cut short or one that left files out);
-  - "Your bucket cannot be read on this phone now. Open Back up to see why." with "Open Back up" when the bucket refuses this phone
+  - "Your cloud cannot be read on this phone now. Open Back up to see why." with "Open Back up" when the bucket refuses this phone
     (its key, the consent, another backup);
   - "This file is not in the bucket any more." only when a list read now, with every object compared, does not name it.
   A list read **before the photo was moved** is no verdict on it either (Photos tells the viewer when each was moved): a photo backed up

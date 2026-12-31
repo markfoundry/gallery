@@ -271,7 +271,7 @@ object CloudViewerText {
     const val DAMAGED = "This copy does not pass its check. It may be damaged, or not from this backup. Nothing was shown."
     const val MISSING = "This file is not in the bucket any more."
     const val UNCHECKED = "Your bucket could not be checked for this file now. Try again on Wi-Fi."
-    const val UNCHECKED_REFUSED = "Your bucket cannot be read on this phone now. Open Back up to see why."
+    const val UNCHECKED_REFUSED = "Your cloud cannot be read on this phone now. Open Back up to see why."
     // Saved copies (docs/CLOUD_BACKUP.md 13.9): what was opened opens again offline; these are for what is not saved on this phone.
     const val PHOTO_OFFLINE = "This photo is not saved on this phone, and the phone is offline. Connect to the internet to open it."
     const val VIDEO_OFFLINE = "This video is not saved on this phone, and the phone is offline. Connect to the internet to play it."

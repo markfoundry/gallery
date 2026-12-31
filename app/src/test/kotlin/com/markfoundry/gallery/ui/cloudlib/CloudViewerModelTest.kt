@@ -358,7 +358,7 @@ class CloudViewerModelTest {
             val f = facts(LibraryState.Refused(why))!!
             assertTrue(f.lost && f.unchecked && f.refused)
             val notice = CloudViewerModel.lostNotice(f.unchecked, f.refused)
-            assertEquals("Your bucket cannot be read on this phone now. Open Back up to see why.", notice.text)
+            assertEquals("Your cloud cannot be read on this phone now. Open Back up to see why.", notice.text)
             assertEquals(NoticeAction.OPEN_BACKUP, notice.action)
         }
         val gone = facts(LibraryState.Ready(rows, checked, 0, fresh = true))!!
@@ -474,12 +474,12 @@ class CloudViewerModelTest {
         assertEquals("This file is not in the bucket any more.", CloudViewerModel.pageNotice(ViewerFacts.GONE, shown).text)
         assertEquals(NoticeAction.TRY_AGAIN, CloudViewerModel.pageNotice(ViewerFacts.UNCHECKED, shown).action)
         val refused = CloudViewerModel.pageNotice(ViewerFacts.REFUSED, shown)
-        assertEquals("Your bucket cannot be read on this phone now. Open Back up to see why.", refused.text)
+        assertEquals("Your cloud cannot be read on this phone now. Open Back up to see why.", refused.text)
         assertEquals(NoticeAction.OPEN_BACKUP, refused.action)
         assertSame("a page that is shown keeps its own notice", shown, CloudViewerModel.pageNotice(ViewerFacts.GONE.copy(lost = false), shown))
         // A video's facts, refused: the same words (the video page asks with its facts).
         val video = ViewerFacts.REFUSED.copy(isVideo = true)
-        assertEquals("Your bucket cannot be read on this phone now. Open Back up to see why.", CloudViewerModel.lostNotice(video).text)
+        assertEquals("Your cloud cannot be read on this phone now. Open Back up to see why.", CloudViewerModel.lostNotice(video).text)
         assertEquals(NoticeAction.OPEN_BACKUP, CloudViewerModel.lostNotice(video).action)
         assertEquals(NoticeAction.TRY_AGAIN, CloudViewerModel.lostNotice(ViewerFacts.UNCHECKED.copy(isVideo = true)).action)
         // Its "Try again" is the recheck; any other notice's is the player's, and no other button is.
