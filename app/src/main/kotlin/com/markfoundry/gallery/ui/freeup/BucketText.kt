@@ -37,9 +37,9 @@ object BucketText {
     /** Wi-Fi only (an unmetered network): there is no mobile data ask, and a drop mid read-back files nothing for that copy. */
     const val CHECK_NOTE = "Uses Wi-Fi only, never mobile data. If Wi-Fi drops while a copy is read back, the check stops and that copy is not counted as checked. Nothing is removed in this step."
 
-    /** What the check downloads to read each copy back: "Checking copies in your bucket: about 1.2 GB will be downloaded." */
+    /** What the check will download to read each copy back, said before it starts: "The check will download about 1.2 GB from your bucket." */
     fun download(bytes: Long, locale: Locale = Locale.getDefault()): String =
-        "Checking copies in your bucket: about ${SizeFormat.bytes(bytes, locale)} will be downloaded."
+        "The check will download about ${SizeFormat.bytes(bytes, locale)} from your bucket to read the copies back."
 
     /** The size over which a video is spot-checked, in the app's own size words. */
     fun wholeUpTo(locale: Locale = Locale.getDefault()): String = SizeFormat.bytes(BucketCopies.readBack(inFull = false).wholeUpTo, locale)
@@ -53,6 +53,14 @@ object BucketText {
         }
 
     const val CHECK_VIDEOS_IN_FULL = "Check videos in full"
+
+    /** Items the last check could not read in full: it needs the foreground (its notification), which Android did not allow, or it was cut too often. */
+    fun waitingLong(count: Int, locale: Locale = Locale.getDefault()): String =
+        if (count == 1) {
+            "1 item over ${wholeUpTo(locale)} was not read in full yet: that needs the check to run with its notification, which Android did not allow this time. Check again with this screen open."
+        } else {
+            "${n(count, locale)} items over ${wholeUpTo(locale)} were not read in full yet: that needs the check to run with its notification, which Android did not allow this time. Check again with this screen open."
+        }
 
     /** The switch's line: the size is the spot-check's. */
     val CHECK_VIDEOS_IN_FULL_BODY: String get() = "Off: an item over ${wholeUpTo()} (a video, mostly) is spot-checked by its first and last parts. On: all of it is read back."
@@ -155,15 +163,36 @@ object BucketText {
 
     const val NOTHING_VERIFIED = "No item could be verified in your bucket, so nothing can be moved."
 
-    /** The confirm: where they go and how to undo it, where they stay, then what was checked ([checkedWith] as for a drive). */
-    fun moveBody(checkedWith: FreeUpOptions? = null): String = listOf(
+    /**
+     * The confirm: where they go and how to undo it, where they stay, then what was checked ([checkedWith] as for a drive): of [verified],
+     * what was read whole and what was spot-checked ([spot]), as each record says ([FreeUpSummary.verifiedSpot]), never one phrase for all.
+     */
+    fun moveBody(checkedWith: FreeUpOptions? = null, verified: Int = 0, spot: Int = 0, locale: Locale = Locale.getDefault()): String = listOf(
         "They go to Trash for ${Trash.RETENTION_DAYS} days. Until Trash is emptied you can put them back.",
         "They stay in your backup. $RECOVERY_CODE",
         listOfNotNull(
-            "Each one was read back from your bucket and matched this phone's file (an item over ${wholeUpTo()} by its first and last parts), and your bucket is looked at again just before and after each batch.",
+            readBackLine(verified, spot, locale),
+            "Your bucket is looked at again just before and after each batch.",
             FreeUpText.includes(checkedWith),
         ).joinToString(" "),
     ).joinToString("\n\n")
+
+    /** How far the copies to move were read back: whole (every byte matched this phone's file), or spot-checked, said as it is. */
+    fun readBackLine(verified: Int, spot: Int, locale: Locale = Locale.getDefault()): String {
+        val whole = (verified - spot).coerceAtLeast(0)
+        val wholeLine = when {
+            spot <= 0 -> "Each one was read back from your bucket in full and matched this phone's file."
+            whole == 0 -> null
+            whole == 1 -> "1 was read back from your bucket in full and matched this phone's file."
+            else -> "${n(whole, locale)} were read back from your bucket in full and matched this phone's file."
+        }
+        val spotLine = when {
+            spot <= 0 -> null
+            spot == 1 -> "1 item over ${wholeUpTo(locale)} was spot-checked: its first and last parts were read back and matched this phone's file there, and the checksum your backup recorded matched the whole file. Its middle was not read."
+            else -> "${n(spot, locale)} items over ${wholeUpTo(locale)} were spot-checked: their first and last parts were read back and matched this phone's file there, and the checksum your backup recorded matched each whole file. Their middle was not read."
+        }
+        return listOfNotNull(wholeLine, spotLine).joinToString(" ")
+    }
 
     /** The counts of what a move left alone, as a drive's ([FreeUpText.leftLines]), with a bucket's words for a copy gone at the last look. */
     fun leftLines(r: MoveResult, locale: Locale = Locale.getDefault()): List<String> = buildList {

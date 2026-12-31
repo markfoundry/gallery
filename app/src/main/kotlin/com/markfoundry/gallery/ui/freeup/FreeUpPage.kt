@@ -350,7 +350,10 @@ object FreeUpPages {
     private fun checkEnded(ui: FreeUpUi, locale: Locale): FreeUpBlock? {
         val end: CheckEnd? = ui.check.lastEnd
         val checked = ui.summary.verified + ui.summary.noMatch.values.sum()
-        val text = (if (ui.bucket) BucketText.checkEnded(end, checked, locale) else null) ?: FreeUpText.checkEnded(end, checked, ui.driveName, locale) ?: return null
+        val ended = (if (ui.bucket) BucketText.checkEnded(end, checked, locale) else null) ?: FreeUpText.checkEnded(end, checked, ui.driveName, locale)
+        // Long reads the check left for the foreground: said, so the user knows to check again with the screen open.
+        val waiting = if (ui.bucket && ui.check.waitingLong > 0) BucketText.waitingLong(ui.check.waitingLong, locale) else null
+        val text = listOfNotNull(ended, waiting).joinToString(" ").ifEmpty { return null }
         val actions = when {
             FreeUpText.checkCanGoOn(end) -> listOf(act(FreeUpAction.GO_ON, locale = locale, enabled = !ui.busy))
             end == CheckEnd.LOCATION_ACCESS_LOST -> listOf(act(FreeUpAction.ALLOW_LOCATION, locale = locale))
@@ -458,7 +461,7 @@ object FreeUpPages {
             }
         }
         val confirm = if (ui.confirming && s.verified > 0) {
-            FreeUpConfirm(FreeUpText.moveTitle(s.verified, locale), BucketText.moveBody(ui.checkedWith), act(FreeUpAction.CONFIRM_MOVE, locale = locale), act(FreeUpAction.CANCEL_MOVE, locale = locale))
+            FreeUpConfirm(FreeUpText.moveTitle(s.verified, locale), BucketText.moveBody(ui.checkedWith, s.verified, s.verifiedSpot, locale), act(FreeUpAction.CONFIRM_MOVE, locale = locale), act(FreeUpAction.CANCEL_MOVE, locale = locale))
         } else {
             null
         }

@@ -426,18 +426,39 @@ class BucketPagesTest {
     }
 
     @Test
+    fun aCheckThatLeftLongReadsForTheForegroundSaysSoAndHowToGoOn() {
+        val p = page(ui().copy(check = com.markfoundry.gallery.freeup.FreeUpCheckState(lastEnd = CheckEnd.DONE, waitingLong = 2)))
+        val limit = BucketText.wholeUpTo(US)
+        assertTrue(
+            p.everyText().toString(),
+            p.everyText().contains("2 items over $limit were not read in full yet: that needs the check to run with its notification, which Android did not allow this time. Check again with this screen open."),
+        )
+        assertTrue(page(ui().copy(check = com.markfoundry.gallery.freeup.FreeUpCheckState(lastEnd = CheckEnd.DONE))).everyText().none { it.contains("not read in full yet") })
+    }
+
+    @Test
     fun chooseSaysWhatTheCheckDownloadsAndWhichVideosAreOnlySpotChecked() {
         val offer = anOffer(count = 4, bytes = 1_000_000_000L).copy(destination = bucket, readBackBytes = 1_200_000_000L, spotChecked = 2)
         val texts = page(ui(offer = offer)).everyText()
-        assertTrue(texts.toString(), texts.contains("Checking copies in your bucket: about 1.2 GB will be downloaded."))
+        assertTrue(texts.toString(), texts.contains("The check will download about 1.2 GB from your bucket to read the copies back."))
         val limit = BucketText.wholeUpTo(US)
         assertTrue(texts.toString(), texts.contains("2 items over $limit are spot-checked: their first and last parts are read back. Turn on Check videos in full to read them whole."))
         assertEquals("1 item over $limit is spot-checked: its first and last parts are read back. Turn on Check videos in full to read it whole.", BucketText.spotChecked(1, US))
         // Videos checked in full: no spot-check line; nothing to read: no download line.
         val none = page(ui(offer = offer.copy(readBackBytes = 0, spotChecked = 0))).everyText()
-        assertTrue(none.none { it.startsWith("Checking copies in your bucket") || it.contains("spot-checked") })
-        // The move's confirm says how they were verified.
-        assertTrue(BucketText.moveBody().contains("Each one was read back from your bucket and matched this phone's file (an item over ${BucketText.wholeUpTo()} by its first and last parts)"))
+        assertTrue(none.none { it.startsWith("The check will download") || it.contains("spot-checked") })
+        // The move's confirm says how each was verified, from the records: read whole, or spot-checked and the checksum, never one phrase.
+        assertTrue(BucketText.moveBody(null, 3, 0, US).contains("Each one was read back from your bucket in full and matched this phone's file. Your bucket is looked at again just before and after each batch."))
+        assertEquals(
+            "2 were read back from your bucket in full and matched this phone's file. 1 item over $limit was spot-checked: its first and last parts were read back and " +
+                "matched this phone's file there, and the checksum your backup recorded matched the whole file. Its middle was not read.",
+            BucketText.readBackLine(3, 1, US),
+        )
+        assertEquals(
+            "2 items over $limit were spot-checked: their first and last parts were read back and matched this phone's file there, and the checksum your backup " +
+                "recorded matched each whole file. Their middle was not read.",
+            BucketText.readBackLine(2, 2, US),
+        )
         // The download is what the package's read-back asks for, and the switch is off unless turned on.
         assertEquals(com.markfoundry.sealedbucket.backup.cloud.library.CopyReadBack(), com.markfoundry.gallery.freeup.BucketCopies.readBack(inFull = false))
         assertTrue(com.markfoundry.gallery.freeup.BucketCopies.readBack(inFull = true).inFull)
