@@ -103,6 +103,28 @@ private fun rememberCannotErase(key: Any?): State<Boolean> {
  */
 internal suspend fun <T> askedInOnePiece(ask: suspend () -> T, then: (T) -> Unit) = withContext(NonCancellable) { then(ask()) }
 
+/**
+ * One request of the list of deleted items at a time, each in one piece ([askedInOnePiece]): a second tap while the first is being saved asks
+ * nothing (it would be refused, the first having queued the item, and would say "could not be done" over a request that was saved), and a
+ * sheet closed meanwhile does not cut the save from its answer.
+ */
+internal class OneAsk {
+    var busy by mutableStateOf(false)
+        private set
+
+    /** False, and nothing asked, while an earlier tap is still being answered. */
+    suspend fun <T> ask(ask: suspend () -> T, then: (T) -> Unit): Boolean {
+        if (busy) return false
+        busy = true
+        try {
+            askedInOnePiece(ask, then)
+        } finally {
+            busy = false
+        }
+        return true
+    }
+}
+
 /** The count typed before a red button works: digits only, the number keyboard. */
 @Composable
 private fun TypedCount(label: String, typed: String, onTyped: (String) -> Unit) {
@@ -174,7 +196,7 @@ fun DeleteSheet(deletes: CloudDeletes, items: List<DeleteItem>, librarySize: Int
                 scope.launch {
                     askedInOnePiece({ deletes.delete(items) }) { asked ->
                         asking.value = false
-                        if (asked is DeleteAsked.Refused) refused = DeleteText.refused(asked) else onAsked()
+                        if (asked is DeleteAsked.Refused) refused = DeleteText.refused(asked, locale) else onAsked()
                     }
                 }
             }
@@ -200,8 +222,10 @@ fun HeldSheet(deletes: CloudDeletes, onDismiss: () -> Unit) {
     var erasing by remember { mutableStateOf<List<HeldItem>?>(null) }
     var typed by remember { mutableStateOf("") }
     var said by remember { mutableStateOf<String?>(null) }
+    // Every tap here saves through this: one at a time, and never cut from its answer by a closed sheet.
+    val one = remember { OneAsk() }
     val answer: (DeleteAsked, String) -> Unit = { asked, ok ->
-        said = if (asked is DeleteAsked.Saved) ok else DeleteText.NOT_ASKED
+        said = DeleteText.asked(asked, ok, locale)
         again++
     }
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
@@ -213,10 +237,10 @@ fun HeldSheet(deletes: CloudDeletes, onDismiss: () -> Unit) {
                 DotHeading(page.title, style = MaterialTheme.typography.titleLarge, maxLines = Int.MAX_VALUE)
                 for (line in page.lines) Text(line, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(top = Spacing.sm))
                 TypedCount(page.typeLabel, typed) { typed = it }
-                RedButton(page.button, enabled = page.mayConfirm(typed)) {
+                RedButton(page.button, enabled = page.mayConfirm(typed) && !one.busy) {
                     erasing = null
                     typed = ""
-                    scope.launch { answer(deletes.eraseNow(chosen), DeleteText.askedErase(chosen.size, locale)) }
+                    scope.launch { one.ask({ deletes.eraseNow(chosen) }) { answer(it, DeleteText.askedErase(chosen.size, locale)) } }
                 }
                 TextButton(
                     onClick = {
@@ -243,12 +267,15 @@ fun HeldSheet(deletes: CloudDeletes, onDismiss: () -> Unit) {
                     items(page.rows, key = { it.item.id }) { row ->
                         HeldRowView(
                             row,
-                            onPutBack = { scope.launch { answer(deletes.putBack(listOf(row.item)), DeleteText.askedPutBack(1, locale)) } },
+                            enabled = !one.busy,
+                            onPutBack = { scope.launch { one.ask({ deletes.putBack(listOf(row.item)) }) { answer(it, DeleteText.askedPutBack(1, locale)) } } },
                             onErase = { erasing = listOf(row.item) },
                             onAgain = {
                                 scope.launch {
-                                    said = if (deletes.backUpAgain(row.item)) DeleteText.ASKED_AGAIN else DeleteText.NOT_ASKED
-                                    again++
+                                    one.ask({ deletes.backUpAgain(row.item) }) { saved ->
+                                        said = if (saved) DeleteText.ASKED_AGAIN else DeleteText.NOT_ASKED
+                                        again++
+                                    }
                                 }
                             },
                         )
@@ -265,10 +292,10 @@ fun HeldSheet(deletes: CloudDeletes, onDismiss: () -> Unit) {
     }
 }
 
-/** One deleted item: what it is and where it is in one spoken line, and its buttons under it (they wrap at a large font). */
+/** One deleted item: what it is and where it is in one spoken line, and its buttons under it (they wrap at a large font). Off while a tap is being saved. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun HeldRowView(row: HeldRow, onPutBack: () -> Unit, onErase: () -> Unit, onAgain: () -> Unit) {
+private fun HeldRowView(row: HeldRow, enabled: Boolean, onPutBack: () -> Unit, onErase: () -> Unit, onAgain: () -> Unit) {
     val scheme = MaterialTheme.colorScheme
     Column(Modifier.fillMaxWidth().padding(vertical = Spacing.xs)) {
         Row(
@@ -284,9 +311,9 @@ private fun HeldRowView(row: HeldRow, onPutBack: () -> Unit, onErase: () -> Unit
         }
         if (row.putBack || row.eraseNow || row.backUpAgain) {
             FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(Spacing.xs, Alignment.End)) {
-                if (row.eraseNow) TextButton(onClick = onErase, modifier = Modifier.heightIn(min = Spacing.touchTarget)) { Text(dotCase(DeleteText.ERASE_NOW), color = scheme.error) }
-                if (row.putBack) TextButton(onClick = onPutBack, modifier = Modifier.heightIn(min = Spacing.touchTarget)) { Text(dotCase(DeleteText.PUT_BACK)) }
-                if (row.backUpAgain) TextButton(onClick = onAgain, modifier = Modifier.heightIn(min = Spacing.touchTarget)) { Text(dotCase(DeleteText.BACK_UP_AGAIN)) }
+                if (row.eraseNow) TextButton(onClick = onErase, enabled = enabled, modifier = Modifier.heightIn(min = Spacing.touchTarget)) { Text(dotCase(DeleteText.ERASE_NOW), color = scheme.error) }
+                if (row.putBack) TextButton(onClick = onPutBack, enabled = enabled, modifier = Modifier.heightIn(min = Spacing.touchTarget)) { Text(dotCase(DeleteText.PUT_BACK)) }
+                if (row.backUpAgain) TextButton(onClick = onAgain, enabled = enabled, modifier = Modifier.heightIn(min = Spacing.touchTarget)) { Text(dotCase(DeleteText.BACK_UP_AGAIN)) }
             }
         }
     }
