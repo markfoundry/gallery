@@ -1862,7 +1862,10 @@ only for the Cloud library's visit, and both red buttons are off until the count
   with Cancel while no run has started on it; then what the last run did, from `RemovalRun`'s counts ("Deleted 12 items from the cloud. They stay
   held for 30 days or more. After that 340 MB is freed in your cloud."). "Erased" is said only of what the purge says is gone, never with a key that cannot erase.
   What waits is said as what was asked ("A request to delete or erase 12 items is saved on this phone. It is sent when ..."): a delete and an
-  Erase now wait in one count, and an item asked to be erased now is deleted already.
+  Erase now wait in one count, and an item asked to be erased now is deleted already. **Only what no run has started on is said to be saved
+  here and still to be sent**: an item a run has taken (its line recorded or stored, `DeletesState.begunDeletes`) may be deleted on every
+  device already, for instance after a run that stored the list and then lost the cloud, and is said so ("A request to delete or erase 1 item
+  was started and may be applied in your cloud already. It is finished when ...").
 - **No promise the key cannot keep, and no day.** The sheet and the card read the remembered "this key can only hide" (`CloudDeleteFacts.cannotErase`,
   the notes' own fact, read only): with it the sheet says the items stay hidden and still stored and that no space is freed, and the card says
   the same of what a run deleted. Without it the words say "after 30 days or more" (an item is erased a day or more after its hold ends, by a run
@@ -1882,13 +1885,18 @@ only for the Cloud library's visit, and both red buttons are off until the count
 - **Deleted from cloud** (the library's menu, and Show on the card): the lines of the list read whole in this visit (`LibraryVisit.deleted`), each
   with Put back, Erase now (a second step with the typed count) or Back up again (only once it can no longer be put back and its file is on this
   phone), and Erase all now. A put back and an erase hand back exactly the line that was shown (`seenOf`). No thumbnail is drawn: the list of a
-  deleted item no longer says whether its folder was private. Any answer of the writer but "queued" is said as "could not be done now".
+  deleted item no longer says whether its folder was private. Any answer of the writer but "queued" is said as "could not be done now",
+  **but for one**: a request refused because some of its items already wait for an earlier request says how many ("3 of these already wait for
+  an earlier request. Nothing was changed."), on the confirm sheet too, and never "try again" (a second try is refused the same way). A tap
+  in the list is saved in one piece and one at a time (`OneAsk`): a double tap asks once, and a closed sheet does not cut a save from its answer.
 - **The delete sheet cannot be left between the tap and its answer**: while the request is being saved Back, a swipe and Cancel wait, and
   the save and its answer are one piece a closed sheet does not cut (`askedInOnePiece`), so no request is saved with nobody told.
 - **Stop using and a new destination** cancel the work, wait for a run that is inside (30 s) and keep everything that opens the saved
   requests out until the destination's files are gone (`CloudDeleteScheduler.stopAndHold`, `DeleteRunGate`): a run in flight would go on
-  writing to the old cloud and make its journal, state and records again. A run that did not stop forgets nothing
-  ("A delete from your cloud is still being applied and did not stop. Nothing was changed. Try again in a moment.").
+  writing to the old cloud and make its journal, state and records again. A run that did not stop forgets nothing; the
+  backup and a restore were stopped before that was known, so the words say what was stopped and what is kept, never "nothing was changed"
+  ("A delete from your cloud is still being applied and did not stop. The backup and any restore were stopped. This cloud is still set up,
+  and its key and your saved requests are kept. Try again in a moment.").
 - **The worker** (`CloudDeleteWorker`, unique work `cloud-delete`): asked for after a request, after a cloud backup run or a restore ended and at app start;
   constraints an unmetered network and a battery that is not low, linear back-off, at most 5 tries. It checks the network again itself, stops
   between items when it is gone, and looks for items to erase only in a cloud this phone saw hold deletes and at most once a day. It never asks
@@ -1910,9 +1918,12 @@ only for the Cloud library's visit, and both red buttons are off until the count
   them back takes it). With the saved requests unreadable nothing is vouched for. Nothing is written: `Repository.waiting` opens the sealed queue
   of this key and place, reads it and wipes its keys; it opens no door.
 - **Stop using this cloud** drops the requests that were not sent (`forgetLocal`) and ends every later erase in that cloud (the worker skips with
-  no cloud set up), so items deleted and not erased yet stay stored. Its confirm says so when a request waits or a deleted item may not be erased
-  yet (`CloudDeleteFacts.left`, `StopLeavesText`), and the privacy pages say the same: keep using the cloud until the items are erased, or remove
-  what is left with the provider's own tools.
+  no cloud set up), so items deleted and not erased yet stay stored, unless another device that uses the same cloud erases them. Its confirm
+  says so when a request waits or a deleted item may not be erased yet (`CloudDeleteFacts.left`, `StopLeavesText`), and the privacy pages say
+  the same: keep using the cloud until the items are erased, or remove what is left with the provider's own tools. **A request a run has
+  started on is never called "not sent" or "dropped"** (`Repository.Waiting.begun`: its line is recorded or stored, or its put back was begun):
+  the confirm says it "was started and may be applied in your cloud already. Stopping does not take it back." What cannot be read, whatever
+  was thrown, is said as not known (`CloudDeleteFacts.readOrNull`); the confirm's button never waits for the reading.
 
 **Not built in the screens round.** The phone gallery's tick box "Also delete from the cloud" (D3), "From the cloud and this phone", the viewer's
 menu entry, the choice of 7 or 90 days, the warning and tick box for items in share links (D10; the sheet's details say links work until the items
