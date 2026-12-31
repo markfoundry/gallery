@@ -113,7 +113,7 @@ class BucketControllerTest {
         c.confirmMove()
         waitFor("the move returned") { c.ui.value.move == null && !c.ui.value.busy }
         assertEquals("m1", c.ui.value.result?.batch)
-        assertEquals("Your bucket could not be reached over Wi-Fi just now, so nothing was moved.", c.ui.value.notice)
+        assertEquals("Your cloud could not be reached over Wi-Fi just now, so nothing was moved.", c.ui.value.notice)
     }
 
     @Test
@@ -136,12 +136,12 @@ class BucketControllerTest {
         // Off Wi-Fi still: no look could be made, and it says so.
         assertTrue(c.perform(FreeUpAction.LOOK_AGAIN))
         waitFor("the look") { c.ui.value.notice != null && !c.ui.value.busy }
-        assertEquals("Your bucket could not be looked at now. Look again later, on Wi-Fi.", c.ui.value.notice)
+        assertEquals("Your cloud could not be looked at now. Look again later, on Wi-Fi.", c.ui.value.notice)
         // On Wi-Fi: both are there, and the journal no longer counts them.
         engine.lookAnswer = com.markfoundry.gallery.freeup.LookAgain(com.markfoundry.gallery.freeup.AfterLookCount(there = 2))
         engine.onLook = { engine.summaryAnswer = aSummary(inTrash = 2, inTrashBytes = 2).copy(destination = bucket) }
         c.perform(FreeUpAction.LOOK_AGAIN)
-        waitFor("the second look") { c.ui.value.notice == "Their copies are in your bucket." && !c.ui.value.busy }
+        waitFor("the second look") { c.ui.value.notice == "Their copies are in your cloud." && !c.ui.value.busy }
         assertEquals(0, c.ui.value.summary.notLookedAfter)
         assertEquals(2, engine.calls.count { it == "lookAfterMoves" })
         // Nothing left to look at: a tap does nothing.
@@ -203,12 +203,12 @@ class BucketControllerTest {
     fun aPutBackSaysADeletedOnesCopyIsInTheBucketAndTheCardSaysWhereToPutTheGoneBack() {
         val r = PutBackResult(back = 3, total = 4, stillInTrash = 0, gone = 1)
         assertEquals(
-            "Put back 3 of 4 items.\n1 could not be put back: it was deleted from Trash, or put there again later. If it was deleted, its only copy is in your bucket, as last verified.",
+            "Put back 3 of 4 items.\n1 could not be put back: it was deleted from Trash, or put there again later. If it was deleted, its only copy is in your cloud, as last verified.",
             FreeUpText.putBackDone(r, US, drive = bucket.name, bucket = true),
         )
         assertTrue(FreeUpText.putBackDone(r, US, drive = "Stick").endsWith("its only copy is on Stick, as last checked."))
-        assertEquals("2 photos in Trash have no copy in your bucket as they were checked. Open to put them back.", BucketText.cardStatus(null, 0, 5, 0, US, copyGone = 2))
-        assertEquals("1 photo in Trash has no copy in your bucket as it was checked. Open to put it back.", BucketText.cardStatus(null, 0, 5, 9, US, copyGone = 1))
-        assertEquals("Checking with your bucket: 1 of 2", BucketText.cardStatus(1 to 2, 0, 5, 0, US, copyGone = 2))
+        assertEquals("2 photos in Trash have no copy in your cloud as they were checked. Open to put them back.", BucketText.cardStatus(null, 0, 5, 0, US, copyGone = 2))
+        assertEquals("1 photo in Trash has no copy in your cloud as it was checked. Open to put it back.", BucketText.cardStatus(null, 0, 5, 9, US, copyGone = 1))
+        assertEquals("Checking with your cloud: 1 of 2", BucketText.cardStatus(1 to 2, 0, 5, 0, US, copyGone = 2))
     }
 }

@@ -586,7 +586,7 @@ object FreeUpText {
         val gone = if (r.gone > 0) {
             val one = r.gone == 1
             "${n(r.gone, locale)} could not be put back: ${if (one) "it was" else "they were"} deleted from Trash, or put there again later. " +
-                "${if (one) "If it was deleted, its only copy is" else "A deleted one has its only copy"} ${if (bucket) "in your bucket, as last verified" else "on ${drive(drive)}, as last checked"}."
+                "${if (one) "If it was deleted, its only copy is" else "A deleted one has its only copy"} ${if (bucket) "in your cloud, as last verified" else "on ${drive(drive)}, as last checked"}."
         } else {
             ""
         }

@@ -89,7 +89,7 @@ class CloudTextTest {
             assertTrue("$fact: $body", fact in body)
         }
         // Share links write to the bucket under the same switch, and the sheet says what a link gives.
-        assertTrue(body, CloudText.WHAT_SHARING_WRITES in body && "one more file in the bucket" in body && "the original files" in body)
+        assertTrue(body, CloudText.WHAT_SHARING_WRITES in body && "one more file in the cloud" in body && "the original files" in body)
         assertTrue(body, body.indexOf(CloudText.WHAT_SHARING_WRITES) < body.indexOf("Nothing is sent or read until you allow this"))
         assertFalse("a row that says only sending: ${CloudText.CONSENT_ROW_TITLE}", CloudText.CONSENT_ROW_TITLE.startsWith("Send"))
         assertEquals("Off. Nothing is sent or read.", CloudText.consentRowSummary(false))
@@ -100,17 +100,18 @@ class CloudTextTest {
     fun theCodePageTellsTheTruthAboutLosingItAndListsWhatANewPhoneNeeds() {
         assertTrue("no one else" in CloudText.CODE_INTRO && "cannot get it back" in CloudText.CODE_INTRO)
         val lines = CloudText.detailLines(CloudConfig(CloudProvider.B2, "s3.us-west-004.backblazeb2.com", "us-west-004", "my-photos", "phone/"))
-        assertEquals(listOf("Endpoint", "Region", "Bucket", "Folder"), lines.map { it.first })
+        assertEquals(listOf("Endpoint", "Region", "Bucket name", "Folder"), lines.map { it.first })
         assertEquals("phone", lines.last().second)
-        assertEquals("no folder, no line", listOf("Endpoint", "Region", "Bucket"), CloudText.detailLines(CloudConfig(CloudProvider.B2, "h.example.com", "r1", "bkt")).map { it.first })
+        assertEquals("the setup field carries the same label, and a line that says what it is", "Bucket name" to "The name of the storage in your provider's console", CloudText.BUCKET_FIELD to CloudText.BUCKET_FIELD_HELP)
+        assertEquals("no folder, no line", listOf("Endpoint", "Region", "Bucket name"), CloudText.detailLines(CloudConfig(CloudProvider.B2, "h.example.com", "r1", "bkt")).map { it.first })
     }
 
     @Test
     fun forgettingNamesWhatStaysAndWhatIsLost() {
         val text = CloudText.forgetDialog("my-photos on s3.example.com")
         // A restore that has not finished loses its hidden, unfinished files: nothing ELSE is deleted on the phone, and nothing in the bucket.
-        assertTrue(text, "the hidden files it had not finished writing are deleted. Nothing else is deleted on this phone, and nothing in the bucket" in text)
-        assertFalse(text, "Nothing is deleted in the bucket or on this phone" in text)
+        assertTrue(text, "the hidden files it had not finished writing are deleted. Nothing else is deleted on this phone, and nothing in the cloud" in text)
+        assertFalse(text, "Nothing is deleted in the cloud or on this phone" in text)
         assertTrue(text, "Without your written copy of the code the backup cannot be opened again" in text)
         // Everything that is removed from the phone is named: the master key, the notes of what was copied, and the waiting index entries.
         for (word in listOf("master key", "notes of what was copied", "waiting to be added")) assertTrue("$word: $text", word in text)
@@ -124,7 +125,7 @@ class CloudTextTest {
         assertTrue(text, text.indexOf("the list of share links you made with your share site and its owner token") in 0 until text.indexOf("Nothing else is deleted"))
         assertTrue(CloudText.FORGET_SUMMARY, "its share links" in CloudText.FORGET_SUMMARY)
         // The row that opens the dialog already says what stays in the bucket.
-        assertTrue(CloudText.FORGET_SUMMARY, "What is in the bucket stays there" in CloudText.FORGET_SUMMARY)
+        assertTrue(CloudText.FORGET_SUMMARY, "What is in your cloud stays there" in CloudText.FORGET_SUMMARY)
     }
 
     @Test
@@ -143,7 +144,7 @@ class CloudTextTest {
         assertEquals("off, nothing more", CloudText.DUPLICATES_SUMMARY, CloudText.duplicatesSummary(on = false, placesHidden = true))
         val missing = CloudText.duplicatesSummary(on = true, placesHidden = true)
         assertEquals(listOf(CloudText.DUPLICATES_SUMMARY, CloudText.DUPLICATES_NO_LOCATIONS), missing.lines())
-        assertEquals("Without Photo locations, photos are compared with their place left out, so a photo whose copy in the bucket keeps its place is uploaded again.", CloudText.DUPLICATES_NO_LOCATIONS)
+        assertEquals("Without Photo locations, photos are compared with their place left out, so a photo whose copy in the cloud keeps its place is uploaded again.", CloudText.DUPLICATES_NO_LOCATIONS)
         assertFalse("no em dash", '\u2014' in missing)
     }
 

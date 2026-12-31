@@ -98,7 +98,7 @@ class ShareMakerTest {
         val made = library.make(ShareRequest(entries, ShareExpiry.Fixed.DAY_1, ShareTier.PRESIGNED, "https://viewer.example"), null, null, { _, _ -> }, { false })
         assertTrue(made.listed)
         val link = ShareLink.parse(made.created.link.text)!!
-        assertTrue("the manifest is in the bucket", rig.server.objects.containsKey(rig.prefix + link.id.objectName))
+        assertTrue("the manifest is in the cloud", rig.server.objects.containsKey(rig.prefix + link.id.objectName))
         // The list of that destination's stamp holds the whole link text, read back with the keys of the backup.
         val list = ShareList(File(dir, ShareList.FILE), rig.keys, rig.reader().stamp).all()
         assertEquals(listOf(made.created.link.text), list.map { it.link })

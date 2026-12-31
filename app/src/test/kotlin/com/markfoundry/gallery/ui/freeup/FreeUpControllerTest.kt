@@ -534,7 +534,7 @@ class FreeUpControllerTest {
         engine.check.value = FreeUpCheckState(lastEnd = CheckEnd.DONE)
         c.perform(FreeUpAction.LOOK_AGAIN)
         assertEquals(1, engine.count("lookAfterMoves"))
-        assertEquals("Their copies are in your bucket.", c.ui.value.notice)
+        assertEquals("Their copies are in your cloud.", c.ui.value.notice)
         engine.putBackAnswer = 2
         engine.summaryAnswer = aSummary()
         c.perform(FreeUpAction.PUT_BACK)

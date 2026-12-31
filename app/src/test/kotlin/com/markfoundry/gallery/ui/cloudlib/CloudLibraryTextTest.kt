@@ -35,8 +35,8 @@ class CloudLibraryTextTest {
 
     @Test
     fun theFirstReadSaysHowFarItIs() {
-        assertEquals("Reading the list of the bucket", CloudLibraryText.reading(0, 0, uk))
-        assertEquals("Reading the list of the bucket: 340 of 1,020 parts", CloudLibraryText.reading(340, 1020, uk))
+        assertEquals("Reading the cloud backup's list", CloudLibraryText.reading(0, 0, uk))
+        assertEquals("Reading the cloud backup's list: 340 of 1,020 parts", CloudLibraryText.reading(340, 1020, uk))
         assertEquals("Checking for new items", CloudLibraryText.checking(0, 0, uk))
         assertEquals("Checking for new items: 3 of 12 parts", CloudLibraryText.checking(3, 12, uk))
     }
@@ -46,7 +46,7 @@ class CloudLibraryTextTest {
         // Saved copies: offline, what is saved on this phone opens (the list, the thumbnails, the copies of what was opened), said once at the top.
         assertEquals("Offline: showing what is saved on this phone (the list as of 27 Dec, 14:02).", CloudLibraryText.offline(saved, utc, uk))
         assertEquals("Offline: showing what is saved on this phone.", CloudLibraryText.offline(0, utc, uk))
-        assertEquals("Could not check the bucket for new items. Showing the list saved on this phone on 27 Dec, 14:02.", CloudLibraryText.notFresh(saved, utc, uk))
+        assertEquals("Could not check the cloud for new items. Showing the list saved on this phone on 27 Dec, 14:02.", CloudLibraryText.notFresh(saved, utc, uk))
     }
 
     @Test
@@ -62,9 +62,9 @@ class CloudLibraryTextTest {
     @Test
     fun connectionsOffNamesTheHostOnlyWhenItIsKnown() {
         assertEquals("Connections to s3.example.invalid are off. Turn them on in Back up.", CloudLibraryText.connectionsOff("s3.example.invalid"))
-        assertEquals("Connections to this bucket are off. Turn them on in Back up.", CloudLibraryText.connectionsOff(null))
-        assertEquals("Connections to this bucket are off. Turn them on in Back up.", CloudLibraryText.connectionsOff("  "))
-        assertEquals("Connections to this bucket are off", CloudLibraryText.connectionsOffTitle(null))
+        assertEquals("Connections to this cloud are off. Turn them on in Back up.", CloudLibraryText.connectionsOff(null))
+        assertEquals("Connections to this cloud are off. Turn them on in Back up.", CloudLibraryText.connectionsOff("  "))
+        assertEquals("Connections to this cloud are off", CloudLibraryText.connectionsOffTitle(null))
     }
 
     @Test
@@ -75,9 +75,9 @@ class CloudLibraryTextTest {
             assertEquals(why.name, v1.title, CloudLibraryText.refusedTitle(why))
             assertEquals(why.name, v1.body, CloudLibraryText.refusedBody(why))
         }
-        assertEquals("This bucket holds a different backup", CloudLibraryText.refusedTitle(CloudWhy.WRONG_CODE))
+        assertEquals("This cloud holds a different backup", CloudLibraryText.refusedTitle(CloudWhy.WRONG_CODE))
         assertEquals(
-            "Could not reach the bucket. Showing what is saved on this phone (the list as of 27 Dec, 14:02).",
+            "Could not reach the cloud. Showing what is saved on this phone (the list as of 27 Dec, 14:02).",
             CloudLibraryText.refusedBanner(CloudWhy.NO_CONNECTION, saved, utc, uk),
         )
     }
@@ -89,24 +89,24 @@ class CloudLibraryTextTest {
             CloudLibraryText.unreadableParts(3, uk),
         )
         assertTrue(CloudLibraryText.unreadableParts(1, uk).contains("(1 part)"))
-        assertEquals("1 item is missing in the bucket. It is marked and cannot be restored.", CloudLibraryText.lost(1, uk))
-        assertEquals("5 items are missing in the bucket. They are marked and cannot be restored.", CloudLibraryText.lost(5, uk))
+        assertEquals("1 item is missing in the cloud. It is marked and cannot be restored.", CloudLibraryText.lost(1, uk))
+        assertEquals("5 items are missing in the cloud. They are marked and cannot be restored.", CloudLibraryText.lost(5, uk))
         assertTrue(CloudLibraryText.partialAndLost(3, 5, uk).startsWith("Part of the list cannot be read (3 parts)."))
-        assertTrue(CloudLibraryText.partialAndLost(3, 5, uk).endsWith("Also, 5 items are missing in the bucket. They are marked and cannot be restored."))
+        assertTrue(CloudLibraryText.partialAndLost(3, 5, uk).endsWith("Also, 5 items are missing in the cloud. They are marked and cannot be restored."))
         assertTrue(CloudLibraryText.partialAndLost(0, 5, uk).startsWith(CloudLibraryText.INCOMPLETE_LIST))
         // The comparison with the bucket's own files (sealed-bucket/spec/LIBRARY_CHECK.md).
-        assertEquals("1 item in your bucket is not in the list yet. It is shown here, and the next backup adds it to the list.", CloudLibraryText.repairing(1, uk))
-        assertEquals("1,204 items in your bucket are not in the list yet. They are shown here, and the next backup adds them to the list.", CloudLibraryText.repairing(1204, uk))
-        assertEquals("1 item in your bucket is not shown here yet. It is not gone. Try again to read more.", CloudLibraryText.notShown(1, uk))
-        assertEquals("1 item in your bucket is not shown here yet. It is not gone. The next backups add it to the list.", CloudLibraryText.notShownForNow(1, uk))
+        assertEquals("1 item in your cloud is not in the list yet. It is shown here, and the next backup adds it to the list.", CloudLibraryText.repairing(1, uk))
+        assertEquals("1,204 items in your cloud are not in the list yet. They are shown here, and the next backup adds them to the list.", CloudLibraryText.repairing(1204, uk))
+        assertEquals("1 item in your cloud is not shown here yet. It is not gone. Try again to read more.", CloudLibraryText.notShown(1, uk))
+        assertEquals("1 item in your cloud is not shown here yet. It is not gone. The next backups add it to the list.", CloudLibraryText.notShownForNow(1, uk))
         assertEquals("Checking your library", CloudLibraryText.CHECKING_LIBRARY)
-        assertFalse("no total is claimed", CloudLibraryText.footerSoFar(31, 48_396_083, uk).contains("in the bucket"))
+        assertFalse("no total is claimed", CloudLibraryText.footerSoFar(31, 48_396_083, uk).contains("in the cloud"))
     }
 
     @Test
     fun theFooterHasTheCountTheSizeAndWhenTheListWasMade() {
-        assertEquals("18,204 items, 96.1 GB in the bucket. List as of 14:02", CloudLibraryText.footer(18_204, 96_100_000_000L, saved, utc, uk))
-        assertEquals("1 item, 820 B in the bucket.", CloudLibraryText.footer(1, 820, 0, utc, uk))
+        assertEquals("18,204 items, 96.1 GB in the cloud. List as of 14:02", CloudLibraryText.footer(18_204, 96_100_000_000L, saved, utc, uk))
+        assertEquals("1 item, 820 B in the cloud.", CloudLibraryText.footer(1, 820, 0, utc, uk))
     }
 
     @Test
@@ -120,7 +120,7 @@ class CloudLibraryTextTest {
     fun aTileIsSpokenWithItsDateAndMarksAndNoName() {
         assertEquals("Photo, 27 December 2026, on this phone", CloudLibraryText.tileLabel(false, saved, true, false, false, 0, utc, uk))
         assertEquals("Video, 27 December 2026, in a private folder", CloudLibraryText.tileLabel(true, saved, false, true, false, 0, utc, uk))
-        assertEquals("Photo, 27 December 2026, missing in the bucket", CloudLibraryText.tileLabel(false, saved, false, false, true, 0, utc, uk))
+        assertEquals("Photo, 27 December 2026, missing in the cloud", CloudLibraryText.tileLabel(false, saved, false, false, true, 0, utc, uk))
         assertEquals("Photo, 27 December 2026, 2 older copies", CloudLibraryText.tileLabel(false, saved, false, false, false, 2, utc, uk))
         assertEquals("Photo, 27 December 2026, 1 older copy", CloudLibraryText.tileLabel(false, saved, false, false, false, 1, utc, uk))
         assertEquals("Video", CloudLibraryText.tileLabel(true, 0, false, false, false, 0, utc, uk))

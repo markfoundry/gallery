@@ -21,7 +21,7 @@ object CloudLibraryText {
     const val TITLE = "Cloud library"
 
     /** The row on the Back up page, under the bucket's Destination (shown only with the bucket's key on this phone). */
-    const val BACKUP_PAGE_ROW = "See what is in the bucket and put photos back on this phone"
+    const val BACKUP_PAGE_ROW = "See what is in your cloud and put photos back on this phone"
     const val SELECT = "Select"
     const val SELECT_HINT = "Tap items to select them"
 
@@ -39,24 +39,24 @@ object CloudLibraryText {
     const val CHECKING_LIBRARY = "Checking your library"
 
     /** The comparison could not be finished (the network, mobile data): the list may lack items, and is never called complete. */
-    const val COULD_NOT_CHECK = "Could not check everything in your bucket. Some items may be missing here; they are not gone."
+    const val COULD_NOT_CHECK = "Could not check everything in your cloud. Some items may be missing here; they are not gone."
 
     /** Items the bucket holds that no part of its list names: shown from their own records, and written into the list by the next backup. */
     fun repairing(count: Int, locale: Locale = Locale.getDefault()): String =
-        "${SizeFormat.count(count, locale)} ${if (count == 1) "item in your bucket is" else "items in your bucket are"} not in the list yet. " +
+        "${SizeFormat.count(count, locale)} ${if (count == 1) "item in your cloud is" else "items in your cloud are"} not in the list yet. " +
             "${if (count == 1) "It is" else "They are"} shown here, and the next backup adds ${if (count == 1) "it" else "them"} to the list."
 
     /** Items the bucket holds that could not be shown in this visit (their details could not be read, or there are more than one visit reads). */
     fun notShown(count: Int, locale: Locale = Locale.getDefault()): String =
-        "${SizeFormat.count(count, locale)} ${if (count == 1) "item in your bucket is" else "items in your bucket are"} not shown here yet. " +
+        "${SizeFormat.count(count, locale)} ${if (count == 1) "item in your cloud is" else "items in your cloud are"} not shown here yet. " +
             "${if (count == 1) "It is" else "They are"} not gone. Try again to read more."
 
     /** The same, when another visit would read the same ones again (more than one look keeps, or no room to keep what was read): the backup's own check adds them. */
     fun notShownForNow(count: Int, locale: Locale = Locale.getDefault()): String =
-        "${SizeFormat.count(count, locale)} ${if (count == 1) "item in your bucket is" else "items in your bucket are"} not shown here yet. " +
+        "${SizeFormat.count(count, locale)} ${if (count == 1) "item in your cloud is" else "items in your cloud are"} not shown here yet. " +
             "${if (count == 1) "It is" else "They are"} not gone. The next backups add ${if (count == 1) "it" else "them"} to the list."
 
-    const val WORKING_TITLE = "Reading the list of the bucket"
+    const val WORKING_TITLE = "Reading the cloud backup's list"
     const val USE_MOBILE_DATA = "Use mobile data this time"
     const val OPEN_BACKUP = "Open Back up"
     const val TRY_AGAIN = "Try again"
@@ -67,7 +67,7 @@ object CloudLibraryText {
 
     const val CLEAR_SAVED = "Clear saved copies"
     const val CLEAR_TITLE = "Clear the saved copies?"
-    const val CLEAR_BODY = "The saved copies on this phone are removed: the list, the thumbnails and the copies of the photos and videos you opened. They are read again from the bucket the next time. Nothing in the bucket and no photo on this phone is changed."
+    const val CLEAR_BODY = "The saved copies on this phone are removed: the list, the thumbnails and the copies of the photos and videos you opened. They are read again from the cloud the next time. Nothing in the cloud and no photo on this phone is changed."
     const val CLEAR_CONFIRM = "Clear"
     const val CLEAR_SAVED_WHILE_RESTORE = "Off while there is a restore: it reads the saved list. On its card, stop the restore if it is going, then clear it."
 
@@ -80,11 +80,11 @@ object CloudLibraryText {
     /** No item could be shown and the bucket is not known to be empty (items not shown, a comparison that did not finish, a part of the list unread): the reason is the body. */
     const val NOT_READ_TITLE = "No items to show yet"
 
-    const val EMPTY_TITLE = "Nothing in the bucket yet"
+    const val EMPTY_TITLE = "Nothing in the cloud yet"
     const val EMPTY_BODY = "Photos show here after a backup."
 
     const val OFFLINE_TITLE = "You are offline"
-    const val OFFLINE_NO_LIST = "Connect to the internet to see what is in the bucket."
+    const val OFFLINE_NO_LIST = "Connect to the internet to see what is in the cloud."
 
     const val METERED_TITLE = "On mobile data"
     const val FILTER_EMPTY_TITLE = "Nothing here"
@@ -92,7 +92,7 @@ object CloudLibraryText {
     const val PHONE_NOT_KNOWN_TITLE = "Not checked yet"
     const val PHONE_NOT_KNOWN_BODY = "Which items are on this phone is not known yet."
 
-    const val KEY_OBJECT_MISSING = "The bucket's key file is missing. The list was read with this phone's key, and the next backup writes the key file again."
+    const val KEY_OBJECT_MISSING = "Your cloud's key file is missing. The list was read with this phone's key, and the next backup writes the key file again."
 
     /** The estimate of the first read when the engine has none: the list is a few megabytes for a library of thousands. */
     private const val LIST_ESTIMATE_UNKNOWN = "The list is some megabytes"
@@ -122,7 +122,7 @@ object CloudLibraryText {
         "Offline: showing what is saved on this phone" + savedOn(savedAtMs, zone, locale)
 
     /** "Connections to <host> are off": [host] is the bucket's endpoint when the shell knows it; without it the words say "this bucket". */
-    fun connectionsOffTitle(host: String?): String = "Connections to ${host?.takeIf { it.isNotBlank() } ?: "this bucket"} are off"
+    fun connectionsOffTitle(host: String?): String = "Connections to ${host?.takeIf { it.isNotBlank() } ?: "this cloud"} are off"
 
     const val CONNECTIONS_OFF_BODY = "Turn them on in Back up."
 
@@ -145,7 +145,7 @@ object CloudLibraryText {
 
     /** The check of the bucket could not be made, and the saved list is shown. */
     fun notFresh(savedAtMs: Long, zone: ZoneId = ZoneId.systemDefault(), locale: Locale = Locale.getDefault()): String =
-        if (savedAtMs <= 0) "Could not check the bucket for new items. Showing the list saved on this phone." else "Could not check the bucket for new items. Showing the list saved on this phone on ${dateTime(savedAtMs, zone, locale)}."
+        if (savedAtMs <= 0) "Could not check the cloud for new items. Showing the list saved on this phone." else "Could not check the cloud for new items. Showing the list saved on this phone on ${dateTime(savedAtMs, zone, locale)}."
 
     fun unreadableParts(parts: Int, locale: Locale = Locale.getDefault()): String =
         "Part of the list cannot be read (${SizeFormat.count(parts, locale)} ${if (parts == 1) "part" else "parts"}). Files it named may be missing here; they are not necessarily gone."
@@ -154,14 +154,14 @@ object CloudLibraryText {
     const val INCOMPLETE_LIST = "Part of the list cannot be read. Files it named may be missing here; they are not necessarily gone."
 
     fun lost(count: Int, locale: Locale = Locale.getDefault()): String =
-        "${SizeFormat.count(count, locale)} ${if (count == 1) "item is" else "items are"} missing in the bucket. ${if (count == 1) "It is" else "They are"} marked and cannot be restored."
+        "${SizeFormat.count(count, locale)} ${if (count == 1) "item is" else "items are"} missing in the cloud. ${if (count == 1) "It is" else "They are"} marked and cannot be restored."
 
     fun partialAndLost(unreadable: Int, lostCount: Int, locale: Locale = Locale.getDefault()): String =
         (if (unreadable > 0) unreadableParts(unreadable, locale) else INCOMPLETE_LIST) + " Also, ${lost(lostCount, locale).replaceFirstChar { it.lowercase() }}"
 
     /** "18,204 items, 96.1 GB in the bucket. List as of 14:02". */
     fun footer(entryCount: Int, entryBytes: Long, savedAtMs: Long, zone: ZoneId = ZoneId.systemDefault(), locale: Locale = Locale.getDefault()): String {
-        val head = "${SizeFormat.items(entryCount, locale)}, ${SizeFormat.bytes(entryBytes, locale)} in the bucket."
+        val head = "${SizeFormat.items(entryCount, locale)}, ${SizeFormat.bytes(entryBytes, locale)} in the cloud."
         return if (savedAtMs > 0) "$head List as of ${time(savedAtMs, zone, locale)}" else head
     }
 
@@ -186,7 +186,7 @@ object CloudLibraryText {
     ): String = buildString {
         append(if (isVideo) "Video" else "Photo")
         if (takenMs > 0) append(", ").append(date(takenMs, zone, locale))
-        if (lost) append(", missing in the bucket")
+        if (lost) append(", missing in the cloud")
         if (isPrivate) append(", in a private folder")
         if (onPhone) append(", on this phone")
         if (olderCount > 0) append(", ").append(olderCount).append(if (olderCount == 1) " older copy" else " older copies")

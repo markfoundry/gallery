@@ -46,7 +46,7 @@ class CloudViewerModelTest {
     @Test
     fun aMissingFileSaysItIsNotInTheBucketAndOffersNothing() {
         val n = notice(OpenWhy.MISSING)!!
-        assertEquals("This file is not in the bucket any more.", n.text)
+        assertEquals("This file is not in the cloud any more.", n.text)
         assertNull(n.action)
     }
 
@@ -76,7 +76,7 @@ class CloudViewerModelTest {
         // Saved copies: offline now means not saved on this phone (a saved one opens with no request), never "the saved thumbnail".
         assertEquals("This photo is not saved on this phone, and the phone is offline. Connect to the internet to open it.", notice(OpenWhy.OFFLINE)!!.text)
         assertEquals("This video is not saved on this phone, and the phone is offline. Connect to the internet to play it.", notice(OpenWhy.OFFLINE, video = true)!!.text)
-        assertEquals("Could not reach the bucket.", notice(OpenWhy.UNREACHABLE)!!.text)
+        assertEquals("Could not reach the cloud.", notice(OpenWhy.UNREACHABLE)!!.text)
         assertEquals(NoticeAction.TRY_AGAIN, notice(OpenWhy.UNREACHABLE)!!.action)
     }
 
@@ -124,7 +124,7 @@ class CloudViewerModelTest {
     @Test
     fun aBucketThatAnswersWrongOffersNothing() {
         val n = notice(OpenWhy.BAD_ANSWERS)!!
-        assertEquals("This bucket's answers cannot be used to open files.", n.text)
+        assertEquals("This cloud's answers cannot be used to open files.", n.text)
         assertNull(n.action)
     }
 
@@ -136,7 +136,7 @@ class CloudViewerModelTest {
         val noConnection = notice(OpenWhy.REFUSED, CloudWhy.NO_CONNECTION)!!
         assertEquals(NoticeAction.TRY_AGAIN, noConnection.action)
         val unnamed = notice(OpenWhy.REFUSED)!!
-        assertEquals("The bucket cannot be used now.", unnamed.text)
+        assertEquals("The cloud cannot be used now.", unnamed.text)
         assertEquals(NoticeAction.OPEN_BACKUP, unnamed.action)
     }
 
@@ -168,7 +168,7 @@ class CloudViewerModelTest {
 
     @Test
     fun anItemTheLastCheckFoundMissingIsSaidToBeMissingWithoutAsking() {
-        assertEquals("This file is not in the bucket any more.", CloudViewerModel.lostNotice().text)
+        assertEquals("This file is not in the cloud any more.", CloudViewerModel.lostNotice().text)
     }
 
     @Test
@@ -318,7 +318,7 @@ class CloudViewerModelTest {
 
     @Test
     fun anOlderCopyIsNamedByItsDayAndSize() {
-        assertEquals("Older copies in the bucket (2)", CloudInfo.olderTitle(2))
+        assertEquals("Older copies in the cloud (2)", CloudInfo.olderTitle(2))
         assertEquals("28 December 2026, 4.2 MB", CloudInfo.olderRow(entry(), utc, uk))
         assertEquals("27 December 2026, 4.2 MB", CloudInfo.olderRow(entry(at = 0), utc, uk))
         assertNotNull(CloudInfo.olderRow(entry(at = 0, taken = 0), utc, uk))
@@ -350,7 +350,7 @@ class CloudViewerModelTest {
             val f = facts(state)!!
             assertTrue("$state: could not be checked, so nothing is opened", f.lost && f.unchecked && !f.refused)
             val notice = CloudViewerModel.lostNotice(f.unchecked, f.refused)
-            assertEquals("Your bucket could not be checked for this file now. Try again on Wi-Fi.", notice.text)
+            assertEquals("Your cloud could not be checked for this file now. Try again on Wi-Fi.", notice.text)
             assertEquals("the notice can be acted on", NoticeAction.TRY_AGAIN, notice.action)
         }
         // The key, the consent, another backup: Wi-Fi does not help, the Back up page does.
@@ -358,13 +358,13 @@ class CloudViewerModelTest {
             val f = facts(LibraryState.Refused(why))!!
             assertTrue(f.lost && f.unchecked && f.refused)
             val notice = CloudViewerModel.lostNotice(f.unchecked, f.refused)
-            assertEquals("Your bucket cannot be read on this phone now. Open Back up to see why.", notice.text)
+            assertEquals("Your cloud cannot be read on this phone now. Open Back up to see why.", notice.text)
             assertEquals(NoticeAction.OPEN_BACKUP, notice.action)
         }
         val gone = facts(LibraryState.Ready(rows, checked, 0, fresh = true))!!
         assertTrue("the bucket's own list, read now with every object compared, does not name it", gone.lost && !gone.unchecked)
         val missing = CloudViewerModel.lostNotice(gone.unchecked, gone.refused)
-        assertEquals("This file is not in the bucket any more.", missing.text)
+        assertEquals("This file is not in the cloud any more.", missing.text)
         assertNull("nothing to try for a file that is gone", missing.action)
         // An id nobody vouches for (the Cloud library's own viewer) is gone as ever, whatever the state.
         assertSame(ViewerFacts.GONE, facts(LibraryState.Idle, expected = false))

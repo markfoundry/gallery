@@ -238,7 +238,7 @@ internal fun CloudSetupPage(initial: CloudConfig, onClose: () -> Unit, onDone: (
                             "Region", region, { region = it; problems = problems - CloudField.REGION }, problems[CloudField.REGION], !working, handles.getValue(CloudField.REGION),
                             onLeave = { leave(CloudField.REGION) }, supporting = CloudText.regionHint(provider, host),
                         )
-                        Field("Bucket", bucket, { bucket = it; problems = problems - CloudField.BUCKET }, problems[CloudField.BUCKET], !working, handles.getValue(CloudField.BUCKET), onLeave = { leave(CloudField.BUCKET) })
+                        Field(CloudText.BUCKET_FIELD, bucket, { bucket = it; problems = problems - CloudField.BUCKET }, problems[CloudField.BUCKET], !working, handles.getValue(CloudField.BUCKET), onLeave = { leave(CloudField.BUCKET) }, supporting = CloudText.BUCKET_FIELD_HELP)
                         // A password keyboard is the one that shows no suggestion strip and keeps nothing it learns: a key ID is not a word, and is the user's own.
                         Field(
                             CloudText.keyIdLabel(provider), keyId, { keyId = it; problems = problems - CloudField.KEY_ID }, problems[CloudField.KEY_ID], !working, handles.getValue(CloudField.KEY_ID),
@@ -252,7 +252,7 @@ internal fun CloudSetupPage(initial: CloudConfig, onClose: () -> Unit, onDone: (
                             trailing = { TextButton(onClick = { revealed = revealed.not() }) { Text(if (revealed) CloudText.HIDE_SECRET else CloudText.SHOW_SECRET) } },
                         )
                         Field(
-                            "Folder in the bucket (optional)", prefix, { prefix = it; problems = problems - CloudField.PREFIX }, problems[CloudField.PREFIX], !working, handles.getValue(CloudField.PREFIX),
+                            "Folder in your cloud (optional)", prefix, { prefix = it; problems = problems - CloudField.PREFIX }, problems[CloudField.PREFIX], !working, handles.getValue(CloudField.PREFIX),
                             onLeave = { leave(CloudField.PREFIX) }, supporting = "A name like phone. The backup goes in an empty folder only.",
                         )
                         Column(verticalArrangement = Arrangement.spacedBy(Spacing.s)) {

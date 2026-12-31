@@ -80,8 +80,8 @@ class RestoreTextTest {
         assertEquals("Stopped. Restored 34 of 120.", RestoreText.stopped(RestoreState(RestoreStatus.STOPPED, total = 120, restored = 34), uk))
         val refused = RestoreState(RestoreStatus.REFUSED, total = 120, restored = 34, refused = CloudWhy.NOT_ALLOWED)
         assertEquals("Stopped. " + CloudLibraryText.refusedTitle(CloudWhy.NOT_ALLOWED) + ". 86 left.", RestoreText.refused(CloudWhy.NOT_ALLOWED, refused, uk))
-        assertEquals("Stopped. The bucket cannot be used now. 86 left.", RestoreText.refused(null, refused, uk))
-        assertEquals("Stopped. This bucket's answers cannot be used to restore files. 86 left.", RestoreText.badAnswers(refused, uk))
+        assertEquals("Stopped. The cloud cannot be used now. 86 left.", RestoreText.refused(null, refused, uk))
+        assertEquals("Stopped. This cloud's answers cannot be used to restore files. 86 left.", RestoreText.badAnswers(refused, uk))
     }
 
     @Test
@@ -100,11 +100,11 @@ class RestoreTextTest {
             failed = mapOf(RestoreWhy.NOT_WRITTEN to 1, RestoreWhy.DAMAGED to 2, RestoreWhy.MISSING to 1),
         )
         assertEquals(
-            "Restored 110, 6 already on this phone. 4 could not be restored: 2 are damaged in the bucket, 1 is missing, 1 could not be written.",
+            "Restored 110, 6 already on this phone. 4 could not be restored: 2 are damaged in the cloud, 1 is missing, 1 could not be written.",
             RestoreText.done(state, uk),
         )
         assertEquals("Restored 118. 2 could not be restored: 2 are missing.", RestoreText.done(RestoreState(RestoreStatus.DONE, total = 120, restored = 118, failed = mapOf(RestoreWhy.MISSING to 2)), uk))
-        assertEquals("1 is damaged in the bucket", RestoreText.reasons(mapOf(RestoreWhy.DAMAGED to 1, RestoreWhy.MISSING to 0), uk))
+        assertEquals("1 is damaged in the cloud", RestoreText.reasons(mapOf(RestoreWhy.DAMAGED to 1, RestoreWhy.MISSING to 0), uk))
         assertEquals("", RestoreText.reasons(emptyMap(), uk))
     }
 

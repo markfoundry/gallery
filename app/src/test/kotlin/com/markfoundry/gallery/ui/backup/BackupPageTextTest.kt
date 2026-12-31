@@ -19,7 +19,7 @@ class BackupPageTextTest {
 
     @Test
     fun backUpNowIsOffWhileARestoreFromTheBucketGoesAndSaysWhy() {
-        assertEquals("Restoring from the bucket. Back up when it ends.", BackupPageText.RESTORING)
+        assertEquals("Restoring from the cloud. Back up when it ends.", BackupPageText.RESTORING)
         // Going is queued or running: a backup then would find the restore holding the flag and do nothing.
         assertTrue(BackupPageText.restoring(RestoreState(RestoreStatus.GOING, total = 3)))
         for (status in RestoreStatus.entries - RestoreStatus.GOING) assertFalse(status.name, BackupPageText.restoring(RestoreState(status, total = 3)))
@@ -55,9 +55,9 @@ class BackupPageTextTest {
         assertEquals("Encrypted on this phone, then sent on an unmetered network", BackupPageText.cloudDestination(true, true, false))
         assertEquals("Waiting for an unmetered network and the charger", BackupPageText.cloudQueued(true))
         assertEquals("Waiting for an unmetered network", BackupPageText.cloudQueued(false))
-        assertEquals("Could not reach the bucket. Trying again in about 4 minutes.", BackupPageText.cloudRetry(retryAtMs = 1_000_000 + 4 * 60_000, nowMs = 1_000_000))
-        assertEquals("a part of a minute is a minute", "Could not reach the bucket. Trying again in about a minute.", BackupPageText.cloudRetry(1_000_000 + 20_000, 1_000_000))
-        assertEquals("part of a minute rounds up, so 'about 1 minute' is never said of 90 seconds", "Could not reach the bucket. Trying again in about 2 minutes.", BackupPageText.cloudRetry(1_000_000 + 90_000, 1_000_000))
+        assertEquals("Could not reach the cloud. Trying again in about 4 minutes.", BackupPageText.cloudRetry(retryAtMs = 1_000_000 + 4 * 60_000, nowMs = 1_000_000))
+        assertEquals("a part of a minute is a minute", "Could not reach the cloud. Trying again in about a minute.", BackupPageText.cloudRetry(1_000_000 + 20_000, 1_000_000))
+        assertEquals("part of a minute rounds up, so 'about 1 minute' is never said of 90 seconds", "Could not reach the cloud. Trying again in about 2 minutes.", BackupPageText.cloudRetry(1_000_000 + 90_000, 1_000_000))
         assertEquals("a wait that is over only waits for the network now", null, BackupPageText.cloudRetry(1_000_000, 1_000_000))
         assertEquals(null, BackupPageText.cloudRetry(0, 1_000_000))
     }
@@ -72,7 +72,7 @@ class BackupPageTextTest {
         assertNull(BackupPageText.cloudStartsAgain(now - 5, now))
         assertNull("no time waits", BackupPageText.cloudStartsAgain(0, now))
         // The line of queued work: the bucket's retry first, then a time, then what it waits for.
-        assertEquals("Could not reach the bucket. Trying again in about 2 minutes.", BackupPageText.cloudQueuedLine(now + 90_000, now + 20_000, now, true))
+        assertEquals("Could not reach the cloud. Trying again in about 2 minutes.", BackupPageText.cloudQueuedLine(now + 90_000, now + 20_000, now, true))
         assertEquals("Starting again in about a minute.", BackupPageText.cloudQueuedLine(0, now + 20_000, now, true))
         assertEquals("Starting again in about a minute.", BackupPageText.cloudQueuedLine(now - 1, now + 20_000, now, false))
         assertEquals("only now does it wait for the network and the charger", "Waiting for an unmetered network and the charger", BackupPageText.cloudQueuedLine(0, now - 1, now, true))
@@ -181,8 +181,8 @@ class BackupPageTextTest {
         assertEquals("", BackupPageText.tooBig(0))
         assertEquals("1 file is too big for this drive", BackupPageText.tooBig(1))
         assertEquals("1,204 files are too big for this drive", BackupPageText.tooBig(1_204, java.util.Locale.US))
-        assertEquals("1 file is too big for a bucket", BackupPageText.tooBig(1, cloud = true))
-        assertEquals("1,204 files are too big for a bucket", BackupPageText.tooBig(1_204, java.util.Locale.US, cloud = true))
+        assertEquals("1 file is too big for the cloud", BackupPageText.tooBig(1, cloud = true))
+        assertEquals("1,204 files are too big for the cloud", BackupPageText.tooBig(1_204, java.util.Locale.US, cloud = true))
     }
 
     @Test
@@ -208,7 +208,7 @@ class BackupPageTextTest {
         assertTrue("the footer for a drive or no destination is on the page", at > 0)
         val branch = code.substring(at, code.indexOf("},", at))
         val footer = Regex("\"([^\"]*)\"").findAll(branch).joinToString("") { it.groupValues[1] }
-        assertTrue("the page offers the cloud, so the copies may go to a bucket: $footer", "folder, drive or bucket you choose" in footer)
+        assertTrue("the page offers the cloud, so the copies may go to a bucket: $footer", "folder, drive or cloud you choose" in footer)
         assertFalse("not the old claim that only a folder or drive is used", "only to the folder or drive" in footer)
         assertTrue("Free up space works with a drive backup only: $footer", "separate step for drive backups" in footer)
         assertTrue(footer, "moves them to Trash first" in footer && "Neither backup deletes anything from the phone" in footer)
