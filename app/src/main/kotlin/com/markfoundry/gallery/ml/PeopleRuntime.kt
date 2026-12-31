@@ -5,7 +5,13 @@ import android.content.pm.ApplicationInfo
 import android.database.sqlite.SQLiteDatabase
 import com.markfoundry.gallery.log.Log
 import com.markfoundry.gallery.perf.Pacing
+import com.markfoundry.gallery.perf.Perf
 import java.io.File
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 /**
  * People's objects for this process, wired once. Everything lives in `noBackupFilesDir/people/` (never
@@ -27,7 +33,28 @@ class PeopleRuntime private constructor(private val app: Context) {
         enabled = { prefs.value.enabled && models.status() == ModelStatus.READY },
         openStore = ::openStore,
         log = { Log.w(TAG, it) },
+        onLoaded = ::releaseWhenIdle,
     )
+
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+
+    init {
+        // Memory short, or the app left the screen: the faces go from memory now. Off the trimming thread: the engine's lock may be held.
+        Perf.onShortage { scope.launch { engine.release() } }
+    }
+
+    /**
+     * What a pass or a library change loaded with no screen showing would otherwise stay for the life of the process (no trim
+     * comes for an app that is already in the background): it goes once nothing used it for [IDLE_MS]. Never under a screen
+     * that is showing, which would only load it again.
+     */
+    private fun releaseWhenIdle() {
+        scope.launch {
+            do {
+                delay(IDLE_MS)
+            } while (Perf.appVisible || !engine.release(IDLE_MS))
+        }
+    }
 
     private val eraser = FaceDataEraser(
         prefs, engine, keys,
@@ -98,6 +125,7 @@ class PeopleRuntime private constructor(private val app: Context) {
 
     companion object {
         private const val TAG = "People"
+        private const val IDLE_MS = 60_000L
         private const val DEBUG_MODELS = "com.markfoundry.gallery.ml.DebugFaceModels"
 
         @Suppress("StaticFieldLeak") // holds the application context only, never an Activity

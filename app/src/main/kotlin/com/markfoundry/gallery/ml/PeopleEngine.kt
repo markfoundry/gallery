@@ -25,7 +25,8 @@ class UndoToken internal constructor(internal val undo: Undo, internal val epoch
  * refused, so a worker still finishing a photo cannot recreate the database.
  *
  * [clock] times the grace ([ForgetGuard]); [log] gets one line when a pass starts or stops holding
- * back photos it would have forgotten (counts only, never a name or an id).
+ * back photos it would have forgotten (counts only, never a name or an id). [onLoaded] is told each time the
+ * store was loaded into memory, so the owner can [release] it again when it is not used.
  */
 class PeopleEngine(
     private val enabled: () -> Boolean,
@@ -33,6 +34,7 @@ class PeopleEngine(
     val config: ClusterConfig = ClusterConfig(),
     private val clock: () -> Long = System::currentTimeMillis,
     private val log: (String) -> Unit = {},
+    private val onLoaded: () -> Unit = {},
 ) {
     private val lock = Any()
     private var store: FaceStore? = null
@@ -41,6 +43,7 @@ class PeopleEngine(
     private var missing: Map<Long, Long> = emptyMap()
     private var volumes: Set<String> = emptySet()
     private var lastHold: Pair<HoldReason, Int>? = null
+    private var lastUsedMs = 0L
 
     @Volatile
     var epoch: Long = 0
@@ -268,10 +271,35 @@ class PeopleEngine(
         changed()
     }
 
+    // ---- Memory ----
+
+    /**
+     * Lets go of what [state] loaded: the grouping (every face's vector and six maps, 15 to 25 MB of heap at 15,000 photos, held
+     * for the life of the process before) and the open store. Everything in it is in the store after each write, so the next
+     * read or write loads it again, the same. Only when nothing used it for [idleMs] (0: now, memory is short). True when
+     * nothing is held afterwards.
+     */
+    fun release(idleMs: Long = 0): Boolean = synchronized(lock) {
+        if (clusterer == null) return true
+        if (clock() - lastUsedMs < idleMs) return false
+        try {
+            store?.close()
+        } catch (_: Exception) {
+            // A store that will not close is dropped all the same: the next use opens a new one.
+        }
+        store = null
+        clusterer = null
+        markers = HashMap()
+        missing = emptyMap()
+        volumes = emptySet()
+        true
+    }
+
     // ---- Internals ----
 
     private fun state(): Clusterer? {
         if (!enabled()) return null
+        lastUsedMs = clock()
         clusterer?.let { return it }
         val s = openStore()
         val c = Clusterer(config)
@@ -286,6 +314,7 @@ class PeopleEngine(
         markers = HashMap(loaded.markers)
         missing = s.missingSince
         volumes = s.knownVolumes
+        onLoaded()
         return c
     }
 
