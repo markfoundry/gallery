@@ -15,8 +15,17 @@ internal object LedgerSql {
                     dest TEXT NOT NULL, at INTEGER NOT NULL, $SHA TEXT, $TAG TEXT, PRIMARY KEY (target, key)
                 )"""
 
-    /** From schema 2: the two columns added, every row from before left as it is. */
-    val ADD_UPLOAD_COLUMNS = listOf("ALTER TABLE copied ADD COLUMN $SHA TEXT", "ALTER TABLE copied ADD COLUMN $TAG TEXT")
+    /** The names of the table's columns as it is now: the second field of each row of this answer. */
+    const val COPIED_COLUMNS = "PRAGMA table_info(copied)"
+
+    /**
+     * From schema 2: the two columns, each added only when [existing] (the table's column names now, [COPIED_COLUMNS]) does not
+     * have it, every row left as it is. A database that an older build opened in between is back at schema 2 with the columns
+     * still there: adding one again would fail ("duplicate column name") and the ledger would never open. Safe to run any
+     * number of times, also under a later schema.
+     */
+    fun addUploadColumns(existing: Set<String>): List<String> =
+        listOf(SHA, TAG).filter { it !in existing }.map { "ALTER TABLE copied ADD COLUMN $it TEXT" }
 
     const val SELECT_COPIED = "SELECT key, size, modified, dest, at, $SHA, $TAG FROM copied WHERE target = ?"
 }

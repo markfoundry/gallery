@@ -27,11 +27,45 @@ class LedgerSqlTest {
 
     private fun run(db: File, script: String) = assertEquals(0, Sqlite3Cli.run(script, db.path).first)
 
+    private fun columns(db: File): Set<String> {
+        val (code, arrays) = Sqlite3Cli.run(".mode json\n${LedgerSql.COPIED_COLUMNS};\n.print @@\n", db.path)
+        assertEquals(0, code)
+        return (0 until arrays[0].length()).mapTo(HashSet()) { arrays[0].getJSONObject(it).getString("name") }
+    }
+
+    /** The step from schema 2 as the ledger runs it: the table's columns read, then only the missing ones added. */
+    private fun upgrade(db: File) {
+        val steps = LedgerSql.addUploadColumns(columns(db))
+        if (steps.isNotEmpty()) run(db, steps.joinToString(";\n", postfix = ";"))
+    }
+
+    @Test
+    fun theUpgradeRunsAgainOverADatabaseAnOlderBuildOpenedInBetween() {
+        val db = File(tmp.root, "ledger.db")
+        run(db, "$before\nINSERT INTO copied VALUES ('t', 'k1', 10, 20, 'o/aa', 30);")
+        upgrade(db)
+        run(db, "INSERT OR REPLACE INTO copied (target, key, size, modified, dest, at, ${LedgerSql.SHA}, ${LedgerSql.TAG}) VALUES ('t', 'k2', 11, 21, 'o/bb', 31, 'abc', 'etag');")
+        // An older build set the schema back to 2 and left the columns; the upgrade runs again, and once more for good measure.
+        assertEquals(emptyList<String>(), LedgerSql.addUploadColumns(columns(db)))
+        upgrade(db)
+        upgrade(db)
+        assertEquals(setOf("k1", "k2"), rows(db).map { it.getString("key") }.toSet())
+        assertEquals("abc", rows(db).first { it.getString("key") == "k2" }.getString(LedgerSql.SHA))
+        // Adding a column that is there is what would have failed: the database then never opened.
+        assertTrue(Sqlite3Cli.run("ALTER TABLE copied ADD COLUMN ${LedgerSql.SHA} TEXT;", db.path).first != 0)
+        // Half done (one column there) is finished, not started over.
+        val half = File(tmp.root, "half.db")
+        run(half, "$before\nALTER TABLE copied ADD COLUMN ${LedgerSql.SHA} TEXT;")
+        assertEquals(listOf("ALTER TABLE copied ADD COLUMN ${LedgerSql.TAG} TEXT"), LedgerSql.addUploadColumns(columns(half)))
+        upgrade(half)
+        assertTrue(columns(half).containsAll(listOf(LedgerSql.SHA, LedgerSql.TAG)))
+    }
+
     @Test
     fun aRowFromBeforeStillReadsAfterTheUpgradeWithNoHashAndNoTag() {
         val db = File(tmp.root, "ledger.db")
         run(db, "$before\nINSERT INTO copied VALUES ('t', 'k1', 10, 20, 'o/aa', 30);")
-        run(db, LedgerSql.ADD_UPLOAD_COLUMNS.joinToString(";\n", postfix = ";"))
+        upgrade(db)
         val row = rows(db).single()
         assertEquals("k1", row.getString("key"))
         assertEquals(10, row.getLong("size"))

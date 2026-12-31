@@ -70,7 +70,15 @@ class SqliteBackupLedger(context: Context) : BackupLedger {
                 createFinish(db)
             }
             // The rows from before keep no hash and no tag (NULL): nothing is worked out for them afterwards.
-            if (oldVersion < 3) LedgerSql.ADD_UPLOAD_COLUMNS.forEach(db::execSQL)
+            // Only the columns that are not there: after a downgrade and an upgrade again they still are.
+            if (oldVersion < 3) LedgerSql.addUploadColumns(columnsOfCopied(db)).forEach(db::execSQL)
+        }
+
+        private fun columnsOfCopied(db: SQLiteDatabase): Set<String> = db.rawQuery(LedgerSql.COPIED_COLUMNS, null).use { c ->
+            val name = c.getColumnIndexOrThrow("name")
+            val out = HashSet<String>()
+            while (c.moveToNext()) out += c.getString(name)
+            out
         }
 
         override fun onDowngrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) = Unit
