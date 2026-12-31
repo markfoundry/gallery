@@ -193,6 +193,19 @@ class MobileDataTest {
     }
 
     @Test
+    fun aFileTheBucketAlreadyHeldMovesTheBarAndIsNotCountedAgainstTheDay() {
+        val counted = ArrayList<Long>()
+        val meter = MobileMeter(onWifi = { false }, add = { counted += it }, clock = { 0L }, everyMs = 1_000, everyBytes = 1_000)
+        fun at(done: Long, skipped: Long) = com.markfoundry.sealedbucket.backup.BackupProgress(1, 3, done, 300_000_000, "", skipped)
+        // A 100 MB video the bucket holds already (nothing sent), then 40 MB of a new one, then a second copy of 60 MB skipped.
+        meter.seen(at(100_000_000, 100_000_000))
+        meter.seen(at(140_000_000, 100_000_000))
+        meter.seen(at(200_000_000, 160_000_000))
+        meter.close()
+        assertEquals("only the 40 MB that were sent", 40_000_000L, counted.sum())
+    }
+
+    @Test
     fun theMeterCountsWhatASecondTryOfAFileSendsAgain() {
         val counted = ArrayList<Long>()
         val meter = MobileMeter(onWifi = { false }, add = { counted += it }, clock = { 0L }, everyMs = 1_000, everyBytes = 1_000)

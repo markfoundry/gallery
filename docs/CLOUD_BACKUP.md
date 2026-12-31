@@ -1597,9 +1597,9 @@ metered, validated and roaming.
 - **What is sent.** The same encrypted objects to the same bucket through the same engine, target and ledger as every run: a mobile run
   only narrows the list of files it is given. Its log lines hold counts and one-word reasons.
 
-**Not counted against the limit:** what a run adds besides the files themselves (thumbnails, the index, metadata), bytes of a file the
-bucket turned out to hold already are counted although they were not sent, and "Back up selected" on mobile data, which asks with its own
-size each time. A file with no camera date whose copy also has a new last change (a screenshot copied today) cannot be told from a new
+**Not counted against the limit:** what a run adds besides the files themselves (thumbnails, the index, metadata), a file the bucket
+turned out to hold already (nothing is sent for it: the progress says its bytes apart, `BackupProgress.bytesSkipped`, and the meter leaves
+them out, 13.19), and "Back up selected" on mobile data, which asks with its own size each time. A file with no camera date whose copy also has a new last change (a screenshot copied today) cannot be told from a new
 one and reads as new; the limit a day bounds what that can cost.
 
 The work and its rules are in docs/BACKUP_UNATTENDED.md section 13.
@@ -1646,7 +1646,7 @@ phone's own steps, what Stop using forgets, and what leaves this phone. A row sa
 Not done here: the notification "Backup paused" that stays while a later run copies files (stability review, area B, finding 2) needs the
 worker to clear it, which is not a change of the page. The notification channel is still named "Back up photos".
 
-### 13.19 Robustness: the restore's step log, a part that stands still
+### 13.19 Robustness: the restore's step log, a part that stands still, skipped files and the limit a day
 
 **A restore no longer writes its whole queue at every step.** Before, each step of each item (the hidden row, each synced count, the publish,
 the ledger row) wrote the whole list again: about 2.3 MB a save for 15,000 items, 139 GB over the restore in the test that counts it. Now
@@ -1691,6 +1691,13 @@ whole; a server that reads slowly: never cut), `ParallelUploadsTest.aPartThatSto
 (the real engine: the part is sent again, the run ends complete, the index names every file). Not proved here: the same on a phone's own
 network stack with a real dead path (the code relies on `HttpURLConnection.disconnect()` from another thread ending a blocked write, as
 `cancelAll` already does for a restore).
+
+**A file the bucket already holds no longer counts against the limit a day.** The run's progress adds a skipped file's size to `bytesDone`
+(the bar moves as for a copied one), and the mobile meter counted every rise of it, so a phone full of files the bucket held used up the
+day's limit while sending nothing. `BackupProgress` now also says `bytesSkipped` (the part of `bytesDone` that was not sent; 0 by default,
+so nothing else that makes or reads a progress changes), and `MobileMeter.seen(progress)` counts `bytesDone - bytesSkipped`. The bar, the
+notification and the log line are as they were. Kotlin only: the Swift and JS packages have no run progress. Tests: `DuplicatesTest` (the
+engine's own progress in a run of twins and in a run that sends nothing), `MobileDataTest`, `MobileWiringTest`.
 
 ## 14. Delete from cloud: what is built, and the order of the rest
 

@@ -416,7 +416,7 @@ internal class BackupRun(private val app: Context, private val host: BackupHost)
                 BackupControl(
                     stop = stop,
                     progress = { p ->
-                        meter?.seen(p.bytesDone)
+                        meter?.seen(p)
                         // The notification and the page follow the run at the same pace, once a second at most.
                         if (updates.due()) {
                             host.progress(p, shown)

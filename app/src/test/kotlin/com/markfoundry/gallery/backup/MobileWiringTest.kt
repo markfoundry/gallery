@@ -142,7 +142,7 @@ class MobileWiringTest {
         assertTrue(run.contains("val sources = if (mobile) MobileRun.taken(app, covered, items, targetId) ?: return RunNext.DONE else covered"))
         assertTrue("decided before the bucket is asked anything", run.indexOf("MobileRun.taken(app, covered, items, targetId)") < run.indexOf("CloudSession.target(app, stop)"))
         assertTrue(run.contains("val meter = if (mobile) MobileRun.meter(app) else null"))
-        assertTrue("every progress report is counted, not one a second", run.indexOf("meter?.seen(p.bytesDone)") in 0 until run.indexOf("if (updates.due()) {"))
+        assertTrue("every progress report is counted, not one a second", run.indexOf("meter?.seen(p)") in 0 until run.indexOf("if (updates.due()) {"))
         assertTrue(run.indexOf("meter?.close()") > run.indexOf("engine.run("))
         assertTrue("the list the run reads before it sends is counted too", run.contains("listRead = { meter?.read(it) },"))
         assertTrue("it says nothing of the library", run.contains("val wholePlan = picked == null && !mobile"))

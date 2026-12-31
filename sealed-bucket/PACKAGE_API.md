@@ -11,19 +11,20 @@ designed from facts. It is not that design.
   override is listed where it is the package's). A constructor row is one a host can call; a property row of a class with a
   constructor list is one of its `val`/`var` parameters, and a property row shows its type only. A string in a signature reads `"..."`.
 
-1359 declarations a host may call (1332 in `kotlin/core`, 27 in `kotlin/transport-jdk`); 479 held back.
+1360 declarations a host may call (1333 in `kotlin/core`, 27 in `kotlin/transport-jdk`); 479 held back.
 
 ## What a host may call
 
 | file | declaration | kind | signature, or a property's type |
 |---|---|---|---|
 | `kotlin/core/com/markfoundry/sealedbucket/backup/BackupEngine.kt` | `BackupProgress` | data class | `class BackupProgress(...)` |
-| `kotlin/core/com/markfoundry/sealedbucket/backup/BackupEngine.kt` | `BackupProgress()` | constructor | `BackupProgress(val done: Int, val total: Int, val bytesDone: Long, val bytesTotal: Long, val current: String)` |
+| `kotlin/core/com/markfoundry/sealedbucket/backup/BackupEngine.kt` | `BackupProgress()` | constructor | `BackupProgress(val done: Int, val total: Int, val bytesDone: Long, val bytesTotal: Long, val current: String, val bytesSkipped: Long = 0)` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/BackupEngine.kt` | `BackupProgress.done` | val | `Int` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/BackupEngine.kt` | `BackupProgress.total` | val | `Int` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/BackupEngine.kt` | `BackupProgress.bytesDone` | val | `Long` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/BackupEngine.kt` | `BackupProgress.bytesTotal` | val | `Long` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/BackupEngine.kt` | `BackupProgress.current` | val | `String` |
+| `kotlin/core/com/markfoundry/sealedbucket/backup/BackupEngine.kt` | `BackupProgress.bytesSkipped` | val | `Long` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/BackupEngine.kt` | `BackupControl` | class | `class BackupControl(...)` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/BackupEngine.kt` | `BackupControl()` | constructor | `BackupControl(val stop: () -> Boolean = { false }, val progress: (BackupProgress) -> Unit = {}, val hold: () -> Boolean = { false }, val between: () -> Boole...` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/BackupEngine.kt` | `BackupControl.stop` | val | `() -> Boolean` |
