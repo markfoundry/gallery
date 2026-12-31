@@ -247,7 +247,7 @@ object CloudSession {
      */
     internal fun repository(config: () -> CloudConfig, keep: File, cache: File, wrap: SecretWrap, doors: (BucketConsent) -> BucketDoors = ::doors): Repository {
         val consent = BucketConsent { host, bucket -> config().consents(host, bucket) }
-        return Repository(Host(keep, cache, wrap, doors(consent), consent, AppLog)) { destinationOf(config()) }
+        return Repository(Host(keep, cache, wrap, doors(consent), consent, AppLog, android.os.SystemClock::elapsedRealtime)) { destinationOf(config()) }
     }
 
     /** The repository of the destination this phone saves: its no-backup folder, its cache folder and the Keystore key the secrets are sealed with. */
@@ -274,6 +274,6 @@ object CloudSession {
      */
     fun setup(context: Context, consent: BucketConsent): BucketSetup {
         val app = context.applicationContext
-        return BucketSetup(Host(app.noBackupFilesDir, app.cacheDir, KeystoreDeviceKey(CloudStores.KEY_ALIAS), doors(consent), consent, AppLog))
+        return BucketSetup(Host(app.noBackupFilesDir, app.cacheDir, KeystoreDeviceKey(CloudStores.KEY_ALIAS), doors(consent), consent, AppLog, android.os.SystemClock::elapsedRealtime))
     }
 }

@@ -195,6 +195,7 @@ class LedgerSqlTest {
         // by the ledger's own classes alone (and by the package's backup run, which leaves those files out).
         val asking = com.markfoundry.gallery.SourceScan.files().filter { Regex("""\b[lL]edger\.removed\(|SELECT_REMOVED""").containsMatchIn(com.markfoundry.gallery.SourceScan.code(it.second)) }.map { it.first }
         // The engine settles them, and LedgerFacts (BackupTarget.kt) hands them to the planner, which leaves such a file out: neither counts one as backed up.
-        assertEquals(listOf("backup/BackupEngine.kt", "backup/BackupTarget.kt", "backup/LedgerOnUse.kt", "backup/LedgerSql.kt", "backup/SqliteBackupLedger.kt"), asking.sorted())
+        // The writer of deletions (cloud/Removals.kt) reads one to mark it for "Back up again": it counts nothing as backed up either.
+        assertEquals(listOf("backup/BackupEngine.kt", "backup/BackupTarget.kt", "backup/LedgerOnUse.kt", "backup/LedgerSql.kt", "backup/SqliteBackupLedger.kt", "backup/cloud/Removals.kt"), asking.sorted())
     }
 }

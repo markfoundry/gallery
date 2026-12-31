@@ -264,7 +264,7 @@ class Repository internal constructor(
 
     /** A client of [to] over a new door of its own, so a cancel closes only its connections; null when the host may not reach [to]. */
     private fun client(to: Destination, access: () -> BucketCredentials, stop: () -> Boolean, maxTries: Int = 5): S3Client? =
-        host.doors.open(to, access)?.let { S3Client(it, to.prefix, stop, maxTries = maxTries, log = host.log) }
+        host.doors.open(to, access)?.let { S3Client(it, to.prefix, stop, maxTries = maxTries, log = host.log, clock = BucketClock(host.elapsedMs)) }
 
     // The read-only session of the screens and the restore: not host API ([library] and [restore] open it), held back for the package's tests.
 
@@ -326,7 +326,7 @@ class Repository internal constructor(
             saved.master.fill(0) // CloudKeys holds its own copy
             val stamp = keys.stamp(to.targetId)
             val reader = CloudReader(
-                makeClient = { stop, tries -> S3Client(first.getAndSet(null) ?: checkNotNull(host.doors.open(to) { access }), to.prefix, stop, maxTries = tries, log = host.log) },
+                makeClient = { stop, tries -> S3Client(first.getAndSet(null) ?: checkNotNull(host.doors.open(to) { access }), to.prefix, stop, maxTries = tries, log = host.log, clock = BucketClock(host.elapsedMs)) },
                 keys = keys, code = saved.code, stamp = stamp, targetId = to.targetId, link = link,
                 lostIds = CloudState(File(host.keep, RepoFiles.STATE), stamp).lostIds(),
                 log = host.log,
