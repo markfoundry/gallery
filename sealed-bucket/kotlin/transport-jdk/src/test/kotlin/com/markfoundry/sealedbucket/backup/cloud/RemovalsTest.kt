@@ -850,6 +850,49 @@ class RemovalsTest {
     }
 
     @Test
+    fun anOriginalWrittenAfterTheDeletionIsKeptWithItsOldThumbnail() {
+        for (mode in Versioning.entries) {
+            val w = World(mode)
+            val ids = w.backup(2)
+            w.pass(HOUR)
+            w.delete(ids, hold = 0)
+            // An upload of the same file whose entry never reached the list: only the original is new.
+            w.pass(HOUR)
+            w.rig.s3().put("o/${ids[0]}", w.rig.objectBytes("o/${ids[0]}"))
+            w.pass(3 * DAY)
+            val purge = w.purged()
+            assertEquals("$mode", listOf(ids[1]), purge.erased)
+            assertEquals("$mode", setOf(ids[0]), purge.kept.keys)
+            assertTrue("$mode: nothing of it goes, the thumbnail neither", w.both(ids[0]))
+        }
+    }
+
+    @Test
+    fun aPurgeOfManyIdsListsTheVersionsWholeAndErasesTheSame() {
+        for (mode in Versioning.entries) {
+            val w = World(mode)
+            val ids = w.backup(54)
+            val chosen = ids.take(52)
+            w.pass(HOUR)
+            w.delete(chosen + ids[53], hold = 0)
+            // One of them is written again after the deletion: the listing made at the start must not be the last word on it.
+            w.pass(HOUR)
+            w.rig.s3().put("t/${ids[53]}", w.rig.sealThumb(ids[53], byteArrayOf(3)))
+            w.pass(3 * DAY)
+            val from = w.server.requests.size
+            val purge = w.purged()
+            assertEquals("$mode", chosen.sorted(), purge.erased.sorted())
+            assertEquals("$mode", setOf(ids[53]), purge.kept.keys)
+            assertTrue("$mode", chosen.all(w::neither))
+            assertTrue("$mode", w.both(ids[52]) && w.both(ids[53]))
+            val names = chosen.flatMap { listOf("o/$it", "t/$it") }
+            assertEquals("$mode", names.sorted(), w.server.requests("DELETE").map { it.key }.sorted())
+            val listings = w.server.requests.drop(from).count { it.method == "GET" && it.has("versions") }
+            if (mode != Versioning.NOT_IMPLEMENTED) assertTrue("$mode: two listings of everything and two looks an id, not four ($listings)", listings <= 2 * 53 + 4)
+        }
+    }
+
+    @Test
     fun aThumbnailWrittenBetweenItsEraseAndTheOriginalsKeepsTheOriginal() {
         for (mode in Versioning.entries) {
             val w = World(mode)
