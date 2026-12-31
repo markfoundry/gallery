@@ -7,13 +7,11 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.DataObject
+import androidx.compose.material.icons.outlined.Memory
 import androidx.compose.material.icons.outlined.Storage
 import androidx.compose.material.icons.outlined.TextFields
 import androidx.compose.material3.Button
@@ -24,8 +22,8 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -56,7 +54,6 @@ import com.markfoundry.gallery.perf.rememberScanCondition
 import com.markfoundry.gallery.perf.rememberScanHeldBack
 import com.markfoundry.gallery.perf.rememberScanStatusLine
 import com.markfoundry.gallery.settings.AppSettings
-import com.markfoundry.gallery.ui.components.IconWell
 import com.markfoundry.gallery.ui.components.dot.AlertDialog
 import com.markfoundry.gallery.ui.components.dot.FilledTonalButton
 import com.markfoundry.gallery.ui.components.dot.LinearProgressIndicator
@@ -119,17 +116,10 @@ fun LiveTextSync(settings: AppSettings, ui: LiveTextUi) {
 @Composable
 fun LiveTextAboutCard(ctx: PageContext, shape: Shape, flash: Boolean) {
     val photos = ctx.smartLibrary?.let { lib -> lib.items.count { !it.isVideo && it.mime.startsWith("image/") } } ?: 0
-    RowSurface(shape, highlight = flash) {
-        Row(Modifier.padding(Spacing.m), horizontalArrangement = Arrangement.spacedBy(Spacing.sm)) {
-            IconWell(Icons.Outlined.TextFields)
-            Column(verticalArrangement = Arrangement.spacedBy(Spacing.s)) {
-                Text("Copy and search the text in photos", style = MaterialTheme.typography.titleMedium)
-                for (line in listOf(LiveTextText.about(photos), LiveTextText.LIMITS, LiveTextText.PRIVACY, LiveTextText.STORED)) {
-                    Text(line, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-            }
-        }
-    }
+    FeatureAboutCard(
+        Icons.Outlined.TextFields, "Copy and search the text in photos", LiveTextText.LEAD,
+        more = listOf(LiveTextText.about(photos), LiveTextText.LIMITS, LiveTextText.PRIVACY, LiveTextText.STORED), shape = shape, flash = flash,
+    )
 }
 
 /**
@@ -144,7 +134,7 @@ fun LiveTextModelRow(ctx: PageContext, shape: Shape, flash: Boolean) {
     val ui by rememberModelUi(model)
     val sizes by rememberModelSizes(model, ui)
     RowSurface(shape, highlight = flash) {
-        RowContent("Model files", ModelsText.stateLine(ui, model, sizes.onDisk, locale, sizes.partial), icon = Icons.Outlined.DataObject, alignTop = true)
+        RowContent("Model files", ModelsText.stateLine(ui, model, sizes.onDisk, locale, sizes.partial), icon = Icons.Outlined.Memory, alignTop = true)
         ModelProgress(ui, model)
         ModelActions(model, ui, downloads, sizes.partial)
     }
@@ -223,7 +213,11 @@ fun LiveTextIndexRow(ctx: PageContext, shape: Shape, flash: Boolean) {
                 TextAction.PAUSE -> OutlinedButton(onClick = { scope.launch(Dispatchers.IO) { LiveTextScheduler.pause(context) } }) { Text(dotCase("Pause")) }
                 TextAction.NONE -> Unit
             }
-            if (ui.index.bytes > 0) TextButton(onClick = { confirmDelete = true }) { Text(dotCase("Delete the text index")) }
+            if (ui.index.bytes > 0) {
+                TextButton(onClick = { confirmDelete = true }, colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error)) {
+                    Text(dotCase("Delete the text index"))
+                }
+            }
         }
     }
     if (confirmDelete) {

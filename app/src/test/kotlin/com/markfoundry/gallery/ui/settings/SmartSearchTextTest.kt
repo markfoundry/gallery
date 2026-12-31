@@ -105,11 +105,20 @@ class SmartSearchTextTest {
         assertEquals("Download (about 150 MB)", SmartSearchText.DOWNLOAD)
         assertEquals("Not on this phone", SmartSearchText.modelState(none))
         val line = SmartSearchText.modelsLine(none, 0, Locale.US)
-        // The folder path says which files it needs: all five, by name.
+        // The row's line is short and has no file name in it (five raw names broke mid-word beside the state).
+        assertEquals("About 150 MB. Download them, or add them from a folder", line)
+        // The folder path still says which files it needs: all five, by name, behind "Files a folder needs".
+        assertEquals("Files a folder needs", SmartSearchText.FOLDER_LINK)
+        assertEquals("To add the model files yourself, pick a folder that has all 5 of these files.", SmartSearchText.FOLDER_INTRO)
         assertEquals(
-            "Download the model files (about 150 MB), or pick a folder that has all 5 of these: vision_model_quantized.onnx, text_model_quantized.onnx, vocab.json, merges.txt, preprocessor_config.json",
-            line,
+            "all 5 of these: vision_model_quantized.onnx, text_model_quantized.onnx, vocab.json, merges.txt, preprocessor_config.json",
+            SmartSearchText.FOLDER_FILES,
         )
+        val page = java.io.File("src/main/kotlin/com/markfoundry/gallery/ui/settings/SmartSearchPage.kt").readText()
+        assertTrue("the sheet lists every file by name", page.contains("for (file in SmartModelFiles.ALL) Text(file.name"))
+        // A file that is still missing after a folder was picked is named in the line, as before.
+        val missing = SmartSearchText.modelsLine(SmartModelState(ModelPhase.NOT_INSTALLED, missing = listOf("vocab.json")), 0, Locale.US)
+        assertEquals("Still needed: vocab.json", missing)
     }
 
     @Test
