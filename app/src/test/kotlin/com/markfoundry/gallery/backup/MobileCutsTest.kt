@@ -11,6 +11,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
+import com.markfoundry.sealedbucket.backup.LedgerFacts
 
 /** What a mobile run remembers of a slice Android cut: the file is left to Wi-Fi, and a slice that copied nothing holds the next mobile run. */
 class MobileCutsTest {
@@ -63,9 +64,9 @@ class MobileCutsTest {
         val cloud = CloudConfig(mobileData = true, mobileConsentAtMs = consent)
         val items = listOf(7L, 8L).map { com.markfoundry.gallery.testItem(it, takenMs = consent + 1_000, addedSec = consent / 1000 + 1) }
         val sources = listOf(source(7, 80_000_000), source(8, 10))
-        assertEquals(listOf(8L, 7L), MobileData.plan(sources, emptyMap(), emptyMap(), items, cloud, BackupWatchState(), today).taken.map { it.mediaId })
+        assertEquals(listOf(8L, 7L), MobileData.plan(sources, LedgerFacts(emptyMap(), emptyMap(), emptyMap()), items, cloud, BackupWatchState(), today).taken.map { it.mediaId })
         val cutOnce = BackupWatchState(mobileCutDay = mapOf(7L to today))
-        val plan = MobileData.plan(sources, emptyMap(), emptyMap(), items, cloud, cutOnce, today)
+        val plan = MobileData.plan(sources, LedgerFacts(emptyMap(), emptyMap(), emptyMap()), items, cloud, cutOnce, today)
         assertEquals(listOf(8L), plan.taken.map { it.mediaId })
         assertEquals("it waits for Wi-Fi, it is not counted as waiting for the limit", 0, plan.waiting)
     }
@@ -109,6 +110,6 @@ class MobileCutsTest {
         val look = src("backup/CloudMobile.kt")
         assertTrue(look.contains("val can = MobileCuts.left(BigFiles.forRun(pending, watch, background = !env.foreground(), nowMs), watch, today)"))
         assertTrue(look.contains("nowMs, watch.userStopAtMs, MobileCuts.holdAt(watch)) ?: return false"))
-        assertTrue(src("backup/MobileData.kt").contains("take(MobileCuts.left(BackupPlanner.plan(covered, records, skipped).pending, watch, today), addedOf(items)"))
+        assertTrue(src("backup/MobileData.kt").contains("take(MobileCuts.left(facts.plan(covered).pending, watch, today), addedOf(items)"))
     }
 }
