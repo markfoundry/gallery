@@ -736,8 +736,11 @@ class ParallelUploadsTest {
                     assertArrayEquals("seed $seed, the row of ${s.name}", phone.content(s.mediaId), rig.openOriginal(rig.idOf(s)))
                 }
                 // The next run (a new process) finishes the job, and no file gets a second full entry.
-                val r = BackupEngine(rig.target(uploads = 3), ledger.inner, reader, BackupArrangement.BY_DATE, ZoneId.of("UTC")) { clock++ }.run(sources)
+                val next = rig.target(uploads = 3)
+                val r = BackupEngine(next, ledger.inner, reader, BackupArrangement.BY_DATE, ZoneId.of("UTC")) { clock++ }.run(sources)
                 assertEquals("seed $seed", BackupEnd.Complete, r.end)
+                // As the worker asks after every run: entries a kill left only in the journal (every file sent and recorded, the segment not stored) are stored now.
+                assertTrue("seed $seed", next.listed())
                 assertEquals(sources.map { it.key }.toSet(), ledger.inner.records(rig.targetId).keys)
                 for (s in sources) assertArrayEquals("seed $seed, ${s.name}", phone.content(s.mediaId), rig.openOriginal(rig.idOf(s)))
                 val full = rig.segmentEntries().filterNot { it.rebuilt }.map { it.id }

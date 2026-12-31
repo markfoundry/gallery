@@ -9,6 +9,7 @@ import com.markfoundry.sealedbucket.backup.cloud.ContentIds
 import com.markfoundry.sealedbucket.backup.cloud.CoreLog
 import com.markfoundry.sealedbucket.backup.cloud.S3Error
 import com.markfoundry.sealedbucket.backup.cloud.SealedBucketInternal
+import com.markfoundry.sealedbucket.backup.cloud.Tombstone
 import com.markfoundry.sealedbucket.backup.cloud.Utf8
 import com.markfoundry.sealedbucket.backup.cloud.contentRangeIs
 import java.io.IOException
@@ -359,7 +360,8 @@ class LibraryIndex(
                     val o = page.objects[k]
                     val name = o.key.removePrefix(O)
                     // A stray (no id for a name) and an object too short to be an original are not files of ours: left alone, as the backup's check leaves them.
-                    if (PackedRows.parseId(name, raw) == null || o.size < CloudChunks.HEAD || last.built.rows.holds(raw)) continue
+                    // Nor is an object of an id deleted from the backup "unnamed": a tombstone names it, and it is never shown again from its own record.
+                    if (PackedRows.parseId(name, raw) == null || o.size < CloudChunks.HEAD || last.built.rows.holds(raw) || name in last.built.deleted) continue
                     if (unnamed.size < MAX_UNLISTED) unnamed += name to o.size else uncounted++
                 }
                 token = page.next
@@ -616,6 +618,12 @@ class LibraryIndex(
         for ((id, size) in snap.rows.unhashed()) out.addUnhashed(id, size)
         out.build()
     }
+
+    /** The ids the list read last says were deleted from the backup, each with the tombstone that decides it; null before a whole read. */
+    fun deleted(): Map<String, Tombstone>? = listed?.built?.deleted
+
+    /** The names of the segments the list read last was merged from; null before a whole read. */
+    fun segmentNames(): Set<String>? = listed?.names?.toSet()
 
     /** "Clear saved copies": the saved list goes (the bucket is not touched); the next visit reads it again. */
     fun clear() {

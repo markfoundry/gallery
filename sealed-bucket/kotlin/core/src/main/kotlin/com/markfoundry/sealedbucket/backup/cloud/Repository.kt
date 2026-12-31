@@ -153,13 +153,15 @@ class Repository internal constructor(
             // The device's records of this destination are stamped for this key and this place: a run that outlives a change of destination cannot leave its records for the next.
             val stamp = keys.stamp(to.targetId)
             val state = CloudState(File(host.keep, RepoFiles.STATE), stamp)
-            contents = if (options.skipDuplicates) contentsFor(to, saved, keys, stamp, parts.link, stop) else null
+            // Read by every run that has files to write, for what was deleted from the backup; copies are looked for through it only when asked.
+            contents = contentsFor(to, saved, keys, stamp, parts.link, stop)
             val target = BucketBackupTarget(
                 s3, keys, saved.code, CloudIndex(s3, keys, File(host.keep, RepoFiles.JOURNAL), state, stamp = stamp), state,
                 parts.thumbnails, parts.isPrivate, CloudDestination(to.host, to.bucket, to.prefix),
                 uploads = options.uploads,
-                contents = contents,
+                contents = contents.takeIf { options.skipDuplicates },
                 log = host.log,
+                listSource = contents,
                 unlistedAt = { SegmentCache(File(host.keep, RepoFiles.LIBRARY), stamp, host.log) { host.keep.usableSpace }.manifest()?.unlistedAtMs ?: 0L },
             )
             return Target.Ready(target)

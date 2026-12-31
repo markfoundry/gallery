@@ -534,7 +534,7 @@ class LibraryIndexTest {
             other.close()
         }
         rig.writeRepo()
-        rig.server.objects["repo.json"] = Stored("""{"gcb":2}""".toByteArray(), emptyMap())
+        rig.server.objects["repo.json"] = Stored("""{"gcb":3}""".toByteArray(), emptyMap())
         val newer = rig.reader(link = { link })
         try {
             assertEquals(CloudWhy.NEWER_FORMAT, (visit(LibraryIndex(newer, cache())) as LibraryIndex.Visit.Refused).why)

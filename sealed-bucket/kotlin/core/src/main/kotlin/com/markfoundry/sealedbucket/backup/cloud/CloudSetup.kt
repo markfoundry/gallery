@@ -100,7 +100,14 @@ object CloudSetup {
             val marker = s3.getMarker()
             if (marker != null && CloudRepo.isNewer(marker)) return Created.Failed(CloudWhy.NEWER_FORMAT, IOException("a newer format"))
             if (marker?.let(CloudRepo::parseRepo)?.isFor(code) == true) return Created.Done
-            return putMarker(s3, code, live)
+            // Never a lower version than the bucket said: the index is read before the marker is written.
+            val keys = CloudKeys(master)
+            val raises = try {
+                CloudIndex(s3, keys, null).read().raisesMarker
+            } finally {
+                keys.wipe()
+            }
+            return putMarker(s3, code, live, CloudRepo.repairVersion(marker, raises))
         } catch (e: IOException) {
             return Created.Failed((CloudErrors.classify(e) as? CloudFailure)?.why, e)
         }
@@ -114,9 +121,9 @@ object CloudSetup {
     private fun names(s3: S3Client): List<String> = s3.list("", maxKeys = 3).objects.filterNot { it.key.isEmpty() || (it.key == ".bzEmpty" && it.size == 0L) }.map { it.key }
 
     /** `repo.json`, written (asking [live] first) and read back. */
-    private fun putMarker(s3: S3Client, code: CloudCode, live: () -> Boolean): Created {
+    private fun putMarker(s3: S3Client, code: CloudCode, live: () -> Boolean, version: Int = CloudFormat.VERSION): Created {
         if (!live()) return Created.Cancelled
-        s3.put("repo.json", CloudRepo.repoJson(code))
+        s3.put("repo.json", CloudRepo.repoJson(code, version))
         val back = s3.getMarker()?.let(CloudRepo::parseRepo)
         if (back?.isFor(code) != true) return Created.Failed(CloudWhy.WRONG_CODE, IOException("repo.json does not read back"))
         return Created.Done

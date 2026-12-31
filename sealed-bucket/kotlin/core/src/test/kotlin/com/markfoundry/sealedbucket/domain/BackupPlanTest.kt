@@ -29,6 +29,30 @@ class BackupPlanTest {
         assertEquals(1, plan.done)
     }
 
+    private fun gone(key: String, size: Long = 1_000, modified: Long = 100_000, again: Boolean = false) = BackupRemoved(key, size, modified, "o/aa", 7, again)
+
+    @Test
+    fun aFileWhoseCopyWasDeletedOnPurposeIsLeftOutAndCountedWhileItIsAsItWas() {
+        val removed = mapOf("a/1.jpg" to gone("a/1.jpg"), "a/2.jpg" to gone("a/2.jpg"), "a/3.jpg" to gone("a/3.jpg"))
+        // 1 is as it was; 2 was edited (another size) and 3 was touched (another time): both are new files and are backed up.
+        val plan = BackupPlanner.plan(listOf(src("a/1.jpg"), src("a/2.jpg", size = 2_000), src("a/3.jpg", modified = 200_000), src("a/4.jpg")), emptyMap(), removed = removed)
+        assertEquals(setOf("a/2.jpg", "a/3.jpg", "a/4.jpg"), plan.pending.map { it.key }.toSet())
+        assertEquals(1, plan.removed)
+        assertEquals("neither done nor missing", 0, plan.done + plan.missing)
+    }
+
+    @Test
+    fun aRemovedFileIsNeverQueuedAsALossAndBackUpAgainLetsThatOneFilePast() {
+        // A row left in the copied files beside the removed one (a settle cut short) whose copy is gone: not "missing", not pending.
+        val ledger = mapOf("a/1.jpg" to record("a/1.jpg"))
+        val lost = BackupPlanner.plan(listOf(src("a/1.jpg")), ledger, isOnDrive = { false }, removed = mapOf("a/1.jpg" to gone("a/1.jpg")))
+        assertEquals(emptyList<String>(), lost.pending.map { it.key })
+        assertEquals(listOf(1, 0), listOf(lost.removed, lost.missing))
+        val again = BackupPlanner.plan(listOf(src("a/1.jpg"), src("a/2.jpg")), emptyMap(), removed = mapOf("a/1.jpg" to gone("a/1.jpg", again = true), "a/2.jpg" to gone("a/2.jpg")))
+        assertEquals(listOf("a/1.jpg"), again.pending.map { it.key })
+        assertEquals(1, again.removed)
+    }
+
     @Test
     fun aFileChangedSinceItWasBackedUpIsPendingAgain() {
         val ledger = mapOf("a/1.jpg" to record("a/1.jpg"), "a/2.jpg" to record("a/2.jpg"))

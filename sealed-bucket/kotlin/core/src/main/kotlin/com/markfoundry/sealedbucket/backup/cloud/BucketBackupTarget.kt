@@ -3,6 +3,7 @@ package com.markfoundry.sealedbucket.backup.cloud
 import com.markfoundry.sealedbucket.backup.BackupEndings
 import com.markfoundry.sealedbucket.backup.BackupResult
 import com.markfoundry.sealedbucket.backup.BackupTargetIds
+import com.markfoundry.sealedbucket.backup.Deletions
 import com.markfoundry.sealedbucket.backup.KeyedTarget
 import com.markfoundry.sealedbucket.backup.StoredCopy
 import com.markfoundry.sealedbucket.backup.TargetEntry
@@ -55,6 +56,11 @@ class BucketBackupTarget(
     /** What the bucket holds by content ("Skip files already backed up", 13.14); null: off, every file is uploaded as before. */
     private val contents: ContentSource? = null,
     private val log: CoreLog = CoreLog.None,
+    /**
+     * Where a run reads what was deleted from the backup without fetching every segment again (the library's saved list). The same source as
+     * [contents] unless "Skip files already backed up" is off; null: the index is read whole from the bucket.
+     */
+    private val listSource: ContentSource? = contents,
     /**
      * When the cloud library last found files in the bucket that no index segment names (0: it found none): the check of the index against the
      * bucket, which writes their entries, is then due in this run and does not wait for its seven days.
@@ -132,7 +138,47 @@ class BucketBackupTarget(
     override fun preflight() = startOfRun {
         verifyRepository()
         abortStale()
+        flushLive()
+    }
+
+    /**
+     * The names of the index segments this run has read; null before any read. Before each segment this run uploads, the ones listed since are read
+     * and **an entry whose id has a tombstone in them is dropped** (spec/CLOUD_DELETE.md section 5.3): a file deleted on another device while this
+     * run went on is not put back into the list by it. With nothing read yet (entries an earlier run left in the journal) every segment is looked at.
+     */
+    private var seenSegments: MutableSet<String>? = null
+
+    /** What this run's own check of the index ([reconcile]) found deleted, by place; null when no check ran in this run. */
+    private var deletedAtCheck: Map<String, Long>? = null
+
+    /** Stores the journal, without the entries of ids deleted since the list was read. A look that fails stores nothing: the entries wait in the journal. */
+    private fun flushLive() = synchronized(index) {
+        if (index.pendingCount() > 0) {
+            val seen = seenSegments ?: HashSet<String>().also { seenSegments = it }
+            val gone = index.newTombstones(seen)
+            if (gone.isNotEmpty()) log.i("BucketBackupTarget", "flush: entries left out for ids deleted meanwhile=${index.drop(gone)}")
+        }
         index.flush()
+    }
+
+    /**
+     * What the bucket's list says was deleted from the backup, read once a run before the first upload: through the library's saved list when there
+     * is one (only the new segments are fetched), else every segment from the bucket. Damage in the list does not stop the run; a list that cannot
+     * be fetched does, as "cannot be reached", so nothing is uploaded on a guess.
+     */
+    override fun deletions(asked: Set<String>): Deletions = startOfRun {
+        // The check of this very run read every segment a moment ago: it answers, unless a removed row asks whether its item is live again.
+        deletedAtCheck?.takeIf { asked.isEmpty() }?.let { return@startOfRun Deletions(it) }
+        val ids = asked.mapNotNullTo(HashSet()) { place -> place.removePrefix("o/").takeIf { place.startsWith("o/") && isObjectName(it) } }
+        val saved = listSource?.deleted(ids)
+        if (saved != null) {
+            seenSegments = HashSet(saved.segments)
+            Deletions(saved.deleted.mapKeys { "o/" + it.key }, saved.liveAt.mapKeys { "o/" + it.key })
+        } else {
+            val read = index.read()
+            seenSegments = HashSet(read.names)
+            Deletions(read.deleted.associate { "o/" + it.tombstone.id to it.tombstone.atMs }, read.entries.filter { it.id in ids }.associate { "o/" + it.id to it.atMs })
+        }
     }
 
     /** The preflight wrote the key object again (the folder was wiped or replaced) after the plan was made from what the ledger said. */
@@ -164,7 +210,8 @@ class BucketBackupTarget(
             checkKeyObject()
             // The key object opens to this phone's key, so this is our repository: a marker that is missing, hidden or damaged is written again (a new phone's
             // look at the folder tells a repository from files of someone else's by it), and read back.
-            if (repo?.isFor(code) != true) writeMarker()
+            // The version written is never lower than the bucket said (its marker's text, or a line of format 2 in its index), so the index is read first.
+            if (repo?.isFor(code) != true) writeMarker(CloudRepo.repairVersion(marker, index.read().raisesMarker))
         } catch (e: CloudUnavailable) {
             if (e.why == CloudWhy.NEWER_FORMAT || e.why == CloudWhy.WRONG_CODE) repositoryRefused = true
             throw e
@@ -177,8 +224,8 @@ class BucketBackupTarget(
      * that serves the old text for a while) is **logged and no more**: opening the key object is the test of the repository, never this. A read-back that cannot be made
      * is the same, unless it ends the run for a reason of its own (a stop, a withdrawn consent).
      */
-    private fun writeMarker() {
-        s3.put("repo.json", CloudRepo.repoJson(code))
+    private fun writeMarker(version: Int) {
+        s3.put("repo.json", CloudRepo.repoJson(code, version))
         try {
             if (s3.getMarker()?.let(CloudRepo::parseRepo)?.isFor(code) != true) log.w("BucketBackupTarget", "writeMarker: the marker read back is not the one written, the run goes on")
         } catch (e: IOException) {
@@ -273,6 +320,7 @@ class BucketBackupTarget(
         lostIds += state.lostIds()
         damagedSegments = state.damagedSegments()
         listing = null
+        deletedAtCheck = null
         val last = state.reconciledAtMs()
         // Not due yet, unless the library has since seen files the list does not name: their entries are written now, not in up to a week.
         if (last != 0L && now() - last in 0 until RECONCILE_EVERY_MS && unlistedAt() <= last) return
@@ -297,7 +345,11 @@ class BucketBackupTarget(
         if (read.duplicateSeqs > 0 || read.strays > 0 || strayObjects > 0 || strayThumbs > 0) {
             log.w("BucketBackupTarget", "reconcile: index segments sharing a number=${read.duplicateSeqs}, strays under x/=${read.strays}, under o/=$strayObjects, under t/=$strayThumbs")
         }
-        val named = read.entries.mapTo(HashSet()) { it.id }
+        // An id deleted from the backup is named too: an object of it still in the bucket (held, or not erased yet) is never made into an entry again, and
+        // one that is gone is no loss, because only the entries of live ids are set beside the listing (spec/CLOUD_DELETE.md section 3.6).
+        val named = read.entries.mapTo(HashSet()) { it.id }.also { ids -> read.deleted.mapTo(ids) { it.tombstone.id } }
+        seenSegments = HashSet(read.names)
+        deletedAtCheck = read.deleted.associate { "o/" + it.tombstone.id to it.tombstone.atMs }
         val missing = read.entries.filter { objects[it.id] != CloudFormat.objectLength(CloudFormat.KIND_ORIGINAL, it.size) }.mapTo(LinkedHashSet()) { it.id }
         // Only a full entry counts as "indexed" for a file this run finds again: one made from an object's own block (a cut name, no hash) is written over by it.
         index.seed(read.entries.filterNot { it.rebuilt }.map { it.id })
@@ -689,7 +741,7 @@ class BucketBackupTarget(
     /** A segment that cannot be stored now stays in the journal; only a bucket that cannot be used at all is passed on. */
     private fun flushQuietly() {
         try {
-            index.flush()
+            flushLive()
         } catch (e: IOException) {
             val c = CloudErrors.classify(e)
             if (c is CloudFailure || c is java.io.InterruptedIOException) throw c
@@ -700,6 +752,7 @@ class BucketBackupTarget(
         keys.wipe()
         code.wipe()
         contents?.close()
+        listSource?.close()
     }
 
     /** What is kept (and answered) is zero once the series is over ([BackupEndings.unreachableToKeep]): no retry follows it, and the next press is a new series. */
@@ -717,7 +770,7 @@ class BucketBackupTarget(
         // journal waits, and the next run's preflight (which looks first) stores it.
         if (repositoryRefused || !verified) return
         try {
-            index.flush()
+            flushLive()
         } catch (_: IOException) {
             // Kept in the journal; the next run's preflight stores it.
         } catch (_: RuntimeException) {

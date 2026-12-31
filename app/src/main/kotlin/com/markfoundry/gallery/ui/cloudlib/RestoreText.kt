@@ -164,6 +164,7 @@ object RestoreText {
         when (why) {
             RestoreWhy.DAMAGED -> "$count ${if (n == 1) "is" else "are"} damaged in the cloud"
             RestoreWhy.MISSING -> "$count ${if (n == 1) "is" else "are"} missing"
+            RestoreWhy.DELETED_FROM_BACKUP -> "$count ${if (n == 1) "was" else "were"} deleted from the cloud"
             RestoreWhy.NOT_WRITTEN -> "$count could not be written"
         }
     }.joinToString(", ")

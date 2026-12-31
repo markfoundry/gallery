@@ -515,12 +515,13 @@ class CloudGridRulesTest {
         assertTrue("InfoRows(if (backupLine != null) rows + InfoRowData(Icons.Outlined.Cloud, backupLine, null) else rows, dot)" in text("ui/viewer/InfoSheet.kt"))
     }
 
-    /** The rows are read again when the ledger writes a row, forgets one or forgets a destination. */
+    /** The rows are read again when the ledger writes a row, forgets one, moves one to or from the removed table, or forgets a destination. */
     @Test
     fun everyWriteOfACopiedRowTicksTheLedgersCounter() {
         val ledger = text("backup/SqliteBackupLedger.kt")
-        assertEquals(3, Regex("\n        changed\\(\\)\n").findAll(ledger).count())
-        for (write in listOf("override fun record(", "override fun clear(", "override fun forget(")) {
+        assertEquals(4, Regex("\n        changed\\(\\)\n").findAll(ledger).count())
+        // A row that moves to or from the removed table (a file deleted from the backup, or put back) is a copied row written or forgotten.
+        for (write in listOf("override fun record(", "override fun clear(", "override fun forget(", "override fun recordRemoved(", "private fun moved(")) {
             assertTrue(write, "changed()" in ledger.substringAfter(write).substringBefore("\n    }\n"))
         }
     }

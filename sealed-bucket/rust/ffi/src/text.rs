@@ -3,7 +3,7 @@
 //! host tells damage from a newer format without reading a message. Read-only: no key, nothing sealed.
 
 use gcb_core::format;
-use gcb_core::{Error, container, index, share};
+use gcb_core::{Error, container, index, repo, share};
 
 /// One file's entry as a segment or the journal holds it (spec/FORMAT.md section 5). Sizes and times as `i64`.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -91,6 +91,78 @@ pub fn parse_segment(plain: Vec<u8>) -> Option<IndexSegment> {
         entries: s.entries.into_iter().map(IndexEntry::from).collect(),
         damaged: i64::try_from(s.damaged).unwrap_or(i64::MAX),
     })
+}
+
+/// A format 2 `del` line (spec/CLOUD_DELETE.md section 3.1): the id was deleted from the backup at `at_ms`, and its objects may
+/// be erased once a purger's clock reaches `purge_after_ms`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
+pub struct IndexTombstone {
+    pub id: String,
+    pub at_ms: i64,
+    pub purge_after_ms: i64,
+}
+
+/// A readable segment by the format 2 rules (section 3.2): as [`IndexSegment`], with its tombstones, the damaged tombstones
+/// among its damaged lines, the lines this reader skips (counted: they pause a purge) and whether any line's `v` is an integer
+/// of 2 or more (a repair then writes a marker of 2).
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
+pub struct IndexSegment2 {
+    pub seq: i32,
+    pub replaces: Vec<i32>,
+    pub entries: Vec<IndexEntry>,
+    pub tombstones: Vec<IndexTombstone>,
+    pub damaged: i64,
+    pub damaged_tombstones: i64,
+    pub newer: i64,
+    pub raises_marker: bool,
+}
+
+/// A segment's plaintext by the format 2 rules, read whole in one call; `None` when it is unreadable, as [`parse_segment`] says.
+#[cfg_attr(feature = "uniffi", uniffi::export)]
+pub fn parse_segment2(plain: Vec<u8>) -> Option<IndexSegment2> {
+    let s = index::parse_segment2(&plain).ok()?;
+    let n = |v: u32| i32::try_from(v).unwrap_or(i32::MAX);
+    let count = |v: usize| i64::try_from(v).unwrap_or(i64::MAX);
+    Some(IndexSegment2 {
+        seq: n(s.seq),
+        replaces: s.replaces.into_iter().map(n).collect(),
+        entries: s.entries.into_iter().map(IndexEntry::from).collect(),
+        tombstones: s.tombstones.into_iter().map(|t| IndexTombstone { id: t.id, at_ms: t.at_ms, purge_after_ms: t.purge_after_ms }).collect(),
+        damaged: count(s.damaged),
+        damaged_tombstones: count(s.damaged_tombstones),
+        newer: count(s.newer),
+        raises_marker: s.raises_marker,
+    })
+}
+
+/// What a `repo.json` is to a reader of format 2 (spec/CLOUD_DELETE.md section 4).
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "uniffi", derive(uniffi::Enum))]
+pub enum MarkerRead {
+    /// Strict JSON with a `gcb` of 1 or 2. `raised_ms` is the `r` of a 2; none for a 2 is "just raised".
+    Accepted { version: i32, raised_ms: Option<i64> },
+    /// Says no version this reader takes and none newer: a warning, never a refusal. `says` is the 1 or 2 its text says.
+    Damaged { says: Option<i32> },
+    /// A `gcb` above 2 in any spelling: refused, never written over.
+    Newer,
+}
+
+/// The marker's verdict, typed: [`repo::read_marker`].
+#[cfg_attr(feature = "uniffi", uniffi::export)]
+pub fn read_marker(bytes: Vec<u8>) -> MarkerRead {
+    match repo::read_marker(&bytes) {
+        Ok(repo::Marker::Accepted { version, raised_ms }) => MarkerRead::Accepted { version, raised_ms },
+        Ok(repo::Marker::Damaged { says }) => MarkerRead::Damaged { says },
+        Err(_) => MarkerRead::Newer,
+    }
+}
+
+/// The version a repair of the marker writes, never a lower one than was seen: [`repo::repair_version`].
+#[cfg_attr(feature = "uniffi", uniffi::export)]
+pub fn repair_version(says: Option<i32>, saved: Option<i32>, raises: bool) -> i32 {
+    repo::repair_version(says, saved, raises)
 }
 
 /// What an object's first 24 bytes are, checked against the kind the caller expects.

@@ -12,6 +12,7 @@ import java.io.InterruptedIOException
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
@@ -62,6 +63,23 @@ class LibraryRestoreListTest {
         assertEquals("the bucket's list is read once a run", 1, LibraryBucket.lists(rig).count { it.param("prefix") == "x%2F" })
         assertEquals("and its objects are listed once, to compare", 1, LibraryBucket.lists(rig).count { it.param("prefix") == "o%2F" })
         assertTrue(LibraryBucket.writes(rig).isEmpty())
+    }
+
+    @Test
+    fun anIdIsSaidDeletedOnlyByAListReadWhole() {
+        fill()
+        val late = 4_000_000_000_000L
+        LibraryBucket.put(rig, LibraryKit.name(4), ("""{"seg":1,"seq":4,"replaces":[]}""" + "\n" + rig.tombstone(LibraryKit.id(1), late, late)).toByteArray())
+        val whole = LibraryRestoreList(index(), allowMetered = false)
+        assertFalse("nothing is said before the list was read", whole.deleted(LibraryKit.id(1)))
+        assertNull(whole.entry(LibraryKit.id(1)))
+        assertTrue(whole.deleted(LibraryKit.id(1)))
+        assertFalse("an id nobody deleted", whole.deleted(LibraryKit.id(99)))
+        // The bucket stops answering: the saved list is served, and it decides nothing, a deletion included.
+        rig.server.inject(10, Fault.Status(503)) { it.method == "GET" && it.key.isEmpty() && it.param("list-type") == "2" }
+        val saved = LibraryRestoreList(index(), allowMetered = false)
+        assertEquals("IMG_4.jpg", saved.entry(LibraryKit.id(4))!!.name)
+        assertFalse("a list that is not whole says nothing of a deletion", saved.deleted(LibraryKit.id(1)))
     }
 
     @Test

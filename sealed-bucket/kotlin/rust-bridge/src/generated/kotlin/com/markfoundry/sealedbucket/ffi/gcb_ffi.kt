@@ -781,6 +781,12 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_gcb_ffi_checksum_func_parse_segment(
     ): Int
+    external fun uniffi_gcb_ffi_checksum_func_parse_segment2(
+    ): Int
+    external fun uniffi_gcb_ffi_checksum_func_read_marker(
+    ): Int
+    external fun uniffi_gcb_ffi_checksum_func_repair_version(
+    ): Int
     external fun uniffi_gcb_ffi_checksum_method_keys_id(
     ): Int
     external fun uniffi_gcb_ffi_checksum_method_keys_item_keys(
@@ -930,6 +936,12 @@ internal object UniffiLib {
     ): RustBuffer.ByValue
     external fun uniffi_gcb_ffi_fn_func_parse_segment(`plain`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
+    external fun uniffi_gcb_ffi_fn_func_parse_segment2(`plain`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_gcb_ffi_fn_func_read_marker(`bytes`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_gcb_ffi_fn_func_repair_version(`says`: RustBuffer.ByValue,`saved`: RustBuffer.ByValue,`raises`: Byte,uniffi_out_err: Pointer, 
+    ): Int
     external fun ffi_gcb_ffi_rustbuffer_alloc(`size`: Long,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
     external fun ffi_gcb_ffi_rustbuffer_from_bytes(`bytes`: ForeignBytes.ByValue,uniffi_out_err: Pointer, 
@@ -1119,6 +1131,15 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_gcb_ffi_checksum_func_parse_segment() and 0xFFFF) != 41931) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_gcb_ffi_checksum_func_parse_segment2() and 0xFFFF) != 52320) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_gcb_ffi_checksum_func_read_marker() and 0xFFFF) != 39363) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_gcb_ffi_checksum_func_repair_version() and 0xFFFF) != 28384) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_gcb_ffi_checksum_method_keys_id() and 0xFFFF) != 58355) {
@@ -2701,6 +2722,126 @@ public object FfiConverterTypeIndexSegment: FfiConverterRustBuffer<IndexSegment>
 
 
 /**
+ * A readable segment by the format 2 rules (section 3.2): as [`IndexSegment`], with its tombstones, the damaged tombstones
+ * among its damaged lines, the lines this reader skips (counted: they pause a purge) and whether any line's `v` is an integer
+ * of 2 or more (a repair then writes a marker of 2).
+ */
+data class IndexSegment2 (
+    var `seq`: kotlin.Int
+    , 
+    var `replaces`: List<kotlin.Int>
+    , 
+    var `entries`: List<IndexEntry>
+    , 
+    var `tombstones`: List<IndexTombstone>
+    , 
+    var `damaged`: kotlin.Long
+    , 
+    var `damagedTombstones`: kotlin.Long
+    , 
+    var `newer`: kotlin.Long
+    , 
+    var `raisesMarker`: kotlin.Boolean
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeIndexSegment2: FfiConverterRustBuffer<IndexSegment2> {
+    override fun read(buf: ByteBuffer): IndexSegment2 {
+        return IndexSegment2(
+            FfiConverterInt.read(buf),
+            FfiConverterSequenceInt.read(buf),
+            FfiConverterSequenceTypeIndexEntry.read(buf),
+            FfiConverterSequenceTypeIndexTombstone.read(buf),
+            FfiConverterLong.read(buf),
+            FfiConverterLong.read(buf),
+            FfiConverterLong.read(buf),
+            FfiConverterBoolean.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: IndexSegment2) = (
+            FfiConverterInt.allocationSize(value.`seq`) +
+            FfiConverterSequenceInt.allocationSize(value.`replaces`) +
+            FfiConverterSequenceTypeIndexEntry.allocationSize(value.`entries`) +
+            FfiConverterSequenceTypeIndexTombstone.allocationSize(value.`tombstones`) +
+            FfiConverterLong.allocationSize(value.`damaged`) +
+            FfiConverterLong.allocationSize(value.`damagedTombstones`) +
+            FfiConverterLong.allocationSize(value.`newer`) +
+            FfiConverterBoolean.allocationSize(value.`raisesMarker`)
+    )
+
+    override fun write(value: IndexSegment2, buf: ByteBuffer) {
+            FfiConverterInt.write(value.`seq`, buf)
+            FfiConverterSequenceInt.write(value.`replaces`, buf)
+            FfiConverterSequenceTypeIndexEntry.write(value.`entries`, buf)
+            FfiConverterSequenceTypeIndexTombstone.write(value.`tombstones`, buf)
+            FfiConverterLong.write(value.`damaged`, buf)
+            FfiConverterLong.write(value.`damagedTombstones`, buf)
+            FfiConverterLong.write(value.`newer`, buf)
+            FfiConverterBoolean.write(value.`raisesMarker`, buf)
+    }
+}
+
+
+
+/**
+ * A format 2 `del` line (spec/CLOUD_DELETE.md section 3.1): the id was deleted from the backup at `at_ms`, and its objects may
+ * be erased once a purger's clock reaches `purge_after_ms`.
+ */
+data class IndexTombstone (
+    var `id`: kotlin.String
+    , 
+    var `atMs`: kotlin.Long
+    , 
+    var `purgeAfterMs`: kotlin.Long
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeIndexTombstone: FfiConverterRustBuffer<IndexTombstone> {
+    override fun read(buf: ByteBuffer): IndexTombstone {
+        return IndexTombstone(
+            FfiConverterString.read(buf),
+            FfiConverterLong.read(buf),
+            FfiConverterLong.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: IndexTombstone) = (
+            FfiConverterString.allocationSize(value.`id`) +
+            FfiConverterLong.allocationSize(value.`atMs`) +
+            FfiConverterLong.allocationSize(value.`purgeAfterMs`)
+    )
+
+    override fun write(value: IndexTombstone, buf: ByteBuffer) {
+            FfiConverterString.write(value.`id`, buf)
+            FfiConverterLong.write(value.`atMs`, buf)
+            FfiConverterLong.write(value.`purgeAfterMs`, buf)
+    }
+}
+
+
+
+/**
  * A share item's `K_o` and, with a thumbnail, `K_t`. Copies: the caller wipes them.
  */
 data class ItemKeys (
@@ -3324,6 +3465,151 @@ public object FfiConverterTypeLineRead : FfiConverterRustBuffer<LineRead>{
 
 
 
+/**
+ * What a `repo.json` is to a reader of format 2 (spec/CLOUD_DELETE.md section 4).
+ */
+sealed class MarkerRead {
+    
+    /**
+     * Strict JSON with a `gcb` of 1 or 2. `raised_ms` is the `r` of a 2; none for a 2 is "just raised".
+     */
+    data class Accepted(
+        val `version`: kotlin.Int, 
+        val `raisedMs`: kotlin.Long?) : MarkerRead()
+        
+    {
+        
+
+        companion object
+    }
+    
+    /**
+     * Says no version this reader takes and none newer: a warning, never a refusal. `says` is the 1 or 2 its text says.
+     */
+    data class Damaged(
+        val `says`: kotlin.Int?) : MarkerRead()
+        
+    {
+        
+
+        companion object
+    }
+    
+    /**
+     * A `gcb` above 2 in any spelling: refused, never written over.
+     */
+    object Newer : MarkerRead()
+    
+    
+
+    
+
+    
+    
+
+
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeMarkerRead : FfiConverterRustBuffer<MarkerRead>{
+    override fun read(buf: ByteBuffer): MarkerRead {
+        return when(buf.getInt()) {
+            1 -> MarkerRead.Accepted(
+                FfiConverterInt.read(buf),
+                FfiConverterOptionalLong.read(buf),
+                )
+            2 -> MarkerRead.Damaged(
+                FfiConverterOptionalInt.read(buf),
+                )
+            3 -> MarkerRead.Newer
+            else -> throw RuntimeException("invalid enum value, something is very wrong!!")
+        }
+    }
+
+    override fun allocationSize(value: MarkerRead): ULong = when(value) {
+        is MarkerRead.Accepted -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterInt.allocationSize(value.`version`)
+                + FfiConverterOptionalLong.allocationSize(value.`raisedMs`)
+            )
+        }
+        is MarkerRead.Damaged -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterOptionalInt.allocationSize(value.`says`)
+            )
+        }
+        is MarkerRead.Newer -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+            )
+        }
+    }
+
+    override fun write(value: MarkerRead, buf: ByteBuffer) {
+        when(value) {
+            is MarkerRead.Accepted -> {
+                buf.putInt(1)
+                FfiConverterInt.write(value.`version`, buf)
+                FfiConverterOptionalLong.write(value.`raisedMs`, buf)
+                Unit
+            }
+            is MarkerRead.Damaged -> {
+                buf.putInt(2)
+                FfiConverterOptionalInt.write(value.`says`, buf)
+                Unit
+            }
+            is MarkerRead.Newer -> {
+                buf.putInt(3)
+                Unit
+            }
+        }.let { /* this makes the `when` an expression, which ensures it is exhaustive */ }
+    }
+}
+
+
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterOptionalInt: FfiConverterRustBuffer<kotlin.Int?> {
+    override fun read(buf: ByteBuffer): kotlin.Int? {
+        if (buf.get().toInt() == 0) {
+            return null
+        }
+        return FfiConverterInt.read(buf)
+    }
+
+    override fun allocationSize(value: kotlin.Int?): ULong {
+        if (value == null) {
+            return 1UL
+        } else {
+            return 1UL + FfiConverterInt.allocationSize(value)
+        }
+    }
+
+    override fun write(value: kotlin.Int?, buf: ByteBuffer) {
+        if (value == null) {
+            buf.put(0)
+        } else {
+            buf.put(1)
+            FfiConverterInt.write(value, buf)
+        }
+    }
+}
+
+
+
 
 /**
  * @suppress
@@ -3456,6 +3742,38 @@ public object FfiConverterOptionalTypeIndexSegment: FfiConverterRustBuffer<Index
 /**
  * @suppress
  */
+public object FfiConverterOptionalTypeIndexSegment2: FfiConverterRustBuffer<IndexSegment2?> {
+    override fun read(buf: ByteBuffer): IndexSegment2? {
+        if (buf.get().toInt() == 0) {
+            return null
+        }
+        return FfiConverterTypeIndexSegment2.read(buf)
+    }
+
+    override fun allocationSize(value: IndexSegment2?): ULong {
+        if (value == null) {
+            return 1UL
+        } else {
+            return 1UL + FfiConverterTypeIndexSegment2.allocationSize(value)
+        }
+    }
+
+    override fun write(value: IndexSegment2?, buf: ByteBuffer) {
+        if (value == null) {
+            buf.put(0)
+        } else {
+            buf.put(1)
+            FfiConverterTypeIndexSegment2.write(value, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
 public object FfiConverterSequenceInt: FfiConverterRustBuffer<List<kotlin.Int>> {
     override fun read(buf: ByteBuffer): List<kotlin.Int> {
         val len = buf.getInt()
@@ -3530,6 +3848,34 @@ public object FfiConverterSequenceTypeIndexEntry: FfiConverterRustBuffer<List<In
         buf.putInt(value.size)
         value.iterator().forEach {
             FfiConverterTypeIndexEntry.write(it, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterSequenceTypeIndexTombstone: FfiConverterRustBuffer<List<IndexTombstone>> {
+    override fun read(buf: ByteBuffer): List<IndexTombstone> {
+        val len = buf.getInt()
+        return List<IndexTombstone>(len) {
+            FfiConverterTypeIndexTombstone.read(buf)
+        }
+    }
+
+    override fun allocationSize(value: List<IndexTombstone>): ULong {
+        val sizeForLength = 4UL
+        val sizeForItems = value.map { FfiConverterTypeIndexTombstone.allocationSize(it) }.sum()
+        return sizeForLength + sizeForItems
+    }
+
+    override fun write(value: List<IndexTombstone>, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        value.iterator().forEach {
+            FfiConverterTypeIndexTombstone.write(it, buf)
         }
     }
 }
@@ -3942,6 +4288,50 @@ public object FfiConverterSequenceTypeIndexEntry: FfiConverterRustBuffer<List<In
     
         
         FfiConverterByteArray.lower(`plain`),_status)
+}
+    )
+    }
+    
+
+        /**
+         * A segment's plaintext by the format 2 rules, read whole in one call; `None` when it is unreadable, as [`parse_segment`] says.
+         */ fun `parseSegment2`(`plain`: kotlin.ByteArray): IndexSegment2? {
+            return FfiConverterOptionalTypeIndexSegment2.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_gcb_ffi_fn_func_parse_segment2(
+    
+        
+        FfiConverterByteArray.lower(`plain`),_status)
+}
+    )
+    }
+    
+
+        /**
+         * The marker's verdict, typed: [`repo::read_marker`].
+         */ fun `readMarker`(`bytes`: kotlin.ByteArray): MarkerRead {
+            return FfiConverterTypeMarkerRead.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_gcb_ffi_fn_func_read_marker(
+    
+        
+        FfiConverterByteArray.lower(`bytes`),_status)
+}
+    )
+    }
+    
+
+        /**
+         * The version a repair of the marker writes, never a lower one than was seen: [`repo::repair_version`].
+         */ fun `repairVersion`(`says`: kotlin.Int?, `saved`: kotlin.Int?, `raises`: kotlin.Boolean): kotlin.Int {
+            return FfiConverterInt.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_gcb_ffi_fn_func_repair_version(
+    
+        
+        FfiConverterOptionalInt.lower(`says`),
+        FfiConverterOptionalInt.lower(`saved`),
+        FfiConverterBoolean.lower(`raises`),_status)
 }
     )
     }

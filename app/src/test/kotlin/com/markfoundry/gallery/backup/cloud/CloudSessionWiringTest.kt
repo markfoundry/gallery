@@ -114,8 +114,10 @@ class CloudSessionWiringTest {
     }
 
     @Test
-    fun aRunReadsWhatTheBucketHoldsOnlyWithTheSwitchOnOverASessionOfItsOwnThatStopsWithTheRun() {
-        assertEquals("off: no list is read and nothing is hashed", 1, count(body(repository, "backupTarget"), "contents = if (options.skipDuplicates) contentsFor(to, saved, keys, stamp, parts.link, stop) else null"))
+    fun aRunLooksForCopiesOnlyWithTheSwitchOnOverASessionOfItsOwnThatStopsWithTheRun() {
+        // The list's session is made for every run (it says what was deleted from the backup); copies are looked for through it only with the switch on.
+        assertEquals("off: nothing is hashed", 1, count(body(repository, "backupTarget"), "contents = contents.takeIf { options.skipDuplicates },"))
+        assertEquals("read for what was deleted whatever the switch says", 1, count(body(repository, "backupTarget"), "listSource = contents,"))
         assertEquals("the switch is the one the user saved", 1, count(body(session, "target"), "BackupOptions(skipDuplicates = CloudStores.config(app).flow.value.skipDuplicates)"))
         val made = body(repository, "contentsFor")
         assertEquals("its requests stop with the run's", 1, count(made, "{ s() || stop() }"))

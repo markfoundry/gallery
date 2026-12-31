@@ -109,6 +109,24 @@ class RestoreJobRunTest {
     }
 
     @Test
+    fun anItemDeletedFromTheBackupIsNotRestoredNotReadAndSaidInItsOwnWords() {
+        save()
+        fill(2)
+        // Another device deleted item 2 after it was queued here: a tombstone later than its entry. Its object is still in the bucket (held).
+        LibraryBucket.put(rig, LibraryKit.name(2), ("""{"seg":1,"seq":2,"replaces":[]}""" + "\n" + rig.tombstone(OriginalKit.id(2), 1_000_000, Long.MAX_VALUE)).toByteArray())
+        val job = job()
+        assertTrue(job.begin(listOf(OriginalKit.id(1) to 3001L, OriginalKit.id(2) to 3002L, OriginalKit.id(3) to 10L), allowMetered = false) { phone })
+        rig.server.requests.clear()
+        val end = (job.run(scope, { null }, {}) as RestoreJob.Run.Ended).state
+        assertEquals(RestoreStatus.DONE, end.status)
+        assertEquals(1, end.restored)
+        assertEquals("deleted on purpose is not the same as lost", mapOf(RestoreWhy.DELETED_FROM_BACKUP to 1, RestoreWhy.MISSING to 1), end.failed)
+        assertEquals(1, phone.publishes.size)
+        assertEquals("nothing of the deleted item is fetched", emptyList<String>(), rig.server.requests("GET", "o/" + OriginalKit.id(2)).map { it.key })
+        assertEquals(setOf("o/" + OriginalKit.id(1)), ledger.records(place.targetId).values.map { it.destPath }.toSet())
+    }
+
+    @Test
     fun aRunRestoresWhatTheBucketsOwnListNames() {
         save()
         fill(2)

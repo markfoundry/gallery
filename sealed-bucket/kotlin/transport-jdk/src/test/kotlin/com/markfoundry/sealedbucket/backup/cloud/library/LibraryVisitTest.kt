@@ -96,6 +96,28 @@ class LibraryVisitTest {
     // ------------------------------------------------------------------------------------------------------------- state
 
     @Test
+    fun theSavedThumbnailOfADeletedItemGoesOnceItsHoldIsOverAndStaysWhileItIsHeld() {
+        fill(1)
+        (1..3).forEach(::thumb)
+        fun kept(n: Int) = dir.walkTopDown().any { it.isFile && it.name == LibraryKit.id(n) }
+        val first = LibraryVisit(Parts())
+        first.screenStarted()
+        first.read(scope(), allowMetered = false)
+        ready(settled(first))
+        runBlocking { (1..3).forEach { assertTrue(first.thumbs.jpeg(LibraryKit.id(it), allowMetered = false) is ThumbResult.Jpeg) } }
+        assertEquals(listOf(true, true, true), (1..3).map(::kept))
+        first.screenStopped()
+        // Item 1 is deleted and its purge time has come; item 2 is deleted and held; item 3 is live.
+        val lines = listOf("""{"seg":1,"seq":2,"replaces":[]}""", rig.tombstone(LibraryKit.id(1), 1_000, 1_000), rig.tombstone(LibraryKit.id(2), 1_000, Long.MAX_VALUE))
+        LibraryBucket.put(rig, LibraryKit.name(2), lines.joinToString("\n").toByteArray())
+        val next = LibraryVisit(Parts())
+        next.screenStarted()
+        next.read(scope(), allowMetered = false)
+        assertEquals("neither deleted item is a tile", listOf(LibraryKit.id(3)), ready(settled(next)).rows.let { r -> (0 until r.size).map(r::id) })
+        assertEquals("due: gone from this phone; held: kept for the list of deleted items; live: kept", listOf(false, true, true), (1..3).map(::kept))
+    }
+
+    @Test
     fun aFirstVisitReadsTheBucketAndIsReadyWithTheFilesOnThisPhoneMarked() {
         fill()
         val phone = FakeRestorePhone().apply { add("IMG_2.jpg", ByteArray(1002)) }

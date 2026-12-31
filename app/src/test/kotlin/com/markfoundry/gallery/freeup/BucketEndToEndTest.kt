@@ -511,7 +511,7 @@ class BucketEndToEndTest {
         val move = session(store.of(dest.target).map { it.destPath })
         // After the move's session read the list: another device deletes both (lines of a newer format), and every read of that
         // segment fails during the first batch; from the second batch on the bucket answers again.
-        segmentOf(2, (1L..2L).map { """{"v":2,"k":"del","id":"${id(it)}","at":1,"pa":2}""" })
+        segmentOf(2, (1L..2L).map { """{"v":3,"k":"del","id":"${id(it)}","at":1,"pa":2}""" })
         val failing = AtomicBoolean(true)
         rig.server.inject(times = 1000, fault = FakeS3Server.Fault.Status(500, "InternalError")) { failing.get() && it.method == "GET" && it.key == "x/" + "%032x".format(2) }
         var batches = 0
@@ -558,7 +558,7 @@ class BucketEndToEndTest {
         val held = FreeUpRunning().also { assertTrue(it.tryEnter()) }
         assertEquals(LookAgain(busy = true), AfterMoveLook.lookOnce(store, dest, paths, unmetered = true, held, open))
         // A line of a newer format in the list (another device's deletion): the session refuses, and that refusal is what is said.
-        segmentOf(2, listOf("""{"v":2,"k":"del","id":"${id(9)}","at":1,"pa":2}"""))
+        segmentOf(2, listOf("""{"v":3,"k":"del","id":"${id(9)}","at":1,"pa":2}"""))
         val running = FreeUpRunning()
         assertEquals(LookAgain(refusal = FreeUpRefusal.BUCKET_LIST_DAMAGED), AfterMoveLook.lookOnce(store, dest, paths, unmetered = true, running, open))
         assertTrue("let go after a refusal", running.tryEnter())

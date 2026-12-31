@@ -5,9 +5,13 @@ import java.io.FileOutputStream
 import java.io.IOException
 import java.security.GeneralSecurityException
 
-/** What reading the bucket's index found: the merged entries, and what is wrong with it (spec/FORMAT.md section 5). */
+/**
+ * What reading the bucket's index found: the merged entries of the **live** ids, the ids a tombstone decides, and what is wrong with it (spec/FORMAT.md
+ * section 5, spec/CLOUD_DELETE.md sections 3.3 to 3.5).
+ */
 @SealedBucketInternal
 class IndexRead(
+    /** The entry shown for each live id. An id deleted from the backup is not here: it is in [deleted]. */
     val entries: List<CloudEntry>,
     /** Segments listed in the bucket. */
     val segments: Int,
@@ -25,6 +29,19 @@ class IndexRead(
      * that did not open, because a segment that opens with three bad lines has lost three entries and not one segment.
      */
     val badLines: Int = 0,
+    /**
+     * The ids deleted from the backup (a tombstone later than every entry of the id): not in the library, never a loss when their object is gone, never
+     * adopted again from an object left in the bucket.
+     */
+    val deleted: List<Deleted> = emptyList(),
+    /** Lines of a later format or of a kind this reader does not know: skipped and counted, because it cannot say what they do. */
+    val newer: Int = 0,
+    /** The damaged `del` lines among [badLines]: deletions that could not be read, so they delete nothing. */
+    val damagedTombstones: Int = 0,
+    /** A line whose `v` is an integer of 2 or more was read. */
+    val raisesMarker: Boolean = false,
+    /** The names (32 hex characters) of the segments listed, so a later look reads only the new ones ([CloudIndex.newTombstones]). */
+    val names: Set<String> = emptySet(),
 )
 
 /**
@@ -185,11 +202,11 @@ class CloudIndex(
     }
 
     /**
-     * Every segment of the bucket, read: the merged entries and what is wrong. Nothing is skipped without being counted. **A segment whose number another
+     * Every segment of the bucket, read by the format 2 rules ([IndexView]): the merged entries and what is wrong. Nothing is skipped without being counted. **A segment whose number another
      * segment lists in `replaces` is not read for its entries** (the one that replaces it stands in for it), and that number is not a gap.
      */
     fun read(): IndexRead {
-        val segments = ArrayList<CloudEntry.Companion.Segment>()
+        val segments = ArrayList<Segment2>()
         var unreadable = 0
         var strays = 0
         val listed = s3.listAll("x/")
@@ -210,7 +227,7 @@ class CloudIndex(
                 }
                 try {
                     // A segment with no valid first line (the header) is unreadable: it leaves a gap, and its lines are not taken for entries.
-                    val seg = CloudEntry.parseSegment(CloudSeal.open(master, CloudFormat.KIND_INDEX, id, bytes))
+                    val seg = IndexView.parseSegment(CloudSeal.open(master, CloudFormat.KIND_INDEX, id, bytes))
                     if (seg == null) {
                         unreadable++
                         continue
@@ -227,10 +244,50 @@ class CloudIndex(
         val replaced = segments.flatMapTo(HashSet()) { seg -> seg.replaces.filter { it != seg.seq } }
         val max = seqs.maxOrNull() ?: 0
         val gaps = (1..max).filter { it !in seqs && it !in replaced }
-        val entries = segments.filter { it.seq !in replaced }.flatMap { it.entries }
-        // A line that is not an entry (not a newer one: that is skipped on purpose) is damage, counted by its lines; a segment another one replaces is not read, so its lines are not counted.
-        val badLines = segments.filter { it.seq !in replaced }.sumOf { it.malformed }
-        return IndexRead(CloudEntry.merge(entries), listed.size, unreadable, gaps, max, duplicateSeqs = seqs.size - seqs.toSet().size, strays = strays, badLines = badLines)
+        // The format 2 view: an id a tombstone decides is not an entry. A damaged line (a damaged tombstone is one) is counted by its lines; a line this
+        // reader skips is counted apart; a segment another one replaces is not read, so its lines are not counted.
+        val view = IndexView.of(segments)
+        return IndexRead(
+            view.live, listed.size, unreadable, gaps, max, duplicateSeqs = seqs.size - seqs.toSet().size, strays = strays, badLines = view.badLines,
+            deleted = view.deleted, newer = view.newer, damagedTombstones = view.damagedTombstones, raisesMarker = view.raisesMarker,
+            names = listed.mapNotNullTo(HashSet()) { o -> o.key.removePrefix("x/").takeIf { segmentId(it) != null } },
+        )
+    }
+
+    /**
+     * The ids that have a tombstone in a segment the bucket lists now and [seen] does not name (spec/CLOUD_DELETE.md section 5.3: read again before
+     * each segment a run uploads). Every name listed is added to [seen]; a new segment that cannot be read now is not, so it is looked at again.
+     */
+    fun newTombstones(seen: MutableSet<String>): Set<String> {
+        val out = HashSet<String>()
+        val master = keys.master()
+        try {
+            for (o in s3.listAll("x/")) {
+                val name = o.key.removePrefix("x/")
+                val id = segmentId(name) ?: continue
+                if (name in seen) continue
+                val bytes = s3.get(o.key) ?: continue
+                val seg = try {
+                    IndexView.parseSegment(CloudSeal.open(master, CloudFormat.KIND_INDEX, id, bytes))
+                } catch (_: CloudCryptoException) {
+                    null
+                }
+                seg?.tombstones?.mapTo(out) { it.id }
+                seen += name
+            }
+        } finally {
+            master.fill(0)
+        }
+        return out
+    }
+
+    /** Takes the entries of [ids] out of the journal before they are stored: an id deleted on another device since this run read the list. Returns how many went. */
+    @Synchronized
+    fun drop(ids: Set<String>): Int {
+        load()
+        val before = pending.size
+        if (pending.removeAll { it.id in ids }) rewrite()
+        return before - pending.size
     }
 
     /** The merged entries of the bucket's index (a reader's view); see [read] for what it could not read. */

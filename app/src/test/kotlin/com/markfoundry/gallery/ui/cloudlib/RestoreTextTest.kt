@@ -106,6 +106,9 @@ class RestoreTextTest {
         assertEquals("Restored 118. 2 could not be restored: 2 are missing.", RestoreText.done(RestoreState(RestoreStatus.DONE, total = 120, restored = 118, failed = mapOf(RestoreWhy.MISSING to 2)), uk))
         assertEquals("1 is damaged in the cloud", RestoreText.reasons(mapOf(RestoreWhy.DAMAGED to 1, RestoreWhy.MISSING to 0), uk))
         assertEquals("", RestoreText.reasons(emptyMap(), uk))
+        // Deleted on purpose is said as that, in plain words, and never as missing.
+        assertEquals("1 is missing, 2 were deleted from the cloud", RestoreText.reasons(mapOf(RestoreWhy.DELETED_FROM_BACKUP to 2, RestoreWhy.MISSING to 1), uk))
+        assertEquals("1 was deleted from the cloud", RestoreText.reasons(mapOf(RestoreWhy.DELETED_FROM_BACKUP to 1), uk))
     }
 
     @Test

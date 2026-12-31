@@ -439,6 +439,9 @@ enum class RestoreWhy {
     /** Not in the bucket any more. */
     MISSING,
 
+    /** Deleted from the backup on purpose, on this or another device: not restored and never tried again. An item still held is put back first. */
+    DELETED_FROM_BACKUP,
+
     /**
      * The phone did not let the file be written (or published), or showed it with another size than its own: such a file stays where it is,
      * never deleted, and gets no ledger row (the next backup takes it as a new file).

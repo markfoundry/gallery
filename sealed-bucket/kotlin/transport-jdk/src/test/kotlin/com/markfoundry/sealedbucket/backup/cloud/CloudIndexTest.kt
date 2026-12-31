@@ -319,9 +319,12 @@ class CloudIndexTest {
             val plain = CloudEntry.segment(seq, listOf(entry(seq))) + extra.joinToString("") { "\n$it" }.toByteArray()
             rig.server.objects["x/$name"] = com.markfoundry.sealedbucket.net.FakeS3Server.Stored(CloudSeal.seal(rig.master, CloudFormat.KIND_INDEX, CloudIndex.segmentId(name)!!, plain), emptyMap())
         }
-        put(1, """{"v":2,"id":"future","n":"x","s":1}""")
+        // A line of a later format, and a format 2 line of a kind this reader does not know: skipped on purpose, counted apart from damage.
+        put(1, """{"v":3,"id":"future","n":"x","s":1}""", """{"v":2,"k":"later","id":"future"}""")
         val newerOnly = rig.index().read()
         assertEquals("a line of a newer format is skipped on purpose", 0, newerOnly.unreadable)
+        assertEquals(0, newerOnly.badLines)
+        assertEquals("and counted: this reader cannot say what it does", 2, newerOnly.newer)
         assertEquals(1, newerOnly.entries.size)
         put(2, "this is not json", """{"id":"no-name-and-size"}""")
         val damaged = rig.index().read()

@@ -105,6 +105,21 @@ class CloudRig(val dir: File, val server: FakeS3Server = FakeS3Server(), val pre
         return entry.id
     }
 
+    /**
+     * Puts one more index segment straight into the bucket (not a request), numbered after the highest one there, holding [lines] as they are: what
+     * another device's writer leaves (a tombstone of format 2, a line of a later format). Returns its object name.
+     */
+    fun putSegment(vararg lines: String): String {
+        val seq = index().read().maxSeq + 1
+        val name = "%032x".format(1_000_000 + seq)
+        val plain = (listOf("""{"seg":1,"seq":$seq,"replaces":[]}""") + lines).joinToString("\n").toByteArray()
+        server.objects[prefix + "x/$name"] = FakeS3Server.Stored(CloudSeal.seal(master, CloudFormat.KIND_INDEX, CloudIndex.segmentId(name)!!, plain), emptyMap())
+        return "x/$name"
+    }
+
+    /** A format 2 tombstone line (spec/CLOUD_DELETE.md section 3.1). */
+    fun tombstone(id: String, atMs: Long, purgeAfterMs: Long): String = """{"v":2,"k":"del","id":"$id","at":$atMs,"pa":$purgeAfterMs}"""
+
     /** The library's saved list of this rig's destination, as the phone keeps it in `no_backup/cloud-library`. */
     fun segmentCache(reader: com.markfoundry.sealedbucket.backup.cloud.library.CloudReader) =
         com.markfoundry.sealedbucket.backup.cloud.library.SegmentCache(File(dir, "cloud-library"), reader.stamp) { Long.MAX_VALUE }

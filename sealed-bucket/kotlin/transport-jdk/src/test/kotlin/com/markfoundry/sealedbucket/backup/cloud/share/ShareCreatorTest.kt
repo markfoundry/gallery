@@ -396,7 +396,7 @@ class ShareCreatorTest {
     @Test
     fun aNewerRepositoryOrAnotherBackupIsRefusedInItsOwnWords() {
         val a = ShareKit.put(rig, 1)
-        rig.server.objects["phone/repo.json"] = Stored("{\"gcb\":2}".toByteArray(), emptyMap())
+        rig.server.objects["phone/repo.json"] = Stored("{\"gcb\":3}".toByteArray(), emptyMap())
         assertEquals(CloudWhy.NEWER_FORMAT, failed(OpenWhy.REFUSED) { creator().create(request(listOf(a))) }.refused)
         rig.writeRepo()
         rig.server.objects["phone/k"] = Stored(CloudRepo.wrapMaster(CloudCode.generate(), rig.master), emptyMap())

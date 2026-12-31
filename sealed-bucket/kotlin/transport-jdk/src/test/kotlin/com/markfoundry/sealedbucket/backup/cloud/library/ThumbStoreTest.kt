@@ -247,7 +247,7 @@ class ThumbStoreTest {
         putThumb(1)
         val cases = listOf<Pair<CloudWhy, () -> Unit>>(
             CloudWhy.WRONG_CODE to { rig.server.objects["k"] = Stored(CloudRepo.wrapMaster(CloudCode.generate(), rig.master), emptyMap()) },
-            CloudWhy.NEWER_FORMAT to { rig.server.objects["repo.json"] = Stored("""{"gcb":2}""".toByteArray(), emptyMap()) },
+            CloudWhy.NEWER_FORMAT to { rig.server.objects["repo.json"] = Stored("""{"gcb":3}""".toByteArray(), emptyMap()) },
         )
         for ((why, make) in cases) {
             rig.writeRepo()

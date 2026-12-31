@@ -197,6 +197,12 @@ class FakeS3Server(
         rules += Rule(match, times, fault)
     }
 
+    /** Every fault still waiting is forgotten: the bucket answers as it is again. */
+    fun clearFaults() = rules.clear()
+
+    /** Called with an object's name right after a request stored it, on the server's thread: what another device does at that moment. */
+    @Volatile var onStored: ((String) -> Unit)? = null
+
     fun requests(method: String, keyStart: String? = null): List<Seen> = requests.filter { it.method == method && (keyStart == null || it.key.startsWith(keyStart)) }
 
     // ---------------------------------------------------------------------------------------------------------------- wire
@@ -523,6 +529,7 @@ class FakeS3Server(
             r.method == "PUT" -> {
                 val stored = storedBody(r.body)
                 objects[key] = Stored(stored, metaOf(r))
+                onStored?.invoke(key)
                 Reply(200, writeHeaders(answeredEtag(stored)))
             }
             r.method == "HEAD" || r.method == "GET" -> {
@@ -559,6 +566,7 @@ class FakeS3Server(
         val md5 = MessageDigest.getInstance("MD5")
         val ofParts = if (!multipartEtagsOfParts) null else "\"" + hex(md5.digest(listed.flatMap { md5.digest(u.parts.getValue(it.first)).toList() }.toByteArray())) + "-" + listed.size + "\""
         objects[key] = Stored(out.toByteArray(), u.meta, ofParts)
+        onStored?.invoke(key)
         uploads.remove(uploadId)
         return Reply(200, listOf("Content-Type" to "application/xml"), "<?xml version=\"1.0\"?><CompleteMultipartUploadResult><Key>${escape(key)}</Key><ETag>${ofParts ?: etag(out.toByteArray())}</ETag></CompleteMultipartUploadResult>".toByteArray())
     }

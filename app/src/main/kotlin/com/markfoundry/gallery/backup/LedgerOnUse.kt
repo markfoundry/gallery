@@ -3,6 +3,7 @@ package com.markfoundry.gallery.backup
 import com.markfoundry.sealedbucket.backup.BackupFinish
 import com.markfoundry.sealedbucket.backup.BackupLedger
 import com.markfoundry.sealedbucket.domain.BackupRecord
+import com.markfoundry.sealedbucket.domain.BackupRemoved
 import com.markfoundry.sealedbucket.domain.BackupRun
 import com.markfoundry.sealedbucket.domain.BackupSkip
 
@@ -36,4 +37,12 @@ internal class LedgerOnUse(open: () -> BackupLedger) : BackupLedger {
     override fun clear(target: String) = ledger.clear(target)
 
     override fun forget(target: String, key: String) = ledger.forget(target, key)
+
+    override fun removed(target: String): Map<String, BackupRemoved> = ledger.removed(target)
+
+    override fun markRemoved(target: String, dest: String, atMs: Long): Int = ledger.markRemoved(target, dest, atMs)
+
+    override fun recordRemoved(target: String, removed: BackupRemoved) = ledger.recordRemoved(target, removed)
+
+    override fun unremove(target: String, dest: String): Int = ledger.unremove(target, dest)
 }

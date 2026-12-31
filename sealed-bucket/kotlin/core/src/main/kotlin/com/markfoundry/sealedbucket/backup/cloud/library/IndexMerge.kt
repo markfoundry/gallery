@@ -1,7 +1,9 @@
 package com.markfoundry.sealedbucket.backup.cloud.library
 
 import com.markfoundry.sealedbucket.backup.cloud.CloudEntry
+import com.markfoundry.sealedbucket.backup.cloud.IndexView
 import com.markfoundry.sealedbucket.backup.cloud.SealedBucketInternal
+import com.markfoundry.sealedbucket.backup.cloud.Tombstone
 import com.markfoundry.sealedbucket.backup.cloud.library.PackedRows.Companion.ID
 import com.markfoundry.sealedbucket.backup.cloud.library.PackedRows.Companion.LOST
 import com.markfoundry.sealedbucket.backup.cloud.library.PackedRows.Companion.PRIVATE
@@ -23,12 +25,17 @@ class IndexStats(
     val strays: Int,
     /** Damaged lines of the segments that were read (the ones another segment replaces are not). */
     val badLines: Int,
+    /** Lines of a later format or of a kind this reader does not know, in the segments that were read: skipped, counted. */
+    val newer: Int = 0,
+    /** The damaged `del` lines among [badLines]: deletions that could not be read. */
+    val damagedTombstones: Int = 0,
 )
 
 /**
- * The index of the bucket, merged **by the rules of version 1** ([com.markfoundry.sealedbucket.backup.cloud.CloudIndex.read], spec/FORMAT.md section 5) and built into
+ * The index of the bucket, merged **by the rules of version 1** among entries ([com.markfoundry.sealedbucket.backup.cloud.CloudIndex.read], spec/FORMAT.md section 5), with
+ * the ids a format 2 tombstone decides left out (spec/CLOUD_DELETE.md sections 3.3 and 3.6: a deleted id is no row, no copy and no holder), and built into
  * [PackedRows] without keeping a [CloudEntry] per file. The segments are read one at a time, in the order the bucket listed them (a tie on `at` goes to the entry
- * listed first), each parsed by [CloudEntry.parseSegment] and folded into columns at once:
+ * listed first), each parsed by [IndexView.parseSegment] and folded into columns at once:
  * - an entry of the same id replaces the one kept when it is later (`at`), a full entry always beats a rebuilt one, and the first of equal ones stays;
  * - the plaintext hash is the one of the latest write that has one (so the segment it came from is remembered, for [LibraryIndex.entry]);
  * - entries are one row only when they are **the same file with the same bytes**: the same folder, name and size and the same plaintext hash. Two
@@ -36,7 +43,17 @@ class IndexStats(
  * - a segment whose number another segment lists in `replaces` is not read for its entries (a list that has any is merged again without them).
  */
 internal object IndexMerge {
-    class Built(val rows: PackedRows, val stats: IndexStats, /** Entries (any copy) whose id the last backup check found missing in the bucket. */ val lost: Int)
+    class Built(
+        val rows: PackedRows,
+        val stats: IndexStats,
+        /** Entries (any copy) whose id the last backup check found missing in the bucket. */
+        val lost: Int,
+        /**
+         * The ids deleted from the backup (a tombstone later than every entry of the id), each with the tombstone that decides it. None of them is a
+         * row, and an object of one is not "unnamed".
+         */
+        val deleted: Map<String, Tombstone> = emptyMap(),
+    )
 
     /**
      * [names] are the segments (32 hex characters each) in the order the bucket lists them; [plain] opens one: the plaintext of the segment, or null when it is not
@@ -57,19 +74,25 @@ internal object IndexMerge {
     ): Built {
         val seqOf = IntArray(names.size)
         val malformed = IntArray(names.size)
+        val newer = IntArray(names.size)
+        val damagedTombstones = IntArray(names.size)
         val replacesOf = arrayOfNulls<List<Int>>(names.size)
+        val tombstonesOf = arrayOfNulls<List<Tombstone>>(names.size)
         var unreadable = 0
         var acc = Acc()
         for ((si, name) in names.withIndex()) {
             check()
-            val seg = plain(name)?.let(CloudEntry.Companion::parseSegment)
+            val seg = plain(name)?.let(IndexView.Companion::parseSegment)
             if (seg == null) {
                 unreadable++
                 continue
             }
             seqOf[si] = seg.seq
             malformed[si] = seg.malformed
+            newer[si] = seg.newer
+            damagedTombstones[si] = seg.damagedTombstones
             replacesOf[si] = seg.replaces
+            if (seg.tombstones.isNotEmpty()) tombstonesOf[si] = seg.tombstones
             for (e in seg.entries) acc.fold(e, si)
         }
         val read = names.indices.filter { replacesOf[it] != null }
@@ -78,16 +101,27 @@ internal object IndexMerge {
         for (si in read) for (n in replacesOf[si]!!) if (n != seqOf[si]) replaced += n
         val max = seqs.maxOrNull() ?: 0
         val kept = read.filter { seqOf[it] !in replaced }
-        // The common case folded every segment once. A segment another one replaces must not have contributed: the list is merged again without it.
-        if (kept.size != read.size) {
-            acc = Acc()
+        // The entries of [kept] folded again, without those of the ids in [without].
+        fun again(without: Set<String>): Acc {
+            val fresh = Acc()
             for (si in kept) {
                 check()
-                val seg = plain(names[si])?.let(CloudEntry.Companion::parseSegment) ?: continue
-                for (e in seg.entries) acc.fold(e, si)
+                val seg = plain(names[si])?.let(IndexView.Companion::parseSegment) ?: continue
+                for (e in seg.entries) if (e.id !in without) fresh.fold(e, si)
             }
+            return fresh
         }
-        for (e in extra) acc.fold(e, names.size)
+        // The common case folded every segment once. A segment another one replaces must not have contributed: the list is merged again without it.
+        if (kept.size != read.size) acc = again(emptySet())
+        // The tombstones of the segments that are read (one in a replaced segment is not): the greatest `at` of each id decides against G, the greatest `at`
+        // of every entry of the id, rebuilt ones included. Only a tombstone strictly later deletes; a tie goes to the entry.
+        val winners = HashMap<String, Tombstone>()
+        // The greatest `at`, then the later purge.
+        for (si in kept) for (t in tombstonesOf[si].orEmpty()) winners.merge(t.id, t) { a, b -> if (b.atMs > a.atMs || b.atMs == a.atMs && b.purgeAfterMs > a.purgeAfterMs) b else a }
+        val deleted = winners.filterTo(HashMap()) { (id, t) -> acc.latest(id).let { g -> g == null || t.atMs > g } }
+        if (deleted.isNotEmpty()) acc = again(deleted.keys)
+        // An entry made from an object's own record is no index line: it never brings back an id a tombstone decides.
+        for (e in extra) if (e.id !in deleted) acc.fold(e, names.size)
         val numbers = HashSet<Int>(seqs).also { it += replaced }
         val stats = IndexStats(
             segments = names.size + strays,
@@ -97,8 +131,10 @@ internal object IndexMerge {
             duplicateSeqs = seqs.size - seqs.toSet().size,
             strays = strays,
             badLines = kept.sumOf { malformed[it] },
+            newer = kept.sumOf { newer[it] },
+            damagedTombstones = kept.sumOf { damagedTombstones[it] },
         )
-        return acc.finish(if (extra.isEmpty()) names else names + UNLISTED, stats, lostIds, privateFolder, privateMarks)
+        return acc.finish(if (extra.isEmpty()) names else names + UNLISTED, stats, lostIds, privateFolder, privateMarks, deleted)
     }
 
     /** The name the entries of [build]'s `extra` are filed under among the rows' segments: no segment's name (those are 32 hex characters), and never read from the saved copies. */
@@ -126,6 +162,8 @@ internal object IndexMerge {
         private var seg = IntArray(cap)
         private var hashSeg = IntArray(cap)
         private var hashAt = LongArray(cap)
+        /** The greatest `at` of every entry folded for the id, whichever of them is the one shown. */
+        private var latestAt = LongArray(cap)
         /** The plaintext hash kept for each id (32 bytes each), where [hashed] says there is one of 64 lower-case hex characters. */
         private var hashes = ByteArray(cap * ID)
         private var hashed = BooleanArray(cap)
@@ -147,9 +185,11 @@ internal object IndexMerge {
                 setBest(slot, e, si)
                 hashSeg[slot] = if (e.sha256 != null) si else -1
                 hashAt[slot] = e.atMs
+                latestAt[slot] = e.atMs
                 keepHash(slot, e.sha256)
                 return
             }
+            if (e.atMs > latestAt[found]) latestAt[found] = e.atMs
             val bestRebuilt = flags[found].toInt() and REBUILT != 0
             // A full entry always beats a rebuilt one; between the same kind the later `at` wins and the first listed of equal ones stays.
             val better = if (bestRebuilt != e.rebuilt) bestRebuilt else e.atMs > at[found]
@@ -160,6 +200,9 @@ internal object IndexMerge {
                 keepHash(found, e.sha256)
             }
         }
+
+        /** The greatest `at` of the entries folded for [id], or null when none names it (or it is no id). */
+        fun latest(id: String): Long? = PackedRows.parseId(id, idBuf)?.let(::find)?.takeIf { it >= 0 }?.let { latestAt[it] }
 
         /** A hash that is not 64 lower-case hex characters says nothing about the bytes: the entry is then never taken for a copy of another. */
         private fun keepHash(slot: Int, sha256: String?) {
@@ -236,6 +279,7 @@ internal object IndexMerge {
             seg = seg.copyOf(cap)
             hashSeg = hashSeg.copyOf(cap)
             hashAt = hashAt.copyOf(cap)
+            latestAt = latestAt.copyOf(cap)
             hashes = hashes.copyOf(cap * ID)
             hashed = hashed.copyOf(cap)
         }
@@ -281,7 +325,7 @@ internal object IndexMerge {
             return PackedRows.compare(ids, a * ID, ids, b * ID)
         }
 
-        fun finish(names: List<String>, stats: IndexStats, lostIds: Set<String>, privateFolder: (String) -> Boolean, privateMarks: (() -> Set<String>)?): Built {
+        fun finish(names: List<String>, stats: IndexStats, lostIds: Set<String>, privateFolder: (String) -> Boolean, privateMarks: (() -> Set<String>)?, deleted: Map<String, Tombstone>): Built {
             // One copy of each file (the same folder, name, size and bytes) is a row, the others are its older copies.
             val leaderOf = leaders()
             val leaders = (0 until n).filter { leaderOf[it] == it }.sortedWith { a, b -> before(a, b) }
@@ -373,7 +417,7 @@ internal object IndexMerge {
                 names.toTypedArray(), olderOwner, olderIds, olderSeg, olderHashSeg,
                 (0 until k).sortedWith { a, b -> PackedRows.compare(olderIds, a * ID, olderIds, b * ID) }.toIntArray(), outFolder, FolderMarks(folderTable.toTypedArray(), privateFolder, privateMarks),
             )
-            return Built(packed, stats, lost)
+            return Built(packed, stats, lost, deleted)
         }
 
         private companion object {

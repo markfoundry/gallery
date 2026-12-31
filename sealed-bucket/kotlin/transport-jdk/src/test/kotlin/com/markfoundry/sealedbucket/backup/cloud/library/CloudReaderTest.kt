@@ -91,7 +91,7 @@ class CloudReaderTest {
 
     @Test
     fun aRepositoryOfANewerFormatIsRefusedAndNothingMoreIsRead() {
-        for (marker in listOf("""{"gcb":2,"check":"x"}""", """{"gcb":"2"}""")) {
+        for (marker in listOf("""{"gcb":3,"check":"x"}""", """{"gcb":"3"}""")) {
             put("repo.json", marker.toByteArray())
             rig.server.requests.clear()
             rig.reader().use { r ->

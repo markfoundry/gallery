@@ -88,4 +88,112 @@ class LedgerSqlTest {
         assertTrue(again.isNull(LedgerSql.SHA))
         assertTrue(again.isNull(LedgerSql.TAG))
     }
+
+    // ------------------------------------------------------------------------------------------------ schema 4: removed
+
+    private fun copied(db: File): Map<String, String> = rows(db).associate { it.getString("key") to it.getString("dest") }
+
+    private fun removed(db: File): List<JSONObject> {
+        val (code, arrays) = Sqlite3Cli.run(".mode json\n${LedgerSql.SELECT_REMOVED.replace("?", "'t'")};\n.print @@\n", db.path)
+        assertEquals(0, code)
+        return (0 until arrays[0].length()).map { arrays[0].getJSONObject(it) }
+    }
+
+    private fun bind(sql: String, vararg args: Any): String {
+        var out = sql
+        for (a in args) out = out.replaceFirst("?", if (a is String) "'$a'" else a.toString())
+        return "$out;"
+    }
+
+    /** A schema 3 database with three files of one destination (two held by one object) and one of another. */
+    private fun schema3(): File {
+        val db = File(tmp.root, "ledger.db")
+        run(db, "${LedgerSql.CREATE_COPIED};")
+        run(
+            db,
+            """INSERT INTO copied VALUES ('t', 'k1', 10, 20, 'o/aa', 30, 'h1', 'e1');
+               INSERT INTO copied VALUES ('t', 'twin', 10, 21, 'o/aa', 31, NULL, NULL);
+               INSERT INTO copied VALUES ('t', 'k2', 11, 22, 'o/bb', 32, 'h2', 'e2');
+               INSERT INTO copied VALUES ('other', 'k1', 10, 20, 'o/aa', 30, NULL, NULL);""",
+        )
+        return db
+    }
+
+    @Test
+    fun theUpgradeToSchema4KeepsEveryCopiedRowAndIsSafeToRunTwice() {
+        val db = schema3()
+        val before = rows(db).map { it.toString() }
+        run(db, "${LedgerSql.CREATE_REMOVED};")
+        run(db, "${LedgerSql.CREATE_REMOVED};")
+        assertEquals(before, rows(db).map { it.toString() })
+        assertEquals(0, removed(db).size)
+    }
+
+    @Test
+    fun markingAPlaceRemovedMovesEveryRowOfItAndNoOtherInOneTransaction() {
+        val db = schema3()
+        run(db, "${LedgerSql.CREATE_REMOVED};")
+        run(db, "BEGIN;\n" + bind(LedgerSql.MOVE_TO_REMOVED, 99, "t", "o/aa") + "\n" + bind(LedgerSql.DELETE_COPIED_AT, "t", "o/aa") + "\nCOMMIT;")
+        assertEquals("the file and the one recorded as held by its object are no copied rows", mapOf("k2" to "o/bb"), copied(db))
+        val gone = removed(db).associateBy { it.getString("key") }
+        assertEquals(setOf("k1", "twin"), gone.keys)
+        assertEquals(listOf(10L, 20L, 99L, 0L), gone.getValue("k1").let { listOf(it.getLong("size"), it.getLong("modified"), it.getLong("at"), it.getLong("again")) })
+        assertEquals("o/aa", gone.getValue("twin").getString("dest"))
+        val (_, other) = Sqlite3Cli.run(".mode json\nSELECT key FROM copied WHERE target = 'other';\n.print @@\n", db.path)
+        assertEquals("another destination's row with the same place stays", 1, other[0].length())
+    }
+
+    @Test
+    fun aMoveCutBeforeItsCommitLeavesEveryRowWhereItWas() {
+        val db = schema3()
+        run(db, "${LedgerSql.CREATE_REMOVED};")
+        // The insert ran and the delete did not: a kill there. Nothing of the transaction is kept.
+        run(db, "BEGIN;\n" + bind(LedgerSql.MOVE_TO_REMOVED, 99, "t", "o/aa") + "\nROLLBACK;")
+        assertEquals(3, copied(db).size)
+        assertEquals("never in both tables", 0, removed(db).size)
+    }
+
+    @Test
+    fun aBuildFromBeforeReadsARemovedFileAsNotBackedUpAndItsOwnStatementsStillWork() {
+        val db = schema3()
+        run(db, "${LedgerSql.CREATE_REMOVED};")
+        run(db, "BEGIN;\n" + bind(LedgerSql.MOVE_TO_REMOVED, 99, "t", "o/aa") + "\n" + bind(LedgerSql.DELETE_COPIED_AT, "t", "o/aa") + "\nCOMMIT;")
+        // Schema 3's whole view of the copied files: its select and its insert, as that build has them.
+        val (code, arrays) = Sqlite3Cli.run(".mode json\nSELECT key, size, modified, dest, at, sha, tag FROM copied WHERE target = 't';\n.print @@\n", db.path)
+        assertEquals(0, code)
+        assertEquals("only the file still backed up is one: nothing vouches for the deleted ones", 1, arrays[0].length())
+        run(db, "INSERT OR REPLACE INTO copied (target, key, size, modified, dest, at, sha, tag) VALUES ('t', 'k3', 1, 2, 'o/cc', 3, NULL, NULL);")
+        assertEquals("and the removed rows are still there for the build that knows them", 2, removed(db).size)
+    }
+
+    @Test
+    fun aPlacePutBackIsCopiedAgainWithNoHashAndAKeyBackedUpAnewKeepsItsNewRow() {
+        val db = schema3()
+        run(db, "${LedgerSql.CREATE_REMOVED};")
+        run(db, "BEGIN;\n" + bind(LedgerSql.MOVE_TO_REMOVED, 99, "t", "o/aa") + "\n" + bind(LedgerSql.DELETE_COPIED_AT, "t", "o/aa") + "\nCOMMIT;")
+        // The twin was edited and backed up as a new item meanwhile.
+        run(db, "INSERT INTO copied VALUES ('t', 'twin', 500, 600, 'o/dd', 700, 'h9', 'e9');")
+        run(db, "BEGIN;\n" + bind(LedgerSql.MOVE_TO_COPIED, "t", "o/aa") + "\n" + bind(LedgerSql.DELETE_REMOVED_AT, "t", "o/aa") + "\nCOMMIT;")
+        assertEquals(mapOf("k1" to "o/aa", "twin" to "o/dd", "k2" to "o/bb"), copied(db))
+        assertTrue("the row put back says nothing of the bytes", rows(db).single { it.getString("key") == "k1" }.isNull(LedgerSql.SHA))
+        assertEquals(0, removed(db).size)
+    }
+
+    @Test
+    fun aRemovedRowIsWrittenForAFileWithNoRowAndGoesWhenTheFileIsCopiedAnew() {
+        val db = schema3()
+        run(db, "${LedgerSql.CREATE_REMOVED};")
+        run(db, bind(LedgerSql.UPSERT_REMOVED, "t", "new", 7, 8, "o/ee", 9, 0))
+        assertEquals(listOf("new"), removed(db).map { it.getString("key") })
+        run(db, bind(LedgerSql.DELETE_REMOVED_KEY, "t", "new"))
+        assertEquals(0, removed(db).size)
+    }
+
+    @Test
+    fun nothingInTheAppReadsTheRemovedRowsAsBackedUpFiles() {
+        // The marks, the "Not backed up" chip, restore's matching and Free up space read the copied rows; the removed ones are asked for
+        // by the ledger's own classes alone (and by the package's backup run, which leaves those files out).
+        val asking = com.markfoundry.gallery.SourceScan.files().filter { Regex("""\b[lL]edger\.removed\(|SELECT_REMOVED""").containsMatchIn(com.markfoundry.gallery.SourceScan.code(it.second)) }.map { it.first }
+        assertEquals(listOf("backup/BackupEngine.kt", "backup/LedgerOnUse.kt", "backup/LedgerSql.kt", "backup/SqliteBackupLedger.kt"), asking.sorted())
+    }
 }

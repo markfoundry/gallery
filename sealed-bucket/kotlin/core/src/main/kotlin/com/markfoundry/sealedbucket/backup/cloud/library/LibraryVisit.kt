@@ -300,6 +300,14 @@ class LibraryVisit @SealedBucketInternal constructor(
         }
         if (end != null) emit(gen, end)
         if (v is LibraryIndex.Visit.Done) {
+            // An item deleted from the backup keeps its saved thumbnail and copy while it is held; once its purge time has come they go from this
+            // phone too (spec/CLOUD_DELETE.md section 9), at every read of the list.
+            val due = s.index.deleted()?.values?.filter { it.purgeAfterMs <= now() }.orEmpty()
+            for (t in due) {
+                s.thumbs.forget(t.id)
+                s.originals.forget(t.id)
+            }
+            if (due.isNotEmpty()) log.i(TAG, "visit: saved copies dropped for due ids=${due.size}")
             // Files the list does not name yet are added from their own records; a look that could not be finished says so, and the list is not called complete.
             val checked = s.index.checkObjects(allow)
             if (checked != null) emit(gen, LibraryState.Ready(marked(checked.rows, match.await()), checked.health, checked.savedAtMs, fresh = true))

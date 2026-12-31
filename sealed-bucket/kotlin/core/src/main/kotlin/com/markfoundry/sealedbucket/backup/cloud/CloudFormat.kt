@@ -18,6 +18,12 @@ class CloudCryptoException(message: String, cause: Throwable? = null) : GeneralS
  */
 object CloudFormat {
     const val VERSION = 1
+
+    /**
+     * The highest `gcb` a `repo.json` may say and still be read (spec/CLOUD_DELETE.md section 4): a bucket that holds a deletion says 2. **Nothing here raises a marker**:
+     * a new repository is made with [VERSION], and a repair writes 2 only where the marker or the index already said so.
+     */
+    const val MARKER_MAX = 2
     const val KIND_ORIGINAL = 1
     const val KIND_THUMB = 2
     const val KIND_INDEX = 3

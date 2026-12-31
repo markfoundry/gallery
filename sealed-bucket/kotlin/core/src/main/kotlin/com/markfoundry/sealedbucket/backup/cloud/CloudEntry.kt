@@ -89,7 +89,7 @@ data class CloudEntry(
             RustReaders.Line.Damaged -> Line.Malformed
         }
 
-        private fun of(e: RustReaders.Entry) = CloudEntry(
+        internal fun of(e: RustReaders.Entry) = CloudEntry(
             id = e.id,
             name = e.name,
             folder = e.folder,
@@ -174,7 +174,18 @@ object CloudRepo {
     /** `HMAC(HKDF(code, "gcb1", "gcb1/check"), "gcb1 key check")`, base64url: proves a typed code is the right one. */
     fun check(code: CloudCode): String = making { RustFormat.repoCheck(code.secret) }
 
-    fun repoJson(code: CloudCode): ByteArray = JSONObject().put("gcb", CloudFormat.VERSION).put("check", check(code)).toString().toByteArray()
+    /** The marker's text. [version] is 1 for every new repository; a repair passes [repairVersion], which is never lower than what the bucket said. */
+    fun repoJson(code: CloudCode, version: Int = CloudFormat.VERSION): ByteArray {
+        require(version in CloudFormat.VERSION..CloudFormat.MARKER_MAX)
+        return JSONObject().put("gcb", version).put("check", check(code)).toString().toByteArray()
+    }
+
+    /**
+     * The version a repair of a missing or damaged [marker] writes: **never lower than the bucket said**. What the marker's text says when that is 1 or 2, and 2 when the
+     * index holds a line of format 2 or later ([raises]), so a repair is made only after the index was read in the same run.
+     */
+    fun repairVersion(marker: ByteArray?, raises: Boolean): Int =
+        making { RustReaders.repairVersion(marker?.let(::markerVersion)?.takeIf { it in CloudFormat.VERSION..CloudFormat.MARKER_MAX }, null, raises) }
 
     /**
      * What `repo.json` says: the version, and the check when it has one. **Only a version** decides anything a reader must refuse (a number above 1 is a newer format,
@@ -183,7 +194,10 @@ object CloudRepo {
      */
     data class Repo(val version: Int, val check: String?) {
         /** It is the marker [code] writes. */
-        fun isFor(code: CloudCode): Boolean = version == CloudFormat.VERSION && check == check(code)
+        fun isFor(code: CloudCode): Boolean = accepted && check == check(code)
+
+        /** A version this reader reads: 1, or 2 (a bucket that holds a deletion). */
+        val accepted: Boolean get() = version in CloudFormat.VERSION..CloudFormat.MARKER_MAX
     }
 
     fun parseRepo(bytes: ByteArray): Repo? = try {
@@ -224,10 +238,10 @@ object CloudRepo {
 
     /**
      * Whether a marker is of a format newer than this reader's. **A marker that exists and says it is newer is never written over**, however it is spelled: only one that
-     * says nothing about a version above 1 (missing, garbage, a text for the version, an old one with another check) is taken for a damaged marker of ours and repaired
+     * says nothing about a version above 2 (missing, garbage, a text for the version, an old one with another check) is taken for a damaged marker of ours and repaired
      * once the key object opens.
      */
-    fun isNewer(bytes: ByteArray): Boolean = (markerVersion(bytes) ?: 0) > CloudFormat.VERSION
+    fun isNewer(bytes: ByteArray): Boolean = (markerVersion(bytes) ?: 0) > CloudFormat.MARKER_MAX
 
     /** The key object: [master] wrapped by a key made from [code]. */
     fun wrapMaster(code: CloudCode, master: ByteArray): ByteArray = making { RustFormat.sealKeyObject(code.secret, master) }

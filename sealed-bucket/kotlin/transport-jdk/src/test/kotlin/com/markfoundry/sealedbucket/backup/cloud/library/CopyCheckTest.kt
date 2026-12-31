@@ -303,9 +303,40 @@ class CopyCheckTest {
     @Test
     fun aLineOfANewerFormatPausesTheCheck() {
         val (_, e) = original(1)
-        // A deletion written by a later version is a newer line to this reader: it may say that this very photo was deleted.
-        segment(1, listOf(e.toJson(), """{"v":2,"k":"del","id":"${id(1)}","at":1,"pa":2}"""))
+        // A deletion as a later format writes it is a newer line to this reader: it may say that this very photo was deleted.
+        segment(1, listOf(e.toJson(), """{"v":3,"k":"del","id":"${id(1)}","at":1,"pa":2}"""))
         assertEquals(CopyCheckWhy.LIST_DAMAGED, cannot().why)
+    }
+
+    private fun tombstone(n: Int, at: Long, pa: Long = Long.MAX_VALUE) = """{"v":2,"k":"del","id":"${id(n)}","at":$at,"pa":$pa}"""
+
+    @Test
+    fun aTombstoneDoesNotPauseTheCheckAndADeletedPhotoHasNoCopyToVouchFor() {
+        val (a, ea) = original(1)
+        val (b, eb) = original(2)
+        val (c, ec) = original(3)
+        segment(1, ea.copy(atMs = 10), eb.copy(atMs = 10), ec.copy(atMs = 10))
+        // Photo 1 was deleted from the backup (held: its object is still there, and still opens); for photo 3 the tie goes to the entry.
+        segment(2, listOf(tombstone(1, at = 11), tombstone(3, at = 10)))
+        val check = ready()
+        assertEquals("deleted: nothing vouches for it, so the photo stays on the phone", BucketCopy.Missing, check.verify(path(1), a.size.toLong()))
+        assertEquals(BucketCopy.Whole(b.size.toLong(), sha(b)), check.verify(path(2), b.size.toLong()))
+        assertEquals(BucketCopy.Whole(c.size.toLong(), sha(c)), check.verify(path(3), c.size.toLong()))
+        assertEquals("its object is not even read", 0, rig.server.requests("GET", path(1)).size)
+    }
+
+    @Test
+    fun aDeletionWrittenSinceTheCheckKeepsThatPhotoAndNoOther() {
+        val (a, ea) = original(1)
+        val (b, eb) = original(2)
+        segment(1, ea.copy(atMs = 10), eb.copy(atMs = 10))
+        val check = ready()
+        val expected = mapOf(path(1) to whole(a), path(2) to whole(b))
+        assertEquals(expected.mapValues { BucketLook.THERE }, check.look(expected))
+        // While the dialog was up, another device deleted photo 1. The object is held, so every HEAD still answers.
+        segment(2, listOf(tombstone(1, at = 11)))
+        assertEquals(mapOf(path(1) to BucketLook.MISSING, path(2) to BucketLook.THERE), check.look(expected))
+        assertEquals(mapOf(path(1) to BucketLook.MISSING, path(2) to BucketLook.THERE), check.lookAfter(expected))
     }
 
     @Test
@@ -360,10 +391,19 @@ class CopyCheckTest {
     @Test
     fun aMarkerOfANewerFormatRefuses() {
         segment(1, original(1).second)
-        rig.server.objects["repo.json"] = Stored("""{"gcb":2,"check":"x"}""".toByteArray(), emptyMap())
+        rig.server.objects["repo.json"] = Stored("""{"gcb":3,"check":"x"}""".toByteArray(), emptyMap())
         val c = cannot()
         assertEquals(CopyCheckWhy.REFUSED, c.why)
         assertEquals(CloudWhy.NEWER_FORMAT, c.refused)
+    }
+
+    @Test
+    fun aMarkerOfFormatTwoIsThisBackupsAndTheCheckGoesOn() {
+        val (plain, e) = original(1)
+        segment(1, e)
+        rig.server.objects["repo.json"] = Stored("""{"gcb":2,"check":"${CloudRepo.check(rig.code)}","r":5}""".toByteArray(), emptyMap())
+        assertEquals(BucketCopy.Whole(plain.size.toLong(), sha(plain)), ready().verify("o/" + id(1), plain.size.toLong()))
+        assertTrue("nothing but reads", rig.server.requests.all { it.method == "GET" || it.method == "HEAD" })
     }
 
     @Test
@@ -530,7 +570,7 @@ class CopyCheckTest {
         val (a, ea) = original(1)
         segment(1, ea)
         val check = ready()
-        segment(2, listOf("""{"v":2,"k":"del","id":"${id(1)}","at":1,"pa":2}"""))
+        segment(2, listOf("""{"v":3,"k":"del","id":"${id(1)}","at":1,"pa":2}"""))
         assertEquals(mapOf(path(1) to BucketLook.NOT_CHECKED), check.look(mapOf(path(1) to whole(a))))
         // And it stays so for the rest of the check.
         segment(2, listOf(original(5).second.toJson()))
@@ -699,7 +739,7 @@ class CopyCheckTest {
         segment(1, ea, eb, ec)
         val check = ready()
         // While the dialog was up: a deletion of another format in the list, one object erased, one of another length.
-        segment(2, listOf("""{"v":2,"k":"del","id":"${id(9)}","at":1,"pa":2}"""))
+        segment(2, listOf("""{"v":3,"k":"del","id":"${id(9)}","at":1,"pa":2}"""))
         rig.server.objects.remove(path(2))
         rig.server.objects[path(3)] = Stored(rig.server.objects.getValue(path(3)).bytes + byteArrayOf(0), emptyMap())
         val expected = mapOf(path(1) to whole(a), path(2) to whole(b), path(3) to whole(c))
@@ -747,7 +787,7 @@ class CopyCheckTest {
     private fun segName(seq: Int) = "x/" + "%032x".format(seq)
 
     /** Another device's deletion of photo [n]: a line of a newer format, which this reader must never read past. */
-    private fun deletionOf(n: Int) = """{"v":2,"k":"del","id":"${id(n)}","at":1,"pa":2}"""
+    private fun deletionOf(n: Int) = """{"v":3,"k":"del","id":"${id(n)}","at":1,"pa":2}"""
 
     /** Every GET of [key] fails (whatever the retries) while the flag it gives back is set. */
     private fun failing(key: String): AtomicBoolean {

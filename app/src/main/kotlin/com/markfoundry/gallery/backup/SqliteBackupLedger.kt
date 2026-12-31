@@ -13,6 +13,7 @@ import com.markfoundry.sealedbucket.backup.BackupLedger
 import com.markfoundry.sealedbucket.backup.LedgerFull
 import com.markfoundry.sealedbucket.backup.shownIfWrittenAt
 import com.markfoundry.sealedbucket.domain.BackupRecord
+import com.markfoundry.sealedbucket.domain.BackupRemoved
 import com.markfoundry.sealedbucket.domain.BackupRun
 import com.markfoundry.sealedbucket.domain.BackupSkip
 import java.io.File
@@ -48,6 +49,7 @@ class SqliteBackupLedger(context: Context) : BackupLedger {
             )
             createSkipped(db)
             createFinish(db)
+            db.execSQL(LedgerSql.CREATE_REMOVED)
         }
 
         private fun createFinish(db: SQLiteDatabase) {
@@ -72,6 +74,8 @@ class SqliteBackupLedger(context: Context) : BackupLedger {
             // The rows from before keep no hash and no tag (NULL): nothing is worked out for them afterwards.
             // Only the columns that are not there: after a downgrade and an upgrade again they still are.
             if (oldVersion < 3) LedgerSql.addUploadColumns(columnsOfCopied(db)).forEach(db::execSQL)
+            // Additive: a new table, no row rewritten. A build from before that opens this file leaves the table unused.
+            if (oldVersion < 4) db.execSQL(LedgerSql.CREATE_REMOVED)
         }
 
         private fun columnsOfCopied(db: SQLiteDatabase): Set<String> = db.rawQuery(LedgerSql.COPIED_COLUMNS, null).use { c ->
@@ -169,7 +173,56 @@ class SqliteBackupLedger(context: Context) : BackupLedger {
             if (record.sha256 == null) putNull(LedgerSql.SHA) else put(LedgerSql.SHA, record.sha256)
             if (record.copyTag == null) putNull(LedgerSql.TAG) else put(LedgerSql.TAG, record.copyTag)
         }
-        db().insertWithOnConflict("copied", null, values, SQLiteDatabase.CONFLICT_REPLACE)
+        val db = db()
+        db.insertWithOnConflict("copied", null, values, SQLiteDatabase.CONFLICT_REPLACE)
+        db.execSQL(LedgerSql.DELETE_REMOVED_KEY, arrayOf(target, record.key))
+        changed()
+    }
+
+    @Synchronized
+    override fun removed(target: String): Map<String, BackupRemoved> = guarded {
+        val out = HashMap<String, BackupRemoved>()
+        db().rawQuery(LedgerSql.SELECT_REMOVED, arrayOf(target)).use { c ->
+            while (c.moveToNext()) out[c.getString(0)] = BackupRemoved(c.getString(0), c.getLong(1), c.getLong(2), c.getString(3), c.getLong(4), c.getInt(5) != 0)
+        }
+        out
+    }
+
+    /** Both statements or neither: a kill in between never leaves a file in both tables, or in none. */
+    private fun moved(insert: String, insertArgs: Array<Any>, delete: String, deleteArgs: Array<Any>, count: String): Int = guarded {
+        val db = db()
+        var n = 0
+        db.beginTransaction()
+        try {
+            n = db.rawQuery(count, deleteArgs.map { it.toString() }.toTypedArray()).use { c -> if (c.moveToFirst()) c.getInt(0) else 0 }
+            db.execSQL(insert, insertArgs)
+            db.execSQL(delete, deleteArgs)
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
+        if (n > 0) changed()
+        n
+    }
+
+    @Synchronized
+    override fun markRemoved(target: String, dest: String, atMs: Long): Int = moved(
+        LedgerSql.MOVE_TO_REMOVED, arrayOf<Any>(atMs, target, dest), LedgerSql.DELETE_COPIED_AT, arrayOf<Any>(target, dest),
+        "SELECT COUNT(*) FROM copied WHERE target = ? AND dest = ?",
+    )
+
+    @Synchronized
+    override fun unremove(target: String, dest: String): Int = moved(
+        LedgerSql.MOVE_TO_COPIED, arrayOf<Any>(target, dest), LedgerSql.DELETE_REMOVED_AT, arrayOf<Any>(target, dest),
+        "SELECT COUNT(*) FROM removed WHERE target = ? AND dest = ?",
+    )
+
+    @Synchronized
+    override fun recordRemoved(target: String, removed: BackupRemoved): Unit = guarded {
+        db().execSQL(
+            LedgerSql.UPSERT_REMOVED,
+            arrayOf<Any>(target, removed.key, removed.sizeBytes, removed.modifiedMs, removed.destPath, removed.atMs, if (removed.again) 1 else 0),
+        )
         changed()
     }
 
@@ -200,6 +253,7 @@ class SqliteBackupLedger(context: Context) : BackupLedger {
         db.delete("runs", "target = ?", arrayOf(target))
         db.delete("skipped", "target = ?", arrayOf(target))
         db.delete("finish", "target = ?", arrayOf(target))
+        db.delete("removed", "target = ?", arrayOf(target))
         changed()
     }
 
@@ -223,7 +277,7 @@ class SqliteBackupLedger(context: Context) : BackupLedger {
         }
 
         const val FILE_NAME = "backup-ledger.db"
-        private const val SCHEMA = 3
+        private const val SCHEMA = 4
 
         /** Less than this free on the phone and a run does not start: the ledger could not be written. */
         const val MIN_ROOM_BYTES = 16L * 1024 * 1024

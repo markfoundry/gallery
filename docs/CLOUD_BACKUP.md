@@ -1645,3 +1645,76 @@ phone's own steps, what Stop using forgets, and what leaves this phone. A row sa
 
 Not done here: the notification "Backup paused" that stays while a later run copies files (stability review, area B, finding 2) needs the
 worker to clear it, which is not a change of the page. The notification channel is still named "Back up photos".
+
+## 14. Delete from cloud: what is built, and the order of the rest
+
+"Delete from cloud" (tracker 1646) is built to `sealed-bucket/spec/CLOUD_DELETE.md` (format 2, the owner's decisions D1 to D13), not as
+an erase of objects on a version 1 bucket. An erase without a tombstone cannot be made consistent: index lines are never removed, so every
+other reader (a second phone, the iPhone app, the web viewer, this phone after a reinstall) keeps showing the item, offers a restore of a
+file that is gone, counts the object as lost at its weekly check and uploads the file again when it still has it. The tombstone and the
+raised marker are what close that, so the screens come last and the readers first (the spec's release order, section 14).
+
+What the design is, in the words of the task:
+
+- **Entry and selection.** Cloud library, selection mode, "Delete from cloud". One sheet for cloud-only items and for items also on the
+  phone; "From the cloud only" keeps the phone's copies and says so. Never offered as one tap after "Select all".
+- **Confirm.** Count and size, what is kept for 30 days and what cannot be got back after it; the red button. The deliberate second step
+  (the typed count) is asked where the spec puts it: "Erase now", when any chosen item has no copy on this phone (D6).
+- **The journal and the order.** The request is a sealed row in `cloud-removals.json` before anything is sent (`QUEUED`), then the marker
+  is raised and read back, then the tombstone segment is uploaded (`MARKED`), then the ledger, the caches and the restore queue are
+  settled, then the row goes. Each step is safe to repeat; a row records the tombstone it writes before it writes it.
+- **Objects are erased later, never in the tap.** The purge names only `o/<id>` and `t/<id>` of ids that have been due for a whole day in
+  a fresh, whole index with no damage, under a marker that has said 2 for a day, and only when no version of the object is as late as the
+  tombstone's segment. Any doubt keeps the object.
+- **An item still on the phone** moves to the ledger's `removed` table and is never uploaded again by any phone (the `Removed` answer);
+  its info sheet says so and offers "Back up again". An edited or moved file is a new item.
+- **Shared objects.** Chunks are never shared between objects. A duplicate file is only a ledger row that names another file's object:
+  deleting the item deletes that copy for every file recorded as held by it, and the sheet says how many.
+- **Never beside a backup or a restore** (`BackupRunning.global`), and never for another destination or key (the queue is stamped).
+
+**Built (branch `feat/delete-from-backup`): the Kotlin reading half.** Nothing here writes a tombstone, raises a marker or erases an
+object. A bucket whose marker says `gcb` 2 is read and backed up to; one that says 3 or more is refused as before.
+
+- The Rust core's format 2 readers cross to Kotlin (`parse_segment2`, `read_marker`, `repair_version`; `RustReaders`).
+- `IndexView` (the package's `backup/cloud`): live and deleted ids, held or due at a clock, damage and newer lines counted, what a purge
+  may name. `Lines2VectorsTest` runs every case of `lines.json`, `merge.json` and `markers.json` through it.
+- Every Kotlin read of the index leaves out an id a later tombstone decides (a tie goes to the entry, a damaged tombstone deletes
+  nothing, a tombstone in a replaced segment is not read). The backup's weekly check (`CloudIndex.read`, `reconcile`) does not count its
+  missing object as lost and never rebuilds an entry from an object still there. The cloud library's merge (`IndexMerge`) makes it no
+  row, no older copy and no holder, so the grid, the viewer, restore's entry lookups and "Skip files already backed up" cannot name it,
+  and the look at the objects does not show it again from its own record. Tests: `DeletedIdsTest`, `IndexMergeTest`.
+- Format 2 counts a `v` 2 line with no kind as damage (version 1 skipped it): `vectors/repo/expected.json` keeps version 1's count and
+  the reader is held to `vectors/lines2/repo-format2.json`.
+- **A run reads the list before it sends a file** (`KeyedTarget.deletions`, `BackupEngine.settleDeletions`), through the library's saved
+  list when there is one and whole from the bucket when not, on any network the run itself may use. A list that cannot be fetched ends the
+  run (nothing is sent on a guess); a damaged segment does not. A run with nothing to send reads nothing. Before each index segment is
+  uploaded the new segments are looked at again, and a waiting entry of an id deleted meanwhile is dropped (`flushLive`).
+- **The ledger's `removed` table (schema 4).** A copied row whose place was deleted moves there in one transaction; a file about to be sent
+  whose own object is deleted gets a row there in place of an upload; the planner asks it first, so such a file is neither sent nor
+  "missing" (`BackupPlan.removed`, counted in `BackupResult.removed`, in no text yet). A row marked `again` lets exactly that file through,
+  and a new copy clears it (nothing sets `again` yet: that is "Back up again", a screen). A removed row whose place is live again by a later
+  entry (put back on another device) is a copied row again. The migration only adds a table: an older build that opens a version 4 file
+  leaves the table unused and reads a removed file as not backed up, so it frees nothing of it (`LedgerSqlTest`).
+- **Restore** ends an item whose id was deleted with `RestoreWhy.DELETED_FROM_BACKUP` ("N were deleted from the cloud"), only when the list
+  was read whole; nothing is fetched for it.
+- **Saved thumbnails and copies** of a deleted id go from this phone at a read of the list once its purge time has come, and stay while it
+  is held.
+- **Free up space** reads tombstones (`CopyCheck`): a tombstone no longer pauses the check, a photo whose copy was deleted has no copy to
+  vouch for it and stays on the phone, and a deletion written since the check keeps that photo and no other. Damage and lines of a later
+  format pause it as before.
+- **The marker** (`CloudFormat.MARKER_MAX`, `CloudRepo.isNewer`, `Repo.isFor`, `CloudRepo.repairVersion`): 1 and 2 are accepted by a run,
+  setup, the reader and Free up space's check; a good marker is never written; a missing or damaged one is repaired only after the index was
+  read in the same run, to 2 when its own text said 2 or the index holds a line of format 2 or later, as the run's first write. New
+  repositories are made with 1. Tests: `MarkerFormat2Test`.
+
+**Left out on purpose in this round**, each a writer's or a screen's concern:
+
+- A **good** `gcb` 1 marker over an index that holds tombstones is left at 1 (the spec's section 4 has a format 2 run raise it). Nothing in
+  this release raises a marker; the raise ships with the writers.
+- A repair that writes 2 writes no `r` (there is no bucket clock yet), which the spec reads as "just raised". The version saved in
+  `cloud-state.json` is not kept yet, so a repair knows only the marker's text and the index.
+- The run's closing words for `BackupResult.removed`, the health line for a damaged tombstone, and "Back up again".
+
+**Not built, in the order it must be:** the writers (the bucket clock, tombstones through the index journal, the gated raise, `Removals`
+and its queue, put back); the purge with the version listing and the one erase function; the screens of section 13.1 with "cloud" in
+place of "bucket". A reader must be on every device before any writer ships.
