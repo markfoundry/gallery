@@ -11,7 +11,7 @@ designed from facts. It is not that design.
   override is listed where it is the package's). A constructor row is one a host can call; a property row of a class with a
   constructor list is one of its `val`/`var` parameters, and a property row shows its type only. A string in a signature reads `"..."`.
 
-1363 declarations a host may call (1336 in `kotlin/core`, 27 in `kotlin/transport-jdk`); 647 held back.
+1367 declarations a host may call (1340 in `kotlin/core`, 27 in `kotlin/transport-jdk`); 648 held back.
 
 ## What a host may call
 
@@ -479,6 +479,7 @@ designed from facts. It is not that design.
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/Repository.kt` | `Repository.savedCopies` | fun | `fun savedCopies(cap: () -> Long): SavedCopies` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/Repository.kt` | `Repository.sweepSaved` | fun | `fun sweepSaved(cap: () -> Long)` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/Repository.kt` | `Repository.sweepOpen` | fun | `fun sweepOpen(cap: () -> Long)` |
+| `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/Repository.kt` | `Repository.forgetGone` | fun | `fun forgetGone(ids: Set<String>, cap: () -> Long)` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/Repository.kt` | `Repository.clearSavedCopies` | fun | `fun clearSavedCopies()` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/Repository.kt` | `Repository.clearSaved` | fun | `fun clearSaved()` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/Repository.kt` | `Repository.forgetKeys` | fun | `fun forgetKeys(): Boolean` |
@@ -597,6 +598,7 @@ designed from facts. It is not that design.
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/library/CloudLibraryApi.kt` | `LibraryHealth.unlisted` | val | `Int` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/library/CloudLibraryApi.kt` | `LibraryHealth.hidden` | val | `Int` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/library/CloudLibraryApi.kt` | `LibraryHealth.moreToRead` | val | `Boolean` |
+| `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/library/CloudLibraryApi.kt` | `LibraryHealth.damagedDeletes` | val | `Int` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/library/CloudLibraryApi.kt` | `LibraryHealth.damaged` | val | `Boolean` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/library/CloudLibraryApi.kt` | `LibraryHealth.complete` | val | `Boolean` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/library/CloudLibraryApi.kt` | `LibraryRows` | interface | `interface LibraryRows` |
@@ -917,6 +919,7 @@ designed from facts. It is not that design.
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/restore/RestoreJob.kt` | `RestoreJob.continueNow` | fun | `fun continueNow(): RestoreState?` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/restore/RestoreJob.kt` | `RestoreJob.retryFailed` | fun | `fun retryFailed(): RestoreState?` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/restore/RestoreJob.kt` | `RestoreJob.pause` | fun | `fun pause(status: RestoreStatus, refused: CloudWhy? = null): RestoreState?` |
+| `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/restore/RestoreJob.kt` | `RestoreJob.endDeleted` | fun | `fun endDeleted(ids: Set<String>): RestoreState?` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/restore/RestoreJob.kt` | `RestoreJob.clear` | fun | `fun clear(phone: PhoneSide)` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/restore/RestoreJob.kt` | `RestoreJob.open` | fun | `fun open(scope: CoroutineScope): RestoreOpen` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/restore/RestoreJob.kt` | `RestoreJob.queueOf` | fun | `fun queueOf(session: RestoreSession): RestoreState?` |
@@ -970,6 +973,7 @@ designed from facts. It is not that design.
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/restore/RestoreQueue.kt` | `RestoreQueueFile.continueNow` | fun | `fun continueNow(): QueueData?` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/restore/RestoreQueue.kt` | `RestoreQueueFile.retryFailed` | fun | `fun retryFailed(): QueueData?` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/restore/RestoreQueue.kt` | `RestoreQueueFile.pause` | fun | `fun pause(status: RestoreStatus, refused: CloudWhy? = null): QueueData?` |
+| `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/restore/RestoreQueue.kt` | `RestoreQueueFile.endDeleted` | fun | `fun endDeleted(ids: Set<String>): QueueData?` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/restore/RestoreQueue.kt` | `RestoreQueueFile.delete` | fun | `fun delete(): Unit` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/restore/RestoreQueue.kt` | `RestoreQueueFile.uris` | fun | `fun uris(): List<String>` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/restore/RestoreQueue.kt` | `RestoreQueueFile.VERSION` | const val | `(inferred)` |
@@ -1907,6 +1911,7 @@ designed from facts. It is not that design.
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/library/LibraryVisit.kt` | `LibraryParts.clearSavedCopies` | fun | `fun clearSavedCopies()` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/library/LibraryVisit.kt` | `LibraryParts.shareList` | fun | `fun shareList(keys: CloudKeys, stamp: String): ShareList?` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/library/LibraryVisit.kt` | `LibraryVisit()` | constructor | `LibraryVisit(private val parts: LibraryParts, private val log: CoreLog = CoreLog.None, private val now: () -> Long = System::currentTimeMillis)` |
+| `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/library/LibraryVisit.kt` | `LibraryVisit.deleted` | fun | `fun deleted(): Map<String, com.markfoundry.sealedbucket.backup.cloud.Tombstone>?` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/library/LibraryVisit.kt` | `LibraryVisit.WARM_ID` | val | `(inferred)` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/library/PackedRows.kt` | `PackedRows` | class | `class PackedRows internal constructor(...) : LibraryRows` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/library/PackedRows.kt` | `PackedRows.withOnPhone` | fun | `fun withOnPhone(onPhone: Collection<String>): PackedRows` |
