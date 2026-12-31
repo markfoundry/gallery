@@ -8,6 +8,7 @@ import com.markfoundry.gallery.freeup.FreeUpOffer
 import com.markfoundry.gallery.freeup.FreeUpOptions
 import com.markfoundry.gallery.freeup.FreeUpRefusal
 import com.markfoundry.gallery.freeup.FreeUpSummary
+import com.markfoundry.gallery.freeup.FreeUpTrashText
 import com.markfoundry.gallery.freeup.FreeUpWhy
 import com.markfoundry.gallery.freeup.KeptReason
 import com.markfoundry.gallery.freeup.MoveEnd
@@ -197,18 +198,24 @@ object FreeUpPages {
     private fun standing(ui: FreeUpUi, locale: Locale, zone: ZoneId): List<FreeUpBlock> = buildList {
         val s = ui.summary
         addAll(gone(ui, locale, ofResult = false))
+        // Photos Free up space may have moved to Trash after they changed: as loud, with the way to Trash unless a note below has it.
+        if (s.changedThenTrashed > 0) {
+            val trash = if (s.inTrash == 0 && s.moving == 0) listOf(act(FreeUpAction.OPEN_TRASH, locale = locale)) else emptyList()
+            add(FreeUpBlock.Note(FreeUpTrashText.changedThenTrashed(s.changedThenTrashed, locale), NoteTone.WARNING, trash))
+        }
         // The way to Trash is this note's button unless the Trash note below has it (photos in Trash too).
         if (s.moving > 0) add(FreeUpBlock.Note(FreeUpText.stillMoving(s.moving, locale), NoteTone.WARNING, if (s.inTrash == 0) listOf(act(FreeUpAction.OPEN_TRASH, locale = locale)) else emptyList()))
         if (s.inTrash > 0) {
             // Right after a put back its own note says what Restore does: the way to delete is not said beside it.
-            // Nor while some in Trash have no copy left in the bucket, or no look at it since their move (whatever the backup goes to now).
-            val howToDelete = ui.putBack == null && s.copyGone == 0 && s.notLookedAfter == 0
+            // Nor while some in Trash have no copy left in the bucket, or no look at it since their move (whatever the backup goes to now),
+            // or may have been moved there after they changed.
+            val howToDelete = ui.putBack == null && s.copyGone == 0 && s.notLookedAfter == 0 && s.changedThenTrashed == 0
             add(FreeUpBlock.Note(FreeUpText.inTrash(s.inTrashBytes, s.trashEndsSec, zone, locale, howToDelete = howToDelete), NoteTone.INFO, listOf(act(FreeUpAction.OPEN_TRASH, locale = locale))))
         }
         if (s.freed > 0) {
             add(FreeUpBlock.Note(FreeUpText.freedLine(s.freed, s.freedBytes, locale), NoteTone.NEUTRAL, listOf(act(FreeUpAction.FREED_UP, locale = locale))))
         }
-        addAll(notices(ui, locale, trashAction = s.inTrash == 0 && s.moving == 0))
+        addAll(notices(ui, locale, trashAction = s.inTrash == 0 && s.moving == 0 && s.changedThenTrashed == 0))
     }
 
     /**
@@ -546,6 +553,10 @@ object FreeUpPages {
         if (r.changed > 0) add(FreeUpBlock.Note(FreeUpText.changedAfterCheck(r.changed, locale), NoteTone.WARNING))
         // A copy gone from the bucket after the move is as loud, with its own Put them back.
         addAll(gone(ui, locale, ofResult = true))
+        // And photos Free up space may have moved to Trash after they changed (an earlier request's Allow it could not take as its own),
+        // said once: the journal's count when a read after the move has it, else the one before the move and this move's own.
+        val changedThenTrashed = s.changedThenTrashed + if (ui.resultInTrash >= 0) 0 else r.changedThenTrashed
+        if (changedThenTrashed > 0) add(FreeUpBlock.Note(FreeUpTrashText.changedThenTrashed(changedThenTrashed, locale), NoteTone.WARNING))
         // What "Put them back" said when some are still in Trash (the result stays, with its button, for the rest).
         val inTrashNow = !ui.moveFailed && r.moved + r.landedEarlier > 0
         // A changed photo that was moved before its change was seen, and whose Restore was declined, is in Trash with no checked copy.
@@ -582,8 +593,8 @@ object FreeUpPages {
         if (settledLate && r.moved > 0 && putBackOffered) add(FreeUpBlock.Text(FreeUpText.waitingSettled(r.changed)))
         // What an earlier request of ours put in Trash is there too: the way to Trash is offered for it as well.
         // Not after a put back (the owner just undid it: the way to delete is no news), and not beside changed photos (the page asks for Restore).
-        // Nor beside photos whose copy is gone from the bucket, or could not be looked at after the move.
-        if (inTrashNow && r.changed == 0 && ui.putBack == null && s.copyGone == 0 && s.notLookedAfter == 0 && r.notLookedAfter == 0) add(FreeUpBlock.Text(if (ui.bucket) BucketText.DONE else FreeUpText.emptyTrashNow()))
+        // Nor beside photos whose copy is gone from the bucket, or could not be looked at after the move, or that may have changed.
+        if (inTrashNow && r.changed == 0 && ui.putBack == null && s.copyGone == 0 && s.notLookedAfter == 0 && r.notLookedAfter == 0 && changedThenTrashed == 0) add(FreeUpBlock.Text(if (ui.bucket) BucketText.DONE else FreeUpText.emptyTrashNow()))
         // The accent does not lead to the one step that cannot be undone. Where the page itself sends the owner to Trash (an error, photos that
         // settled late) Open Trash leads; on a clean result it is Done. Changed photos do not send there: the page cannot tell whether they
         // are in Trash or still on the phone. Put them back is the first of the outlined buttons, before Open Trash, and Done (filled) is the

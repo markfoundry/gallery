@@ -62,16 +62,27 @@ data class RecoveryOutcome(
 
 /**
  * The shell's start (design 3.3): [settle] what a kill left, then, once a process, how many photos that changed while they were moved
- * are still in their trash ([changedInTrash]), handed to the shell, which says why and then puts them back ([launchPutBack]). A start
+ * are still in their trash ([changedInTrash]), handed to the shell, which says why and then puts them back ([launchPutBack]); and, at
+ * every start, those the settle filed as maybe moved after they changed, which the shell only says ([run]'s `filed`). A start
  * while another job holds the engine ([RecoveryOutcome.busy]) looks at nothing and does not use the offer up; nor does a start with
  * nothing to offer, one whose line could not be shown, or one whose put back did not run. It never sends a request itself.
  */
 class StartUp(private val settle: () -> RecoveryOutcome, private val changedInTrash: () -> Int) {
     private val offered = AtomicBoolean(false)
 
-    /** Settles, then calls [offer] with the count when there is one to offer (true: it was shown). The count offered, or 0. */
-    fun run(offer: (Int) -> Boolean): Int {
-        if (settle().busy || offered.get()) return 0
+    /** [run] with no word of the photos filed as maybe moved after they changed. */
+    fun run(offer: (Int) -> Boolean): Int = run(filed = {}, offer = offer)
+
+    /**
+     * Settles, then calls [offer] with the count when there is one to offer (true: it was shown). The count offered, or 0. [filed] is
+     * called first with the photos this settle filed as maybe moved to Trash after they changed ([RecoveryOutcome.changedThenTrashed]),
+     * when there are any, also when there is nothing to offer: the shell says them, in [offer]'s line when there is one.
+     */
+    fun run(filed: (Int) -> Unit, offer: (Int) -> Boolean): Int {
+        val settled = settle()
+        if (settled.busy) return 0
+        if (settled.changedThenTrashed > 0) filed(settled.changedThenTrashed)
+        if (offered.get()) return 0
         val n = changedInTrash()
         if (n <= 0 || !offered.compareAndSet(false, true)) return 0
         if (offer(n)) return n

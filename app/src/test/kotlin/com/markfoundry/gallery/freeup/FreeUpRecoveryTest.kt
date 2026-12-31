@@ -708,4 +708,25 @@ class FreeUpRecoveryTest {
         assertNull(FreeUpCounts.trashNote(store.all(), listOf(2L), dest, rows = lib.rows(listOf(store.get(dest.target, 2)!!.ref))))
     }
 
+    @Test
+    fun theStartSaysWhatEachSettleFiledAsMaybeChangedAndNeverWhileAnotherJobHoldsTheEngine() {
+        var busy = false
+        var filed = 1
+        val said = mutableListOf<Int>()
+        val start = StartUp(settle = { RecoveryOutcome(busy = busy, changedThenTrashed = filed) }, changedInTrash = { 0 })
+        assertEquals(0, start.run(filed = { said += it }) { error("nothing to put back") })
+        filed = 0
+        start.run(filed = { said += it }) { error("nothing to put back") }
+        filed = 2
+        busy = true
+        start.run(filed = { said += it }) { error("nothing to put back") }
+        assertEquals(listOf(1), said)
+        // One line at a time: with a put back to say, both are in its line.
+        assertEquals(
+            "A photo changed while Free up space moved it to Trash. It has no checked copy, so it is being put back. " +
+                "2 photos may have been moved to Trash by Free up space after they changed. Check Trash; they stay there for 30 days.",
+            FreeUpTrashText.atStart(1, 2),
+        )
+        assertEquals("1 photo may have been moved to Trash by Free up space after it changed. Check Trash; it stays there for 30 days.", FreeUpTrashText.atStart(0, 1))
+    }
 }
