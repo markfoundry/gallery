@@ -184,6 +184,7 @@ class MobileTextTest {
         assertTrue(page.contains("supporting = MobileText.chargingSummary(mobileOn)"))
         assertTrue(page.contains("MobileText.privacyLead(mobileOn) +"))
         assertEquals(2, Regex("""MobileText\.destination\(BackupPageText\.cloudDestination\(hasKey, cloud\.allowed, cloud\.chargingOnly\)""").findAll(page).count())
+        assertTrue("the card is told by the page, which has the stores open", page.contains("val keepGoing = keepGoingRead?.copy(mobileAllowed = mobileOn)"))
         assertTrue("the count is taken again when the switch or the limit changes", page.contains("produceState<BackupOverview?>(null, items, config, work.active, cloud.mobileAllowed, cloud.mobileLimitBytes)"))
     }
 }

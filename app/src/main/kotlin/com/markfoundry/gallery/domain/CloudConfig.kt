@@ -90,7 +90,7 @@ data class CloudConfig(
      * for mobile data: it was given for the backup that was set up then, and a new destination asks again (the limit that was chosen is kept).
      */
     fun withRulesOf(old: CloudConfig): CloudConfig =
-        copy(chargingOnly = old.chargingOnly, savedCapBytes = old.savedCapBytes, skipDuplicates = old.skipDuplicates, autoBackup = old.autoBackup, mobileLimitBytes = old.mobileLimitBytes)
+        copy(chargingOnly = old.chargingOnly, savedCapBytes = old.savedCapBytes, skipDuplicates = old.skipDuplicates, autoBackup = old.autoBackup).copy(mobileLimitBytes = old.mobileLimitBytes)
 
     fun withConsent(on: Boolean): CloudConfig = if (on) copy(consentHost = host, consentBucket = bucket) else copy(consentHost = "", consentBucket = "")
 

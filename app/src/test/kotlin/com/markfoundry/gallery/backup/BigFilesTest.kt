@@ -357,7 +357,7 @@ class BigFilesTest {
         assertTrue("big files alone and last in the background", run.contains("bigUploadsAllowed = { if (background) BIG_ALONE else UploadSlots.MAX }") && worker.contains("const val BIG_ALONE = 0"))
         assertTrue(run.contains("val taken = BigFiles.forRun(sources, watch.flow.value, background, System.currentTimeMillis())"))
         assertTrue("the engine gets what was taken", Regex("""engine\.run\(\s*taken,""").containsMatchIn(run))
-        assertTrue(run.contains("BigFiles.remember(watch, runLog.cut, runLog.copiedIds, background, BackupWhy.isTimeLimit(stoppedBy), System.currentTimeMillis())"))
+        assertTrue(run.contains("BigFiles.remember(watch, runLog.cut, runLog.copiedIds, background && !mobile, BackupWhy.isTimeLimit(stoppedBy), System.currentTimeMillis())"))
         assertTrue(run.contains("SliceEnd.afterStop(byUser, stoppedBy, background, result.copied, cutCounted)"))
         val hold = run.substringAfter("SliceEnd.Next.HOLD -> {").substringBefore("SliceEnd.Next.RUN_AGAIN")
         assertTrue("the hold is saved", hold.contains("watch.update { it.copy(noProgressAtMs = System.currentTimeMillis()) }"))

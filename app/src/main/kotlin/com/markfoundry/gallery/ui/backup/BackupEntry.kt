@@ -320,7 +320,9 @@ private fun BackupPage(
 
     // "Keep backups going": what on this phone holds a backup back, read each time the page comes to the front. Only a bucket's backup runs unattended.
     val mobileOn = isCloud && cloud.autoBackup && cloud.mobileAllowed
-    val keepGoing by produceState<KeepGoing.Phone?>(null, isCloud, reload, mobileOn) { value = if (isCloud) withContext(Dispatchers.IO) { KeepGoingPhone.read(context) } else null }
+    val keepGoingRead by produceState<KeepGoing.Phone?>(null, isCloud, reload) { value = if (isCloud) withContext(Dispatchers.IO) { KeepGoingPhone.read(context) } else null }
+    // The card is told by the page, which has the stores open, whether new items may go on mobile data.
+    val keepGoing = keepGoingRead?.copy(mobileAllowed = mobileOn)
     // The link as it is when the page comes to the front, read only while new items may go on mobile data: roaming and Data Saver are said in words.
     val mobileLink by produceState<MobileData.Link?>(null, mobileOn, reload) { value = if (mobileOn) withContext(Dispatchers.IO) { MobileRun.link(context) } else null }
     val watch = rememberOpenedStore(BackupWatch::store).valueOr(BackupWatchState())

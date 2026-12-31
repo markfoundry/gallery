@@ -480,12 +480,10 @@ internal class BackupRun(private val app: Context, private val host: BackupHost)
             Log.i(TAG, "doWork: the bucket could not be reached, trying again in $minutes minutes, runs in a row=$unreachable")
             // Bound to this destination, and refused when a Stop or a change of destination came while the run was ending (its journal flush can wait a minute offline).
             val kind = host.selected
-            when {
-                kind != null -> BackupScheduler.retrySelectedIn(app, kind, minutes, targetId, cancelsAtStart)
-                // A mobile run's retry is a mobile run again, never a run over the library that waits for other things.
-                mobile -> BackupScheduler.retryMobileIn(app, minutes, targetId, cancelsAtStart)
-                else -> BackupScheduler.retryIn(app, auto, minutes, forTarget = targetId, cancelsSeen = cancelsAtStart)
-            }
+            // A mobile run's retry is a mobile run again, never a run over the library that waits for other things.
+            if (mobile) BackupScheduler.retryMobileIn(app, minutes, targetId, cancelsAtStart) else
+            if (kind != null) BackupScheduler.retrySelectedIn(app, kind, minutes, targetId, cancelsAtStart) else
+                BackupScheduler.retryIn(app, auto, minutes, forTarget = targetId, cancelsSeen = cancelsAtStart)
         }
         return when (after) {
             BackupEndings.RunAfter.STOPPED -> {
@@ -503,7 +501,8 @@ internal class BackupRun(private val app: Context, private val host: BackupHost)
                         // The library's run holds the automatic backup for some hours; a selection's ends its work and says that it needs the app
                         // open (it never holds the automatic backup: that is the library's).
                         // A mobile run holds nothing: the Wi-Fi backup is not kept back by a slow evening on mobile data, and the day's limit bounds what is sent again.
-                        if (picked != null && SelectedPark.afterStop(next)) park(result.remaining) else if (!mobile) watch.update { it.copy(noProgressAtMs = System.currentTimeMillis()) }
+                        if (mobile) Unit else
+                        if (picked != null && SelectedPark.afterStop(next)) park(result.remaining) else watch.update { it.copy(noProgressAtMs = System.currentTimeMillis()) }
                         Log.i(TAG, "doWork: a slice in the background copied nothing, the run does not go on by itself, remaining ${result.remaining}")
                         // WorkManager would run the stopped work again: it is taken out.
                         host.retire()
