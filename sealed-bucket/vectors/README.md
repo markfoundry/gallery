@@ -15,6 +15,7 @@ tests make every file, so Kotlin is the source of truth; every port reads the sa
 - `code/codes.json`: recovery codes (`raw` hex secret, its `text` and its Vault code `vault`), forgiving `typed` texts with the secret they
   read to, and `refused` texts with the verdict: `checksum`, `length` (`count`), `character` (`char`) or `vault`. Made by `VectorsTest`.
 - `lines2/`: format 2 (delete): plaintext known answers written by hand from docs/CLOUD_DELETE.md, no sealing and no keys: tombstone lines, merge, markers, writes, purge, put back. Its README lists the files; `tools/vectors/lines2.mjs` checks them.
+- `userdata/`: kind 6, a batch of user data `u/<name>`: three batches sealed under the master key of `repo/`, and `expected.json`. Its own README says the rest. Made by `UserDataFixturesTest`; with it the live half seals 8 objects.
 
 Readers: Kotlin (`cloudcore/src/test`, `cloudcore-jdk/src/test`), the viewer (`web/test`), the share service (`web/service/test`), `tools/b2-check/test`, the iPhone
 core (`ios/GalleryCore`, which also keeps a byte copy of `repo/` and `share/`) and the Rust crate (`rust/`, when present).

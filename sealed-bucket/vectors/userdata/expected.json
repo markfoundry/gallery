@@ -1,0 +1,31 @@
+{
+ "batches": [
+  {
+   "salt": "7900b391191006c13b4ce23838695eee",
+   "objectLength": 40,
+   "size": 0,
+   "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+   "name": "6652b8b69e0d65ef1d7ff0731b9b9c58",
+   "label": "empty"
+  },
+  {
+   "salt": "191fc3ca9e98d021d8e5b27e19c8c2b7",
+   "objectLength": 460,
+   "size": 420,
+   "sha256": "e4df53c03c27432311e1de6290aae368275d60b71b08c0ed4a6ec39648caa337",
+   "name": "409f4f84dae3426b167ddf1ec0623f5c",
+   "label": "small"
+  },
+  {
+   "salt": "635ea87f12e4f4dfda1cb4975a874c3b",
+   "objectLength": 70057,
+   "size": 70001,
+   "sha256": "519b4c4263e5470bc99025da60bf877ff498a90682e0209701d82d1e95cd64ce",
+   "name": "8b1fb28f11b24e0cfafa81255a5b97ec",
+   "label": "two chunks"
+  }
+ ],
+ "kind": 6,
+ "about": "Made by UserDataFixturesTest (kotlin/core/src/test, package backup.cloud.userdata). The master key is the one of ../repo. To make them again, run that test with WRITE_VECTORS=1.",
+ "chunkLog2": 16
+}

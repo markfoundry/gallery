@@ -1,6 +1,7 @@
 package com.markfoundry.gallery.backup.cloud
 
 import com.markfoundry.gallery.SourceScan
+import com.markfoundry.sealedbucket.backup.cloud.BucketDoors
 import com.markfoundry.sealedbucket.backup.cloud.CoreKit
 import com.markfoundry.sealedbucket.backup.cloud.Destination
 import com.markfoundry.sealedbucket.net.BucketCredentials
@@ -9,6 +10,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNotSame
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -133,6 +135,28 @@ class CloudSessionWiringTest {
         val one = doors.open(place, access)
         assertNotNull(one)
         assertNotSame("a cancel closes only its own client's connections", one, doors.open(place, access))
+    }
+
+    @Test
+    fun aDebugHarnessCanPutDoorsOfItsOwnInPlaceAndNothingInTheAppsOwnCodeDoes() {
+        // The rebuild drill (docs/REBUILD_DRILL.md) runs the real worker, setup and library against a local bucket on an emulator: its doors go in here.
+        val access = { BucketCredentials("id", "k") }
+        val place = Destination("s3.us-west-004.backblazeb2.com", "bkt", "", "us-west-004")
+        val own = CloudSession.doors { _, _ -> true }.open(place, access)
+        try {
+            CloudSession.harnessDoors = { _ -> BucketDoors { to, _ -> own.takeIf { to == place } } }
+            assertSame("the harness's doors are asked in place of the app's", own, CloudSession.doors { _, _ -> true }.open(place, access))
+            assertNull(CloudSession.doors { _, _ -> true }.open(place.copy(bucket = "other"), access))
+        } finally {
+            CloudSession.harnessDoors = null
+        }
+        assertNotSame("without one the app's own doors answer", own, CloudSession.doors { _, _ -> true }.open(place, access))
+        // Main code declares it and reads it once; only app/src/debug may set it.
+        val named = SourceScan.files().filter { "harnessDoors" in SourceScan.code(it.second) }.map { it.first }
+        assertEquals(listOf("backup/cloud/CloudStores.kt"), named)
+        assertEquals("declared, and read once in doors", 2, count(session, "harnessDoors"))
+        assertEquals(0, count(session, "harnessDoors ="))
+        assertEquals(1, count(session, "@Volatile internal var harnessDoors: ((BucketConsent) -> BucketDoors)? = null"))
     }
 
     @Test

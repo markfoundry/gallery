@@ -1,6 +1,6 @@
 #!/bin/bash
 # The interop matrix as a repository check (spec/FORMAT.md section 12): Kotlin (the package's classes, built here), Swift (the
-# iPhone core's sources), JS (the viewer reads, js/test/helpers/seal.mjs seals) and Rust (when rust/ is in the tree) each seal the same 7
+# iPhone core's sources), JS (the viewer reads, js/test/helpers/seal.mjs seals) and Rust (when rust/ is in the tree) each seal the same 8
 # objects with fresh salts and open every other's; then every signer signs vectors/sigv4. Prints the matrix; exits 1 on any red cell,
 # 2 when the machine is too busy. Offline. Writes only under tmp/vectors-check.*, removed on exit. Never prints a key.
 #

@@ -1,8 +1,8 @@
 //! `gcb`: a host for the format crate, for the cross-port interop runs. It reads one JSON request on stdin (keys travel there,
 //! never in argv), does the file reads and writes the core does not do, and prints one JSON line. Keys are made by the caller.
 //!
-//! `{"op":"seal","kind":1-5,"ikm":b64,"id":hex64 | "name":hex32,"in":path,"out":path,"meta":text?,"salt":b64?}` (`salt`: feature `fixed-salt`)
-//! `{"op":"open","kind":1-5,"ikm":b64 | "key":b64,"size":n?,"id"|"name","in":path,"out":path?}`
+//! `{"op":"seal","kind":1-6,"ikm":b64,"id":hex64 | "name":hex32,"in":path,"out":path,"meta":text?,"salt":b64?}` (`salt`: feature `fixed-salt`)
+//! `{"op":"open","kind":1-6,"ikm":b64 | "key":b64,"size":n?,"id"|"name","in":path,"out":path?}`
 //! `{"op":"sign","cases":[...]}` (header form, or presigned with `expires`), `{"op":"bench","mib":n}`
 //! `{"op":"parse","in":path,"out":path}`: the text readers over a batch (parse.rs)
 //! A refusal is `{"ok":false,"error":"<Variant>(...)"}`; the exit code is always 0.

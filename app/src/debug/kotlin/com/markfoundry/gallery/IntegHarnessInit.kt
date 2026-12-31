@@ -4,6 +4,7 @@ import android.content.ContentProvider
 import android.content.ContentValues
 import android.database.Cursor
 import android.net.Uri
+import com.markfoundry.gallery.cloudlib.DrillHarness
 import com.markfoundry.gallery.cloudlib.IntegHarness
 
 /**
@@ -14,6 +15,8 @@ import com.markfoundry.gallery.cloudlib.IntegHarness
 class IntegHarnessInit : ContentProvider() {
     override fun onCreate(): Boolean {
         IntegHarness.install()
+        // The rebuild drill's doors, while its port file is there (docs/REBUILD_DRILL.md).
+        context?.let(DrillHarness::install)
         return true
     }
 

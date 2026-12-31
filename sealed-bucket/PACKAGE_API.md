@@ -11,7 +11,7 @@ designed from facts. It is not that design.
   override is listed where it is the package's). A constructor row is one a host can call; a property row of a class with a
   constructor list is one of its `val`/`var` parameters, and a property row shows its type only. A string in a signature reads `"..."`.
 
-1270 declarations a host may call (1243 in `kotlin/core`, 27 in `kotlin/transport-jdk`); 408 held back.
+1271 declarations a host may call (1244 in `kotlin/core`, 27 in `kotlin/transport-jdk`); 409 held back.
 
 ## What a host may call
 
@@ -301,6 +301,7 @@ designed from facts. It is not that design.
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/CloudFormat.kt` | `CloudFormat.KIND_INDEX` | const val | `(inferred)` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/CloudFormat.kt` | `CloudFormat.KIND_KEY` | const val | `(inferred)` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/CloudFormat.kt` | `CloudFormat.KIND_SHARE` | const val | `(inferred)` |
+| `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/CloudFormat.kt` | `CloudFormat.KIND_USER_DATA` | const val | `(inferred)` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/CloudFormat.kt` | `CloudFormat.HEADER` | const val | `(inferred)` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/CloudFormat.kt` | `CloudFormat.SALT` | const val | `(inferred)` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/CloudFormat.kt` | `CloudFormat.TAG` | const val | `(inferred)` |
@@ -1444,9 +1445,10 @@ designed from facts. It is not that design.
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/S3Client.kt` | `S3Client.cancel` | fun | `fun cancel()` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/S3Client.kt` | `S3Client.failedInARow` | val | `Int` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/S3Client.kt` | `S3Client.Page` | class | `class Page(...)` |
-| `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/S3Client.kt` | `S3Client.Page()` | constructor | `Page(val objects: List<S3Object>, val next: String?)` |
+| `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/S3Client.kt` | `S3Client.Page()` | constructor | `Page(val objects: List<S3Object>, val next: String?, val unfinished: Boolean = false)` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/S3Client.kt` | `S3Client.Page.objects` | val | `List<S3Object>` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/S3Client.kt` | `S3Client.Page.next` | val | `String?` |
+| `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/S3Client.kt` | `S3Client.Page.unfinished` | val | `Boolean` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/S3Client.kt` | `S3Client.list` | fun | `fun list(name: String, maxKeys: Int = 1000, token: String? = null): Page` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/S3Client.kt` | `S3Client.listAll` | fun | `fun listAll(name: String): List<S3Object>` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/S3Client.kt` | `S3Client.listUploads` | fun | `fun listUploads(name: String): List<S3Upload>` |

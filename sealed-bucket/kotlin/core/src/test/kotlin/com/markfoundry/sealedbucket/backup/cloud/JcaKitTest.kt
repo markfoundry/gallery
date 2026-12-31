@@ -17,7 +17,7 @@ class JcaKitTest {
 
     @Test
     fun theKeysNoncesAndAssociatedDataAreTheOracles() {
-        for (kind in 1..5) {
+        for (kind in 1..6) {
             val header = OracleFormat.header(kind, salt)
             val fresh = JcaKit.withSalt(master, kind, id, salt)
             assertArrayEquals(header, fresh.header)

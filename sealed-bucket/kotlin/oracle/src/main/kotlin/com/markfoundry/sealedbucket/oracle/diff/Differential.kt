@@ -102,9 +102,12 @@ class Differential(private val subject: Subject, private val seeds: List<Long>, 
 
     private val drawn = HashSet<String>()
 
+    /** The kinds of the format, 1 to 6 (6: a batch of user data). */
+    private val KINDS = CloudFormat.KIND_USER_DATA
+
     private fun containers(s: Containers, g: Gen, report: Report) {
         val cases = ArrayList<SealCase>()
-        for (kind in 1..5) {
+        for (kind in 1..KINDS) {
             val chunk = CloudFormat.chunkSize(kind)
             for (size in g.boundaries(chunk)) {
                 val id = g.idFor(kind)
@@ -113,7 +116,7 @@ class Differential(private val subject: Subject, private val seeds: List<Long>, 
             }
         }
         val sweep = cases.size
-        for (i in 0 until perKind * 5) cases.add(g.sealCase(1 + i % 5, big = i % 20 == 0))
+        for (i in 0 until perKind * KINDS) cases.add(g.sealCase(1 + i % KINDS, big = i % 20 == 0))
         // A block of exactly 2,046 bytes and one of 2,047 (refused by both).
         cases.add(g.sealCase(1, false).let { SealCase(1, it.ikm, it.id, it.plain, ByteArray(2046) { 'a'.code.toByte() }, it.salt, it.writes, "kind 1 block of 2046 bytes") })
         cases.add(g.sealCase(1, false).let { SealCase(1, it.ikm, it.id, it.plain, ByteArray(2047) { 'a'.code.toByte() }, it.salt, it.writes, "kind 1 block of 2047 bytes") })

@@ -1,10 +1,10 @@
-// The interop matrix (run by tools/vectors/check.sh, which builds the drivers): every port seals the same 7 objects with its own fresh
+// The interop matrix (run by tools/vectors/check.sh, which builds the drivers): every port seals the same 8 objects with its own fresh
 // salts, and every port opens every port's objects; one flipped byte is refused by all; then every signer signs vectors/sigv4. Keys
 // are made here at runtime and go to the drivers on stdin, never in argv or a file; only ciphertext and test plaintext are written,
 // under VECTORS_WORK. Nothing printed comes from a request: cells are ok or FAIL, reasons a fixed word or an error's type name.
 //
 // Driver protocol (Kotlin, Swift: one JSON request a line on stdin, one answer a line on stdout; Rust: one request per process):
-//   {"op":"seal","kind":1-5,"ikm":<base64url>,"id":<64 hex>,"in":<plain file>,"out":<sealed file>,"meta":<kind 1 block JSON>}
+//   {"op":"seal","kind":1-6,"ikm":<base64url>,"id":<64 hex>,"in":<plain file>,"out":<sealed file>,"meta":<kind 1 block JSON>}
 //     -> {"ok":true,"length":n}
 //   {"op":"open","kind":..,"ikm":..,"id":..,"in":<sealed file>} -> {"ok":true,"size":n,"sha256":hex,"segment":{"seq","entries","damaged"}}
 //   {"op":"sign","case":{keyId, secret, region, date, method, path, query, headers, payload} or {..., host, path, expires}}
@@ -45,6 +45,7 @@ const S = randomBytes(32);
 const fileId = randomBytes(32);
 const segName = randomBytes(16);
 const shareName = randomBytes(16);
+const batchName = randomBytes(16);
 const id32 = (name) => Buffer.concat([name, Buffer.alloc(16)]);
 const entry = (n, size) => `{"v":1,"id":"${hex(randomBytes(32))}","n":"IMG_${n}.jpg","d":"DCIM/Camera/","m":"image/jpeg","s":${size},"mod":1735000000000,"t":0,"w":4000,"h":3000,"p":false,"h256":"${hex(randomBytes(32))}","th":true,"at":1735300000000}`;
 const segmentText = ['{"seg":1,"seq":7,"replaces":[]}', entry(1, 10), entry(2, 20), 'not json', '{"v":3,"x":1}', entry(3, 30)].join('\n');
@@ -60,6 +61,8 @@ const objects = {
   segment: { kind: 3, ikm: M, id: id32(segName), plain: Buffer.from(segmentText), segment: { seq: 7, entries: 3, damaged: 1 } },
   key: { kind: 4, ikm: CODE, id: Buffer.alloc(32), plain: Buffer.concat([Buffer.from([1]), M]) },
   manifest: { kind: 5, ikm: S, id: id32(shareName), plain: Buffer.from(manifest) },
+  // A batch of user data, u/<32 hex> (kind 6): the container of a segment under the master key; what it holds is not read here.
+  userdata: { kind: 6, ikm: M, id: id32(batchName), plain: randomBytes(70_001) },
 };
 const names = Object.keys(objects);
 

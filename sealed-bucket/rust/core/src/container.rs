@@ -237,7 +237,7 @@ pub fn seal(ikm: &[u8], kind: u8, id: &[u8; ID], plain: &[u8], meta_json: Option
     Ok(out)
 }
 
-/// A whole small object (kinds 2 to 5), opened with the key made from `ikm`.
+/// A whole small object (kinds 2 to 6), opened with the key made from `ikm`.
 pub fn open_small(ikm: &[u8], kind: u8, id: &[u8; ID], bytes: &[u8]) -> Result<Vec<u8>> {
     if kind == KIND_ORIGINAL {
         return Err(Error::Refused("an original is opened through its block"));

@@ -139,8 +139,14 @@ fn only_the_headers_a_kind_may_have_are_accepted() {
         h[at] = v;
         assert!(format::parse_header(&h, KIND_THUMB).is_err(), "byte {at} = {v}");
     }
+    // A thumbnail's header is not a batch of user data's (kind 6), and the first kind the format does not have is 7.
     assert!(format::parse_header(&good, 6).is_err());
-    assert!(format::header(6, &salt).is_err());
+    let six = format::header(6, &salt).unwrap();
+    assert_eq!(&six[..8], &[b'G', b'C', b'B', 1, 6, 16, 0, 0]);
+    assert_eq!(format::parse_header(&six, 6).unwrap(), salt);
+    assert!(format::parse_header(&six, KIND_THUMB).is_err());
+    assert!(format::parse_header(&good, 7).is_err());
+    assert!(format::header(7, &salt).is_err());
     assert!(format::parse_header(&good[..23], KIND_THUMB).is_err());
 }
 
