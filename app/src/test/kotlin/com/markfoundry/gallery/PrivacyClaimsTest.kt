@@ -656,6 +656,12 @@ class PrivacyClaimsTest {
             val row = cells(path, "A cloud backup")[1]
             assertTrue("$path: the deletion table says how to stop, in the app's words ($stop): $row", row.contains(stop))
             assertTrue("$path: and that the bucket keeps the copies: $row", row.contains("deletes nothing in the cloud"))
+            // Stopping drops the delete requests not sent yet and ends every later erase there: the row must not promise an erase after it.
+            assertTrue("$path: after stopping the app erases nothing there: $row", row.contains("after it the app erases nothing there"))
+            assertTrue("$path: what was deleted and not erased yet stays: $row", row.contains("a delete that was not sent yet is dropped, and items you deleted that are not erased yet stay stored"))
+            assertTrue("$path: the way to have items erased: $row", row.contains("keep using the cloud until they are erased (30 days or more, with a key that can delete files)"))
+            assertTrue("$path: $row", row.contains("After you stop, remove what is left with your provider's own tools"))
+            for (false_ in listOf("before you stop", "they are erased after 30 days")) assertTrue("$path still says: $false_", !row.contains(false_))
         }
         for (path in listOf("docs/play/PRIVACY-POLICY.md", "site/privacy.html")) {
             val body = unescape(text(path))
