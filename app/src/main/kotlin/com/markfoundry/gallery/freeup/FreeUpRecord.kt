@@ -9,7 +9,10 @@ enum class FreeUpState {
     /** Its copy is being read and compared. A kill leaves it here; the next start makes it a candidate again. */
     CHECKING,
 
-    /** The phone's original bytes equal the copy's, read in full, at [FreeUpRecord.verifiedAt]; valid [FreeUpLimits.VALID_MS] for a drive. */
+    /**
+     * The phone's original bytes equal the copy's as read back at [FreeUpRecord.verifiedAt] (whole, or a bucket's spot check:
+     * [FreeUpRecord.readLevel]); valid [FreeUpLimits.VALID_MS], and only as far as the choices ask ([FreeUpRules.isValid]).
+     */
     VERIFIED,
 
     /** Kept on the phone: the copy is missing or different, could not be read, or the photo changed ([FreeUpRecord.why]). The next check clears it. */
@@ -164,7 +167,7 @@ data class FreeUpRecord(
     val firstSentAt: Long = 0,
     val lookedAfter: Boolean = false,
     val copyTag: String = "",
-    val readLevel: ReadLevel = ReadLevel.WHOLE,
+    val readLevel: ReadLevel = ReadLevel.NONE,
 ) {
     /** Checked against a bucket (its target is a cloud one): only such a record has a look after its move ([lookedAfter]). */
     val ofBucket: Boolean get() = target.startsWith(FreeUpDestination.BUCKET_PREFIX)

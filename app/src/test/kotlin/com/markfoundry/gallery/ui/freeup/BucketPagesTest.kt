@@ -425,8 +425,8 @@ class BucketPagesTest {
         assertEquals(BucketText.FREED_OTHER_SECTION, other.title)
         // The summary carries it to the screen, only when there is no destination.
         val refused = RefusedBucket(bucket.target, FreeUpRefusal.BUCKET_NO_CONSENT)
-        assertEquals(refused, FreeUpCounts.summary(records, null, 0L, refused).refusedBucket)
-        assertEquals(null, FreeUpCounts.summary(records, bucket, 0L, refused).refusedBucket)
+        assertEquals(refused, FreeUpCounts.summary(records, null, 0L, refused, inFull = false).refusedBucket)
+        assertEquals(null, FreeUpCounts.summary(records, bucket, 0L, refused, inFull = false).refusedBucket)
     }
 
     @Test

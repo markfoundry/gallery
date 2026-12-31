@@ -249,7 +249,8 @@ object FreeUpRules {
 
     /**
      * [row] in Trash is the Allow of [r]'s own request: one was sent ([FreeUpRecord.sentAt]) and the trash happened from just
-     * before it to [FreeUpLimits.LATE_ALLOW_MS] after. Anything else (no expiry date, a trash a day later) is something else's.
+     * before it to [FreeUpLimits.LATE_ALLOW_MS] after. Anything else (no expiry date, a later trash) is not this window's:
+     * [mayBeLateAllow] says whether it can still be ours, and otherwise it is something else's.
      */
     fun answers(r: FreeUpRecord, row: LocalRow): Boolean {
         val at = trashedAtMs(row)
@@ -313,7 +314,7 @@ object FreeUpRules {
      * read as far as the choices ask now: whole, or spot-checked while [inFull] ("Check videos in full") is off. A record that does not say
      * how far ([ReadLevel.NONE]: kept by a build before this was) never counts: it is checked again.
      */
-    fun isValid(r: FreeUpRecord, destination: FreeUpDestination, nowMs: Long, inFull: Boolean = false): Boolean =
+    fun isValid(r: FreeUpRecord, destination: FreeUpDestination, nowMs: Long, inFull: Boolean): Boolean =
         r.state == FreeUpState.VERIFIED && r.target == destination.target && r.stamp == destination.stamp && r.sha256.isNotEmpty() &&
             r.verifiedAt in 1..nowMs && nowMs - r.verifiedAt < FreeUpLimits.VALID_MS &&
             (r.readLevel == ReadLevel.WHOLE || (r.readLevel == ReadLevel.SPOT && !inFull))
@@ -416,7 +417,7 @@ object FreeUpRules {
             // A bucket's words tell a file that changed since its backup from one never backed up; a drive's say both at once.
             copyAtMs == null -> if (destination.isBucket && hasRow) KeptReason.CHANGED_SINCE_BACKUP else KeptReason.NOT_BACKED_UP_AS_NOW
             // A copy read back soon after it was written may come from the phone's memory, not the drive (no public call drops it). A
-            // bucket's copy is not read back at all: its entry and its head are read from the bucket now, so the rule is a drive's only.
+            // bucket's copy is read back over the network from the bucket itself, never from this phone, so the rule is a drive's only.
             !destination.isBucket && (copyAtMs <= 0 || nowMs - copyAtMs < FreeUpLimits.COPY_SETTLE_MS || copyAtMs >= facts.copiesSettledBeforeMs) -> KeptReason.COPY_JUST_WRITTEN
             item.favorite && !options.includeFavourites -> KeptReason.FAVOURITE
             (facts.privateUnknown || Albums.keyOf(item) in facts.privateFolders) && !options.includePrivate -> KeptReason.PRIVATE_FOLDER
@@ -458,7 +459,7 @@ object FreeUpRules {
         nowMs: Long,
         size: Int = FreeUpLimits.BATCH_SIZE,
         offered: Map<Long, Int>? = null,
-        inFull: Boolean = false,
+        inFull: Boolean,
     ): List<List<FreeUpRecord>> {
         val limit = size.coerceIn(1, FreeUpLimits.MAX_URIS)
         val here = records.filter { it.target == destination.target }

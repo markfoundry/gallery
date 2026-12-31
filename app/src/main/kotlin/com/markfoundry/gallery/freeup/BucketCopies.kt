@@ -85,7 +85,7 @@ object BucketCopies {
      * A session for [dest] (guards 1 and 4): the marker, the key object and the whole index read from the bucket now, for the object paths
      * [wanted]. A bucket that is not [dest] now (another place, another key: another stamp) is not checked. Close it after use. Blocking.
      */
-    fun open(app: Context, dest: FreeUpDestination, wanted: Collection<String>, inFull: Boolean = false): Opened =
+    fun open(app: Context, dest: FreeUpDestination, wanted: Collection<String>, inFull: Boolean): Opened =
         open(repository(app), link(app), dest, wanted, inFull)
 
     /**
@@ -97,7 +97,7 @@ object BucketCopies {
         link: () -> Link,
         dest: FreeUpDestination,
         wanted: Collection<String>,
-        inFull: Boolean = false,
+        inFull: Boolean,
         wholeUpTo: Long = CopyReadBack.WHOLE_UP_TO,
     ): Opened {
         val job = SupervisorJob()

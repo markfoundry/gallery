@@ -32,6 +32,7 @@ class FreeUpCountsTest {
     private fun rec(id: Long, state: FreeUpState, why: FreeUpWhy? = null, group: String = "", expires: Long = 0, freedAt: Long = 0, target: String = dest.target) = FreeUpRecord(
         target, dest.stamp, id, "k$id", "n$id", "DCIM/Camera/", "image/jpeg", false, false, 1000 * id, 0, 0, "sha", "p$id", false, id, group, state,
         why = why, verifiedAt = now - 3_600_000, expiresSec = expires, freedAt = freedAt,
+        readLevel = ReadLevel.WHOLE,
     )
 
     @Test
@@ -48,7 +49,7 @@ class FreeUpCountsTest {
             rec(9, FreeUpState.MOVING),
             rec(10, FreeUpState.VERIFIED, target = "saf:other"),
         )
-        val s = FreeUpCounts.summary(records, dest, now)
+        val s = FreeUpCounts.summary(records, dest, now, inFull = false)
         assertEquals(1, s.verified)
         assertEquals(1000, s.verifiedBytes)
         assertEquals(now - 3_600_000 + FreeUpLimits.VALID_MS, s.verifiedUntilMs)
@@ -60,7 +61,7 @@ class FreeUpCountsTest {
         assertEquals(1, s.freed)
         assertEquals(1, s.left)
         assertEquals(1, s.moving)
-        assertEquals(FreeUpSummary(destination = null), FreeUpCounts.summary(records, null, now))
+        assertEquals(FreeUpSummary(destination = null), FreeUpCounts.summary(records, null, now, inFull = false))
     }
 
     @Test
@@ -218,12 +219,12 @@ class FreeUpCountsTest {
         // Gone: one of this bucket, one of an old one. Not looked at: one of this bucket, one under another key of it.
         val records = listOf(of(1, gone = true), of(2, target = old, gone = true), of(3), of(4, stamp = "repo:" + "cd".repeat(32)))
         fun counts(s: FreeUpSummary) = listOf(s.copyGone, s.goneElsewhere, s.notLookedAfter, s.notLookedElsewhere)
-        assertEquals(listOf(2, 1, 2, 1), counts(FreeUpCounts.summary(records, bucket, now)))
+        assertEquals(listOf(2, 1, 2, 1), counts(FreeUpCounts.summary(records, bucket, now, inFull = false)))
         // A drive now, or no backup: all of them.
-        assertEquals(listOf(2, 2, 2, 2), counts(FreeUpCounts.summary(records, dest, now)))
-        assertEquals(listOf(2, 2, 2, 2), counts(FreeUpCounts.summary(records, null, now)))
+        assertEquals(listOf(2, 2, 2, 2), counts(FreeUpCounts.summary(records, dest, now, inFull = false)))
+        assertEquals(listOf(2, 2, 2, 2), counts(FreeUpCounts.summary(records, null, now, inFull = false)))
         // This bucket, which cannot be used now: only the old one's (no key can be told, so the other key's is this bucket's).
-        assertEquals(listOf(2, 1, 2, 0), counts(FreeUpCounts.summary(records, null, now, RefusedBucket(bucket.target, FreeUpRefusal.BUCKET_NO_CONSENT))))
+        assertEquals(listOf(2, 1, 2, 0), counts(FreeUpCounts.summary(records, null, now, RefusedBucket(bucket.target, FreeUpRefusal.BUCKET_NO_CONSENT), inFull = false)))
     }
 
     @Test

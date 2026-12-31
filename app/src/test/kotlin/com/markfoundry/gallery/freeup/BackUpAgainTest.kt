@@ -20,6 +20,7 @@ class BackUpAgainTest {
         fun rec(i: Int, state: FreeUpState, why: FreeUpWhy?) = FreeUpRecord(
             dest.target, dest.stamp, items[i].id, pairs[i].first.key, items[i].name, items[i].relativePath, "image/jpeg", false, false,
             items[i].sizeBytes, items[i].modifiedSec * 1000, 0, "", pairs[i].second.destPath, false, 0, "", state, why,
+            readLevel = ReadLevel.WHOLE,
         )
         val records = listOf(
             rec(0, FreeUpState.NO_MATCH, FreeUpWhy.COPY_DIFFERENT),

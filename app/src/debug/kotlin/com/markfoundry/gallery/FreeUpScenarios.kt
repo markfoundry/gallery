@@ -20,6 +20,7 @@ import com.markfoundry.gallery.freeup.MoveEnd
 import com.markfoundry.gallery.freeup.MoveProgress
 import com.markfoundry.gallery.freeup.MoveResult
 import com.markfoundry.gallery.freeup.PutBackResult
+import com.markfoundry.gallery.freeup.ReadLevel
 import com.markfoundry.gallery.freeup.TrashRequests
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.awaitCancellation
@@ -275,6 +276,7 @@ internal class ScenarioEngine(given: String) : FreeUpEngine {
         mime = "image/jpeg", video = false, untyped = false, sizeBytes = 3_200_000L + i * 17_000L, modifiedMs = 1, generation = 1, sha256 = "00", destPath = "2026/${10 + i % 3}/IMG_${1000 + i}.jpg", favorite = false,
         takenMs = 1, group = "", state = state, why = why, freedAt = System.currentTimeMillis() - monthsAgo * 31L * 24 * 60 * 60 * 1000 - i * 3_600_000L,
         destName = if (name == "freed-two-drives" && i % 3 == 0) "Old memory card" else "",
+        readLevel = ReadLevel.WHOLE,
     )
 
     override suspend fun noMatches(): List<FreeUpRecord> =

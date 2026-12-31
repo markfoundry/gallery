@@ -21,6 +21,7 @@ class FreeUpStoreTest {
         dest.target, dest.stamp, id, "DCIM/Camera/IMG_$id.jpg", "IMG_$id.jpg", "DCIM/Camera/", "image/jpeg", false, false, 3000 + id,
         1_700_000_000_000L, 11, sha, "2025/11/IMG_$id.jpg", id % 2 == 0L, 1_600_000_000_000L, if (id > 100) "g" else "", state,
         why = if (state == FreeUpState.NO_MATCH) FreeUpWhy.COPY_DIFFERENT else null, verifiedAt = if (state == FreeUpState.VERIFIED) 5 else 0,
+        readLevel = ReadLevel.WHOLE,
     )
 
     @Test
@@ -165,10 +166,10 @@ class FreeUpStoreTest {
         assertTrue(all.none { it.lookedAfter })
         // Only the bucket's is one to look at: the drive's has no look after its move, and its page still says how to delete.
         assertEquals(listOf(4L), AfterMoveLook.pending(all).map { it.mediaId })
-        assertEquals(0, FreeUpCounts.summary(all.filter { it.mediaId == 3L }, dest, FakeClock.NOW).notLookedAfter)
+        assertEquals(0, FreeUpCounts.summary(all.filter { it.mediaId == 3L }, dest, FakeClock.NOW, inFull = false).notLookedAfter)
         // The bucket's is said whatever the backup goes to now.
-        assertEquals(1, FreeUpCounts.summary(all, dest, FakeClock.NOW).notLookedAfter)
-        assertEquals(1, FreeUpCounts.summary(all, null, FakeClock.NOW).notLookedAfter)
+        assertEquals(1, FreeUpCounts.summary(all, dest, FakeClock.NOW, inFull = false).notLookedAfter)
+        assertEquals(1, FreeUpCounts.summary(all, null, FakeClock.NOW, inFull = false).notLookedAfter)
     }
 
     @Test
@@ -183,8 +184,8 @@ class FreeUpStoreTest {
         // Nor how far its copy was read: not a check, whatever the switch, so it is checked again.
         assertEquals(ReadLevel.NONE, back.readLevel)
         val fresh = back.copy(verifiedAt = FakeClock.NOW - 1_000)
-        assertFalse(FreeUpRules.isValid(fresh, FakeBucketSession.DEST.copy(stamp = fresh.stamp), FakeClock.NOW))
-        assertTrue(FreeUpRules.isValid(fresh.copy(readLevel = ReadLevel.SPOT), FakeBucketSession.DEST.copy(stamp = fresh.stamp), FakeClock.NOW))
+        assertFalse(FreeUpRules.isValid(fresh, FakeBucketSession.DEST.copy(stamp = fresh.stamp), FakeClock.NOW, inFull = false))
+        assertTrue(FreeUpRules.isValid(fresh.copy(readLevel = ReadLevel.SPOT), FakeBucketSession.DEST.copy(stamp = fresh.stamp), FakeClock.NOW, inFull = false))
         assertFalse(FreeUpRules.isValid(fresh.copy(readLevel = ReadLevel.SPOT), FakeBucketSession.DEST.copy(stamp = fresh.stamp), FakeClock.NOW, inFull = true))
         // A level this version does not know reads as none, and the record is still read.
         val newer = FreeUpStore.encode(back.copy(mediaId = 6)).put("readLevel", "PARTS")

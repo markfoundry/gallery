@@ -59,7 +59,7 @@ class FreeUpMover(
     private val current: () -> Pair<FreeUpDestination?, FreeUpRefusal?> = { copies.destination to null },
     private val offered: Map<Long, Int>? = null,
     private val counted: Set<Long>? = null,
-    private val inFull: Boolean = false,
+    private val inFull: Boolean,
     private val otherTrashAt: () -> Long = { Long.MAX_VALUE },
 ) {
     private data class Tally(

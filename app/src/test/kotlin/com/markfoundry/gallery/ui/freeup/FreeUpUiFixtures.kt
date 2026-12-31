@@ -18,6 +18,7 @@ import com.markfoundry.gallery.freeup.MoveEnd
 import com.markfoundry.gallery.freeup.MoveProgress
 import com.markfoundry.gallery.freeup.MoveResult
 import com.markfoundry.gallery.freeup.PutBackResult
+import com.markfoundry.gallery.freeup.ReadLevel
 import com.markfoundry.gallery.freeup.TrashRequests
 import java.time.ZoneOffset
 import java.util.Locale
@@ -86,6 +87,7 @@ internal fun record(
     target = target, stamp = stamp, mediaId = id, key = "k$id", name = "IMG_$id.jpg", folder = "DCIM/Camera/", mime = "image/jpeg", video = false,
     untyped = false, sizeBytes = size, modifiedMs = 1_000, generation = 1, sha256 = "aa", destPath = "p/$id", favorite = false, takenMs = 1, group = "",
     state = state, why = why, freedAt = freedAt, verifiedAt = verifiedAt, destName = destName,
+    readLevel = ReadLevel.WHOLE,
 )
 
 internal fun anItem(id: Long = 7) = MediaItem(

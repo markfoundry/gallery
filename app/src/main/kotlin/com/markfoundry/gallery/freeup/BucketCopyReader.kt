@@ -5,8 +5,11 @@ import com.markfoundry.sealedbucket.backup.TargetUnavailable
 
 /** What a bucket session found for one object ([BucketSession.verify]). Only [Whole] can make an item verified. */
 sealed interface BucketRead {
-    /** A live entry with this size and hash, not rebuilt, in an index read whole now, and the object read back now ([tag]: its `ETag`, "" for none). */
-    data class Whole(val print: Fingerprint, val tag: String = "", val level: ReadLevel = ReadLevel.WHOLE, val parts: List<CopyPart> = emptyList()) : BucketRead
+    /**
+     * A live entry with this size and hash, not rebuilt, in an index read whole now, and the object read back now: whole, or
+     * spot-checked ([level], no default, with the [parts] read); [tag]: its `ETag`, "" for none.
+     */
+    data class Whole(val print: Fingerprint, val tag: String = "", val level: ReadLevel, val parts: List<CopyPart> = emptyList()) : BucketRead
 
     /** No live entry names the object, it is not in the bucket, or the last backup check found it missing. */
     data object Missing : BucketRead
@@ -50,7 +53,8 @@ interface BucketSession {
 
 /**
  * The bucket's side of a check and a move ([CopyReader] for a bucket destination): [BucketRead.Whole] becomes [CopyRead.Read] with the
- * entry's size and hash, so the checker's comparison with the phone's original decides, as it does for a drive's copy read in full.
+ * entry's size and hash, how far it was read and the parts of a spot check, so the checker's comparison with the phone's original
+ * decides, as it does for a drive's copy read in full (and for a spot check, its parts against the file's bytes there).
  * Every other answer keeps the photo: [BucketRead.NoHash] is [CopyRead.NoChecksum], [BucketRead.NotSame] is a copy of another size
  * (-1: no length is known of it), the rest as named. Leaving an unmetered network ends the check ([TargetUnavailable]). It reads only.
  */

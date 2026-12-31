@@ -255,7 +255,7 @@ internal class FreeUpService(private val app: Context) : FreeUpEngine {
     /** The reader of [dest]'s copies when none is read: a drive's (it reads only when asked), or none for a bucket (its session is opened by [move]). */
     private fun readerOf(dest: FreeUpDestination): CopyReader = if (dest.isBucket) NoCopies(dest) else DriveCopies.reader(app, dest)
 
-    private fun mover(dest: FreeUpDestination, offered: Map<Long, Int>? = null, counted: Set<Long>? = null, copies: CopyReader = readerOf(dest), inFull: Boolean = false) = FreeUpMover(
+    private fun mover(dest: FreeUpDestination, offered: Map<Long, Int>? = null, counted: Set<Long>? = null, copies: CopyReader = readerOf(dest), inFull: Boolean) = FreeUpMover(
         store, local, copies, FreeUpRunning.global,
         elapsed = SystemClock::elapsedRealtime, sent = sent, current = ::current, offered = offered, counted = counted, inFull = inFull,
         otherTrashAt = { InAppTrash.lastAt(app) },
@@ -325,7 +325,8 @@ internal class FreeUpService(private val app: Context) : FreeUpEngine {
     override suspend fun lookAfterMoves(): LookAgain = withContext(Dispatchers.IO) {
         val (where, refused) = placeNow()
         AfterMoveLook.again(store, where, refused) { dest, paths ->
-            AfterMoveLook.lookOnce(store, dest, paths, BucketCopies.unmetered(app), FreeUpRunning.global) { d, p -> BucketCopies.open(app, d, p) }
+            // Looks only (a HEAD each): nothing is read back, so how far a read-back goes does not matter.
+            AfterMoveLook.lookOnce(store, dest, paths, BucketCopies.unmetered(app), FreeUpRunning.global) { d, p -> BucketCopies.open(app, d, p, inFull = false) }
         }.also { Log.i(TAG, "lookAfterMoves: $it") }
     }
 
@@ -376,10 +377,10 @@ internal class FreeUpService(private val app: Context) : FreeUpEngine {
         withContext(Dispatchers.IO) { restorer().putBackChangedAtStart(requests, sent).also { store.compact() } }
     }
 
-    /** The mover for what needs no copy: of the current destination, or with no drive when there is none. */
-    private fun restorer(): FreeUpMover = destination().first?.let { mover(it) } ?: FreeUpMover(
+    /** The mover for what needs no copy (it only puts back, so how far a copy was read does not matter): of the current destination, or with no drive when there is none. */
+    private fun restorer(): FreeUpMover = destination().first?.let { mover(it, inFull = false) } ?: FreeUpMover(
         store, local, NoDrive, FreeUpRunning.global,
-        elapsed = SystemClock::elapsedRealtime, sent = sent, current = { null to FreeUpRefusal.NO_DESTINATION },
+        elapsed = SystemClock::elapsedRealtime, sent = sent, current = { null to FreeUpRefusal.NO_DESTINATION }, inFull = false,
     )
 
     override suspend fun noMatches(): List<FreeUpRecord> = withContext(Dispatchers.IO) { FreeUpCounts.noMatches(store.all(), destination().first) }

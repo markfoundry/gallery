@@ -6,7 +6,7 @@ object FreeUpCounts {
      * The Ready, Result and card numbers for [destination] at [nowMs]: only what can really move counts as checked. [refused]: the
      * backup's bucket when it cannot be used now (then there is no [destination]).
      */
-    fun summary(records: List<FreeUpRecord>, destination: FreeUpDestination?, nowMs: Long, refused: RefusedBucket? = null, inFull: Boolean = false): FreeUpSummary {
+    fun summary(records: List<FreeUpRecord>, destination: FreeUpDestination?, nowMs: Long, refused: RefusedBucket? = null, inFull: Boolean): FreeUpSummary {
         // Said whatever the backup goes to now (none, another bucket, a drive): photos in Trash whose bucket copy was gone after their
         // move, with the batches that put exactly those back, and those whose copy has not been looked at since.
         val gone = records.filter { it.state == FreeUpState.IN_TRASH && FreeUpMover.isGoneBatch(it.batch) }

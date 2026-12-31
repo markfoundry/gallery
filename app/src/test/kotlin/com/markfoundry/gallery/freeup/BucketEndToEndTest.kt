@@ -119,7 +119,7 @@ class BucketEndToEndTest {
         rig.server.objects[key] = Stored(bytes, emptyMap())
         val check = session(listOf(a, b).map { it.record.destPath })
         try {
-            assertEquals(CheckEnd.DONE, FreeUpChecker(store, lib, check, FreeUpRunning(), clock::now).check(listOf(a, b), CheckControl()).end)
+            assertEquals(CheckEnd.DONE, FreeUpChecker(store, lib, check, FreeUpRunning(), clock::now, inFull = false).check(listOf(a, b), CheckControl()).end)
         } finally {
             check.close()
         }
@@ -130,7 +130,7 @@ class BucketEndToEndTest {
         assertTrue(rig.server.requests.any { it.key == "o/" + id(1) && it.headers["range"]?.endsWith("-${length - 1}") == true })
         val move = session(store.of(dest.target).map { it.destPath })
         try {
-            runBlocking { withTimeout(20_000) { FreeUpMover(store, lib, move, FreeUpRunning(), clock::now, pause = { clock.t += it; yield() }, current = { dest to null }).move(requests, { false }) {} } }
+            runBlocking { withTimeout(20_000) { FreeUpMover(store, lib, move, FreeUpRunning(), clock::now, pause = { clock.t += it; yield() }, current = { dest to null }, inFull = false).move(requests, { false }) {} } }
         } finally {
             move.close()
         }
@@ -151,14 +151,14 @@ class BucketEndToEndTest {
     private fun checkThenMove(items: List<FreeUpCandidate>, between: () -> Unit): MoveResult {
         val check = session(items.map { it.record.destPath })
         try {
-            assertEquals(CheckEnd.DONE, FreeUpChecker(store, lib, check, FreeUpRunning(), clock::now).check(items, CheckControl()).end)
+            assertEquals(CheckEnd.DONE, FreeUpChecker(store, lib, check, FreeUpRunning(), clock::now, inFull = false).check(items, CheckControl()).end)
         } finally {
             check.close()
         }
         between()
         val move = session(store.of(dest.target).map { it.destPath })
         return try {
-            runBlocking { withTimeout(20_000) { FreeUpMover(store, lib, move, FreeUpRunning(), clock::now, pause = { clock.t += it; yield() }, current = { dest to null }).move(requests, { false }) {} } }
+            runBlocking { withTimeout(20_000) { FreeUpMover(store, lib, move, FreeUpRunning(), clock::now, pause = { clock.t += it; yield() }, current = { dest to null }, inFull = false).move(requests, { false }) {} } }
         } finally {
             move.close()
         }
@@ -202,8 +202,8 @@ class BucketEndToEndTest {
         assertEquals(CopyReadBack(mib.toLong()).bytesFor(3L * mib), spotBytes)
         assertTrue(spotBytes < length)
         // On: not a check any more, for the offer, the Move button and the move alike.
-        assertTrue(FreeUpRules.isValid(spot, dest, clock.t) && !FreeUpRules.isValid(spot, dest, clock.t, inFull = true))
-        assertEquals(1 to 1, FreeUpCounts.summary(store.all(), dest, clock.t).let { it.verified to it.verifiedSpot })
+        assertTrue(FreeUpRules.isValid(spot, dest, clock.t, inFull = false) && !FreeUpRules.isValid(spot, dest, clock.t, inFull = true))
+        assertEquals(1 to 1, FreeUpCounts.summary(store.all(), dest, clock.t, inFull = false).let { it.verified to it.verifiedSpot })
         assertEquals(0, FreeUpCounts.summary(store.all(), dest, clock.t, inFull = true).verified)
         assertEquals(MoveEnd.NOTHING_TO_MOVE, moveWith(inFull = true).end)
         assertTrue(requests.trashCalls.isEmpty())
@@ -270,7 +270,7 @@ class BucketEndToEndTest {
         // The check: its own session, the whole index read now.
         val check = session(all.map { it.record.destPath })
         try {
-            assertEquals(CheckEnd.DONE, FreeUpChecker(store, lib, check, FreeUpRunning(), clock::now).check(all, CheckControl()).end)
+            assertEquals(CheckEnd.DONE, FreeUpChecker(store, lib, check, FreeUpRunning(), clock::now, inFull = false).check(all, CheckControl()).end)
         } finally {
             check.close()
         }
@@ -278,24 +278,24 @@ class BucketEndToEndTest {
         assertEquals(FreeUpWhy.COPY_DIFFERENT, store.get(dest.target, 4)!!.why)
         assertEquals(FreeUpWhy.NO_CHECKSUM, store.get(dest.target, 5)!!.why)
         // Back up again is not a bucket's (the emulator showed it in the kept list): an unchanged file's object has the same name.
-        assertEquals(0, FreeUpCounts.summary(store.all(), dest, clock.t).backUpAgain)
+        assertEquals(0, FreeUpCounts.summary(store.all(), dest, clock.t, inFull = false).backUpAgain)
 
         // The move: a session of its own, as the service opens it; another device erases photo 2's copy while the dialog is up.
         val move = session(store.of(dest.target).map { it.destPath })
         requests.onAsk = { rig.server.objects.remove("o/" + id(2)) }
         val r = try {
-            runBlocking { withTimeout(20_000) { FreeUpMover(store, lib, move, FreeUpRunning(), clock::now, pause = { clock.t += it; yield() }, current = { dest to null }).move(requests, { false }) {} } }
+            runBlocking { withTimeout(20_000) { FreeUpMover(store, lib, move, FreeUpRunning(), clock::now, pause = { clock.t += it; yield() }, current = { dest to null }, inFull = false).move(requests, { false }) {} } }
         } finally {
             move.close()
         }
         assertEquals(MoveEnd.DONE, r.end)
         assertEquals(listOf(listOf(1L, 2L, 3L)), requests.trashCalls)
         assertEquals(1, r.copyGone)
-        assertEquals(listOf(r.goneBatch), FreeUpCounts.summary(store.all(), dest, clock.t).goneBatches)
+        assertEquals(listOf(r.goneBatch), FreeUpCounts.summary(store.all(), dest, clock.t, inFull = false).goneBatches)
         assertTrue(lib.trashed(4) != true && lib.trashed(5) != true)
 
         // Put them back for the gone one takes only it out of Trash.
-        val back = runBlocking { FreeUpMover(store, lib, NoCopies(dest), FreeUpRunning(), clock::now).putBack(requests, r.goneBatch) }
+        val back = runBlocking { FreeUpMover(store, lib, NoCopies(dest), FreeUpRunning(), clock::now, inFull = false).putBack(requests, r.goneBatch) }
         assertEquals(1, back.back)
         assertEquals(listOf(listOf(2L)), requests.restoreCalls)
         assertTrue(lib.trashed(1) == true && lib.trashed(3) == true)
@@ -312,7 +312,7 @@ class BucketEndToEndTest {
         segment(1, listOf(ea, eb))
         val check = session(listOf(a, b).map { it.record.destPath })
         try {
-            FreeUpChecker(store, lib, check, FreeUpRunning(), clock::now).check(listOf(a, b), CheckControl())
+            FreeUpChecker(store, lib, check, FreeUpRunning(), clock::now, inFull = false).check(listOf(a, b), CheckControl())
         } finally {
             check.close()
         }
@@ -321,7 +321,7 @@ class BucketEndToEndTest {
         rig.server.objects.remove("o/" + id(1))
         segment(2, listOf(eb.copy(atMs = eb.atMs + 1, sha256 = "f".repeat(64))))
         try {
-            runBlocking { withTimeout(20_000) { FreeUpMover(store, lib, move, FreeUpRunning(), clock::now, pause = { clock.t += it; yield() }, current = { dest to null }).move(requests, { false }) {} } }
+            runBlocking { withTimeout(20_000) { FreeUpMover(store, lib, move, FreeUpRunning(), clock::now, pause = { clock.t += it; yield() }, current = { dest to null }, inFull = false).move(requests, { false }) {} } }
         } finally {
             move.close()
         }
@@ -336,7 +336,7 @@ class BucketEndToEndTest {
         segment(1, listOf(ea, eb))
         val check = session(listOf(a, b).map { it.record.destPath })
         try {
-            FreeUpChecker(store, lib, check, FreeUpRunning(), clock::now).check(listOf(a, b), CheckControl())
+            FreeUpChecker(store, lib, check, FreeUpRunning(), clock::now, inFull = false).check(listOf(a, b), CheckControl())
         } finally {
             check.close()
         }
@@ -354,7 +354,7 @@ class BucketEndToEndTest {
                     FreeUpMover(store, lib, move, FreeUpRunning(), clock::now, pause = { clock.t += it; yield() }, batchSize = 1, current = {
                         if (++batches >= 2) failing.set(false)
                         dest to null
-                    }).move(requests, { false }) {}
+                    }, inFull = false).move(requests, { false }) {}
                 }
             }
         } finally {
@@ -371,7 +371,7 @@ class BucketEndToEndTest {
         segment(1, listOf(ea))
         val check = session(listOf(a.record.destPath))
         try {
-            FreeUpChecker(store, lib, check, FreeUpRunning(), clock::now).check(listOf(a), CheckControl())
+            FreeUpChecker(store, lib, check, FreeUpRunning(), clock::now, inFull = false).check(listOf(a), CheckControl())
         } finally {
             check.close()
         }
@@ -379,14 +379,14 @@ class BucketEndToEndTest {
         val move = session(store.of(dest.target).map { it.destPath })
         requests.onAsk = { link = Link.METERED }
         try {
-            runBlocking { withTimeout(20_000) { FreeUpMover(store, lib, move, FreeUpRunning(), clock::now, pause = { clock.t += it; yield() }, current = { dest to null }).move(requests, { false }) {} } }
+            runBlocking { withTimeout(20_000) { FreeUpMover(store, lib, move, FreeUpRunning(), clock::now, pause = { clock.t += it; yield() }, current = { dest to null }, inFull = false).move(requests, { false }) {} } }
         } finally {
             move.close()
         }
         link = Link.UNMETERED
         assertEquals(listOf(1L), AfterMoveLook.pending(store.all()).map { it.mediaId })
         val paths = setOf(a.record.destPath)
-        val open = { d: FreeUpDestination, p: Set<String> -> BucketCopies.open(repo, { link }, d, p) }
+        val open = { d: FreeUpDestination, p: Set<String> -> BucketCopies.open(repo, { link }, d, p, inFull = false) }
         assertEquals(LookAgain(refusal = FreeUpRefusal.BUCKET_OFFLINE), AfterMoveLook.lookOnce(store, dest, paths, unmetered = false, FreeUpRunning(), open))
         val held = FreeUpRunning().also { assertTrue(it.tryEnter()) }
         assertEquals(LookAgain(busy = true), AfterMoveLook.lookOnce(store, dest, paths, unmetered = true, held, open))
@@ -408,12 +408,12 @@ class BucketEndToEndTest {
     fun guard1_aSessionOfAnotherRepositoryIsNotCheckedAndRefusalsMapToTheirWords() {
         segment(1, emptyList())
         val other = dest.copy(stamp = FreeUpRules.BUCKET_STAMP + "cd".repeat(32))
-        assertEquals(FreeUpRefusal.CLOUD_DESTINATION, (BucketCopies.open(repo, { link }, other, emptyList()) as BucketCopies.Opened.Refused).refusal)
-        assertEquals(FreeUpRefusal.CLOUD_DESTINATION, (BucketCopies.open(repo, { link }, dest.copy(target = "cloud:elsewhere/b/"), emptyList()) as BucketCopies.Opened.Refused).refusal)
+        assertEquals(FreeUpRefusal.CLOUD_DESTINATION, (BucketCopies.open(repo, { link }, other, emptyList(), inFull = false) as BucketCopies.Opened.Refused).refusal)
+        assertEquals(FreeUpRefusal.CLOUD_DESTINATION, (BucketCopies.open(repo, { link }, dest.copy(target = "cloud:elsewhere/b/"), emptyList(), inFull = false) as BucketCopies.Opened.Refused).refusal)
         assertFalse(BucketCopies.isBucketOf(dest, dest.target, ""))
         assertFalse(BucketCopies.isBucketOf(FakeCopies.DEST, FakeCopies.DEST.target, FakeCopies.DEST.stamp.removePrefix(FreeUpRules.BUCKET_STAMP)))
         link = Link.METERED
-        assertEquals(FreeUpRefusal.BUCKET_OFFLINE, (BucketCopies.open(repo, { link }, dest, emptyList()) as BucketCopies.Opened.Refused).refusal)
+        assertEquals(FreeUpRefusal.BUCKET_OFFLINE, (BucketCopies.open(repo, { link }, dest, emptyList(), inFull = false) as BucketCopies.Opened.Refused).refusal)
         val words = mapOf(
             CloudWhy.NOT_ALLOWED to FreeUpRefusal.BUCKET_NO_CONSENT,
             CloudWhy.WRONG_KEY to FreeUpRefusal.BUCKET_WRONG_KEY,
@@ -430,7 +430,7 @@ class BucketEndToEndTest {
         val (a, ea) = photo(1)
         segment(1, listOf(ea))
         segment(3, listOf(ea)) // a gap: segment 2 is not there
-        val opened = BucketCopies.open(repo, { link }, dest, listOf(a.record.destPath))
+        val opened = BucketCopies.open(repo, { link }, dest, listOf(a.record.destPath), inFull = false)
         assertEquals(FreeUpRefusal.BUCKET_LIST_DAMAGED, (opened as BucketCopies.Opened.Refused).refusal)
     }
 }

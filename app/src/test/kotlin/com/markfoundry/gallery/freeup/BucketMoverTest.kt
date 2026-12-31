@@ -29,6 +29,7 @@ class BucketMoverTest {
 
     private fun mover(batchSize: Int = FreeUpLimits.BATCH_SIZE) = FreeUpMover(
         store, lib, BucketCopyReader(dest, session), FreeUpRunning(), clock::now, pause = { clock.t += it; yield() }, batchSize = batchSize, current = { current },
+        inFull = false,
     )
 
     private fun path(id: Long) = FakeBucketSession.pathOf(id)
@@ -44,6 +45,7 @@ class BucketMoverTest {
                 dest.target, stamp, id, item.relativePath + item.name, item.name, item.relativePath, item.mime, false, false,
                 row.sizeBytes, row.modifiedSec * 1000, row.generation, Fingerprint.of(bytes.inputStream()).sha256, path(id), false,
                 item.takenMs, "", FreeUpState.VERIFIED, verifiedAt = at,
+                readLevel = ReadLevel.WHOLE,
             )
         }
         store.put(out)
@@ -127,7 +129,7 @@ class BucketMoverTest {
         assertEquals(FreeUpMover.goneBatchOf(r.batch), r.goneBatch)
         assertEquals(r.goneBatch, store.get(dest.target, 2)!!.batch)
         // The journal says so after the screen is gone, so the offer is made again until they are back.
-        val counted = FreeUpCounts.summary(store.all(), dest, clock.t)
+        val counted = FreeUpCounts.summary(store.all(), dest, clock.t, inFull = false)
         assertEquals(1, counted.copyGone)
         assertEquals(listOf(r.goneBatch), counted.goneBatches)
         val back = runBlocking { mover().putBack(requests, r.goneBatch) }
@@ -135,7 +137,7 @@ class BucketMoverTest {
         assertEquals(listOf(listOf(2L)), requests.restoreCalls)
         assertFalse(lib.trashed(2) == true)
         assertTrue(lib.trashed(1) == true && lib.trashed(3) == true)
-        assertEquals(0, FreeUpCounts.summary(store.all(), dest, clock.t).copyGone)
+        assertEquals(0, FreeUpCounts.summary(store.all(), dest, clock.t, inFull = false).copyGone)
         // The move's own Put them back still takes the rest.
         runBlocking { mover().putBack(requests, r.batch) }
         assertFalse(lib.trashed(1) == true || lib.trashed(3) == true)
@@ -151,14 +153,14 @@ class BucketMoverTest {
         assertEquals(0, r.copyGone)
         assertEquals(2, r.notLookedAfter)
         assertTrue(store.all().none { it.batch.endsWith("/gone") || it.lookedAfter })
-        assertEquals(2, FreeUpCounts.summary(store.all(), dest, clock.t).notLookedAfter)
+        assertEquals(2, FreeUpCounts.summary(store.all(), dest, clock.t, inFull = false).notLookedAfter)
         // The next session (a check's, or a move's) looks: one gone meanwhile is filed under its own move's gone batch.
         session.metered = false
         session.copies.remove(path(1))
         assertEquals(AfterLookCount(gone = 1, there = 1, pending = 0), AfterMoveLook.run(store, BucketCopyReader(dest, session)))
         assertEquals(FreeUpMover.goneBatchOf(r.batch), store.get(dest.target, 1)!!.batch)
         assertTrue(store.get(dest.target, 2)!!.lookedAfter)
-        val after = FreeUpCounts.summary(store.all(), dest, clock.t)
+        val after = FreeUpCounts.summary(store.all(), dest, clock.t, inFull = false)
         assertEquals(0, after.notLookedAfter)
         assertEquals(listOf(FreeUpMover.goneBatchOf(r.batch)), after.goneBatches)
     }
@@ -179,7 +181,7 @@ class BucketMoverTest {
         }
         // A list it cannot write: no room, said as that, and nothing marked.
         assertEquals(LookAgain(noRoom = true), runBlocking { AfterMoveLook.again(store, dest) { _, paths -> asked += paths; throw FreeUpStoreFull() } })
-        assertEquals(3, FreeUpCounts.summary(store.all(), dest, clock.t).notLookedAfter)
+        assertEquals(3, FreeUpCounts.summary(store.all(), dest, clock.t, inFull = false).notLookedAfter)
         asked.clear()
         val r = runBlocking { AfterMoveLook.again(store, dest) { _, paths -> asked += paths; LookAgain(AfterMoveLook.run(store, BucketCopyReader(dest, session))) } }
         assertEquals(LookAgain(AfterLookCount(gone = 1, there = 1, pending = 0, elsewhere = 1)), r)
@@ -231,7 +233,7 @@ class BucketMoverTest {
         assertEquals(listOf(listOf(2L)), requests.restoreCalls)
         assertTrue(lib.trashed(1) == true)
         assertFalse(lib.trashed(2) == true)
-        assertEquals(0, FreeUpCounts.summary(store.all(), dest, clock.t).notLookedAfter)
+        assertEquals(0, FreeUpCounts.summary(store.all(), dest, clock.t, inFull = false).notLookedAfter)
     }
 
     @Test
@@ -298,7 +300,7 @@ class BucketMoverTest {
         session.copies.remove(path(3))
         move()
         assertEquals(FreeUpMover.goneBatchOf("m7"), store.get(dest.target, 3)!!.batch)
-        assertEquals(listOf(FreeUpMover.goneBatchOf("m0"), FreeUpMover.goneBatchOf("m7")), FreeUpCounts.summary(store.all(), null, clock.t).goneBatches)
+        assertEquals(listOf(FreeUpMover.goneBatchOf("m0"), FreeUpMover.goneBatchOf("m7")), FreeUpCounts.summary(store.all(), null, clock.t, inFull = false).goneBatches)
     }
 
     @Test

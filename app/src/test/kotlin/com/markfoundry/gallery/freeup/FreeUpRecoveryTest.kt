@@ -44,6 +44,7 @@ class FreeUpRecoveryTest {
             e.row.sizeBytes, e.row.modifiedSec * 1000, e.row.generation, print.sha256, "2025/11/${e.item.name}", false, e.item.takenMs, "",
             state, verifiedAt = clock.t - 1000, batch = if (state == FreeUpState.MOVING) "m1/0" else "",
             sentAt = if (state == FreeUpState.CHECKING || state == FreeUpState.VERIFIED) 0 else clock.t - 500,
+            readLevel = ReadLevel.WHOLE,
         )
     }
 
@@ -273,7 +274,7 @@ class FreeUpRecoveryTest {
         assertEquals(FreeUpWhy.CHANGED_WHILE_MOVED, store.get(dest.target, 1)!!.why)
         // Restoring needs no drive: it works with the destination forgotten.
         val requests = FakeRequests(lib)
-        val back = runBlocking { FreeUpMover(store, lib, NoDrive, running, clock::now, pause = { clock.t += it }).putBackChanged(requests) }
+        val back = runBlocking { FreeUpMover(store, lib, NoDrive, running, clock::now, pause = { clock.t += it }, inFull = false).putBackChanged(requests) }
         assertEquals(1, back)
         assertEquals(listOf(listOf(1L)), requests.restoreCalls)
         assertEquals(false, lib.trashed(1))
@@ -406,14 +407,14 @@ class FreeUpRecoveryTest {
         assertEquals(listOf(FreeUpState.IN_TRASH, FreeUpState.IN_TRASH), all.sortedBy { it.mediaId }.map { it.state })
         // Its copy has had no look since it got there: the next session looks, and the screens say so until then.
         assertEquals(listOf(1L, 2L), AfterMoveLook.pending(all).map { it.mediaId }.sorted())
-        assertEquals(2, FreeUpCounts.summary(all, bucket, clock.t).inTrash)
+        assertEquals(2, FreeUpCounts.summary(all, bucket, clock.t, inFull = false).inTrash)
         // Trash emptied for one: it is in Freed up, said as not looked at since.
         lib.delete(2)
         recovery().recover(bucket)
         assertEquals(listOf(2L), FreeUpCounts.freed(store.all()).map { it.mediaId })
         assertFalse(store.get(bucket.target, 2)!!.lookedAfter)
         // Put them back takes the other out of Trash, by their move.
-        val back = runBlocking { FreeUpMover(store, lib, NoCopies(bucket), running, clock::now, pause = { clock.t += it }).putBack(requests, "m1") }
+        val back = runBlocking { FreeUpMover(store, lib, NoCopies(bucket), running, clock::now, pause = { clock.t += it }, inFull = false).putBack(requests, "m1") }
         assertEquals(1, back.back)
         assertEquals(false, lib.trashed(1))
     }
@@ -495,7 +496,7 @@ class FreeUpRecoveryTest {
         assertEquals(FreeUpState.PUT_BACK, stateOf(1))
         assertEquals(1, out.takenBack)
         assertEquals(FreeUpWhy.ALREADY_IN_TRASH, store.get(dest.target, 2)!!.why)
-        val mover = FreeUpMover(store, lib, NoDrive, running, clock::now, pause = { clock.t += it })
+        val mover = FreeUpMover(store, lib, NoDrive, running, clock::now, pause = { clock.t += it }, inFull = false)
         assertTrue(mover.changedInTrash().isEmpty())
         assertEquals(0, runBlocking { mover.putBackChanged(requests) })
         assertTrue(requests.restoreCalls.isEmpty())

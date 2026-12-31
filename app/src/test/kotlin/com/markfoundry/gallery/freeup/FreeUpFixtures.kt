@@ -269,6 +269,10 @@ class FakeCopies(override val destination: FreeUpDestination = DEST) : CopyReade
     var listingFails = false
     var noSizes = false
     var goneAfterReads: Int? = null
+
+    /** How far every read says it went, and the parts it gives (a drive's is whole: these are a reader that says otherwise). */
+    var level = ReadLevel.WHOLE
+    var parts = emptyList<CopyPart>()
     val reads = mutableListOf<String>()
 
     override fun prepare() {
@@ -284,7 +288,7 @@ class FakeCopies(override val destination: FreeUpDestination = DEST) : CopyReade
         val b = files[destPath] ?: return CopyRead.Missing
         if (!noSizes && b.size.toLong() != expectedSize) return CopyRead.OtherSize(b.size.toLong())
         if (stop()) return CopyRead.Stopped
-        return CopyRead.Read(Fingerprint.of(ByteArrayInputStream(b)), destPath.substringAfterLast('/'))
+        return CopyRead.Read(Fingerprint.of(ByteArrayInputStream(b)), destPath.substringAfterLast('/'), level = level, parts = parts)
     }
 
     override fun look(copies: Map<String, Long>): Map<String, CopyLook> {
@@ -340,7 +344,7 @@ class FakeBucketSession : BucketSession {
         answers[objectPath]?.let { return it }
         val b = copies[objectPath] ?: return BucketRead.Missing
         if (b.size.toLong() != size) return BucketRead.OtherSize(b.size.toLong())
-        return BucketRead.Whole(Fingerprint.of(ByteArrayInputStream(b)), etags[objectPath].orEmpty())
+        return BucketRead.Whole(Fingerprint.of(ByteArrayInputStream(b)), etags[objectPath].orEmpty(), ReadLevel.WHOLE)
     }
 
     override fun look(expected: Map<String, Fingerprint>, tags: Map<String, String>): Map<String, CopyLook> {

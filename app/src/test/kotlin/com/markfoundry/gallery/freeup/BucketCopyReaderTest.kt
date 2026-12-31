@@ -20,7 +20,7 @@ class BucketCopyReaderTest {
     private val dest = FakeBucketSession.DEST
     private val store by lazy { storeIn(tmp.root) }
 
-    private fun checker() = FreeUpChecker(store, lib, BucketCopyReader(dest, session), FreeUpRunning(), clock::now)
+    private fun checker() = FreeUpChecker(store, lib, BucketCopyReader(dest, session), FreeUpRunning(), clock::now, inFull = false)
 
     /** A photo whose copy is in the bucket, its entry made of the same bytes. */
     private fun photo(id: Long, bytes: ByteArray = FakeLibrary.bytesOf(id)): FreeUpCandidate {
@@ -138,7 +138,7 @@ class BucketCopyReaderTest {
                 lib.entries.getValue(1).row = before.copy(generation = before.generation + 1)
                 return session.verify(objectPath, size, stop)
             }
-        }), FreeUpRunning(), clock::now)
+        }), FreeUpRunning(), clock::now, inFull = false)
         checkerWithEdit.check(listOf(c), CheckControl())
         assertEquals(FreeUpWhy.PHOTO_CHANGED, whyOf(1))
     }
@@ -176,7 +176,7 @@ class BucketCopyReaderTest {
                     return BucketRead.NotChecked
                 }
             }
-            val r = FreeUpChecker(store, lib, BucketCopyReader(dest, cut), FreeUpRunning(), clock::now).check(listOf(c), CheckControl(stop = { stopNow }))
+            val r = FreeUpChecker(store, lib, BucketCopyReader(dest, cut), FreeUpRunning(), clock::now, inFull = false).check(listOf(c), CheckControl(stop = { stopNow }))
             assertEquals("$lost", if (lost) CheckEnd.DESTINATION_GONE else CheckEnd.STOPPED, r.end)
             assertTrue("$lost", whyOf(c.item.id) != FreeUpWhy.COPY_NOT_CHECKED)
             session.metered = false

@@ -30,8 +30,10 @@ data class CheckResult(val end: CheckEnd, val verified: Int = 0, val noMatch: In
 
 /**
  * The check (design 1.4): each candidate's original bytes read whole and bracketed ([BracketedRead]), then its copy listed afresh
- * and read whole ([CopyReader.read]), then the photo's row looked at once more. Only equal bytes and lengths, with the photo
- * unchanged in between, make it [FreeUpState.VERIFIED], bound to the destination and the time. Anything else is
+ * and read back ([CopyReader.read]: whole, or a bucket's large item spot-checked by its first and last parts, which are compared
+ * with this file's bytes there), then the photo's row looked at once more. Only equal hashes and lengths, with the photo unchanged
+ * in between, make it [FreeUpState.VERIFIED] with how far its copy was read ([FreeUpRecord.readLevel]), bound to the destination
+ * and the time. A read that does not say how far it went, or a spot check with no parts, is not a check. Anything else is
  * [FreeUpState.NO_MATCH] with its reason, and the photo stays. [FreeUpState.CHECKING] is written before each item, so a kill leaves
  * it for recovery to make a candidate again.
  *
@@ -49,7 +51,7 @@ class FreeUpChecker(
     private val copies: CopyReader,
     private val running: FreeUpRunning,
     private val now: () -> Long = System::currentTimeMillis,
-    private val inFull: Boolean = false,
+    private val inFull: Boolean,
     private val longOver: Long = Long.MAX_VALUE,
 ) {
     /** The states a check never writes over: the item is in a step of its own. */
@@ -175,6 +177,8 @@ class FreeUpChecker(
             CopyRead.Stopped -> throw End(CheckEnd.STOPPED)
         }
         if (back.print.size != print.size || back.print.sha256 != print.sha256) return noMatch(seen, FreeUpWhy.COPY_DIFFERENT)
+        // How far the copy was read must be known, and a spot check must have parts to compare: else nothing was checked.
+        if (back.level == ReadLevel.NONE || (back.level == ReadLevel.SPOT && back.parts.isEmpty())) return noMatch(seen, FreeUpWhy.COPY_NOT_CHECKED)
         // A spot check's first and last parts against this file's bytes at the same offsets (the checksum alone is the backup's word).
         if (back.parts.isNotEmpty()) {
             when (sameParts(checking.ref, back.parts)) {

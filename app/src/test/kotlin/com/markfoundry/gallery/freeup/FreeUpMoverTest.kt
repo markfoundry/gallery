@@ -35,7 +35,7 @@ class FreeUpMoverTest {
 
     /** [otherTrashAt]: when the app last sent another feature's Trash request; by default, as in the app's own default, just now. */
     private fun mover(c: CopyReader = copies, otherTrashAt: () -> Long = { Long.MAX_VALUE }, counted: Set<Long>? = null) =
-        FreeUpMover(store, lib, c, running, clock::now, pause = { clock.t += it; yield() }, counted = counted, otherTrashAt = otherTrashAt)
+        FreeUpMover(store, lib, c, running, clock::now, pause = { clock.t += it; yield() }, counted = counted, otherTrashAt = otherTrashAt, inFull = false)
 
     /** [n] photos checked a moment ago at the current destination, with their copies on the drive. */
     private fun checked(ids: LongRange, size: Int = 64, group: (Long) -> String = { "" }): List<FreeUpRecord> {
@@ -50,6 +50,7 @@ class FreeUpMoverTest {
                 row.sizeBytes, row.modifiedSec * 1000, row.generation, Fingerprint.of(bytes.inputStream()).sha256, path, false,
                 item.takenMs, group(id), FreeUpState.VERIFIED, verifiedAt = clock.t - 60_000,
                 groupSize = if (group(id).isEmpty()) 1 else ids.count { group(it) == group(id) },
+                readLevel = ReadLevel.WHOLE,
             )
         }
         store.put(out)
@@ -159,10 +160,10 @@ class FreeUpMoverTest {
                 c.files["2025/11/${item.name}"] = bytes.copyOf()
                 s.put(FreeUpRecord(dest.target, dest.stamp, id, item.relativePath + item.name, item.name, item.relativePath, item.mime, false, false,
                     row.sizeBytes, row.modifiedSec * 1000, row.generation, Fingerprint.of(bytes.inputStream()).sha256, "2025/11/${item.name}", false,
-                    item.takenMs, "", FreeUpState.VERIFIED, verifiedAt = clock.t - 60_000))
+                    item.takenMs, "", FreeUpState.VERIFIED, verifiedAt = clock.t - 60_000, readLevel = ReadLevel.WHOLE))
             }
             val q = FakeRequests(l)
-            val m = FreeUpMover(s, l, c, FreeUpRunning(), clock::now, pause = { clock.t += it; yield() }, batchSize = 1)
+            val m = FreeUpMover(s, l, c, FreeUpRunning(), clock::now, pause = { clock.t += it; yield() }, batchSize = 1, inFull = false)
             val r = runBlocking {
                 withTimeout(20_000) {
                     m.move(q, { false }) { p ->
@@ -304,7 +305,7 @@ class FreeUpMoverTest {
         FreeUpRecovery(store, lib, FreeUpRunning(), clock.t).recover(dest)
         assertEquals(FreeUpState.LEFT, stateOf(1))
         assertEquals(FreeUpState.FREED, stateOf(2))
-        assertEquals(1, FreeUpCounts.summary(store.all(), dest, clock.t).freed)
+        assertEquals(1, FreeUpCounts.summary(store.all(), dest, clock.t, inFull = false).freed)
     }
 
     @Test
@@ -492,7 +493,7 @@ class FreeUpMoverTest {
     @Test
     fun anItemTheRulesNoLongerOfferIsNotMoved() {
         checked(1L..3L)
-        val r = runBlocking { FreeUpMover(store, lib, copies, running, clock::now, pause = { clock.t += it; yield() }, offered = mapOf(1L to 1, 3L to 1)).move(requests, { false }) {} }
+        val r = runBlocking { FreeUpMover(store, lib, copies, running, clock::now, pause = { clock.t += it; yield() }, offered = mapOf(1L to 1, 3L to 1), inFull = false).move(requests, { false }) {} }
         assertEquals(listOf(listOf(1L, 3L)), requests.trashCalls)
         assertEquals(1, r.notOffered)
         assertEquals(FreeUpState.VERIFIED, stateOf(2))
@@ -515,7 +516,7 @@ class FreeUpMoverTest {
             lib.entries.clear()
             checked(1L..3L)
             var asked = 0
-            val mover = FreeUpMover(store, lib, copies, running, clock::now, pause = { clock.t += it; yield() }, batchSize = 1, current = { if (++asked == 1) dest to null else answer })
+            val mover = FreeUpMover(store, lib, copies, running, clock::now, pause = { clock.t += it; yield() }, batchSize = 1, current = { if (++asked == 1) dest to null else answer }, inFull = false)
             val r = runBlocking { withTimeout(20_000) { mover.move(requests, { false }) {} } }
             assertEquals(end, r.end)
             assertEquals(listOf(listOf(1L)), requests.trashCalls)
@@ -550,7 +551,7 @@ class FreeUpMoverTest {
     fun putThemBackNeedsNoDrive() {
         checked(1L..2L)
         val r = move()
-        val noDrive = FreeUpMover(store, lib, NoDrive, running, clock::now, pause = { clock.t += it; yield() })
+        val noDrive = FreeUpMover(store, lib, NoDrive, running, clock::now, pause = { clock.t += it; yield() }, inFull = false)
         assertEquals(2, runBlocking { noDrive.putBack(requests, r.batch) }.back)
         assertEquals(false, lib.trashed(1))
         // A move through it ends before anything is asked.
@@ -574,6 +575,7 @@ class FreeUpMoverTest {
                 jumped = true
                 yield()
             },
+            inFull = false,
         )
         val r = runBlocking { withTimeout(20_000) { mover.move(requests, { false }) {} } }
         assertEquals(MoveEnd.NO_ANSWER, r.end)
@@ -689,7 +691,7 @@ class FreeUpMoverTest {
         askedBefore(1L..2L, asked = 1)
         lib.trash(1) // the earlier dialog was answered after all; the library read no longer has it, so the rules do not offer it
         val offered = mapOf(2L to 1)
-        val r = runBlocking { FreeUpMover(store, lib, copies, running, clock::now, pause = { clock.t += it; yield() }, offered = offered).move(requests, { false }) {} }
+        val r = runBlocking { FreeUpMover(store, lib, copies, running, clock::now, pause = { clock.t += it; yield() }, offered = offered, inFull = false).move(requests, { false }) {} }
         assertEquals(listOf(listOf(2L)), requests.trashCalls)
         assertEquals(1, r.notOffered)
         assertEquals(0, r.landedEarlier)
@@ -719,7 +721,7 @@ class FreeUpMoverTest {
         checked(1L..4L, group = { if (it >= 3) "pair" else "" })
         val r = move()
         assertEquals(4, r.moved)
-        val small = FreeUpMover(store, lib, copies, running, clock::now, pause = { clock.t += it; yield() }, batchSize = 3)
+        val small = FreeUpMover(store, lib, copies, running, clock::now, pause = { clock.t += it; yield() }, batchSize = 3, inFull = false)
         requests.restoreAnswers = ArrayDeque(listOf(FakeRequests.Answer.ALLOW, FakeRequests.Answer.DENY))
         assertEquals(PutBackResult(2, 4, 2), runBlocking { small.putBack(requests, r.batch) })
         assertEquals(listOf(listOf(1L, 2L), listOf(3L, 4L)), requests.restoreCalls)

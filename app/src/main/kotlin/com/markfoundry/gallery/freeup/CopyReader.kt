@@ -5,8 +5,9 @@ import com.markfoundry.sealedbucket.backup.TargetUnavailable
 
 /**
  * The backup's side of a check (design 1.4): reads a copy back from the destination. Nothing the ledger, an older listing or an
- * index says is believed: every [read] lists the copy's folder afresh and reads the whole file. The drive one is
- * [DriveCopyReader]; tests use a folder or a fake provider.
+ * index says is believed: every [read] lists the copy's folder afresh and reads it back, whole on a drive ([DriveCopyReader]); a
+ * bucket's large item is spot-checked unless the choices ask for it whole ([BucketCopyReader], [CopyRead.Read.level]). Tests use a
+ * folder or a fake provider.
  *
  * A destination that is gone (unplugged, the grant taken back) throws [com.markfoundry.sealedbucket.backup.TargetUnavailable] from
  * any call: the check ends there and the item it was on is not verified.
@@ -19,8 +20,8 @@ interface CopyReader {
     fun prepare()
 
     /**
-     * The copy at [destPath] (relative to the backup folder, "2026/12/IMG_1.jpg"): a fresh listing of its folder, then the whole
-     * file read through that listing's entry, its length and SHA-256. [expectedSize] is the size of the phone's original: a
+     * The copy at [destPath] (relative to the backup folder, "2026/12/IMG_1.jpg"): a fresh listing of its folder, then the file read
+     * back through that listing's entry (whole, or spot-checked: [CopyRead.Read.level]), its length and SHA-256. [expectedSize] is the size of the phone's original: a
      * listed size that differs ends it as [CopyRead.OtherSize] without a read; a size the drive does not give is not believed,
      * the read decides. [stop] is asked between chunks.
      */
@@ -54,11 +55,13 @@ data class CopyPart(val offset: Long, val length: Int, val sha256: String)
 /** What [CopyReader.read] found. Only [Read] can make an item verified, and only when [Read.print] equals the original's. */
 sealed interface CopyRead {
     /**
-     * The copy as read in full: its length and SHA-256, and the name the drive lists it under. [tag]: a bucket's `ETag` of the bytes read
-     * back ("" when the provider gave none, and for a drive), which the looks before and after the move compare ([HashedLook]). [level]:
-     * how much was read; a spot check's [parts] are compared with the phone's file at the same offsets by the checker.
+     * The copy as read back: its length and SHA-256 (of the bytes read whole, or for a spot check the one the backup recorded), and the
+     * name the drive lists it under. [tag]: a bucket's `ETag` of the bytes read back ("" when the provider gave none, and for a drive),
+     * which the looks before and after the move compare ([HashedLook]). [level]: how much was read, with no default (a reader that
+     * does not say is not believed: [ReadLevel.NONE] is not a check); a spot check's [parts] are compared with the phone's file at the
+     * same offsets by the checker.
      */
-    data class Read(val print: Fingerprint, val name: String, val tag: String = "", val level: ReadLevel = ReadLevel.WHOLE, val parts: List<CopyPart> = emptyList()) : CopyRead
+    data class Read(val print: Fingerprint, val name: String, val tag: String = "", val level: ReadLevel, val parts: List<CopyPart> = emptyList()) : CopyRead
 
     /** No file of that name in the folder, the folder is gone, or a folder is in its place. */
     data object Missing : CopyRead

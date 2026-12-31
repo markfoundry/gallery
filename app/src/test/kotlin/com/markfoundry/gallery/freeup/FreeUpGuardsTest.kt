@@ -227,7 +227,7 @@ class FreeUpGuardsTest {
         assertTrue(putBack.substring(0, putBack.indexOf("\n    }")).contains("restorer().putBack(requests, batch)"))
         // Settled first: what a full disk or a kill left MOVING is under its record in Trash when Put them back looks.
         assertTrue(Regex("""override suspend fun putBack\([^)]*\): PutBackResult = withContext\(Dispatchers\.IO\) \{\s*(//[^\n]*\s*)?settle\(destination\(\)\.first\)\s*restorer\(\)\.putBack\(requests, batch\)""").containsMatchIn(service))
-        assertTrue(service.contains("destination().first?.let { mover(it) } ?: FreeUpMover("))
+        assertTrue(service.contains("destination().first?.let { mover(it, inFull = false) } ?: FreeUpMover("))
     }
 
     @Test

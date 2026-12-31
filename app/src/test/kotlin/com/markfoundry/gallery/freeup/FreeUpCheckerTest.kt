@@ -20,7 +20,7 @@ class FreeUpCheckerTest {
     private val store by lazy { storeIn(tmp.root) }
     private val running = FreeUpRunning()
 
-    private fun checker(c: CopyReader = copies) = FreeUpChecker(store, lib, c, running, clock::now)
+    private fun checker(c: CopyReader = copies) = FreeUpChecker(store, lib, c, running, clock::now, inFull = false)
 
     /** A photo with its copy on the drive, byte for byte. */
     private fun photo(id: Long, bytes: ByteArray = FakeLibrary.bytesOf(id)): FreeUpCandidate {
@@ -49,6 +49,20 @@ class FreeUpCheckerTest {
         assertEquals(listOf(1L to false), lib.opens)
         assertEquals(listOf(c.record.destPath), copies.reads)
         assertEquals("external_primary", rec.volume)
+    }
+
+    @Test
+    fun aReadThatDoesNotSayHowFarItWentOrASpotCheckWithNoPartsIsNotACheck() {
+        val c = photo(1)
+        copies.level = ReadLevel.NONE
+        checker().check(listOf(c), CheckControl())
+        assertEquals(FreeUpState.NO_MATCH to FreeUpWhy.COPY_NOT_CHECKED, stateOf(1) to whyOf(1))
+        copies.level = ReadLevel.SPOT // the checksum matched, but no part was read to compare with the file
+        checker().check(listOf(c), CheckControl())
+        assertEquals(FreeUpState.NO_MATCH to FreeUpWhy.COPY_NOT_CHECKED, stateOf(1) to whyOf(1))
+        copies.level = ReadLevel.WHOLE
+        checker().check(listOf(c), CheckControl())
+        assertEquals(FreeUpState.VERIFIED to ReadLevel.WHOLE, store.get(dest.target, 1)!!.let { it.state to it.readLevel })
     }
 
     @Test
