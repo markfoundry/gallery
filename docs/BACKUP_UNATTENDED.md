@@ -392,10 +392,12 @@ only by a run that has the foreground: a press of "Back up now", or an automatic
    docs/play/PERMISSIONS.md): they said a backup to a bucket runs only after a tap. The site page is live text: publish it with the release.
 8. **The one-time notice "Automatic backup is on"** for phones set up before this version, and the line on the setup's last step.
 
-## 11. When "Back up selected" merges (notes for that merge, `BackupWorker.kt`)
+## 11. "Back up selected" in this runner (the merge, `BackupWorker.kt`)
 
-A run for chosen files (branch `feat/back-up-selected`) lands on main first and meets this branch in the runner. Six points must hold
-after the merge; each would build and pass if missed.
+A run for chosen files (branch `feat/back-up-selected`, docs/BACKUP_SELECTED.md) came from main and met this branch in the runner. **The
+merge is done**: the selection's code was written against the old worker and was carried by hand into `BackupRun` behind `BackupHost`
+(`BackupHost.selected` is the work's kind, null for a run over everything; the transfer job's host never is one). The list below is what
+had to hold; "How it was done" after it says where each point lives now. `SelectedWiringTest` pins the port.
 
 1. `RunGuard.whenBusy(restoreActive, ownFiles)`: pass `ownFiles = true` for a selection. A selection that finds another run going is
    run again, never dropped (`RunGuardTest`).
@@ -443,9 +445,28 @@ Five more things that would build and be wrong:
 15. **A Stop pressed during a selection** writes `userStopAtMs` like any Stop (point 10). If the selection has a Stop of its own that
     cancels only the selection, that one must not go through `BackupScheduler.stop`.
 
-Also for that merge: the selection's start must call `BackupStops.pressed` as "Back up now" does (a press ends a hold), a selection in
-the background must go through `BigFiles.forRun` like any run, and `host.keepsAsking` (true for the transfer job) is the second input of
-`whenBusy` beside the selection's own.
+**How it was done.**
+
+- One value: `val wholePlan = picked == null` in `runBackup`. It guards the watch's last-copied time, the status notice, the error
+  count, the waiting retry of the folders' run, the large-file rule (`forRun`, `afterSlice`), the HOLD, the daily limit's line and the
+  fresh continuation (points 4, 7 to 12).
+- Busy: `RunGuard.whenBusy(restoreActive, ownFiles = host.keepsAsking || host.selected != null)` (point 1). The selection's own
+  `whenARunIsGoing` is gone.
+- A slice Android ended for its time (point 2): a selection's work is **run again by WorkManager** (`RunNext.AGAIN`, its linear
+  back-off of 30 s times the start count), not replaced by a fresh request, which would be a run over the folders. So a long selection
+  in the background waits longer between slices than the library's run does. It keeps its place and the selections queued behind it.
+- One count of a library that does not answer: `RunGuard.libraryFailed`, for both kinds (point 13). `SelectedWork.libraryMisses` is gone.
+- One `request()`: `needsCharger`, the automatic tag, `anyNetwork` and the selection's tag and kind together (point 14). After the
+  rules change, the folders' run is put back as automatic only by its own work's tags, never by a selection's.
+- Stop (point 15): `BackupScheduler.stop` remembers the Stop and marks the set stopped. A stop from Android's list of running apps
+  during a selection does both too.
+- "Is a run going" (point 5): the card reads `BackupWorkState`, which already counts a transfer job as a run.
+
+**Left as it is, for the owner.** (a) "Back up" on a selection does **not** end the day's hold of a Stop for the automatic backup:
+choosing three photos is not asking for the whole library again. "Back up now" still does. (b) A selection that runs without the
+foreground and holds a file that cannot finish in ten minutes sends it again in every slice: the large-file rule leaves a selection
+alone, on purpose (point 12), and nothing else stops that loop but the user. A selection starts from a press, so it normally has the
+foreground; it loses it after the day's six hours or when its work is run again from the background.
 
 ## 12. Tests that only read the source
 

@@ -61,6 +61,8 @@ class PrivacyStoredTextTest {
             "cloud-state.json" to listOf("cloud backup's notes", "as long as it runs"),
             "backup-watch.json" to listOf("backup's notes"),
             "drive-copy-request.json" to listOf("a backup", "copies and notes"),
+            // Back up on a selection: what is not backed up yet (docs/BACKUP_SELECTED.md).
+            "backup-selected.log" to listOf("a backup", "copies and notes"),
             // Phase 2: a restore's queue, the cloud library's kept thumbnails, its saved copies and what is open now.
             "cloud-restore.json" to listOf("copies and notes"),
             "cloud-thumbs" to listOf("copies and notes"),

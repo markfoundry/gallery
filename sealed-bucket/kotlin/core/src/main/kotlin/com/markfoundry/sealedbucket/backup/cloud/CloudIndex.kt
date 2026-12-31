@@ -58,8 +58,12 @@ class CloudIndex(
      */
     private fun load() {
         if (loaded) return
-        loaded = true
-        if (journal == null || !journal.isFile) return
+        if (journal == null || !journal.isFile) {
+            loaded = true
+            return
+        }
+        // Read, and gone through to the end, before it is called loaded: a journal that cannot be read now throws here at every question, and is never taken for an empty one
+        // (whose next rewrite would drop the entries it did not read).
         val bytes = journal.readBytes()
         val key = keys.journal()
         try {
@@ -68,8 +72,11 @@ class CloudIndex(
                 val end = recordAt(bytes, at, key)
                 at = if (end < 0) at + 1 else end
             }
+            loaded = true
         } finally {
             key.fill(0)
+            // A reading that did not get to its end is done again from the start at the next question: nothing of it is kept twice.
+            if (!loaded) pending.clear()
         }
     }
 

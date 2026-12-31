@@ -272,7 +272,7 @@ class CloudAutoLookTest {
         // Android's own list of running apps: the stop reason is the user's.
         assertTrue(BackupStops.isUsers(androidx.work.WorkInfo.STOP_REASON_USER))
         assertTrue(!BackupStops.isUsers(androidx.work.WorkInfo.STOP_REASON_TIMEOUT) && !BackupStops.isUsers(null) && !BackupStops.isUsers(androidx.work.WorkInfo.STOP_REASON_CANCELLED_BY_APP))
-        assertTrue(worker.contains("if (BackupStops.isUsers(stoppedBy)) BackupStops.user(watch, System.currentTimeMillis())"))
+        assertTrue(worker.substringAfter("if (BackupStops.isUsers(stoppedBy)) {").take(120).contains("BackupStops.user(watch, System.currentTimeMillis())"))
         val jobs = SourceScan.code(SourceScan.files().first { it.first == "backup/BackupJobs.kt" }.second)
         assertTrue(jobs.substringAfter("override fun onStopJob(").contains("if (BackupStops.isUsers(code)) BackupStops.user(BackupWatch.store(applicationContext), System.currentTimeMillis())"))
     }

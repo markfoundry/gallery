@@ -83,7 +83,7 @@ class RunGuardTest {
 
     @Test
     fun theRunAsksWhoHoldsTheFlagAndCatchesWhatGetsOut() {
-        assertTrue(guarded.contains("return RunGuard.whenBusy(restoreActive = RestoreScheduler.active(app), ownFiles = host.keepsAsking)"))
+        assertTrue(guarded.contains("return RunGuard.whenBusy(restoreActive = RestoreScheduler.active(app), ownFiles = host.keepsAsking || host.selected != null)"))
         assertTrue("a cancel is never swallowed", guarded.indexOf("catch (e: CancellationException)") in 0 until guarded.indexOf("catch (e: Exception)"))
         assertEquals("only the cancel goes on up", 1, Regex("""\bthrow e\b""").findAll(guarded).count())
         assertEquals("an exception and memory that ran out both end as an error that is told", 2, guarded.split("return crashed(e.javaClass.simpleName)").size - 1)
@@ -105,7 +105,7 @@ class RunGuardTest {
         assertTrue("a run that ended its own way forgets an earlier error", run.contains("RunGuard.ended("))
         // One value says whether the run is for the whole library; a run for a few chosen files reads false there and then leaves the
         // library's error line, its notice and its watch alone (docs/BACKUP_UNATTENDED.md section 11).
-        assertTrue(run.contains("val wholePlan = true"))
+        assertTrue(run.contains("val wholePlan = picked == null"))
         assertTrue(run.contains("if (wholePlan && watch.flow.value.let { it.errors != 0 || it.errorAtMs != 0L }) watch.update { RunGuard.ended(it) }"))
         assertTrue(run.contains("BackupTell.ended(app, result, cloud != null, wholePlan, leftOut)"))
         assertTrue(run.contains("BackupTruth.afterRun(it, result.copied, nothingLeft, System.currentTimeMillis(), wholePlan)"))

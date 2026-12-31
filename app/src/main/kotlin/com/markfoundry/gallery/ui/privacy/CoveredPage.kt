@@ -3,7 +3,7 @@ package com.markfoundry.gallery.ui.privacy
 /** What the viewer can do with the page it is on. */
 enum class PageAction {
     EDIT, CUT_OUT, DETAILS, PRINT, SET_AS, SHARE, OPEN_WITH, MOTION_CHIP, MOTION_COPY,
-    FAVORITE, TRASH, MOVE_TO_VAULT, ADD_TO_ALBUM, COPY_OR_MOVE, ROTATE, CONVERT, COMPRESS,
+    FAVORITE, TRASH, MOVE_TO_VAULT, ADD_TO_ALBUM, COPY_OR_MOVE, ROTATE, CONVERT, COMPRESS, BACK_UP,
 }
 
 /**
@@ -16,7 +16,8 @@ object CoveredPage {
     /**
      * Offered on a covered page: none of them draws the photo or makes it sharp somewhere else. Copy and Move to folder
      * and Rotate are not here: a move takes the photo out of the blurred folder, a copy puts a sharp one in another, and
-     * a rotate of a PNG or WebP writes a sharp copy next to it or in Pictures, all without the Vault's lock.
+     * a rotate of a PNG or WebP writes a sharp copy next to it or in Pictures, all without the Vault's lock. Back up is
+     * not here either: a covered page is shown first, then backed up (to a drive the copy is a sharp one).
      */
     val KEPT = setOf(PageAction.FAVORITE, PageAction.TRASH, PageAction.MOVE_TO_VAULT, PageAction.ADD_TO_ALBUM)
 

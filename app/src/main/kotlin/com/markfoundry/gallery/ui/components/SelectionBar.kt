@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.OpenInNew
 import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.outlined.Backup
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Compress
 import androidx.compose.material.icons.outlined.ContentCopy
@@ -69,11 +70,13 @@ import com.markfoundry.gallery.ui.components.dot.dotCase
 import com.markfoundry.gallery.ui.theme.LocalUiStyle
 import com.markfoundry.gallery.ui.theme.isDot
 import com.markfoundry.gallery.actions.MediaActions
+import com.markfoundry.gallery.backup.selected.SelectedText
 import com.markfoundry.gallery.data.MediaItem
 import com.markfoundry.gallery.domain.MediaFormat
 import com.markfoundry.gallery.domain.mediaSummary
 import com.markfoundry.gallery.settings.AppSettings
 import com.markfoundry.gallery.ui.albums.LocalAlbumHub
+import com.markfoundry.gallery.ui.backup.LocalBackUpSelected
 import com.markfoundry.gallery.ui.dates.DateEditDialog
 import com.markfoundry.gallery.ui.dates.DateEditText
 import com.markfoundry.gallery.ui.tags.TagSheet
@@ -189,7 +192,7 @@ private const val SHARE_WARN_COUNT = 100
 /**
  * Selection mode's bottom half (design 5.6): while anything is selected, the floating navigation bar becomes the
  * selection toolbar (through [BarToolbar], so the shell runs the morph). Share (filled), Add to album, favourite, Move
- * to Trash and More. More holds Move to Vault, Move to folder, Copy to folder, Edit date and time, "Set as..." and
+ * to Trash and More. More holds Back up, Move to Vault, Move to folder, Copy to folder, Edit date and time, "Set as..." and
  * "Open with..." for one item, [extraMore] (a screen's own), and Details. Call once per screen; the dialogs live in the screen's composition.
  * [snackbars] (when given) confirms trash with Undo and favourites, [onTrashed] instead takes the trashed items;
  * [onMessage] reports an action that failed. Add to album and the folder moves come from the shell's album hub.
@@ -209,6 +212,7 @@ fun SelectionChrome(
     val haptics = LocalHaptics.current
     // albums3: Add to album, Move to folder and Copy to folder (null in previews: left out).
     val albums = LocalAlbumHub.current
+    val backUp = LocalBackUpSelected.current
     val key = remember { Any() }
     val active by remember(selection) { derivedStateOf { selection.active } }
     val allFavorite by rememberAllFavorite(selection, items)
@@ -256,6 +260,14 @@ fun SelectionChrome(
             // The menu opens from the More button at the toolbar's end.
             Box(Modifier.align(Alignment.TopEnd).padding(end = Spacing.s).size(Spacing.touchTarget)) {
                 DropdownMenu(expanded = menu, onDismissRequest = { menu = false }, modifier = Modifier.widthIn(min = MenuMinWidth)) {
+                    // Backs up exactly the selection, the phone's copies kept (docs/BACKUP_SELECTED.md); the shell says what it did.
+                    if (backUp != null) {
+                        MenuAction(SelectedText.MENU, Icons.Outlined.Backup) {
+                            menu = false
+                            backUp(selection.selected(items))
+                            selection.clear()
+                        }
+                    }
                     // vault3: Move to Vault hands the selection to the vault, which opens to finish it.
                     MenuAction("Move to Vault", Icons.Outlined.Lock) {
                         menu = false
