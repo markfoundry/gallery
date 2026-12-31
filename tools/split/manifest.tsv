@@ -4,6 +4,7 @@ sealed-bucket	Add the format spec	spec/FORMAT.md	docs/CLOUD_BACKUP.md
 sealed-bucket	Add the share link spec	spec/WEB_SHARING.md	docs/WEB_SHARING.md	
 sealed-bucket	Add the design for skipping exact copies	spec/DEDUP.md	docs/DEDUP.md	
 sealed-bucket	Add the format 2 spec for deleting from a backup	spec/CLOUD_DELETE.md	docs/CLOUD_DELETE.md	
+sealed-bucket	Add the spec for checking the library against the bucket	spec/LIBRARY_CHECK.md		2026-12-31T04:37:24+05:30
 sealed-bucket	Add the known answers every language is held to	vectors/**	vectors/**	
 sealed-bucket	Add the recovery code and the backup layout	kotlin/core/src/*/kotlin/com/markfoundry/sealedbucket/vault/** kotlin/core/src/*/kotlin/com/markfoundry/sealedbucket/domain/**	cloudcore/src/*/kotlin/com/markfoundry/gallery/vault/** cloudcore/src/*/kotlin/com/markfoundry/gallery/domain/**	
 sealed-bucket	Add SigV4 and the pure network types	kotlin/core/src/*/kotlin/com/markfoundry/sealedbucket/net/**	cloudcore/src/*/kotlin/com/markfoundry/gallery/net/**	
