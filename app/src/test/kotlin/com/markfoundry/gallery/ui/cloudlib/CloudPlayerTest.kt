@@ -57,7 +57,7 @@ class CloudPlayerTest {
         assertTrue(Regex("""LifecycleEventEffect\(Lifecycle\.Event\.ON_START\) \{\s*if \(!started\.value\) \{\s*started\.value = true\s*returns\+\+""").containsMatchIn(viewer))
         assertTrue("the open re-runs on each return", viewer.contains("LaunchedEffect(id, allow, tries, isCurrent, facts.lost, returns) {"))
         assertTrue("and opens nothing while the screen is off", viewer.contains("if (!isCurrent || image != null || !awake()) return@LaunchedEffect"))
-        assertTrue("the page is given the count", viewer.contains("CloudPhotoPage(library, loader, id, facts, isCurrent, allow, returns, awake,"))
+        assertTrue("the page is given the count", viewer.contains("CloudPhotoPage(library, loader, id, facts, isCurrent, onScreen, allow, returns, awake,"))
     }
 
     /**
