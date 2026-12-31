@@ -35,6 +35,18 @@ class DeleteNotesTest {
     }
 
     @Test
+    fun whatARunSaidOfThePurgeIsKeptForTheList() {
+        val n = notes()
+        n.purged(listOf(id(1)), mapOf(id(2) to (5L to 6L), id(3) to (7L to 8L)), cannotErase = false)
+        n.purged(listOf(id(3)), emptyMap(), cannotErase = true)
+        val again = notes()
+        assertEquals(setOf(id(1), id(3)), again.erased())
+        assertEquals("an id that is gone is no longer kept", mapOf(id(2) to (5L to 6L)), again.kept())
+        assertEquals(true, again.cannotErase())
+        assertEquals(emptySet<String>(), notes(stamp = "b".repeat(32)).erased())
+    }
+
+    @Test
     fun anotherDestinationReadsNothingOfIt() {
         notes().remember(listOf(DeleteItem(id(1), 1_000, isVideo = false, onPhone = true)))
         notes().ran(DeleteWait.BUSY, null, DeleteResult(held = 1), 5)

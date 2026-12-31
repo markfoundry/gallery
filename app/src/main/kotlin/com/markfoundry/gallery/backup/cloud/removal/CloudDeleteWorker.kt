@@ -83,11 +83,12 @@ internal object CloudDeleteGate {
 
     /** What the card says waits for, after a run that ended with [end]. */
     fun waitOf(end: RemovalEnd): DeleteWait = when (end) {
-        RemovalEnd.DONE, RemovalEnd.UNREACHABLE -> DeleteWait.NETWORK
         RemovalEnd.BUSY -> DeleteWait.BUSY
         RemovalEnd.CANNOT -> DeleteWait.CANNOT
         RemovalEnd.WAITING_FOR_TIME -> DeleteWait.TIME
         RemovalEnd.WAITING_FOR_MARKER -> DeleteWait.CONFIRM
+        // Done, not reached, and any end this build does not know: what is left waits for the next run, and nothing is said to be done.
+        else -> DeleteWait.NETWORK
     }
 
     /**
@@ -96,7 +97,7 @@ internal object CloudDeleteGate {
      * does not change by asking again; the request stays saved and the card says why).
      */
     fun again(end: RemovalEnd?, stopped: Boolean, attempt: Int): Boolean =
-        attempt + 1 < MAX_ATTEMPTS && (stopped || end == RemovalEnd.BUSY || end == RemovalEnd.UNREACHABLE || end == RemovalEnd.WAITING_FOR_TIME || end == RemovalEnd.WAITING_FOR_MARKER)
+        attempt + 1 < MAX_ATTEMPTS && (stopped || (end != null && end != RemovalEnd.DONE && end != RemovalEnd.CANNOT))
 
     /**
      * What the run did, for the card. [deleted]: the ids it settled as deleted; [gone]: the ids whose time has come or whose objects are gone.
@@ -243,6 +244,8 @@ class CloudDeleteWorker(context: Context, params: WorkerParameters) : CoroutineW
                 val ran = it.removals.run(purge = looks, stop = stop)
                 val result = CloudDeleteGate.result(ran, settled.deleted, settled.gone, CloudDeleteRules.HOLD_DAYS) { id -> notes.sizeOf(id)?.first }
                 // The look is counted only when it was taken: a run that could not reach the cloud looks again at the next trigger.
+                // What the look for items to erase found is noted for the list of deleted items; a look that was paused found nothing out.
+                ran.purge?.takeIf { p -> p.paused == null }?.let { p -> notes.purged(p.erased.takeUnless { p.cannotErase }.orEmpty(), p.kept.mapValues { (_, t) -> t.atMs to t.purgeAfterMs }, p.cannotErase) }
                 notes.ran(CloudDeleteGate.waitOf(ran.end), ran.why, result, now.takeIf { looks && ran.end == RemovalEnd.DONE && ran.purge?.paused == null })
                 Log.i(TAG, "doWork: ended ${ran.end}, held ${result.held}, erasing ${result.erasing}, erased ${result.erased}, put back ${result.putBack}, waiting ${ran.waiting}")
                 ran.end

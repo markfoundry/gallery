@@ -20,6 +20,9 @@ class DeleteNotes(private val file: File, private val stamp: String) {
     private var wait = DeleteWait.NETWORK
     private var refused: CloudWhy? = null
     private var lookedAtMs = 0L
+    private val erased = LinkedHashSet<String>()
+    private val kept = LinkedHashMap<String, Pair<Long, Long>>()
+    private var cannotErase = false
     private var loaded = false
 
     private fun load() {
@@ -34,9 +37,14 @@ class DeleteNotes(private val file: File, private val stamp: String) {
             wait = DeleteWait.entries.firstOrNull { it.name == o.optString("wait") } ?: DeleteWait.NETWORK
             refused = CloudWhy.entries.firstOrNull { it.name == o.optString("refused") }
             lookedAtMs = o.optLong("looked")
+            o.optJSONArray("erased")?.let { a -> for (i in 0 until a.length()) erased += a.getString(i) }
+            o.optJSONObject("kept")?.let { k -> for (id in k.keys()) k.getJSONArray(id).let { kept[id] = it.getLong(0) to it.getLong(1) } }
+            cannotErase = o.optBoolean("cannotErase")
         } catch (_: JSONException) {
             // A damaged file is no notes: the sizes are then not known, and the words leave them out.
             sizes.clear()
+            erased.clear()
+            kept.clear()
             result = null
         } catch (_: IOException) {
             sizes.clear()
@@ -63,6 +71,8 @@ class DeleteNotes(private val file: File, private val stamp: String) {
         val o = JSONObject().put("stamp", stamp).put("wait", wait.name).put("refused", refused?.name ?: "").put("looked", lookedAtMs)
         o.put("sizes", JSONObject().also { s -> for ((id, v) in sizes) s.put(id, JSONArray().put(v.first).put(if (v.second) 1 else 0)) })
         result?.let { o.put("result", json(it)) }
+        o.put("erased", JSONArray(erased.toList())).put("cannotErase", cannotErase)
+        o.put("kept", JSONObject().also { k -> for ((id, t) in kept) k.put(id, JSONArray().put(t.first).put(t.second)) })
         try {
             file.parentFile?.mkdirs()
             val tmp = File(file.parentFile, file.name + ".tmp")
@@ -131,6 +141,39 @@ class DeleteNotes(private val file: File, private val stamp: String) {
         if (result != null && !result.nothing) this.result = result
         if (lookedAtMs != null) this.lookedAtMs = lookedAtMs
         save()
+    }
+
+    /**
+     * What a run's look for items to erase found, as its result said it: the ids whose objects are gone, the ids it left alone (each with the two
+     * times of the line it was kept under), and whether the key in use cannot erase. Only what the list of deleted items shows depends on it.
+     */
+    @Synchronized
+    fun purged(gone: Collection<String>, keptUnder: Map<String, Pair<Long, Long>>, cannotErase: Boolean) {
+        load()
+        erased += gone
+        kept.keys.removeAll(gone.toSet())
+        kept.putAll(keptUnder)
+        this.cannotErase = cannotErase
+        save()
+    }
+
+    @Synchronized
+    fun erased(): Set<String> {
+        load()
+        return erased.toSet()
+    }
+
+    /** The ids a run left alone, each with the times of the line it was kept under: void once the list shows another line for the id. */
+    @Synchronized
+    fun kept(): Map<String, Pair<Long, Long>> {
+        load()
+        return HashMap(kept)
+    }
+
+    @Synchronized
+    fun cannotErase(): Boolean {
+        load()
+        return cannotErase
     }
 
     @Synchronized

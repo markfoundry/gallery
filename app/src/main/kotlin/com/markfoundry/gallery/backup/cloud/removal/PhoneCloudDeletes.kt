@@ -48,6 +48,7 @@ class PhoneCloudDeletes(context: Context, private val library: LibraryVisit) : C
         }
     }
 
+    /** Saved only when the writer says it queued the request; a refusal with its reason, and any other answer, is "not now": nothing is assumed done. */
     private fun answered(asked: Asked, count: Int): DeleteAsked = when (asked) {
         is Asked.Queued -> {
             CloudDeleteStatus.refresh(app)
@@ -55,6 +56,7 @@ class PhoneCloudDeletes(context: Context, private val library: LibraryVisit) : C
             DeleteAsked.Saved(count)
         }
         is Asked.Refused -> DeleteAsked.Refused(asked.why)
+        else -> DeleteAsked.Refused()
     }
 
     override suspend fun firstDelete(): Boolean = withContext(Dispatchers.IO) {
@@ -79,15 +81,17 @@ class PhoneCloudDeletes(context: Context, private val library: LibraryVisit) : C
             val ledger = BackupStores.ledgerOnUse(app)
             val phone = HashMap<String, Pair<String, Boolean>>()
             for (row in ledger.removed(target).values) if (row.destPath.startsWith(OBJECTS)) phone[row.destPath.removePrefix(OBJECTS)] = row.key to row.again
+            val notes = CloudDeleteStatus.notes(app)
+            val keptUnder = notes?.kept().orEmpty()
             val known = CloudDeleteRules.Known(
-                erased = writer.erased(),
-                kept = lines.values.filterTo(HashSet()) { writer.keptUnder(it.id) == it }.mapTo(HashSet()) { it.id },
+                erased = notes?.erased().orEmpty(),
+                kept = lines.values.filter { keptUnder[it.id] == (it.atMs to it.purgeAfterMs) }.mapTo(HashSet()) { it.id },
                 phoneKeys = phone,
                 asked = writer.pending().flatMapTo(HashSet()) { row -> row.items.map { it.id } },
-                sizes = CloudDeleteStatus.notes(app)?.sizes().orEmpty(),
+                sizes = notes?.sizes().orEmpty(),
             )
             val shown = CloudDeleteRules.held(lines.values.map { CloudDeleteRules.Line(it.id, it.atMs, it.purgeAfterMs) }, known, System.currentTimeMillis())
-            HeldList(known = true, items = shown, cannotErase = writer.cannotErase())
+            HeldList(known = true, items = shown, cannotErase = notes?.cannotErase() == true)
         }
     }
 

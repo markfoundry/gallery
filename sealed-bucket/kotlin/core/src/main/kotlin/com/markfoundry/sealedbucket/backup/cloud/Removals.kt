@@ -126,15 +126,6 @@ class Removals(
     /** The requests not applied yet. */
     fun pending(): List<RemovalRow> = queue.rows()
 
-    /** What this device's purge recorded, for the screen that lists what was deleted. Nothing read here can cause an erase. */
-    fun erased(): Set<String> = records.erased()
-
-    /** The line this device's purge kept [id] under (something of it was written as late as the line's segment), or null. */
-    fun keptUnder(id: String): Tombstone? = records.keptUnder(id)
-
-    /** The key in use was found unable to erase a version: what it "erases" is hidden and still stored. */
-    fun cannotErase(): Boolean = records.cannotErase(keyId)
-
     /**
      * Saves a request for [ids] and returns: **nothing reaches the bucket here**. [seen]: for Erase now and a put back, the winning tombstone of each id as the
      * user saw it; an id without one is refused. The one entry point of the screens (section 12.2, rule 1).
