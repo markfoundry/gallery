@@ -9,11 +9,14 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.animateContentSize
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -40,6 +43,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.nestedscroll.nestedScroll
@@ -47,6 +51,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
@@ -60,6 +65,7 @@ import com.markfoundry.gallery.data.LibraryViewModel
 import com.markfoundry.gallery.data.MediaManage
 import com.markfoundry.gallery.freeup.FreeUpEngine
 import com.markfoundry.gallery.freeup.FreeUpRefusal
+import com.markfoundry.gallery.freeup.FreeUpWhy
 import com.markfoundry.gallery.freeup.FreeUpWorker
 import com.markfoundry.gallery.log.Log
 import com.markfoundry.gallery.perf.rememberScanCondition
@@ -160,6 +166,8 @@ fun FreeUpScreen(controller: FreeUpController, nav: FreeUpNav, onBack: () -> Uni
     val page = remember(ui) { FreeUpPages.of(ui) }
     var folderSheet by rememberSaveable { mutableStateOf(false) }
     var noMatchSheet by rememberSaveable { mutableStateOf(showNoMatches) }
+    // A bucket's kept row opens the list of that reason only (its name; null: every reason).
+    var sheetOnly by rememberSaveable { mutableStateOf<String?>(null) }
     val haptics = LocalHaptics.current
 
     // While the screen is in front it reads the engine; while it is not, it does not watch anything.
@@ -214,7 +222,10 @@ fun FreeUpScreen(controller: FreeUpController, nav: FreeUpNav, onBack: () -> Uni
             FreeUpAction.ALLOW_LOCATION -> nav.allowLocation()
             FreeUpAction.ALLOW_MEDIA_MANAGEMENT -> nav.allowMediaManagement()
             FreeUpAction.DRIVES -> nav.openDrives()
-            FreeUpAction.SHOW_THEM -> noMatchSheet = true
+            FreeUpAction.SHOW_THEM -> {
+                sheetOnly = null
+                noMatchSheet = true
+            }
             else -> Log.w(TAG, "act: a button nobody handles")
         }
     }
@@ -231,7 +242,10 @@ fun FreeUpScreen(controller: FreeUpController, nav: FreeUpNav, onBack: () -> Uni
             verticalArrangement = Arrangement.spacedBy(Spacing.sm),
         ) {
             itemsIndexed(page.blocks, key = { i, b -> "$i:${b::class.simpleName}" }) { _, block ->
-                BlockView(block, ui, controller, onAction = ::act, onFolders = { folderSheet = true })
+                BlockView(block, ui, controller, onAction = ::act, onFolders = { folderSheet = true }, onKept = { why ->
+                    sheetOnly = why.name
+                    noMatchSheet = true
+                })
             }
         }
     }
@@ -258,6 +272,8 @@ fun FreeUpScreen(controller: FreeUpController, nav: FreeUpNav, onBack: () -> Uni
         NoMatchSheet(
             controller = controller,
             drive = ui.driveName,
+            bucket = ui.bucket,
+            only = sheetOnly?.let { name -> FreeUpWhy.entries.firstOrNull { it.name == name } },
             canBackUpAgain = ui.summary.backUpAgain > 0,
             onBackUpAgain = {
                 noMatchSheet = false
@@ -271,7 +287,7 @@ fun FreeUpScreen(controller: FreeUpController, nav: FreeUpNav, onBack: () -> Uni
 private const val TAG = "FreeUpScreen"
 
 @Composable
-private fun BlockView(block: FreeUpBlock, ui: FreeUpUi, controller: FreeUpController, onAction: (FreeUpAction) -> Unit, onFolders: () -> Unit) {
+private fun BlockView(block: FreeUpBlock, ui: FreeUpUi, controller: FreeUpController, onAction: (FreeUpAction) -> Unit, onFolders: () -> Unit, onKept: (FreeUpWhy) -> Unit) {
     when (block) {
         is FreeUpBlock.Headline -> HeadlineCard(block)
         is FreeUpBlock.Text -> Text(
@@ -292,6 +308,7 @@ private fun BlockView(block: FreeUpBlock, ui: FreeUpUi, controller: FreeUpContro
         )
         FreeUpBlock.Choices -> ChoicesGroup(ui, controller, onFolders)
         is FreeUpBlock.Stays -> StaysCard(block)
+        is FreeUpBlock.Kept -> KeptCard(block, onKept)
         is FreeUpBlock.Progress -> ProgressCard(block, showPause = ui.move == null)
         is FreeUpBlock.Buttons -> ButtonsColumn(block, onAction)
     }
@@ -327,6 +344,40 @@ private fun StaysCard(s: FreeUpBlock.Stays) {
         ) {
             Column(Modifier.padding(Spacing.cardPadding), verticalArrangement = Arrangement.spacedBy(Spacing.s)) {
                 for (row in s.rows) Text(row, style = MaterialTheme.typography.bodyMedium)
+            }
+        }
+    }
+}
+
+/**
+ * What a bucket's check kept (13.2): "42 kept", then a row a reason, each one a button with its count (TalkBack says the words and the
+ * count, then that it is a button) that opens the list of that reason. The ripple is the press state; it follows the system's
+ * animation setting, as every ripple does.
+ */
+@Composable
+private fun KeptCard(k: FreeUpBlock.Kept, onOpen: (FreeUpWhy) -> Unit) {
+    Column {
+        GroupLabel(k.title)
+        Surface(
+            color = containerFill(MaterialTheme.colorScheme.surfaceContainer),
+            shape = containerShape(GalleryShape.l),
+            modifier = Modifier.fillMaxWidth().dotOutlined(),
+        ) {
+            Column(Modifier.padding(vertical = Spacing.xs)) {
+                for (row in k.rows) {
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = Spacing.touchTarget)
+                            .clickable(role = Role.Button, onClickLabel = BucketText.KEPT_OPEN) { onOpen(row.why) }
+                            .testTag(row.tag)
+                            .padding(horizontal = Spacing.cardPadding, vertical = Spacing.xs),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(row.label, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+                        Text(dotCase(BucketText.KEPT_OPEN), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
             }
         }
     }

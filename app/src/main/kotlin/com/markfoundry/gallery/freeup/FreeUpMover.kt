@@ -1,5 +1,6 @@
 package com.markfoundry.gallery.freeup
 
+import com.markfoundry.gallery.actions.Fingerprint
 import com.markfoundry.gallery.actions.PhotoWriteLocks
 import com.markfoundry.gallery.convert.TrashWait
 import com.markfoundry.gallery.data.DateSource
@@ -25,12 +26,24 @@ internal fun FreeUpRecord.item(): MediaItem = MediaItem(
  * 4. settled from MediaStore, never from the answer: in Trash and the bytes there are the checked ones ([AfterMove]) is
  *    [FreeUpState.IN_TRASH]; changed is put back; still in the library after an answer is declined ([FreeUpState.VERIFIED] again);
  *    with no answer it stays [FreeUpState.MOVING] for recovery. A group with a member that did not land is put back whole.
+ *    A bucket's copies are looked at once more right before the request (after the photos were read again), and every batch
+ *    checks the 24 hours of each photo's check again there ([FreeUpRules.isValid]): a photo whose check is older by then is not
+ *    sent and is counted apart ([MoveResult.expired]), while the others still go.
+ * 5. a bucket only: the copies of every photo in Trash with no look since it got there ([AfterMoveLook]: this batch's, a late
+ *    Allow's, one a kill left) are looked at again; those gone or changed (an erase on another device in between) are filed under
+ *    their move's "gone" batch ([MoveResult.goneBatch]), so the screen offers to put exactly those back. One that cannot be looked at
+ *    is counted ([MoveResult.notLookedAfter]) and said, and looked at again by the next session.
  * A batch that does not end [MoveEnd.DONE] ends the move. It never deletes anything.
  *
  * [elapsed] times every wait (never the wall clock, which can be set back); [sent] remembers when each request went out, for
  * recovery's wait. [current] is the destination as `backup.json` and the mounted volumes say now, asked before every batch: a
  * change, or the drive gone, ends the move. [offered]: when given, the ids the rules offer now with their group's size in the
- * library, so an item checked on Monday and put in an album on Tuesday stays (only those and whole groups of them move).
+ * library, so an item checked on Monday and put in an album on Tuesday stays (only those and whole groups of them move). [counted]:
+ * when given, the ids the confirm counted ([FreeUpSummary.verifiedIds]): one checked since it was built stays ([MoveResult.notCounted]),
+ * so the move never sends what the confirm's words were not about. [inFull]: the
+ * kept choices' "Check videos in full": a copy only spot-checked is then not enough ([FreeUpRules.isValid]) and stays for a new check.
+ * [otherTrashAt]: when this app last sent another feature's Trash request ([InAppTrash.lastAt]); by default one just did, so the gate
+ * takes nothing of an earlier request in Trash as ours, in the late Allow's window or after it ([FreeUpRules.noOtherTrashSince]).
  */
 class FreeUpMover(
     private val store: FreeUpStore,
@@ -45,6 +58,9 @@ class FreeUpMover(
     private val sent: SentTimes = SentTimes(),
     private val current: () -> Pair<FreeUpDestination?, FreeUpRefusal?> = { copies.destination to null },
     private val offered: Map<Long, Int>? = null,
+    private val counted: Set<Long>? = null,
+    private val inFull: Boolean,
+    private val otherTrashAt: () -> Long = { Long.MAX_VALUE },
 ) {
     private data class Tally(
         var end: MoveEnd = MoveEnd.DONE,
@@ -59,10 +75,18 @@ class FreeUpMover(
         var putBack: Int = 0,
         var waiting: Int = 0,
         var notOffered: Int = 0,
+        var notCounted: Int = 0,
         var landedEarlier: Int = 0,
+        var copyGone: Int = 0,
+        var notLookedAfter: Int = 0,
+        var expired: Int = 0,
+        val moveId: String = "",
     ) {
-        fun result(batch: String) =
-            MoveResult(end, moved, movedBytes, trashEndsSec, notMoved, changed, inUse, copyMissing, alreadyInTrash, putBack, waiting, batch, notOffered, landedEarlier)
+        fun result(batch: String) = MoveResult(
+            end, moved, movedBytes, trashEndsSec, notMoved, changed, inUse, copyMissing, alreadyInTrash, putBack, waiting, batch, notOffered, landedEarlier,
+            copyGone = copyGone, goneBatch = if (copyGone > 0) goneBatchOf(moveId) else "", notLookedAfter = notLookedAfter, expired = expired,
+            notCounted = notCounted,
+        )
     }
 
     suspend fun move(requests: TrashRequests, stop: () -> Boolean, progress: (MoveProgress) -> Unit): MoveResult {
@@ -84,10 +108,17 @@ class FreeUpMover(
         val stale = store.all().filter { it.state == FreeUpState.VERIFIED && !it.askedOnce && (it.target != dest.target || it.stamp != dest.stamp) }
         store.remove(stale.map { it.storeKey })
         val here = store.of(dest.target)
-        val batches = FreeUpRules.batches(here, dest, now(), batchSize, offered)
+        // Read as far as the choices ask now ([inFull]): a spot-checked copy is not enough once "Check videos in full" is on. Only what
+        // the confirm counted ([counted]); a group with a member it did not count stays whole.
+        val batches = FreeUpRules.batches(if (counted == null) here else here.filter { it.mediaId in counted }, dest, now(), batchSize, offered, inFull)
+        val byRules = FreeUpRules.batches(here, dest, now(), batchSize, offered, inFull).sumOf { it.size }
         // Checked, but not what the rules offer now (an album, a tag, a date since, or other choices): it stays.
-        val notOffered = if (offered == null) 0 else FreeUpRules.batches(here, dest, now(), batchSize).sumOf { it.size } - batches.sumOf { it.size }
-        if (batches.isEmpty()) return MoveResult(if (stale.isNotEmpty()) MoveEnd.DESTINATION_CHANGED else MoveEnd.NOTHING_TO_MOVE, notOffered = notOffered)
+        val notOffered = if (offered == null) 0 else FreeUpRules.batches(here, dest, now(), batchSize, inFull = inFull).sumOf { it.size } - byRules
+        // Checked since the confirm was built (a request settled back to checked, a check that ended): it stays too.
+        val notCounted = byRules - batches.sumOf { it.size }
+        if (batches.isEmpty()) {
+            return MoveResult(if (stale.isNotEmpty()) MoveEnd.DESTINATION_CHANGED else MoveEnd.NOTHING_TO_MOVE, notOffered = notOffered, notCounted = notCounted)
+        }
         try {
             copies.prepare()
         } catch (e: TargetUnavailable) {
@@ -95,7 +126,9 @@ class FreeUpMover(
         }
         val total = batches.sumOf { it.size }
         val moveId = "m${now()}"
-        var tally = Tally(notOffered = notOffered)
+        var tally = Tally(notOffered = notOffered, notCounted = notCounted, moveId = moveId)
+        // Photos that reached Trash with no look after it (a late Allow or a kill, settled before this move): looked at first.
+        lookAfter(tally)
         for ((n, batch) in batches.withIndex()) {
             if (stop()) {
                 tally.end = MoveEnd.STOPPED
@@ -138,30 +171,20 @@ class FreeUpMover(
     }
 
     private suspend fun one(batch: List<FreeUpRecord>, batchId: String, requests: TrashRequests, tally: Tally): MoveEnd {
-        // 1. The copies are still there, with their sizes.
+        // 1. The copies are still there, with their sizes (and, for a bucket, the hashes they were checked with).
         val looks = try {
-            copies.look(batch.associate { it.destPath to it.sizeBytes })
+            lookAt(batch)
         } catch (e: TargetUnavailable) {
             tally.notMoved += batch.size
             return MoveEnd.DESTINATION_GONE
         }
-        val changes = ArrayList<FreeUpRecord>()
-        val looked = HashSet<Long>()
-        for (r in batch) {
-            when (looks[r.destPath]) {
-                CopyLook.THERE -> looked += r.mediaId
-                CopyLook.MISSING -> changes += r.copy(state = FreeUpState.NO_MATCH, why = FreeUpWhy.COPY_MISSING, sha256 = "", verifiedAt = 0).also { tally.copyMissing++ }
-                CopyLook.OTHER_SIZE -> changes += r.copy(state = FreeUpState.NO_MATCH, why = FreeUpWhy.COPY_DIFFERENT, sha256 = "", verifiedAt = 0).also { tally.copyMissing++ }
-                CopyLook.NOT_CHECKED, null -> tally.notMoved++
-            }
-        }
-        store.put(changes)
+        val looked = sortLooks(batch, looks, tally)
         val candidates = batch.filter { it.mediaId in wholeGroups(batch, looked) }
         tally.notMoved += looked.size - candidates.size
         if (candidates.isEmpty()) return MoveEnd.DONE
         // 2 and 3, under the locks: looked at once more, written MOVING, asked, waited for.
         var changedEarlier: List<FreeUpRecord> = emptyList()
-        val asked = FreeUpGate.release(candidates, local, now()) { sending, before ->
+        val asked = FreeUpGate.release(candidates, local, now(), otherTrashAt()) { sending, before ->
             tally.inUse += before.inUse
             // A late Allow that trashed a photo changed since its check is counted once (below): as put back, or as changed when its
             // Restore is declined; never in both.
@@ -172,9 +195,12 @@ class FreeUpMover(
             store.put(before.settled)
             changedEarlier = before.changedInTrash
             if (sending.isEmpty()) return@release null
-            check(sending.size <= batchSize && sending.size <= FreeUpLimits.MAX_URIS) { "a batch is never bigger than the request Android takes" }
+            val going = lastLook(sending, tally) ?: return@release Gated.Gone
+            if (going.isEmpty()) return@release null
+            check(going.size <= batchSize && going.size <= FreeUpLimits.MAX_URIS) { "a batch is never bigger than the request Android takes" }
             val asking = now()
-            val moving = sending.map { it.copy(state = FreeUpState.MOVING, batch = batchId, sentAt = asking, firstSentAt = asking) }
+            // A photo moved before, put back and checked again has had no look after this move yet.
+            val moving = going.map { it.copy(state = FreeUpState.MOVING, batch = batchId, sentAt = asking, firstSentAt = asking, lookedAfter = false) }
             store.put(moving)
             sent.mark(moving.map { it.storeKey }, elapsed())
             // A request Android cannot show is counted before the job ends; an answer only after it (the counts are the process's, and
@@ -196,9 +222,12 @@ class FreeUpMover(
         val end = when (asked) {
             null -> MoveEnd.DONE
             Gated.AccessLost -> MoveEnd.LOCATION_ACCESS_LOST
+            Gated.Gone -> MoveEnd.DESTINATION_GONE
             // 4. What MediaStore says now.
             is Asked -> settle(asked, requests, tally)
         }
+        // 5. A bucket's copies of what is in Trash with no look since (this batch's, and what a late Allow put there) are looked at.
+        lookAfter(tally)
         // A late Allow of an earlier request that trashed a photo changed since its check: out of Trash again, never left there.
         if (changedEarlier.isNotEmpty()) {
             val back = restore(changedEarlier, requests)
@@ -208,6 +237,69 @@ class FreeUpMover(
         }
         return end
     }
+
+    /** Step 5 ([AfterMoveLook]) for a bucket: what it found is counted, and what it could not look at is what the page says. */
+    private fun lookAfter(tally: Tally) {
+        if (!copies.destination.isBucket) return
+        val count = try {
+            AfterMoveLook.run(store, copies, tally.moveId)
+        } catch (e: FreeUpStoreFull) {
+            // Nothing was marked: each stays as it was, not looked at, and is looked at again next time.
+            AfterLookCount(pending = AfterMoveLook.pending(store.of(copies.destination.target)).size)
+        }
+        tally.copyGone += count.gone
+        tally.notLookedAfter = count.pending
+    }
+
+    /** Sorts [records] by [looks]: those whose copy is there (their ids); one gone or changed is kept on the phone, one not looked at stays checked. */
+    private fun sortLooks(records: List<FreeUpRecord>, looks: Map<String, CopyLook>, tally: Tally): Set<Long> {
+        val changes = ArrayList<FreeUpRecord>()
+        val there = HashSet<Long>()
+        for (r in records) {
+            when (looks[r.destPath]) {
+                CopyLook.THERE -> there += r.mediaId
+                CopyLook.MISSING -> changes += r.copy(state = FreeUpState.NO_MATCH, why = FreeUpWhy.COPY_MISSING, sha256 = "", verifiedAt = 0).also { tally.copyMissing++ }
+                CopyLook.OTHER_SIZE -> changes += r.copy(state = FreeUpState.NO_MATCH, why = FreeUpWhy.COPY_DIFFERENT, sha256 = "", verifiedAt = 0).also { tally.copyMissing++ }
+                CopyLook.NOT_CHECKED, null -> tally.notMoved++
+            }
+        }
+        store.put(changes)
+        return there
+    }
+
+    /**
+     * Right before Android is asked, after the photos were read again (which can take a while): [sending] still within the 24 hours of its
+     * check, and for a bucket its copy looked at once more. What fails stays on the phone with its group whole: an expired check is counted
+     * apart ([Tally.expired]: it needs a new check). Null when the bucket cannot be looked at now (no unmetered network): nothing is asked.
+     */
+    private fun lastLook(sending: List<FreeUpRecord>, tally: Tally): List<FreeUpRecord>? {
+        val dest = copies.destination
+        val t = now()
+        val (fresh, old) = sending.partition { FreeUpRules.isValid(it, dest, t, inFull) }
+        tally.expired += old.size
+        val there = if (!dest.isBucket || fresh.isEmpty()) {
+            fresh.mapTo(HashSet()) { it.mediaId }
+        } else {
+            val looks = try {
+                lookAt(fresh)
+            } catch (e: TargetUnavailable) {
+                tally.notMoved += fresh.size
+                return null
+            }
+            sortLooks(fresh, looks, tally)
+        }
+        val going = sending.filter { it.mediaId in wholeGroups(sending, there) }
+        tally.notMoved += there.size - going.size
+        return going
+    }
+
+    /**
+     * The copies of [records] looked at: with the hashes they were checked with when the reader knows them ([HashedLook]), and the tags
+     * their read-backs gave ([FreeUpRecord.copyTag]), else the sizes.
+     */
+    private fun lookAt(records: List<FreeUpRecord>): Map<String, CopyLook> =
+        (copies as? HashedLook)?.lookHashed(records.associate { it.destPath to Fingerprint(it.sizeBytes, it.sha256) }, FreeUpRules.copyTags(records))
+            ?: copies.look(records.associate { it.destPath to it.sizeBytes })
 
     /** What the gate sent and what came of the wait. */
     private class Asked(val sent: List<FreeUpRecord>, val before: Map<Long, LocalRow>, val wait: TrashWait.End) : Gated
@@ -349,8 +441,13 @@ class FreeUpMover(
      * back; one deleted from Trash is freed. How many came back of how many, from MediaStore; what is still in Trash is put back by
      * the next call. A MediaStore that does not answer puts back nothing.
      */
-    suspend fun putBack(requests: TrashRequests, batch: String): PutBackResult = locked {
-        fun inBatch(r: FreeUpRecord) = r.state == FreeUpState.IN_TRASH && (r.batch == batch || r.batch.startsWith("$batch/"))
+    suspend fun putBack(requests: TrashRequests, batch: String): PutBackResult = putBackOf(requests) { it.batch == batch || it.batch.startsWith("$batch/") }
+
+    /** "Put them back" for a bucket's photos in Trash with no look after their move ([AfterMoveLook.isPending]): exactly those. */
+    suspend fun putBackNotLooked(requests: TrashRequests): PutBackResult = putBackOf(requests, AfterMoveLook::isPending)
+
+    private suspend fun putBackOf(requests: TrashRequests, pick: (FreeUpRecord) -> Boolean): PutBackResult = locked {
+        fun inBatch(r: FreeUpRecord) = r.state == FreeUpState.IN_TRASH && pick(r)
         val items = store.all().filter(::inBatch)
         if (items.isEmpty()) return@locked PutBackResult(0, 0, 0)
         val rows = try {
@@ -437,12 +534,22 @@ class FreeUpMover(
 
     companion object {
         const val POLL_MS = 500L
+
+        private const val GONE = "/gone"
+
+        /** The batch the photos of move [moveId] whose copies were gone after it are filed under ([MoveResult.goneBatch]). */
+        fun goneBatchOf(moveId: String): String = moveId + GONE
+
+        fun isGoneBatch(batch: String): Boolean = batch.endsWith(GONE)
     }
 }
 
 /** What [FreeUpGate.release] hands back: what the request did, or that location access was lost (nothing was sent). */
 internal sealed interface Gated {
     data object AccessLost : Gated
+
+    /** The bucket could not be looked at right before the request (no unmetered network): nothing was asked. */
+    data object Gone : Gated
 }
 
 /**
@@ -452,8 +559,9 @@ internal sealed interface Gated {
 internal object FreeUpGate {
     /**
      * The look, counted: [settled] are the records whose state it changed (changed, gone, in Trash), [rows] the row values just
-     * before. [landedEarlier]: in Trash already from an earlier request of ours, its bytes there the checked ones (now IN_TRASH);
-     * [changedInTrash]: in Trash from an earlier request but changed since the check (now LEFT, to be put back).
+     * before. [landedEarlier]: in Trash already from an earlier request of ours, in its late Allow's window or answered late as
+     * [FreeUpRules.mayBeLateAllow] allows, its bytes there the checked ones (now IN_TRASH); [changedInTrash]: in Trash from an earlier
+     * request within that window but changed since the check (now LEFT, to be put back).
      */
     class Before(
         val settled: List<FreeUpRecord>,
@@ -467,7 +575,8 @@ internal object FreeUpGate {
         val changedInTrash: List<FreeUpRecord> = emptyList(),
     )
 
-    suspend fun release(batch: List<FreeUpRecord>, local: LocalPort, nowMs: Long, send: suspend (sending: List<FreeUpRecord>, before: Before) -> Gated?): Gated? =
+    /** [otherTrashAt]: when this app last sent another feature's Trash request ([InAppTrash.lastAt]). */
+    suspend fun release(batch: List<FreeUpRecord>, local: LocalPort, nowMs: Long, otherTrashAt: Long, send: suspend (sending: List<FreeUpRecord>, before: Before) -> Gated?): Gated? =
         PhotoWriteLocks.tryWithLocks(batch.map { it.mediaId }) { held ->
             val settled = ArrayList<FreeUpRecord>()
             val rows = HashMap<Long, LocalRow>()
@@ -493,7 +602,8 @@ internal object FreeUpGate {
                     row == null && !local.absenceIsGone(r.volume) -> unread++
                     row == null -> settled += r.copy(state = FreeUpState.LEFT, why = FreeUpWhy.GONE).also { left++ }
                     // In Trash soon after a request of ours (an Allow that came late): ours only if its bytes there are the checked ones.
-                    row.trashed && r.askedOnce && FreeUpRules.answers(r, row) -> when (AfterMove.check(local, r, row, before = null)) {
+                    // Not when another Trash request of the app went out since ours: whose trash it is cannot be told (below, LEFT).
+                    row.trashed && r.askedOnce && FreeUpRules.answers(r, row) && FreeUpRules.noOtherTrashSince(r, otherTrashAt) -> when (AfterMove.check(local, r, row, before = null)) {
                         AfterMove.Verdict.SAME -> settled += r.copy(state = FreeUpState.IN_TRASH, why = null, trashedAt = nowMs, expiresSec = row.expiresSec).also { landedEarlier++ }
                         AfterMove.Verdict.CHANGED ->
                             r.copy(state = FreeUpState.LEFT, why = FreeUpWhy.CHANGED_WHILE_MOVED, trashedAt = nowMs, expiresSec = row.expiresSec).let {
@@ -501,6 +611,13 @@ internal object FreeUpGate {
                                 changedInTrash += it
                             }
                         AfterMove.Verdict.UNKNOWN -> unread++
+                    }
+                    // Long after: a dialog answered late only within a day and with no other Trash request of this app since; then ours
+                    // when its bytes there, read now, are the checked ones, with a look after to come. Unreadable now: left as it is.
+                    row.trashed && r.askedOnce && FreeUpRules.mayBeLateAllow(r, row, otherTrashAt) -> when (AfterMove.sameBytes(local, r)) {
+                        true -> settled += r.copy(state = FreeUpState.IN_TRASH, why = null, trashedAt = nowMs, expiresSec = row.expiresSec, lookedAfter = false).also { landedEarlier++ }
+                        false -> settled += r.copy(state = FreeUpState.LEFT, why = FreeUpWhy.ALREADY_IN_TRASH).also { left++ }
+                        null -> unread++
                     }
                     row.trashed -> settled += r.copy(state = FreeUpState.LEFT, why = FreeUpWhy.ALREADY_IN_TRASH).also { left++ }
                     row.sizeBytes != r.sizeBytes || row.modifiedSec * 1000 != r.modifiedMs || row.generation != r.generation ->

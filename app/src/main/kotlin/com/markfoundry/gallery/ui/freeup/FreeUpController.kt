@@ -8,7 +8,6 @@ import com.markfoundry.gallery.freeup.FreeUpKinds
 import com.markfoundry.gallery.freeup.FreeUpLimits
 import com.markfoundry.gallery.freeup.FreeUpOptions
 import com.markfoundry.gallery.freeup.FreeUpRecord
-import com.markfoundry.gallery.freeup.FreeUpRefusal
 import com.markfoundry.gallery.freeup.FreeUpSummary
 import com.markfoundry.gallery.freeup.MoveEnd
 import com.markfoundry.gallery.freeup.MoveResult
@@ -192,11 +191,12 @@ class FreeUpController(
         val running = state.value.move != null
         // The Choose numbers come from the ledger and the library: the drive is asked only when they cannot be had, or on the Check tap.
         val offer = if (running) state.value.offer else engine.offer(options)
-        val keep = state.value.refusal == FreeUpRefusal.NOT_CONNECTED
+        // What only Try again can see go (a drive unplugged, a bucket offline or its list damaged) stays until it is tapped.
+        val keep = state.value.refusal?.takeIf { it.keptUntilTryAgain }
         val refusal = when {
             running -> state.value.refusal
             offer == null -> engine.refusal()
-            keep -> FreeUpRefusal.NOT_CONNECTED
+            keep != null -> keep
             else -> null
         }
         val summary = engine.summary()
@@ -209,6 +209,7 @@ class FreeUpController(
             keepResult(it, summary).copy(
                 loaded = true,
                 driveName = name,
+                bucket = summary.destination?.isBucket ?: (refusal?.isBucket == true),
                 offer = offer,
                 refusal = refusal,
                 couldNotRead = offer == null && refusal == null,
@@ -287,6 +288,8 @@ class FreeUpController(
     fun setIncludeFavourites(include: Boolean) = options { it.copy(includeFavourites = include) }
 
     fun setIncludePrivate(include: Boolean) = options { it.copy(includePrivate = include) }
+
+    fun setCheckVideosInFull(inFull: Boolean) = options { it.copy(checkVideosInFull = inFull) }
 
     fun setFolderList(folders: List<FolderChoice>) {
         if (state.value.folders != folders) change { it.copy(folders = folders) }
@@ -418,7 +421,8 @@ class FreeUpController(
             try {
                 var failed = false
                 val ended = try {
-                    engine.move(forwarding, stop = { stopMove.get() }, progress = { p -> change { it.copy(move = it.move?.copy(moved = p.moved, total = p.total)) } })
+                    // Only what this confirm counted: one checked since it was built stays (its words were not about it).
+                    engine.move(forwarding, s.summary.verifiedIds, stop = { stopMove.get() }, progress = { p -> change { it.copy(move = it.move?.copy(moved = p.moved, total = p.total)) } })
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
@@ -433,7 +437,8 @@ class FreeUpController(
                 val result = ended ?: MoveResult(MoveEnd.NO_ANSWER)
                 if (held != null && !failed && endedBeforeAsking(result)) {
                     // The held result comes back through [settleConfirm], judged by the journal just read; the refusal is said as a notice.
-                    val ending = FreeUpText.moveEnded(result, state.value.driveName, (summary ?: state.value.summary).verifiedUntilMs) ?: FreeUpText.nothingMoved()
+                    val ending = (if (state.value.bucket) BucketText.moveEnded(result) else null)
+                        ?: FreeUpText.moveEnded(result, state.value.driveName, (summary ?: state.value.summary).verifiedUntilMs) ?: FreeUpText.nothingMoved()
                     change { it.copy(move = null, held = held, notice = ending, summary = summary ?: it.summary) }
                 } else {
                     change { it.copy(move = null, result = result, moveFailed = failed, summary = summary ?: it.summary, resultInTrash = summary?.inTrash ?: -1) }
@@ -484,7 +489,8 @@ class FreeUpController(
         val changedPhotos = s.result?.changed ?: 0
         // Not while the last tap left nothing to do until the journal changes (the button looks it): each tap after that needs a change.
         if (batch.isEmpty() || s.busy || s.move != null || s.putBack?.takeIf { it.batch == batch }?.waits == true) return
-        change { it.copy(busy = true) }
+        // An earlier tap's line (Look again's: "Their copies are in your bucket.") is not about what this puts back.
+        change { it.copy(busy = true, notice = null) }
         launchSafely("putBack") {
             try {
                 val sent = requestsSent()
@@ -512,7 +518,7 @@ class FreeUpController(
                     val waits = unsettled && (stalled || (r.back == 0 && r.stillInTrash == 0))
                     // A put back that ends the result takes its warning for changed photos with it: the note says it again.
                     val changed = if (more) 0 else changedPhotos
-                    val text = FreeUpText.putBackDone(r, unsettled = unsettled, stalled = stalled, waits = waits, drive = old.driveName, changed = changed)
+                    val text = FreeUpText.putBackDone(r, unsettled = unsettled, stalled = stalled, waits = waits, drive = old.driveName, changed = changed, bucket = old.bucket)
                     val note = if (r.busy) {
                         (before ?: PutBackNote(text, batch, 0, 0, inTrashAt = old.summary.inTrash)).copy(text = text)
                     } else {
@@ -520,6 +526,67 @@ class FreeUpController(
                     }
                     old.copy(result = if (more) old.result else null, choosing = if (more) old.choosing else false, putBack = note)
                 }
+            } finally {
+                change { it.copy(busy = false) }
+            }
+        }
+    }
+
+    /**
+     * "Put them back" for the photos in Trash whose copy was gone from the bucket after their move ([FreeUpSummary.goneBatches]): exactly
+     * those leave Trash again, through the engine, and the page says how many are back.
+     */
+    fun putBackGone() {
+        val s = state.value
+        val batches = s.summary.goneBatches
+        if (batches.isEmpty() || s.busy || s.move != null) return
+        change { it.copy(busy = true, notice = null) }
+        launchSafely("putBackGone") {
+            try {
+                var back = 0
+                var left = 0
+                var busy = false
+                for (batch in batches) {
+                    val r = engine.putBack(forwarding, batch)
+                    back += r.back
+                    left += r.stillInTrash
+                    busy = busy || r.busy
+                }
+                loadQuietly()
+                change { it.copy(notice = BucketText.goneBack(back, left, busy)) }
+            } finally {
+                change { it.copy(busy = false) }
+            }
+        }
+    }
+
+    /** "Put them back" for the photos in Trash whose copy has not been looked at since their move: exactly those leave Trash. */
+    fun putBackUnlooked() {
+        val s = state.value
+        if (s.summary.notLookedAfter <= 0 || s.busy || s.move != null) return
+        change { it.copy(busy = true, notice = null) }
+        launchSafely("putBackUnlooked") {
+            try {
+                val r = engine.putBackNotLooked(forwarding)
+                loadQuietly()
+                change { it.copy(notice = BucketText.goneBack(r.back, r.stillInTrash, r.busy)) }
+            } finally {
+                change { it.copy(busy = false) }
+            }
+        }
+    }
+
+    /** "Look again": the photos in Trash whose copy could not be looked at after their move, looked at now; the journal says what came of it. */
+    fun lookAgain() {
+        val s = state.value
+        // Not during a check: its session holds the bucket, and "could not be looked at now" would blame the network.
+        if (s.summary.notLookedAfter <= 0 || s.busy || s.move != null || s.check.active) return
+        change { it.copy(busy = true, notice = null) }
+        launchSafely("lookAgain") {
+            try {
+                val looked = engine.lookAfterMoves()
+                loadQuietly()
+                change { it.copy(notice = BucketText.lookedAgain(looked)) }
             } finally {
                 change { it.copy(busy = false) }
             }
@@ -594,6 +661,9 @@ class FreeUpController(
             FreeUpAction.CANCEL_MOVE -> cancelMove()
             FreeUpAction.STOP_MOVE -> requestStop()
             FreeUpAction.PUT_BACK -> putBack()
+            FreeUpAction.PUT_BACK_GONE -> putBackGone()
+            FreeUpAction.LOOK_AGAIN -> lookAgain()
+            FreeUpAction.PUT_BACK_UNLOOKED -> putBackUnlooked()
             FreeUpAction.BACK_UP_AGAIN -> backUpAgain()
             FreeUpAction.CHOOSE_AGAIN -> chooseAgain()
             FreeUpAction.SEE_CHECKED -> seeChecked()

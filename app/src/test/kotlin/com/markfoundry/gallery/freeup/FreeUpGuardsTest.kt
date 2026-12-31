@@ -144,15 +144,58 @@ class FreeUpGuardsTest {
         assertTrue(!local.contains("openFileDescriptor"))
         // The service will not start without location access, and takes its destination from the rules (never one on this phone).
         val service = source("freeup/FreeUp.kt")
-        assertTrue(service.contains("FreeUpRules.destinationOf(BackupStores.config(app).flow.value)"))
+        assertTrue(service.contains("return FreeUpRules.destinationOf(config, bucket = if (config.isCloud) BucketCopies.place(app) else null)"))
         // The refusal is the rules' (FreeUpRulesTest holds its order), fed with what the phone says now.
         val refusal = service.substring(service.indexOf("fun refusalNow"), service.indexOf("private fun volumeNow"))
         for (fact in listOf("volume = ::volumeNow", "locationAccess = { local.canReadOriginals }", "photoAccess = { MediaAccess.current(app) != Access.NONE }", "grant = { SafGrants.canWrite(app, it.treeUri) }", "backupRunning = ::backupRunning")) {
             assertTrue(fact, refusal.contains(fact))
         }
+        // A bucket's refusal is the rules' too, with the same facts and the bucket's own (an unmetered network, the bucket's answer).
+        val bucket = service.substring(service.indexOf("private fun bucketRefusalNow"), service.indexOf("private fun volumeNow"))
+        for (fact in listOf("FreeUpRules.bucketRefusalOf(", "locationAccess = { local.canReadOriginals }", "photoAccess = { MediaAccess.current(app) != Access.NONE }", "busy = { backupRunning() || BucketCopies.restoreRunning(app) }", "unmetered = { BucketCopies.unmetered(app) }", "probe = if (askBucket) ({ BucketCopies.probe(app) }) else null")) {
+            assertTrue(fact, bucket.contains(fact))
+        }
         val volume = service.substring(service.indexOf("private fun volumeNow"))
         assertTrue(volume.contains("val refusal = FreeUpRules.volumeRefusal(dest, volumes)"))
         assertTrue(volume.contains("if (FreeUpRules.unplugSeen(volumes, refusal)) noteAway(dest)"))
+    }
+
+    @Test
+    fun theServiceGivesTheBackupsBucketThatCannotBeUsedNowToEveryOneThatSpeaksOfIt() {
+        val service = source("freeup/FreeUp.kt")
+        // One read of the choices gives the destination and the bucket that cannot be used now alike.
+        assertTrue(service.contains("return place.first to FreeUpRules.refusedOf(config, place)"))
+        // Look again, the summary (the card, the pages, Freed up) and the Trash confirm each take both, and pass the bucket on.
+        for ((fn, call) in listOf(
+            "override suspend fun lookAfterMoves()" to "AfterMoveLook.again(store, where, refused)",
+            "override suspend fun summary()" to "FreeUpCounts.summaryOf(store, dest, now, refused)",
+            "private fun note(" to "FreeUpCounts.trashNote(records, ids, named, looks, rows, refused)",
+        )) {
+            val at = service.indexOf(fn)
+            assertTrue(fn, at >= 0)
+            val open = service.indexOf('{', at)
+            val body = service.substring(open, SourceScan.close(service, open) + 1)
+            assertTrue(fn, body.contains("= placeNow()"))
+            assertTrue(fn, body.contains(call))
+        }
+    }
+
+    @Test
+    fun theChecksSessionReadsEveryCopyBackAsTheChoicesSay() {
+        // The worker opens the check's session with the switch, and the session gives it to the package's read-back.
+        assertTrue(source("freeup/FreeUpWorker.kt").contains("BucketCopies.open(app, dest, (choice.candidates.map { it.record.destPath } + inTrash).toSet(), inFull = options.checkVideosInFull)"))
+        val copies = source("freeup/BucketCopies.kt")
+        assertTrue(copies.contains("CopyCheck.of(repo, CoroutineScope(job + Dispatchers.IO), link, wanted, AppLog, CopyReadBack(wholeUpTo, inFull))"))
+        // How far each copy was read is the session's to say, and the checker, the offer, the summary and the move ask it with the switch.
+        assertTrue(copies.contains("seen.whole -> ReadLevel.WHOLE"))
+        assertTrue(source("freeup/FreeUpWorker.kt").contains("FreeUpChecker(service.store, service.local, copies, FreeUpRunning.global, inFull = options.checkVideosInFull, longOver = longOver)"))
+        assertTrue(copies.contains("open(repository(app), link(app), dest, wanted, inFull)"))
+        // The offer says what that downloads, by the same rule.
+        val service = source("freeup/FreeUp.kt")
+        assertTrue(service.contains("val back = BucketCopies.readBack(options.checkVideosInFull)"))
+        assertTrue(service.contains("FreeUpRules.isValid(it, dest, t, options.checkVideosInFull)"))
+        assertTrue(service.contains("readBackBytes = toRead.sumOf(back::bytesFor),"))
+        assertTrue(service.contains("spotChecked = toRead.count(back::spotChecks),"))
     }
 
     @Test
@@ -184,7 +227,7 @@ class FreeUpGuardsTest {
         assertTrue(putBack.substring(0, putBack.indexOf("\n    }")).contains("restorer().putBack(requests, batch)"))
         // Settled first: what a full disk or a kill left MOVING is under its record in Trash when Put them back looks.
         assertTrue(Regex("""override suspend fun putBack\([^)]*\): PutBackResult = withContext\(Dispatchers\.IO\) \{\s*(//[^\n]*\s*)?settle\(destination\(\)\.first\)\s*restorer\(\)\.putBack\(requests, batch\)""").containsMatchIn(service))
-        assertTrue(service.contains("destination().first?.let { mover(it) } ?: FreeUpMover("))
+        assertTrue(service.contains("destination().first?.let { mover(it, inFull = false) } ?: FreeUpMover("))
     }
 
     @Test
@@ -231,7 +274,8 @@ class FreeUpGuardsTest {
         // The drive is looked at only for the look, and only when it is mounted now.
         val service = source("freeup/FreeUp.kt")
         val note = service.substring(service.indexOf("private fun note("))
-        assertTrue(note.contains("val looks = if (!look) null else current().first?.let { dest ->"))
+        // A bucket's copies are not looked at for the note: only a check of its whole list says anything of them.
+        assertTrue(note.contains("val looks = if (!look) null else current().first?.takeIf { !it.isBucket }?.let { dest ->"))
         // Rows that cannot be read make the note unknown, never a count of the records as they are (FreeUpCountsTest does the rest).
         assertTrue(Regex("""\} catch \(e: IOException\) \{\s*return FreeUpTrashNote\(0, "", unknown = true\)""").containsMatchIn(note))
         // The same records FreeUpCounts.trashNote takes (FreeUpCountsTest tests that filter): MOVING too, so the note is unknown for it.
@@ -263,12 +307,31 @@ class FreeUpGuardsTest {
     }
 
     @Test
+    fun everyTrashOfTheAppButFreeUpSpacesOwnKeepsItsTime() {
+        // Text only (the requests need Android): the Vault, JPG to HEIC and every delete go through MediaActions.trash, which keeps
+        // the time; Free up space's own requests do not, or its late Allow could never be its own.
+        val actions = source("actions/MediaActions.kt")
+        assertTrue(actions.contains("fun trash(items: List<MediaItem>): Job? = engine.run(BulkKind.TRASH, items, marking = { InAppTrash.sent(app) })"))
+        assertTrue(actions.contains("internal fun trashForFreeUp(items: List<MediaItem>): Job? = engine.run(BulkKind.TRASH, items)\n"))
+        assertTrue(source("freeup/FreeUp.kt").contains("override fun trash(items: List<MediaItem>) = actions.trashForFreeUp(items)"))
+        assertTrue(source("actions/OriginalWrites.kt").contains("if (copies.isNotEmpty()) InAppTrash.sent(app)"))
+        // No other way into Trash: the engine's runs and the one direct write of the app's own copies.
+        val all = SourceScan.files().map { (rel, f) -> rel to SourceScan.code(f) }
+        assertEquals(listOf("actions/MediaActions.kt"), all.filter { (_, t) -> t.contains("BulkKind.TRASH, items") }.map { it.first })
+        assertEquals(setOf("actions/MediaActions.kt", "actions/OriginalWrites.kt"), all.filter { (_, t) -> t.contains("IS_TRASHED, 1") || t.contains("createTrashRequest(") || t.contains("IS_TRASHED, if") || t.contains("MediaColumns.IS_TRASHED, trashed") }.map { it.first }.toSet())
+    }
+
+    @Test
     fun theMoveRunsTheRulesAgainWithTheChoicesOfTheCheck() {
         val service = source("freeup/FreeUp.kt")
         val move = service.substring(service.indexOf("override suspend fun move("), service.indexOf("private fun endOf("))
         assertTrue(Regex("""val options = store\.options\(\) \?: run \{\s*Log\.w\([^)]*\)\s*return@withContext MoveResult\(MoveEnd\.NOTHING_TO_MOVE\)""").containsMatchIn(move))
         assertTrue(move.contains("val choice = choice(options) ?: run {"))
-        assertTrue(move.contains("mover(dest, choice.candidates.associate { it.item.id to it.groupSize }).move(requests, stop, progress)"))
+        // What the plan and the summary take from the choices is behaviour (FreeUpRulesTest, FreeUpCountsTest); only the wiring is text.
+        assertTrue(move.contains("val plan = FreeUpRules.movePlan(options, choice.candidates)"))
+        assertTrue(move.contains("BucketCopies.open(app, dest, store.of(dest.target).map { it.destPath }.toSet(), plan.inFull)"))
+        assertTrue(move.contains("mover(dest, plan.offered, counted, bucket ?: readerOf(dest), plan.inFull).move(requests, stop, progress)"))
+        assertTrue(service.contains("FreeUpCounts.summaryOf(store, dest, now, refused)"))
         assertTrue(service.substring(service.indexOf("override fun startCheck(")).let { it.substring(0, it.indexOf("\n    }")) }.contains("if (!store.saveOptions(options)) Log.w("))
         // A store that holds less than its file did names nothing for sure: every photo stays.
         val reader = source("freeup/FreeUpFactsReader.kt")
@@ -293,10 +356,14 @@ class FreeUpGuardsTest {
         // recover(null) settles only, and does nothing while another job holds the engine.
         val recover = service.substring(service.indexOf("override suspend fun recover("))
         assertTrue(Regex("""if \(settle\(dest\)\.busy\) return@withContext[\s\S]{0,160}if \(requests != null\) restorer\(\)\.putBackChanged\(requests\)""").containsMatchIn(recover))
-        // A destination that is not a folder (the cloud, once merged) is told apart before "no destination" (FreeUpRulesTest: isCloud).
+        // A destination that is not a folder (a bucket) is told apart before "no destination" (FreeUpRulesTest: isCloud), and is a bucket
+        // only with the repository's stamp the phone reads for it: without one it is refused, never guessed.
         val rules = source("freeup/FreeUpRules.kt")
         val of = rules.substring(rules.indexOf("fun destinationOf("))
-        assertTrue(of.substringBefore("val tree = config.treeUri").contains("if (isCloud(config.treeUri, config.hasDestination)) return null to FreeUpRefusal.CLOUD_DESTINATION"))
+        assertTrue(of.substringBefore("val tree = config.treeUri").contains("if (isCloud(config.treeUri, config.hasDestination)) return bucketOf(config, name, bucket)"))
+        val bucketOf = rules.substring(rules.indexOf("private fun bucketOf("), rules.indexOf("const val BUCKET_STAMP"))
+        assertTrue(bucketOf.contains("if (bucket == null) return null to FreeUpRefusal.CLOUD_DESTINATION"))
+        assertTrue(bucketOf.contains("val stamp = bucket.stamp?.takeIf { it.isNotBlank() } ?: return null to FreeUpRefusal.CLOUD_DESTINATION"))
         assertTrue(source("freeup/FreeUpChecker.kt").contains("destName = dest.name"))
     }
 

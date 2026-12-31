@@ -220,10 +220,8 @@ class FreeUpTextTest {
             "This backup folder is inside Android/ on the drive, which Android empties with the app it belongs to. Choose another folder for the backup.",
             FreeUpText.refusal(FreeUpRefusal.IN_ANDROID_FOLDER, drive),
         )
-        assertEquals(
-            "Free up space works with a drive backup for now, not with the cloud. Back up to a USB drive or a memory card to use it.",
-            FreeUpText.refusal(FreeUpRefusal.CLOUD_DESTINATION, drive),
-        )
+        // A bucket whose saved settings or key cannot be used now (BucketText has the rest of a bucket's refusals).
+        assertEquals("Your bucket cannot be used now. Open Back up to see why.", FreeUpText.refusal(FreeUpRefusal.CLOUD_DESTINATION, drive))
         assertEquals(FreeUpAction.BACK_UP_PHOTOS, FreeUpText.refusalAction(FreeUpRefusal.IN_ANDROID_FOLDER))
         assertEquals(FreeUpAction.BACK_UP_PHOTOS, FreeUpText.refusalAction(FreeUpRefusal.CLOUD_DESTINATION))
         // The only refusal with nothing to tap is the one that passes by itself.

@@ -203,7 +203,7 @@ class FreeUpStore(val dir: File) {
         const val VERSION = 1
 
         fun encodeOptions(o: FreeUpOptions): JSONObject = JSONObject().put("age", o.ageDays).put("kinds", o.kinds.name)
-            .put("favourites", o.includeFavourites).put("private", o.includePrivate)
+            .put("favourites", o.includeFavourites).put("private", o.includePrivate).put("videosInFull", o.checkVideosInFull)
             .apply { o.folders?.let { put("folders", JSONArray(it.sorted())) } }
 
         /** Null when anything is missing or unknown: no choice is guessed. A missing "folders" is every folder, as written. */
@@ -214,6 +214,8 @@ class FreeUpStore(val dir: File) {
                 folders = if (o.has("folders")) o.getJSONArray("folders").let { a -> (0 until a.length()).mapTo(HashSet()) { a.getString(it) } } else null,
                 includeFavourites = o.getBoolean("favourites"),
                 includePrivate = o.getBoolean("private"),
+                // Written since round 5 only: missing is off, as it was before.
+                checkVideosInFull = o.optBoolean("videosInFull", false),
             )
         } catch (e: Exception) {
             null
@@ -226,6 +228,7 @@ class FreeUpStore(val dir: File) {
             .put("group", r.group).put("state", r.state.name).put("why", r.why?.name ?: "").put("verified", r.verifiedAt)
             .put("batch", r.batch).put("sent", r.sentAt).put("trashed", r.trashedAt).put("expires", r.expiresSec).put("freed", r.freedAt)
             .put("volume", r.volume).put("groupSize", r.groupSize).put("destName", r.destName).put("firstSent", r.firstSentAt)
+            .put("lookedAfter", r.lookedAfter).put("copyTag", r.copyTag).put("readLevel", r.readLevel.name)
 
         /** Null for a record that cannot be read whole (a state or a field this version does not know): it is left out, never guessed. */
         fun decode(o: JSONObject?): FreeUpRecord? {
@@ -242,6 +245,13 @@ class FreeUpStore(val dir: File) {
                     sentAt = o.getLong("sent"), trashedAt = o.getLong("trashed"), expiresSec = o.getLong("expires"), freedAt = o.getLong("freed"),
                     // Kept since round 2: a record from before has none (an unknown volume, a group never whole).
                     volume = o.optString("volume", ""), groupSize = o.optInt("groupSize", 0), destName = o.optString("destName", ""), firstSentAt = o.optLong("firstSent", 0L),
+                    // Since F1: a record from before has had no look after its move (a drive's never has one).
+                    lookedAfter = o.optBoolean("lookedAfter", false),
+                    // Since round 6: a record from before has none, and its copy is looked at by its length (and hash) alone.
+                    copyTag = o.optString("copyTag", ""),
+                    // Since round 6 too: a record from before, or one of a level this version does not know, was not read back as far as
+                    // this check asks; it is checked again (FreeUpRules.isValid), and never left out for it.
+                    readLevel = ReadLevel.entries.firstOrNull { it.name == o.optString("readLevel") } ?: ReadLevel.NONE,
                 ).takeIf { it.target.isNotEmpty() && it.mediaId > 0 }
             } catch (e: Exception) {
                 null

@@ -8,6 +8,7 @@ import com.markfoundry.gallery.freeup.FreeUpOffer
 import com.markfoundry.gallery.freeup.FreeUpOptions
 import com.markfoundry.gallery.freeup.FreeUpRefusal
 import com.markfoundry.gallery.freeup.FreeUpSummary
+import com.markfoundry.gallery.freeup.FreeUpWhy
 import com.markfoundry.gallery.freeup.KeptReason
 import com.markfoundry.gallery.freeup.MoveEnd
 import com.markfoundry.gallery.freeup.MoveResult
@@ -24,6 +25,9 @@ enum class FreeUpAction(val tag: String) {
     CANCEL_MOVE("freeup-move-cancel-btn"),
     STOP_MOVE("freeup-move-stop-btn"),
     PUT_BACK("freeup-put-back-btn"),
+    PUT_BACK_GONE("freeup-put-back-gone-btn"),
+    LOOK_AGAIN("freeup-look-again-btn"),
+    PUT_BACK_UNLOOKED("freeup-put-back-unlooked-btn"),
     OPEN_TRASH("freeup-trash-open-btn"),
     BACK_UP_AGAIN("freeup-backup-again-btn"),
     SHOW_THEM("freeup-no-match-show-btn"),
@@ -58,6 +62,8 @@ data class FreeUpUi(
     val options: FreeUpOptions = FreeUpOptions(),
     val folders: List<FolderChoice> = emptyList(),
     val driveName: String = "",
+    /** The destination is a bucket (sealed-bucket/spec/CLOUD_DELETE.md 13.2): the same steps, with the bucket's words. */
+    val bucket: Boolean = false,
     val refusal: FreeUpRefusal? = null,
     val couldNotRead: Boolean = false,
     val offer: FreeUpOffer? = null,
@@ -138,11 +144,19 @@ sealed interface FreeUpBlock {
 
     data class Stays(val rows: List<String>) : FreeUpBlock
 
+    /** What a bucket's check kept: [title] ("42 kept") and a row a reason, each a button with its count that opens the list of those. */
+    data class Kept(val title: String, val rows: List<KeptRow>) : FreeUpBlock
+
     /** [fraction] null: not known yet. */
     data class Progress(val fraction: Float?, val line: String, val sub: String?) : FreeUpBlock
 
     /** [primaryLast]: the filled button is drawn under the others (Done on a result, so one tap on it is not the first thing in reach of Put them back). */
     data class Buttons(val primary: PageAction?, val secondary: List<PageAction> = emptyList(), val primaryLast: Boolean = false) : FreeUpBlock
+}
+
+/** One reason of [FreeUpBlock.Kept]: its words with the count ([label]); [tag] is the row's test tag. */
+data class KeptRow(val why: FreeUpWhy, val count: Int, val label: String) {
+    val tag: String get() = "freeup-kept-" + why.name.lowercase(Locale.ROOT).replace('_', '-') + "-btn"
 }
 
 /** The confirm before anything moves: two buttons, no ticks. */
@@ -182,11 +196,14 @@ object FreeUpPages {
     /** What is in Trash and what was freed, at the top of the pages that are not busy: the state the engine's journal holds. */
     private fun standing(ui: FreeUpUi, locale: Locale, zone: ZoneId): List<FreeUpBlock> = buildList {
         val s = ui.summary
+        addAll(gone(ui, locale, ofResult = false))
         // The way to Trash is this note's button unless the Trash note below has it (photos in Trash too).
         if (s.moving > 0) add(FreeUpBlock.Note(FreeUpText.stillMoving(s.moving, locale), NoteTone.WARNING, if (s.inTrash == 0) listOf(act(FreeUpAction.OPEN_TRASH, locale = locale)) else emptyList()))
         if (s.inTrash > 0) {
             // Right after a put back its own note says what Restore does: the way to delete is not said beside it.
-            add(FreeUpBlock.Note(FreeUpText.inTrash(s.inTrashBytes, s.trashEndsSec, zone, locale, howToDelete = ui.putBack == null), NoteTone.INFO, listOf(act(FreeUpAction.OPEN_TRASH, locale = locale))))
+            // Nor while some in Trash have no copy left in the bucket, or no look at it since their move (whatever the backup goes to now).
+            val howToDelete = ui.putBack == null && s.copyGone == 0 && s.notLookedAfter == 0
+            add(FreeUpBlock.Note(FreeUpText.inTrash(s.inTrashBytes, s.trashEndsSec, zone, locale, howToDelete = howToDelete), NoteTone.INFO, listOf(act(FreeUpAction.OPEN_TRASH, locale = locale))))
         }
         if (s.freed > 0) {
             add(FreeUpBlock.Note(FreeUpText.freedLine(s.freed, s.freedBytes, locale), NoteTone.NEUTRAL, listOf(act(FreeUpAction.FREED_UP, locale = locale))))
@@ -205,14 +222,41 @@ object FreeUpPages {
         ui.notice?.let { add(FreeUpBlock.Note(it, NoteTone.INFO)) }
     }
 
+    /**
+     * Photos in Trash whose copy was gone from the bucket after their move (an erase on another device in between): said first on every
+     * page that is not busy, with the one button that takes exactly those out of Trash again, until they are.
+     */
+    /** [ofResult]: under a move's result, whose photos "these" are; any other page has no list, so it says "photos in Trash". */
+    private fun gone(ui: FreeUpUi, locale: Locale, ofResult: Boolean): List<FreeUpBlock> = buildList {
+        // Whatever the backup goes to now (none, another bucket, a drive): a bucket's journal said it, and Put them back needs no copy.
+        val n = ui.summary.copyGone
+        if (n > 0) {
+            val elsewhere = ui.summary.goneElsewhere > 0
+            add(FreeUpBlock.Note(if (ofResult) BucketText.goneAfterMove(n, locale, elsewhere) else BucketText.goneInTrash(n, locale, elsewhere), NoteTone.WARNING))
+            add(FreeUpBlock.Buttons(act(FreeUpAction.PUT_BACK_GONE, n, locale, enabled = !ui.busy && ui.move == null)))
+        }
+        // And those whose copy could not be looked at after their move: not known, so not a delete either.
+        val unlooked = ui.summary.notLookedAfter
+        if (unlooked > 0) {
+            val free = !ui.busy && ui.move == null
+            // Put them back too, on every page: when no look can vouch for them (the list damaged, another key), it is the way out of Trash.
+            add(FreeUpBlock.Note(BucketText.notLookedAfter(unlooked, locale, ui.summary.notLookedElsewhere), NoteTone.WARNING, listOf(act(FreeUpAction.LOOK_AGAIN, unlooked, locale, enabled = free), act(FreeUpAction.PUT_BACK_UNLOOKED, unlooked, locale, enabled = free))))
+        }
+    }
+
+    /** A refusal's words: a bucket's own where it has them. */
+    private fun refusalText(ui: FreeUpUi, r: FreeUpRefusal): String = (if (ui.bucket) BucketText.refusal(r) else null) ?: FreeUpText.refusal(r, ui.driveName)
+
     private fun blocked(ui: FreeUpUi, locale: Locale, zone: ZoneId): List<FreeUpBlock> = buildList {
         val refusal = ui.refusal
         if (refusal == null) {
             add(FreeUpBlock.Note(FreeUpText.COULD_NOT_READ, NoteTone.WARNING, listOf(act(FreeUpAction.TRY_AGAIN, locale = locale, enabled = !ui.busy))))
         } else {
-            // Try again asks the engine: a second tap while it does nothing, and the button looks it.
-            val action = FreeUpText.refusalAction(refusal, ui.locationAsked)?.let { act(it, locale = locale, enabled = it != FreeUpAction.TRY_AGAIN || !ui.busy) }
-            add(FreeUpBlock.Note(FreeUpText.refusal(refusal, ui.driveName), refusalTone(refusal), listOfNotNull(action)))
+            // Try again asks the engine: a second tap while it does nothing, and the button looks it. A bucket's page says to try again
+            // when the backup has finished (13.2), so it has the button too (the page also looks again by itself).
+            val a = if (ui.bucket && refusal == FreeUpRefusal.BACKUP_RUNNING) FreeUpAction.TRY_AGAIN else FreeUpText.refusalAction(refusal, ui.locationAsked)
+            val action = a?.let { act(it, locale = locale, enabled = it != FreeUpAction.TRY_AGAIN || !ui.busy) }
+            add(FreeUpBlock.Note(refusalText(ui, refusal), refusalTone(refusal), listOfNotNull(action)))
         }
         addAll(standing(ui, locale, zone))
     }
@@ -237,6 +281,10 @@ object FreeUpPages {
         }
         if (ui.choosing && ui.summary.verified > 0) {
             add(FreeUpBlock.Note(FreeUpText.alreadyChecked(ui.summary.verified, locale), NoteTone.NEUTRAL, listOf(act(FreeUpAction.SEE_CHECKED, locale = locale))))
+        }
+        if (ui.bucket) {
+            addAll(chooseBucket(ui, offer, locale))
+            return@buildList
         }
         if (offer.backedUp == 0) {
             // Photos in Trash or already freed are not in the library any more: that is "nothing more", never "nothing backed up".
@@ -267,11 +315,45 @@ object FreeUpPages {
         }
     }
 
+    /**
+     * Choose for a bucket (13.2): what it does, how much can be checked, the same choices, what stays and why, and the one button. A bucket
+     * holds no copy only this phone can lose and is on no storage of it, so the drive's lines about those are not said.
+     */
+    private fun chooseBucket(ui: FreeUpUi, offer: FreeUpOffer, locale: Locale): List<FreeUpBlock> = buildList {
+        if (offer.backedUp == 0) {
+            val done = ui.summary.freed > 0 || ui.summary.inTrash > 0
+            add(FreeUpBlock.Text(if (done) BucketText.NOTHING_MORE else BucketText.NOTHING_BACKED_UP))
+            if (!done) add(FreeUpBlock.Buttons(act(FreeUpAction.BACK_UP_NOW, locale = locale)))
+            return@buildList
+        }
+        checkEnded(ui, locale)?.let { add(it) }
+        add(FreeUpBlock.Text(BucketText.LEAD))
+        if (offer.count > 0) {
+            add(FreeUpBlock.Headline(SizeFormat.bytes(offer.bytes, locale), BucketText.canBeChecked(offer.count, offer.bytes, locale)))
+        } else {
+            add(FreeUpBlock.Text(BucketText.nothingToFree(ui.options.effectiveAgeDays)))
+        }
+        add(FreeUpBlock.Choices)
+        val rows = KeptReason.entries.mapNotNull { r -> offer.kept[r]?.takeIf { it > 0 }?.let { BucketText.kept(r, it, ui.options.effectiveAgeDays, locale) } }
+        if (rows.isNotEmpty()) add(FreeUpBlock.Stays(rows))
+        add(FreeUpBlock.Text(FreeUpText.ALWAYS_KEPT, quiet = true))
+        if (offer.count > 0) {
+            add(FreeUpBlock.Buttons(PageAction(FreeUpAction.CHECK, BucketText.CHECK_BUTTON, enabled = !ui.busy)))
+            // Each copy is read back: what that downloads, and which are only spot-checked (guard 5).
+            if (offer.readBackBytes > 0) add(FreeUpBlock.Text(BucketText.download(offer.readBackBytes, locale), quiet = true))
+            if (offer.spotChecked > 0) add(FreeUpBlock.Text(BucketText.spotChecked(offer.spotChecked, locale), quiet = true))
+            add(FreeUpBlock.Text(BucketText.CHECK_NOTE, quiet = true))
+        }
+    }
+
     /** How a check that stopped on its own reads, with "Go on" when plugging the drive back in is all it needs. */
     private fun checkEnded(ui: FreeUpUi, locale: Locale): FreeUpBlock? {
         val end: CheckEnd? = ui.check.lastEnd
         val checked = ui.summary.verified + ui.summary.noMatch.values.sum()
-        val text = FreeUpText.checkEnded(end, checked, ui.driveName, locale) ?: return null
+        val ended = (if (ui.bucket) BucketText.checkEnded(end, checked, locale) else null) ?: FreeUpText.checkEnded(end, checked, ui.driveName, locale)
+        // Long reads the check left for the foreground: said, so the user knows to check again with the screen open.
+        val waiting = if (ui.bucket && ui.check.waitingLong > 0) BucketText.waitingLong(ui.check.waitingLong, locale) else null
+        val text = listOfNotNull(ended, waiting).joinToString(" ").ifEmpty { return null }
         val actions = when {
             FreeUpText.checkCanGoOn(end) -> listOf(act(FreeUpAction.GO_ON, locale = locale, enabled = !ui.busy))
             end == CheckEnd.LOCATION_ACCESS_LOST -> listOf(act(FreeUpAction.ALLOW_LOCATION, locale = locale))
@@ -292,6 +374,7 @@ object FreeUpPages {
         val line = when {
             !c.running && c.queued && resuming -> FreeUpText.CHECK_RESUMING
             !c.running && c.queued -> FreeUpText.CHECK_QUEUED
+            ui.bucket -> BucketText.checking(c.done, c.total, locale)
             else -> FreeUpText.checking(c.done, c.total, locale)
         }
         val queuedWhy = FreeUpText.CHECK_QUEUED_WHY.takeIf { !c.running && c.queued && !resuming }
@@ -302,6 +385,7 @@ object FreeUpPages {
     }
 
     private fun ready(ui: FreeUpUi, locale: Locale, zone: ZoneId): FreeUpPage {
+        if (ui.bucket) return readyBucket(ui, locale, zone)
         val s = ui.summary
         val drive = ui.driveName
         val blocks = buildList {
@@ -339,6 +423,45 @@ object FreeUpPages {
                 act(FreeUpAction.CONFIRM_MOVE, locale = locale),
                 act(FreeUpAction.CANCEL_MOVE, locale = locale),
             )
+        } else {
+            null
+        }
+        return FreeUpPage(FreeUpStep.READY, blocks, confirm)
+    }
+
+    /**
+     * Ready for a bucket (13.2): the verified count and size in one sentence, what was kept with a button a reason, the recovery code,
+     * and Move. Back up again is not offered: a bucket's copy of an unchanged file has the same name, so a backup would find it again.
+     */
+    private fun readyBucket(ui: FreeUpUi, locale: Locale, zone: ZoneId): FreeUpPage {
+        val s = ui.summary
+        val blocks = buildList {
+            addAll(standing(ui, locale, zone))
+            checkEnded(ui, locale)?.let { add(it) }
+            if (s.verified > 0) {
+                add(FreeUpBlock.Headline(BucketText.verified(s.verified, s.verifiedBytes, locale), null))
+            } else {
+                add(FreeUpBlock.Text(BucketText.NOTHING_VERIFIED))
+            }
+            val kept = s.noMatch.values.sum()
+            if (kept > 0) {
+                val rows = FreeUpWhy.entries.mapNotNull { w -> s.noMatch[w]?.takeIf { it > 0 }?.let { KeptRow(w, it, BucketText.keptRow(w, it, locale)) } }
+                add(FreeUpBlock.Kept(BucketText.keptCount(kept, locale), rows))
+            }
+            if (s.verified > 0) {
+                add(FreeUpBlock.Text(BucketText.RECOVERY_CODE))
+                FreeUpText.mediaManagement(ui.manage, s.verified, locale)?.let { line ->
+                    val actions = if (ui.manage == ManageStatus.NOT_ALLOWED) listOf(act(FreeUpAction.ALLOW_MEDIA_MANAGEMENT, locale = locale)) else emptyList()
+                    add(FreeUpBlock.Note(line, NoteTone.NEUTRAL, actions))
+                }
+                if (s.verifiedUntilMs > 0) add(FreeUpBlock.Text(FreeUpText.checkedUntil(s.verifiedUntilMs, zone, locale), quiet = true))
+                add(FreeUpBlock.Buttons(PageAction(FreeUpAction.MOVE, BucketText.moveButton(s.verified, locale), enabled = !ui.busy), listOf(act(FreeUpAction.CHOOSE_AGAIN, locale = locale))))
+            } else {
+                add(FreeUpBlock.Buttons(act(FreeUpAction.CHOOSE_AGAIN, locale = locale)))
+            }
+        }
+        val confirm = if (ui.confirming && s.verified > 0) {
+            FreeUpConfirm(FreeUpText.moveTitle(s.verified, locale), BucketText.moveBody(ui.checkedWith, s.verified, s.verifiedSpot, locale), act(FreeUpAction.CONFIRM_MOVE, locale = locale), act(FreeUpAction.CANCEL_MOVE, locale = locale))
         } else {
             null
         }
@@ -421,6 +544,8 @@ object FreeUpPages {
         // A photo that changed before its move was seen and was not put back is in Trash with no checked copy: said straight under the headline,
         // in the page's loudest tone, and the page does not invite emptying Trash while it stands.
         if (r.changed > 0) add(FreeUpBlock.Note(FreeUpText.changedAfterCheck(r.changed, locale), NoteTone.WARNING))
+        // A copy gone from the bucket after the move is as loud, with its own Put them back.
+        addAll(gone(ui, locale, ofResult = true))
         // What "Put them back" said when some are still in Trash (the result stays, with its button, for the rest).
         val inTrashNow = !ui.moveFailed && r.moved + r.landedEarlier > 0
         // A changed photo that was moved before its change was seen, and whose Restore was declined, is in Trash with no checked copy.
@@ -429,7 +554,7 @@ object FreeUpPages {
         val ended = when {
             ui.moveFailed -> FreeUpText.MOVE_STOPPED_NOTE
             r.end == MoveEnd.NO_ANSWER && nothingWaits -> null
-            else -> FreeUpText.moveEnded(r, drive, s.verifiedUntilMs, zone, locale)
+            else -> (if (ui.bucket) BucketText.moveEnded(r) else null) ?: FreeUpText.moveEnded(r, drive, s.verifiedUntilMs, zone, locale)
         }
         if (ended != null) {
             // What the user chose (no, Stop) and what only needs time is not a warning; what went wrong is.
@@ -445,16 +570,20 @@ object FreeUpPages {
             // A move-again button that looks off says why, under the ending: the same line the Blocked page says.
             if (refused && buttons.any { it.action != FreeUpAction.ALLOW_LOCATION }) {
                 val refusal = ui.refusal
-                add(if (refusal == null) FreeUpBlock.Note(FreeUpText.COULD_NOT_READ_LIST, NoteTone.WARNING) else FreeUpBlock.Note(FreeUpText.refusal(refusal, ui.driveName), refusalTone(refusal)))
+                add(if (refusal == null) FreeUpBlock.Note(FreeUpText.COULD_NOT_READ_LIST, NoteTone.WARNING) else FreeUpBlock.Note(refusalText(ui, refusal), refusalTone(refusal)))
             }
         }
         // A move that threw has no counts to list: nothing of what it says is a figure of its own.
         // What waits for Android is what the journal holds now: after an Allow that landed, "has not answered" and "N are waiting" are false.
-        if (!ui.moveFailed) FreeUpText.leftLines(if (nothingWaits) r.copy(waiting = 0) else r, drive, locale).forEach { add(FreeUpBlock.Text(it)) }
+        if (!ui.moveFailed) {
+            val counted = if (nothingWaits) r.copy(waiting = 0) else r
+            (if (ui.bucket) BucketText.leftLines(counted, locale) else FreeUpText.leftLines(counted, drive, locale)).forEach { add(FreeUpBlock.Text(it)) }
+        }
         if (settledLate && r.moved > 0 && putBackOffered) add(FreeUpBlock.Text(FreeUpText.waitingSettled(r.changed)))
         // What an earlier request of ours put in Trash is there too: the way to Trash is offered for it as well.
         // Not after a put back (the owner just undid it: the way to delete is no news), and not beside changed photos (the page asks for Restore).
-        if (inTrashNow && r.changed == 0 && ui.putBack == null) add(FreeUpBlock.Text(FreeUpText.emptyTrashNow()))
+        // Nor beside photos whose copy is gone from the bucket, or could not be looked at after the move.
+        if (inTrashNow && r.changed == 0 && ui.putBack == null && s.copyGone == 0 && s.notLookedAfter == 0 && r.notLookedAfter == 0) add(FreeUpBlock.Text(if (ui.bucket) BucketText.DONE else FreeUpText.emptyTrashNow()))
         // The accent does not lead to the one step that cannot be undone. Where the page itself sends the owner to Trash (an error, photos that
         // settled late) Open Trash leads; on a clean result it is Done. Changed photos do not send there: the page cannot tell whether they
         // are in Trash or still on the phone. Put them back is the first of the outlined buttons, before Open Trash, and Done (filled) is the

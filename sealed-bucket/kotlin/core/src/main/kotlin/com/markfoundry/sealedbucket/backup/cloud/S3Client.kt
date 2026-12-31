@@ -26,9 +26,9 @@ class S3Error(val status: Int, val code: String?, val detail: String = "", val s
 @SealedBucketInternal
 class S3Object(val key: String, val size: Long)
 
-/** What a HEAD said: the length, and the keyed tag when the provider kept our metadata. */
+/** What a HEAD said: the length, the keyed tag when the provider kept our metadata, and the provider's `ETag` as it came (null: none). */
 @SealedBucketInternal
-class S3Head(val length: Long, val tag: String?)
+class S3Head(val length: Long, val tag: String?, val etag: String? = null)
 
 @SealedBucketInternal
 class S3Upload(val key: String, val uploadId: String, val initiatedMs: Long)
@@ -307,7 +307,7 @@ class S3Client(
     fun head(name: String): S3Head? {
         exec(BucketCall("HEAD", key(name)), accept404 = true).use { r ->
             if (r.code == 404) return null
-            return S3Head(r.header("Content-Length")?.toLongOrNull() ?: -1L, r.header(TAG_HEADER))
+            return S3Head(r.header("Content-Length")?.toLongOrNull() ?: -1L, r.header(TAG_HEADER), r.header("ETag"))
         }
     }
 
@@ -443,13 +443,13 @@ class S3Client(
         }
     }
 
-    /** One ranged read, `[from, toInclusive]`: the status, the `Content-Range` and the bytes (nothing is read from an answer that is not a 206). */
+    /** One ranged read, `[from, toInclusive]`: the status, the `Content-Range`, the bytes (nothing is read from an answer that is not a 206) and the `ETag`. */
     fun getRanged(name: String, from: Long, toInclusive: Long): RangedAnswer {
         val want = (toInclusive - from + 1).toInt()
         var bytes = ByteArray(0)
         // Nothing is read from an answer that is not a 206 (a server that ignores Range sends the whole object).
         exec(BucketCall("GET", key(name), headers = mapOf("Range" to "bytes=$from-$toInclusive")), verify = { r -> if (r.code == 206) bytes = r.body?.let { readCapped(it, want) } ?: ByteArray(0) }).use { r ->
-            return RangedAnswer(r.code, r.header("Content-Range"), if (r.code == 206) bytes else ByteArray(0))
+            return RangedAnswer(r.code, r.header("Content-Range"), if (r.code == 206) bytes else ByteArray(0), r.header("ETag"))
         }
     }
 

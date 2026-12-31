@@ -73,7 +73,8 @@ import kotlin.concurrent.thread
  *   `choose-empty`, `choose-freed`, `choose-intrash`, `choose-both`, `choose-gone`, `choose-hanging`, `blocked-<refusal>` (nodestination,
  *   onthisphone, unknownstorage, nogrant, notconnected, locationaccessoff, nophotoaccess, vaultimportopen, backuprunning), `checking`,
  *   `checking-queued`, `ready`, `ready-mismatch`, `ready-nomatch`, `ready-android11`, `ready-allowed`, `moving`, `result`, `result-declined`,
- *   `result-stopped`, `result-couldnotask`, `result-noanswer`, `result-changed`, `result-late`, `result-rest`, `result-putbackrest` and `result-putbackgone` (with `--es then ask,confirm,putback`), `result-locationlost`, `result-threw` (the move throws), `result-threw-waiting` (it throws while 200 wait for Android; 15 seconds later the Allow lands), `result-noroom` (with `--es then ask,confirm,putback`), `checking-resuming`,
+ *   `result-stopped`, `result-couldnotask`, `result-noanswer`, `result-changed`, `result-late`, `result-rest`, `result-putbackrest` and `result-putbackgone` (with `--es then ask,confirm,putback`), and each of them as `bucket-<name>` with a bucket as destination
+ *   (`bucket-result-gone` with `--es then ask,confirm,putbackgone`: a copy gone after the move), `result-locationlost`, `result-threw` (the move throws), `result-threw-waiting` (it throws while 200 wait for Android; 15 seconds later the Allow lands), `result-noroom` (with `--es then ask,confirm,putback`), `checking-resuming`,
  *   `freed`, `freed-empty`, `freed-two-drives`, and `card-*` for the Cleanup card.
  *   `--es then` runs those buttons in order once the screen has read the engine (`confirm` only does anything after `ask`).
  * - `cleanup`: deletes this app's own photos in the probe folder (Trash included).
@@ -181,7 +182,7 @@ class FreeUpHarnessActivity : ComponentActivity() {
         val then = intent.getStringExtra("then").orEmpty().split(',').filter { it.isNotBlank() }
         val engine = ScenarioEngine(scenario)
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
-        val controller = FreeUpController(engine, { HarnessRequests }, scope, driveName = { "Backup SSD" }, manage = { engine.manage })
+        val controller = FreeUpController(engine, { HarnessRequests }, scope, driveName = { engine.destName }, manage = { engine.manage })
         // What the shell reads from the backup's list: three folders, so the Folders row and its sheet show something.
         controller.setFolderList(listOf(FolderChoice("DCIM/Camera/", "Camera", 6_200), FolderChoice("Pictures/Screenshots/", "Screenshots", 2_400), FolderChoice("WhatsApp/Media/WhatsApp Images/", "WhatsApp Images", 1_100)))
         val store = SettingsStore(applicationContext)
@@ -200,8 +201,8 @@ class FreeUpHarnessActivity : ComponentActivity() {
             val settings by store.flow.collectAsStateWithLifecycle()
             GalleryTheme(settings) {
                 when {
-                    scenario.startsWith("freed") -> FreedScreen(controller, onBack = ::finish, onOpenTrash = nav.openTrash, onOpenDrives = nav.openDrives, onOpenDriveAt = { Log.i(TAG, "screens: nav drive at a folder") }, phoneFree = { 63_000_000_000L })
-                    scenario.startsWith("card") -> Box(Modifier.padding(WindowInsets.systemBars.asPaddingValues()).padding(16.dp)) {
+                    engine.name.startsWith("freed") -> FreedScreen(controller, onBack = ::finish, onOpenTrash = nav.openTrash, onOpenDrives = nav.openDrives, onOpenDriveAt = { Log.i(TAG, "screens: nav drive at a folder") }, phoneFree = { 63_000_000_000L })
+                    engine.name.startsWith("card") -> Box(Modifier.padding(WindowInsets.systemBars.asPaddingValues()).padding(16.dp)) {
                         FreeUpToolCard(onOpen = { Log.i(TAG, "screens: card opened") }, engine = engine)
                     }
                     else -> FreeUpScreen(controller, nav, onBack = ::finish, showNoMatches = "show" in then)
@@ -235,6 +236,7 @@ class FreeUpHarnessActivity : ComponentActivity() {
                         "choose" -> controller.perform(FreeUpAction.CHOOSE_AGAIN)
                         "tryagain" -> controller.perform(FreeUpAction.TRY_AGAIN)
                         "putback" -> controller.perform(FreeUpAction.PUT_BACK)
+                        "putbackgone" -> controller.perform(FreeUpAction.PUT_BACK_GONE)
                     }
                     Thread.sleep(800)
                 }

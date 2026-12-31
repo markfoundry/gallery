@@ -15,10 +15,12 @@ import com.markfoundry.gallery.freeup.FreeUpSummary
 import com.markfoundry.gallery.freeup.FreeUpTrashNote
 import com.markfoundry.gallery.freeup.FreeUpWhy
 import com.markfoundry.gallery.freeup.KeptReason
+import com.markfoundry.gallery.freeup.LookAgain
 import com.markfoundry.gallery.freeup.MoveEnd
 import com.markfoundry.gallery.freeup.MoveProgress
 import com.markfoundry.gallery.freeup.MoveResult
 import com.markfoundry.gallery.freeup.PutBackResult
+import com.markfoundry.gallery.freeup.ReadLevel
 import com.markfoundry.gallery.freeup.TrashRequests
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.awaitCancellation
@@ -31,8 +33,18 @@ import kotlinx.coroutines.flow.MutableStateFlow
  * nothing. Started from `FreeUpHarnessActivity` (probe `screens`), see its header. The words, the page and the controller on screen
  * are the real ones.
  */
-internal class ScenarioEngine(val name: String) : FreeUpEngine {
-    private val dest = FreeUpDestination("saf:harness", "vol:harness", "content://harness", "Backup SSD", "HARNESS")
+internal class ScenarioEngine(given: String) : FreeUpEngine {
+    /** `bucket-<scenario>`: the same scenario with a bucket as destination (sealed-bucket/spec/CLOUD_DELETE.md 13.2), and `bucket-result-gone`. */
+    private val bucket = given.startsWith("bucket-")
+    val name = given.removePrefix("bucket-")
+    private val dest = if (bucket) {
+        FreeUpDestination("cloud:harness.invalid/photos/", "repo:harness", "", "Holiday bucket", "")
+    } else {
+        FreeUpDestination("saf:harness", "vol:harness", "content://harness", "Backup SSD", "HARNESS")
+    }
+
+    /** The destination's name, as the Back up page would give it. */
+    val destName: String get() = dest.name
 
     /** An item no library has (its id is far past any MediaStore row), for a request that is asked for and never answered. */
     private val probeItem = MediaItem(
@@ -46,7 +58,8 @@ internal class ScenarioEngine(val name: String) : FreeUpEngine {
         backedUp: Int = 11_000,
         kept: Map<KeptReason, Int> = mapOf(
             KeptReason.RECENT to 1_340, KeptReason.FAVOURITE to 212, KeptReason.ID_DATA to 96, KeptReason.PRIVATE_FOLDER to 41,
-            KeptReason.NOT_BACKED_UP_AS_NOW to 18, KeptReason.CHANGED_TODAY to 7, KeptReason.COPY_JUST_WRITTEN to 64, KeptReason.SHARES_A_COPY to 11,
+            KeptReason.NOT_BACKED_UP_AS_NOW to 18, KeptReason.CHANGED_TODAY to 7, KeptReason.SHARES_A_COPY to 11,
+            if (bucket) KeptReason.CHANGED_SINCE_BACKUP to 9 else KeptReason.COPY_JUST_WRITTEN to 64,
         ),
     ) = FreeUpOffer(dest, count, bytes, 0, 0, kept, backedUp)
 
@@ -63,7 +76,14 @@ internal class ScenarioEngine(val name: String) : FreeUpEngine {
         freed: Int = 0,
         freedBytes: Long = 0,
         moving: Int = 0,
-    ) = FreeUpSummary(dest, verified, verifiedBytes, if (verified > 0) checkedUntil else 0L, noMatch, backUpAgain, moving, inTrash, inTrashBytes, if (inTrash > 0) trashEnds else 0L, freed, freedBytes, 0)
+        copyGone: Int = 0,
+    ) = FreeUpSummary(
+        dest, verified, verifiedBytes, if (verified > 0) checkedUntil else 0L, noMatch, if (bucket) 0 else backUpAgain, moving, inTrash, inTrashBytes, if (inTrash > 0) trashEnds else 0L, freed, freedBytes, 0,
+        copyGone = copyGone, goneBatches = if (copyGone > 0) listOf("m1/gone") else emptyList(),
+    )
+
+    /** What a check kept: a drive's copies missing or different; a bucket's not the same file, or with no checksum yet. */
+    private val mismatch = if (bucket) mapOf(FreeUpWhy.COPY_DIFFERENT to 30, FreeUpWhy.NO_CHECKSUM to 12) else mapOf(FreeUpWhy.COPY_MISSING to 12, FreeUpWhy.COPY_DIFFERENT to 10)
 
     private val readyCounts = counts(verified = 9_790, verifiedBytes = 41_000_000_000L)
     private val refusalOf: FreeUpRefusal? = FreeUpRefusal.entries.firstOrNull { name == "blocked-" + it.name.lowercase().replace("_", "") }
@@ -71,8 +91,8 @@ internal class ScenarioEngine(val name: String) : FreeUpEngine {
         "ready", "moving", "ready-confirm", "result", "result-declined", "result-stopped", "result-couldnotask", "result-noanswer", "result-changed", "result-late", "result-rest", "result-locationlost", "result-putbackrest", "result-putbackgone", "result-threw", "result-threw-waiting", "result-noroom",
         "ready-android11", "ready-allowed",
         -> readyCounts
-        "ready-mismatch" -> counts(verified = 9_790, verifiedBytes = 41_000_000_000L, noMatch = mapOf(FreeUpWhy.COPY_MISSING to 12, FreeUpWhy.COPY_DIFFERENT to 10), backUpAgain = 22)
-        "ready-nomatch" -> counts(noMatch = mapOf(FreeUpWhy.COPY_MISSING to 12, FreeUpWhy.COPY_DIFFERENT to 10), backUpAgain = 22)
+        "ready-mismatch", "result-gone" -> counts(verified = 9_790, verifiedBytes = 41_000_000_000L, noMatch = mismatch, backUpAgain = 22)
+        "ready-nomatch" -> counts(noMatch = mismatch, backUpAgain = 22)
         "choose-intrash", "card-trash" -> counts(inTrash = 9_790, inTrashBytes = 41_000_000_000L)
         "choose-freed", "freed", "freed-two-drives", "card-offer-freed" -> counts(freed = 9_790, freedBytes = 41_000_000_000L)
         "host-ready" -> counts(verified = 9_790, verifiedBytes = 41_000_000_000L, freed = 12, freedBytes = 50_000_000L)
@@ -117,6 +137,7 @@ internal class ScenarioEngine(val name: String) : FreeUpEngine {
         name == "result-threw-waiting" -> "threwwaiting"
         name == "result-noroom" -> "noroom"
         name == "host-ready" -> "host"
+        name == "result-gone" -> "gone"
         else -> "done"
     }
 
@@ -145,7 +166,7 @@ internal class ScenarioEngine(val name: String) : FreeUpEngine {
         return summaryNow
     }
 
-    override suspend fun move(requests: TrashRequests, stop: () -> Boolean, progress: (MoveProgress) -> Unit): MoveResult {
+    override suspend fun move(requests: TrashRequests, counted: Set<Long>, stop: () -> Boolean, progress: (MoveProgress) -> Unit): MoveResult {
         progress(MoveProgress(2_000, 9_790))
         return when (moveMode) {
             "hang" -> awaitCancellation()
@@ -199,6 +220,11 @@ internal class ScenarioEngine(val name: String) : FreeUpEngine {
                 summaryNow = counts(inTrash = 9_786, inTrashBytes = 40_900_000_000L)
                 MoveResult(MoveEnd.DONE, moved = 9_696, movedBytes = 40_500_000_000L, trashEndsSec = trashEnds, landedEarlier = 90, notOffered = 4, batch = "m1")
             }
+            // A bucket's copy of one photo was erased on another device while the dialog was up: it is filed for its own Put them back.
+            "gone" -> {
+                summaryNow = counts(inTrash = 9_790, inTrashBytes = 41_000_000_000L, copyGone = 1)
+                MoveResult(MoveEnd.DONE, moved = 9_790, movedBytes = 41_000_000_000L, trashEndsSec = trashEnds, batch = "m1", copyGone = 1, goneBatch = "m1/gone")
+            }
             "changed" -> {
                 summaryNow = counts(inTrash = 9_770, inTrashBytes = 40_900_000_000L)
                 MoveResult(MoveEnd.DONE, moved = 9_770, movedBytes = 40_900_000_000L, trashEndsSec = trashEnds, changed = 18, alreadyInTrash = 2, putBack = 1, batch = "m1")
@@ -210,7 +236,16 @@ internal class ScenarioEngine(val name: String) : FreeUpEngine {
         }
     }
 
+    /** The screens' scenarios make no look: Look again says the bucket could not be looked at. */
+    override suspend fun lookAfterMoves(): LookAgain = LookAgain(refusal = FreeUpRefusal.BUCKET_OFFLINE)
+
+    override suspend fun putBackNotLooked(requests: TrashRequests): PutBackResult = PutBackResult(0, 0, 0)
+
     override suspend fun putBack(requests: TrashRequests, batch: String): PutBackResult {
+        if (batch == "m1/gone") {
+            summaryNow = counts(inTrash = 9_789, inTrashBytes = 40_990_000_000L)
+            return PutBackResult(1, 1, 0)
+        }
         // `result-putbackrest`: Android takes 200 at a time, so the rest are still in Trash and the result keeps its button.
         // `result-putbackgone`: some came back, some were already gone from Trash, some are still there (they add up to 9,790).
         if (name == "result-putbackgone") {
@@ -237,14 +272,15 @@ internal class ScenarioEngine(val name: String) : FreeUpEngine {
     override suspend fun recover(requests: TrashRequests?) = Unit
 
     private fun record(i: Int, state: FreeUpState, why: FreeUpWhy? = null, monthsAgo: Int = 0) = FreeUpRecord(
-        target = if (name == "freed-two-drives" && i % 3 == 0) "saf:content://harness-old" else "saf:harness", stamp = if (name == "freed-two-drives" && i % 3 == 0) "vol:old" else "vol:harness", mediaId = i.toLong(), key = "k$i", name = "IMG_20260${1 + (i % 9)}${10 + i % 18}_${1000 + i}.jpg", folder = "DCIM/Camera/",
+        target = if (name == "freed-two-drives" && i % 3 == 0) "saf:content://harness-old" else dest.target, stamp = if (name == "freed-two-drives" && i % 3 == 0) "vol:old" else dest.stamp, mediaId = i.toLong(), key = "k$i", name = "IMG_20260${1 + (i % 9)}${10 + i % 18}_${1000 + i}.jpg", folder = "DCIM/Camera/",
         mime = "image/jpeg", video = false, untyped = false, sizeBytes = 3_200_000L + i * 17_000L, modifiedMs = 1, generation = 1, sha256 = "00", destPath = "2026/${10 + i % 3}/IMG_${1000 + i}.jpg", favorite = false,
         takenMs = 1, group = "", state = state, why = why, freedAt = System.currentTimeMillis() - monthsAgo * 31L * 24 * 60 * 60 * 1000 - i * 3_600_000L,
         destName = if (name == "freed-two-drives" && i % 3 == 0) "Old memory card" else "",
+        readLevel = ReadLevel.WHOLE,
     )
 
     override suspend fun noMatches(): List<FreeUpRecord> =
-        (1..6).map { record(it, FreeUpState.NO_MATCH, if (it % 2 == 0) FreeUpWhy.COPY_MISSING else FreeUpWhy.COPY_DIFFERENT) }
+        (1..6).map { record(it, FreeUpState.NO_MATCH, mismatch.keys.toList()[it % 2]) }
 
     override suspend fun backUpAgain(): Int = 22
 

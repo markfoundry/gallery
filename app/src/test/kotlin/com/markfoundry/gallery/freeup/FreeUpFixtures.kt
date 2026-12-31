@@ -104,6 +104,12 @@ class FakeLibrary(private val clock: FakeClock = FakeClock()) : LocalPort {
         e.bytes = b
     }
 
+    /** A change to the row only (a favourite, a tag): a new generation, the bytes as they are. */
+    fun touch(id: Long) {
+        val e = entries.getValue(id)
+        e.row = e.row.copy(generation = e.row.generation + 1)
+    }
+
     fun trash(id: Long) {
         val e = entries[id] ?: return
         if (e.row.trashed) return
@@ -263,6 +269,10 @@ class FakeCopies(override val destination: FreeUpDestination = DEST) : CopyReade
     var listingFails = false
     var noSizes = false
     var goneAfterReads: Int? = null
+
+    /** How far every read says it went, and the parts it gives (a drive's is whole: these are a reader that says otherwise). */
+    var level = ReadLevel.WHOLE
+    var parts = emptyList<CopyPart>()
     val reads = mutableListOf<String>()
 
     override fun prepare() {
@@ -278,7 +288,7 @@ class FakeCopies(override val destination: FreeUpDestination = DEST) : CopyReade
         val b = files[destPath] ?: return CopyRead.Missing
         if (!noSizes && b.size.toLong() != expectedSize) return CopyRead.OtherSize(b.size.toLong())
         if (stop()) return CopyRead.Stopped
-        return CopyRead.Read(Fingerprint.of(ByteArrayInputStream(b)), destPath.substringAfterLast('/'))
+        return CopyRead.Read(Fingerprint.of(ByteArrayInputStream(b)), destPath.substringAfterLast('/'), level = level, parts = parts)
     }
 
     override fun look(copies: Map<String, Long>): Map<String, CopyLook> {
@@ -298,6 +308,87 @@ class FakeCopies(override val destination: FreeUpDestination = DEST) : CopyReade
     companion object {
         const val TREE = "content://com.android.externalstorage.documents/tree/1234-ABCD%3A"
         val DEST = FreeUpRules.destinationOf(BackupConfig(treeUri = TREE, destName = "Stick")).first!!
+    }
+}
+
+/**
+ * A bucket session over a map of object paths (`o/<id>`) to the bytes the bucket's entry was made of ([BucketSession]): [verify]
+ * answers [BucketRead.Whole] with their size and hash, or what [answers] says for a path; [lookAnswers] the same for [look].
+ * [etags]: the provider's tag of each object now (none: it gives none); a look given another tag for a path finds another copy.
+ * [metered] is the phone off an unmetered network. Counts every verify and look; never writes anything anywhere.
+ */
+class FakeBucketSession : BucketSession {
+    val copies = HashMap<String, ByteArray>()
+    val answers = HashMap<String, BucketRead>()
+    val lookAnswers = HashMap<String, CopyLook>()
+    var metered = false
+    var meteredAfterVerifies: Int? = null
+    var closed = false
+    val verifies = mutableListOf<String>()
+    val looks = mutableListOf<Map<String, Fingerprint>>()
+    val afterLooks = mutableListOf<Map<String, Fingerprint>>()
+    val lookAfterAnswers = HashMap<String, CopyLook>()
+    val etags = HashMap<String, String>()
+    val lookTags = mutableListOf<Map<String, String>>()
+    val afterLookTags = mutableListOf<Map<String, String>>()
+
+    /** Another tag given for [p] than the object's now. */
+    private fun rewritten(p: String, tags: Map<String, String>) = tags[p]?.let { it != etags[p] } == true
+
+    /** Runs once at the next look, before it answers: something that happens in the bucket meanwhile. */
+    var onLook: (() -> Unit)? = null
+
+    override fun verify(objectPath: String, size: Long, stop: () -> Boolean): BucketRead {
+        verifies += objectPath
+        meteredAfterVerifies?.let { if (verifies.size >= it) metered = true }
+        answers[objectPath]?.let { return it }
+        val b = copies[objectPath] ?: return BucketRead.Missing
+        if (b.size.toLong() != size) return BucketRead.OtherSize(b.size.toLong())
+        return BucketRead.Whole(Fingerprint.of(ByteArrayInputStream(b)), etags[objectPath].orEmpty(), ReadLevel.WHOLE)
+    }
+
+    override fun look(expected: Map<String, Fingerprint>, tags: Map<String, String>): Map<String, CopyLook> {
+        onLook?.let {
+            onLook = null
+            it()
+        }
+        looks += expected
+        lookTags += tags
+        return expected.mapValues { (p, want) ->
+            lookAnswers[p] ?: when {
+                copies[p] == null -> CopyLook.MISSING
+                Fingerprint.of(ByteArrayInputStream(copies.getValue(p))) != want || rewritten(p, tags) -> CopyLook.OTHER_SIZE
+                else -> CopyLook.THERE
+            }
+        }
+    }
+
+    /** As the real one: what each `HEAD` proves (gone, changed), whatever [lookAnswers] says of the list; nothing when it cannot be made. */
+    override fun lookAfter(expected: Map<String, Fingerprint>, tags: Map<String, String>): Map<String, CopyLook> {
+        afterLooks += expected
+        afterLookTags += tags
+        if (metered || closed) return expected.mapValues { CopyLook.NOT_CHECKED }
+        return expected.mapValues { (p, want) ->
+            lookAfterAnswers[p] ?: when {
+                copies[p] == null -> CopyLook.MISSING
+                Fingerprint.of(ByteArrayInputStream(copies.getValue(p))) != want || rewritten(p, tags) -> CopyLook.OTHER_SIZE
+                else -> CopyLook.THERE
+            }
+        }
+    }
+
+    override fun unmetered(): Boolean = !metered && !closed
+
+    override fun close() {
+        closed = true
+    }
+
+    companion object {
+        /** A bucket destination: the cloud target id, the repository's stamp, no tree and no volume. */
+        val DEST = FreeUpDestination(target = "cloud:s3.example.invalid/photos/", stamp = "repo:" + "ab".repeat(32), treeUri = "", name = "Holiday bucket", volumeId = "")
+
+        /** The object path a backup to a bucket records for [item] (any 64 lower-case hex characters will do here). */
+        fun pathOf(id: Long): String = "o/" + "%064x".format(id)
     }
 }
 

@@ -133,6 +133,8 @@ object CleanupOverview {
      */
     fun freeUpLine(status: String?, backup: BackupConfig?): String? = status ?: when {
         backup == null -> null
+        // A bucket has Free up space of its own: the card says nothing until it has numbers.
+        backup.isCloud -> null
         backup.treeUri == null -> NEEDS_DRIVE
         TreeIds.isPhoneStorage(backup.treeUri) -> NEEDS_DRIVE_NOT_PHONE
         else -> null

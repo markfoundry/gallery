@@ -80,7 +80,9 @@ fun FreedScreen(
     val read by produceState<ListRead?>(null, ui.summary.freed, ui.loaded) { if (ui.loaded) value = ListRead(controller.freed()) }
     val freed = read?.rows
     val couldNotRead = read != null && freed == null
-    val page = remember(freed, ui.summary.destination, ui.driveName) { FreedList.page(freed.orEmpty(), ui.summary.destination, ui.driveName) }
+    val page = remember(freed, ui.summary.destination, ui.summary.refusedBucket, ui.driveName) {
+        FreedList.page(freed.orEmpty(), ui.summary.destination, ui.driveName, refused = ui.summary.refusedBucket)
+    }
     val free by produceState<Long?>(null, ui.summary.freed) { value = withContext(Dispatchers.IO) { (phoneFree ?: ::freeBytes)() } }
     val scroll = TopAppBarDefaults.pinnedScrollBehavior()
     val list = freed
@@ -117,7 +119,7 @@ fun FreedScreen(
                         free?.let { Text(FreeUpText.phoneFree(it), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant) }
                     }
                 }
-                item(key = "drives") {
+                if (page.hasDrive) item(key = "drives") {
                     OutlinedButton(onClick = onOpenDrives, modifier = Modifier.fillMaxWidth().testTag(FreeUpAction.DRIVES.tag)) {
                         Text(dotCase(FreeUpText.actionLabel(FreeUpAction.DRIVES)))
                     }

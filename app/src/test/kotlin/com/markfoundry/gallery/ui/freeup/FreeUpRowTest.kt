@@ -27,8 +27,9 @@ class FreeUpRowTest {
     }
 
     @Test
-    fun itDoesNotWhenThereIsNoDriveOrTheDestinationIsABucket() {
+    fun itDoesNotWhenThereIsNoDestinationAndDoesForABucket() {
         assertFalse(shown(null))
-        assertFalse(FreeUpRow.shown(BackupConfig(cloudTarget = "cloud:bucket")))
+        // A bucket has Free up space of its own (sealed-bucket/spec/CLOUD_DELETE.md section 11): the row leads to it.
+        assertTrue(FreeUpRow.shown(BackupConfig(cloudTarget = "cloud:bucket")))
     }
 }

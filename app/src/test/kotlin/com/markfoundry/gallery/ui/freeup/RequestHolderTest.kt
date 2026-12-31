@@ -12,6 +12,7 @@ import com.markfoundry.gallery.freeup.FreeUpRunning
 import com.markfoundry.gallery.freeup.FreeUpState
 import com.markfoundry.gallery.freeup.MoveEnd
 import com.markfoundry.gallery.freeup.MoveResult
+import com.markfoundry.gallery.freeup.ReadLevel
 import com.markfoundry.gallery.freeup.storeIn
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
@@ -320,10 +321,11 @@ class RequestHolderTest {
                 dest.target, dest.stamp, id, item.relativePath + item.name, item.name, item.relativePath, item.mime, false, false,
                 row.sizeBytes, row.modifiedSec * 1000, row.generation, Fingerprint.of(bytes.inputStream()).sha256, path, false,
                 item.takenMs, "", FreeUpState.VERIFIED, verifiedAt = clock.t - 60_000, groupSize = 1,
+                readLevel = ReadLevel.WHOLE,
             )
         }
         store.put(records)
-        val mover = FreeUpMover(store, lib, copies, FreeUpRunning(), clock::now, pause = { clock.t += it; yield() })
+        val mover = FreeUpMover(store, lib, copies, FreeUpRunning(), clock::now, pause = { clock.t += it; yield() }, inFull = false)
         val start = clock.t
         val r = runBlocking { withTimeout(20_000) { mover.move(ForwardingRequests { NoRequests }, { false }) {} } }
         assertEquals(MoveEnd.COULD_NOT_ASK, r.end)

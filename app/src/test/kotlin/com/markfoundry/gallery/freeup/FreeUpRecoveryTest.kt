@@ -31,7 +31,12 @@ class FreeUpRecoveryTest {
     private val store by lazy { storeIn(tmp.root) }
     private val running = FreeUpRunning()
 
-    private fun recovery(startMs: Long = clock.t) = FreeUpRecovery(store, lib, running, startMs, clock::now)
+    /** No other Trash request of the app since any request of these tests: a late Allow can be told from another feature's trash. */
+    private val noneSince: () -> Long = { 0L }
+
+    /** [otherTrashAt]: when the app last sent another feature's Trash request; by default, as in the app's own default, just now. */
+    private fun recovery(startMs: Long = clock.t, otherTrashAt: () -> Long = { Long.MAX_VALUE }) =
+        FreeUpRecovery(store, lib, running, startMs, clock::now, otherTrashAt = otherTrashAt)
 
     /** The record a check makes of [id], in [state]: the bytes as they are in the fake library now. */
     private fun recordOf(id: Long, state: FreeUpState): FreeUpRecord {
@@ -42,6 +47,7 @@ class FreeUpRecoveryTest {
             e.row.sizeBytes, e.row.modifiedSec * 1000, e.row.generation, print.sha256, "2025/11/${e.item.name}", false, e.item.takenMs, "",
             state, verifiedAt = clock.t - 1000, batch = if (state == FreeUpState.MOVING) "m1/0" else "",
             sentAt = if (state == FreeUpState.CHECKING || state == FreeUpState.VERIFIED) 0 else clock.t - 500,
+            readLevel = ReadLevel.WHOLE,
         )
     }
 
@@ -90,7 +96,7 @@ class FreeUpRecoveryTest {
         store.put(recordOf(1, FreeUpState.MOVING))
         lib.edit(1) // edited while the dialog was up (or put back after it changed, the write of that lost)
         clock.t += com.markfoundry.gallery.convert.TrashWait.TIMEOUT_MS
-        val r = recovery(startMs = clock.t - com.markfoundry.gallery.convert.TrashWait.TIMEOUT_MS)
+        val r = recovery(startMs = clock.t - com.markfoundry.gallery.convert.TrashWait.TIMEOUT_MS, otherTrashAt = noneSince)
         assertEquals(1, r.recover(dest).changedSinceCheck)
         val after = store.get(dest.target, 1)!!
         assertEquals(FreeUpState.NO_MATCH, after.state) // not "checked": its old hash proves nothing now
@@ -98,7 +104,7 @@ class FreeUpRecoveryTest {
         assertTrue(after.askedOnce)
         // The dialog is answered after all: the changed photo in Trash is caught and put back, never left there.
         lib.trash(1)
-        assertEquals(1, recovery().recover(dest).changedWhileMoved)
+        assertEquals(1, recovery(otherTrashAt = noneSince).recover(dest).changedWhileMoved)
         assertTrue(store.get(dest.target, 1)!!.isChangedLeft)
     }
 
@@ -107,7 +113,7 @@ class FreeUpRecoveryTest {
         lib.add(1)
         store.put(recordOf(1, FreeUpState.MOVING))
         lib.trash(1) // Allow, after the process died
-        val out = recovery().recover(dest)
+        val out = recovery(otherTrashAt = noneSince).recover(dest)
         assertEquals(1, out.inTrash)
         val r = store.get(dest.target, 1)!!
         assertEquals(FreeUpState.IN_TRASH, r.state)
@@ -121,7 +127,7 @@ class FreeUpRecoveryTest {
         store.put(recordOf(1, FreeUpState.MOVING))
         lib.edit(1)
         lib.trash(1)
-        assertEquals(1, recovery().recover(dest).changedWhileMoved)
+        assertEquals(1, recovery(otherTrashAt = noneSince).recover(dest).changedWhileMoved)
         assertEquals(FreeUpState.LEFT, stateOf(1))
         assertEquals(FreeUpWhy.CHANGED_WHILE_MOVED, store.get(dest.target, 1)!!.why)
     }
@@ -135,7 +141,7 @@ class FreeUpRecoveryTest {
         lib.trash(1)
         lib.edit(2, sameSecond = false)
         lib.trash(2)
-        recovery().recover(dest)
+        recovery(otherTrashAt = noneSince).recover(dest)
         assertEquals(FreeUpState.IN_TRASH, stateOf(1))
         assertEquals(FreeUpState.LEFT, stateOf(2))
     }
@@ -232,7 +238,7 @@ class FreeUpRecoveryTest {
                 journal.writeBytes(full.copyOf(cut))
                 val s = storeIn(tmp.root)
                 val lines = ends.count { it <= cut }
-                FreeUpRecovery(s, lib, FreeUpRunning(), clock.t - 10 * 60_000, clock::now).recover(dest)
+                FreeUpRecovery(s, lib, FreeUpRunning(), clock.t - 10 * 60_000, clock::now, otherTrashAt = noneSince).recover(dest)
                 val state = s.get(dest.target, 1)?.state
                 val expected = when {
                     lines <= 1 -> null // a check that never ended: a candidate again
@@ -255,7 +261,7 @@ class FreeUpRecoveryTest {
         lib.add(1)
         store.put(revertedAfterAsking(1))
         lib.trash(1)
-        val out = recovery().recover(dest)
+        val out = recovery(otherTrashAt = noneSince).recover(dest)
         assertEquals(1, out.inTrash)
         assertEquals(FreeUpState.IN_TRASH, stateOf(1))
         assertEquals(listOf(1L to true), lib.opens) // its bytes were read again, in Trash
@@ -267,11 +273,11 @@ class FreeUpRecoveryTest {
         store.put(revertedAfterAsking(1))
         lib.edit(1)
         lib.trash(1)
-        assertEquals(1, recovery().recover(dest).changedWhileMoved)
+        assertEquals(1, recovery(otherTrashAt = noneSince).recover(dest).changedWhileMoved)
         assertEquals(FreeUpWhy.CHANGED_WHILE_MOVED, store.get(dest.target, 1)!!.why)
         // Restoring needs no drive: it works with the destination forgotten.
         val requests = FakeRequests(lib)
-        val back = runBlocking { FreeUpMover(store, lib, NoDrive, running, clock::now, pause = { clock.t += it }).putBackChanged(requests) }
+        val back = runBlocking { FreeUpMover(store, lib, NoDrive, running, clock::now, pause = { clock.t += it }, inFull = false, otherTrashAt = noneSince).putBackChanged(requests) }
         assertEquals(1, back)
         assertEquals(listOf(listOf(1L)), requests.restoreCalls)
         assertEquals(false, lib.trashed(1))
@@ -383,6 +389,114 @@ class FreeUpRecoveryTest {
     }
 
     @Test
+    fun aDialogAnsweredLongAfterItsRequestLandsTheCheckedBytesInTrashAsOursWithALookAfterToCome() {
+        val requests = FakeRequests(lib)
+        val bucket = FakeBucketSession.DEST
+        lib.add(1)
+        lib.add(2)
+        val sent = clock.t - FreeUpLimits.LATE_ALLOW_MS - 60_000
+        // One request's dialog stayed up past the wait; Allow is tapped now, eleven minutes after it, and no other Trash request of
+        // the app went out since (the last one was before it).
+        store.put(listOf(
+            recordOf(1, FreeUpState.MOVING).copy(target = bucket.target, stamp = bucket.stamp, sentAt = sent, firstSentAt = sent),
+            // The same request's other item, checked again once the wait was over (its answer was never seen).
+            recordOf(2, FreeUpState.VERIFIED).copy(target = bucket.target, stamp = bucket.stamp, batch = "m1/0", sentAt = sent, firstSentAt = sent),
+        ))
+        lib.trash(1)
+        lib.trash(2)
+        val out = recovery(startMs = clock.t - FreeUpLimits.LATE_ALLOW_MS - 120_000, otherTrashAt = { sent - 60_000 }).recover(bucket)
+        assertEquals(2, out.inTrash)
+        val all = store.all()
+        assertEquals(listOf(FreeUpState.IN_TRASH, FreeUpState.IN_TRASH), all.sortedBy { it.mediaId }.map { it.state })
+        // Its copy has had no look since it got there: the next session looks, and the screens say so until then.
+        assertEquals(listOf(1L, 2L), AfterMoveLook.pending(all).map { it.mediaId }.sorted())
+        assertEquals(2, FreeUpCounts.summary(all, bucket, clock.t, inFull = false).inTrash)
+        // Trash emptied for one: it is in Freed up, said as not looked at since.
+        lib.delete(2)
+        recovery().recover(bucket)
+        assertEquals(listOf(2L), FreeUpCounts.freed(store.all()).map { it.mediaId })
+        assertFalse(store.get(bucket.target, 2)!!.lookedAfter)
+        // Put them back takes the other out of Trash, by their move.
+        val back = runBlocking { FreeUpMover(store, lib, NoCopies(bucket), running, clock::now, pause = { clock.t += it }, inFull = false).putBack(requests, "m1") }
+        assertEquals(1, back.back)
+        assertEquals(false, lib.trashed(1))
+    }
+
+    @Test
+    fun aDenyThenTheVaultTrashingTheSameBytesWithinADayIsNeverClaimedNorRead() {
+        lib.add(1)
+        lib.add(2)
+        val vault = clock.t - 30 * 60_000
+        store.put(listOf(
+            // Declined an hour ago; the Vault's request went out half an hour ago and trashed the very bytes that were checked.
+            recordOf(1, FreeUpState.VERIFIED).copy(batch = "m1/0", sentAt = clock.t - 3_600_000),
+            // Asked twenty minutes ago, after the Vault's request, its dialog stayed up and is allowed now: the only one that can be ours.
+            recordOf(2, FreeUpState.VERIFIED).copy(batch = "m2/0", sentAt = clock.t - 20 * 60_000),
+        ))
+        lib.trash(1)
+        lib.trash(2)
+        val out = recovery(otherTrashAt = { vault }).recover(dest)
+        assertEquals(FreeUpState.LEFT to FreeUpWhy.ALREADY_IN_TRASH, store.get(dest.target, 1)!!.let { it.state to it.why })
+        assertEquals(FreeUpState.IN_TRASH, stateOf(2))
+        assertEquals(1, out.inTrash)
+        assertEquals(listOf(2L), lib.opens.map { it.first }.distinct()) // the Vault's was not even read
+    }
+
+    @Test
+    fun aVaultTrashSoonAfterADenyIsNotTakenAsTheRequestsAllowNorRead() {
+        lib.add(1)
+        store.put(recordOf(1, FreeUpState.VERIFIED).copy(batch = "m1/0", sentAt = clock.t - 3 * 60_000)) // declined three minutes ago
+        lib.trash(1) // the Vault's request a minute later trashed the very bytes that were checked, inside the late Allow's window
+        val out = recovery(otherTrashAt = { clock.t - 2 * 60_000 }).recover(dest)
+        assertEquals(0, out.inTrash)
+        assertEquals(FreeUpState.LEFT to FreeUpWhy.ALREADY_IN_TRASH, store.get(dest.target, 1)!!.let { it.state to it.why })
+        assertTrue(lib.opens.isEmpty())
+    }
+
+    @Test
+    fun aRowOnlyChangeAfterTheRequestDropsTheHashSoNoLaterTrashIsEverClaimed() {
+        lib.add(1)
+        store.put(recordOf(1, FreeUpState.MOVING).copy(sentAt = clock.t - 3 * 60_000, firstSentAt = clock.t - 3 * 60_000))
+        lib.touch(1) // made a favourite while the dialog was up (declined): the bytes are as checked, the row is not
+        recovery(startMs = clock.t - 10 * 60_000).recover(dest)
+        val changed = store.get(dest.target, 1)!!
+        assertEquals(FreeUpState.NO_MATCH to FreeUpWhy.PHOTO_CHANGED, changed.state to changed.why)
+        assertEquals("", changed.sha256) // its check proves nothing now
+        // Moved to Trash half an hour later by something else, with no other Trash request of the app since: still not ours.
+        clock.t += 30 * 60_000
+        lib.trash(1)
+        val out = recovery(otherTrashAt = { 0L }).recover(dest)
+        assertEquals(0, out.inTrash)
+        assertEquals(FreeUpState.LEFT to FreeUpWhy.ALREADY_IN_TRASH, store.get(dest.target, 1)!!.let { it.state to it.why })
+        assertTrue(lib.opens.isEmpty())
+    }
+
+    @Test
+    fun aTrashMoreThanADayAfterTheRequestIsNeverClaimedThoughItsBytesAreTheCheckedOnes() {
+        lib.add(1)
+        store.put(recordOf(1, FreeUpState.VERIFIED).copy(batch = "m1/0", sentAt = clock.t - FreeUpLimits.LATE_CLAIM_MS - 60_000))
+        lib.trash(1)
+        val out = recovery(otherTrashAt = { 0L }).recover(dest)
+        assertEquals(0, out.inTrash)
+        assertEquals(FreeUpState.LEFT to FreeUpWhy.ALREADY_IN_TRASH, store.get(dest.target, 1)!!.let { it.state to it.why })
+        assertTrue(lib.opens.isEmpty())
+    }
+
+    @Test
+    fun aLateAllowWhoseBytesCannotBeReadNowIsLeftAsItIs() {
+        lib.add(1)
+        val asked = recordOf(1, FreeUpState.VERIFIED).copy(batch = "m1/0", sentAt = clock.t - 3_600_000)
+        store.put(asked)
+        lib.trash(1)
+        lib.canReadOriginals = false // photo location access turned off: nothing is known of the bytes now
+        val out = recovery(otherTrashAt = { 0L }).recover(dest)
+        assertEquals(1, out.unread)
+        assertEquals(asked, store.get(dest.target, 1))
+        lib.canReadOriginals = true
+        assertEquals(1, recovery(otherTrashAt = { 0L }).recover(dest).inTrash)
+    }
+
+    @Test
     fun aChangedPhotoTakenOutByHandIsPutBackAndOneTrashedAgainIsNeverRestored() {
         val requests = FakeRequests(lib)
         for (id in 1L..2L) {
@@ -396,7 +510,7 @@ class FreeUpRecoveryTest {
         assertEquals(FreeUpState.PUT_BACK, stateOf(1))
         assertEquals(1, out.takenBack)
         assertEquals(FreeUpWhy.ALREADY_IN_TRASH, store.get(dest.target, 2)!!.why)
-        val mover = FreeUpMover(store, lib, NoDrive, running, clock::now, pause = { clock.t += it })
+        val mover = FreeUpMover(store, lib, NoDrive, running, clock::now, pause = { clock.t += it }, inFull = false)
         assertTrue(mover.changedInTrash().isEmpty())
         assertEquals(0, runBlocking { mover.putBackChanged(requests) })
         assertTrue(requests.restoreCalls.isEmpty())

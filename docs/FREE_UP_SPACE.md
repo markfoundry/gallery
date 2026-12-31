@@ -2,12 +2,13 @@
 
 Written 27 Dec 2026, branch `feat/freeup` (off `main` 8d8d5957). Free up space removes the phone's copy of a photo or video
 once a checked copy exists on the backup drive (a USB drive, a memory card or a folder the drive backup writes to). It is
-built for the **drive backup only**: nothing here reads a bucket, and the cloud part waits for the cloud branch (design 5.2).
+built for the drive backup first; since 30 Dec (branch `feat/free-up-bucket`) a bucket is a destination too: Free up space for the bucket (F1),
+section 14 here and sealed-bucket/spec/CLOUD_DELETE.md section 11.
 Paths are under `app/src/main/kotlin/com/markfoundry/gallery/` unless they start with `docs/` or `app/`.
 
 **Status.** The engine and the phone's side are in `freeup/`, with JVM unit tests on fakes, guard tests and a mutation pass
 (section 9). The screens are in `ui/freeup/` on branch `feat/freeup-ui` (section 13): the Free up space flow, Freed up, the
-Cleanup card, the Back up page row (for a drive backup only), the routes `freeup` and `freed` and the Settings search words. The
+Cleanup card, the Back up page row (for a drive backup, and since F1 a bucket: section 14), the routes `freeup` and `freed` and the Settings search words. The
 "Stop using" warnings are not built. Three unknowns were measured on the emulator (section 10). None of it has run against a real
 drive, a memory card or a Samsung phone (section 11). Round 2 (27 Dec, after the review: 1 P1, 8 P2, 12 P3) is in sections 2 to
 9 and listed with its interface changes in section 8.1; round 3 (27 Dec, after the second review: 1 P1, 6 P2 and P3s) likewise, its
@@ -53,11 +54,11 @@ read-only (`NOT_CONNECTED` otherwise, and when the list could not be read at all
 (`NOT_CONNECTED`, asked once, never listed). So `NOT_CONNECTED` comes after `BACKUP_RUNNING`. `offer` uses the same list
 without the last step and without `NOT_CONNECTED`, so the Choose numbers never wake the drive. A tree from ChromeOS's My files
 (or a drive plugged into a Chromebook) was not seen: refused as `UNKNOWN_STORAGE` if it is not Android's own provider, not
-verified (section 11). A backup to the cloud (after `feat/cloud-backup` merges: no tree, `hasDestination` true) is
-`CLOUD_DESTINATION` first of all ("Free up space works with a drive backup for now"), never `NO_DESTINATION`. A cloud
-Free up space, when one is built, must verify the object each row names (a `HEAD` of the exact length) whatever made the row: a
-row of a file the bucket held already names another file's object (CLOUD_BACKUP.md 13.14, DEDUP.md section 4). It should also
-compare the file's SHA-256 with the `h256` of that object's index entry, as this one compares bytes with the drive's copy. The tree shapes
+verified (section 11). A backup to a bucket (no tree, a cloud target) has its own rules (section 14): without the repository's
+stamp the phone reads for it, it is `CLOUD_DESTINATION` (a bucket whose saved settings or key cannot be used now), never
+`NO_DESTINATION`. As asked here before it was built, F1 verifies the object each row names (its head read now and a `HEAD` of the
+exact length) whatever made the row, since a row of a file the bucket held already names another file's object (CLOUD_BACKUP.md
+13.14, DEDUP.md section 4), and compares the file's SHA-256 with the `h256` of that object's live index entry. The tree shapes
 were read on the emulator (section 10, table 2). The backup's own `BackupConfig.folderOnThisPhone` does not know the `home`
 root either; Free up space refuses it on its own, and the backup side is left as it is (not this branch's file).
 
@@ -210,8 +211,35 @@ before the request is out (tested by reading the journal from the request itself
   bound and the second the start of the window (round 5; round 4 moved the lower bound to the second stamp and widened the
   slack to 30 s, which a slow card still beat). A first stamp of 0 (a record written before round 5) or after the second is not
   believed: the second alone counts. Then it runs the check after the move: same bytes is `IN_TRASH`, changed is `LEFT` /
-  `CHANGED_WHILE_MOVED`. A trash outside the window (a day later, by the user or the Vault) is `LEFT` / `ALREADY_IN_TRASH`:
-  something else's. A re-check writes a fresh record (`sentAt` 0) and a check expires after 24 hours (dropped), so an Allow of
+  `CHANGED_WHILE_MOVED`, but only when **no other Trash request of this app went out since the request** (`FreeUpRules.noOtherTrashSince`,
+  round 7): a Deny then the Vault a minute later trashes the very bytes inside the window. With one since, whose trash it is cannot be
+  told, and it is `LEFT` / `ALREADY_IN_TRASH`, never read. **A trash outside the window** (Android's dialog can stay up past the two-minute wait and be answered later
+  than 10 minutes) is taken as that request's late Allow only under the narrow rule (round 7, `FreeUpRules.mayBeLateAllow`, decided
+  before anything is read): a checked hash is kept; it went to Trash from just before the request to `FreeUpLimits.LATE_CLAIM_MS` (24
+  hours) after it; and no other Trash request of this app went out since the request (as in the window). Only then are its bytes there read whole
+  (`AfterMove.sameBytes`): the checked ones make it `IN_TRASH` with no look after yet (`lookedAfter` false, so a bucket's copy is looked
+  at by the next session), counted, in Put them back by its move, and freed when Trash empties; other bytes, bytes that change while
+  read, or an item Trash will not let be read are `LEFT` / `ALREADY_IN_TRASH`; nothing known now (photo location access off, the row gone
+  meanwhile) leaves the record as it is, as the window's own check does. Recovery and the gate (`landedEarlier`) use the same rule.
+  The other features' requests are one durable time (`InAppTrash`, `no_backup/freeup/trash-requests.json`, no ids, no names): every
+  `MediaActions.trash` (the Vault, JPG to HEIC, every delete) and `OriginalWrites.trashCopies` keep it on the IO thread before their writes
+  or dialog; Free up space's own requests (`MediaActions.trashForFreeUp`, through `freeUpRequests`) do not, so its own second batch never
+  rules out the first's late Allow. The time only goes forward (the later of the clock and the kept one); a damaged file or a write that
+  never finished claims nothing. With no time kept yet (a new install, or an update from a build that kept none, whose Vault may have
+  trashed something an hour ago) the first look keeps now and gives it, so nothing asked before this build ran is ever claimed; if that
+  write fails, nothing is. Why not the dialog's own answer: the launcher drops the result code when no
+  `MediaActions` holds it (`latest.value()` in `rememberMediaActions`), and a process killed with the dialog up gets no result at all, so
+  a Deny then a kill then the Vault is exactly what a result code misses. **Why the rule (coordinator decision, 31 Dec, the broad byte
+  claim of round 6 not accepted):** after a Deny the Vault trashes the very bytes that were checked; filed as ours, one tap of Put them
+  back would bring a vaulted photo back to the library in the clear. With the rule, a photo the user did allow, whose copy is checked,
+  can be missing from Freed up (bookkeeping only). **One case is more than bookkeeping, for the coordinator to weigh:** an Allow in the
+  window of a photo that changed after its check, with another in-app Trash request since, is `LEFT` / `ALREADY_IN_TRASH`, not
+  `CHANGED_WHILE_MOVED`, so it is not put back by itself: the changed photo (no checked copy) stays in Trash until the user takes it out
+  or Android empties it after 30 days. Putting it back instead would undo the Vault when the trash was the Vault's. A record whose row
+  changed after its request (`NO_MATCH` / `PHOTO_CHANGED`, in recovery as at the gate) keeps no hash, so nothing after it is ever claimed
+  by bytes. Known limits: another app's trash after a Deny leaves no time here, so the same bytes trashed by it within the window or
+  the day are still taken as ours; a clock set back between our request and another feature's can make that one look older; a phone
+  that cannot read Trash files a late Allow `LEFT`. A re-check writes a fresh record (`sentAt` 0) and a check expires after 24 hours (dropped), so an Allow of
   a request older than that belongs to no record: that photo in Trash is not Free up space's. A phone whose Trash keeps items
   for another length than 30 days gets no late Allow at all (its trashes fall outside the window): they stay, in Trash or not,
   and are never counted as freed.
@@ -433,7 +461,7 @@ Words the screens need:
   they are."; with `busy`: "Free up space is busy. Try again in a moment."
 - `IN_ANDROID_FOLDER`: "This backup folder is inside Android/ on the drive, which Android empties with the app it belongs to.
   Choose another folder for the backup."
-- `CLOUD_DESTINATION`: "Free up space works with a drive backup for now."
+- `CLOUD_DESTINATION`: "Your bucket cannot be used now. Open Back up to see why." (since F1; the bucket's own refusals are in section 14).
 - The Freed up list, a record with `destName` `""` (checked before round 3): "on the drive it was backed up to".
 
 ### 8.1 Interface changes in round 2 (off 950ca831)
@@ -613,7 +641,7 @@ cannot read and a batch read leaves out, as on the phone; a drive over `FakeDocu
 | one filter for the delete note (review 6 P3 7) | `FreeUpCountsTest.theNoteVouchesOnlyForRowsStillAsFreeUpSpaceLeftThem` (through `trashNote`); the service's use by `FreeUpGuardsTest.everyPermanentDeleteOfAnItemItMovedAsksWithWhenItsCopyWasChecked` only |
 | the viewer's Delete permanently | `TrashDeleteGuardTest.theViewersDeletePermanentlyTakesThePhotoOnlyWhileItIsStillInTheTrash` only (Compose wiring) |
 | a check held back by a waiting one (review 5 P3 11) | `FreeUpRulesTest.aCheckStartsOnlyUnderTheChoicesTheMoveWillUse` (`replacesCheck`); the wiring by `FreeUpGuardsTest.aCheckStartsOnlyWhenTheStoreKeepsItsChoices`, `aCheckThatFindsTheEngineHeldRunsAgainAndTheChoicesAreSavedOffTheMainThread` only |
-| 1, 2, 16 the cloud | not built here |
+| 1, 2, 16 the cloud | built by F1 (the bucket): its guards, tests and mutation table are in section 14 |
 
 Also: double start (`aSecondCheckWhileOneRunsDoesNothing`, `aSecondMoveWhileOneRunsAndAStoreThatCannotBeWrittenMoveNothing`,
 `recoveryWaitsForARunningJob`), the age floor and both dates (`theAgeIsNeverUnderSevenDays`,
@@ -890,11 +918,11 @@ Built: **Free up space** (route `freeup`: Choose, Checking, Ready, Moving and th
 failure state of design 2.4), **Freed up** (route `freed`), the **Cleanup card** (`FreeUpToolCard`, above the other tools in
 `OverviewScreen`), and the Settings search words (the existing "Free up space" entry, which opens Cleanup where the card is,
 now also matches backed up, backup, drive, remove and trash; no second entry with the same title) and, since round 5, a row on the
-Back up page (shown for a drive backup only, and since screens round 6 not for a folder on the phone itself or in Android's own
-folders either, where Free up space refuses: `FreeUpRow.shown`). Not built: the "Stop using" warnings. The Cleanup card's own status
+Back up page (shown for a drive backup, and since F1 for a bucket, and since screens round 6 not for a folder on the phone itself or in
+Android's own folders, where Free up space refuses: `FreeUpRow.shown`). Not built: the "Stop using" warnings. The Cleanup card's own status
 wins when it has one (checking, checked, in Trash, offer: `FreeUpText.cardStatus`); when it has none and the backup has no drive,
 `CleanupModel.freeUpLine` (added by fix/ux3, not in `ui/freeup/`) says where things stand: "Needs a drive backup first" for no
-destination or a bucket, "Needs a drive or card, not this phone" for a folder on the phone's own storage (`TreeIds.isPhoneStorage`),
+destination (since F1 a bucket has its own line or none), "Needs a drive or card, not this phone" for a folder on the phone's own storage (`TreeIds.isPhoneStorage`),
 and nothing while the backup is not read yet, rather than something that may be wrong a moment later.
 
 **Layers.** `FreeUpText` has every word. `FreeUpPages.of(ui)` is a pure function from what the engine says to the blocks of a
@@ -1756,3 +1784,398 @@ for the user's own no or Stop, and two harness scenarios that did not reach the 
 was read, not heard), a real drive, a card, a Samsung phone, Android 16, the paused line of a running check (the harness has no scan
 policy), and the card with a drive set up (in the real app there is none). (The Back up page said then that the app "never deletes anything
 from this phone"; round 5 fixed that wording and added the row, below.)
+
+## 14. Free up space for the bucket (F1, branch `feat/free-up-bucket`)
+
+Built 30 Dec 2026 off `main` 9ba97219 to sealed-bucket/spec/CLOUD_DELETE.md sections 11, 12.1 and 13.2, in Kotlin against today's version 1 cloud code,
+through the cloud package's facade: a later switch of that engine to Rust changes nothing here. It never writes to the bucket.
+
+**Where.** Utilities > Cleanup > Free up space (and the Back up page's row), the same screens and engine as for a drive. With a bucket as the
+destination the refusal page is replaced by the flow; `FreeUpUi.bucket` gives the screens the words of `BucketText` (13.2).
+
+**The pieces.**
+- The package's half, `backup/cloud/library/CopyCheck.kt` (`CopyCheck.of`, `CopyCheck.refusalOf`): one read-only session over
+  `Repository.checkReader` (no share writer in it) that opens on an unmetered network only, reads `repo.json` and `k`, then every index
+  segment fetched now (no cache); `verify` (guards 3 to 6, with guard 5's read-back of the content, `CopyReadBack`), `look` and `lookAfter`
+  (a `HEAD` of each object whatever the list says).
+- `freeup/BucketCopies.kt`, the only Free up space file that names any cloud code, the package's or the app's own (the restore's scheduler,
+  for `restoreRunning`; `BucketReadOnlyTest` holds that): the destination's stamp (`place`, from the saved secrets, no request), the probe for
+  `refusal()` (marker and `k`, no index), and sessions (`open`) behind `BucketSession`. `freeup/BucketCopyReader.kt` is the second
+  `CopyReader`; with `HashedLook` the mover's looks compare the hash too.
+- `FreeUpDestination` of a bucket: the cloud target id and `repo:<repository stamp>`, no tree, no volume (`FreeUpRules.destinationOf`).
+- Refusals, in 13.2's order (`FreeUpRules.bucketRefusalOf`): no consent (from the destination), photo access, photo locations, the Vault,
+  a backup or a restore running, an unmetered network (`BUCKET_OFFLINE`), then the bucket's answer (`BUCKET_WRONG_KEY`, `BUCKET_NEWER_FORMAT`,
+  `BUCKET_OTHER_BACKUP`, `BUCKET_REPOSITORY_DAMAGED`). Damage or a newer line in the list is found when the check's worker opens its session
+  (`BUCKET_LIST_DAMAGED`, kept on the page until Try again, as `NOT_CONNECTED` is).
+- Rules that differ from a drive's: no volume rules, no `COPY_JUST_WRITTEN` (a bucket's copy is not read back from the phone's memory), a
+  file whose row is of another size or time is `CHANGED_SINCE_BACKUP`, an entry without a checksum is `NO_CHECKSUM`, "Back up again" is
+  not offered, and the Trash screen's permanent delete note does not look at the bucket: it says "They were verified against their
+  copies in your bucket on <date>. Your bucket is not looked at for this." (`FreeUpTrashNote.bucket`, never "Looking at" or "not
+  connected").
+- The move: a session of its own; before each batch the new segments and a `HEAD` of each object with the checked size and hash; the
+  same look again right before Android is asked (after the photos' second read), where the 24 hours of the check are checked again too:
+  a photo whose check is older by then is not sent and is counted apart ("2 were checked more than a day before Android was asked, so
+  they were not moved. Check them again."), while the others still go, each looked at and its hash compared. A read of the new segments
+  that fails part way keeps nothing of it (a segment counts as read only once every new one is fetched and merged), and a request for
+  the list that failed spoils the session: no later look of it vouches for a copy (`look` says "not checked" for each; `lookAfter` says
+  it for one whose `HEAD` finds the right length, and still says missing or another size when its `HEAD` finds that), so no batch moves
+  against a list it may not have read whole (a gate that refused before asking spoils nothing: the next read asks again). After each batch (and before the first) `AfterMoveLook`: a `HEAD` of every photo of the bucket in Trash with no look since it
+  got there (`FreeUpRecord.lookedAfter`: the batch's own, a late Allow's, one a kill left), whatever the list says. One whose copy is gone
+  or changed is filed under its own move's `<move>/gone` (`FreeUpMover.goneBatchOf`). The journal counts them (`FreeUpSummary.copyGone`,
+  whatever the backup goes to now), so "Put them back" for exactly those (`FreeUpAction.PUT_BACK_GONE`) is offered on every page, after a
+  restart and after a switch of the backup too, and no page invites emptying Trash while they stand. The Cleanup card says so too ("2
+  photos in Trash are no longer in your bucket. Open to put them back."), and a put back's line for a deleted one says its only copy is "in
+  your bucket, as last verified".
+- A look after the move that cannot be made (no unmetered network) is never silent: those photos stay pending (`FreeUpSummary.notLookedAfter`),
+  the Done page and the others say "3 photos in Trash could not be looked at in your bucket after their move, so whether their copies are
+  still there is not known. Look again on Wi-Fi, or put them back on this phone.", with no invitation to delete, a "Look again" button
+  (`FreeUpAction.LOOK_AGAIN`: `AfterMoveLook.again` over a session of its own, so it works with nothing left to check) and a "Put them
+  back" for exactly those (`FreeUpAction.PUT_BACK_UNLOOKED`, `FreeUpMover.putBackNotLooked`, whatever their batch). Its answer never
+  vouches for one it could not look at ("1 is no longer in your bucket. 2 are in your bucket. 3 could still not be looked at. Look again
+  later, on Wi-Fi."); those of a bucket or key the backup no longer uses are said to be so, with Put them back. When no look could be
+  made it says why (`LookAgain`): busy ("Free up space is busy with your bucket. Look again when it has finished."), no room, no Wi-Fi,
+  the bucket not reached, and for an answer no later look changes (the list damaged, a newer format, the repository damaged, no consent,
+  another key or backup) the bucket's own words and "Whether their copies are still there cannot be told now: put them back to keep
+  them on this phone.". The next check's session (`FreeUpWorker`, under the engine's hold) looks at them too, and so does a later move
+  that has something to move. The Trash confirm says it ("Its copy could not be looked at in your bucket after
+  the move."), with a drive's photos too, and Freed up says "They were verified in your bucket on <date>. The copy of 1 of them could not
+  be looked at after its move." instead of "They are in your bucket".
+- A bucket, or a key, the backup no longer uses (another bucket, the same one under another key, a drive now, none): Freed up names it
+  "In the bucket they were backed up to", says "They were verified in the bucket they were backed up to on <date>. Your backup no longer
+  uses that bucket or key, so this phone cannot look at them." and "A photo already emptied from Trash is only in that bucket, under the
+  key it was backed up with: this phone cannot restore it now." (no Cloud library); the Trash confirm says "in the bucket they were backed
+  up to" and "Your backup no longer uses that bucket or key, so it is not looked at." (`FreeUpTrashNote.elsewhere`: target and stamp).
+  One rule says which photos those are (`FreeUpCounts.elsewhere`), for Look again, the summary, the Trash confirm and Freed up alike.
+- The backup's own bucket when the phone cannot use it now (consent off, the saved key, a newer format, a folder or endpoint it cannot
+  use: `FreeUpRules.refusedOf` gives a `RefusedBucket`, its target and why) is still "your bucket", never one the backup no longer
+  uses. A photo under another key of it counts as its own: no key can be told while it cannot be used. Look again says why in the
+  backup's own words for it (for the consent: "Cloud backup is not allowed. ... Allow this bucket in Back up photos, then back up
+  again.") and "Whether their copies are still there cannot be told now: put them back to keep them on this phone."; the Trash
+  confirm says "They were verified against their copies in your bucket on <date>." and "Your bucket cannot be used now: cloud backup
+  is not allowed. Allow this bucket in Back up photos." (for any other reason "Your bucket cannot be used now. Open Back up to see
+  why."); Freed up shows them first, under "In your bucket", with "They were verified in your bucket on <date>.", the same line, and
+  "A photo already emptied from Trash comes back from the Cloud library once your bucket can be used again, if your backup still uses the key
+  it was backed up under: pick it and use Restore." (the key cannot be read while the bucket is refused, so a photo moved under an older key
+  of the same bucket counts as the bucket's and is told that condition)
+- Photos in Trash of a bucket or key the backup no longer uses (`FreeUpSummary.goneElsewhere` and `notLookedElsewhere`,
+  `FreeUpTrashNote.goneElsewhere` and `notLookedElsewhere`) are never said to be in "your bucket", whatever the backup goes to now: the
+  card says "1 photo in Trash is no longer in the bucket it was backed up to. Open to put it back." (for a drive's backup too), the
+  pages "... are no longer in the bucket they were backed up to as they were checked, ...", the Trash confirm "1 of these has no copy
+  in the bucket it was backed up to: ..." and, among a drive's photos, "1 of them could not be looked at in that bucket after the
+  move.". With some of them among the backup's own the line says "the bucket they were backed up to", which is true of both. When
+  every photo not looked at is of such a bucket no look from here can help: the page says "3 photos in Trash could not be looked at in
+  the bucket they were backed up to after their move, and your backup no longer uses that bucket or key, so whether their copies are
+  still there cannot be told from here. Put them back on this phone." and the card "... Open to put them back." (the Look again button
+  stays, and says the same).
+- Off the move's result the gone note has no list to point at: "1 photo in Trash is no longer in your bucket as it was checked, ...".
+  A bucket's gone photo among a drive's in a delete no longer keeps the drive's copies from being looked at.
+- The Trash screen's permanent delete confirm never vouches for a photo whose copy was not found after its move: "1 of these has no copy in
+  your bucket: it was not found there after Free up space moved it here. Deleting it is permanent, and nothing can bring it back." Freed
+  up lists such photos apart ("Not in your bucket": "They cannot be restored from your bucket or from this phone."), never as in the bucket.
+- **The read-back (round 5, 31 Dec).** The check proved structure, not bytes: a `HEAD` of the right length, the first 2,088 bytes and the
+  index's own hash. Now `CopyCheck.verify` reads the copy back from the bucket (the restore's windowed reader, `CloudChunks.window`, every
+  answer a `206` of exactly the range, every chunk opened with its own counter and tag): an object of up to 32 MiB of content whole, and the
+  SHA-256 of its plain bytes must be the entry's, which `FreeUpChecker` then compares with the file's own hash read fresh on the phone (the
+  drive's rule of section 2: the bytes read back equal the phone's bytes). A bigger object (a video) is spot-checked: its first and its last
+  chunk opened (the last carries counter `n - 1` and the last flag, so the object is whole, of one write, under this key), unless the new
+  Choose switch "Check videos in full" (off by default; `FreeUpOptions.checkVideosInFull`, kept with the choices, a choice saved before it
+  reads as off) has it read whole too. A tag that does not pass, other bytes, a short or other answer, or leaving the unmetered network
+  keeps the photo (`NotSame` or `NotChecked`); nothing is trashed on doubt. Unmetered only, as the whole check is. Stop, and leaving the
+  unmetered network, are asked before each window of 8 MiB of a read-back: either ends the check there (`STOPPED`, `DESTINATION_GONE`),
+  never files the photo as "Could not be checked". The rule is by size, so an image over 32 MiB (a RAW, a panorama) is spot-checked too, and
+  the words say "item". The words, for sign-off:
+  - Choose, under Check with your bucket: "The check will download about 1.2 GB from your bucket to read the copies back." (said before
+    the check, never as progress; `CopyReadBack.bytesFor` of each item not checked as far as the choices ask) and, when some are
+    spot-checked, "3 items over <32 MiB in the app's size words> are spot-checked: their first and last parts are read back. Turn on Check
+    videos in full to read them whole." Then: "Uses Wi-Fi only, never mobile data. If Wi-Fi drops while a copy is read back, the check
+    stops and that copy is not counted as checked. Nothing is removed in this step."
+  - The switch: "Check videos in full", "Off: an item over <32 MiB> (a video, mostly) is spot-checked by its first and last parts. On: all
+    of it is read back."
+  - The move's confirm, from the records of what moves (`FreeUpSummary.verifiedSpot`), never one phrase for all: "Each one was read back
+    from your bucket in full and matched this phone's file." when none was spot-checked; else "2 were read back from your bucket in full
+    and matched this phone's file. 1 item over <32 MiB> was spot-checked: its first and last parts were read back and matched this phone's
+    file there, and the checksum your backup recorded matched the whole file. Its middle was not read." Then "Your bucket is looked at
+    again just before and after each batch."
+  - After a check that left long reads for the foreground: "2 items over <32 MiB> were not read in full yet: a read that long runs only
+    while the check shows its notification, until it ends. Check again with this screen open." (the same words whether Android refused the
+    foreground or the cap of runs was reached: `runAttemptCount` counts every retry of the work, the pacer's and a backup's too)
+- **How far each copy was read (round 6, from the Opus review of rounds 4 and 5).** Turning on Check videos in full did nothing for items
+  already checked: the check, the offer and the move took any record of the last 24 hours, and the record did not say whether its copy
+  was read whole. Now `FreeUpRecord.readLevel` (`WHOLE`, `SPOT`, `NONE`; kept as `readLevel`) is written by every check (a drive's copy is
+  always `WHOLE`; a bucket's from `CopyCheck.readBackOf`), and `FreeUpRules.isValid(..., inFull)` takes a `SPOT` record only while the
+  switch is off, in the checker (so it reads it again, whole), the offer (counted as not checked, its full download in the line), the
+  summary (the Move button) and the move (both looks) alike. **A record kept by a build before this reads as `NONE` and is never a check:
+  it is checked again, not trusted** (recovery drops such a `VERIFIED` record; its photo is a candidate again). Move to cloud shares
+  `isValid`: its check opens with `inFull` false and writes `SPOT` records, which F1 with the switch on does not take.
+- **The spot check compares bytes too.** The read-back of a spot-checked copy kept nothing of its first and last chunks, and what matched
+  the phone's file was the checksum the backup recorded. Now `CopyCheck.readBackOf` gives each part's content offset, length and the
+  SHA-256 of its plain bytes, and `FreeUpChecker` reads the phone's file at the same offsets (a second read of two chunks, inside the
+  row's bracket): other bytes there are `COPY_DIFFERENT`, a file that cannot be read `PHOTO_NOT_READ`. The middle is still not read; the
+  words say so.
+- **A long read in the background.** With the switch on, a whole read of an item over 32 MiB (1.8 GB at 3 MB/s is ten minutes) can
+  outlast plain background work, and a restart reads it from its first byte. Such items are checked after the others, only while the
+  check runs in the foreground (`setForeground` allowed), and not after `FreeUpLimits.LONG_READ_TRIES` (3) runs of the same check
+  (`FreeUpRules.longReadsNow` and `retryForLongReads`, round 7, with a test of their own; a retry for a busy engine counts as a run); those
+  left are counted (`CheckResult.waitingLong`, the work's `waitingLong`, `FreeUpCheckState.waitingLong`) and said after the check, and
+  their records are not touched (they stay to be checked). A read is not resumed inside an item.
+- Owner decisions for the read-back, taken 31 Dec ("recommended answers are fine"): **no mobile data ask** (Wi-Fi only stays; the Choose
+  note says so, and that a drop during a read-back stops the check with that copy not counted as checked); **progress per item** only (a
+  long full read of a video shows no movement until it ends); and instead of a second download per batch, **the `ETag` compare** (round 6):
+  `CopyCheck.verify` keeps the provider's `ETag` of the bytes it read back (every answer of one read-back must give the same one, else the
+  copy is not checked; `CopyCheck.tagOf`), the checker writes it on the record (`FreeUpRecord.copyTag`, kept in the list as `copyTag`), and
+  every `HEAD` of the move, before each batch, right before Android is asked and after it, compares it (`HashedLook`'s `tags`,
+  `CopyCheck.look`/`lookAfter`): another one keeps the photo (`COPY_DIFFERENT`), so a copy written again between the check and the Trash
+  request with other bytes of the same length never lets its photo go. A provider that gives no `ETag` on reads, and a record from before
+  tags were kept, fall back to the length and the list (as before; `BucketEndToEndTest.withAProviderThatGivesNoTag...`); a tag kept and a
+  `HEAD` with none is not checked. Assumption, not verified on B2: the same `ETag` on a ranged `GET` and a `HEAD`; a provider that differs
+  fails closed: every copy reads as changed at the move's first look, every photo stays, and the lines say "1 stays on this phone: at
+  the last look, its copy in your bucket was gone or had changed since it was checked." (round 7: these lines, the gone-after-move,
+  card and Look again lines no longer say a copy of another length or tag has "no copy there"; it may still be in the bucket). To verify
+  on B2: compare a `HEAD`'s `ETag` with a ranged `GET`'s of one object (`b2-check` does not do it yet).
+- Still open: the switch's name, since the rule is by size (rename it "Check large items in full", or always read images whole).
+- **For Move to cloud (`feat/move-to-cloud`), at its next merge of this branch** (round 7: it will not compile until it chooses).
+  - How far a copy is read has no default any more: `BucketCopies.open(app, dest, wanted, inFull)`, `FreeUpChecker(..., inFull)`,
+    `FreeUpMover(..., inFull)`, `FreeUpRules.isValid(..., inFull)` and `batches(..., inFull)`, `FreeUpCounts.summary(..., inFull)`, and
+    `CopyRead.Read.level` / `BucketRead.Whole.level` must be passed. `SelectedMover` must pass one `inFull` to its open, checker and
+    mover, and say what it read (`BucketText.spotChecked`, `BucketText.readBackLine` with `FreeUpSummary.verifiedSpot`).
+    `FreeUpRecord.readLevel` defaults to `NONE`, which is never a check: a record B builds (and `FreeUpUiFixtures`) must say `WHOLE` or
+    `SPOT`, from the read (`BucketRead.Whole.level`, and `copyTag` from `.tag`). In this branch only `FreeUpChecker` sets them.
+  - `FreeUpEngine.move(requests, counted, stop, progress)`: the ids the confirm counted (`FreeUpSummary.verifiedIds`, its new last field);
+    fakes of the engine take it. `FreeUpMover` has `counted` (null: no limit) and `otherTrashAt` (by default "just now", so nothing in
+    Trash after the late Allow's window is ever claimed); `MoveResult.notCounted` is its new last field; `FreeUpGate.release` takes
+    `otherTrashAt`; `AfterMove.sameBytes` answers `Boolean?` (null: unknown, leave the record).
+  - A late Allow outside the 10-minute window is claimed only within a day, with no other Trash request of the app since, by its bytes
+    (above). A Move to cloud request that should not rule out F1's late Allow must go through `freeUpRequests` (`trashForFreeUp`), never
+    `MediaActions.trash`, which keeps the time; B's mover gets the rule only if it passes `otherTrashAt = { InAppTrash.lastAt(app) }`
+    (with the default, its gate files every earlier request's item found in Trash `LEFT`, in the 10-minute window too).
+    So `SelectedMover.strays` (`LEFT` / `ALREADY_IN_TRASH` and asked) still sees real late Allows the rule declines: it cannot be narrowed.
+  - A read-back cut by Stop or a lost Wi-Fi ends the check `STOPPED` or `DESTINATION_GONE` part way through an item, never
+    `COPY_NOT_CHECKED`: its result handling must cover both. `BucketCopy.Whole.sha256` is the hash of the bytes read back (lower-case)
+    when read whole. `BucketSession.look`/`lookAfter` and `HashedLook.lookHashed`/`lookHashedAfter` take a `tags` map (default empty).
+- Tests that only scan source text, not behaviour (each names what it holds; none is the only test of a rule's logic):
+  `FreeUpGuardsTest.theChecksSessionReadsEveryCopyBackAsTheChoicesSay`, `FreeUpGuardsTest.theServiceGivesTheBackupsBucket...`,
+  `FreeUpUiGuardTest.freedUpAndTheCard...`, `FreeUpGuardsTest.everyTrashOfTheAppButFreeUpSpacesOwnKeepsItsTime` (round 7: the requests
+  need Android; the kept time's own rules are `InAppTrashTest`, the engine's mark `ActionEngineTest.aTrashsMarkRuns...`), and
+  `FreeUpGuardsTest.theMoveRunsTheRulesAgainWithTheChoicesOfTheCheck`, which since round 7 holds only the service's wiring: what the move
+  plan and the summary take from the kept choices is behaviour (`FreeUpRulesTest.aMovesPlanIs...`, `FreeUpCountsTest.theStoresSummary...`),
+  and with the defaults gone the compiler makes every caller pass `inFull`.
+- For the owner: round 5 (362a555c) changed prose in `sealed-bucket/spec/FORMAT.md` (lines 397 and 398, where Free up space reads an object
+  back; no later round touched it), and rounds 5 to 7 prose in `CLOUD_DELETE.md` (sections 11, 12.1, 13.2 and guard 6); no byte of the
+  format changed. Is the format freeze meant to cover prose too?
+- Known clashes with the library-integrity branch (R2), **merged and live on this branch since 9253e9da** (main b4680c61), left as they are
+  (owner decision): that branch reports no damage once every object has
+  an entry, but `CopyCheck.open` still refuses `LIST_DAMAGED` on any gap in the segment numbers (it fails safe: Free up space pauses); and
+  an entry rebuilt from an object's own block that gets a hash by a read-back still answers `NoHash` (`entry.rebuilt || hash == null` in
+  `verify`), so such photos stay on the phone.
+- Words that are not 13.2's (13.2 has none for them): "Not found in your bucket" (a kept file the ledger counts as backed up whose copy is not
+  there; never "Not backed up yet"), the gone and not-looked-at lines above, Look again and its answers (each reason), the not-looked
+  Put them back, Freed up's "were verified" line and its lines for a bucket or key the backup no longer uses, the Trash confirm's
+  "the bucket they were backed up to", the expired line, "nothing more was moved" when a move ends after some batches, and the lines
+  for the backup's bucket that cannot be used now.
+
+**Tests.** `CopyCheckTest` (sealed-bucket/kotlin/transport-jdk, 56), `BucketCopyReaderTest`, `BucketRulesTest`, `BucketMoverTest`, `BucketEndToEndTest` (the real
+session over a fake bucket on loopback, the real checker and mover over the fake library; the bucket sees GET and HEAD only),
+`BucketReadOnlyTest` (no call in Free up space can put, delete, erase, upload or tombstone, or reach the backup's target, a setup, links or a
+writer; the check's session is `checkReader`'s), `BucketPagesTest`, `BucketControllerTest`, and in `FreeUpCountsTest` and `FreeUpStoreTest` the
+gone and not-looked-at counts (a drive's record from before is never one to look at).
+
+**Mutation check** (one plant at a time, run against its tests, then the file written back as it was and its hash compared):
+
+| Guard (12.1) | Plant | Caught by |
+|---|---|---|
+| 1 | a check older than 24 hours is valid | `BucketMoverTest.guard1_...` |
+| 1 | a session of another target or stamp is used | `BucketEndToEndTest.guard1_...` |
+| 1 | no check that the bucket is still current at each batch | `BucketMoverTest.guard1_...` |
+| 2 | a ledger row of another size or time counts | `BucketRulesTest.aFileChangedSinceItsBackup...` |
+| 2 | a generation change during the read is ignored | `BucketCopyReaderTest.guard2...` |
+| 3 | the hash is not compared | `BucketCopyReaderTest.guard3...`, `BucketEndToEndTest` |
+| 3 | a rebuilt entry is accepted | `CopyCheckTest.aRebuiltEntryKeepsThePhotoEvenWithAHash` |
+| 4 | a damaged list is accepted | `CopyCheckTest` (bad line, gap, newer line, endless listing, unreadable segment), `BucketEndToEndTest.guard4_...` |
+| 4 | a marker of a newer format is accepted | `CopyCheckTest.aMarkerOfANewerFormatRefuses` |
+| 5 | no head read | `CopyCheckTest` (block of another id or key, a range answered whole, another length, ...) |
+| 6 | an id in the lost list is accepted | `CopyCheckTest.anObjectTheLastBackupCheckFoundMissingKeepsThePhoto` |
+| 6 | no look before a batch | `BucketMoverTest.guard6_...`, `BucketEndToEndTest` |
+| 6 | no look after a batch | `BucketMoverTest`, `BucketEndToEndTest` |
+| 6 | no `HEAD` in a look | `CopyCheckTest.aLookHeadsEachObjectWithItsExactLength` |
+| 7 | batches over 200 | `BucketMoverTest.guard7_...` |
+
+The review round of 30 Dec (each fix with a test that fails without it; plants in `tmp/progress.md`, each restored by editing and its hash compared):
+
+| Finding | Plant | Caught by |
+|---|---|---|
+| 1 | gone photos counted as vouched in the Trash confirm | `FreeUpCountsTest.aTrashNoteNeverVouchesFor...` |
+| 1 | gone photos in Freed up's "In your bucket" | `BucketPagesTest.freedUpSaysTheyAreInTheBucket...` |
+| 2 | `lookAfter` silent once the list is spoiled | `CopyCheckTest.theLookAfterAMoveHeadsEveryObject...` |
+| 2 | no page word for a look that could not be made | `BucketPagesTest.aLookAfterTheMoveThatCouldNotBeMade...` |
+| 3 | only the move's own landings looked at | `BucketMoverTest.guard6_photosThatReachedTrashOutsideTheirBatch...`, `guard6_aLookAfterTheMoveThatCannotBeMade...` |
+| 3 | the MOVING write keeps an old `lookedAfter` | `BucketMoverTest.guard6_aPhotoMovedAgainHasNoLookAfter...` |
+| 4 | no look right before the dialog | `BucketMoverTest.guard6_aCopyGoneOrALostNetworkRightBeforeTheDialog...` |
+| 4 | the 24 hours checked once per move | `BucketMoverTest.guard1_aMoveThatCrossesTheTwentyFourHours...` |
+| 5 | "nothing was moved" after batches moved | `BucketPagesTest.aMoveThatEndsAfterSomeBatches...` |
+| 5 | the gone note only with a bucket destination | `BucketPagesTest.oneGoneAfterTheMove...` |
+| 5 | `COPY_MISSING` says "Not backed up yet" | `BucketPagesTest.theKeptReasonsAtChooseAreThoseOf13_2` |
+| 5 | no gone count with no destination | `BucketMoverTest`, `FreeUpStoreTest` |
+| 6 | the check's session given a share writer | `BucketReadOnlyTest.theChecksSessionIsTheOneWithNoWriter` |
+| 6 | a second Free up file names the app's cloud code | `BucketReadOnlyTest.theCloudPackageIsImportedByOneFreeUpFileOnly` |
+| 2 | no Look again on the not-looked note | `BucketPagesTest.aLookAfterTheMoveThatCouldNotBeMade...` |
+| 2 | Look again does nothing | `BucketControllerTest.lookAgainLooksAtThePhotosNotLookedAt...` |
+| 2 | Look again ignores the key, or does not count the photos it cannot look at | `BucketMoverTest.guard6_lookAgainLooksAtThisBucketsOwn...` |
+| 2 | Look again's answer vouches with none found | `BucketPagesTest.lookAgainSaysWhatItFound...` |
+| 2 | Freed up says "They are in your bucket" with some not looked at | `BucketPagesTest.freedUpSaysTheyAreInTheBucket...` |
+| 2 | the mixed Trash confirm leaves out the not-looked line | `FreeUpCountsTest.aBucketsTrashNoteSaysWhenItsCopiesWereVerified...` |
+| 2 | Put them back keeps Look again's line, or Look again runs during a check | `FreeUpControllerTest.putThemBackAfterLookAgainDropsTheLookLine...` |
+
+Round 3 (30 Dec, the review of f9bd3fa9):
+
+| Finding | Plant | Caught by |
+|---|---|---|
+| P1 (guard 4) | a segment marked read before it is fetched and merged | `CopyCheckTest.aSegmentReadJustBeforeTheWiFiWentIsReadAgainWhenItIsBack` |
+| P1 (guard 4) | a failed request for the list does not spoil the check | `CopyCheckTest.aReadOfTheListThatFailedSpoilsTheRestOfTheCheck...` |
+| P1 (guard 4) | both | the two above, `CopyCheckTest.aNewSegmentWhoseReadFailedDuringALook...`, `BucketEndToEndTest.guard4_aReadOfTheListThatFailsDuringOneBatch...` |
+| P2 dead end | Look again drops the reason | `BucketMoverTest.guard6_lookAgainLooksAtThisBucketsOwn...` |
+| P2 dead end | a damaged list, or busy, said as the Wi-Fi | `BucketPagesTest.lookAgainThatCouldNotLookSaysTheRealReason...`, `BucketControllerTest.lookAgainRefusedForGood...` |
+| P2 dead end | no Put them back on the not-looked note, or it does nothing | `BucketPagesTest.aLookAfterTheMoveThatCouldNotBeMade...`, `BucketControllerTest.lookAgainRefusedForGood...` |
+| P2 dead end | Put them back takes the whole batch | `BucketMoverTest.putThemBackForTheNotLookedTakesExactlyThose...` |
+| P2 words | Freed up calls an old bucket or key "your bucket" | `BucketPagesTest.freedUpSaysTheyAreInTheBucket...` |
+| P2 words | the confirm compares the target only, or says "your bucket" | `FreeUpCountsTest.aBucketsTrashNoteForABucketOrKey...` |
+| P3 | a gone bucket photo keeps the drive from being looked at | `FreeUpCountsTest.aGoneBucketPhotoAmongADrives...` |
+| P3 | "of these" with no list | `BucketPagesTest.oneGoneAfterTheMove...` |
+
+Round 4 (31 Dec, the review of cbd8c4e2):
+
+| Finding | Plant | Caught by |
+|---|---|---|
+| P2-1 | the backup's bucket that cannot be used now is not named (`refusedOf` gives none) | `BucketRulesTest.theBackupsOwnBucketThatCannotBeUsedNow...` |
+| P2-1 | `FreeUpCounts.elsewhere` ignores that bucket | `BucketMoverTest.guard6_lookAgainForTheBackupsOwnBucket...`, `FreeUpCountsTest.aBucketsTrashNoteForTheBackupsBucket...`, `FreeUpCountsTest.theSummaryCounts...`, `BucketPagesTest.freedUpForTheBackupsBucket...` |
+| P2-1 | Look again counts its photos as another bucket's | `BucketMoverTest.guard6_lookAgainForTheBackupsOwnBucket...` |
+| P2-1 | the confirm drops `refusedNow`, does not say it, or loses the consent's fix | `FreeUpCountsTest.aBucketsTrashNoteForTheBackupsBucket...` |
+| P2-1 | Freed up ignores it, the summary drops it, or puts it after a drive's | `BucketPagesTest.freedUpForTheBackupsBucket...` |
+| P2-2 | the summary's elsewhere counts are 0, or ignore that bucket | `FreeUpCountsTest.theSummaryCounts...` |
+| P2-2 | the Trash gone line or the mixed not-looked line says "your bucket" | `FreeUpCountsTest.aTrashNoteForPhotosOfABucketTheBackupNoLongerUses...`, `aTrashNoteNeverVouches...`, `aBucketsTrashNoteSaysWhen...` |
+| P2-2 | the card, the page notes or their counts say "your bucket", or "look again" when none can be | `BucketPagesTest.photosInTrashOfABucketTheBackupNoLongerUses...`, `oneGoneAfterTheMove...` |
+| classifier | another key of the backup's bucket counted as its own | `BucketMoverTest.guard6_lookAgainLooksAtThisBucketsOwn...`, `FreeUpCountsTest.aBucketsTrashNoteForABucketOrKey...`, `theSummaryCounts...` |
+| wiring | a call drops the refused bucket or the counts (the service's three and its one read, Freed up's two, the card's two) | `FreeUpGuardsTest.theServiceGivesTheBackupsBucket...`, `FreeUpUiGuardTest.freedUpAndTheCardAreGiven...` |
+| P3a | `lookAfter` as the first call does not spoil the check | `CopyCheckTest.aReadOfTheListThatFailedInTheLookAfterAMove...` |
+| P3b | Look again drops the bucket's refusal, or ignores another job's hold | `BucketEndToEndTest.lookAgainPassesTheBucketsRefusalOn...` |
+
+Round 5 (31 Dec, the read-back; the tests were written first: 6 of the first 7 new `CopyCheckTest` cases failed before it, the seventh, an
+object cut short, a range answered whole and a whole object of another key, is caught by the head already; the metered and the Stop cases
+were written after the read-back, and plants R6 and R8 prove them):
+
+| Guard 5 | Plant | Caught by |
+|---|---|---|
+| read-back | no read-back at all | 7 `CopyCheckTest` cases (flipped byte mid-chunk and in the last chunk, other bytes sealed right, another key's chunks, empty file, spot check, metered mid-way), `BucketEndToEndTest.aCopyWhoseBytesAreNotTheFiles...` |
+| read-back | the entry's hash vouched for, not the bytes read | `CopyCheckTest.anObjectOfOtherBytesOfTheSameLengthSealedRight...` |
+| read-back | the spot check skips the last chunk | `CopyCheckTest.aVideoOverTheLimitIsSpotChecked...` |
+| read-back | read whole only below the limit (`>=`), or `inFull` ignored | `CopyCheckTest.aVideoOverTheLimitIsSpotChecked...` |
+| read-back | no unmetered check between windows | `CopyCheckTest.leavingTheUnmeteredNetworkDuringTheReadBack...` |
+| read-back | the whole buffer hashed, not the chunk's bytes | `CopyCheckTest` (whole read cases) |
+| read-back | Stop not asked between windows | `CopyCheckTest.aStopDuringTheReadBack...` |
+| read-back | a cut read-back filed as "Could not be checked" | `BucketCopyReaderTest.aStopOrALostNetworkDuringOneReadBack...` |
+| switch | the session or the worker drops it, the store forgets it, the spot line is not said | `FreeUpGuardsTest.theChecksSessionReadsEveryCopyBack...`, `FreeUpStoreTest.checkVideosInFullComesBack...`, `BucketPagesTest.chooseSaysWhatTheCheckDownloads...` |
+
+Round 6 (31 Dec: the `ETag` compare, the late Allow, and the Opus review of rounds 4 and 5; plants applied a few at a time where each
+is caught by a test the others do not touch, each restored by editing and its hash compared; the log is in `tmp/progress.md`):
+
+| Item | Plant | Caught by |
+|---|---|---|
+| E1 `ETag` | the `HEAD`'s `ETag` not compared | `CopyCheckTest.anObjectWrittenAgainWithOtherBytesOfTheSameLengthSinceItsReadBackIsNotThere` |
+| E2 `ETag` | two `ETag`s in one read-back allowed | `CopyCheckTest.anObjectWrittenAgainBetweenTheAnswersOfOneReadBackIsNotChecked` |
+| E3 `ETag` | the store forgets `copyTag` | `FreeUpStoreTest.everyFieldComesBackAfterARestartAndAfterCompaction` |
+| E4 `ETag` | the mover passes no tags | `BucketMoverTest.guard6_everyLookComparesTheTag...`, `BucketEndToEndTest.aCopyWrittenAgainWithOtherBytes...` |
+| E5 `ETag` | the checker writes no tag | `BucketEndToEndTest.aCopyWrittenAgainWithOtherBytes...` |
+| L1 late Allow | recovery's byte match outside the window off | `FreeUpRecoveryTest.aDialogAnsweredLongAfterItsRequest...` |
+| L2 late Allow | the gate's byte match outside the window off | `FreeUpMoverTest.anAllowTappedLongAfterAnEarlierRequest...` |
+| L3 late Allow | the row values alone allowed outside the window | `FreeUpRecoveryTest.aTrashLongAfterTheRequestIsSomethingElsesNotALateAllow` |
+| P1a read level | `isValid` ignores the level | `BucketEndToEndTest.turningOnCheckVideosInFull...`, `FreeUpStoreTest.aRecordFromBeforeCopyTagsWereKept...` |
+| P1b read level | the store forgets `readLevel` | `FreeUpStoreTest.everyField...` and two more |
+| P2a spot parts | the parts not compared with the phone's file | `BucketEndToEndTest.aSpotCheckedCopyWhoseFirstPartIsNotThePhones...` |
+| PK spot parts | the package keeps no parts | `CopyCheckTest.whatTheReadBackReadIsKeptWholeOrTheSpotChecksParts...` |
+| P2b words | the move's line ignores the spot-checked count | `BucketPagesTest.chooseSaysWhatTheCheckDownloads...` |
+| LR long reads | the foreground gate off | `BucketCopyReaderTest.aLongReadIsLeftForARunThatMayStartOne...` |
+
+L1 to L3 held round 6's broad byte claim, which round 7 replaced (the two tests it had changed are back as they were).
+
+Round 7 (31 Dec, from the Opus pass on 55fc0d6e: safe on photo safety, no P1; three P2s and P3s):
+
+- **The narrow late claim** (P2-1): the rule, the kept time of the app's other Trash requests and why not the dialog's result code are in
+  the move's rules above ("A trash outside the window", `FreeUpRules.mayBeLateAllow`). Tests: `FreeUpRecoveryTest.aDenyThenTheVaultTrashingTheSameBytesWithinADayIsNeverClaimedNorRead`,
+  `aRowOnlyChangeAfterTheRequestDropsTheHashSoNoLaterTrashIsEverClaimed`, `aTrashMoreThanADayAfterTheRequest...`,
+  `aLateAllowWhoseBytesCannotBeReadNowIsLeftAsItIs`, `FreeUpMoverTest.aVaultTrashAfterADenyIsNotTakenAsALateAllowAtTheGateNorRead`,
+  `InAppTrashTest`, `ActionEngineTest.aTrashsMarkRunsOffTheCallingThreadBeforeAnyWriteOrDialog`; the two positive late Allow tests are
+  one dialog that stayed up, with no other request since (`otherTrashAt` given), and the two round-6 edits are restored verbatim.
+- **The window too** (from the closing review): the 10-minute window still took a Deny then a Vault trash a minute later as the
+  request's Allow; the window's claim now needs no other trash since as well (`aVaultTrashSoonAfterADeny...` in recovery and at the
+  gate; the window's own tests give `otherTrashAt` as none since). And no kept time reads as the first look's now, not 0
+  (`InAppTrashTest.withNoTimeKeptTheFirstLookKeepsNow...`).
+- **The move takes only what its confirm counted** (P2-2): the confirm is built from the summary the page last read, but the move's
+  start settles first, and a request with no answer seen goes back to checked after its wait (a spot-checked video among them) while the
+  confirm says "Each one was read back from your bucket in full". The summary now carries the ids it counted (`verifiedIds`), the confirm
+  passes them to `FreeUpEngine.move`, and the mover sends only those (a group with a member not counted stays whole); the others stay
+  checked and are said apart ("1 more became ready to move while you decided, so it was not moved and stays on this phone. Move to Trash
+  again to move it.", `MoveResult.notCounted`). Tests: `FreeUpMoverTest.aSpotCheckedItemSettledBackToCheckedAfterTheConfirmWasBuiltIsNotSent`,
+  `aGroupWithAMemberTheConfirmDidNotCountStaysWhole`, `BucketControllerTest.theMoveIsGivenExactlyTheIdsTheConfirmCounted`.
+- **No default that fails open** (P2-3): above, in the notes for Move to cloud. A read that does not say how far it went, or a spot
+  check with no parts, is `COPY_NOT_CHECKED` (`FreeUpCheckerTest.aReadThatDoesNotSayHowFarItWentOrASpotCheckWithNoPartsIsNotACheck`);
+  a record built with no level is never valid (`FreeUpRulesTest.aRecordThatDoesNotSayHowFarItsCopyWasReadIsNeverValid`). Recovery drops a
+  `VERIFIED` record only for its destination and time (`isValid(..., inFull = false)`): how far it was read is the offer's and the move's
+  to judge.
+- P3: the words for a copy of another length or tag (the result, gone-after-move, card and Look again lines; not the kept list's label
+  for `COPY_DIFFERENT`, "The copy in the bucket is not the same file", which is 13.2's own and stays for the owner); the long-read rule tested; the stale KDocs (`FreeUpRecord.VERIFIED`, the checker,
+  `CopyReader`, `BucketCopyReader`, the rules' bucket settle line and window, `LATE_ALLOW_MS`); this doc's `FORMAT.md` note.
+
+| Item | Plant | Caught by |
+|---|---|---|
+| Pa (a) | recovery keeps the hash of a record whose row changed | `FreeUpRecoveryTest.aRowOnlyChangeAfterTheRequestDropsTheHash...` |
+| Pb (b) | no 24-hour bound | `FreeUpRecoveryTest.aTrashMoreThanADayAfterTheRequest...` |
+| Pc (c) | the other-trash time not compared | `FreeUpRecoveryTest.aDenyThenTheVault...`, `FreeUpMoverTest.aVaultTrashAfterADeny...`, both restored round-6 tests |
+| Pd (c) | Free up space's own requests keep the time | `FreeUpGuardsTest.everyTrashOfTheAppButFreeUpSpacesOwnKeepsItsTime` |
+| Pe | location access off reads as other bytes | `FreeUpRecoveryTest.aLateAllowWhoseBytesCannotBeReadNowIsLeftAsItIs` |
+| Pf P2-2 | the mover ignores `counted` | `FreeUpMoverTest.aGroupWithAMemberTheConfirmDidNotCount...` |
+| Pg P2-2 | the confirm passes no ids | `BucketControllerTest.theMoveIsGivenExactlyTheIdsTheConfirmCounted` |
+| Ph P2-2 | the summary keeps no ids | `FreeUpCountsTest.theStoresSummary...`, `FreeUpMoverTest.aSpotCheckedItemSettledBack...` |
+| Pi | the store's summary ignores the kept choices | `FreeUpCountsTest.theStoresSummaryCountsASpotCheckedCopyOnly...` |
+| Pj | the move plan ignores the kept choices | `FreeUpRulesTest.aMovesPlanIsTheOfferWithItsGroups...` |
+| Pk P2-3 | the record's level defaults to `WHOLE` again | `FreeUpRulesTest.aRecordThatDoesNotSayHowFarItsCopyWasReadIsNeverValid` |
+| Pl | a level-less or part-less read is a check | `FreeUpCheckerTest.aReadThatDoesNotSayHowFarItWentOrASpotCheck...` |
+| Pm | one more long-read retry | `FreeUpRulesTest.longReadsRunOnlyInTheForegroundAndAreTriedAFewTimesInAllThenSaid` |
+| Pn | recovery's window ignores the other-trash time | `FreeUpRecoveryTest.aVaultTrashSoonAfterADenyIsNotTakenAsTheRequestsAllowNorRead` |
+| Po | the gate's window ignores it | `FreeUpMoverTest.aVaultTrashSoonAfterADenyIsNotTakenAsItsAllowAtTheGateNorRead` |
+| Pp | no kept time reads as 0 | `InAppTrashTest.withNoTimeKeptTheFirstLookKeepsNowSoNothingAskedBeforeIsEverClaimed` |
+
+The defaults removed from `CopyRead.Read`, `BucketRead.Whole` and the `inFull` parameters are held by the compiler, not by a test.
+
+**Seen on the emulator** (stax_test, Android 15, debug build, no network): the harness screens (`bucket-*` scenarios) in 13.2's words; and
+the real engine over the integration harness's bucket (`CloudIntegHarnessActivity --es probe seed --ez freeup true`, which puts 11 photos on
+the phone, their copies in the harness bucket and the ledger rows, with the clock moved 33 days on so they are old enough): Cleanup's card
+"About 198 KB is in your bucket", Choose "9 items, 198 KB can be checked", the check (6 verified; kept: "Not found in your bucket", not the
+same file, no checksum), Move 6 through Android's own Trash dialog, Put them back through its Restore dialog; then a second move with every
+object erased while the dialog was up: "6 of these are no longer in your bucket", still offered after Done and opening the screen again, and
+put back. That walk found "Back up again" in a bucket's kept list and the Trash note inviting a delete while copies were gone; both are
+fixed. The review round's walks (30 Dec): with every object erased during the dialog, Trash's permanent delete confirm for one of them read
+"1 of these has no copy in your bucket: it was not found there after Free up space moved it here. Deleting it is permanent, and nothing can
+bring it back."; with the harness bucket made unreachable during the dialog, the Done page said the 6 could not be looked at, with no
+invitation to delete, and Trash's confirm said "Its copy could not be looked at in your bucket after the move."; Look again with the bucket
+still unreachable said "Your bucket could not be looked at now. Look again later, on Wi-Fi." (the words of that build, before round 3 gave
+each reason its own; an unreachable bucket now reads "Could not reach your bucket. Look again in a moment."), and with it back "Their
+copies are in your bucket." (the note went), then Put them back brought the 6 back. That walk found Look again's line left on the page after
+Put them back; fixed. After the merge onto the renamed package (31 Dec, cbd8c4e2): Look again with the harness bucket down was refused as
+`BUCKET_UNREACHABLE` in the log (its line on the screen was not captured), and with a junk segment in the list the page said the damaged
+list's words ("Free up space is paused: part of your backup's list cannot be read. ..."); Put them back said "6 are back on this phone.".
+Not seen: a real bucket, a real phone, TalkBack speaking, and round 4's lines (the backup's bucket that cannot be used now, with consent off;
+the photos of a bucket the backup no longer uses on the card, the pages, the Trash gone line and the mixed confirm).
+
+**Not verified.** Against a real provider (B2, R2, S3): the `HEAD` lengths, ranged reads and listing as each answers them, and that its
+`ETag` is the same on a ranged `GET` and a `HEAD`. The read-back's time and cost on a real library: every copy is downloaded once per
+check (whole up to 32 MiB), so 17,000 photos of about 3 MB each are about 50 GB, about 4.7 hours at 3 MB/s, and a provider may charge
+for that download (egress; B2 and R2 price it differently, S3 per GB); the Choose line says the size before the check starts. A large library
+(the whole index is read for every check and every move). The check on a metered network that turns unmetered mid-run. The photos' locks are
+held across the look right before the dialog (up to 200 `HEAD`s): its time against a real provider. Photos moved against a bucket or key
+the backup no longer uses stay not looked at (Look again says so, and offers Put them back) until it goes there again.
+Look again's one look (`AfterMoveLook.lookOnce`: no unmetered network, busy, the bucket's refusal as it is, and a look over the session) is
+tested over a real session in `BucketEndToEndTest`; `FreeUpService.lookAfterMoves` only gives it the phone's network, the engine's hold and
+`BucketCopies.open` (seen on the emulator: the two refusals above), and `FreeUpGuardsTest.theServiceGivesTheBackupsBucket...` holds that
+it, the summary and the Trash confirm are given the backup's bucket that cannot be used now (`FreeUpUiGuardTest` holds the same for Freed
+up and the card's counts). The 24 hour re-check per batch is the
+drive's too, so its expired line can show for a drive.
+

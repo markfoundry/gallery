@@ -118,6 +118,7 @@ object FreeUpText {
             KeptReason.RECENT -> "$c from the last ${lastDays(ageDays)}"
             KeptReason.CHANGED_TODAY -> "$c changed in the last day"
             KeptReason.NOT_BACKED_UP_AS_NOW -> if (count == 1) "1 not backed up as it is now" else "$c not backed up as they are now"
+            KeptReason.CHANGED_SINCE_BACKUP -> if (count == 1) "1 changed since it was backed up" else "$c changed since they were backed up"
             KeptReason.FAVOURITE -> plural(count, "1 favourite", "# favourites", locale)
             KeptReason.PRIVATE_FOLDER -> "$c in private folders"
             KeptReason.ID_DATA -> "$c in your albums, tagged or with a date you set"
@@ -196,7 +197,10 @@ object FreeUpText {
             FreeUpRefusal.VAULT_IMPORT_OPEN -> "Finish adding to the Vault first."
             FreeUpRefusal.BACKUP_RUNNING -> BACKUP_WAIT
             FreeUpRefusal.IN_ANDROID_FOLDER -> "This backup folder is inside Android/ on the drive, which Android empties with the app it belongs to. Choose another folder for the backup."
-            FreeUpRefusal.CLOUD_DESTINATION -> "Free up space works with a drive backup for now, not with the cloud. Back up to a USB drive or a memory card to use it."
+            FreeUpRefusal.CLOUD_DESTINATION -> BucketText.CANNOT_USE
+            FreeUpRefusal.BUCKET_NO_CONSENT, FreeUpRefusal.BUCKET_OFFLINE, FreeUpRefusal.BUCKET_WRONG_KEY, FreeUpRefusal.BUCKET_NEWER_FORMAT,
+            FreeUpRefusal.BUCKET_OTHER_BACKUP, FreeUpRefusal.BUCKET_UNREACHABLE, FreeUpRefusal.BUCKET_REPOSITORY_DAMAGED, FreeUpRefusal.BUCKET_LIST_DAMAGED,
+            -> BucketText.refusal(r) ?: BucketText.CANNOT_USE
         }
     }
 
@@ -208,8 +212,11 @@ object FreeUpText {
     fun refusalAction(r: FreeUpRefusal, locationAsked: Boolean = false): FreeUpAction? = when (r) {
         FreeUpRefusal.NO_DESTINATION, FreeUpRefusal.ON_THIS_PHONE, FreeUpRefusal.UNKNOWN_STORAGE, FreeUpRefusal.NO_GRANT,
         FreeUpRefusal.IN_ANDROID_FOLDER, FreeUpRefusal.CLOUD_DESTINATION,
+        FreeUpRefusal.BUCKET_NO_CONSENT, FreeUpRefusal.BUCKET_WRONG_KEY, FreeUpRefusal.BUCKET_NEWER_FORMAT, FreeUpRefusal.BUCKET_OTHER_BACKUP,
+        FreeUpRefusal.BUCKET_REPOSITORY_DAMAGED,
         -> FreeUpAction.BACK_UP_PHOTOS
-        FreeUpRefusal.NOT_CONNECTED -> FreeUpAction.TRY_AGAIN
+        // The list is read again with the next check: Try again goes back to Choose, and a check that finds it damaged again says so.
+        FreeUpRefusal.NOT_CONNECTED, FreeUpRefusal.BUCKET_OFFLINE, FreeUpRefusal.BUCKET_UNREACHABLE, FreeUpRefusal.BUCKET_LIST_DAMAGED -> FreeUpAction.TRY_AGAIN
         // Photo locations are asked for here, once; when Android is not asking any more, the phone's settings page is the way.
         FreeUpRefusal.LOCATION_ACCESS_OFF -> if (locationAsked) FreeUpAction.SETTINGS_PAGE else FreeUpAction.ALLOW_LOCATION
         FreeUpRefusal.NO_PHOTO_ACCESS -> FreeUpAction.SETTINGS_PAGE
@@ -225,6 +232,8 @@ object FreeUpText {
         FreeUpAction.CONFIRM_MOVE -> "Move to Trash"
         FreeUpAction.CANCEL_MOVE -> "Cancel"
         FreeUpAction.PUT_BACK -> "Put them back"
+        FreeUpAction.PUT_BACK_GONE, FreeUpAction.PUT_BACK_UNLOOKED -> if (count == 1) "Put it back" else "Put them back"
+        FreeUpAction.LOOK_AGAIN -> "Look again"
         FreeUpAction.OPEN_TRASH -> "Open Trash"
         FreeUpAction.BACK_UP_AGAIN -> "Back up again"
         FreeUpAction.SHOW_THEM -> "Show them"
@@ -316,6 +325,15 @@ object FreeUpText {
         return "$sends ${Trash.RETENTION_DAYS} days and you can put ${if (one) "it" else "them"} back. When Trash is emptied, ${drive(drive)} holds the only copy. Keep it safe."
     }
 
+    /** What the move takes that a person may not expect, from the choices of the check ([checkedWith] null: not known in this process). */
+    internal fun includes(checkedWith: FreeUpOptions?): String? = when {
+        checkedWith == null -> "Favourites and photos in private folders are moved too if you chose to check them."
+        checkedWith.includeFavourites && checkedWith.includePrivate -> "This includes favourites and photos in private folders."
+        checkedWith.includeFavourites -> "This includes favourites."
+        checkedWith.includePrivate -> "This includes photos in private folders."
+        else -> null
+    }
+
     fun checkedUntil(untilMs: Long, zone: ZoneId = ZoneId.systemDefault(), locale: Locale = Locale.getDefault()): String =
         "Checked until ${day(untilMs / 1000, zone, locale)}, ${time(untilMs, zone, locale)}. After that, check them again before moving."
 
@@ -327,13 +345,7 @@ object FreeUpText {
      */
     fun moveBody(drive: String, checkedWith: FreeUpOptions? = null): String {
         val d = drive(drive)
-        val includes = when {
-            checkedWith == null -> "Favourites and photos in private folders are moved too if you chose to check them."
-            checkedWith.includeFavourites && checkedWith.includePrivate -> "This includes favourites and photos in private folders."
-            checkedWith.includeFavourites -> "This includes favourites."
-            checkedWith.includePrivate -> "This includes photos in private folders."
-            else -> null
-        }
+        val includes = includes(checkedWith)
         // Three short paragraphs: what happens and how to undo it, what it costs, then what was checked.
         return listOf(
             "They go to Trash for ${Trash.RETENTION_DAYS} days. Until Trash is emptied you can put them back.",
@@ -486,6 +498,14 @@ object FreeUpText {
                 "Free up space asks to put the ones in Trash back the next time ${AppInfo.NAME} opens. To do it now, Restore them in Trash."
         }
 
+    /** Ready to move only after the confirm came up ([MoveResult.notCounted]): not what it said, so not moved. */
+    fun notCounted(count: Int, locale: Locale = Locale.getDefault()): String =
+        if (count == 1) {
+            "1 more became ready to move while you decided, so it was not moved and stays on this phone. Move to Trash again to move it."
+        } else {
+            "${n(count, locale)} more became ready to move while you decided, so they were not moved and stay on this phone. Move to Trash again to move them."
+        }
+
     /** The counts of what was left alone, each one only when it is not zero. */
     fun leftLines(r: MoveResult, drive: String, locale: Locale = Locale.getDefault()): List<String> {
         val d = drive(drive)
@@ -497,11 +517,16 @@ object FreeUpText {
                         "${if (one) "it was" else "they were"} put in an album, tagged, given a date, changed, deleted or put in Trash, or the choices are not the same.",
                 )
             }
+            if (r.notCounted > 0) add(notCounted(r.notCounted, locale))
             if (r.inUse > 0) add("${n(r.inUse, locale)} ${if (r.inUse == 1) "is" else "are"} in use by another change and ${stays(r.inUse)} on this phone.")
             if (r.copyMissing > 0) add("${n(r.copyMissing, locale)} did not match ${if (r.copyMissing == 1) "its" else "their"} copy on $d at the last look and ${stays(r.copyMissing)} on this phone.")
             if (r.alreadyInTrash > 0) add("Left alone: ${n(r.alreadyInTrash, locale)} ${if (r.alreadyInTrash == 1) "was" else "were"} already in Trash or ${if (r.alreadyInTrash == 1) "is" else "are"} no longer on this phone.")
             if (r.putBack > 0) add("${n(r.putBack, locale)} changed while ${if (r.putBack == 1) "it was" else "they were"} moved and ${if (r.putBack == 1) "was" else "were"} put back.")
             if (r.landedEarlier > 0) add("${n(r.landedEarlier, locale)} more ${if (r.landedEarlier == 1) "is" else "are"} in Trash too, from an earlier request that Android answered late.")
+            if (r.expired > 0) {
+                val one = r.expired == 1
+                add("${n(r.expired, locale)} ${if (one) "was" else "were"} checked more than a day before Android was asked, so ${if (one) "it was" else "they were"} not moved. Check ${if (one) "it" else "them"} again.")
+            }
             if (r.waiting > 0) add("${n(r.waiting, locale)} ${if (r.waiting == 1) "is" else "are"} waiting for Android. If its dialog is open, answer it. ${if (r.waiting == 1) "It is" else "They are"} on this phone or in Trash.")
         }
     }
@@ -533,7 +558,8 @@ object FreeUpText {
      * them back is gone and the words point to Trash instead, and a tap that put nothing back does not say that it did. [waits]: the
      * button is dead until the journal moves, which the words say how to wait for. [drive]: the backup drive's name, for the only copy of
      * a deleted one. [changed]: the result's count of photos that changed after their check, said again when this put back ends the result
-     * (the warning under its headline goes with it, and what it says is still true).
+     * (the warning under its headline goes with it, and what it says is still true). [bucket]: they were moved against a bucket, so a
+     * deleted one's copy is the bucket's, as last verified.
      */
     fun putBackDone(
         r: PutBackResult,
@@ -543,6 +569,7 @@ object FreeUpText {
         waits: Boolean = false,
         drive: String = "",
         changed: Int = 0,
+        bucket: Boolean = false,
     ): String {
         if (r.busy) return "Free up space is busy. Try again in a moment."
         val head = when {
@@ -559,7 +586,7 @@ object FreeUpText {
         val gone = if (r.gone > 0) {
             val one = r.gone == 1
             "${n(r.gone, locale)} could not be put back: ${if (one) "it was" else "they were"} deleted from Trash, or put there again later. " +
-                "${if (one) "If it was deleted, its only copy is" else "A deleted one has its only copy"} on ${drive(drive)}, as last checked."
+                "${if (one) "If it was deleted, its only copy is" else "A deleted one has its only copy"} ${if (bucket) "in your bucket, as last verified" else "on ${drive(drive)}, as last checked"}."
         } else {
             ""
         }
@@ -642,6 +669,7 @@ object FreeUpText {
         FreeUpWhy.GONE -> "No longer on this phone"
         FreeUpWhy.CHANGED_WHILE_MOVED -> "Changed while it was moved"
         FreeUpWhy.TAKEN_BACK -> "Put back"
+        FreeUpWhy.NO_CHECKSUM -> BucketText.NO_CHECKSUM
     }
 
     // ---- Freed up (screen 6) ----

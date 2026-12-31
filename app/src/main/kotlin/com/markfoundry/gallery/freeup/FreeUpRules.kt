@@ -48,6 +48,18 @@ data class StorageVolumeInfo(val uuid: String?, val primary: Boolean, val mounte
  */
 data class FreeUpCandidate(val item: MediaItem, val source: BackupSource, val record: BackupRecord, val group: String, val groupSize: Int = 1)
 
+/**
+ * What a move takes from the kept choices ([FreeUpRules.movePlan]): [offered], the ids the rules offer with their group's size in the
+ * library, and [inFull], how far a copy must have been read for it to go.
+ */
+class MovePlan(val offered: Map<Long, Int>, val inFull: Boolean)
+
+/**
+ * What the phone says now of the bucket that is the backup's destination: the repository's [stamp] for this key and place, or why it
+ * cannot be used ([refusal]: no consent, or the saved key or settings cannot be used). Read through the cloud package, off the main thread.
+ */
+data class BucketPlace(val stamp: String?, val refusal: FreeUpRefusal?)
+
 /** [offer] of the rules: the candidates, and the count of each reason the others stay. */
 data class FreeUpChoice(val candidates: List<FreeUpCandidate>, val kept: Map<KeptReason, Int>, val backedUp: Int)
 
@@ -73,8 +85,8 @@ object FreeUpRules {
      * with the phone, and another app's provider says nothing about where its files are. Whether that volume is mounted now, and
      * not the phone's own, is [volumeRefusal]'s question.
      */
-    fun destinationOf(config: BackupConfig, name: String = config.destName): Pair<FreeUpDestination?, FreeUpRefusal?> {
-        if (isCloud(config.treeUri, config.hasDestination)) return null to FreeUpRefusal.CLOUD_DESTINATION
+    fun destinationOf(config: BackupConfig, name: String = config.destName, bucket: BucketPlace? = null): Pair<FreeUpDestination?, FreeUpRefusal?> {
+        if (isCloud(config.treeUri, config.hasDestination)) return bucketOf(config, name, bucket)
         val tree = config.treeUri ?: return null to FreeUpRefusal.NO_DESTINATION
         if (config.folderOnThisPhone != null || TreeIds.isPhoneStorage(tree)) return null to FreeUpRefusal.ON_THIS_PHONE
         if (TreeIds.authority(tree) != TreeIds.EXTERNAL_STORAGE) return null to FreeUpRefusal.UNKNOWN_STORAGE
@@ -82,6 +94,57 @@ object FreeUpRules {
         if (volume.lowercase(Locale.ROOT) in phoneRoots) return null to FreeUpRefusal.ON_THIS_PHONE
         if (inAndroidFolder(tree)) return null to FreeUpRefusal.IN_ANDROID_FOLDER
         return FreeUpDestination(target = BackupTargetIds.saf(tree), stamp = stampOf(volume), treeUri = tree, name = name, volumeId = volume) to null
+    }
+
+    /**
+     * The bucket of [config] as Free up space checks it (sealed-bucket/spec/CLOUD_DELETE.md section 11): the cloud target id and the repository's stamp
+     * ([BucketPlace.stamp], as "repo:<stamp>"), no tree and no volume. Without what the phone says of it ([bucket] null, or no stamp) it is
+     * [FreeUpRefusal.CLOUD_DESTINATION]: never a guess.
+     */
+    private fun bucketOf(config: BackupConfig, name: String, bucket: BucketPlace?): Pair<FreeUpDestination?, FreeUpRefusal?> {
+        val target = config.cloudTarget ?: return null to FreeUpRefusal.CLOUD_DESTINATION
+        if (bucket == null) return null to FreeUpRefusal.CLOUD_DESTINATION
+        bucket.refusal?.let { return null to it }
+        val stamp = bucket.stamp?.takeIf { it.isNotBlank() } ?: return null to FreeUpRefusal.CLOUD_DESTINATION
+        return FreeUpDestination(target = target, stamp = BUCKET_STAMP + stamp, treeUri = "", name = name, volumeId = "") to null
+    }
+
+    /**
+     * The bucket [config] backs up to when [place] ([destinationOf]'s answer for it) gave no destination: its target and why, or null
+     * (a drive, no backup, a bucket that can be used).
+     */
+    fun refusedOf(config: BackupConfig, place: Pair<FreeUpDestination?, FreeUpRefusal?>): RefusedBucket? {
+        val target = config.cloudTarget ?: return null
+        if (place.first != null || !isCloud(config.treeUri, config.hasDestination)) return null
+        return RefusedBucket(target, place.second ?: FreeUpRefusal.CLOUD_DESTINATION)
+    }
+
+    /** The start of a bucket destination's stamp (a drive's is "vol:"). */
+    const val BUCKET_STAMP = "repo:"
+
+    /**
+     * The order of [FreeUpEngine.refusal] for a bucket (sealed-bucket/spec/CLOUD_DELETE.md 13.2), each fact asked only when the ones before it passed:
+     * the destination (no consent comes from there), photo access, location access (without it the original bytes cannot be read), the
+     * Vault, a backup or a restore running, an unmetered network, and (when [probe] is given) the bucket's own answer about the key, the
+     * format and the backup it holds. Damage in its list is found when a check reads it ([FreeUpRefusal.BUCKET_LIST_DAMAGED]).
+     */
+    fun bucketRefusalOf(
+        destination: Pair<FreeUpDestination?, FreeUpRefusal?>,
+        photoAccess: () -> Boolean,
+        locationAccess: () -> Boolean,
+        vaultOpen: () -> Boolean,
+        busy: () -> Boolean,
+        unmetered: () -> Boolean,
+        probe: ((FreeUpDestination) -> FreeUpRefusal?)?,
+    ): FreeUpRefusal? {
+        val (dest, why) = destination
+        if (why != null || dest == null) return why ?: FreeUpRefusal.NO_DESTINATION
+        if (!photoAccess()) return FreeUpRefusal.NO_PHOTO_ACCESS
+        if (!locationAccess()) return FreeUpRefusal.LOCATION_ACCESS_OFF
+        if (vaultOpen()) return FreeUpRefusal.VAULT_IMPORT_OPEN
+        if (busy()) return FreeUpRefusal.BACKUP_RUNNING
+        if (!unmetered()) return FreeUpRefusal.BUCKET_OFFLINE
+        return probe?.invoke(dest)
     }
 
     /**
@@ -186,15 +249,65 @@ object FreeUpRules {
 
     /**
      * [row] in Trash is the Allow of [r]'s own request: one was sent ([FreeUpRecord.sentAt]) and the trash happened from just
-     * before it to [FreeUpLimits.LATE_ALLOW_MS] after. Anything else (no expiry date, a trash a day later) is something else's.
+     * before it to [FreeUpLimits.LATE_ALLOW_MS] after. Anything else (no expiry date, a later trash) is not this window's:
+     * [mayBeLateAllow] says whether it can still be ours, and otherwise it is something else's.
      */
     fun answers(r: FreeUpRecord, row: LocalRow): Boolean {
         val at = trashedAtMs(row)
         if (at <= 0 || r.sentAt <= 0) return false
         // From the first time it was asked (before any of its writes) to the window's end after the time it was really out.
-        val from = if (r.firstSentAt in 1..r.sentAt) r.firstSentAt else r.sentAt
+        val from = requestFrom(r)
         return at >= from - FreeUpLimits.TRASH_TIME_SLACK_MS && at <= r.sentAt + FreeUpLimits.LATE_ALLOW_MS
     }
+
+    /** When [r]'s last request started: its first stamp (before any of its writes) when it can be believed, else its second. */
+    private fun requestFrom(r: FreeUpRecord): Long = if (r.firstSentAt in 1..r.sentAt) r.firstSentAt else r.sentAt
+
+    /**
+     * No other Trash request of this app went out since [r]'s request started ([otherTrashAt], [InAppTrash.lastAt]: the Vault, JPG to
+     * HEIC, a delete). Without it, an item of [r]'s found in Trash may be that request's Allow or the other's trash of the same bytes
+     * (after a Deny, the Vault trashes the very bytes that were checked), so it is never taken as ours, in the window ([answers]) or
+     * after it ([mayBeLateAllow]), and never read.
+     */
+    fun noOtherTrashSince(r: FreeUpRecord, otherTrashAt: Long): Boolean = r.sentAt > 0 && otherTrashAt < requestFrom(r)
+
+    /**
+     * [row] in Trash outside [answers]'s window may still be a dialog of [r]'s request answered late (it stayed up past the wait), so
+     * the bytes there are read ([AfterMove.sameBytes]) only when all of these hold: a checked hash is kept, it went to Trash from just
+     * before the request to [FreeUpLimits.LATE_CLAIM_MS] after it, and no other Trash request of this app went out since the request
+     * ([otherTrashAt], [InAppTrash.lastAt]: after a Deny, the Vault trashes the very bytes that were checked, and putting those back
+     * would undo the Vault). Decided before anything is read.
+     */
+    fun mayBeLateAllow(r: FreeUpRecord, row: LocalRow, otherTrashAt: Long): Boolean {
+        val at = trashedAtMs(row)
+        if (at <= 0 || r.sentAt <= 0 || r.sha256.isEmpty() || !noOtherTrashSince(r, otherTrashAt)) return false
+        val from = requestFrom(r)
+        return at >= from - FreeUpLimits.TRASH_TIME_SLACK_MS && at <= from + FreeUpLimits.LATE_CLAIM_MS
+    }
+
+    /**
+     * A check run may start a long read (a bucket's video read whole, [FreeUpChecker]'s `longOver`) only in the foreground (its
+     * notification up, so Android lets it run to the end) and only while the work has run fewer than [FreeUpLimits.LONG_READ_TRIES]
+     * times. [attempts] is WorkManager's `runAttemptCount`, which also counts a retry for a busy engine or the pacer: those use up tries too.
+     */
+    fun longReadsNow(foreground: Boolean, attempts: Int): Boolean = foreground && attempts < FreeUpLimits.LONG_READ_TRIES
+
+    /**
+     * A check that ended done with [waiting] long reads left runs again later (Android may let it run in the foreground then) when it
+     * ran in the background and has tries left for a run that can still read them ([longReadsNow]); else it ends and says so.
+     */
+    fun retryForLongReads(waiting: Int, foreground: Boolean, attempts: Int): Boolean =
+        waiting > 0 && !foreground && attempts < FreeUpLimits.LONG_READ_TRIES - 1
+
+    /**
+     * The move's [MovePlan] ([FreeUpEngine.move]): [candidates] (what the rules offer now under the kept [options]) with their group's
+     * size in the library, read as far as [options] ask ([FreeUpOptions.checkVideosInFull]).
+     */
+    fun movePlan(options: FreeUpOptions, candidates: List<FreeUpCandidate>): MovePlan =
+        MovePlan(candidates.associate { it.item.id to it.groupSize }, options.checkVideosInFull)
+
+    /** The provider's tags of [records]' copies as their checks read them back ([FreeUpRecord.copyTag]), by copy path: none for those it gave none. */
+    fun copyTags(records: Collection<FreeUpRecord>): Map<String, String> = records.filter { it.copyTag.isNotEmpty() }.associate { it.destPath to it.copyTag }
 
     /**
      * [row] is still the photo an [FreeUpState.IN_TRASH] record put there: in Trash, with the size and modified time that were
@@ -221,10 +334,15 @@ object FreeUpRules {
         return photo == tree
     }
 
-    /** A check of [r] still counts at [destination] at [nowMs] (design 1.6): verified there, under its stamp, less than a day ago. */
-    fun isValid(r: FreeUpRecord, destination: FreeUpDestination, nowMs: Long): Boolean =
+    /**
+     * A check of [r] still counts at [destination] at [nowMs] (design 1.6): verified there, under its stamp, less than a day ago, and its copy
+     * read as far as the choices ask now: whole, or spot-checked while [inFull] ("Check videos in full") is off. A record that does not say
+     * how far ([ReadLevel.NONE]: kept by a build before this was) never counts: it is checked again.
+     */
+    fun isValid(r: FreeUpRecord, destination: FreeUpDestination, nowMs: Long, inFull: Boolean): Boolean =
         r.state == FreeUpState.VERIFIED && r.target == destination.target && r.stamp == destination.stamp && r.sha256.isNotEmpty() &&
-            r.verifiedAt in 1..nowMs && nowMs - r.verifiedAt < FreeUpLimits.VALID_MS
+            r.verifiedAt in 1..nowMs && nowMs - r.verifiedAt < FreeUpLimits.VALID_MS &&
+            (r.readLevel == ReadLevel.WHOLE || (r.readLevel == ReadLevel.SPOT && !inFull))
 
     /** States in which the item is in a step of its own: it is not offered again until that settles. */
     private val busy = setOf(FreeUpState.MOVING, FreeUpState.IN_TRASH, FreeUpState.EMPTYING, FreeUpState.FREED, FreeUpState.RESTORED)
@@ -261,12 +379,13 @@ object FreeUpRules {
         var backedUp = 0
         for (s in sources) {
             val item = byId[s.mediaId] ?: continue
-            val row = ledger[s.key]?.takeIf { it.sizeBytes == s.sizeBytes && it.modifiedMs == s.modifiedMs && it.destPath.isNotBlank() }
+            val any = ledger[s.key]
+            val row = any?.takeIf { it.sizeBytes == s.sizeBytes && it.modifiedMs == s.modifiedMs && it.destPath.isNotBlank() }
             if (row != null) {
                 backedUp++
                 rows[item.id] = s to row
             }
-            reasonOf(item, row?.atMs, records[item.id], facts, options, folders, destination, ageMs, nowMs)?.let { reasons[item.id] = it }
+            reasonOf(item, row?.atMs, any != null, records[item.id], facts, options, folders, destination, ageMs, nowMs)?.let { reasons[item.id] = it }
         }
         // The backup keeps identical files of one name and date once: of the items that share a copy, one may go (the lowest id),
         // and none when the copy already freed another item.
@@ -298,6 +417,7 @@ object FreeUpRules {
     private fun reasonOf(
         item: MediaItem,
         copyAtMs: Long?,
+        hasRow: Boolean,
         record: FreeUpRecord?,
         facts: FreeUpFacts,
         options: FreeUpOptions,
@@ -319,16 +439,19 @@ object FreeUpRules {
             // Taken AND added long enough ago: an old photo received yesterday stays. A date that is not known is not old.
             dated <= 0 || addedMs <= 0 || nowMs - dated < ageMs || nowMs - addedMs < ageMs -> KeptReason.RECENT
             modifiedMs <= 0 || nowMs - modifiedMs < FreeUpLimits.CHANGED_WITHIN_MS -> KeptReason.CHANGED_TODAY
-            copyAtMs == null -> KeptReason.NOT_BACKED_UP_AS_NOW
-            // A copy read back soon after it was written may come from the phone's memory, not the drive (no public call drops it).
-            copyAtMs <= 0 || nowMs - copyAtMs < FreeUpLimits.COPY_SETTLE_MS || copyAtMs >= facts.copiesSettledBeforeMs -> KeptReason.COPY_JUST_WRITTEN
+            // A bucket's words tell a file that changed since its backup from one never backed up; a drive's say both at once.
+            copyAtMs == null -> if (destination.isBucket && hasRow) KeptReason.CHANGED_SINCE_BACKUP else KeptReason.NOT_BACKED_UP_AS_NOW
+            // A copy read back soon after it was written may come from the phone's memory, not the drive (no public call drops it). A
+            // bucket's copy is read back over the network from the bucket itself, never from this phone, so the rule is a drive's only.
+            !destination.isBucket && (copyAtMs <= 0 || nowMs - copyAtMs < FreeUpLimits.COPY_SETTLE_MS || copyAtMs >= facts.copiesSettledBeforeMs) -> KeptReason.COPY_JUST_WRITTEN
             item.favorite && !options.includeFavourites -> KeptReason.FAVOURITE
             (facts.privateUnknown || Albums.keyOf(item) in facts.privateFolders) && !options.includePrivate -> KeptReason.PRIVATE_FOLDER
             facts.idDataUnknown || item.id in facts.idData -> KeptReason.ID_DATA
             facts.inUseUnknown || item.id in facts.inUse -> KeptReason.IN_USE
             isRecoveryCopy(item.name) -> KeptReason.RECOVERY_COPY
             item.id in facts.vaultOffered -> KeptReason.VAULT
-            sameVolume(facts.volumes[item.id], destination.volumeId) -> KeptReason.SAME_VOLUME
+            // The volume rules are a drive's: a bucket is on no storage of this phone.
+            !destination.isBucket && sameVolume(facts.volumes[item.id], destination.volumeId) -> KeptReason.SAME_VOLUME
             record != null && record.state in busy -> KeptReason.IN_PROGRESS
             else -> null
         }
@@ -361,11 +484,12 @@ object FreeUpRules {
         nowMs: Long,
         size: Int = FreeUpLimits.BATCH_SIZE,
         offered: Map<Long, Int>? = null,
+        inFull: Boolean,
     ): List<List<FreeUpRecord>> {
         val limit = size.coerceIn(1, FreeUpLimits.MAX_URIS)
         val here = records.filter { it.target == destination.target }
         val units = here.groupBy { it.group.ifEmpty { "id:${it.mediaId}" } }.values
-            .filter { members -> members.size <= limit && members.all { isValid(it, destination, nowMs) } && isWhole(members, offered) }
+            .filter { members -> members.size <= limit && members.all { isValid(it, destination, nowMs, inFull) } && isWhole(members, offered) }
             .sortedWith(compareBy({ unit -> unit.minOf { it.takenMs } }, { unit -> unit.minOf { it.mediaId } }))
         return pack(units, limit)
     }

@@ -13,6 +13,37 @@ import org.junit.Test
 /** The rules of what is offered (design 2.1, 1.7, 8.1), each one against the behaviour it replaces. */
 class FreeUpRulesTest {
     private val clock = FakeClock()
+
+    @Test
+    fun longReadsRunOnlyInTheForegroundAndAreTriedAFewTimesInAllThenSaid() {
+        val tries = FreeUpLimits.LONG_READ_TRIES
+        assertEquals(listOf(true, true, true, false), (0..tries).map { FreeUpRules.longReadsNow(foreground = true, attempts = it) })
+        assertFalse(FreeUpRules.longReadsNow(foreground = false, attempts = 0))
+        // In the background with some left: run again while a later run could still read them, then end and say so.
+        assertEquals(listOf(true, true, false), (0 until tries).map { FreeUpRules.retryForLongReads(waiting = 2, foreground = false, attempts = it) })
+        assertFalse(FreeUpRules.retryForLongReads(waiting = 2, foreground = true, attempts = 0)) // a foreground run that left some cannot do better
+        assertFalse(FreeUpRules.retryForLongReads(waiting = 0, foreground = false, attempts = 0))
+    }
+
+    @Test
+    fun aRecordThatDoesNotSayHowFarItsCopyWasReadIsNeverValid() {
+        val dest = FakeCopies.DEST
+        // Built with no level, as a caller that leaves it out would: never trusted, whatever the choices.
+        val r = FreeUpRecord(dest.target, dest.stamp, 1, "k1", "n", "f", "image/jpeg", false, false, 10, 0, 0, "sha", "d", false, 1, "", FreeUpState.VERIFIED, verifiedAt = clock.t - 1)
+        assertEquals(ReadLevel.NONE, r.readLevel)
+        assertFalse(FreeUpRules.isValid(r, dest, clock.t, inFull = false))
+        assertTrue(FreeUpRules.isValid(r.copy(readLevel = ReadLevel.WHOLE), dest, clock.t, inFull = true))
+    }
+
+    @Test
+    fun aMovesPlanIsTheOfferWithItsGroupsAndReadsAsFarAsTheKeptChoicesAsk() {
+        val lib = FakeLibrary(clock)
+        val offer = listOf(candidate(lib.add(1)), candidate(lib.add(2), group = "pair").copy(groupSize = 2), candidate(lib.add(3), group = "pair").copy(groupSize = 2))
+        val plain = FreeUpRules.movePlan(FreeUpOptions(), offer)
+        assertEquals(mapOf(1L to 1, 2L to 2, 3L to 2), plain.offered)
+        assertFalse(plain.inFull)
+        assertTrue(FreeUpRules.movePlan(FreeUpOptions(checkVideosInFull = true), offer).inFull)
+    }
     private val lib = FakeLibrary(clock)
     private val config = BackupConfig(treeUri = FakeCopies.TREE, destName = "Stick")
     private val dest = FakeCopies.DEST
@@ -183,7 +214,7 @@ class FreeUpRulesTest {
     @Test
     fun anItemInAStepOfItsOwnIsNotOfferedAgain() {
         val a = lib.add(1)
-        val moving = FreeUpRecord(dest.target, dest.stamp, 1, "k", a.name, a.relativePath, a.mime, false, false, a.sizeBytes, a.modifiedSec * 1000, 0, "x", "d", false, 0, "", FreeUpState.MOVING)
+        val moving = FreeUpRecord(dest.target, dest.stamp, 1, "k", a.name, a.relativePath, a.mime, false, false, a.sizeBytes, a.modifiedSec * 1000, 0, "x", "d", false, 0, "", FreeUpState.MOVING, readLevel = ReadLevel.WHOLE)
         assertEquals(1, offer(records = mapOf(1L to moving)).kept[KeptReason.IN_PROGRESS])
         assertEquals(1, offer(records = mapOf(1L to moving.copy(state = FreeUpState.NO_MATCH))).candidates.size)
     }
@@ -258,29 +289,29 @@ class FreeUpRulesTest {
 
     @Test
     fun aCheckIsValidADayAtTheDestinationAndStampItWasMadeAt() {
-        val r = FreeUpRecord(dest.target, dest.stamp, 1, "k", "n", "f", "image/jpeg", false, false, 10, 0, 0, "sha", "d", false, 0, "", FreeUpState.VERIFIED, verifiedAt = clock.t - 1000)
-        assertTrue(FreeUpRules.isValid(r, dest, clock.t))
-        assertFalse(FreeUpRules.isValid(r.copy(verifiedAt = clock.t - FreeUpLimits.VALID_MS), dest, clock.t))
-        assertFalse(FreeUpRules.isValid(r.copy(verifiedAt = clock.t + 1000), dest, clock.t)) // a clock that went back
-        assertFalse(FreeUpRules.isValid(r.copy(stamp = "vol:other"), dest, clock.t))
-        assertFalse(FreeUpRules.isValid(r.copy(target = "saf:other"), dest, clock.t))
-        assertFalse(FreeUpRules.isValid(r.copy(sha256 = ""), dest, clock.t))
-        assertFalse(FreeUpRules.isValid(r.copy(state = FreeUpState.NO_MATCH), dest, clock.t))
+        val r = FreeUpRecord(dest.target, dest.stamp, 1, "k", "n", "f", "image/jpeg", false, false, 10, 0, 0, "sha", "d", false, 0, "", FreeUpState.VERIFIED, verifiedAt = clock.t - 1000, readLevel = ReadLevel.WHOLE)
+        assertTrue(FreeUpRules.isValid(r, dest, clock.t, inFull = false))
+        assertFalse(FreeUpRules.isValid(r.copy(verifiedAt = clock.t - FreeUpLimits.VALID_MS), dest, clock.t, inFull = false))
+        assertFalse(FreeUpRules.isValid(r.copy(verifiedAt = clock.t + 1000), dest, clock.t, inFull = false)) // a clock that went back
+        assertFalse(FreeUpRules.isValid(r.copy(stamp = "vol:other"), dest, clock.t, inFull = false))
+        assertFalse(FreeUpRules.isValid(r.copy(target = "saf:other"), dest, clock.t, inFull = false))
+        assertFalse(FreeUpRules.isValid(r.copy(sha256 = ""), dest, clock.t, inFull = false))
+        assertFalse(FreeUpRules.isValid(r.copy(state = FreeUpState.NO_MATCH), dest, clock.t, inFull = false))
     }
 
     @Test
     fun batchesAreNeverOverTwoHundredAndKeepGroupsWhole() {
-        fun rec(id: Long, group: String = "", of: Int = 1) = FreeUpRecord(dest.target, dest.stamp, id, "k$id", "n", "f", "image/jpeg", false, false, 10, 0, 0, "sha", "d", false, id, group, FreeUpState.VERIFIED, verifiedAt = clock.t - 1, groupSize = of)
+        fun rec(id: Long, group: String = "", of: Int = 1) = FreeUpRecord(dest.target, dest.stamp, id, "k$id", "n", "f", "image/jpeg", false, false, 10, 0, 0, "sha", "d", false, id, group, FreeUpState.VERIFIED, verifiedAt = clock.t - 1, groupSize = of, readLevel = ReadLevel.WHOLE)
         val records = (1L..450L).map { if (it in 199L..202L) rec(it, "g", 4) else rec(it) }
-        val batches = FreeUpRules.batches(records, dest, clock.t)
+        val batches = FreeUpRules.batches(records, dest, clock.t, inFull = false)
         assertTrue(batches.all { it.size <= 200 })
         assertEquals(200, FreeUpLimits.BATCH_SIZE)
         assertEquals(450, batches.sumOf { it.size })
         assertEquals(1, batches.count { b -> b.any { it.group == "g" } })
         // A group with one member that is not valid does not go at all; a group too big for one request neither.
-        val broken = FreeUpRules.batches(listOf(rec(1, "p", 2), rec(2, "p", 2).copy(state = FreeUpState.NO_MATCH)), dest, clock.t)
+        val broken = FreeUpRules.batches(listOf(rec(1, "p", 2), rec(2, "p", 2).copy(state = FreeUpState.NO_MATCH)), dest, clock.t, inFull = false)
         assertTrue(broken.isEmpty())
-        val huge = FreeUpRules.batches((1L..201L).map { rec(it, "burst", 201) }, dest, clock.t)
+        val huge = FreeUpRules.batches((1L..201L).map { rec(it, "burst", 201) }, dest, clock.t, inFull = false)
         assertTrue(huge.isEmpty())
     }
 
@@ -319,7 +350,7 @@ class FreeUpRulesTest {
         assertEquals(listOf(1L, 3L), o.candidates.map { it.item.id }.sorted())
         assertEquals(1, o.kept[KeptReason.SHARES_A_COPY])
         // The copy already freed item 9 (moved or freed before): neither of the two that share it goes.
-        val freed = FreeUpRecord(dest.target, dest.stamp, 9, "k9", "n", "f", "image/jpeg", false, false, 10, 0, 0, "sha", "2025/11/IMG_1.jpg", false, 0, "", FreeUpState.FREED)
+        val freed = FreeUpRecord(dest.target, dest.stamp, 9, "k9", "n", "f", "image/jpeg", false, false, 10, 0, 0, "sha", "2025/11/IMG_1.jpg", false, 0, "", FreeUpState.FREED, readLevel = ReadLevel.WHOLE)
         val after = offer(ledger = ledger, records = mapOf(9L to freed))
         assertEquals(listOf(3L), after.candidates.map { it.item.id })
         assertEquals(2, after.kept[KeptReason.SHARES_A_COPY])
@@ -332,19 +363,19 @@ class FreeUpRulesTest {
         lib.add(5)
         val o = offer()
         assertEquals(mapOf(3L to 2, 4L to 2, 5L to 1), o.candidates.associate { it.item.id to it.groupSize })
-        fun rec(id: Long, group: String = "", of: Int = 1) = FreeUpRecord(dest.target, dest.stamp, id, "k$id", "n", "f", "image/jpeg", false, false, 10, 0, 0, "sha", "d$id", false, id, group, FreeUpState.VERIFIED, verifiedAt = clock.t - 1, groupSize = of)
+        fun rec(id: Long, group: String = "", of: Int = 1) = FreeUpRecord(dest.target, dest.stamp, id, "k$id", "n", "f", "image/jpeg", false, false, 10, 0, 0, "sha", "d$id", false, id, group, FreeUpState.VERIFIED, verifiedAt = clock.t - 1, groupSize = of, readLevel = ReadLevel.WHOLE)
         val pair = listOf(rec(3, "g", 2), rec(4, "g", 2))
-        assertEquals(listOf(listOf(3L, 4L)), FreeUpRules.batches(pair, dest, clock.t).map { b -> b.map { it.mediaId } })
+        assertEquals(listOf(listOf(3L, 4L)), FreeUpRules.batches(pair, dest, clock.t, inFull = false).map { b -> b.map { it.mediaId } })
         // A check that stopped between the two: one record of a group of two never moves.
-        assertTrue(FreeUpRules.batches(listOf(rec(3, "g", 2)), dest, clock.t).isEmpty())
+        assertTrue(FreeUpRules.batches(listOf(rec(3, "g", 2)), dest, clock.t, inFull = false).isEmpty())
         // A record from before the size was kept never moves as part of a group.
-        assertTrue(FreeUpRules.batches(listOf(rec(3, "g", 0), rec(4, "g", 0)), dest, clock.t).isEmpty())
+        assertTrue(FreeUpRules.batches(listOf(rec(3, "g", 0), rec(4, "g", 0)), dest, clock.t, inFull = false).isEmpty())
         // Offered now: only those, and a group only at the size it has now.
         val offered = mapOf(3L to 2, 4L to 2, 5L to 1)
-        assertEquals(listOf(3L, 4L, 5L), FreeUpRules.batches(pair + rec(5), dest, clock.t, offered = offered).flatten().map { it.mediaId })
-        assertEquals(listOf(3L, 4L), FreeUpRules.batches(pair + rec(5), dest, clock.t, offered = offered - 5L).flatten().map { it.mediaId })
-        assertTrue(FreeUpRules.batches(pair, dest, clock.t, offered = mapOf(3L to 3, 4L to 3)).isEmpty())
-        assertTrue(FreeUpRules.batches(pair, dest, clock.t, offered = mapOf(3L to 2)).isEmpty())
+        assertEquals(listOf(3L, 4L, 5L), FreeUpRules.batches(pair + rec(5), dest, clock.t, offered = offered, inFull = false).flatten().map { it.mediaId })
+        assertEquals(listOf(3L, 4L), FreeUpRules.batches(pair + rec(5), dest, clock.t, offered = offered - 5L, inFull = false).flatten().map { it.mediaId })
+        assertTrue(FreeUpRules.batches(pair, dest, clock.t, offered = mapOf(3L to 3, 4L to 3), inFull = false).isEmpty())
+        assertTrue(FreeUpRules.batches(pair, dest, clock.t, offered = mapOf(3L to 2), inFull = false).isEmpty())
     }
 
     @Test
@@ -376,6 +407,7 @@ class FreeUpRulesTest {
     private fun asked(sentAt: Long, expiresSec: Long = 0) = FreeUpRecord(
         dest.target, dest.stamp, 1, "k", "n", "f", "image/jpeg", false, false, 10, 5_000, 3, "sha", "d", false, 0, "",
         FreeUpState.VERIFIED, verifiedAt = sentAt - 1, sentAt = sentAt, expiresSec = expiresSec,
+        readLevel = ReadLevel.WHOLE,
     )
 
     @Test

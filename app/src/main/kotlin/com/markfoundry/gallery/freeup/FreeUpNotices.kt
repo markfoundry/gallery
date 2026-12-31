@@ -64,6 +64,8 @@ object FreeUpTrashText {
         if (note.unknown) return UNKNOWN
         val nf = NumberFormat.getIntegerInstance(locale)
         val parts = ArrayList<String>()
+        // First: what a delete loses for good (the copy was not found in the bucket after the move).
+        if (note.gone > 0) parts += goneLine(note.gone, nf, ofOne, note.goneElsewhere)
         if (note.count > 0) parts += freedLines(note, nf, locale, zone, ofOne, looking)
         if (note.changed > 0) {
             parts += when {
@@ -77,7 +79,13 @@ object FreeUpTrashText {
     private fun freedLines(note: FreeUpTrashNote, nf: NumberFormat, locale: Locale, zone: TimeZone, ofOne: Boolean, looking: Boolean): List<String> {
         val one = note.count == 1
         val copies = if (one) "copy" else "copies"
-        val drive = note.destination.ifBlank { if (one) "the drive it was backed up to" else "the drive they were backed up to" }
+        val drive = note.destination.ifBlank {
+            when {
+                one -> "the drive it was backed up to"
+                note.mixed -> "the drive or bucket they were backed up to"
+                else -> "the drive they were backed up to"
+            }
+        }
         val dates = DateFormat.getDateInstance(DateFormat.MEDIUM, locale).apply { timeZone = zone }
         val first = dates.format(Date(note.firstCheckedMs))
         val last = dates.format(Date(note.lastCheckedMs))
@@ -90,6 +98,33 @@ object FreeUpTrashText {
             ofOne -> "Free up space moved this here."
             one -> "1 of these was freed up."
             else -> "${nf.format(note.count)} of these were freed up."
+        }
+        // A bucket's photo whose copy could not be looked at after its move, alone or among a drive's.
+        val which = if (note.notLookedElsewhere) "that" else "your"
+        val notLooked = when {
+            note.notLookedAfter <= 0 -> null
+            one -> "Its copy could not be looked at in $which bucket after the move."
+            else -> "${nf.format(note.notLookedAfter)} of them could not be looked at in $which bucket after the move."
+        }
+        // A bucket is never looked at for a confirm: when they were verified there, and that it is not looked at now (never "not connected").
+        if (note.bucket) {
+            // Some of the backup's own bucket and some of one it no longer uses: each group is said as it is.
+            val own = note.count - note.elsewhereCount
+            if (note.elsewhere && note.elsewhereCount > 0 && own > 0) {
+                val ours = if (own == 1) "1 was verified against its copy in your bucket$`when`." else "${nf.format(own)} were verified against their copies in your bucket$`when`."
+                val old = if (note.elsewhereCount == 1) {
+                    "1 was verified in a bucket, or under a key, that your backup no longer uses, so it is not looked at."
+                } else {
+                    "${nf.format(note.elsewhereCount)} were verified in a bucket, or under a key, that your backup no longer uses, so they are not looked at."
+                }
+                return listOfNotNull(freed, ours, old, notLooked, note.refusedNow?.let(::bucketCannotBeUsed) ?: BUCKET_NOT_LOOKED)
+            }
+            if (note.elsewhere) {
+                val verified = if (one) "It was verified against its copy in the bucket it was backed up to$`when`." else "They were verified against their copies in the bucket they were backed up to$`when`."
+                return listOfNotNull(freed, verified, notLooked, BUCKET_ELSEWHERE)
+            }
+            val verified = if (one) "It was verified against its copy in your bucket$`when`." else "They were verified against their copies in your bucket$`when`."
+            return listOfNotNull(freed, verified, notLooked, note.refusedNow?.let(::bucketCannotBeUsed) ?: BUCKET_NOT_LOOKED)
         }
         val checked = if (one) "It was checked against its copy on $drive$`when`." else "They were checked against their copies on $drive$`when`."
         val its = if (one) "its copy was" else "the copies were"
@@ -104,8 +139,39 @@ object FreeUpTrashText {
                 if (note.notListed > 0) (if (one) "The copy could not be looked at." else "${nf.format(note.notListed)} of the copies could not be looked at.") else null,
             )
         }
-        return listOf(freed, checked) + now
+        return listOf(freed, checked) + now + listOfNotNull(notLooked)
     }
+
+    /**
+     * Photos in Trash whose copy was not found in the bucket after their move: said plainly, first, and what a delete means for them.
+     * [elsewhere]: some were moved against a bucket or key the backup no longer uses, so the bucket is the one they were backed up to.
+     */
+    private fun goneLine(n: Int, nf: NumberFormat, ofOne: Boolean, elsewhere: Boolean): String {
+        val bucket = when {
+            !elsewhere -> "your bucket"
+            ofOne || n == 1 -> "the bucket it was backed up to"
+            else -> "the bucket they were backed up to"
+        }
+        return when {
+            ofOne -> "Its copy was not found in $bucket after Free up space moved it here, so it has no copy there. Deleting it is permanent, and nothing can bring it back."
+            n == 1 -> "1 of these has no copy in $bucket: it was not found there after Free up space moved it here. Deleting it is permanent, and nothing can bring it back."
+            else -> "${nf.format(n)} of these have no copy in $bucket: they were not found there after Free up space moved them here. Deleting them is permanent, and nothing can bring them back."
+        }
+    }
+
+    /** The bucket's line in place of a look: a confirm never reads the bucket (sealed-bucket/spec/CLOUD_DELETE.md section 11). */
+    const val BUCKET_NOT_LOOKED = "Your bucket is not looked at for this."
+
+    /** A bucket's note when that bucket or its key is not the backup's now. */
+    const val BUCKET_ELSEWHERE = "Your backup no longer uses that bucket or key, so it is not looked at."
+
+    /**
+     * The backup's bucket that cannot be used now ([RefusedBucket]), said where its photos are (a confirm, Freed up): the fix when it is
+     * the consent, else where to see why.
+     */
+    fun bucketCannotBeUsed(r: FreeUpRefusal): String =
+        if (r == FreeUpRefusal.BUCKET_NO_CONSENT) "Your bucket cannot be used now: cloud backup is not allowed. Allow this bucket in Back up photos."
+        else "Your bucket cannot be used now. Open Back up to see why."
 
     /** When Free up space could not tell (its list or the Trash could not be read): the confirm asks and says so, rather than say nothing. */
     const val UNKNOWN = "Free up space could not tell whether any of these were freed up."
@@ -146,8 +212,11 @@ data class DeleteNote(val note: FreeUpTrashNote?, val unknown: Boolean = false, 
         /** The confirm asks: Free up space moved some of them there (or cannot tell), or the user asked to be asked. */
         fun ask(note: DeleteNote, setting: Boolean): Boolean = note.note != null || note.unknown || setting
 
-        /** Whether the drive is worth a look for this confirm: some of them were freed up (a changed one has no copy to look at). */
-        fun looks(note: DeleteNote): Boolean = (note.note?.count ?: 0) > 0
+        /**
+         * Whether the drive is worth a look for this confirm: some of them were freed up (a changed one has no copy to look at), against a
+         * drive (a bucket is never looked at here, so the confirm never says "Looking at" it).
+         */
+        fun looks(note: DeleteNote): Boolean = note.note?.let { it.count > 0 && !it.bucket } ?: false
 
         /** What the confirm shows once the look ended: the looked note, or the quick one (not looked) when the look failed. */
         fun after(quick: DeleteNote, looked: DeleteNote): DeleteNote = if (looked.note != null) looked else quick.copy(looking = false)

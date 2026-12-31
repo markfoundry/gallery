@@ -83,7 +83,8 @@ class CloudReaderTest {
     @Test
     fun theReadOnlyClientHasNoWayToWriteHideOrDelete() {
         val public = BucketReads::class.java.declaredMethods.filter { Modifier.isPublic(it.modifiers) && !it.isSynthetic }.map { it.name.substringBefore('$') }.toSet()
-        assertEquals(setOf("list", "listAll", "get", "getRanged", "marker", "keyObject", "cancel"), public)
+        // head is a read too: Free up space's look at a copy right before and after its photo moves (CopyCheck.look).
+        assertEquals(setOf("list", "listAll", "get", "getRanged", "head", "marker", "keyObject", "cancel"), public)
         assertTrue("no S3 client leaves the reader", CloudReader::class.java.methods.none { it.returnType == S3Client::class.java })
         assertTrue(CloudReader::class.java.declaredFields.none { Modifier.isPublic(it.modifiers) && it.type == S3Client::class.java })
     }

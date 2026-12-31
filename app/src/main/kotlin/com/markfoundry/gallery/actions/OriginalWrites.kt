@@ -16,6 +16,7 @@ import com.markfoundry.gallery.data.DateChange
 import com.markfoundry.gallery.data.DateOverrideStore
 import com.markfoundry.gallery.data.MediaItem
 import com.markfoundry.gallery.data.fileDateMs
+import com.markfoundry.gallery.freeup.InAppTrash
 import com.markfoundry.gallery.isOutOfSpace
 import com.markfoundry.gallery.ui.thumbs.ThumbVersions
 import java.io.File
@@ -230,6 +231,7 @@ class OriginalWrites internal constructor(
 
     /** Moves copies this app made to Trash (they are its own: no dialog). */
     suspend fun trashCopies(copies: List<NewCopy>) = withContext(Dispatchers.IO) {
+        if (copies.isNotEmpty()) InAppTrash.sent(app)
         for (c in copies) {
             runCatching { resolver.update(uriOf(c.id, c.isVideo), ContentValues().apply { put(MediaStore.MediaColumns.IS_TRASHED, 1) }, null, null) }
                 .onFailure { Log.w(TAG, "trashCopies: could not move ${c.id} to Trash", it) }

@@ -92,22 +92,29 @@ class FreeUpWorker(context: Context, params: WorkerParameters) : CoroutineWorker
             }
         }
         val updates = BackupThrottle(UPDATE_EVERY_MS)
-        val checker = FreeUpChecker(service.store, service.local, DriveCopies.reader(app, dest), FreeUpRunning.global)
-        val result = BackupPass.run(Perf.runner, job, { stop() || hold() != null }) { pacing ->
-            checker.check(
-                choice.candidates,
-                CheckControl(
-                    stop = stop,
-                    hold = hold,
-                    between = { pacing.between() },
-                    progress = { p ->
-                        if (updates.due() || p.done == p.total) {
-                            setProgressAsync(workDataOf(KEY_DONE to p.done, KEY_TOTAL to p.total, KEY_BYTES to p.bytesDone, KEY_BYTES_TOTAL to p.bytesTotal))
-                            if (foreground) setForegroundAsync(notifier.info(FreeUpNotices.progress(p)))
-                        }
-                    },
-                ),
-            )
+        // A bucket's session reads its marker, its key object and its whole list now (sealed-bucket/spec/CLOUD_DELETE.md 12.1, guard 4): damage pauses the check.
+        val copies: CopyReader = if (!dest.isBucket) {
+            DriveCopies.reader(app, dest)
+        } else {
+            // Its photos in Trash with no look after their move are looked at by this session too (AfterMoveLook): their copies are wanted.
+            val inTrash = AfterMoveLook.pending(service.store.of(dest.target)).map { it.destPath }
+            when (val opened = BucketCopies.open(app, dest, (choice.candidates.map { it.record.destPath } + inTrash).toSet(), inFull = options.checkVideosInFull)) {
+                is BucketCopies.Opened.Refused -> {
+                    Log.i(TAG, "doWork: the bucket cannot be checked, ${opened.refusal}")
+                    return@withContext Result.success(FreeUpScheduler.ended(CheckEnd.REFUSED, opened.refusal))
+                }
+                is BucketCopies.Opened.Ready -> BucketCopyReader(dest, opened.session)
+            }
+        }
+        // A video read in full from the bucket can take longer than plain background work may run: only in the foreground, after the
+        // others, and not again once the work was restarted FreeUpLimits.LONG_READ_TRIES times (each restart reads it from its first byte).
+        val longOver = if (dest.isBucket && options.checkVideosInFull) BucketCopies.readBack(inFull = false).wholeUpTo else Long.MAX_VALUE
+        val longReads = FreeUpRules.longReadsNow(foreground, runAttemptCount)
+        val checker = FreeUpChecker(service.store, service.local, copies, FreeUpRunning.global, inFull = options.checkVideosInFull, longOver = longOver)
+        val result = try {
+            check(checker, choice, job, stop, hold, updates, notifier, foreground, longReads).also { lookAfterMoves(service.store, copies) }
+        } finally {
+            (copies as? AutoCloseable)?.close()
         }
         // Another Free up job held the engine (a move, a recovery): nothing was checked, so the check runs again later.
         if (result.busy) return@withContext Result.retry()
@@ -116,8 +123,11 @@ class FreeUpWorker(context: Context, params: WorkerParameters) : CoroutineWorker
         Log.i(TAG, "doWork: ended ${result.end}, verified ${result.verified}, no match ${result.noMatch}, looked ${result.looked} of ${result.total}, stop reason $reason")
         val systemStop = isStopped && !cancelledByUser()
         when {
+            // Long reads left for the foreground: tried again (Android may allow it next time), a few times only, then said.
+            result.end == CheckEnd.DONE && FreeUpRules.retryForLongReads(result.waitingLong, foreground, runAttemptCount) -> Result.retry()
+            result.end == CheckEnd.DONE && result.waitingLong > 0 -> Result.success(FreeUpScheduler.ended(CheckEnd.DONE, null, result.waitingLong))
             result.end == CheckEnd.DONE -> {
-                val summary = FreeUpCounts.summary(service.store.all(), dest, System.currentTimeMillis())
+                val summary = FreeUpCounts.summary(service.store.all(), dest, System.currentTimeMillis(), inFull = options.checkVideosInFull)
                 if (FreeUpNotices.doneWanted(summary.verified, Perf.appVisible)) notifier.done(FreeUpNotices.done(summary.verifiedBytes))
                 Result.success(FreeUpScheduler.ended(CheckEnd.DONE, null))
             }
@@ -125,6 +135,50 @@ class FreeUpWorker(context: Context, params: WorkerParameters) : CoroutineWorker
             result.end == CheckEnd.PAUSED || result.end == CheckEnd.BACKUP_RUNNING || (result.end == CheckEnd.STOPPED && systemStop) -> Result.retry()
             else -> Result.success(FreeUpScheduler.ended(result.end, null))
         }
+    }
+
+    /**
+     * A bucket's photos in Trash whose copy has not been looked at since their move (no network then, a late Allow, a kill): looked at with
+     * this check's session, under the engine's hold so no move writes them meanwhile. Busy, or the list full: next time.
+     */
+    private fun lookAfterMoves(store: FreeUpStore, copies: CopyReader) {
+        if (!copies.destination.isBucket || !FreeUpRunning.global.tryEnter()) return
+        try {
+            val count = AfterMoveLook.run(store, copies)
+            if (count.gone + count.there + count.pending > 0) Log.i(TAG, "lookAfterMoves: gone ${count.gone}, there ${count.there}, still not looked at ${count.pending}")
+        } catch (e: FreeUpStoreFull) {
+            Log.w(TAG, "lookAfterMoves: the free-up list could not be written")
+        } finally {
+            FreeUpRunning.global.exit()
+        }
+    }
+
+    private suspend fun check(
+        checker: FreeUpChecker,
+        choice: FreeUpChoice,
+        job: ScanJob,
+        stop: () -> Boolean,
+        hold: () -> CheckEnd?,
+        updates: BackupThrottle,
+        notifier: FreeUpNotifier,
+        foreground: Boolean,
+        longReads: Boolean,
+    ): CheckResult = BackupPass.run(Perf.runner, job, { stop() || hold() != null }) { pacing ->
+        checker.check(
+            choice.candidates,
+            CheckControl(
+                stop = stop,
+                hold = hold,
+                between = { pacing.between() },
+                progress = { p ->
+                    if (updates.due() || p.done == p.total) {
+                        setProgressAsync(workDataOf(KEY_DONE to p.done, KEY_TOTAL to p.total, KEY_BYTES to p.bytesDone, KEY_BYTES_TOTAL to p.bytesTotal))
+                        if (foreground) setForegroundAsync(notifier.info(FreeUpNotices.progress(p)))
+                    }
+                },
+                longReads = { longReads },
+            ),
+        )
     }
 
     private fun cancelledByUser(): Boolean = try {
@@ -223,8 +277,10 @@ object FreeUpScheduler {
     private const val KEY_FOLDERS = "folders"
     private const val KEY_FAVOURITES = "favourites"
     private const val KEY_PRIVATE = "private"
+    private const val KEY_VIDEOS_IN_FULL = "videos_in_full"
     private const val KEY_END = "end"
     private const val KEY_REFUSAL = "refusal"
+    private const val KEY_WAITING_LONG = "waitingLong"
 
     /** A paused or held check runs again after this, then 2x, 3x (linear), as the backup's retries do. */
     private const val RETRY_MINUTES = 2L
@@ -236,6 +292,7 @@ object FreeUpScheduler {
         .putString(KEY_KINDS, o.kinds.name)
         .putBoolean(KEY_FAVOURITES, o.includeFavourites)
         .putBoolean(KEY_PRIVATE, o.includePrivate)
+        .putBoolean(KEY_VIDEOS_IN_FULL, o.checkVideosInFull)
         .apply { o.folders?.let { putStringArray(KEY_FOLDERS, it.toTypedArray()) } }
         .build()
 
@@ -249,10 +306,11 @@ object FreeUpScheduler {
         folders = d.getStringArray(KEY_FOLDERS)?.toSet(),
         includeFavourites = d.getBoolean(KEY_FAVOURITES, false),
         includePrivate = d.getBoolean(KEY_PRIVATE, false),
+        checkVideosInFull = d.getBoolean(KEY_VIDEOS_IN_FULL, false),
     )
 
-    internal fun ended(end: CheckEnd, refusal: FreeUpRefusal?): Data =
-        workDataOf(KEY_END to end.name, KEY_REFUSAL to (refusal?.name ?: ""))
+    internal fun ended(end: CheckEnd, refusal: FreeUpRefusal?, waitingLong: Int = 0): Data =
+        workDataOf(KEY_END to end.name, KEY_REFUSAL to (refusal?.name ?: ""), KEY_WAITING_LONG to waitingLong)
 
     fun start(context: Context, options: FreeUpOptions, replace: Boolean = false) {
         val app = context.applicationContext
@@ -286,6 +344,7 @@ object FreeUpScheduler {
                 bytesTotal = p?.getLong(FreeUpWorker.KEY_BYTES_TOTAL, 0) ?: 0,
                 lastEnd = finished?.getString(KEY_END)?.let { runCatching { CheckEnd.valueOf(it) }.getOrNull() },
                 refusal = finished?.getString(KEY_REFUSAL)?.takeIf { it.isNotEmpty() }?.let { runCatching { FreeUpRefusal.valueOf(it) }.getOrNull() },
+                waitingLong = finished?.getInt(KEY_WAITING_LONG, 0) ?: 0,
             )
         }
 

@@ -9,7 +9,10 @@ enum class FreeUpState {
     /** Its copy is being read and compared. A kill leaves it here; the next start makes it a candidate again. */
     CHECKING,
 
-    /** The phone's original bytes equal the copy's, read in full, at [FreeUpRecord.verifiedAt]; valid [FreeUpLimits.VALID_MS] for a drive. */
+    /**
+     * The phone's original bytes equal the copy's as read back at [FreeUpRecord.verifiedAt] (whole, or a bucket's spot check:
+     * [FreeUpRecord.readLevel]); valid [FreeUpLimits.VALID_MS], and only as far as the choices ask ([FreeUpRules.isValid]).
+     */
     VERIFIED,
 
     /** Kept on the phone: the copy is missing or different, could not be read, or the photo changed ([FreeUpRecord.why]). The next check clears it. */
@@ -78,6 +81,9 @@ enum class FreeUpWhy {
 
     /** Restored from Trash by Undo, "Put them back" or the user. */
     TAKEN_BACK,
+
+    /** A bucket only: the copy's index entry has no checksum (found again after a lost ledger), so the hash cannot be compared. Kept. */
+    NO_CHECKSUM,
     ;
 
     /** "Back up again" drops the ledger row of such an item, so the next backup makes a new copy beside the old one. */
@@ -89,7 +95,25 @@ enum class FreeUpWhy {
  * volume the tree is on ("vol:1234-ABCD"); a record made against another target or stamp is never valid here. [name] is what the
  * Back up page calls it.
  */
-data class FreeUpDestination(val target: String, val stamp: String, val treeUri: String, val name: String, val volumeId: String)
+data class FreeUpDestination(val target: String, val stamp: String, val treeUri: String, val name: String, val volumeId: String) {
+    /**
+     * A bucket (sealed-bucket/spec/CLOUD_DELETE.md section 11): [target] is the cloud target id, [stamp] the repository's stamp for this key and place,
+     * no tree and no volume. The volume rules are skipped for it, and its copies are read by [BucketCopyReader].
+     */
+    val isBucket: Boolean get() = target.startsWith(BUCKET_PREFIX)
+
+    companion object {
+        /** The start of a cloud target id (`BackupTargetIds.cloud`). */
+        const val BUCKET_PREFIX = "cloud:"
+    }
+}
+
+/**
+ * How much of a copy a check read ([FreeUpRecord.readLevel]). [WHOLE]: every byte (a drive's copy always; a bucket's up to 32 MiB, or with
+ * "Check videos in full"). [SPOT]: a bucket's copy over that, by its first and last parts, compared with the phone's file there, and the
+ * checksum the backup recorded compared with the whole file. [NONE]: not known (a record from before this was kept): not a check.
+ */
+enum class ReadLevel { NONE, SPOT, WHOLE }
 
 /**
  * One item as the free-up store keeps it (design 3.1): names, folders, sizes, dates and a hash, no photo content, in `no_backup/`.
@@ -103,7 +127,13 @@ data class FreeUpDestination(val target: String, val stamp: String, val treeUri:
  * it was kept, which never moves as part of a group). [destName] is the drive's name as the backup showed it at the check (the Freed
  * up list says where each copy is, after a drive change too); "" for a record from before it was kept. Shown, never logged.
  * [firstSentAt] is when its last request was first written, before it went out ([sentAt] is taken again once it is out): a late
- * Allow's window starts there (0 for a record from before it was kept: [sentAt] then).
+ * Allow's window starts there (0 for a record from before it was kept: [sentAt] then). [lookedAfter]: a bucket's only (sealed-bucket/spec/CLOUD_DELETE.md 12.1,
+ * guard 6): its copy was looked at after the photo reached Trash and was there. False until then (and for every drive record, which has no
+ * such look): a bucket's photo in Trash with it false is looked at again by the next session ([AfterMoveLook]) and said as not looked at.
+ * [copyTag]: a bucket's only, the provider's `ETag` of the copy its check read back ("" when it gave none, and for a drive): the looks
+ * before and after the move compare it, so a copy written again since with other bytes of the same length keeps the photo.
+ * [readLevel]: how much of the copy its check read ([ReadLevel]); every check writes it, and a record kept by a build before it was kept
+ * reads as [ReadLevel.NONE], so it is checked again, never trusted.
  */
 data class FreeUpRecord(
     val target: String,
@@ -135,8 +165,18 @@ data class FreeUpRecord(
     val groupSize: Int = 0,
     val destName: String = "",
     val firstSentAt: Long = 0,
+    val lookedAfter: Boolean = false,
+    val copyTag: String = "",
+    val readLevel: ReadLevel = ReadLevel.NONE,
 ) {
-    /** A Trash request was sent for it once: if it is ever found in Trash, its bytes there decide whether it is ours. */
+    /** Checked against a bucket (its target is a cloud one): only such a record has a look after its move ([lookedAfter]). */
+    val ofBucket: Boolean get() = target.startsWith(FreeUpDestination.BUCKET_PREFIX)
+
+    /**
+     * A Trash request was sent for it once: found in Trash in that request's window with no other Trash request of the app since, its
+     * bytes there decide whether it is ours ([FreeUpRules.answers], [FreeUpRules.noOtherTrashSince]); later only as
+     * [FreeUpRules.mayBeLateAllow] allows (within a day, no other request since).
+     */
     val askedOnce: Boolean get() = sentAt > 0
 
     /** Kept because its photo changed after its request went out: a late Allow of that request may still trash it. */

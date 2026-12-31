@@ -33,7 +33,12 @@ class FreeUpMoverTest {
     private val store by lazy { storeIn(tmp.root) }
     private val running = FreeUpRunning()
 
-    private fun mover(c: CopyReader = copies) = FreeUpMover(store, lib, c, running, clock::now, pause = { clock.t += it; yield() })
+    /** No other Trash request of the app since any request of these tests: a late Allow can be told from another feature's trash. */
+    private val noneSince: () -> Long = { 0L }
+
+    /** [otherTrashAt]: when the app last sent another feature's Trash request; by default, as in the app's own default, just now. */
+    private fun mover(c: CopyReader = copies, otherTrashAt: () -> Long = { Long.MAX_VALUE }, counted: Set<Long>? = null) =
+        FreeUpMover(store, lib, c, running, clock::now, pause = { clock.t += it; yield() }, counted = counted, otherTrashAt = otherTrashAt, inFull = false)
 
     /** [n] photos checked a moment ago at the current destination, with their copies on the drive. */
     private fun checked(ids: LongRange, size: Int = 64, group: (Long) -> String = { "" }): List<FreeUpRecord> {
@@ -48,13 +53,15 @@ class FreeUpMoverTest {
                 row.sizeBytes, row.modifiedSec * 1000, row.generation, Fingerprint.of(bytes.inputStream()).sha256, path, false,
                 item.takenMs, group(id), FreeUpState.VERIFIED, verifiedAt = clock.t - 60_000,
                 groupSize = if (group(id).isEmpty()) 1 else ids.count { group(it) == group(id) },
+                readLevel = ReadLevel.WHOLE,
             )
         }
         store.put(out)
         return out
     }
 
-    private fun move(stop: () -> Boolean = { false }) = runBlocking { withTimeout(20_000) { mover().move(requests, stop) {} } }
+    private fun move(stop: () -> Boolean = { false }, otherTrashAt: () -> Long = { Long.MAX_VALUE }, counted: Set<Long>? = null) =
+        runBlocking { withTimeout(20_000) { mover(otherTrashAt = otherTrashAt, counted = counted).move(requests, stop) {} } }
 
     private fun stateOf(id: Long) = store.get(dest.target, id)?.state
 
@@ -156,10 +163,10 @@ class FreeUpMoverTest {
                 c.files["2025/11/${item.name}"] = bytes.copyOf()
                 s.put(FreeUpRecord(dest.target, dest.stamp, id, item.relativePath + item.name, item.name, item.relativePath, item.mime, false, false,
                     row.sizeBytes, row.modifiedSec * 1000, row.generation, Fingerprint.of(bytes.inputStream()).sha256, "2025/11/${item.name}", false,
-                    item.takenMs, "", FreeUpState.VERIFIED, verifiedAt = clock.t - 60_000))
+                    item.takenMs, "", FreeUpState.VERIFIED, verifiedAt = clock.t - 60_000, readLevel = ReadLevel.WHOLE))
             }
             val q = FakeRequests(l)
-            val m = FreeUpMover(s, l, c, FreeUpRunning(), clock::now, pause = { clock.t += it; yield() }, batchSize = 1)
+            val m = FreeUpMover(s, l, c, FreeUpRunning(), clock::now, pause = { clock.t += it; yield() }, batchSize = 1, inFull = false)
             val r = runBlocking {
                 withTimeout(20_000) {
                     m.move(q, { false }) { p ->
@@ -224,7 +231,7 @@ class FreeUpMoverTest {
         checked(1L..2L)
         requests.defaultAnswer = FakeRequests.Answer.NOTHING
         val start = clock.t
-        val r = move()
+        val r = move(otherTrashAt = noneSince)
         assertEquals(MoveEnd.NO_ANSWER, r.end)
         assertEquals(2, r.waiting)
         assertEquals(0, r.moved)
@@ -233,7 +240,7 @@ class FreeUpMoverTest {
         // The process dies with the dialog up; the user taps Allow later.
         lib.trash(1)
         lib.trash(2)
-        FreeUpRecovery(storeIn(tmp.root), lib, FreeUpRunning(), clock.t).recover(dest)
+        FreeUpRecovery(storeIn(tmp.root), lib, FreeUpRunning(), clock.t, otherTrashAt = noneSince).recover(dest)
         val after = storeIn(tmp.root)
         assertEquals(FreeUpState.IN_TRASH, after.get(dest.target, 1)?.state)
         assertEquals(FreeUpState.IN_TRASH, after.get(dest.target, 2)?.state)
@@ -301,7 +308,7 @@ class FreeUpMoverTest {
         FreeUpRecovery(store, lib, FreeUpRunning(), clock.t).recover(dest)
         assertEquals(FreeUpState.LEFT, stateOf(1))
         assertEquals(FreeUpState.FREED, stateOf(2))
-        assertEquals(1, FreeUpCounts.summary(store.all(), dest, clock.t).freed)
+        assertEquals(1, FreeUpCounts.summary(store.all(), dest, clock.t, inFull = false).freed)
     }
 
     @Test
@@ -415,12 +422,12 @@ class FreeUpMoverTest {
     fun recoveryMarksAChangedItemAndTheScreenPutsItBack() {
         checked(1L..1L)
         requests.defaultAnswer = FakeRequests.Answer.NOTHING
-        move()
+        move(otherTrashAt = noneSince)
         lib.edit(1)
         lib.trash(1)
-        FreeUpRecovery(store, lib, FreeUpRunning(), clock.t).recover(dest)
+        FreeUpRecovery(store, lib, FreeUpRunning(), clock.t, otherTrashAt = noneSince).recover(dest)
         assertEquals(FreeUpState.LEFT, stateOf(1))
-        assertEquals(1, runBlocking { mover().putBackChanged(requests) })
+        assertEquals(1, runBlocking { mover(otherTrashAt = noneSince).putBackChanged(requests) })
         assertEquals(false, lib.trashed(1))
         assertEquals(FreeUpState.PUT_BACK, stateOf(1))
     }
@@ -429,15 +436,15 @@ class FreeUpMoverTest {
     fun aChangedPhotoTrashedAgainBeforeRecoveryRanIsNeverPutBack() {
         checked(1L..1L)
         requests.defaultAnswer = FakeRequests.Answer.NOTHING
-        move()
+        move(otherTrashAt = noneSince)
         lib.edit(1)
         lib.trash(1)
-        FreeUpRecovery(store, lib, FreeUpRunning(), clock.t).recover(dest)
+        FreeUpRecovery(store, lib, FreeUpRunning(), clock.t, otherTrashAt = noneSince).recover(dest)
         assertEquals(FreeUpWhy.CHANGED_WHILE_MOVED, store.get(dest.target, 1)!!.why)
         // Taken out by hand and trashed again (by the Vault, say) a day later, with no recovery in between: another trash.
         lib.trashAgain(1, laterMs = 24 * 3600_000L)
-        assertTrue(mover().changedInTrash().isEmpty())
-        assertEquals(0, runBlocking { mover().putBackChanged(requests) })
+        assertTrue(mover(otherTrashAt = noneSince).changedInTrash().isEmpty())
+        assertEquals(0, runBlocking { mover(otherTrashAt = noneSince).putBackChanged(requests) })
         assertTrue(requests.restoreCalls.isEmpty())
         assertEquals(true, lib.trashed(1))
     }
@@ -452,7 +459,7 @@ class FreeUpMoverTest {
     fun aLateAllowFoundAtTheGateIsCheckedInTrashAndNotAskedAgain() {
         askedBefore(1L..2L, asked = 1)
         lib.trash(1) // the earlier dialog was answered after all
-        val r = move()
+        val r = move(otherTrashAt = noneSince)
         assertEquals(listOf(listOf(2L)), requests.trashCalls)
         assertEquals(FreeUpState.IN_TRASH, stateOf(1))
         assertEquals(1, r.landedEarlier)
@@ -465,7 +472,7 @@ class FreeUpMoverTest {
         askedBefore(1L..2L, asked = 1)
         lib.edit(1)
         lib.trash(1)
-        val r = move()
+        val r = move(otherTrashAt = noneSince)
         assertEquals(listOf(listOf(1L)), requests.restoreCalls)
         assertEquals(false, lib.trashed(1))
         assertEquals(FreeUpState.PUT_BACK, stateOf(1))
@@ -489,7 +496,7 @@ class FreeUpMoverTest {
     @Test
     fun anItemTheRulesNoLongerOfferIsNotMoved() {
         checked(1L..3L)
-        val r = runBlocking { FreeUpMover(store, lib, copies, running, clock::now, pause = { clock.t += it; yield() }, offered = mapOf(1L to 1, 3L to 1)).move(requests, { false }) {} }
+        val r = runBlocking { FreeUpMover(store, lib, copies, running, clock::now, pause = { clock.t += it; yield() }, offered = mapOf(1L to 1, 3L to 1), inFull = false).move(requests, { false }) {} }
         assertEquals(listOf(listOf(1L, 3L)), requests.trashCalls)
         assertEquals(1, r.notOffered)
         assertEquals(FreeUpState.VERIFIED, stateOf(2))
@@ -512,7 +519,7 @@ class FreeUpMoverTest {
             lib.entries.clear()
             checked(1L..3L)
             var asked = 0
-            val mover = FreeUpMover(store, lib, copies, running, clock::now, pause = { clock.t += it; yield() }, batchSize = 1, current = { if (++asked == 1) dest to null else answer })
+            val mover = FreeUpMover(store, lib, copies, running, clock::now, pause = { clock.t += it; yield() }, batchSize = 1, current = { if (++asked == 1) dest to null else answer }, inFull = false)
             val r = runBlocking { withTimeout(20_000) { mover.move(requests, { false }) {} } }
             assertEquals(end, r.end)
             assertEquals(listOf(listOf(1L)), requests.trashCalls)
@@ -547,7 +554,7 @@ class FreeUpMoverTest {
     fun putThemBackNeedsNoDrive() {
         checked(1L..2L)
         val r = move()
-        val noDrive = FreeUpMover(store, lib, NoDrive, running, clock::now, pause = { clock.t += it; yield() })
+        val noDrive = FreeUpMover(store, lib, NoDrive, running, clock::now, pause = { clock.t += it; yield() }, inFull = false)
         assertEquals(2, runBlocking { noDrive.putBack(requests, r.batch) }.back)
         assertEquals(false, lib.trashed(1))
         // A move through it ends before anything is asked.
@@ -571,6 +578,7 @@ class FreeUpMoverTest {
                 jumped = true
                 yield()
             },
+            inFull = false,
         )
         val r = runBlocking { withTimeout(20_000) { mover.move(requests, { false }) {} } }
         assertEquals(MoveEnd.NO_ANSWER, r.end)
@@ -600,6 +608,28 @@ class FreeUpMoverTest {
     }
 
     @Test
+    fun anAllowTappedLongAfterAnEarlierRequestLandsTheCheckedBytesAsOursAtTheGate() {
+        checked(1L..3L)
+        val sent = clock.t - FreeUpLimits.LATE_ALLOW_MS - 60_000
+        store.put(store.get(dest.target, 1)!!.copy(batch = "m0/0", sentAt = sent, firstSentAt = sent)) // its dialog stayed up past the wait
+        store.put(store.get(dest.target, 2)!!.copy(batch = "m0/0", sentAt = sent, firstSentAt = sent))
+        lib.trash(1) // Allow, eleven minutes after: the checked bytes
+        lib.unreadable = setOf(2L)
+        lib.trash(2) // the same, but its bytes in Trash cannot be read: the row values alone are not enough so late
+        lib.trash(3) // never asked for by us: trashed by something else
+        val r = move(otherTrashAt = { sent - 60_000 }) // no other Trash request of the app since the request
+        assertTrue("nothing left to ask for", requests.trashCalls.isEmpty())
+        assertEquals(FreeUpState.IN_TRASH, stateOf(1))
+        assertFalse(store.get(dest.target, 1)!!.lookedAfter)
+        assertEquals(1, r.landedEarlier)
+        for (id in listOf(2L, 3L)) assertEquals(FreeUpState.LEFT to FreeUpWhy.ALREADY_IN_TRASH, store.get(dest.target, id)!!.let { it.state to it.why })
+        assertEquals(2, r.alreadyInTrash)
+        // Put them back takes it out of Trash by the move that asked for it.
+        assertEquals(1, runBlocking { mover().putBack(requests, "m0") }.back)
+        assertEquals(false, lib.trashed(1))
+    }
+
+    @Test
     fun aTrashLongAfterAnEarlierRequestIsNotTakenAsItsAllowAtTheGate() {
         checked(1L..2L)
         store.put(store.get(dest.target, 1)!!.copy(batch = "m0/0", sentAt = clock.t - 3_600_000)) // declined an hour ago
@@ -610,6 +640,55 @@ class FreeUpMoverTest {
         assertEquals(FreeUpWhy.ALREADY_IN_TRASH, store.get(dest.target, 1)!!.why)
         assertEquals(0, r.landedEarlier)
         assertEquals(1, r.alreadyInTrash)
+    }
+
+    @Test
+    fun aVaultTrashSoonAfterADenyIsNotTakenAsItsAllowAtTheGateNorRead() {
+        checked(1L..2L)
+        store.put(store.get(dest.target, 1)!!.copy(batch = "m0/0", sentAt = clock.t - 3 * 60_000)) // declined three minutes ago
+        lib.trash(1) // the Vault's request a minute later, inside the late Allow's window
+        val r = move(otherTrashAt = { clock.t - 2 * 60_000 })
+        assertEquals(listOf(listOf(2L)), requests.trashCalls)
+        assertEquals(FreeUpState.LEFT to FreeUpWhy.ALREADY_IN_TRASH, store.get(dest.target, 1)!!.let { it.state to it.why })
+        assertEquals(0, r.landedEarlier)
+        assertTrue(lib.opens.none { it.first == 1L && it.second })
+    }
+
+    @Test
+    fun aVaultTrashAfterADenyIsNotTakenAsALateAllowAtTheGateNorRead() {
+        checked(1L..2L)
+        store.put(store.get(dest.target, 1)!!.copy(batch = "m0/0", sentAt = clock.t - 3_600_000)) // declined an hour ago
+        lib.trash(1) // the Vault's request, half an hour ago, trashed the very bytes that were checked
+        val r = move(otherTrashAt = { clock.t - 30 * 60_000 })
+        assertEquals(listOf(listOf(2L)), requests.trashCalls)
+        assertEquals(FreeUpState.LEFT to FreeUpWhy.ALREADY_IN_TRASH, store.get(dest.target, 1)!!.let { it.state to it.why })
+        assertEquals(0, r.landedEarlier)
+        assertTrue(lib.opens.none { it.first == 1L && it.second })
+    }
+
+    @Test
+    fun aSpotCheckedItemSettledBackToCheckedAfterTheConfirmWasBuiltIsNotSent() {
+        checked(1L..3L)
+        // The confirm is built while item 3, a spot-checked video, still waits on an earlier request's answer.
+        store.put(store.get(dest.target, 3)!!.copy(state = FreeUpState.MOVING, readLevel = ReadLevel.SPOT, batch = "m0/0", sentAt = clock.t - 600_000))
+        val confirm = FreeUpCounts.summary(store.all(), dest, clock.t, inFull = false)
+        assertEquals(setOf(1L, 2L) to 0, confirm.verifiedIds to confirm.verifiedSpot) // so it says each one was read back in full
+        // The move's start settles it: no answer came, so it is checked again, as spot-checked.
+        FreeUpRecovery(store, lib, running, clock.t - 600_000, clock::now).recover(dest)
+        assertEquals(FreeUpState.VERIFIED to ReadLevel.SPOT, store.get(dest.target, 3)!!.let { it.state to it.readLevel })
+        val r = move(counted = confirm.verifiedIds)
+        assertEquals(listOf(listOf(1L, 2L)), requests.trashCalls)
+        assertEquals(1, r.notCounted)
+        assertEquals(0, r.notOffered)
+        assertEquals(FreeUpState.VERIFIED, stateOf(3))
+    }
+
+    @Test
+    fun aGroupWithAMemberTheConfirmDidNotCountStaysWhole() {
+        checked(1L..3L, group = { if (it == 3L) "" else "pair" })
+        val r = move(counted = setOf(1L, 3L))
+        assertEquals(listOf(listOf(3L)), requests.trashCalls)
+        assertEquals(2, r.notCounted)
     }
 
     @Test
@@ -627,13 +706,13 @@ class FreeUpMoverTest {
         askedBefore(1L..2L, asked = 1)
         lib.trash(1) // the earlier dialog was answered after all; the library read no longer has it, so the rules do not offer it
         val offered = mapOf(2L to 1)
-        val r = runBlocking { FreeUpMover(store, lib, copies, running, clock::now, pause = { clock.t += it; yield() }, offered = offered).move(requests, { false }) {} }
+        val r = runBlocking { FreeUpMover(store, lib, copies, running, clock::now, pause = { clock.t += it; yield() }, offered = offered, inFull = false, otherTrashAt = noneSince).move(requests, { false }) {} }
         assertEquals(listOf(listOf(2L)), requests.trashCalls)
         assertEquals(1, r.notOffered)
         assertEquals(0, r.landedEarlier)
         assertEquals(FreeUpState.VERIFIED, stateOf(1))
         // The move's own start (FreeUpService.move settles first) or the next start's recovery checks it in Trash.
-        FreeUpRecovery(store, lib, FreeUpRunning(), clock.t, clock::now).recover(dest)
+        FreeUpRecovery(store, lib, FreeUpRunning(), clock.t, clock::now, otherTrashAt = noneSince).recover(dest)
         assertEquals(FreeUpState.IN_TRASH, stateOf(1))
     }
 
@@ -657,7 +736,7 @@ class FreeUpMoverTest {
         checked(1L..4L, group = { if (it >= 3) "pair" else "" })
         val r = move()
         assertEquals(4, r.moved)
-        val small = FreeUpMover(store, lib, copies, running, clock::now, pause = { clock.t += it; yield() }, batchSize = 3)
+        val small = FreeUpMover(store, lib, copies, running, clock::now, pause = { clock.t += it; yield() }, batchSize = 3, inFull = false)
         requests.restoreAnswers = ArrayDeque(listOf(FakeRequests.Answer.ALLOW, FakeRequests.Answer.DENY))
         assertEquals(PutBackResult(2, 4, 2), runBlocking { small.putBack(requests, r.batch) })
         assertEquals(listOf(listOf(1L, 2L), listOf(3L, 4L)), requests.restoreCalls)
@@ -697,7 +776,7 @@ class FreeUpMoverTest {
         askedBefore(1L..2L, asked = 1)
         lib.edit(1)
         lib.trash(1) // the earlier request's Allow came late, after the photo changed
-        val r = move()
+        val r = move(otherTrashAt = noneSince)
         assertEquals(1, r.putBack)
         assertEquals(0, r.changed)
     }
@@ -708,12 +787,12 @@ class FreeUpMoverTest {
         requests.defaultAnswer = FakeRequests.Answer.NOTHING
         val stampedAt = clock.t
         requests.onAsk = { clock.t += 15 * 60_000L } // the bulk-action lock held it behind another action's dialogs
-        move()
+        move(otherTrashAt = noneSince)
         val r = store.get(dest.target, 1)!!
         assertTrue(r.sentAt >= stampedAt + 15 * 60_000L)
         // An Allow that lands now is that request's, not something else's, though it is long after the first stamp.
         lib.trash(1)
-        FreeUpRecovery(store, lib, FreeUpRunning(), clock.t, clock::now).recover(dest)
+        FreeUpRecovery(store, lib, FreeUpRunning(), clock.t, clock::now, otherTrashAt = noneSince).recover(dest)
         assertEquals(FreeUpState.IN_TRASH, stateOf(1))
     }
 
@@ -723,14 +802,14 @@ class FreeUpMoverTest {
         requests.defaultAnswer = FakeRequests.Answer.NOTHING
         val first = clock.t
         requests.onAsk = { clock.t += 40_000L } // media management: 200 renames on a slow card
-        move()
+        move(otherTrashAt = noneSince)
         assertTrue(store.get(dest.target, 1)!!.sentAt >= first + 40_000L)
         // The first rename landed at once, 40 s before the request returned; the process is then killed.
         val later = clock.t
         clock.t = first + 1_000L
         lib.trash(1)
         clock.t = later
-        FreeUpRecovery(store, lib, FreeUpRunning(), clock.t, clock::now).recover(dest)
+        FreeUpRecovery(store, lib, FreeUpRunning(), clock.t, clock::now, otherTrashAt = noneSince).recover(dest)
         assertEquals(FreeUpState.IN_TRASH, stateOf(1)) // its own, checked: not LEFT as something else's
     }
 
@@ -738,16 +817,16 @@ class FreeUpMoverTest {
     fun aChangedPhotoWhoseTrashRowHasNoSizeStaysWhereItIsAndMakesTheConfirmAsk() {
         checked(1L..2L)
         requests.trashAnswers = ArrayDeque(listOf(FakeRequests.Answer.NOTHING))
-        move()
+        move(otherTrashAt = noneSince)
         listOf(1L, 2L).forEach {
             lib.edit(it)
             lib.trash(it)
         }
-        FreeUpRecovery(store, lib, FreeUpRunning(), clock.t).recover(dest)
+        FreeUpRecovery(store, lib, FreeUpRunning(), clock.t, otherTrashAt = noneSince).recover(dest)
         assertTrue(store.get(dest.target, 1)!!.isChangedLeft && store.get(dest.target, 2)!!.isChangedLeft)
         lib.sizeless += 1L // whether it is still in the trash Free up space saw cannot be told
-        assertEquals(listOf(2L), mover().changedInTrash().map { it.mediaId })
-        assertTrue(runBlocking { mover().putBackChangedAtStart(requests) })
+        assertEquals(listOf(2L), mover(otherTrashAt = noneSince).changedInTrash().map { it.mediaId })
+        assertTrue(runBlocking { mover(otherTrashAt = noneSince).putBackChangedAtStart(requests) })
         assertEquals(listOf(listOf(2L)), requests.restoreCalls) // never pulled out of Trash on a doubt
         assertEquals(true, lib.trashed(1))
         // At delete time it makes the note unknown, so the confirm asks whatever the setting says.
@@ -760,15 +839,15 @@ class FreeUpMoverTest {
         fun changedInTrash(id: Long) {
             checked(id..id)
             requests.trashAnswers = ArrayDeque(listOf(FakeRequests.Answer.NOTHING))
-            move()
+            move(otherTrashAt = noneSince)
             lib.edit(id)
             lib.trash(id)
-            FreeUpRecovery(store, lib, FreeUpRunning(), clock.t).recover(dest)
+            FreeUpRecovery(store, lib, FreeUpRunning(), clock.t, otherTrashAt = noneSince).recover(dest)
             assertTrue(store.get(dest.target, id)!!.isChangedLeft)
         }
         changedInTrash(1)
         var sent = 0
-        fun putBack() = runBlocking { mover().putBackChangedAtStart(requests) { sent++ } }
+        fun putBack() = runBlocking { mover(otherTrashAt = noneSince).putBackChangedAtStart(requests) { sent++ } }
         running.tryEnter()
         assertFalse(putBack()) // a check held the engine: not run
         running.exit()
@@ -831,7 +910,7 @@ class FreeUpMoverTest {
         lib.edit(1)
         lib.trash(1) // the earlier request's Allow came late, after the photo changed
         requests.restoreAnswers = ArrayDeque(listOf(FakeRequests.Answer.DENY))
-        val r = move()
+        val r = move(otherTrashAt = noneSince)
         assertEquals(0, r.putBack)
         assertEquals(1, r.changed) // still in Trash with no checked copy: the screen says so
         assertTrue(store.get(dest.target, 1)!!.isChangedLeft)

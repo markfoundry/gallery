@@ -18,6 +18,7 @@ import com.markfoundry.gallery.freeup.MoveEnd
 import com.markfoundry.gallery.freeup.MoveProgress
 import com.markfoundry.gallery.freeup.MoveResult
 import com.markfoundry.gallery.freeup.PutBackResult
+import com.markfoundry.gallery.freeup.ReadLevel
 import com.markfoundry.gallery.freeup.TrashRequests
 import java.time.ZoneOffset
 import java.util.Locale
@@ -86,6 +87,7 @@ internal fun record(
     target = target, stamp = stamp, mediaId = id, key = "k$id", name = "IMG_$id.jpg", folder = "DCIM/Camera/", mime = "image/jpeg", video = false,
     untyped = false, sizeBytes = size, modifiedMs = 1_000, generation = 1, sha256 = "aa", destPath = "p/$id", favorite = false, takenMs = 1, group = "",
     state = state, why = why, freedAt = freedAt, verifiedAt = verifiedAt, destName = destName,
+    readLevel = ReadLevel.WHOLE,
 )
 
 internal fun anItem(id: Long = 7) = MediaItem(
@@ -187,13 +189,36 @@ internal class FakeFreeUpEngine : FreeUpEngine {
         return summaryAnswer
     }
 
-    override suspend fun move(requests: TrashRequests, stop: () -> Boolean, progress: (MoveProgress) -> Unit): MoveResult {
+    /** The ids each move was given. */
+    val movedIds = ArrayList<Set<Long>>()
+
+    override suspend fun move(requests: TrashRequests, counted: Set<Long>, stop: () -> Boolean, progress: (MoveProgress) -> Unit): MoveResult {
         calls += "move"
+        movedIds += counted
         return moveAnswer(requests, stop, progress)
     }
 
     /** Runs inside every put back, as the engine's own requests would (a request shown, answered or not, moves the shell's counts). */
     var onPutBack: () -> Unit = {}
+
+    /** What "Look again" answers, and what the journal says afterwards. */
+    var lookAnswer = com.markfoundry.gallery.freeup.LookAgain(refusal = FreeUpRefusal.BUCKET_OFFLINE)
+    var onLook: () -> Unit = {}
+
+    override suspend fun lookAfterMoves(): com.markfoundry.gallery.freeup.LookAgain {
+        calls += "lookAfterMoves"
+        onLook()
+        return lookAnswer
+    }
+
+    var unlookedBack = PutBackResult(0, 0, 0)
+    var onPutBackUnlooked: () -> Unit = {}
+
+    override suspend fun putBackNotLooked(requests: TrashRequests): PutBackResult {
+        calls += "putBackNotLooked"
+        onPutBackUnlooked()
+        return unlookedBack
+    }
 
     override suspend fun putBack(requests: TrashRequests, batch: String): PutBackResult {
         calls += "putBack:$batch"

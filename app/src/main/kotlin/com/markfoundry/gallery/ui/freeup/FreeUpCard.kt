@@ -45,13 +45,23 @@ internal fun rememberFreeUpCardStatus(enabled: Boolean = true, engine: FreeUpEng
     }
     return rememberUpdatedState(
         facts?.let { f ->
-            FreeUpText.cardStatus(
-                checking = if (check.active && check.total > 0) check.done to check.total else null,
-                checkedBytes = f.summary.verifiedBytes,
-                inTrashBytes = f.summary.inTrashBytes,
-                offerBytes = f.offer?.bytes ?: 0L,
-                drive = f.offer?.destination?.name ?: f.summary.destination?.name.orEmpty(),
-            )
+            val checking = if (check.active && check.total > 0) check.done to check.total else null
+            if ((f.offer?.destination ?: f.summary.destination)?.isBucket == true) {
+                BucketText.cardStatus(
+                    checking, f.summary.verifiedBytes, f.summary.inTrashBytes, f.offer?.bytes ?: 0L,
+                    copyGone = f.summary.copyGone, notLookedAfter = f.summary.notLookedAfter,
+                    goneElsewhere = f.summary.goneElsewhere, notLookedElsewhere = f.summary.notLookedElsewhere,
+                )
+            } else {
+                // A bucket's photos in Trash it found gone, or could not look at, are said after a switch to a drive too.
+                (if (checking == null) BucketText.trashCardLine(f.summary) else null) ?: FreeUpText.cardStatus(
+                    checking = checking,
+                    checkedBytes = f.summary.verifiedBytes,
+                    inTrashBytes = f.summary.inTrashBytes,
+                    offerBytes = f.offer?.bytes ?: 0L,
+                    drive = f.offer?.destination?.name ?: f.summary.destination?.name.orEmpty(),
+                )
+            }
         },
     )
 }

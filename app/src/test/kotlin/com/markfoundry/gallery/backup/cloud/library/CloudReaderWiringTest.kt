@@ -43,7 +43,10 @@ class CloudReaderWiringTest {
         CloudReader({ stop, tries -> asked += tries; rig.s3() }, keys, rig.code.copy(), "s", "t", { Link.UNMETERED }).use { it.newReads() }
         assertEquals(listOf(2, 2), asked)
         // The session is the package's Repository.reader (RepositoryReaderTest runs it); the app's visit needs a Context, so both are read here.
-        val made = body(code("backup/cloud/Repository.kt"), "reader")
+        // Its body is Repository.session, which Free up space's checkReader shares (the same session with no share writer).
+        val repo = code("backup/cloud/Repository.kt")
+        assertEquals("the screens' reader is the shared session", 1, count(body(repo, "reader"), "= session(scope, link, Reader::Cannot)"))
+        val made = body(repo, "<T> session")
         assertEquals("the tries the reader asks for reach each client's S3Client", 1, count(made, "to.prefix, stop, maxTries = tries, log = host.log)"))
         assertEquals("the reader is closed with the screen's scope", 1, count(made, "reader.closeWith(job)"))
         assertEquals("a visit's sessions are the repository's", 1, count(code("backup/cloud/Repository.kt"), "fun libraryParts(parts: LibraryHost): LibraryParts = caches.parts(parts, ::reader)"))

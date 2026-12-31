@@ -12,6 +12,7 @@ import com.markfoundry.sealedbucket.backup.cloud.CoreLog
 import com.markfoundry.sealedbucket.backup.cloud.RangedAnswer
 import com.markfoundry.sealedbucket.backup.cloud.S3Client
 import com.markfoundry.sealedbucket.backup.cloud.S3Error
+import com.markfoundry.sealedbucket.backup.cloud.S3Head
 import com.markfoundry.sealedbucket.backup.cloud.S3Object
 import com.markfoundry.sealedbucket.backup.cloud.SealedBucketInternal
 import java.io.IOException
@@ -43,6 +44,9 @@ class BucketReads internal constructor(private val s3: S3Client, private val can
 
     /** One ranged read; nothing is read from an answer that is not a 206. A missing object is an [S3Error] 404 here, not null. */
     fun getRanged(name: String, from: Long, toInclusive: Long): RangedAnswer = guard { s3.getRanged(name, from, toInclusive) }
+
+    /** The length of [name] as a `HEAD` answers it now, or null when it is not there (a 404 here is the object, never the bucket). */
+    fun head(name: String): S3Head? = guard { s3.head(name) }
 
     internal fun marker(): ByteArray? = guard { s3.getMarker() }
 

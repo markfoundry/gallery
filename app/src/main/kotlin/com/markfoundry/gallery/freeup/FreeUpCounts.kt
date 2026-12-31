@@ -2,21 +2,42 @@ package com.markfoundry.gallery.freeup
 
 /** The store counted for the screens (pure, so the counts are tests). Every count is of records, which are settled from MediaStore. */
 object FreeUpCounts {
-    /** The Ready, Result and card numbers for [destination] at [nowMs]: only what can really move counts as checked. */
-    fun summary(records: List<FreeUpRecord>, destination: FreeUpDestination?, nowMs: Long): FreeUpSummary {
-        if (destination == null) return FreeUpSummary(destination = null)
+    /**
+     * The Ready, Result and card numbers for [destination] at [nowMs]: only what can really move counts as checked. [refused]: the
+     * backup's bucket when it cannot be used now (then there is no [destination]).
+     */
+    fun summary(records: List<FreeUpRecord>, destination: FreeUpDestination?, nowMs: Long, refused: RefusedBucket? = null, inFull: Boolean): FreeUpSummary {
+        // Said whatever the backup goes to now (none, another bucket, a drive): photos in Trash whose bucket copy was gone after their
+        // move, with the batches that put exactly those back, and those whose copy has not been looked at since.
+        val gone = records.filter { it.state == FreeUpState.IN_TRASH && FreeUpMover.isGoneBatch(it.batch) }
+        val goneBatches = gone.map { it.batch }.distinct().sorted()
+        val pending = AfterMoveLook.pending(records)
+        val notLooked = pending.size
+        // Of a bucket or key the backup no longer uses: never "your bucket" on the card and the pages.
+        val goneElsewhere = gone.count { elsewhere(it, destination, refused) }
+        val notLookedElsewhere = pending.count { elsewhere(it, destination, refused) }
+        if (destination == null) {
+            return FreeUpSummary(
+                destination = null, copyGone = gone.size, goneBatches = goneBatches, notLookedAfter = notLooked,
+                goneElsewhere = goneElsewhere, notLookedElsewhere = notLookedElsewhere, refusedBucket = refused,
+            )
+        }
         val here = records.filter { it.target == destination.target }
-        val movable = FreeUpRules.batches(here, destination, nowMs).flatten()
+        // What the move takes: read as far as the choices ask now ([inFull]), so the Move button never promises more.
+        val movable = FreeUpRules.batches(here, destination, nowMs, inFull = inFull).flatten()
         val noMatch = here.filter { it.state == FreeUpState.NO_MATCH && it.stamp == destination.stamp }
         val inTrash = here.filter { it.state == FreeUpState.IN_TRASH }
         val freed = here.filter { it.state == FreeUpState.FREED }
         return FreeUpSummary(
             destination = destination,
             verified = movable.size,
+            verifiedSpot = movable.count { it.readLevel == ReadLevel.SPOT },
+            verifiedIds = movable.mapTo(HashSet()) { it.mediaId },
             verifiedBytes = movable.sumOf { it.sizeBytes },
             verifiedUntilMs = movable.minOfOrNull { it.verifiedAt + FreeUpLimits.VALID_MS } ?: 0L,
             noMatch = noMatch.mapNotNull { it.why }.groupingBy { it }.eachCount(),
-            backUpAgain = noMatch.count { it.why?.backUpAgain == true },
+            // A bucket's copy of an unchanged file has the same name: a backup would find it again, so nothing is backed up again.
+            backUpAgain = if (destination.isBucket) 0 else noMatch.count { it.why?.backUpAgain == true },
             moving = here.count { it.state == FreeUpState.MOVING },
             inTrash = inTrash.size,
             inTrashBytes = inTrash.sumOf { it.sizeBytes },
@@ -24,8 +45,20 @@ object FreeUpCounts {
             freed = freed.size,
             freedBytes = freed.sumOf { it.sizeBytes },
             left = here.count { it.state == FreeUpState.LEFT },
+            copyGone = gone.size,
+            goneBatches = goneBatches,
+            notLookedAfter = notLooked,
+            goneElsewhere = goneElsewhere,
+            notLookedElsewhere = notLookedElsewhere,
         )
     }
+
+    /**
+     * [summary] of [store]'s records, read as far as the kept choices ask ([FreeUpStore.options]; none kept or unreadable: not in
+     * full, and the move then moves nothing).
+     */
+    fun summaryOf(store: FreeUpStore, destination: FreeUpDestination?, nowMs: Long, refused: RefusedBucket?): FreeUpSummary =
+        summary(store.all(), destination, nowMs, refused, inFull = store.options()?.checkVideosInFull == true)
 
     /**
      * The records of [ids] a permanent delete's note is made of: [FreeUpState.IN_TRASH], changed while moved and left in Trash, and
@@ -44,7 +77,7 @@ object FreeUpCounts {
      * still [FreeUpState.MOVING] (its settle could not be written, or no one settled it yet: whether its bytes in Trash are the checked
      * ones is not known) counts nothing: the note is [FreeUpTrashNote.unknown], so the confirm asks and says it cannot tell.
      * [destination] names their copy's drive when it is the current one; "" when it is not known. [looks] is what [CopyReader.look]
-     * gave for [trashCopies], null when not looked at.
+     * gave for [trashCopies], null when not looked at. [refused]: the backup's bucket when it cannot be used now.
      */
     fun trashNote(
         records: List<FreeUpRecord>,
@@ -52,6 +85,7 @@ object FreeUpCounts {
         destination: FreeUpDestination?,
         looks: Map<String, CopyLook>? = null,
         rows: Map<Long, LocalRow?>? = null,
+        refused: RefusedBucket? = null,
     ): FreeUpTrashNote? {
         // MediaStore did not answer, left out a row it could not give a size for, or a record is still MOVING: whether that one is the
         // photo moved and checked (or a changed one with no checked copy) cannot be told, so the note says so and the confirm asks.
@@ -59,14 +93,22 @@ object FreeUpCounts {
         if (rows == null || asked.any { it.mediaId !in rows || it.state == FreeUpState.MOVING }) {
             return if (asked.isEmpty()) null else FreeUpTrashNote(0, "", unknown = true)
         }
-        val ours = inTrash(records, ids, rows)
+        val all = inTrash(records, ids, rows)
         val changed = changedInTrash(records, ids, rows)
-        if (ours.isEmpty() && changed.isEmpty()) return null
+        if (all.isEmpty() && changed.isEmpty()) return null
+        // Those whose bucket copy was not found after their move are never vouched for: counted apart, with a line of their own.
+        val (gone, ours) = all.partition { FreeUpMover.isGoneBatch(it.batch) }
         val current = destination?.takeIf { d -> ours.isNotEmpty() && ours.all { it.target == d.target } }
         val name = current?.name.orEmpty()
-        val seen = if (current != null) looks else null
+        // Freed against a bucket (whatever the backup goes to now): never looked at here, whatever a look says.
+        val inBucket = ours.count { it.ofBucket }
+        val bucket = ours.isNotEmpty() && inBucket == ours.size
+        val seen = if (current != null && !bucket) looks else null
         val found = seen?.let { l -> ours.map { l[it.destPath] ?: CopyLook.NOT_CHECKED } }.orEmpty()
         val checked = ours.map { it.verifiedAt }.filter { it > 0 }
+        // The same bucket under another key is another one too: its target alone does not say.
+        val elsewhereCount = if (bucket) ours.count { elsewhere(it, destination, refused) } else 0
+        val elsewhere = elsewhereCount > 0
         return FreeUpTrashNote(
             count = ours.size,
             destination = name,
@@ -76,13 +118,23 @@ object FreeUpCounts {
             notFound = found.count { it == CopyLook.MISSING || it == CopyLook.OTHER_SIZE },
             notListed = if (seen == null) 0 else found.count { it == CopyLook.NOT_CHECKED },
             changed = changed.size,
+            bucket = bucket,
+            mixed = inBucket in 1 until ours.size,
+            gone = gone.size,
+            notLookedAfter = AfterMoveLook.pending(ours).size,
+            elsewhere = elsewhere,
+            elsewhereCount = elsewhereCount,
+            refusedNow = refused?.refusal?.takeIf { bucket && destination == null && !elsewhere },
+            goneElsewhere = gone.any { elsewhere(it, destination, refused) },
+            notLookedElsewhere = AfterMoveLook.pending(ours).any { elsewhere(it, destination, refused) },
         )
     }
 
     /** The copies [trashNote] looks at: those of [ids] it counts as freed, when all were copied to [destination] (path to size). */
     fun trashCopies(records: List<FreeUpRecord>, ids: Collection<Long>, destination: FreeUpDestination, rows: Map<Long, LocalRow?>? = null): Map<String, Long> {
         if (rows == null) return emptyMap()
-        val ours = inTrash(records, ids, rows)
+        // As trashNote counts them: a bucket's photo whose copy was gone after its move is said apart, and keeps no drive from a look.
+        val ours = inTrash(records, ids, rows).filterNot { FreeUpMover.isGoneBatch(it.batch) }
         if (ours.isEmpty() || ours.any { it.target != destination.target }) return emptyMap()
         return ours.associate { it.destPath to it.sizeBytes }
     }
@@ -110,6 +162,17 @@ object FreeUpCounts {
         return records.filter { r ->
             r.isChangedLeft && r.mediaId in wanted && rows[r.mediaId]?.let { FreeUpRules.sameTrash(r, it) } == true
         }
+    }
+
+    /**
+     * [r] was moved against a bucket, a key or a drive the backup does not go to now: not [destination]'s (its target and stamp), nor
+     * the bucket the backup goes to but cannot use now ([refused]). With neither, every one is.
+     */
+    fun elsewhere(r: FreeUpRecord, destination: FreeUpDestination?, refused: RefusedBucket?): Boolean = when {
+        destination != null -> r.target != destination.target || r.stamp != destination.stamp
+        // Its key cannot be read now, so any of its target is the backup's bucket's.
+        refused != null -> r.target != refused.target
+        else -> true
     }
 
     /** The Freed up list: what left the phone, newest first. */

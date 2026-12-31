@@ -336,9 +336,9 @@ object CloudSeal {
     }
 }
 
-/** What a ranged request came back with: the status, the `Content-Range` header and the bytes. */
+/** What a ranged request came back with: the status, the `Content-Range` header, the bytes, and the provider's `ETag` as it came (null: none). */
 @SealedBucketInternal
-class RangedAnswer(val status: Int, val contentRange: String?, val bytes: ByteArray)
+class RangedAnswer(val status: Int, val contentRange: String?, val bytes: ByteArray, val etag: String? = null)
 
 /**
  * Reads bytes `[start, endInclusive]` of the content of an original without reading the rest, with **one** ranged request.

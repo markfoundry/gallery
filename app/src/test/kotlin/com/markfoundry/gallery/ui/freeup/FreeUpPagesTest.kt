@@ -45,6 +45,7 @@ class FreeUpPagesTest {
             is FreeUpBlock.Text -> listOf(b.text)
             is FreeUpBlock.Note -> listOf(b.text) + b.actions.map { it.label }
             is FreeUpBlock.Stays -> b.rows
+            is FreeUpBlock.Kept -> listOf(b.title) + b.rows.map { it.label }
             is FreeUpBlock.Progress -> listOfNotNull(b.line, b.sub)
             is FreeUpBlock.Buttons -> (listOfNotNull(b.primary) + b.secondary).map { it.label }
             FreeUpBlock.Choices -> emptyList()

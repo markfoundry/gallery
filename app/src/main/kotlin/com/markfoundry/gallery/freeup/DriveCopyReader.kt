@@ -85,7 +85,8 @@ class DriveCopyReader(
                     digest.update(buffer, 0, n)
                     size += n
                 }
-                CopyRead.Read(Fingerprint(size, digest.digest().joinToString("") { "%02x".format(it) }), entry.name)
+                // A drive's copy is always read whole.
+                CopyRead.Read(Fingerprint(size, digest.digest().joinToString("") { "%02x".format(it) }), entry.name, level = ReadLevel.WHOLE)
             }
         } catch (e: TargetUnavailable) {
             throw e

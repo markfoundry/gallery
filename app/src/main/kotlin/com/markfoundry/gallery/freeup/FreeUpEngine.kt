@@ -35,10 +35,19 @@ object FreeUpLimits {
     const val TRASH_KEEPS_MS = 30L * 24 * 60 * 60 * 1000
 
     /**
-     * A trash found after a request whose answer was not seen counts as that request's Allow only when it happened within this
-     * long after the request was sent: later, the Vault, JPG to HEIC or the user may have trashed the same bytes.
+     * A trash found after a request whose answer was not seen counts as that request's Allow when it happened within this long
+     * after the request was sent and no other Trash request of this app went out since ([FreeUpRules.noOtherTrashSince], [InAppTrash]:
+     * after a Deny, the Vault trashes the same bytes). Later, the Vault, JPG to HEIC or the user may have trashed the same bytes: it is
+     * taken as a dialog answered late only within [LATE_CLAIM_MS], with no other request since and the checked bytes read there
+     * ([FreeUpRules.mayBeLateAllow]).
      */
     const val LATE_ALLOW_MS = 10L * 60 * 1000
+
+    /** How many times a check's work may run before its long reads are no longer tried ([FreeUpRules.longReadsNow]). */
+    const val LONG_READ_TRIES = 3
+
+    /** The longest a dialog of ours is taken to have stayed up: a trash later than this after the request is never ours. */
+    const val LATE_CLAIM_MS = 24L * 60 * 60 * 1000
 
     /**
      * This much before the request was first written still counts as its answer: DATE_EXPIRES is in whole seconds. The window starts
@@ -64,6 +73,8 @@ data class FreeUpOptions(
     val folders: Set<String>? = null,
     val includeFavourites: Boolean = false,
     val includePrivate: Boolean = false,
+    /** A bucket only: a video over 32 MiB is read back whole too, not spot-checked by its first and last chunk (off: the default). */
+    val checkVideosInFull: Boolean = false,
 ) {
     /** The age the rules use: never under the floor. */
     val effectiveAgeDays: Int get() = ageDays.coerceAtLeast(FreeUpLimits.MIN_AGE_DAYS)
@@ -124,6 +135,12 @@ enum class KeptReason {
      * the same copy: only one of them is freed, so every freed item has a copy of its own ("an identical photo is kept").
      */
     SHARES_A_COPY,
+
+    /**
+     * A bucket only: the ledger has a row for the file, of another size or modified time ("Changed since it was backed up"). For a
+     * drive this is counted under [NOT_BACKED_UP_AS_NOW], as before; for a bucket that reason is "Not backed up yet".
+     */
+    CHANGED_SINCE_BACKUP,
 }
 
 /** Why Free up space cannot start now (design 2.4). The screens own the words. */
@@ -161,8 +178,51 @@ enum class FreeUpRefusal {
      */
     IN_ANDROID_FOLDER,
 
-    /** The backup goes to the cloud: Free up space works with a drive backup for now (it reads copies back from a drive only). */
+    /**
+     * The backup goes to a bucket whose saved settings or key this phone cannot use now (no saved key, the format layer, a folder name,
+     * the endpoint, the clock): the Back up page says which. A bucket that can be used is checked ([FreeUpDestination.isBucket]).
+     */
     CLOUD_DESTINATION,
+
+    /** A bucket: the user has not allowed (or withdrew) this host and bucket. */
+    BUCKET_NO_CONSENT,
+
+    /** A bucket: no network, or only a metered one (the check uses an unmetered network only). */
+    BUCKET_OFFLINE,
+
+    /** A bucket: it refuses the key. */
+    BUCKET_WRONG_KEY,
+
+    /** A bucket: its backup was made by a newer version of the app. */
+    BUCKET_NEWER_FORMAT,
+
+    /** A bucket: it holds a different backup (its key object does not open to this phone's key). */
+    BUCKET_OTHER_BACKUP,
+
+    /** A bucket: it did not answer after the tries. */
+    BUCKET_UNREACHABLE,
+
+    /** A bucket: `repo.json` or the key object is missing or damaged, so the backup is not proved to be this phone's; a backup repairs it. */
+    BUCKET_REPOSITORY_DAMAGED,
+
+    /**
+     * A bucket: its list (the index) has an unreadable part, a gap, a damaged line or a line of a newer format (a deletion made by a
+     * later version), so a deletion or an entry may be in the part that cannot be read (sealed-bucket/spec/CLOUD_DELETE.md section 3.5).
+     */
+    BUCKET_LIST_DAMAGED,
+    ;
+
+    /** No network to the destination now: the Choose numbers (the ledger's) still show, with this note. */
+    val offline: Boolean get() = this == NOT_CONNECTED || this == BUCKET_OFFLINE
+
+    /** A refusal of a bucket destination: its words are the bucket's (sealed-bucket/spec/CLOUD_DELETE.md 13.2). */
+    val isBucket: Boolean get() = this == CLOUD_DESTINATION || name.startsWith("BUCKET_")
+
+    /**
+     * Said until Try again (its button) asks again: the screen's reads of the numbers do not ask the drive's root or the bucket, so they
+     * cannot see it go (a drive plugged back in, Wi-Fi back, a list that reads whole again).
+     */
+    val keptUntilTryAgain: Boolean get() = this == NOT_CONNECTED || this == BUCKET_OFFLINE || this == BUCKET_UNREACHABLE || this == BUCKET_LIST_DAMAGED
 }
 
 /**
@@ -178,6 +238,9 @@ data class FreeUpOffer(
     val checkedBytes: Long,
     val kept: Map<KeptReason, Int>,
     val backedUp: Int,
+    /** A bucket only: what the check of those not checked yet downloads to read them back, and how many of them are spot-checked. */
+    val readBackBytes: Long = 0,
+    val spotChecked: Int = 0,
 )
 
 /** How the last check ended. */
@@ -226,6 +289,8 @@ data class FreeUpCheckState(
     val bytesTotal: Long = 0,
     val lastEnd: CheckEnd? = null,
     val refusal: FreeUpRefusal? = null,
+    /** Items over 32 MiB the last check could not read in full: not in the foreground (or restarted too often), so they wait. */
+    val waitingLong: Int = 0,
 ) {
     val active: Boolean get() = running || queued
 }
@@ -250,7 +315,33 @@ data class FreeUpSummary(
     val freed: Int = 0,
     val freedBytes: Long = 0,
     val left: Int = 0,
+    /**
+     * A bucket only, whatever the backup goes to now: photos in Trash whose copy was gone from the bucket after their move
+     * ([FreeUpMover.isGoneBatch]), and their batches; and photos in Trash whose copy has not been looked at since ([AfterMoveLook]).
+     */
+    val copyGone: Int = 0,
+    val goneBatches: List<String> = emptyList(),
+    val notLookedAfter: Int = 0,
+    /** Of [copyGone] and [notLookedAfter], those moved against a bucket or key the backup no longer uses ([FreeUpCounts.elsewhere]). */
+    val goneElsewhere: Int = 0,
+    val notLookedElsewhere: Int = 0,
+    /** With no [destination]: the backup's bucket when it cannot be used now, whose photos are still "your bucket"'s. */
+    val refusedBucket: RefusedBucket? = null,
+    /** Of [verified], those whose copy was spot-checked (its first and last parts), not read whole: the move's words say so. */
+    val verifiedSpot: Int = 0,
+    /**
+     * The ids of [verified]: what the confirm built from this summary is about, and all a move it starts may send ([FreeUpEngine.move]).
+     * None by default: a summary made without them moves nothing.
+     */
+    val verifiedIds: Set<Long> = emptySet(),
 )
+
+/**
+ * The backup still goes to the bucket of [target] (its cloud target id), but the phone cannot use it now: [refusal] says why (consent
+ * off, the saved key, a newer format, the place). Its photos are still "your bucket"'s, never ones moved against a bucket the backup no
+ * longer uses ([FreeUpRules.refusedOf]).
+ */
+data class RefusedBucket(val target: String, val refusal: FreeUpRefusal)
 
 /**
  * The screen's Trash and Restore requests ([com.markfoundry.gallery.actions.MediaActions]): direct writes with media management,
@@ -326,7 +417,13 @@ data class MoveProgress(val moved: Int, val total: Int)
  * them: put in an album, tagged or given a date since, changed, deleted, out of view, already in Trash (a late Allow, settled by
  * recovery), or the choices of the check were others; they are not moved. [landedEarlier]: an earlier request of ours whose
  * Allow landed between the rules' read of the library and the gate, their bytes in Trash the checked ones (in Trash now, not in
- * [moved]); rare, as the rules leave out what is in Trash already.
+ * [moved]); rare, as the rules leave out what is in Trash already. [copyGone] (a bucket only): moved, and the look after the move
+ * found their copies gone or changed in the bucket (an erase on another device in between); they are in [moved] and in Trash, and
+ * "Put them back" with [goneBatch] takes exactly those out again (one an earlier move left is filed under that move's own). [notLookedAfter]
+ * (a bucket only): photos in Trash whose copy could not be looked at after their move (no unmetered network, the bucket did not
+ * answer): the page says so and does not invite a delete. [expired]: their check was over 24 hours old by the time Android was to be
+ * asked, so they were not moved and need a new check (not in [notMoved], which stay checked). [notCounted]: checked after the confirm
+ * was built (a request settled back to checked, a check that ended), so not what it said: they stay checked, for the next confirm.
  */
 data class MoveResult(
     val end: MoveEnd,
@@ -343,6 +440,11 @@ data class MoveResult(
     val batch: String = "",
     val notOffered: Int = 0,
     val landedEarlier: Int = 0,
+    val copyGone: Int = 0,
+    val goneBatch: String = "",
+    val notLookedAfter: Int = 0,
+    val expired: Int = 0,
+    val notCounted: Int = 0,
 )
 
 /**
@@ -353,7 +455,15 @@ data class MoveResult(
  * Only items whose row in Trash is still the one Free up space put there count (same size, modified time and expiry date).
  * [changed]: items Free up space moved there that had changed since their check and are still in Trash: they have no checked
  * copy, and a confirm always asks for them. [unknown]: MediaStore did not answer, so which of them are still the photos it moved
- * cannot be told: nothing is counted, and the confirm asks and says so.
+ * cannot be told: nothing is counted, and the confirm asks and says so. [bucket]: they were all freed against a bucket, which this confirm
+ * never looks at (sealed-bucket/spec/CLOUD_DELETE.md section 11): the note says when they were verified there, never that it was looked at or not connected.
+ * [mixed]: some were freed against a drive and some against a bucket, so the note names neither. [gone]: of a bucket, in Trash after
+ * the look after their move found their copy gone or changed: not in [count], never vouched for, and the note says a delete loses them
+ * for good. [notLookedAfter]: of [count], a bucket's whose copy could not be looked at after their move. [elsewhere]: [bucket], and that
+ * bucket or its key is not the one the backup uses now: the note never calls it "your bucket". [refusedNow]: [bucket], all of the
+ * bucket the backup goes to but cannot use now ([RefusedBucket]), and why: still "your bucket", and the note says it cannot be used.
+ * [goneElsewhere], [notLookedElsewhere]: some of [gone], or of [notLookedAfter], were moved against a bucket or key the backup no
+ * longer uses (a drive's note too): their line never says "your bucket".
  */
 data class FreeUpTrashNote(
     val count: Int,
@@ -365,6 +475,16 @@ data class FreeUpTrashNote(
     val notListed: Int = 0,
     val changed: Int = 0,
     val unknown: Boolean = false,
+    val bucket: Boolean = false,
+    val mixed: Boolean = false,
+    val gone: Int = 0,
+    val notLookedAfter: Int = 0,
+    val elsewhere: Boolean = false,
+    val refusedNow: FreeUpRefusal? = null,
+    /** How many of [count] are of a bucket or key the backup does not use now ([elsewhere] when any); the rest are the backup's own bucket's. */
+    val elsewhereCount: Int = 0,
+    val goneElsewhere: Boolean = false,
+    val notLookedElsewhere: Boolean = false,
 )
 
 /**
@@ -398,11 +518,13 @@ interface FreeUpEngine {
     suspend fun summary(): FreeUpSummary
 
     /**
-     * Moves every valid checked item to Trash through [requests], in batches of at most [FreeUpLimits.BATCH_SIZE], each looked at
-     * once more first (copy listed, photo unchanged, under its lock) and checked again after it lands. Needs the screen: the requests
-     * may show Android's dialog. [stop] is asked between batches.
+     * Moves the valid checked items of [counted] (the confirm's [FreeUpSummary.verifiedIds]) to Trash through [requests], in batches
+     * of at most [FreeUpLimits.BATCH_SIZE], each looked at once more first (copy listed, photo unchanged, under its lock) and checked
+     * again after it lands. One checked since the confirm was built (a request settled back to checked, a check that ended) is not
+     * among them and stays, so the move never sends what the confirm did not say. Needs the screen: the requests may show Android's
+     * dialog. [stop] is asked between batches.
      */
-    suspend fun move(requests: TrashRequests, stop: () -> Boolean, progress: (MoveProgress) -> Unit): MoveResult
+    suspend fun move(requests: TrashRequests, counted: Set<Long>, stop: () -> Boolean, progress: (MoveProgress) -> Unit): MoveResult
 
     /**
      * "Put them back" and Undo: takes the items of the move [batch] out of Trash again, at most [FreeUpLimits.BATCH_SIZE] a request,
@@ -410,6 +532,18 @@ interface FreeUpEngine {
      * rest is put back by calling again.
      */
     suspend fun putBack(requests: TrashRequests, batch: String): PutBackResult
+
+    /**
+     * "Look again": a bucket's photos in Trash whose copy has not been looked at since their move ([AfterMoveLook]), looked at now over a
+     * session of their own (nothing else need be checked), or why no look could be made ([LookAgain]). Reads only.
+     */
+    suspend fun lookAfterMoves(): LookAgain
+
+    /**
+     * "Put them back" for a bucket's photos in Trash whose copy has not been looked at since their move ([AfterMoveLook.isPending]),
+     * whatever their batch: when no look can vouch for them (the list damaged, another key, the backup gone elsewhere), they leave Trash.
+     */
+    suspend fun putBackNotLooked(requests: TrashRequests): PutBackResult
 
     /**
      * Settles what a kill or a late answer left (design 3.3): from MediaStore and the bytes, never by sending a Trash request. With

@@ -2,6 +2,10 @@
 
 Written 30 Dec 2026 (branch `feat/delete-spec`), revised the same night after a review. This is the spec that deleting from a bucket backup is built to.
 The format 2 readers (the viewer, the iPhone core, Rust) are being built on their own branches; none is on the trunk yet, and nothing that writes a tombstone is built.
+Free up space for the bucket (F1, section 11) is built on branch `feat/free-up-bucket`, in Kotlin through the cloud package's facade (`CopyCheck`), against today's version 1
+index: it writes nothing to the bucket, reads no tombstone and pauses on any line of a newer format (a tombstone line is one), so "Deleted from backup" is not reached yet.
+A review round (30 Dec) made the look after a move never silent, looked again right before each dialog, and kept every surface from vouching for a copy gone since.
+A third round made a read of the list that fails part way spoil the session instead of being skipped, and gave the photos no look can vouch for a way out of Trash.
 It adds to the version 1 format of [FORMAT.md](FORMAT.md) and changes none of its bytes: a bucket nobody deletes from stays a version 1 bucket.
 The owner's decisions D1 to D13 (section 17) are settled; section 17 also keeps the questions this spec raised, each with where it is now answered.
 
@@ -19,8 +23,9 @@ Plaintext vectors for the line, view, writer and marker rules are in `vectors/li
 
 - Deleting a photo on the phone moves the file to the system Trash. **The bucket is never touched** (FORMAT.md section 9: "Version 1 never deletes from the bucket").
 - The bucket is add-only: `S3Client.delete` has no caller, `BucketBackupTarget.delete` answers false, and nothing is ever removed from the index (FORMAT.md section 5).
-- Free up space refuses a bucket as its destination (`FreeUpRefusal.CLOUD_DESTINATION`).
-- So today "delete from the phone only" exists, and "delete from the backup" and "free up space for the bucket" do not.
+- Free up space refused a bucket as its destination (`FreeUpRefusal.CLOUD_DESTINATION`) until F1 (section 11, branch `feat/free-up-bucket`); that value now means a
+  bucket whose saved settings or key cannot be used now.
+- So "delete from the phone only" exists, "free up space for the bucket" exists on that branch, and "delete from the backup" does not.
 - A version 1 reader **skips** a line whose `v` is above 1 (not damage). The Kotlin core, the iPhone core and the viewer **refuse the whole bucket** when `repo.json`
   says a `gcb` above 1, before they read the index or write anything; Rust has no marker reader at all before format 2. Format 2 is built on that refusal (section 4).
 
@@ -455,7 +460,11 @@ F1 reuses the drive's Free up space engine (store, states, Trash, Put them back,
 - **Where:** Utilities tab > Free up space, the same screens as for a drive. With a bucket as destination the refusal page is replaced by the flow.
 - **Verified**, per item (all must hold; the full list is section 12.1): a ledger row for the current bucket with the file's size and time; the file not changed today; the
   phone's original bytes hashed now; a **live** index entry of the row's object with that hash and size, from an index read from the bucket in this check (not the saved list);
-  the object's first 2,088 bytes read now, with the exact total length and a metadata block that opens with this phone's key and names this id.
+  the object's first 2,088 bytes read now, with the exact total length and a metadata block that opens with this phone's key and names this id;
+  then the object's content read back now (guard 5): whole up to 32 MiB with its plain bytes' SHA-256 equal to the entry's and the file's, a bigger
+  one (by content size: a video, mostly, or a big RAW or panorama) by its first and last chunk, whose plain bytes must equal the phone file's at
+  the same offsets, unless "Check videos in full". The record keeps how far its copy was read (whole or spot); a spot-checked one is not a check
+  once "Check videos in full" is on, and one that does not say (kept by an older build) is never a check.
 - `BucketCopyReader.read` answers `CopyRead.Read(Fingerprint(size, h256))` only for a whole copy, so the existing checker's comparison with the phone's original decides; every
   other answer is `Missing`, `OtherSize` or `NotChecked` and keeps the photo. `FreeUpFactsReader` reads only `copied` rows of the cloud target. The volume rules are skipped
   for a bucket. `FreeUpDestination` is the cloud target id and the repository's stamp.
@@ -465,7 +474,31 @@ F1 reuses the drive's Free up space engine (store, states, Trash, Put them back,
 - **Removal is the system Trash**, in batches of 200 that the user confirms in the system's own dialog. "Put them back" and Trash's 30 days remain. No path empties Trash.
 - F1 is paused while the index has any damage or newer line (section 3.5).
 - Entries with no checksum (found again after a lost ledger) are kept, with the reason shown, until "Check by downloading" exists (D11, stage 9). The verification level is the
-  hash against the index entry plus a head read of the object; a full download is an optional later check (D4).
+  hash against the index entry, a head read of the object, and the read-back of its content (whole up to 32 MiB; a bigger one's first and last
+  chunk, compared with the phone's bytes there, or all of it with "Check videos in full").
+
+**As built** (branch `feat/free-up-bucket`; the app's side is in docs/FREE_UP_SPACE.md section 14):
+- The package's half is `backup/cloud/library/CopyCheck.kt`: `CopyCheck.of` opens a read-only session over `Repository.checkReader` (the same session as the screens'
+  reader with no share writer: nothing in it can send a `PUT`), with the gate on an unmetered network, the marker, `k`, then every segment fetched now, no cache.
+  `verify` per object (guards 3 to 6); `look` before a batch and right before Android is asked; `lookAfter` after it; `CopyCheck.refusalOf` asks only the marker and `k`.
+  The app names the cloud code (the package, and its own restore scheduler) in one file, `freeup/BucketCopies.kt`, behind `BucketSession`; `BucketCopyReader` is the
+  second `CopyReader`.
+- A missing or damaged `repo.json` or `k` pauses F1 too ("your backup's own files in the bucket are missing or damaged"), not only one of a newer format.
+- The drive's rule that a copy must be a day old (`COPY_JUST_WRITTEN`) is not applied to a bucket: its copy is never read back from the phone's memory. "Back up again" is not
+  offered: an unchanged file's object has the same name.
+- A file whose ledger row is of another size or time is kept as "Changed since it was backed up"; one with no row as "Not backed up yet".
+- The 24 hours of a check are checked again for each batch, right before Android is asked (a photo whose check is older by then is not sent; the others still go);
+  the copies are looked at there once more, after the photos' second read. A read of the new segments that fails part way keeps nothing of it, and a request for
+  the list that failed spoils the session, so no later batch moves against a list it may not have read whole.
+- The look after a batch is never silent: a `HEAD` of every object goes whatever the list says (a `HEAD` alone proves a copy gone or of another length; only the list
+  read whole proves it there). It covers every photo of the bucket in Trash with no look since it got there: the batch's own, a late Allow's, one a kill left (the
+  record's `lookedAfter`). One gone or changed is filed under its own move's `<move>/gone` batch; the journal counts them, so "Put them back" for exactly those is
+  offered on every page until they are back, after a restart and after a switch of the backup too. One that could not be looked at (no unmetered network) is said on
+  the Done page, the other pages and the card, with no invitation to delete, and a "Look again" button that looks over a session of its own and says why when it
+  cannot, and a "Put them back" for exactly those (the next check, or a move with something to move, looks again too).
+- The Trash screen's permanent delete note does not look at the bucket (the drive's does): it says when each copy was verified, which could not be looked at after
+  the move, and, for a photo whose copy was not found after its move, that its copy is not in the bucket and the delete is permanent. Freed up lists those apart
+  ("Not in your bucket"), never as in the bucket.
 
 ## 12. The guards
 
@@ -477,11 +510,25 @@ F1 reuses the drive's Free up space engine (store, states, Trash, Put them back,
 4. The index was read whole from the bucket in this check, with no unreadable segment, gap, bad line or newer line, under a marker this app accepts and a key object that
    opens to this phone's key.
 5. The object's first 2,088 bytes were read now: a `206`, a total of exactly `objectLength(size)`, a block that opens with this key and names this id.
+   Then its content was read back now (`CopyCheck`'s read-back, `CopyReadBack`), every ranged answer a `206` of exactly the range: an object of up
+   to 32 MiB of content whole, every chunk opened with its own counter and tag, and the SHA-256 of the plain bytes equal to the entry's (and so,
+   in the app, to the file's own, hashed fresh on the phone); a bigger one (by content size: a video, mostly, or a big RAW or panorama) by its
+   first and last chunk, both opened (the last carries counter `n - 1` and the last flag: the object is whole, of one write, under this key)
+   and their plain bytes equal to the phone file's at the same offsets (for the rest, the checksum the backup recorded, against the file's
+   own), unless "Check videos in full" is on, which reads it whole too. The record keeps how far (whole, spot); with the switch on, a
+   spot-checked record is checked again, never moved, and a record with no level is never a check. A tag that does not pass, other bytes, a short or other answer, or leaving the unmetered network keeps the photo.
 6. The id is not held, not due and not in the lost list. Before the move, a `HEAD` of the exact length again and the new segments read again; after it, a `HEAD` again.
+   Each `HEAD` also compares the provider's `ETag` with the one every answer of the read-back gave (kept on the record, `copyTag`, across the check's and the
+   move's sessions): another one is another write of the object (other bytes of the same length, maybe) and keeps the photo; a read-back whose answers
+   gave two is not checked. When the read-back gave none (a provider that sends no `ETag` on reads, or a record from before tags were kept), the length and
+   the list alone decide, as before; when one was kept and the `HEAD` gives none, the copy is not checked. Assumption, not verified on B2: a provider gives
+   the same `ETag` on a ranged `GET` and a `HEAD` of the same object; one that does not fails closed: every copy reads as changed since its check, every
+   photo stays, and the words say its copy is "gone or changed since it was checked" (true of a rewrite too, which is the case the compare is for).
 7. The removal is the system Trash, in batches the user confirms.
 
-What this does not prove: that every byte of the object is still intact at the provider (the provider checked each part's hash at upload; the object is not downloaded again).
-"Check by downloading" (stage 9) closes that for those who want it.
+What this does not prove: for an item over 32 MiB that is spot-checked, that its middle chunks are intact at the provider. Each part was sent with
+its signed SHA-256 at upload, but no provider is confirmed to check it (B2 is not, spec/FORMAT.md, "Verified, honestly"), so nothing here leans on
+that: what vouches is the read-back above. "Check videos in full" closes the gap for those who want it, at the cost of downloading each video.
 
 ### 12.2 F2 erases an object only when all of these hold
 
@@ -562,8 +609,10 @@ is waiting to be erased."
 
 1. **Choose.** Title "Free up space". Line: "Removes photos and videos from this phone that are safely in your bucket. They stay in your backup." Options as for a drive:
    Older than [30 days] (7, 30, 90, 365; never under 7), Photos and videos / Photos / Videos, folders, "Include favourites" (off), "Include private folders" (off). Numbers:
-   "1,240 items, 18.2 GB can be checked". Button "Check with your bucket". Under it: "Uses an unmetered network. Nothing is removed in this step."
-2. **Check.** "Checking 212 of 1,240 with your bucket" with a bar and a "Stop" button. It runs in `FreeUpWorker`, so it survives leaving the screen.
+   "1,240 items, 18.2 GB can be checked". Button "Check with your bucket". Under it: "Uses Wi-Fi only, never mobile data. If Wi-Fi drops while a copy is read back, the check stops and that copy is not counted as checked. Nothing is removed in this step."
+2. **Check.** "Checking 212 of 1,240 with your bucket" with a bar and a "Stop" button. It runs in `FreeUpWorker`, so it survives leaving the screen. The bar
+   moves per item: a long read of one item (a video read in full) shows no movement until it ends. Wi-Fi only: there is no mobile data ask, and a drop
+   during a read-back stops the check with that item not counted as checked.
 3. **Result.** "1,198 items (17.6 GB) are verified in your bucket." "42 kept" with reasons, each a row that opens the list. Line: "To see them on a new phone you need
    your recovery code." Button "Move 1,198 to Trash".
 4. **Done.** The existing Freed up screen: "Moved to Trash. Android empties Trash after 30 days. To get the space now, delete them in Trash." "Put them back" stays.
@@ -616,7 +665,7 @@ Each line here fails if the behaviour is removed, and each layer is mutated once
 | Name guard | the erase function can only make `o/<64 hex>` and `t/<64 hex>` under the prefix; one caller | add a second caller |
 | Engine | a phone with no rows uploads none of the held or due files (`Removed`); a removed file is not planned, an edited one is; another phone's tombstone settles the row and uploads nothing; another phone's put back brings the row back to `copied`; an index that cannot be fetched uploads nothing, a damaged one does not stop the run; a held id is not adopted, not lost, not a holder | read `Removed` as "not there" |
 | Ledger | an upgrade from the shipped schema keeps every row; `markRemoved` is atomic; marks and counts ignore `removed` | leave the row in `copied` |
-| F1 | each guard of section 12.1 frees nothing when it fails | remove each guard in turn |
+| F1 | each guard of section 12.1 frees nothing when it fails (`CopyCheckTest`, `BucketCopyReaderTest`, `BucketRulesTest`, `BucketMoverTest`, `BucketEndToEndTest`; nothing in Free up space can write to the bucket: `BucketReadOnlyTest`) | remove each guard in turn (15 plants, then the review rounds' tables, round 3's P1 rows among them: docs/FREE_UP_SPACE.md section 14) |
 | Screens | the sheet's numbers, the warnings, the typed count, the queued cards, the banners, due tiles without put back, the empty states, the TalkBack labels | preselect a choice when an item is not on the phone |
 | Readers | the files below (and `repo2/` once it exists); an old parser refuses `repo2/` | flip the tie |
 

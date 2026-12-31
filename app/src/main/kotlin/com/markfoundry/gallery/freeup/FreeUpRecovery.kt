@@ -133,6 +133,8 @@ class SentTimes {
  * this process sent it ([sent]): the system dialog may still be up and answered. It then goes back to [FreeUpState.VERIFIED] with
  * its [FreeUpRecord.sentAt] and batch kept, so a late Allow is still checked in Trash, here or at the gate, and never taken as
  * something else's. A row that is not there is only "gone" when the port can tell ([LocalPort.absenceIsGone]); else nothing changes.
+ * [otherTrashAt]: when this app last sent a Trash request of another feature ([InAppTrash.lastAt]); by default one just did, so
+ * nothing of an earlier request found in Trash is taken as ours, in the late Allow's window or after it ([FreeUpRules.noOtherTrashSince]).
  */
 class FreeUpRecovery(
     private val store: FreeUpStore,
@@ -143,6 +145,7 @@ class FreeUpRecovery(
     private val waitMs: Long = com.markfoundry.gallery.convert.TrashWait.TIMEOUT_MS,
     private val elapsed: () -> Long = now,
     private val sent: SentTimes = SentTimes(),
+    private val otherTrashAt: () -> Long = { Long.MAX_VALUE },
 ) {
     /** Settles every record; [destination] is the current one (null: none), and checks of any other are dropped. */
     fun recover(destination: FreeUpDestination?): RecoveryOutcome {
@@ -160,6 +163,7 @@ class FreeUpRecovery(
         val removals = ArrayList<String>()
         val changes = ArrayList<FreeUpRecord>()
         val all = store.all()
+        otherAt = otherTrashAt()
         // The rows recovery looks at, in a few queries; a MediaStore that does not answer leaves every record as it is.
         rows = try {
             local.rows(all.filter { it.state in looked || (it.state == FreeUpState.VERIFIED && it.askedOnce) || it.changedAfterAsking || it.isChangedLeft }.map { it.ref })
@@ -179,8 +183,9 @@ class FreeUpRecovery(
                     out = out.copy(unread = out.unread + 1)
                 } else if (r.askedOnce && rowOf(r).getOrNull()?.trashed == true) {
                     out = trashedAfterAsking(r, rowOf(r).getOrThrow()!!, t, changes, out)
-                } else if (!here || destination == null || !FreeUpRules.isValid(r, destination, t)) {
-                    // A check of another destination, or one whose time ran out, proves nothing now.
+                } else if (!here || destination == null || !FreeUpRules.isValid(r, destination, t, inFull = false)) {
+                    // A check of another destination, or one whose time ran out, proves nothing now. How far its copy was read is for
+                    // the offer and the move to judge against the choices (inFull), so a spot check is not dropped here.
                     removals += r.storeKey
                     out = out.copy(dropped = out.dropped + 1)
                 }
@@ -205,6 +210,7 @@ class FreeUpRecovery(
 
     private val looked = setOf(FreeUpState.MOVING, FreeUpState.IN_TRASH, FreeUpState.EMPTYING)
     private var rows: Map<Long, LocalRow?>? = null
+    private var otherAt = Long.MAX_VALUE
 
     /** A failure: MediaStore did not answer, so the record is left as it is. */
     private fun rowOf(r: FreeUpRecord): Result<LocalRow?> {
@@ -229,9 +235,10 @@ class FreeUpRecovery(
             // request remembered (a late Allow is checked in Trash, never taken as something else's).
             elapsed() - maxOf(appStartMs, sent.of(r.storeKey) ?: appStartMs) < waitMs -> out.copy(stillMoving = out.stillMoving + 1)
             // The row is not the one checked (edited while the dialog was up, or put back after it changed and that write failed):
-            // its check proves nothing now. Kept with its request remembered, so a late Allow is still checked in Trash.
+            // its check proves nothing now, so its hash goes (as at the gate). Kept with its request remembered: a late Allow in the
+            // window is checked in Trash (and put back), and nothing after it can ever be claimed by bytes.
             row.sizeBytes != r.sizeBytes || row.modifiedSec * 1000 != r.modifiedMs || row.generation != r.generation -> {
-                changes += r.copy(state = FreeUpState.NO_MATCH, why = FreeUpWhy.PHOTO_CHANGED)
+                changes += r.copy(state = FreeUpState.NO_MATCH, why = FreeUpWhy.PHOTO_CHANGED, sha256 = "", verifiedAt = 0, copyTag = "")
                 out.copy(changedSinceCheck = out.changedSinceCheck + 1)
             }
             else -> {
@@ -242,11 +249,29 @@ class FreeUpRecovery(
     }
 
     /**
-     * An item our request was sent for that is in Trash now: it is that request's Allow only when it was trashed within
-     * [FreeUpLimits.LATE_ALLOW_MS] of the request ([FreeUpRules.answers]); later, something else trashed it (design 3.5: LEFT).
+     * An item our request was sent for that is in Trash now. Never ours once another Trash request of this app went out since ours
+     * ([FreeUpRules.noOtherTrashSince]: the Vault after a Deny trashes the same bytes), and then not read. Else, trashed within
+     * [FreeUpLimits.LATE_ALLOW_MS] of the request ([FreeUpRules.answers]), it is that request's Allow and its bytes there decide
+     * ([lateAnswer]). Later, it may be a dialog answered
+     * long after its wait only within a day of the request and with no other Trash request of this app since ([FreeUpRules.mayBeLateAllow],
+     * decided before anything is read); then it is ours when its bytes there, read now, are the checked ones ([AfterMove.sameBytes]):
+     * [FreeUpState.IN_TRASH] with no look after yet, so a bucket's copy is looked at again and it is in Freed up and Put them back.
+     * Bytes that cannot be read now (photo location access off) leave it as it is. Anything else was trashed by something else
+     * (design 3.5: LEFT).
      */
     private fun trashedAfterAsking(r: FreeUpRecord, row: LocalRow, t: Long, changes: MutableList<FreeUpRecord>, out: RecoveryOutcome): RecoveryOutcome {
-        if (FreeUpRules.answers(r, row)) return lateAnswer(r, row, t, changes, out)
+        // Another Trash request of the app since ours: whose trash this is cannot be told, so it is never ours (and not read).
+        if (FreeUpRules.answers(r, row) && FreeUpRules.noOtherTrashSince(r, otherAt)) return lateAnswer(r, row, t, changes, out)
+        if (FreeUpRules.mayBeLateAllow(r, row, otherAt)) {
+            when (AfterMove.sameBytes(local, r)) {
+                true -> {
+                    changes += r.copy(state = FreeUpState.IN_TRASH, why = null, trashedAt = t, expiresSec = row.expiresSec, lookedAfter = false)
+                    return out.copy(inTrash = out.inTrash + 1)
+                }
+                null -> return out.copy(unread = out.unread + 1)
+                false -> Unit
+            }
+        }
         changes += r.copy(state = FreeUpState.LEFT, why = FreeUpWhy.ALREADY_IN_TRASH)
         return out.copy(left = out.left + 1)
     }
@@ -276,7 +301,7 @@ class FreeUpRecovery(
         }
     }
 
-    /** An item our request sent that is in Trash now: its bytes there decide whether it is ours (design 3.4). */
+    /** An item our request sent that is in Trash within the late Allow's window: its bytes there decide whether it is ours (design 3.4). */
     private fun lateAnswer(r: FreeUpRecord, row: LocalRow, t: Long, changes: MutableList<FreeUpRecord>, out: RecoveryOutcome): RecoveryOutcome =
         when (AfterMove.check(local, r, row, before = null)) {
             AfterMove.Verdict.SAME -> {
@@ -338,6 +363,25 @@ class FreeUpRecovery(
  */
 object AfterMove {
     enum class Verdict { SAME, CHANGED, UNKNOWN }
+
+    /**
+     * [r]'s photo in Trash read whole now: true when its bytes are the checked ones, never the row values alone; false when they are
+     * not, change while read or cannot be read in Trash at all; null when nothing is known now (photo location access off, the row
+     * gone meanwhile): the record is then left as it is. What a request of ours answered long after its window needs
+     * ([FreeUpRules.mayBeLateAllow]) before the photo counts as ours.
+     */
+    fun sameBytes(local: LocalPort, r: FreeUpRecord): Boolean? {
+        val read = try {
+            BracketedRead.read(local, r.ref, trashed = true)
+        } catch (e: LocationAccessLost) {
+            return null
+        }
+        return when (read) {
+            is LocalRead.Read -> read.print.size == r.sizeBytes && r.sha256.isNotEmpty() && read.print.sha256 == r.sha256
+            LocalRead.Gone -> null
+            LocalRead.Changing, LocalRead.NotRead -> false
+        }
+    }
 
     fun check(local: LocalPort, r: FreeUpRecord, trashedRow: LocalRow, before: LocalRow?): Verdict {
         val read = try {
