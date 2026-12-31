@@ -57,6 +57,9 @@ feature, its gate and its screens are not in this branch; what depends on it sta
   file's own thumbnail by the library id it had, as the Trash screen draws it, with the cloud mark over it. No network, no kept preview,
   no floor of free space. If that thumbnail does not load (Trash was emptied before the record heard of it), the tile falls back to the
   kept preview and asks the keeper for it. The keeper fetches no preview for a photo that is still in Trash unless its tile asked.
+  **Only while that id is still this photo**: Trash must hold a file under the id with the record's size and date (the grid is given
+  what Trash holds). After the system rebuilt its media list an id can be another file's: such a tile draws the kept preview, never
+  that other file. "Put back on this phone" still goes by the id alone.
 - **When the bucket cannot be read on this phone** (its key is not here, the consent is off, the backup goes elsewhere) the moved photos
   cannot be shown; the grid then has one line above it, "N photos in your bucket cannot be shown now. Tap to open Back up.", with the
   count of the records of any recovery code, instead of looking as if nothing had been moved.
@@ -135,6 +138,8 @@ feature, its gate and its screens are not in this branch; what depends on it sta
 | TalkBack, after the tile's usual words | "only in your bucket" / "only in your bucket, in Trash on this phone until 30 January" |
 | TalkBack, a photo whose copy was found missing | "no longer in your bucket" / "no longer in your bucket, in Trash on this phone until 30 January" |
 | Cloud viewer, a photo whose copy was found missing | "This file is not in the bucket any more." (the viewer's existing words; the design says "This photo is no longer in your bucket") |
+| Cloud viewer, a freed photo the bucket could not be asked about | "Your bucket could not be checked for this file now. Try again on Wi-Fi." with "Try again" / "Your bucket cannot be read on this phone now. Open Back up to see why." with "Open Back up" |
+| Photos, moved photos of a bucket this phone cannot read | "1 photo in your bucket cannot be shown now. Tap to open Back up." / "14,800 photos in your bucket cannot be shown now. Tap to open Back up." |
 | Cloud viewer opened from Photos, second action | "Remove from Photos" |
 | Its question | "Remove from Photos?" / "It stays in your bucket and in the Cloud library, where you can show it in the Photos tab again. No file is deleted." / for a lost copy: "Its copy is no longer in your bucket. This only takes it out of the Photos tab." / buttons "Remove", "Cancel" |
 | Info, first line | "The original is in your cloud backup, not on this phone." / "The original is in your cloud backup. This phone still has it in Trash." / "The original is no longer in your cloud backup." |
@@ -240,10 +245,19 @@ it loads) shows the kept preview at once and loads the original on demand: by it
 user's mobile-data rule allows it, with its own states for loading, offline and a file that is no longer in the bucket. Its actions:
 
 - "Put back on this phone", only while the file is in this phone's Trash (no download);
-- **The bucket's list is read once when the viewer opens from Photos** (never on mobile data without the user's word). The list saved
-  on the phone is only as new as the last visit of the Cloud library, so a photo backed up since then and freed is not in it: such a
-  page is loading while the list is read, "Your bucket could not be checked for this file now. Try again on Wi-Fi." when it could not be
-  read, and "This file is not in the bucket any more." only when a list read just now does not name it;
+- **The bucket's list is asked for at every start of the viewer opened from Photos** and at "Try again" (never on mobile data without
+  the user's word), whatever the visit's state says: an offline answer, a list read earlier and a read the screen's stop ended are
+  all asked again; the read itself skips a list checked in the last minute. The list saved on the phone is only as new as the last
+  visit of the Cloud library, so a photo backed up since then and freed is not in it. Such a page is:
+  - loading (its kept preview, blurred, under a ring) while the list is read **and while the bucket's objects are still compared with
+    it** (a file of a backup cut short is named only by that look);
+  - "Your bucket could not be checked for this file now. Try again on Wi-Fi." with "Try again" when that could not be done or
+    finished (offline, mobile data, a look cut short or one that left files out);
+  - "Your bucket cannot be read on this phone now. Open Back up to see why." with "Open Back up" when the bucket refuses this phone
+    (its key, the consent, another backup);
+  - "This file is not in the bucket any more." only when a list read now, with every object compared, does not name it.
+  A photo freed within a minute of a complete read can still read as gone until the minute is over. A video among them is bound to
+  the player when its facts come with the list;
 - "Remove from Photos": asks first ("Remove from Photos?", "It stays in your bucket and in the Cloud library, where you can show it in
   the Photos tab again. No file is deleted."), then hides the tile and closes the viewer. No Undo there; the Cloud library's "Hidden from
   Photos" chip brings it back;
@@ -292,8 +306,9 @@ in `DateConsumersTest`.
 - Seen on the emulator (debug build, fake bucket): 2,005 moved photos whose pictures the keeper fetched at the first start of Photos,
   drawn on the tiles with the cloud mark; the chips. In the earlier rounds on `feat/cloud-grid-thin`: "Cloud only", the selection bar
   with "Remove from Photos", the snackbar with Undo, the empty tile when the disk had no room.
-- **Not looked at on the emulator, this round's changes:** a tile of a photo still in Trash drawing its own file and falling back
-  when Trash is emptied; the line "N photos in your bucket cannot be shown now"; the viewer's loading ring and "could not be checked"
+- **Not looked at on the emulator, the review rounds' changes:** a tile of a photo still in Trash drawing its own file and falling back
+  when Trash is emptied or the id is another file's; that a Trash file's size and date equal the record's on a real phone (if they do
+  not, the tile is the kept preview); the loading page's preview; a freed video playing when the list arrives; "Try again"; the line "N photos in your bucket cannot be shown now"; the viewer's loading ring and "could not be checked"
   notice for a freed photo the saved list does not name. Unit tests hold their rules and words; the composables are not tested.
 - `RestoreLedger` still reads all its rows once for each object row asked (the review's note): not batched.
 - **Not looked at on the emulator:** the viewer's "Remove from Photos" question, Info's first line, a tile of a twin appearing when the
