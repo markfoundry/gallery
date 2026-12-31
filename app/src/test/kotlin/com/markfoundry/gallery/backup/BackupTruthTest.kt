@@ -89,6 +89,47 @@ class BackupTruthTest {
     }
 
     @Test
+    fun theLargeFilesLineIsSaidOnlyWhileTheAppStartsRunsThatGetNoForeground() {
+        val s = BackupWatchState()
+        assertEquals(1, BackupTruth.lines(s, 40, false, now, Locale.UK, bigWaiting = 3, autoOn = true, unrestricted = false).size)
+        assertEquals("battery use is Unrestricted: an automatic run takes them", emptyList<String>(), BackupTruth.lines(s, 40, false, now, Locale.UK, bigWaiting = 3, autoOn = true, unrestricted = true))
+        assertEquals("the automatic backup is off: every run is a press", emptyList<String>(), BackupTruth.lines(s, 40, false, now, Locale.UK, bigWaiting = 3, autoOn = false, unrestricted = false))
+        assertFalse("the hold exists for turns shorter than ten minutes too", "ten minutes" in BackupTruth.NO_PROGRESS)
+    }
+
+    @Test
+    fun aStopSaysOnThePageThatTheAutomaticBackupWaits() {
+        val stopped = BackupWatchState(userStopAtMs = now - hour)
+        assertEquals(listOf(BackupTruth.STOPPED), BackupTruth.lines(stopped, pending = 4, running = false, nowMs = now, locale = Locale.UK))
+        assertTrue(BackupTruth.STOPPED.startsWith("You stopped the backup, so it does not start by itself for a day."))
+        assertEquals("a day later it starts again", emptyList<String>(), BackupTruth.lines(stopped, 4, false, now + 23 * hour, Locale.UK))
+        assertEquals("with the automatic backup off there is nothing that waits", emptyList<String>(), BackupTruth.lines(stopped, 4, false, now, Locale.UK, autoOn = false))
+        assertEquals(emptyList<String>(), BackupTruth.lines(stopped, 0, false, now, Locale.UK))
+    }
+
+    @Test
+    fun largeFilesThatWaitADayAreStaleOnTheirOwnCountWhateverElseWasCopied() {
+        var s = BackupTruth.saw(BackupWatchState(), pending = 9, big = 2, nowMs = now)
+        assertEquals(now, s.bigSinceMs)
+        assertEquals(now, s.pendingSinceMs)
+        assertTrue("nothing changed: the same object, so nothing is written", BackupTruth.saw(s, 9, 2, now + hour) === s)
+        // New photos are copied every night: the backup as a whole is not stale, and the two large files still have not gone.
+        s = s.copy(lastCopiedAtMs = now + 23 * hour)
+        assertFalse(BackupTruth.stale(s, 9, now + 24 * hour))
+        assertFalse(BackupTruth.bigStale(s, 2, now + 24 * hour - 1))
+        assertTrue(BackupTruth.bigStale(s, 2, now + 24 * hour))
+        assertFalse(BackupTruth.bigStale(s, 0, now + 24 * hour))
+        assertEquals("none waits any more: the clock ends", 0L, BackupTruth.saw(s, 9, 0, now + 25 * hour).bigSinceMs)
+    }
+
+    @Test
+    fun thePageSaysOnceThatTheAutomaticBackupIsOnUntilItWasToldOrDismissed() {
+        assertTrue(BackupTruth.showsAutoOn(BackupWatchState(), autoOn = true))
+        assertFalse(BackupTruth.showsAutoOn(BackupWatchState(autoToldAtMs = 5), autoOn = true))
+        assertFalse(BackupTruth.showsAutoOn(BackupWatchState(), autoOn = false))
+    }
+
+    @Test
     fun aRunsEndUpdatesWhatIsRemembered() {
         val before = BackupWatchState(pendingSinceMs = now - 50 * hour, lastCopiedAtMs = now - 40 * hour)
         assertEquals("copied some, some left", before.copy(lastCopiedAtMs = now), BackupTruth.afterRun(before, copied = 3, nothingLeft = false, nowMs = now))
@@ -98,8 +139,8 @@ class BackupTruthTest {
 
     @Test
     fun theWordsHaveNoDash() {
-        val all = BackupTruth.lines(BackupWatchState(pendingSinceMs = now - 30 * hour, foregroundLimitAtMs = now - hour, errorAtMs = now - hour, noProgressAtMs = now - hour), 5, false, now, Locale.UK, bigWaiting = 2)
-        assertEquals(5, all.size)
+        val all = BackupTruth.lines(BackupWatchState(pendingSinceMs = now - 30 * hour, foregroundLimitAtMs = now - hour, errorAtMs = now - hour, noProgressAtMs = now - hour, userStopAtMs = now - hour), 5, false, now, Locale.UK, bigWaiting = 2)
+        assertEquals(6, all.size)
         for (w in all) assertFalse(w, '—' in w || '–' in w)
     }
 }

@@ -107,7 +107,7 @@ class RunGuardTest {
         // library's error line, its notice and its watch alone (docs/BACKUP_UNATTENDED.md section 11).
         assertTrue(run.contains("val wholePlan = true"))
         assertTrue(run.contains("if (wholePlan && watch.flow.value.let { it.errors != 0 || it.errorAtMs != 0L }) watch.update { RunGuard.ended(it) }"))
-        assertTrue(run.contains("BackupTell.ended(app, result, cloud != null, wholePlan)"))
+        assertTrue(run.contains("BackupTell.ended(app, result, cloud != null, wholePlan, leftOut)"))
         assertTrue(run.contains("BackupTruth.afterRun(it, result.copied, nothingLeft, System.currentTimeMillis(), wholePlan)"))
     }
 

@@ -32,6 +32,9 @@ internal data class BackupAlert(val kind: Kind, val title: String, val text: Str
 
         /** The app started a backup by itself for the first time on a phone that was set up before it did so. */
         AUTO_ON,
+
+        /** Files too big for a backup in the background have waited more than a day ([BigFiles]). */
+        LARGE_WAITING,
     }
 }
 
@@ -42,10 +45,13 @@ internal data class BackupAlert(val kind: Kind, val title: String, val text: Str
 internal object BackupAlerts {
     const val CHANNEL_ID = "photo_backup_status"
     const val CHANNEL_NAME = "Backup status"
-    const val CHANNEL_DESCRIPTION = "When a backup is paused, has failed, or has photos waiting for more than a day. Silent."
+    const val CHANNEL_DESCRIPTION = "When a backup is paused, has failed, or has photos waiting for more than a day."
 
     /** One id for every kind (NotificationIdsTest keeps it apart from the other notices). */
     const val NOTIFICATION_ID = 4130
+
+    /** The one-time "Automatic backup is on" has an id of its own. */
+    const val AUTO_NOTIFICATION_ID = 4131
 
     /** The same kind is said at most once in this long. */
     const val SAME_KIND_GAP_MS = 24 * 60 * 60_000L
@@ -107,7 +113,15 @@ internal object BackupAlerts {
     fun error(gaveUp: Boolean = false) = BackupAlert(BackupAlert.Kind.ERROR, "Backup stopped by an error", if (gaveUp) SEE_WHAT else "It tries again on its own.")
 
     /** A run that ended with nothing left takes an older notice down. Not a run for a few chosen files: it says nothing of the library. */
-    fun clearsNotice(result: BackupResult, wholePlan: Boolean): Boolean = wholePlan && result.end == BackupEnd.Complete && result.remaining == 0
+    /** [leftOut]: files the run did not take (too big for the background): its "nothing remaining" then says nothing of them. */
+    fun clearsNotice(result: BackupResult, wholePlan: Boolean, leftOut: Int = 0): Boolean =
+        wholePlan && leftOut == 0 && result.end == BackupEnd.Complete && result.remaining == 0
+
+    /** [n] large files have waited more than a day for a run with the foreground. */
+    fun largeWaiting(n: Int, locale: Locale = Locale.getDefault()): BackupAlert = BackupAlert(BackupAlert.Kind.LARGE_WAITING, BigFiles.noticeTitle(n, locale), BigFiles.NOTICE_TEXT)
+
+    /** The id a kind is posted under: one for every status notice (a new one replaces the old), and one of its own for [autoOn], which must not take a failure's place. */
+    fun idOf(kind: BackupAlert.Kind): Int = if (kind == BackupAlert.Kind.AUTO_ON) AUTO_NOTIFICATION_ID else NOTIFICATION_ID
 
     /** A notice is posted only when no screen of the app shows: with one up, the page says it. */
     fun tells(appVisible: Boolean): Boolean = !appVisible

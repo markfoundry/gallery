@@ -110,10 +110,31 @@ class BackupAlertsTest {
         assertFalse("once", BackupAlerts.tellsAutoOn(BackupWatchState(autoToldAtMs = 5), appVisible = false))
         // A setup made with this version says it on its last step, and marks it as told; the first automatic start tells the others.
         val stores = SourceScan.code(SourceScan.files().first { it.first == "backup/cloud/CloudStores.kt" }.second)
-        assertTrue(stores.substringAfter("fun keepNewDestination(").contains("if (it.autoToldAtMs == 0L) it.copy(autoToldAtMs = System.currentTimeMillis()) else it"))
+        assertTrue(stores.substringAfter("fun keepNewDestination(").contains("if (s.autoToldAtMs == 0L && auto) s.copy(autoToldAtMs = System.currentTimeMillis()) else s"))
         val auto = SourceScan.code(SourceScan.files().first { it.first == "backup/CloudAuto.kt" }.second)
         val start = auto.substringAfter("override fun start(forTarget: String, nowMs: Long) {").substringBefore("override fun sawPending")
         assertTrue(start.contains("if (tells) BackupAlertPoster.post(app, BackupAlerts.autoOn(), nowMs)"))
+    }
+
+    @Test
+    fun largeFilesThatWaitedADayHaveANoticeOfTheirOwnAndTheOneTimeNoticeAnIdOfItsOwn() {
+        val one = BackupAlerts.largeWaiting(1, Locale.UK)
+        assertEquals(BackupAlert.Kind.LARGE_WAITING, one.kind)
+        assertEquals("1 large file is waiting for Back up now", one.title)
+        assertEquals("They are too big for a backup in the background. Open Back up photos and tap Back up now.", one.text)
+        assertEquals("1,234 large files are waiting for Back up now", BackupAlerts.largeWaiting(1234, Locale.UK).title)
+        // Every status notice shares one id; "Automatic backup is on" must not take the place of a failure nobody has seen.
+        for (kind in BackupAlert.Kind.entries) {
+            assertEquals("$kind", if (kind == BackupAlert.Kind.AUTO_ON) BackupAlerts.AUTO_NOTIFICATION_ID else BackupAlerts.NOTIFICATION_ID, BackupAlerts.idOf(kind))
+        }
+        assertTrue(BackupAlerts.AUTO_NOTIFICATION_ID != BackupAlerts.NOTIFICATION_ID)
+        val poster = SourceScan.code(SourceScan.files().first { it.first == "backup/BackupAlertPoster.kt" }.second)
+        assertTrue(poster.contains("manager.notify(BackupAlerts.idOf(alert.kind), notification)"))
+        assertFalse("the channel may be made louder by the user: its description promises no silence", "Silent" in BackupAlerts.CHANNEL_DESCRIPTION)
+        // Told only when a notice can be shown: with notifications off the page's banner says it.
+        val auto = SourceScan.code(SourceScan.files().first { it.first == "backup/CloudAuto.kt" }.second)
+        assertTrue(auto.contains("val tells = BackupAlerts.tellsAutoOn(store.flow.value, Perf.appVisible) && BackupAlertPoster.canShow(app)"))
+        assertTrue(poster.substringAfter("fun canShow(context: Context): Boolean {").substringBefore("fun clear(").contains("return allowed && NotificationManagerCompat.from(app).areNotificationsEnabled()"))
     }
 
     @Test
@@ -121,6 +142,10 @@ class BackupAlertsTest {
         assertTrue(BackupAlerts.clearsNotice(result(BackupEnd.Complete), wholePlan = true))
         assertFalse("a few chosen files say nothing of the library", BackupAlerts.clearsNotice(result(BackupEnd.Complete), wholePlan = false))
         assertFalse(BackupAlerts.clearsNotice(result(BackupEnd.Stopped), wholePlan = true))
+        // A run that left large files out ended "complete" with nothing remaining of what it took: the notice about them stays.
+        assertFalse(BackupAlerts.clearsNotice(result(BackupEnd.Complete), wholePlan = true, leftOut = 2))
+        val worker = SourceScan.code(SourceScan.files().first { it.first == "backup/BackupWorker.kt" }.second)
+        assertTrue(worker.contains("BackupTell.ended(app, result, cloud != null, wholePlan, leftOut)") && worker.contains("leftOut = sources.size - taken.size"))
         assertEquals("quiet: a notice at night must not sound", true, SourceScan.code(SourceScan.files().first { it.first == "backup/BackupAlertPoster.kt" }.second).contains("NotificationChannelCompat.Builder(BackupAlerts.CHANNEL_ID, NotificationManagerCompat.IMPORTANCE_LOW)"))
     }
 
@@ -145,7 +170,7 @@ class BackupAlertsTest {
     @Test
     fun theWordsHaveNoDashAndNameNoFile() {
         val pauses = listOf(BackupAlert.Kind.PAUSED_BATTERY_SAVER, BackupAlert.Kind.PAUSED_LOW_BATTERY, BackupAlert.Kind.PAUSED_NO_NETWORK, BackupAlert.Kind.PAUSED_MEMORY).map(BackupAlerts::paused)
-        val all = pauses + BackupAlerts.timeLimit() + BackupAlerts.error() + BackupAlerts.autoOn() + BackupAlerts.stale(3, Locale.UK) +
+        val all = pauses + BackupAlerts.timeLimit() + BackupAlerts.error() + BackupAlerts.autoOn() + BackupAlerts.largeWaiting(3, Locale.UK) + BackupAlerts.stale(3, Locale.UK) +
             listOfNotNull(BackupAlerts.ending(result(BackupEnd.Complete, failed = 2), cloud = true), BackupAlerts.ending(result(BackupEnd.Cloud(CloudWhy.FULL)), cloud = true))
         assertEquals("every kind has words", BackupAlert.Kind.entries.toSet(), all.map { it.kind }.toSet())
         val words = all.flatMap { listOf(it.title, it.text) } + BackupAlerts.CHANNEL_NAME + BackupAlerts.CHANNEL_DESCRIPTION

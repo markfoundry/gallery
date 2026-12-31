@@ -32,20 +32,46 @@ internal object BackupTruth {
         if (pending == 1) "1 file has waited more than a day" else "${SizeFormat.count(pending, locale)} files have waited more than a day"
 
     /**
-     * The lines under the page's status card. [running]: a run goes now (its progress says how it is doing, so "waited" is left out).
-     * Every line that names "Back up now" is left out while a run goes: the card then shows only Stop. No line guesses why files wait: what
-     * holds a backup back is the card below it ("Keep backups going"). [bigWaiting]: files left to a run with the foreground ([BigFiles.count]).
+     * The lines under the page's status card. [running]: a run goes now (its progress says how it is doing). Every line that names "Back up
+     * now" is left out while a run goes: the card then shows only Stop. No line guesses why files wait: what holds a backup back is the card
+     * below it ("Keep backups going"). [bigWaiting]: files left to a run with the foreground ([BigFiles.count]); said only while the app
+     * starts runs by itself ([autoOn]) and they get no foreground ([unrestricted] is false): otherwise every run takes them.
      */
-    fun lines(state: BackupWatchState, pending: Int, running: Boolean, nowMs: Long, locale: Locale = Locale.getDefault(), bigWaiting: Int = 0): List<String> = buildList {
+    fun lines(
+        state: BackupWatchState,
+        pending: Int,
+        running: Boolean,
+        nowMs: Long,
+        locale: Locale = Locale.getDefault(),
+        bigWaiting: Int = 0,
+        autoOn: Boolean = true,
+        unrestricted: Boolean = false,
+    ): List<String> = buildList {
         if (running) return@buildList
         if (pending > 0 && BackupStops.holds(state.foregroundLimitAtMs, LIMIT_SAID_MS, nowMs)) add(DAILY_LIMIT)
         if (BackupStops.holds(state.errorAtMs, LIMIT_SAID_MS, nowMs)) add(ERROR)
-        if (pending > 0 && BackupStops.holds(state.noProgressAtMs, BackupAutoRule.NO_PROGRESS_HOLD_MS, nowMs)) add(NO_PROGRESS)
-        if (pending > 0 && bigWaiting > 0) add(BigFiles.line(minOf(bigWaiting, pending), locale))
+        if (autoOn && pending > 0 && BackupStops.holds(state.userStopAtMs, BackupAutoRule.CLOUD_HOLD_MS, nowMs)) add(STOPPED)
+        if (autoOn && pending > 0 && BackupStops.holds(state.noProgressAtMs, BackupAutoRule.NO_PROGRESS_HOLD_MS, nowMs)) add(NO_PROGRESS)
+        if (autoOn && !unrestricted && pending > 0 && bigWaiting > 0) add(BigFiles.line(minOf(bigWaiting, pending), locale))
         if (stale(state, pending, nowMs)) add(waited(pending, locale) + ".")
     }
 
-    const val NO_PROGRESS = "The backup stopped going on by itself: ten minutes in the background copied nothing. Tap Back up now."
+    const val NO_PROGRESS = "The backup stopped going on by itself: its last turn in the background copied nothing. Tap Back up now."
+
+    const val STOPPED = "You stopped the backup, so it does not start by itself for a day. Tap Back up now, or turn the automatic backup off and on, to start it again."
+
+    /** What both looks remember of a count: since when [pending] files wait, and since when [big] of them wait for a run with the foreground. */
+    fun saw(state: BackupWatchState, pending: Int, big: Int, nowMs: Long): BackupWatchState {
+        val p = pendingSince(state.pendingSinceMs, pending, nowMs)
+        val b = pendingSince(state.bigSinceMs, big, nowMs)
+        return if (p == state.pendingSinceMs && b == state.bigSinceMs) state else state.copy(pendingSinceMs = p, bigSinceMs = b)
+    }
+
+    /** [big] files have waited [STALE_MS] or more for a run with the foreground. Copies of other files in that time change nothing: these do not go. */
+    fun bigStale(state: BackupWatchState, big: Int, nowMs: Long): Boolean = big > 0 && state.bigSinceMs > 0 && nowMs - state.bigSinceMs >= STALE_MS
+
+    /** The one-time banner for a phone set up before the automatic backup: shown until it was told ([BackupAlerts.autoOn]) or dismissed. */
+    fun showsAutoOn(state: BackupWatchState, autoOn: Boolean): Boolean = autoOn && state.autoToldAtMs == 0L
 
     const val DAILY_LIMIT = "Android's daily limit for long transfers was reached. The backup goes on in short turns. Tap Back up now to run it at full speed."
 

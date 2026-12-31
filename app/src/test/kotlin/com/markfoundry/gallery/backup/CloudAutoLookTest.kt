@@ -72,13 +72,16 @@ class CloudAutoLookTest {
         var running = false
         val told = ArrayList<Int>()
 
-        override fun sawPending(pending: Int, nowMs: Long): BackupWatchState {
-            watch = watch.copy(pendingSinceMs = BackupTruth.pendingSince(watch.pendingSinceMs, pending, nowMs))
+        val alerts = ArrayList<BackupAlert>()
+
+        override fun sawPending(pending: Int, big: Int, nowMs: Long): BackupWatchState {
+            store.update { BackupTruth.saw(it, pending, big, nowMs) }
             return watch
         }
         override fun running() = running
-        override fun tellStale(pending: Int, nowMs: Long) {
-            told += pending
+        override fun tell(alert: BackupAlert, nowMs: Long) {
+            alerts += alert
+            if (alert.kind == BackupAlert.Kind.STALE) told += Regex("""\d+""").find(alert.title)!!.value.toInt()
         }
     }
 
@@ -203,13 +206,58 @@ class CloudAutoLookTest {
     }
 
     @Test
-    fun aPressEndsTheHoldOfAStop() {
+    fun aPressEndsTheHoldOfAStopAndAStartOfTheAppsOwnDoesNot() {
+        // Through what `BackupScheduler.start` calls before it queues anything.
         val env = Env()
         stop(env, now)
         assertEquals(CloudNo.WAITS, CloudAutoLook(env).look(now + 60_000))
-        BackupStops.pressed(env.store)
+        BackupScheduler.noteStart(env.store, auto = true)
+        assertEquals("an automatic start ends nothing", CloudNo.WAITS, CloudAutoLook(env).look(now + 90_000))
+        BackupScheduler.noteStart(env.store, auto = false)
         assertEquals(0L, env.store.flow.value.userStopAtMs)
         assertNull("the user asked for a backup again", CloudAutoLook(env).look(now + 120_000))
+    }
+
+    @Test
+    fun turningTheAutomaticBackupOnAgainEndsTheHoldOfAStop() {
+        val env = Env()
+        stop(env, now)
+        assertEquals(CloudNo.WAITS, CloudAutoLook(env).look(now + 60_000))
+        BackupScheduler.turnedOn(env.store, now + 90_000)
+        assertNull(CloudAutoLook(env).look(now + 120_000))
+        assertEquals("and the one-time notice is not for a user who turned it on", now + 90_000, env.store.flow.value.autoToldAtMs)
+    }
+
+    @Test
+    fun aClockThatWentBackAMomentAfterAStopDoesNotReleaseTheHold() {
+        val env = Env()
+        stop(env, now)
+        assertEquals(CloudNo.WAITS, CloudAutoLook(env).look(now - 1))
+        assertEquals(CloudNo.WAITS, CloudAutoLook(env).look(now - 60 * 60_000L))
+    }
+
+    @Test
+    fun largeFilesLeftOutForADayAreToldEvenWhileOtherFilesAreCopiedEveryNight() {
+        // Two of the three were cut twice. The third is copied tonight, new photos keep the backup from being stale, and the two still wait.
+        val cut = camera.take(2).associate { it.id to BigFiles.MAX_CUTS }
+        val env = Env().apply { watch = BackupWatchState(cuts = cut, cutAtMs = cut.mapValues { now }) }
+        val big = camera.take(2)
+        // The test's files are small: make the rule see them as large ones by their own count (a count holds for any size, for half a day).
+        val look = CloudWatchLook(env)
+        assertEquals("first seen", false, look.look(now))
+        assertEquals(now, env.watch.bigSinceMs)
+        env.watch = env.watch.copy(lastCopiedAtMs = now + 5 * 60 * 60_000L, cutAtMs = cut.mapValues { now + day - 60_000 })
+        assertEquals("not a day yet", false, look.look(now + day - 1))
+        assertTrue(look.look(now + day))
+        assertEquals(listOf(BackupAlert.Kind.LARGE_WAITING), env.alerts.map { it.kind })
+        assertEquals("${big.size} large files are waiting for Back up now", env.alerts[0].title)
+        // Not while a run goes, not with the automatic backup off, not when battery use is Unrestricted.
+        val going = Env().apply { watch = env.watch; running = true }
+        assertEquals(false, CloudWatchLook(going).look(now + day))
+        val off = Env(cloud = allowed.copy(autoBackup = false)).apply { watch = env.watch }
+        assertEquals(false, CloudWatchLook(off).look(now + day))
+        val unrestricted = Env().apply { watch = env.watch; foreground = true }
+        assertEquals(false, CloudWatchLook(unrestricted).look(now + day))
     }
 
     @Test
@@ -219,7 +267,7 @@ class CloudAutoLookTest {
         assertTrue(stop.contains("BackupWatch.store(context.applicationContext)"))
         assertTrue(stop.contains("cancelWork = { WorkManager.getInstance(context).cancelAllWorkByTag(TAG) }"))
         val start = worker.substringAfter("fun start(context: Context, auto: Boolean = false, forTarget: String? = null) {").substringBefore("internal fun destinationOf")
-        assertTrue("only a press ends the hold", start.contains("if (!auto) BackupStops.pressed(BackupWatch.store(app))"))
+        assertTrue("only a press ends the hold (the rule itself is run in aPressEndsTheHoldOfAStop...)", start.contains("noteStart(BackupWatch.store(app), auto)"))
         assertTrue("and only a press takes down an ending the user has not seen", start.contains("if (!auto) BackupOutcomes.consumed(app)"))
         // Android's own list of running apps: the stop reason is the user's.
         assertTrue(BackupStops.isUsers(androidx.work.WorkInfo.STOP_REASON_USER))
@@ -245,14 +293,14 @@ class CloudAutoLookTest {
     fun filesOnlyARunWithTheForegroundCanFinishDoNotStartOneInTheBackground() {
         // All three were cut twice: a run in the background would have nothing it could finish.
         val cut = camera.associate { it.id to BigFiles.MAX_CUTS }
-        val env = Env().apply { watch = BackupWatchState(cuts = cut) }
+        val env = Env().apply { watch = BackupWatchState(cuts = cut, cutAtMs = cut.mapValues { now }) }
         assertEquals(CloudNo.NOTHING_NEW, CloudAutoLook(env).look(now))
         assertTrue(env.started.isEmpty())
         assertEquals("they still count as waiting for the stale look", now, env.watch.pendingSinceMs)
         // One that is not cut starts a run; so does a phone where the automatic run gets the foreground.
-        val one = Env().apply { watch = BackupWatchState(cuts = cut - camera[0].id) }
+        val one = Env().apply { watch = BackupWatchState(cuts = cut - camera[0].id, cutAtMs = cut.mapValues { now }) }
         assertNull(CloudAutoLook(one).look(now))
-        val unrestricted = Env().apply { watch = BackupWatchState(cuts = cut); foreground = true }
+        val unrestricted = Env().apply { watch = BackupWatchState(cuts = cut, cutAtMs = cut.mapValues { now }); foreground = true }
         assertNull(CloudAutoLook(unrestricted).look(now))
     }
 }

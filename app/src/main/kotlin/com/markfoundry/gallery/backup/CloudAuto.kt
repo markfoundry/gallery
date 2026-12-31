@@ -73,14 +73,14 @@ internal interface CloudAutoEnv {
     /** Starts the automatic run for the bucket [forTarget] and remembers [nowMs] as the last start. */
     fun start(forTarget: String, nowMs: Long)
 
-    /** Remembers since when files wait ([BackupTruth.pendingSince]) and answers with what is remembered now. */
-    fun sawPending(pending: Int, nowMs: Long): BackupWatchState
+    /** Remembers since when [pending] files wait, and [big] of them for a run with the foreground ([BackupTruth.saw]); answers with what is remembered now. */
+    fun sawPending(pending: Int, big: Int, nowMs: Long): BackupWatchState
 
     /** A backup run is going now. */
     fun running(): Boolean
 
-    /** Tells the user that [pending] files have waited more than a day (a notice, when it is due). */
-    fun tellStale(pending: Int, nowMs: Long)
+    /** Tells the user [alert] (a notice, when it is due): files that waited more than a day, or large files that did. */
+    fun tell(alert: BackupAlert, nowMs: Long)
 }
 
 /**
@@ -109,9 +109,10 @@ internal class CloudAutoLook(private val env: CloudAutoEnv) {
             val sources = env.sources(config, items)
             val ledger = env.ledger()
             val waiting = if (sources == null) emptyList() else BackupPlanner.plan(sources, ledger.records(target), ledger.skipped(target)).pending
-            env.sawPending(waiting.size, nowMs)
             // Files that only a run with the foreground can finish do not start a run in the background: it would have nothing it could do.
-            val pending = if (env.foreground()) waiting.size else waiting.size - BigFiles.count(waiting, watch, nowMs)
+            val big = if (env.foreground()) 0 else BigFiles.count(waiting, watch, nowMs)
+            env.sawPending(waiting.size, big, nowMs)
+            val pending = waiting.size - big
             rule(pending, held = sources == null, last = ledger.lastFinish(target))?.let { return it }
             Log.i(TAG, "auto: charging on an unmetered network and $pending files are new, starting a backup")
             env.start(target, nowMs)
@@ -144,11 +145,22 @@ internal class CloudWatchLook(private val env: CloudAutoEnv) {
             val items = env.items() ?: return false
             val sources = env.sources(config, items) ?: return false
             val ledger = env.ledger()
-            val pending = BackupPlanner.plan(sources, ledger.records(target), ledger.skipped(target)).pending.size
-            val state = env.sawPending(pending, nowMs)
-            if (!BackupTruth.stale(state, pending, nowMs) || env.running()) return false
-            env.tellStale(pending, nowMs)
-            return true
+            val waiting = BackupPlanner.plan(sources, ledger.records(target), ledger.skipped(target)).pending
+            val pending = waiting.size
+            // Large files wait for a press only while the app starts runs by itself and those get no foreground.
+            val big = if (!env.cloud().autoBackup || env.foreground()) 0 else BigFiles.count(waiting, env.watch(), nowMs)
+            val state = env.sawPending(pending, big, nowMs)
+            if (env.running()) return false
+            if (BackupTruth.stale(state, pending, nowMs)) {
+                env.tell(BackupAlerts.stale(pending), nowMs)
+                return true
+            }
+            // New photos copied every night keep the backup from being stale, and the large files still do not go: told on their own count.
+            if (BackupTruth.bigStale(state, big, nowMs)) {
+                env.tell(BackupAlerts.largeWaiting(big), nowMs)
+                return true
+            }
+            return false
         } catch (e: LedgerFull) {
             return false
         } catch (e: SQLiteException) {
@@ -253,7 +265,10 @@ object CloudAuto {
 
     /** One look, on this phone, unless [forNew] and one was taken a moment ago. Blocking. */
     internal fun lookNow(app: Context, nowMs: Long = System.currentTimeMillis(), forNew: Boolean = false): CloudNo? {
-        if (!looks(forNew, lastLookMs, nowMs)) return CloudNo.TOO_SOON
+        if (!looks(forNew, lastLookMs, nowMs)) {
+            Log.i(TAG, "auto: no look, one was taken less than ${NEW_LOOK_GAP_MS / 60_000} minutes ago")
+            return CloudNo.TOO_SOON
+        }
         lastLookMs = nowMs
         val no = CloudAutoLook(DeviceCloudAutoEnv(app)).look(nowMs)
         if (no != null) {
@@ -325,22 +340,21 @@ internal class DeviceCloudAutoEnv(private val app: Context) : CloudAutoEnv {
     override fun start(forTarget: String, nowMs: Long) {
         val store = BackupWatch.store(app)
         // A phone that had its bucket before the app started backups by itself is told once that it does now.
-        val tells = BackupAlerts.tellsAutoOn(store.flow.value, Perf.appVisible)
+        // Told only when it can be shown: with notifications off the Back up page says it instead, until it is dismissed.
+        val tells = BackupAlerts.tellsAutoOn(store.flow.value, Perf.appVisible) && BackupAlertPoster.canShow(app)
         if (tells) BackupAlertPoster.post(app, BackupAlerts.autoOn(), nowMs)
         store.update { it.copy(lastAutoStartMs = nowMs, autoToldAtMs = if (tells) nowMs else it.autoToldAtMs) }
         BackupScheduler.start(app, auto = true, forTarget = forTarget)
     }
 
-    override fun sawPending(pending: Int, nowMs: Long): BackupWatchState {
+    override fun sawPending(pending: Int, big: Int, nowMs: Long): BackupWatchState {
         val store = BackupWatch.store(app)
         // Written only when it changes: a look twice a day must not write the same file twice a day.
-        if (BackupTruth.pendingSince(store.flow.value.pendingSinceMs, pending, nowMs) != store.flow.value.pendingSinceMs) {
-            store.update { it.copy(pendingSinceMs = BackupTruth.pendingSince(it.pendingSinceMs, pending, nowMs)) }
-        }
+        if (BackupTruth.saw(store.flow.value, pending, big, nowMs) !== store.flow.value) store.update { BackupTruth.saw(it, pending, big, nowMs) }
         return store.flow.value
     }
 
     override fun running(): Boolean = BackupScheduler.runningNow(app)
 
-    override fun tellStale(pending: Int, nowMs: Long) = BackupTell.tell(app, BackupAlerts.stale(pending), nowMs)
+    override fun tell(alert: BackupAlert, nowMs: Long) = BackupTell.tell(app, alert, nowMs)
 }

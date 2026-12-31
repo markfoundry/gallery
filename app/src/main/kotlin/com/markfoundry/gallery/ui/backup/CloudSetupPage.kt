@@ -70,6 +70,8 @@ import com.markfoundry.gallery.backup.cloud.CloudStores
 import com.markfoundry.gallery.backup.cloud.RestoreDidNotStop
 import com.markfoundry.gallery.backup.cloud.restore.RestoreScheduler
 import com.markfoundry.gallery.domain.CloudConfig
+import com.markfoundry.gallery.ui.drives.valueOr
+import com.markfoundry.gallery.ui.drives.rememberOpenedStore
 import com.markfoundry.gallery.domain.CloudProvider
 import com.markfoundry.gallery.ui.albums.PushedTopBar
 import com.markfoundry.gallery.ui.components.dot.LinearProgressIndicator
@@ -474,7 +476,7 @@ private fun NewCodeStep(code: CloudCode, config: CloudConfig, message: String?, 
         modifier = Modifier.fillMaxWidth(),
     )
     Button(onClick = { onConfirm(typed) }, enabled = matches && !busy, modifier = Modifier.fillMaxWidth()) { Text(dotCase(CloudText.CREATE)) }
-    Text(CloudText.STARTS_BY_ITSELF, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    if (rememberOpenedStore(CloudStores::config).valueOr(CloudConfig()).autoBackup) Text(CloudText.STARTS_BY_ITSELF, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
 }
 
 /** The code of a backup that is in the folder already (a new phone, or a setup that was cut short). */
@@ -497,7 +499,7 @@ private fun ExistingStep(message: String?, busy: Boolean, onContinue: (String) -
         modifier = Modifier.fillMaxWidth(),
     )
     Button(onClick = { onContinue(typed) }, enabled = typed.length >= MIN_TYPED && !busy, modifier = Modifier.fillMaxWidth()) { Text(dotCase(CloudText.CONTINUE)) }
-    Text(CloudText.STARTS_BY_ITSELF, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    if (rememberOpenedStore(CloudStores::config).valueOr(CloudConfig()).autoBackup) Text(CloudText.STARTS_BY_ITSELF, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
 }
 
 private const val CODE_SP = 20

@@ -29,9 +29,9 @@ internal object BackupTell {
     }
 
     /** How a run ended: told when it ended badly, and an older notice is taken down when it ended with nothing left to do. */
-    fun ended(context: Context, result: BackupResult, cloud: Boolean, wholePlan: Boolean = true) {
+    fun ended(context: Context, result: BackupResult, cloud: Boolean, wholePlan: Boolean = true, leftOut: Int = 0) {
         val alert = BackupAlerts.ending(result, cloud)
-        if (alert != null) tell(context, alert) else if (BackupAlerts.clearsNotice(result, wholePlan)) BackupAlertPoster.clear(context)
+        if (alert != null) tell(context, alert) else if (BackupAlerts.clearsNotice(result, wholePlan, leftOut)) BackupAlertPoster.clear(context)
     }
 }
 
@@ -76,11 +76,19 @@ internal object BackupAlertPoster {
             .setContentIntent(open)
             .build()
         try {
-            manager.notify(BackupAlerts.NOTIFICATION_ID, notification)
+            manager.notify(BackupAlerts.idOf(alert.kind), notification)
         } catch (e: SecurityException) {
             Log.w(TAG, "alert: the notice was refused, ${e.javaClass.simpleName}")
         }
         return true
+    }
+
+    /** A notice can be shown at all: the permission is there and notifications are not turned off for the app. Remembering one as said is not showing it. */
+    fun canShow(context: Context): Boolean {
+        val app = context.applicationContext
+        val allowed = Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
+            ContextCompat.checkSelfPermission(app, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
+        return allowed && NotificationManagerCompat.from(app).areNotificationsEnabled()
     }
 
     /** The alert on screen says nothing any more (a run goes, or ended well): it is taken down. */

@@ -395,7 +395,19 @@ private fun BackupPage(
                     }
                 }
                 // What the count alone does not say: files that have waited more than a day, and Android's daily limit.
-                val truth = if (isCloud) BackupTruth.lines(watch, overview?.pending ?: 0, work.running, System.currentTimeMillis(), bigWaiting = overview?.bigWaiting ?: 0) else emptyList()
+                val truth = if (isCloud) BackupTruth.lines(watch, overview?.pending ?: 0, work.running, System.currentTimeMillis(), bigWaiting = overview?.bigWaiting ?: 0, autoOn = cloud.autoBackup, unrestricted = keepGoing?.unrestricted == true) else emptyList()
+                // A phone that had its bucket before the app backed up by itself, and could not be told by a notice: said here once, until dismissed.
+                if (isCloud && BackupTruth.showsAutoOn(watch, cloud.autoBackup)) {
+                    item(key = "auto-on") {
+                        Banner(
+                            text = CloudText.AUTO_ON_BANNER,
+                            icon = Icons.Outlined.Info,
+                            tone = BannerTone.INFO,
+                            actions = listOf(BannerAction(CloudText.AUTO_ON_OK) { BackupScheduler.automaticTurnedOn(context) }),
+                            modifier = Modifier.padding(top = Spacing.s),
+                        )
+                    }
+                }
                 if (truth.isNotEmpty()) {
                     item(key = "truth") {
                         Banner(text = truth.joinToString("\n"), icon = Icons.Outlined.Info, tone = BannerTone.NEUTRAL, modifier = Modifier.padding(top = Spacing.s))
@@ -537,7 +549,7 @@ private fun BackupPage(
                                 // The automatic backup's own work comes or goes with the switch, and a run it started that only waits goes with it.
                                 CloudAuto.ensure(context)
                                 // Off means off now: a run the app started by itself is stopped too, not left to go on for hours.
-                                if (!on) BackupScheduler.cancelAutomatic(context)
+                                if (!on) BackupScheduler.cancelAutomatic(context) else BackupScheduler.automaticTurnedOn(context)
                             },
                             role = Role.Switch,
                             semantics = { toggleableState = ToggleableState(cloud.autoBackup) },

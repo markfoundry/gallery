@@ -97,7 +97,10 @@ class CloudAutoRuleTest {
         assertEquals(CloudNo.WAITS, BackupAutoRule.cloudStart(true, true, true, true, good, 5, false, false, false, null, 0, now, userStopMs = now - hour))
         assertEquals(CloudNo.WAITS, BackupAutoRule.cloudStart(true, true, true, true, good, 5, false, false, false, null, 0, now, userStopMs = now - 24 * hour + 1))
         assertNull("a backup the user stopped once is not off for good", BackupAutoRule.cloudStart(true, true, true, true, good, 5, false, false, false, null, 0, now, userStopMs = now - 24 * hour))
-        assertNull("a clock that went back holds nothing", BackupAutoRule.cloudStart(true, true, true, true, good, 5, false, false, false, null, 0, now, userStopMs = now + hour))
+        // A clock that went back a little (the network sets it) does not release the hold; a date that is a day or more off holds nothing.
+        assertEquals(CloudNo.WAITS, BackupAutoRule.cloudStart(true, true, true, true, good, 5, false, false, false, null, 0, now, userStopMs = now + 1))
+        assertEquals(CloudNo.WAITS, BackupAutoRule.cloudStart(true, true, true, true, good, 5, false, false, false, null, 0, now, userStopMs = now + hour))
+        assertNull(BackupAutoRule.cloudStart(true, true, true, true, good, 5, false, false, false, null, 0, now, userStopMs = now + 24 * hour))
         assertNull("a saved Stopped ending alone holds nothing", rule(last = ended(BackupEnd.Stopped, agoMs = hour)))
         assertEquals(CloudNo.WAITS, BackupAutoRule.cloudStart(true, true, true, true, good, 5, false, false, false, null, 0, now, noProgressMs = now - hour))
         assertNull(BackupAutoRule.cloudStart(true, true, true, true, good, 5, false, false, false, null, 0, now, noProgressMs = now - 6 * hour))

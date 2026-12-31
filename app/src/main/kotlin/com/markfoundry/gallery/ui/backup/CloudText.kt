@@ -156,7 +156,11 @@ object CloudText {
     const val AUTO_TITLE = "Back up automatically while charging on Wi-Fi"
     private const val AUTO_ON = "Starts by itself when the phone is charging on an unmetered network (usually Wi-Fi) and there are new photos. It looks about every six hours, and soon after new photos arrive. It waits while battery saver is on, and after the phone was restarted it waits until you open ${AppInfo.NAME} once."
 
-    /** On the last step of the setup: a new backup starts without a press. */
+    /** For a phone set up before the automatic backup, when no notice could say it. */
+    const val AUTO_ON_BANNER = "Automatic backup is on: ${AppInfo.NAME} backs up to your bucket by itself while the phone charges on Wi-Fi. The switch \"$AUTO_TITLE\" below turns it off."
+    const val AUTO_ON_OK = "OK"
+
+    /** On the last step of the setup, when the switch is on (a bucket set up again keeps the user's off): a new backup starts without a press. */
     const val STARTS_BY_ITSELF = "When this is done, the backup starts by itself whenever the phone is charging on Wi-Fi, the first one too. A switch in Back up photos turns that off."
     private const val AUTO_OFF = "Off. A backup starts only when you tap Back up now."
 

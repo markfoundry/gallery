@@ -20,6 +20,10 @@ internal object BackupStops {
     /** The system's stop reason is the user's own Stop in Android's list of running apps. */
     fun isUsers(stopCode: Int?): Boolean = stopCode == WorkInfo.STOP_REASON_USER
 
-    /** Whether something that happened at [atMs] (0: never) still holds at [nowMs], for [holdMs]. A clock that went back holds nothing. */
-    fun holds(atMs: Long, holdMs: Long, nowMs: Long): Boolean = atMs > 0 && nowMs >= atMs && nowMs - atMs < holdMs
+    /**
+     * Whether something that happened at [atMs] (0: never) still holds at [nowMs], for [holdMs]. A clock that went back a little does not
+     * release it (the phone's clock is set by the network and moves); one that is further from [atMs] than [holdMs], either way, holds nothing,
+     * so a wrong date at the time of a Stop cannot hold for years.
+     */
+    fun holds(atMs: Long, holdMs: Long, nowMs: Long): Boolean = atMs > 0 && nowMs - atMs < holdMs && atMs - nowMs < holdMs
 }

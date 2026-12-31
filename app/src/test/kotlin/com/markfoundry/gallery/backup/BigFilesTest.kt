@@ -19,8 +19,12 @@ class BigFilesTest {
 
     private fun file(id: Long, sizeMb: Long) = BackupSource("DCIM/Camera/F$id", "F$id", "DCIM/Camera/", sizeMb * mb, 1_700_000_000_000L + id, start - id * 1000, id, "video/mp4")
 
-    /** One night on a phone: slices of [sliceSeconds] at [mbPerSecond], three uploads at once sharing the line, newest first. */
-    private inner class Night(val files: List<BackupSource>, val mbPerSecond: Double = 2.5, val sliceSeconds: Long = 600) {
+    /**
+     * One night on a phone: slices of [sliceSeconds] at [mbPerSecond], newest first, the files in flight sharing the line. The lanes are the
+     * run's: four at once, one of them kept for small files while one waits, and in the background one big file at a time
+     * (`bigUploadsAllowed`). [bigAtOnce] puts the old rule back (big files side by side) to show what it cost.
+     */
+    private inner class Night(val files: List<BackupSource>, var mbPerSecond: Double = 2.5, val sliceSeconds: Long = 600, val bigAtOnce: Int = 1) {
         var state = BackupWatchState()
         var now = start
         val done = LinkedHashSet<Long>()
@@ -34,14 +38,17 @@ class BigFilesTest {
             val taken = BigFiles.forRun(files.filter { it.mediaId !in done }, state, background, now)
             val copied = HashSet<Long>()
             val cut = ArrayList<BigFiles.Cut>()
-            // A simple fair share: three in flight, each gets a third of the line; a file that ends hands its place to the next.
-            val queue = ArrayDeque(taken)
-            data class Flight(val s: BackupSource, var leftMb: Double, val since: Double)
+            // A fair share of the line among the files in flight; a file that ends hands its place to the next of its kind.
+            val small = ArrayDeque(taken.filter { it.sizeBytes < com.markfoundry.sealedbucket.backup.UploadSlots.SMALL_BELOW })
+            val big = ArrayDeque(taken.filter { it.sizeBytes >= com.markfoundry.sealedbucket.backup.UploadSlots.SMALL_BELOW })
+            data class Flight(val s: BackupSource, var leftMb: Double, val since: Double, val isBig: Boolean)
             val flying = ArrayList<Flight>()
             var t = 0.0
             val limit = if (background) sliceSeconds.toDouble() else Double.MAX_VALUE
+            val bigLanes = if (background) bigAtOnce else 3
             while (true) {
-                while (flying.size < 3 && queue.isNotEmpty()) queue.removeFirst().let { flying += Flight(it, it.sizeBytes.toDouble() / mb, t) }
+                while (flying.count { it.isBig } < bigLanes && flying.size < 4 && big.isNotEmpty()) big.removeFirst().let { flying += Flight(it, it.sizeBytes.toDouble() / mb, t, true) }
+                while (flying.size < 4 && small.isNotEmpty()) small.removeFirst().let { flying += Flight(it, it.sizeBytes.toDouble() / mb, t, false) }
                 if (flying.isEmpty()) break
                 val each = mbPerSecond / flying.size
                 val next = flying.minOf { it.leftMb } / each
@@ -147,6 +154,95 @@ class BigFilesTest {
         val after = BigFiles.afterSlice(s, late, emptySet(), background = true, timeLimit = true, nowMs = start)
         assertEquals("a file that began in the slice's last minutes proves nothing", s, after.state)
         assertFalse(after.counted)
+        // Two big files cut together shared the line: the time measures the two, not either.
+        val shared = listOf(BigFiles.Cut(7, 900 * mb, 500), BigFiles.Cut(8, 700 * mb, 500))
+        assertEquals(s, BigFiles.afterSlice(s, shared, emptySet(), background = true, timeLimit = true, nowMs = start).state)
+        // A photo cut beside it in the small files' lane changes nothing: the big file had its lane to itself.
+        val withPhoto = long + BigFiles.Cut(9, 5 * mb, 3)
+        assertEquals(mapOf(7L to 1), BigFiles.afterSlice(s, withPhoto, emptySet(), background = true, timeLimit = true, nowMs = start).state.cuts)
+        // Not even a photo that was minutes in flight on a slow line: the small files' lanes are shared, so its time measures nothing.
+        val slowPhoto = long + BigFiles.Cut(9, 5 * mb, 500)
+        assertEquals(mapOf(7L to 1), BigFiles.afterSlice(s, slowPhoto, emptySet(), background = true, timeLimit = true, nowMs = start).state.cuts)
+        // Under 256 MiB a file is counted for itself, no size is learnt from it, and it is left out for half a day only: a slow evening says
+        // nothing of the next night.
+        val smallish = listOf(BigFiles.Cut(7, BigFiles.MIN_BYTES - 1, 599))
+        val one = BigFiles.afterSlice(s, smallish, emptySet(), background = true, timeLimit = true, nowMs = start).state
+        val two = BigFiles.afterSlice(one, smallish, emptySet(), background = true, timeLimit = true, nowMs = start).state
+        assertEquals(256L * 1024 * 1024, BigFiles.MIN_BYTES)
+        assertEquals("no size is learnt under 256 MiB", 0L, two.bigFromBytes)
+        assertTrue(BigFiles.waits(7, BigFiles.MIN_BYTES - 1, two, start + 60_000))
+        assertFalse("another file of that size is not left out", BigFiles.waits(8, BigFiles.MIN_BYTES - 1, two, start + 60_000))
+        assertFalse("and half a day later neither is this one", BigFiles.waits(7, BigFiles.MIN_BYTES - 1, two, start + BigFiles.SMALL_HOLD_MS))
+        assertFalse("a learnt size never reaches under 256 MiB", BigFiles.waits(9, BigFiles.MIN_BYTES - 1, BackupWatchState(bigFromBytes = 1, bigAtMs = start), start))
+        // A file of the small files' lane is never counted.
+        assertEquals(s, BigFiles.afterSlice(s, listOf(BigFiles.Cut(9, 5 * mb, 599)), emptySet(), background = true, timeLimit = true, nowMs = start).state)
+    }
+
+    // ---- the review's probes: big files that fit a slice alone must get through
+
+    @Test
+    fun threeVideosThatEachFitASliceAloneAllGetThroughAndNoSizeIsLearnt() {
+        // 700 MB at 2.5 MB/s is 280 seconds alone. Side by side all three were cut, twice, and 700 MB was learnt; one at a time they finish.
+        val videos = (1L..3L).map { file(it, 700) }
+        val night = Night(videos)
+        night.runInBackground()
+        assertEquals(setOf(1L, 2L, 3L), night.done)
+        assertTrue("in two slices: ${night.slices}", night.slices <= 2)
+        assertTrue(night.state.cuts.isEmpty())
+        assertEquals(0L, night.state.bigFromBytes)
+        // The old lanes, for the record: nothing copied, a size learnt far too small.
+        val old = Night(videos, bigAtOnce = 3)
+        old.runInBackground()
+        assertTrue("side by side none gets through", old.done.isEmpty())
+    }
+
+    @Test
+    fun fourVideosOfAGigabyteAllGetThrough() {
+        val videos = (1L..4L).map { file(it, 1_000) }
+        val night = Night(videos)
+        night.runInBackground()
+        assertEquals("each takes 400 seconds alone: one or two a slice", setOf(1L, 2L, 3L, 4L), night.done)
+        assertEquals(0L, night.state.bigFromBytes)
+        assertEquals(0, BigFiles.count(videos, night.state, night.now))
+    }
+
+    @Test
+    fun aMixedLibraryLeavesOutOnlyTheVideosThatCannotFitASlice() {
+        // 1.5 GB fits a slice alone at 2.5 MB/s; more does not. Thirty videos from 300 MB to 4 GB and two hundred photos.
+        val sizes = listOf(300L, 3_900, 450, 700, 1_400, 2_600, 520, 900, 4_000, 1_100, 350, 1_300, 3_000, 610, 480, 2_000, 830, 1_250, 990, 1_480, 3_300, 400, 760, 1_050, 1_600, 560, 640, 1_900, 1_150, 870)
+        val videos = sizes.mapIndexed { i, mbs -> file(i + 1L, mbs) }
+        val photos = (1L..200L).map { file(100 + it, 5) }
+        val night = Night(videos + photos)
+        night.runInBackground()
+        val fits = videos.filter { it.sizeBytes <= 1_450 * mb }.map { it.mediaId }.toSet()
+        assertTrue("every photo is copied", night.done.containsAll(photos.map { it.mediaId }))
+        assertTrue("every video that fits a slice alone is copied: missing ${fits - night.done}", night.done.containsAll(fits))
+        assertEquals("the run ended by itself", SliceEnd.Next.DONE, night.last)
+        assertTrue("what was learnt is a size that does not fit: ${night.state.bigFromBytes / mb} MB", night.state.bigFromBytes > 1_500 * mb)
+        val left = videos.filter { it.mediaId !in night.done }
+        assertEquals(left.size, BigFiles.count(left, night.state, night.now))
+    }
+
+    @Test
+    fun aSlowEveningDoesNotLeaveASmallFileOutTheNextNight() {
+        // 0.1 MB/s: a slice moves 60 MB. A 100 MB clip cannot get through, and it is first in the one lane for big files; the 45 MB photo
+        // behind it can. The clip is cut twice and steps aside for that evening, the photo is copied, and no size is learnt: the next
+        // night, at full speed, the clip is taken again and copied.
+        val photo = file(1, 45)
+        val clip = file(2, 100)
+        val night = Night(listOf(clip, photo), mbPerSecond = 0.1)
+        night.runInBackground()
+        assertTrue("the 45 MB photo got through: ${night.done}", 1L in night.done)
+        assertFalse(2L in night.done)
+        assertEquals("no size was learnt from a slow evening", 0L, night.state.bigFromBytes)
+        assertTrue("three slices: ${night.slices}", night.slices <= 3)
+        assertEquals(SliceEnd.Next.DONE, night.last)
+        assertFalse("another 45 MB photo taken later that evening is not left out", BigFiles.waits(3, 45 * mb, night.state, night.now))
+        night.mbPerSecond = 2.5
+        night.now += BigFiles.SMALL_HOLD_MS
+        assertEquals(listOf(clip), BigFiles.forRun(listOf(clip), night.state, background = true, nowMs = night.now))
+        night.slice(background = true)
+        assertTrue("the next night it is copied", 2L in night.done)
     }
 
     @Test
@@ -160,7 +256,15 @@ class BigFilesTest {
         assertTrue("a larger file waits with it", BigFiles.waits(8, 901 * mb, twice, start))
         assertFalse("a smaller one is tried", BigFiles.waits(9, 899 * mb, twice, start))
         assertFalse("a week later the size is tried again", BigFiles.waits(8, 901 * mb, twice, start + BigFiles.SIZE_HOLD_MS))
-        assertTrue("the file that was cut twice itself still waits", BigFiles.waits(7, 900 * mb, twice, start + BigFiles.SIZE_HOLD_MS))
+        assertTrue("just under a week the file that was cut twice still waits", BigFiles.waits(7, 900 * mb, twice, start + BigFiles.SIZE_HOLD_MS - 1))
+        assertFalse("and its own count ends with the size: a week later, and a month later, it is tried again", BigFiles.waits(7, 900 * mb, twice, start + BigFiles.SIZE_HOLD_MS))
+        assertFalse(BigFiles.waits(7, 900 * mb, twice, start + 30L * 24 * 60 * 60_000))
+        // A cut a week after the last one starts the count again at one: it does not add to a count that is no longer believed.
+        val later = BigFiles.afterSlice(twice, listOf(BigFiles.Cut(7, 900 * mb, 500)), emptySet(), true, true, start + BigFiles.SIZE_HOLD_MS + 5).state
+        assertEquals(1, later.cuts[7L])
+        assertFalse(BigFiles.waits(7, 900 * mb, later, start + BigFiles.SIZE_HOLD_MS + 6))
+        // A new destination forgets all of it.
+        assertEquals(BackupWatchState(userStopAtMs = 4), BigFiles.forgotten(twice.copy(userStopAtMs = 4, noProgressAtMs = 9, bigSinceMs = 3)))
     }
 
     @Test
@@ -168,6 +272,7 @@ class BigFilesTest {
         val worker = SourceScan.code(SourceScan.files().first { it.first == "backup/BackupWorker.kt" }.second)
         val run = worker.substringAfter("private suspend fun runBackup(): RunNext {").substringBefore("internal object SliceEnd")
         assertTrue(run.contains("val background = !shown"))
+        assertTrue("one big file at a time in the background", run.contains("bigUploadsAllowed = { if (background) 1 else UploadSlots.MAX }"))
         assertTrue(run.contains("val taken = BigFiles.forRun(sources, watch.flow.value, background, System.currentTimeMillis())"))
         assertTrue("the engine gets what was taken", Regex("""engine\.run\(\s*taken,""").containsMatchIn(run))
         assertTrue(run.contains("BigFiles.afterSlice(s, runLog.cut, runLog.copiedIds, background, BackupWhy.isTimeLimit(stoppedBy), System.currentTimeMillis())"))
@@ -176,7 +281,7 @@ class BigFilesTest {
         assertTrue("the hold is saved", hold.contains("watch.update { it.copy(noProgressAtMs = System.currentTimeMillis()) }"))
         assertTrue("and the stopped work is taken out, so WorkManager does not run it again", hold.contains("host.retire()") && hold.contains("RunNext.DONE"))
         assertFalse("nothing goes on by itself", hold.contains("continueSoon"))
-        assertTrue("files left out are not 'nothing left'", run.contains("result.remaining == 0 && taken.size == sources.size"))
+        assertTrue("files left out are not 'nothing left'", run.contains("result.remaining == 0 && leftOut == 0"))
         // What the run log hands over is what the engine reports of each file.
         val log = BackupRunLog(log = {})
         val notes = log.notes { null }

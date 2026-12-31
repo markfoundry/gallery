@@ -232,6 +232,8 @@ internal class BackupRun(private val app: Context, private val host: BackupHost)
         // This run is for everything the backup covers. A run for a few chosen files would say false here, and then tells the watch and the
         // status notice nothing of the library (docs/BACKUP_UNATTENDED.md section 11): every such place below reads this one value.
         val wholePlan = true
+        // Files this run does not take (too big for a run in the background): set once the run knows whether it has the foreground.
+        var leftOut = 0
                 val config = BackupStores.config(app).flow.value
         val cloud = config.cloudTarget
         val tree = config.treeUri
@@ -267,7 +269,7 @@ internal class BackupRun(private val app: Context, private val host: BackupHost)
         fun ended(result: BackupResult, freeAtEnd: Long? = null) {
             BackupOutcomes.finished(app, targetId, result, freeAtEnd)
             // An ending the page will show is also told when no screen shows: files not copied, or a reason that needs the user.
-            BackupTell.ended(app, result, cloud != null, wholePlan)
+            BackupTell.ended(app, result, cloud != null, wholePlan, leftOut)
             // A retry still waiting out its delay was for a run that has ended for good now: it would say "could not reach the bucket" over this ending.
             BackupScheduler.dropWaitingRetry(app)
         }
@@ -332,7 +334,8 @@ internal class BackupRun(private val app: Context, private val host: BackupHost)
         // Without the foreground Android ends the work every ten minutes: files that cannot finish in that time are left to a run that has it.
         val background = !shown
         val taken = BigFiles.forRun(sources, watch.flow.value, background, System.currentTimeMillis())
-        if (taken.size != sources.size) Log.i(TAG, "doWork: ${sources.size - taken.size} large files are left to a run in the foreground")
+        leftOut = sources.size - taken.size
+        if (leftOut > 0) Log.i(TAG, "doWork: $leftOut large files are left to a run in the foreground")
         val engine = BackupEngine(target, BackupStores.ledger(app), MediaStoreReader(app), config.arrangement)
         val vaultOpen = VaultImportHold.watcher(vaultDir)
         val updates = BackupThrottle(UPDATE_EVERY_MS)
@@ -367,6 +370,9 @@ internal class BackupRun(private val app: Context, private val host: BackupHost)
                     // Swap nearly full with nothing short: one upload at a time, the full count again when it ends (a real shortage is a pause, above).
                     uploadsAllowed = { if (Perf.isReady) PacerPause.uploadsAllowed(Perf.deviceState()) else UploadSlots.MAX },
                     // Memory that runs short ends the uploads at the next look (about a second), not when a long file happens to end: the pacer is asked and gives the reason.
+                    // In the background Android ends the slice after ten minutes: one big file at a time has the line to itself and the best chance
+                    // to get through, and a cut then measures the file, not the files it shared the line with ([BigFiles]).
+                    bigUploadsAllowed = { if (background) 1 else UploadSlots.MAX },
                     urgentPause = { if (Perf.isReady && PacerPause.memoryShort(Perf.deviceState(), job) && !pacing.mayStart()) pacing.deferredFor?.let(PacerPause::kind) else null },
                 ),
             )
@@ -378,7 +384,7 @@ internal class BackupRun(private val app: Context, private val host: BackupHost)
         val systemStop = stoppedBy?.let { " systemStop=${BackupWhy.stopReasonName(it)}" }.orEmpty()
         Log.i(TAG, "doWork: ended ${result.end}, copied ${result.copied}, already there ${result.alreadyThere}, duplicates ${result.duplicates}, failed ${result.failed}, too big ${result.skipped}, lost ${result.lost}, damaged ${result.damaged}, remaining ${result.remaining}, why=$why$systemStop, ${runLog.closing(result.bytes)}")
         // What the page's "waited more than a day" reads: when a file was last copied, and that nothing waits once a run ended with nothing left.
-        val nothingLeft = result.end == BackupEnd.Complete && result.failed == 0 && result.remaining == 0 && taken.size == sources.size
+        val nothingLeft = result.end == BackupEnd.Complete && result.failed == 0 && result.remaining == 0 && leftOut == 0
         if (result.copied > 0 || nothingLeft) watch.update { BackupTruth.afterRun(it, result.copied, nothingLeft, System.currentTimeMillis(), wholePlan) }
         // The run ended its own way: an earlier error is old news. Not for a run of a few chosen files: it says nothing of the library's run.
         if (wholePlan && watch.flow.value.let { it.errors != 0 || it.errorAtMs != 0L }) watch.update { RunGuard.ended(it) }
@@ -647,8 +653,7 @@ object BackupScheduler {
         if (!auto) BackupOutcomes.consumed(app)
         // Off the main thread: the stores are read and WorkManager has its own database.
         scope.launch {
-            // A press ends what held the automatic backup: an earlier Stop, a slice that copied nothing.
-            if (!auto) BackupStops.pressed(BackupWatch.store(app))
+            noteStart(BackupWatch.store(app), auto)
             // Every start is bound to a destination: the one it was asked for, else the one chosen now. A start that waits (for the battery, the network, the charger) and finds another
             // destination chosen when it comes to run does nothing: nobody asked for it.
             val config = BackupStores.config(app).flow.value
@@ -662,6 +667,25 @@ object BackupScheduler {
                 enqueue = { WorkManager.getInstance(app).enqueueUniqueWork(uniqueFor(auto), ExistingWorkPolicy.KEEP, request(app, auto, forTarget = target)) },
             )
         }
+    }
+
+    /** A press ends what held the automatic backup (an earlier Stop, a slice that copied nothing); a start of the app's own ends nothing. */
+    internal fun noteStart(store: JsonFileState<BackupWatchState>, auto: Boolean) {
+        if (!auto) BackupStops.pressed(store)
+    }
+
+    /**
+     * "Back up automatically" was turned on by the user: that is asking for backups again, so a Stop's hold ends, and the one-time notice
+     * that it is on is not for this phone any more. Off the main thread.
+     */
+    fun automaticTurnedOn(context: Context) {
+        val app = context.applicationContext
+        scope.launch { turnedOn(BackupWatch.store(app), System.currentTimeMillis()) }
+    }
+
+    internal fun turnedOn(store: JsonFileState<BackupWatchState>, nowMs: Long) {
+        BackupStops.pressed(store)
+        if (store.flow.value.autoToldAtMs == 0L) store.update { it.copy(autoToldAtMs = nowMs) }
     }
 
     /** The ledger id of the destination [config] has (the bucket's, else the drive's), or null when it has none. */
