@@ -1633,10 +1633,21 @@ object. A bucket whose marker says `gcb` 2 is read and backed up to; one that sa
 - **A run reads the list before it sends a file** (`KeyedTarget.deletions`, `BackupEngine.settleDeletions`), through the library's saved
   list when there is one and whole from the bucket when not, on any network the run itself may use. A list that cannot be fetched ends the
   run (nothing is sent on a guess); a damaged segment does not. A run with nothing to send reads nothing. Before each index segment is
-  uploaded the new segments are looked at again, and a waiting entry of an id deleted meanwhile is dropped (`flushLive`).
+  uploaded the new segments are looked at again, and a waiting entry of an id deleted meanwhile is dropped (`flushLive`); the ledger's row
+  of that file is a removed row by the end of the same run (`KeyedTarget.deletedMeanwhile`). A look that fails part way marks no segment
+  as looked at.
+- **The library's saved list answers only when it is whole** (`LibraryIndex.readWhole`: the listing read to its end, every segment opened).
+  A listing that was cut, or a segment a full phone could not keep, sends the run to the bucket's own whole read (`CloudIndex.read`); it
+  is never a reason to call a deleted file live.
+- **Mobile data.** The bytes the run fetched to read the list are told to the host once (`BackupControl.listRead`) and the mobile run's
+  meter counts them against the day's limit like the bytes it sends (`MobileMeter.read`). They are counted after the read, so the read
+  itself is not refused for the limit: a run whose files were chosen to fit the day can pass the limit by the size of the list, and what is left of the day is less for every
+  later run.
 - **The ledger's `removed` table (schema 4).** A copied row whose place was deleted moves there in one transaction; a file about to be sent
   whose own object is deleted gets a row there in place of an upload; the planner asks it first, so such a file is neither sent nor
-  "missing" (`BackupPlan.removed`, counted in `BackupResult.removed`, in no text yet). A row marked `again` lets exactly that file through,
+  "missing" (`BackupPlan.removed`, counted in `BackupResult.removed`, in no text yet). Every count of what waits in the app (the automatic
+  looks, the stale notice, the Back up page, the mobile run, a selection) is made through `LedgerFacts`, which reads the three kinds of row
+  together; a selection says "It was deleted from the cloud." for such an item. A row marked `again` lets exactly that file through,
   and a new copy clears it (nothing sets `again` yet: that is "Back up again", a screen). A removed row whose place is live again by a later
   entry (put back on another device) is a copied row again. The migration only adds a table: an older build that opens a version 4 file
   leaves the table unused and reads a removed file as not backed up, so it frees nothing of it (`LedgerSqlTest`).
@@ -1649,7 +1660,8 @@ object. A bucket whose marker says `gcb` 2 is read and backed up to; one that sa
   format pause it as before.
 - **The marker** (`CloudFormat.MARKER_MAX`, `CloudRepo.isNewer`, `Repo.isFor`, `CloudRepo.repairVersion`): 1 and 2 are accepted by a run,
   setup, the reader and Free up space's check; a good marker is never written; a missing or damaged one is repaired only after the index was
-  read in the same run, to 2 when its own text said 2 or the index holds a line of format 2 or later, as the run's first write. New
+  read in the same run, to 2 when its own text said 2 or the index holds a line of format 2 or later, as the run's first write, and only
+  when `repo.json` still reads as it did before the index was read (a marker another device wrote meanwhile is left). New
   repositories are made with 1. Tests: `MarkerFormat2Test`.
 
 **Left out on purpose in this round**, each a writer's or a screen's concern:
@@ -1659,6 +1671,8 @@ object. A bucket whose marker says `gcb` 2 is read and backed up to; one that sa
 - A repair that writes 2 writes no `r` (there is no bucket clock yet), which the spec reads as "just raised". The version saved in
   `cloud-state.json` is not kept yet, so a repair knows only the marker's text and the index.
 - The run's closing words for `BackupResult.removed`, the health line for a damaged tombstone, and "Back up again".
+- Noted by review, not changed: a run that ends because one segment cannot be fetched says "Could not reach the cloud" (the cause is not
+  named); a put back on another device is taken by the later entry's time alone, not compared with the entry this phone showed.
 
 **Not built, in the order it must be:** the writers (the bucket clock, tombstones through the index journal, the gated raise, `Removals`
 and its queue, put back); the purge with the version listing and the one erase function; the screens of section 13.1 with "cloud" in
