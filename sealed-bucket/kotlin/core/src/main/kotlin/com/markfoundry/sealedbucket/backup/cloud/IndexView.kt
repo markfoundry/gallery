@@ -16,6 +16,20 @@ class Deleted(val tombstone: Tombstone, val entry: CloudEntry?) {
     fun heldAt(nowMs: Long): Boolean = tombstone.purgeAfterMs > nowMs
 }
 
+/**
+ * Every line of one id (section 3.3): the [entry] shown when any entry names it, the winning [tombstone] when any names it, [latestEntryAt] (`G`: the greatest
+ * `at` of all its entries, rebuilt ones included) and every tombstone read. What a writer decides from (section 3.7).
+ */
+@SealedBucketInternal
+class IdView(val entry: CloudEntry?, val tombstone: Tombstone?, val latestEntryAt: Long?, val tombstones: List<Tombstone>) {
+    /** A tombstone decides the id: it is strictly later than every entry (a tie goes to the entry). */
+    val deleted: Boolean get() = tombstone != null && (latestEntryAt == null || tombstone.atMs > latestEntryAt)
+
+    companion object {
+        val NONE = IdView(null, null, null, emptyList())
+    }
+}
+
 /** A segment read by the format 2 rules (section 3.2). [malformed] counts the damaged lines, [damagedTombstones] those of them that were `del` lines. */
 @SealedBucketInternal
 class Segment2(
@@ -52,7 +66,11 @@ class IndexView(
     val damagedTombstones: Int,
     val newer: Int,
     val raisesMarker: Boolean,
+    private val ids: Map<String, IdView> = emptyMap(),
 ) {
+    /** Every line of [id] as this view read them; an id no line names is [IdView.NONE]. */
+    fun of(id: String): IdView = ids[id] ?: IdView.NONE
+
     /** Any damage or any newer line: a tombstone or an entry may be in the part that cannot be read, so nothing is erased and nothing freed (section 3.5). */
     val paused: Boolean get() = unreadable > 0 || gaps > 0 || badLines > 0 || newer > 0
 
@@ -105,13 +123,16 @@ class IndexView(
             }
             val live = ArrayList<CloudEntry>()
             val deleted = ArrayList<Deleted>()
+            val ids = HashMap<String, IdView>()
             for (id in order) {
                 val same = entries[id].orEmpty()
                 val shown = CloudEntry.merge(same).firstOrNull()
                 val winner = winner(tombstones[id].orEmpty())
                 // G, the greatest `at` of every entry of the id, rebuilt ones included: the tombstone decides only when it is strictly later.
                 val latest = same.maxOfOrNull { it.atMs }
-                if (winner != null && (latest == null || winner.atMs > latest)) deleted += Deleted(winner, shown) else shown?.let(live::add)
+                val x = IdView(shown, winner, latest, tombstones[id].orEmpty())
+                ids[id] = x
+                if (x.deleted) deleted += Deleted(winner!!, shown) else shown?.let(live::add)
             }
             return IndexView(
                 live = live,
@@ -122,6 +143,7 @@ class IndexView(
                 damagedTombstones = read.sumOf { it.damagedTombstones },
                 newer = read.sumOf { it.newer },
                 raisesMarker = read.any { it.raisesMarker },
+                ids = ids,
             )
         }
 
