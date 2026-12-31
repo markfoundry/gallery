@@ -89,7 +89,7 @@ data class CloudEntry(
             RustReaders.Line.Damaged -> Line.Malformed
         }
 
-        private fun of(e: RustReaders.Entry) = CloudEntry(
+        internal fun of(e: RustReaders.Entry) = CloudEntry(
             id = e.id,
             name = e.name,
             folder = e.folder,
