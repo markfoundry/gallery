@@ -211,8 +211,13 @@ before the request is out (tested by reading the journal from the request itself
   bound and the second the start of the window (round 5; round 4 moved the lower bound to the second stamp and widened the
   slack to 30 s, which a slow card still beat). A first stamp of 0 (a record written before round 5) or after the second is not
   believed: the second alone counts. Then it runs the check after the move: same bytes is `IN_TRASH`, changed is `LEFT` /
-  `CHANGED_WHILE_MOVED`. A trash outside the window (a day later, by the user or the Vault) is `LEFT` / `ALREADY_IN_TRASH`:
-  something else's. A re-check writes a fresh record (`sentAt` 0) and a check expires after 24 hours (dropped), so an Allow of
+  `CHANGED_WHILE_MOVED`. A trash outside the window is still ours when its bytes there, read whole now, are the checked ones
+  (`AfterMove.sameBytes`; round 6, from the Move to cloud review: Android's dialog can stay up past the two-minute wait and be
+  answered later than 10 minutes, and the item was then filed `LEFT` while in Trash with the checked bytes, in no list): `IN_TRASH`
+  with no look after yet (`lookedAfter` false, so a bucket's copy is looked at by the next session), counted, in Put them back by
+  its move, and freed when Trash empties. Recovery and the gate (`landedEarlier`) do the same. The row values alone (an item in
+  Trash that cannot be read) never make it ours that late. Anything else outside the window (other bytes: a day later, by the user
+  or the Vault) is `LEFT` / `ALREADY_IN_TRASH`: something else's, never put back. A re-check writes a fresh record (`sentAt` 0) and a check expires after 24 hours (dropped), so an Allow of
   a request older than that belongs to no record: that photo in Trash is not Free up space's. A phone whose Trash keeps items
   for another length than 30 days gets no late Allow at all (its trashes fall outside the window): they stay, in Trash or not,
   and are never counted as freed.
@@ -1827,7 +1832,9 @@ destination the refusal page is replaced by the flow; `FreeUpUi.bucket` gives th
   confirm says "They were verified against their copies in your bucket on <date>." and "Your bucket cannot be used now: cloud backup
   is not allowed. Allow this bucket in Back up photos." (for any other reason "Your bucket cannot be used now. Open Back up to see
   why."); Freed up shows them first, under "In your bucket", with "They were verified in your bucket on <date>.", the same line, and
-  "A photo already emptied from Trash comes back from the Cloud library once your bucket can be used again: pick it and use Restore."
+  "A photo already emptied from Trash comes back from the Cloud library once your bucket can be used again, if your backup still uses the key
+  it was backed up under: pick it and use Restore." (the key cannot be read while the bucket is refused, so a photo moved under an older key
+  of the same bucket counts as the bucket's and is told that condition)
 - Photos in Trash of a bucket or key the backup no longer uses (`FreeUpSummary.goneElsewhere` and `notLookedElsewhere`,
   `FreeUpTrashNote.goneElsewhere` and `notLookedElsewhere`) are never said to be in "your bucket", whatever the backup goes to now: the
   card says "1 photo in Trash is no longer in the bucket it was backed up to. Open to put it back." (for a drive's backup too), the
@@ -1862,11 +1869,18 @@ destination the refusal page is replaced by the flow; `FreeUpUi.bucket` gives th
     of it is read back."
   - The move's confirm: "Each one was read back from your bucket and matched this phone's file (an item over <32 MiB> by its first and last
     parts), and your bucket is looked at again just before and after each batch."
-- Owner decisions open for the read-back: a mobile data ask with the size (Free up space for the bucket stays unmetered only, as the check
-  always was); the read-back repeated per batch right before Android is asked (not done: the look there is still the new segments and a
-  `HEAD` of each object, because a second download of up to 200 copies would hold the photos' locks for that long); whether a spot-checked
-  video should also compare its first and last chunk with the phone's bytes; the switch's name, since it is by size (rename it "Check large
-  items in full", or always read images whole).
+- Owner decisions for the read-back, taken 31 Dec ("recommended answers are fine"): **no mobile data ask** (Wi-Fi only stays; the Choose
+  note says so, and that a drop during a read-back stops the check with that copy not counted as checked); **progress per item** only (a
+  long full read of a video shows no movement until it ends); and instead of a second download per batch, **the `ETag` compare** (round 6):
+  `CopyCheck.verify` keeps the provider's `ETag` of the bytes it read back (every answer of one read-back must give the same one, else the
+  copy is not checked; `CopyCheck.tagOf`), the checker writes it on the record (`FreeUpRecord.copyTag`, kept in the list as `copyTag`), and
+  every `HEAD` of the move, before each batch, right before Android is asked and after it, compares it (`HashedLook`'s `tags`,
+  `CopyCheck.look`/`lookAfter`): another one keeps the photo (`COPY_DIFFERENT`), so a copy written again between the check and the Trash
+  request with other bytes of the same length never lets its photo go. A provider that gives no `ETag` on reads, and a record from before
+  tags were kept, fall back to the length and the list (as before; `BucketEndToEndTest.withAProviderThatGivesNoTag...`); a tag kept and a
+  `HEAD` with none is not checked. Assumption, not verified on B2: the same `ETag` on a ranged `GET` and a `HEAD`; a provider that differs
+  fails closed (nothing moves).
+- Still open: the switch's name, since the rule is by size (rename it "Check large items in full", or always read images whole).
 - Known clashes for the merge with the library-integrity branch (R2), left as they are: that branch reports no damage once every object has
   an entry, but `CopyCheck.open` still refuses `LIST_DAMAGED` on any gap in the segment numbers (it fails safe: Free up space pauses); and
   an entry rebuilt from an object's own block that gets a hash by a read-back still answers `NoHash` (`entry.rebuilt || hash == null` in
@@ -1998,7 +2012,8 @@ list's words ("Free up space is paused: part of your backup's list cannot be rea
 Not seen: a real bucket, a real phone, TalkBack speaking, and round 4's lines (the backup's bucket that cannot be used now, with consent off;
 the photos of a bucket the backup no longer uses on the card, the pages, the Trash gone line and the mixed confirm).
 
-**Not verified.** Against a real provider (B2, R2, S3): the `HEAD` lengths, ranged reads and listing as each answers them. A large library
+**Not verified.** Against a real provider (B2, R2, S3): the `HEAD` lengths, ranged reads and listing as each answers them, and that its
+`ETag` is the same on a ranged `GET` and a `HEAD`. A large library
 (the whole index is read for every check and every move). The check on a metered network that turns unmetered mid-run. The photos' locks are
 held across the look right before the dialog (up to 200 `HEAD`s): its time against a real provider. Photos moved against a bucket or key
 the backup no longer uses stay not looked at (Look again says so, and offers Put them back) until it goes there again.

@@ -514,6 +514,11 @@ F1 reuses the drive's Free up space engine (store, states, Trash, Put them back,
    counter `n - 1` and the last flag: the object is whole, of one write, under this key), unless "Check videos in full" is on, which reads it
    whole too. A tag that does not pass, other bytes, a short or other answer, or leaving the unmetered network keeps the photo.
 6. The id is not held, not due and not in the lost list. Before the move, a `HEAD` of the exact length again and the new segments read again; after it, a `HEAD` again.
+   Each `HEAD` also compares the provider's `ETag` with the one every answer of the read-back gave (kept on the record, `copyTag`, across the check's and the
+   move's sessions): another one is another write of the object (other bytes of the same length, maybe) and keeps the photo; a read-back whose answers
+   gave two is not checked. When the read-back gave none (a provider that sends no `ETag` on reads, or a record from before tags were kept), the length and
+   the list alone decide, as before; when one was kept and the `HEAD` gives none, the copy is not checked. Assumption, not verified on B2: a provider gives
+   the same `ETag` on a ranged `GET` and a `HEAD` of the same object; one that does not fails closed (nothing moves).
 7. The removal is the system Trash, in batches the user confirms.
 
 What this does not prove: for a video over 32 MiB that is spot-checked, that its middle chunks are intact at the provider. Each part was sent with
@@ -599,8 +604,10 @@ is waiting to be erased."
 
 1. **Choose.** Title "Free up space". Line: "Removes photos and videos from this phone that are safely in your bucket. They stay in your backup." Options as for a drive:
    Older than [30 days] (7, 30, 90, 365; never under 7), Photos and videos / Photos / Videos, folders, "Include favourites" (off), "Include private folders" (off). Numbers:
-   "1,240 items, 18.2 GB can be checked". Button "Check with your bucket". Under it: "Uses an unmetered network. Nothing is removed in this step."
-2. **Check.** "Checking 212 of 1,240 with your bucket" with a bar and a "Stop" button. It runs in `FreeUpWorker`, so it survives leaving the screen.
+   "1,240 items, 18.2 GB can be checked". Button "Check with your bucket". Under it: "Uses Wi-Fi only, never mobile data. If Wi-Fi drops while a copy is read back, the check stops and that copy is not counted as checked. Nothing is removed in this step."
+2. **Check.** "Checking 212 of 1,240 with your bucket" with a bar and a "Stop" button. It runs in `FreeUpWorker`, so it survives leaving the screen. The bar
+   moves per item: a long read of one item (a video read in full) shows no movement until it ends. Wi-Fi only: there is no mobile data ask, and a drop
+   during a read-back stops the check with that item not counted as checked.
 3. **Result.** "1,198 items (17.6 GB) are verified in your bucket." "42 kept" with reasons, each a row that opens the list. Line: "To see them on a new phone you need
    your recovery code." Button "Move 1,198 to Trash".
 4. **Done.** The existing Freed up screen: "Moved to Trash. Android empties Trash after 30 days. To get the space now, delete them in Trash." "Put them back" stays.
