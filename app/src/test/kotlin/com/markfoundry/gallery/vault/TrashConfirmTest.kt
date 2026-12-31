@@ -22,6 +22,36 @@ class TrashConfirmTest {
     }
 
     @Test
+    fun moreThanOneRequestTakesIsAskedInPartsAndADeclinedPartEndsIt() = runBlocking {
+        val items = (1L..5L).map(::candidate)
+        val trash = mutableSetOf<Long>()
+        val asked = ArrayList<List<Long>>()
+        val now: suspend (List<ImportCandidate>) -> Set<Long> = { list -> list.map { it.sourceId }.filterTo(HashSet()) { it in trash } }
+        val confirmed = confirmTrash(items, now, maxPerRequest = 2) { part ->
+            asked += part.map { it.sourceId }
+            trash += part.map { it.sourceId }
+        }
+        // Never one request for all five: Android refuses a request over its limit, and nothing would move.
+        assertEquals(listOf(listOf(1L, 2L), listOf(3L, 4L), listOf(5L)), asked)
+        assertEquals(setOf(1L, 2L, 3L, 4L, 5L), confirmed)
+
+        // The second part is declined: no third dialog, and what the first moved still counts.
+        trash.clear()
+        asked.clear()
+        val partly = confirmTrash(items, now, maxPerRequest = 2) { part ->
+            asked += part.map { it.sourceId }
+            if (asked.size == 1) trash += part.map { it.sourceId }
+        }
+        assertEquals(listOf(listOf(1L, 2L), listOf(3L, 4L)), asked)
+        assertEquals(setOf(1L, 2L), partly)
+
+        // The next try asks only for what is left, not the same request again.
+        asked.clear()
+        confirmTrash(items, now, maxPerRequest = 2) { part -> asked += part.map { it.sourceId } }
+        assertEquals(listOf(listOf(3L, 4L)), asked)
+    }
+
+    @Test
     fun aCancelledDialogTrashesNothingMore() = runBlocking {
         val confirmed = confirmTrash(listOf(candidate(1), candidate(2)), trashedNow = { emptySet() }) { /* the user tapped Cancel */ }
         assertEquals(emptySet<Long>(), confirmed)

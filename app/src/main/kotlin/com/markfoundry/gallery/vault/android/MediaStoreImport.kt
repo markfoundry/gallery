@@ -120,7 +120,7 @@ class MediaStoreTrasher internal constructor(context: Context) : OriginalsTrashe
                 }
             }
         }
-        return confirmTrash(items, { withContext(Dispatchers.IO) { trashedNow(it) } }, request)
+        return confirmTrash(items, { withContext(Dispatchers.IO) { trashedNow(it) } }, request = request)
     }
 
     private fun trashedNow(items: List<ImportCandidate>): Set<Long> {

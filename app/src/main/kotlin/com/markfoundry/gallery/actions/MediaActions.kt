@@ -377,6 +377,23 @@ class MediaActions internal constructor(
             return out
         }
 
+        /** The same read for the favourites among [items]' rows (a turn of a big Favourites change is counted by it). */
+        override fun nowFavorite(items: List<MediaItem>): Set<Long> {
+            val out = HashSet<Long>()
+            for (chunk in items.map { it.id }.distinct().chunked(TRASH_READ_CHUNK)) {
+                val ids = chunk.joinToString(",") { "?" }
+                val cursor = resolver.query(
+                    MediaStore.Files.getContentUri(MediaStore.VOLUME_EXTERNAL),
+                    arrayOf(MediaStore.MediaColumns._ID),
+                    "${MediaStore.MediaColumns._ID} IN ($ids) AND ${MediaStore.MediaColumns.IS_FAVORITE} = 1",
+                    chunk.map { it.toString() }.toTypedArray(),
+                    null,
+                ) ?: throw java.io.IOException("the favourites could not be read")
+                cursor.use { c -> while (c.moveToNext()) out += c.getLong(0) }
+            }
+            return out
+        }
+
         private fun update(item: MediaItem, column: String, on: Boolean): Boolean =
             resolver.update(item.uri, ContentValues().apply { put(column, if (on) 1 else 0) }, null, null) > 0
     }
