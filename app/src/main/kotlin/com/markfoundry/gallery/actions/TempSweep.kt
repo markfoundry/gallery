@@ -39,13 +39,14 @@ object TempSweep {
     /** Deletes the working files in [dir] that are old at [nowMs]; how many went. Never throws: what cannot be read or deleted stays. */
     fun sweep(dir: File, nowMs: Long): Int = try {
         dir.listFiles().orEmpty().count { f -> PREFIXES.any { f.name.startsWith(it) } && old(f, nowMs) && f.deleteRecursively() }
-    } catch (_: SecurityException) {
+    } catch (_: Exception) {
         0
     }
 
-    /** Old: the newest write to [file], or to anything in it, is [MAX_AGE_MS] back. A time that cannot be read (0) or lies ahead is not old. */
-    private fun old(file: File, nowMs: Long): Boolean {
+    /** Old: the newest write to [file], or to anything in it, is [MAX_AGE_MS] back. A time that cannot be read (0) or lies ahead is not old; a file that is gone is not old either. */
+    internal fun old(file: File, nowMs: Long): Boolean {
         val written = file.walkTopDown().map { it.lastModified() }.toList()
+        if (written.isEmpty()) return false
         return written.min() > 0 && written.max() <= nowMs - MAX_AGE_MS
     }
 }

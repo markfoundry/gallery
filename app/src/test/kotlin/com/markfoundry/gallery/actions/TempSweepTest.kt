@@ -80,6 +80,11 @@ class TempSweepTest {
     }
 
     @Test
+    fun aFileThatVanishedBetweenTheListAndTheCheckIsNotOldAndNothingThrows() {
+        assertFalse(TempSweep.old(File(dir, "copy-gone"), now))
+    }
+
+    @Test
     fun theNamesAreTheOwnersOwn() {
         // Every working file named in the brief of the sweep: a renamed one must be renamed here too, or it is never deleted.
         val made = Regex("""File\((?:\w+\.)?cacheDir, "([a-z-]+-)\$\{System\.nanoTime\(\)\}""")
