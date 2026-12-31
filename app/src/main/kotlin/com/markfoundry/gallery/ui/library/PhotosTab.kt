@@ -1,5 +1,6 @@
 package com.markfoundry.gallery.ui.library
 
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.ReportDrawnWhen
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -109,6 +110,7 @@ import com.markfoundry.gallery.ui.theme.WidthClass
 import com.markfoundry.gallery.ui.theme.isDot
 import kotlin.math.abs
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
 private enum class Content { LOADING, ERROR, EMPTY, GRID }
@@ -285,6 +287,29 @@ fun PhotosTab(
     // and the shell leaves this route unpadded (Route.PHOTOS in padsItsOwnBottom).
     val clearance = LocalBarClearance.current
     val albumsOffsetPx = with(LocalDensity.current) { PhotosEnd.albumsOffset(bottomUp, clearance).roundToPx() }
+    // The album button is a jump inside this tab, not a screen: Back takes it back once, while the Albums are still shown.
+    var jumpedFrom by remember { mutableStateOf<JumpOrigin?>(null) }
+    val albumsShown by remember {
+        derivedStateOf { grid.layoutInfo.let { PhotosEnd.backReturns(true, it.visibleItemsInfo.lastOrNull()?.index ?: -1, it.totalItemsCount) } }
+    }
+    fun noteJump() {
+        if (!albumsShown) jumpedFrom = JumpOrigin(grid.firstVisibleItemIndex, grid.firstVisibleItemScrollOffset, scrollBehavior.state.heightOffset)
+    }
+    // Forgotten once the Albums were reached and then left by hand: reaching them again by scrolling has nowhere to go back to.
+    LaunchedEffect(jumpedFrom) {
+        if (jumpedFrom == null) return@LaunchedEffect
+        snapshotFlow { albumsShown }.first { it }
+        snapshotFlow { albumsShown }.first { !it }
+        jumpedFrom = null
+    }
+    BackHandler(enabled = jumpedFrom != null && albumsShown) {
+        val from = jumpedFrom ?: return@BackHandler
+        jumpedFrom = null
+        scope.launch {
+            grid.scrollToItem(from.index, from.offset)
+            scrollBehavior.state.heightOffset = from.barOffset
+        }
+    }
     val tileActions = remember(actions, snackbars, settings.stripLocationOnShare) {
         TileActions(
             share = { actions.share(listOf(it), settings.stripLocationOnShare) },
@@ -328,7 +353,7 @@ fun PhotosTab(
                     title = { TabTitle("Photos") },
                     actions = {
                         when (PhotosEnd.albumButton(grid = content == Content.GRID, empty = content == Content.EMPTY)) {
-                            AlbumButton.JUMP -> ToolbarIconButton(ToolbarAction(ALBUMS_BUTTON, Icons.Outlined.PhotoAlbum, { scope.launch { jumpToAlbums(grid, scrollBehavior, motion.reduced, albumsOffsetPx) } }))
+                            AlbumButton.JUMP -> ToolbarIconButton(ToolbarAction(ALBUMS_BUTTON, Icons.Outlined.PhotoAlbum, { noteJump(); scope.launch { jumpToAlbums(grid, scrollBehavior, motion.reduced, albumsOffsetPx) } }))
                             AlbumButton.ALL_ALBUMS -> ToolbarIconButton(ToolbarAction(ALBUMS_BUTTON, Icons.Outlined.PhotoAlbum, { onOpenRoute(Route.ALL_ALBUMS) }))
                             null -> Unit
                         }
@@ -460,6 +485,9 @@ fun PhotosTab(
     }
     AlbumOptionsHost(sheetKey, vm, settings, actions, snackbars, revealGate, notify, onDismiss = { sheetKey = null })
 }
+
+/** Where the grid stood when the album button was pressed: its first row and scroll, and the top bar's collapse. */
+private class JumpOrigin(val index: Int, val offset: Int, val barOffset: Float)
 
 /** The album button's name (its tooltip and what TalkBack says). */
 internal const val ALBUMS_BUTTON = "Albums"
