@@ -464,7 +464,8 @@ internal fun PinPrompt(
                     } else if (shown.text != null) {
                         Text(
                             shown.text,
-                            style = MaterialTheme.typography.bodySmall.tabular,
+                            // A wrong PIN and a lockout are the one thing to read on the page: body size, not a caption.
+                            style = MaterialTheme.typography.bodyMedium.tabular,
                             color = if (shown.error) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
                             textAlign = TextAlign.Center,
                             modifier = when {

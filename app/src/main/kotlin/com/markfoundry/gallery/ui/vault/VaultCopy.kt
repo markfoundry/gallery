@@ -179,7 +179,7 @@ object VaultCopy {
     const val DAMAGED_BODY =
         "Its key file on this phone is damaged. That file is what your PIN, fingerprint and recovery code unlock, so none of them can open the items now, and ${AppInfo.NAME} cannot repair it."
     const val DAMAGED_EXPORT =
-        "If you saved an export file, start a new Vault, choose Import from export file and enter the recovery code or passphrase the file was made with."
+        "If you saved an export file, start a new Vault, choose Import from file and enter the recovery code or passphrase the file was made with."
     const val DAMAGED_START_OVER = "Start a new Vault"
     const val DAMAGED_CONFIRM_TITLE = "Delete the damaged Vault?"
     const val DAMAGED_CONFIRM_BODY = "Its items cannot be opened and are deleted for good. Export files saved elsewhere are not touched."
@@ -255,7 +255,7 @@ object VaultCopy {
     const val EXPORT_WARNING_TITLE = "The Vault lives only inside this app"
     const val EXPORT_FILE = "Export file"
     const val CHOOSE_WHERE = "Choose where to save"
-    const val IMPORT_FILE = "Import an export file"
+    const val IMPORT_FILE = "Import from file"
     const val CHECKING_FILE = "Checking the file"
     const val PASSPHRASE_ROW = "Add a passphrase"
     const val PASSPHRASE_BODY = "Lets the file open without the recovery code. At least 12 characters, not only digits."
@@ -300,7 +300,7 @@ object VaultCopy {
     const val CURRENT_PIN = "Enter your current PIN"
     const val NEW_PIN_AGAIN = "Enter the new PIN again"
     const val PIN_CHANGED = "PIN changed"
-    const val LOCK_ROW = "Lock the Vault"
+    const val LOCK_ROW = "Auto-lock"
     const val NEW_CODE_ROW = "Make a new recovery code"
     const val NEW_CODE_ROW_BODY = "The old code stops working. Export files made before still open with the old code."
     const val WIPE_ROW = "Erase after wrong PINs"

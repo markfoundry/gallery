@@ -52,6 +52,7 @@ import com.markfoundry.gallery.ui.components.LocalHaptics
 import com.markfoundry.gallery.ui.components.SegmentedList
 import com.markfoundry.gallery.ui.components.ToolbarAction
 import com.markfoundry.gallery.ui.components.dot.AlertDialog
+import com.markfoundry.gallery.ui.components.dot.FilledTonalButton
 import com.markfoundry.gallery.ui.components.dot.RadioButton
 import com.markfoundry.gallery.ui.theme.LocalMotion
 import com.markfoundry.gallery.ui.theme.Spacing
@@ -152,7 +153,7 @@ internal fun VaultSettingsPage(controller: VaultController, config: VaultConfig,
                         .verticalScroll(rememberScrollState())
                         .windowInsetsPadding(WindowInsets.navigationBars)
                         .padding(horizontal = Spacing.screenMargin, vertical = Spacing.s),
-                    verticalArrangement = Arrangement.spacedBy(Spacing.l),
+                    verticalArrangement = Arrangement.spacedBy(Spacing.groupGap),
                 ) {
                     SegmentedList {
                         item(VaultCopy.CHANGE_PIN, icon = Icons.Outlined.Password, onClick = { page = SettingsPage.ChangePin() })
@@ -313,7 +314,7 @@ internal fun VaultSettingsPage(controller: VaultController, config: VaultConfig,
             title = { Text(VaultCopy.NEW_CODE_LEAVE) },
             text = { Text(VaultCopy.NEW_CODE_LEAVE_BODY) },
             confirmButton = {
-                TextButton(onClick = {
+                FilledTonalButton(onClick = {
                     leaveNewCode = false
                     vault.dropRecoveryDraft() // left on purpose: no "was not saved" note after the next unlock
                     page = SettingsPage.Main
