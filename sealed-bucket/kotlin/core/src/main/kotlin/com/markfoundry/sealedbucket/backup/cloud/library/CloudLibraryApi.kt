@@ -122,6 +122,8 @@ data class LibraryHealth(
     val hidden: Int = 0,
     /** Whether another look could show some of [hidden] (a read failed, or records were kept for the next). False: only the backup's own check adds them. */
     val moreToRead: Boolean = false,
+    /** Deletions in the list that could not be read (they are among [badLines]): an item deleted from the backup may still be shown. */
+    val damagedDeletes: Int = 0,
 ) {
     /** A part of the list cannot be read (a segment, a number no segment carries, a line). What it named may still be shown: [complete] says. */
     val damaged: Boolean get() = unreadable != 0 || gaps != 0 || badLines != 0

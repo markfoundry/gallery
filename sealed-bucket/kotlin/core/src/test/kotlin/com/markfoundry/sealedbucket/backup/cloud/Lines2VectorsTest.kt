@@ -172,4 +172,121 @@ class Lines2VectorsTest {
             assertEquals(c.getString("name"), c.getInt("write"), CloudRepo.repairVersion(marker, c.getBoolean("raises")))
         }
     }
+
+    private fun tombstoneOf(c: JSONObject, key: String, id: String): Tombstone? = c.optJSONObject(key)?.let { Tombstone(id, it.getString("at").toLong(), it.getString("pa").toLong()) }
+
+    private fun viewOf(segments: JSONArray): IndexView = IndexView.of(List(segments.length()) { i -> if (segments.isNull(i)) null else segment(segments.getJSONArray(i).let { a -> List(a.length()) { a.getString(it) } }) })
+
+    @Test
+    fun everyWriteCaseWritesWhatTheRulesSay() {
+        val cases = cases("writes.json")
+        assertEquals("a short file proves nothing", 40, cases.size)
+        val failed = ArrayList<String>()
+        for (c in cases) {
+            val id = c.getString("id")
+            val clock = c.getString("bucket").toLong()
+            val x = viewOf(c.getJSONArray("segments")).of(id)
+            val kept = c.optBoolean("kept")
+            val got: String = when (val action = c.getString("action")) {
+                "delete" -> said(RemovalRules.delete(x, id, clock, c.getInt("hold"), tombstoneOf(c, "wrote", id)))
+                "eraseNow" -> said(RemovalRules.eraseNow(x, id, clock, tombstoneOf(c, "seen", id), kept))
+                "putBack" -> said(RemovalRules.putBack(x, clock, tombstoneOf(c, "seen", id), kept))
+                "upload" -> RemovalRules.uploadAt(x, c.getString("phone").toLong(), clock)?.let { "entry at=$it" } ?: "skip atMax"
+                else -> "unknown $action"
+            }
+            val e = c.getJSONObject("expect")
+            val want = if (e.has("skip")) {
+                "skip ${e.getString("skip")}"
+            } else {
+                val w = e.getJSONObject("write")
+                when {
+                    w.getString("kind") == "tombstone" -> "tombstone at=${w.getString("at")} pa=${w.getString("pa")}"
+                    w.has("n") -> "entry at=${w.getString("at")} n=${w.getString("n")} h256=${if (w.isNull("h256")) "null" else w.getString("h256")} rb=${w.getBoolean("rb")}"
+                    else -> "entry at=${w.getString("at")}"
+                }
+            }
+            if (want != got) failed += "${c.getString("name")}: expected [$want], got [$got]"
+        }
+        assertEquals("${failed.size} of ${cases.size} write cases differ", "", failed.joinToString("\n"))
+    }
+
+    private fun said(w: Written): String = when (w) {
+        is Written.Del -> "tombstone at=${w.tombstone.atMs} pa=${w.tombstone.purgeAfterMs}"
+        is Written.Entry -> "entry at=${w.entry.atMs} n=${w.entry.name} h256=${w.entry.sha256} rb=${w.entry.rebuilt}"
+        is Written.Skip -> "skip " + w.why.name.lowercase().split('_').let { p -> p.first() + p.drop(1).joinToString("") { it.replaceFirstChar(Char::uppercase) } }
+    }
+
+    @Test
+    fun everyPutBackCheckSaysWhatToDo() {
+        val cases = cases("putback.json")
+        assertEquals(15, cases.size)
+        val failed = ArrayList<String>()
+        for (c in cases) {
+            fun status(k: String) = c.getString(k).toIntOrNull() ?: 0
+            val got = RemovalRules.check(c.getString("when") == "before", status("o"), status("t"), c.getBoolean("left")).name.lowercase().split('_').let { p -> p.first() + p.drop(1).joinToString("") { it.replaceFirstChar(Char::uppercase) } }
+            val want = c.getJSONObject("expect").getString("check")
+            if (want != got) failed += "${c.getString("name")}: expected [$want], got [$got]"
+        }
+        assertEquals("", failed.joinToString("\n"))
+    }
+
+    /** What a listing would say, from a case: the first listing, then the look just before the erase (`recheck`), then the one after it (`relist`). */
+    private class ListedBucket(private val c: JSONObject) : PurgeBucket {
+        val erased = ArrayList<String>()
+        private val asked = HashMap<String, Int>()
+
+        private fun versions(o: JSONObject?, name: String): List<ObjectVersion>? = o?.optJSONArray(name)?.let { a ->
+            List(a.length()) { i -> a.getJSONObject(i).let { v -> ObjectVersion(if (v.isNull("id")) null else v.getString("id"), v.getString("modified").toLong(), v.getBoolean("marker")) } }
+        }
+
+        override fun listed(kind: ErasableKind, id: String) = versions(c.getJSONObject("versions"), Purge.name(kind, id)).orEmpty()
+
+        override fun now(kind: ErasableKind, id: String): List<ObjectVersion> {
+            val name = Purge.name(kind, id)
+            val n = asked.merge(name, 1, Int::plus)
+            return if (n == 1) versions(c.optJSONObject("recheck"), name) ?: listed(kind, id) else versions(c.optJSONObject("relist"), name).orEmpty()
+        }
+
+        /** The case's key may not erase a version: as the phone's bucket does, the name is hidden in its place. */
+        private val refuses = c.has("refuses")
+
+        override fun erase(kind: ErasableKind, id: String, version: String?): Erased {
+            if (refuses && version != null) return hide(kind, id)
+            erased += Purge.name(kind, id) + " " + version
+            return Erased.GONE
+        }
+
+        override fun hide(kind: ErasableKind, id: String): Erased {
+            if (!refuses) throw AssertionError("this case hides nothing")
+            erased += Purge.name(kind, id) + " hide"
+            return Erased.HIDDEN
+        }
+    }
+
+    @Test
+    fun everyPurgeCaseErasesExactlyWhatTheRulesSay() {
+        val cases = cases("purge.json")
+        assertEquals("a short file proves nothing", 36, cases.size)
+        assertEquals("the cases of a key that cannot erase", 3, cases.count { it.has("refuses") })
+        val failed = ArrayList<String>()
+        for (c in cases) {
+            val clock = minOf(c.getString("phone").toLong(), c.getString("bucket").toLong())
+            val raw = c.getJSONArray("segments").objects()
+            val parsed = raw.map { s -> segment(s.getJSONArray("lines").let { a -> List(a.length()) { a.getString(it) } }) }
+            val at = raw.zip(parsed).mapNotNull { (s, p) -> p?.let { SegmentAt(it, s.getString("modified").toLong()) } }
+            val bucket = ListedBucket(c)
+            val r = Purge.run(clock, RustReaders.readMarker(c.getString("marker").toByteArray()), IndexView.of(parsed), at, bucket, cannotErase = c.optString("refuses") == "known")
+            val e = c.getJSONObject("expect")
+            fun list(k: String) = e.getJSONArray(k).let { a -> List(a.length()) { a.getString(it) } }
+            val want = listOf(
+                e.getJSONArray("erase").objects().map { it.getString("name") + " " + (if (it.optBoolean("hide")) "hide" else if (it.isNull("version")) null else it.getString("version")) },
+                list("kept"), list("gone"), if (e.isNull("paused")) null else e.getString("paused"),
+                // What a key that cannot erase leaves: hidden, still stored, and said so.
+                if (c.has("refuses")) listOf(e.getInt("hidden"), true) else listOf(0, false),
+            ).toString()
+            val got = listOf(bucket.erased, r.kept.keys.toList(), r.erased, r.paused?.name?.lowercase(), listOf(r.hidden, r.cannotErase)).toString()
+            if (want != got) failed += "${c.getString("name")}:\n  expected $want\n  got      $got"
+        }
+        assertEquals("${failed.size} of ${cases.size} purge cases differ", "", failed.joinToString("\n"))
+    }
 }

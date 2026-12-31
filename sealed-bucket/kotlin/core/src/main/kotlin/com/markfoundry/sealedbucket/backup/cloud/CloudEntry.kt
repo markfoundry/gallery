@@ -175,17 +175,23 @@ object CloudRepo {
     fun check(code: CloudCode): String = making { RustFormat.repoCheck(code.secret) }
 
     /** The marker's text. [version] is 1 for every new repository; a repair passes [repairVersion], which is never lower than what the bucket said. */
-    fun repoJson(code: CloudCode, version: Int = CloudFormat.VERSION): ByteArray {
+    fun repoJson(code: CloudCode, version: Int = CloudFormat.VERSION, raisedMs: Long? = null): ByteArray {
         require(version in CloudFormat.VERSION..CloudFormat.MARKER_MAX)
-        return JSONObject().put("gcb", version).put("check", check(code)).toString().toByteArray()
+        val o = JSONObject().put("gcb", version).put("check", check(code))
+        // `r`: when the marker was raised to 2, by the bucket's clock. Nothing is erased until a day after it; a 2 without it is "just raised".
+        if (version == CloudFormat.MARKER_MAX && raisedMs != null && raisedMs >= 0) o.put("r", raisedMs)
+        return o.toString().toByteArray()
     }
 
     /**
      * The version a repair of a missing or damaged [marker] writes: **never lower than the bucket said**. What the marker's text says when that is 1 or 2, and 2 when the
-     * index holds a line of format 2 or later ([raises]), so a repair is made only after the index was read in the same run.
+     * index holds a line of format 2 or later ([raises]), so a repair is made only after the index was read in the same run, and the version this device
+     * [saved] when it last saw the marker say 2.
      */
-    fun repairVersion(marker: ByteArray?, raises: Boolean): Int =
-        making { RustReaders.repairVersion(marker?.let(::markerVersion)?.takeIf { it in CloudFormat.VERSION..CloudFormat.MARKER_MAX }, null, raises) }
+    fun repairVersion(marker: ByteArray?, raises: Boolean, saved: Int? = null): Int = making {
+        val range = CloudFormat.VERSION..CloudFormat.MARKER_MAX
+        RustReaders.repairVersion(marker?.let(::markerVersion)?.takeIf { it in range }, saved?.takeIf { it in range }, raises)
+    }
 
     /**
      * What `repo.json` says: the version, and the check when it has one. **Only a version** decides anything a reader must refuse (a number above 1 is a newer format,

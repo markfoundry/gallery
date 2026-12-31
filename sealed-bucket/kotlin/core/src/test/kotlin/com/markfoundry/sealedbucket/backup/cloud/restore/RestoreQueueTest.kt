@@ -131,6 +131,35 @@ class RestoreQueueTest {
     }
 
     @Test
+    fun aDeletedIdEndsWhatIsNotOnThePhoneYetAndLeavesWhatIs() {
+        val q = queue()
+        val data = q.begin(listOf(id(1) to 10L, id(2) to 20L, id(3) to 30L, id(4) to 40L, id(5) to 50L), allowMetered = false)!!
+        val row = "content://media/external_primary/images/media/9"
+        q.save(
+            data.copy(
+                items = listOf(
+                    data.items[0],
+                    data.items[1].copy(step = Step.WRITING, uri = row, done = 5),
+                    data.items[2].copy(step = Step.PUBLISHED, uri = "content://media/external_primary/images/media/7", done = 30, shown = Shown(7, 30, 1_700_000_000_000)),
+                    data.items[3].copy(step = Step.FAILED, why = RestoreWhy.DAMAGED),
+                    data.items[4],
+                ),
+            ),
+        )
+        val after = q.endDeleted(setOf(id(1), id(2), id(3), id(4)))!!
+        assertEquals(listOf(Step.FAILED, Step.FAILED, Step.PUBLISHED, Step.FAILED, Step.WAITING), after.items.map { it.step })
+        assertEquals(listOf(RestoreWhy.DELETED_FROM_BACKUP, RestoreWhy.DELETED_FROM_BACKUP, null, RestoreWhy.DELETED_FROM_BACKUP, null), after.items.map { it.why })
+        assertEquals("nothing of a part written is kept, and its hidden row goes with the next run", listOf(row), after.orphans)
+        assertNull(after.items[1].uri)
+        assertEquals(0L, after.items[1].done)
+        assertEquals("saved", after, queue().load())
+        assertEquals("asked again, nothing changes", after, q.endDeleted(setOf(id(1), id(2))))
+        assertEquals(mapOf(RestoreWhy.DELETED_FROM_BACKUP to 3), after.state().failed)
+        q.delete()
+        assertNull("no queue, nothing to end", q.endDeleted(setOf(id(1))))
+    }
+
+    @Test
     fun theKeylessViewChangesAnyQueueKeepsItsStampAndNeverBeginsOne() {
         val q = queue()
         val data = q.begin(listOf(id(1) to 10L, id(2) to 20L), allowMetered = true)!!

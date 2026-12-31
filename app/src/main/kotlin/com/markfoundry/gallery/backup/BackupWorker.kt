@@ -27,6 +27,7 @@ import androidx.work.workDataOf
 import com.markfoundry.gallery.AppLaunch
 import com.markfoundry.gallery.R
 import com.markfoundry.gallery.backup.cloud.CloudStores
+import com.markfoundry.gallery.backup.cloud.removal.CloudDeleteScheduler
 import com.markfoundry.gallery.data.JsonFileState
 import com.markfoundry.gallery.backup.selected.SelectedBackups
 import com.markfoundry.gallery.backup.selected.SelectedWork
@@ -457,6 +458,8 @@ internal class BackupRun(private val app: Context, private val host: BackupHost)
         val why = BackupWhy.ending(result.end, runLog.lastPause, stoppedBy, byUser = changed || (result.end == BackupEnd.Stopped && host.cancelledByUser()))
         val systemStop = stoppedBy?.let { " systemStop=${BackupWhy.stopReasonName(it)}" }.orEmpty()
         Log.i(TAG, "doWork: ended ${result.end}, copied ${result.copied}, already there ${result.alreadyThere}, duplicates ${result.duplicates}, failed ${result.failed}, too big ${result.skipped}, lost ${result.lost}, damaged ${result.damaged}, remaining ${result.remaining}, why=$why$systemStop, ${runLog.closing(result.bytes)}")
+        // A cloud run ended, however it ended: the deletes that waited for it are asked for now, as work of their own (it waits for Wi-Fi).
+        if (cloud != null) CloudDeleteScheduler.ask(app)
         // What the page's "waited more than a day" reads: when a file was last copied, and that nothing waits once a run ended with nothing left.
         val nothingLeft = result.end == BackupEnd.Complete && result.failed == 0 && result.remaining == 0 && leftOut == 0
         if (result.copied > 0 || nothingLeft) watch.update { BackupTruth.afterRun(it, result.copied, nothingLeft, System.currentTimeMillis(), wholePlan) }

@@ -52,7 +52,7 @@ class CloudSessionWiringTest {
         assertEquals(1, count(body(session, "phoneRepository"), "repository({ CloudStores.config(app).flow.value }, app.noBackupFilesDir, app.cacheDir, KeystoreDeviceKey(CloudStores.KEY_ALIAS))"))
         assertEquals("the key the secrets are sealed with", 1, count(session, "CloudSecrets(File(context.applicationContext.noBackupFilesDir, SECRETS_FILE), KeystoreDeviceKey(KEY_ALIAS))"))
         val made = body(session, "repository")
-        assertEquals("the consent the doors ask before every request is the one a run is checked against", 1, count(made, "Host(keep, cache, wrap, doors(consent), consent, AppLog)"))
+        assertEquals("the consent the doors ask before every request is the one a run is checked against", 1, count(made, "Host(keep, cache, wrap, doors(consent), consent, AppLog, android.os.SystemClock::elapsedRealtime)"))
         // `doors` there is the parameter (the debug harness gives its own); the phone's are the app's own, CloudSession.doors.
         assertEquals("the phone's doors are the app's", 1, count(made, "doors: (BucketConsent) -> BucketDoors = ::doors): Repository {"))
         assertEquals("read from the saved choices at each ask", 1, count(made, "BucketConsent { host, bucket -> config().consents(host, bucket) }"))
@@ -62,7 +62,7 @@ class CloudSessionWiringTest {
     fun aSetupKeepsTheSecretsInTheFolderARunReadsSealedWithTheSameKey() {
         // A setup that wrote the secrets in one folder or under one key and a run that read another would be a key that is gone, with no word of why.
         val setup = body(session, "setup")
-        assertEquals(1, count(setup, "BucketSetup(Host(app.noBackupFilesDir, app.cacheDir, KeystoreDeviceKey(CloudStores.KEY_ALIAS), doors(consent), consent, AppLog))"))
+        assertEquals(1, count(setup, "BucketSetup(Host(app.noBackupFilesDir, app.cacheDir, KeystoreDeviceKey(CloudStores.KEY_ALIAS), doors(consent), consent, AppLog, android.os.SystemClock::elapsedRealtime))"))
     }
 
     @Test

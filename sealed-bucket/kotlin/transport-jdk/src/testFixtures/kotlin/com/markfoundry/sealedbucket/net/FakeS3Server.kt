@@ -69,6 +69,68 @@ class FakeS3Server(
 
     private class Rule(val match: (Seen) -> Boolean, var times: Int, val fault: Fault)
 
+    /** How the bucket keeps versions: not at all and it says so (R2), not at all with a version id `null` (S3 without versioning), or every one (B2, S3 with versioning). */
+    enum class Versioning { NOT_IMPLEMENTED, OFF, ON }
+
+    /** One version of a name: its bytes (null: a delete marker), and when the bucket took it. */
+    class Ver(val id: String, val stored: Stored?, val modifiedMs: Long)
+
+    @Volatile var versioning = Versioning.OFF
+
+    /** With [Versioning.ON]: every version of each name, the oldest first. A name a test put straight into [objects] gets one version when it is first looked at. */
+    val history = ConcurrentHashMap<String, MutableList<Ver>>()
+
+    /** When each name was last written, as a listing and a HEAD say it; a name with none answers [modifiedDefaultMs]. */
+    val modified = ConcurrentHashMap<String, Long>()
+
+    @Volatile var modifiedDefaultMs = 1_000L
+
+    /** The bucket's clock: what a write is stamped with, and the `Date` of every answer when [answersDate] is on. */
+    @Volatile var clockMs: () -> Long = System::currentTimeMillis
+
+    /** Off: no answer carries a `Date` (a provider or proxy that sends none). */
+    @Volatile var answersDate = true
+
+    /** A key that may not erase a version (B2 without `deleteFiles`): a `DELETE` with a `versionId` answers 403. */
+    @Volatile var canEraseVersions = true
+
+    /** A key that may not delete by name either. */
+    @Volatile var canDeleteByName = true
+
+    /** Every version id of a page of `ListObjectVersions`, when set (a listing in pages). */
+    @Volatile var versionsPageSize: Int? = null
+
+    private val nextVersion = java.util.concurrent.atomic.AtomicInteger(1)
+
+    /**
+     * Names a request wrote while no versions were kept. When versions are kept later (a bucket whose versioning was turned on after its first
+     * backups), what was written before is listed as the version `null`, as S3 lists it, and only a `DELETE` with `versionId=null` takes it out:
+     * a `DELETE` of the name only puts a delete marker over it.
+     */
+    private val writtenUnversioned = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+
+    /** The versions of [key] as they are now, brought in line with what a test did to [objects] directly. */
+    @Synchronized
+    fun versionsOf(key: String): MutableList<Ver> {
+        val list = history.getOrPut(key) { java.util.Collections.synchronizedList(ArrayList()) }
+        val now = objects[key]
+        val latest = list.lastOrNull()
+        if (now == null && latest?.stored != null) list.clear()
+        if (now != null && latest?.stored !== now) list += Ver(if (writtenUnversioned.remove(key)) "null" else "v" + nextVersion.getAndIncrement(), now, modified[key] ?: modifiedDefaultMs)
+        return list
+    }
+
+    /** A write of [key] by a request: what was there is a version first (when versions are kept), then this is the newest one, stamped with the bucket's clock. */
+    @Synchronized
+    private fun store(key: String, stored: Stored) {
+        if (versioning == Versioning.ON) versionsOf(key)
+        // What is written now is a version of its own; what is written with no versions kept is the name's one `null` version.
+        if (versioning == Versioning.ON) writtenUnversioned.remove(key) else writtenUnversioned.add(key)
+        modified[key] = clockMs()
+        objects[key] = stored
+        if (versioning == Versioning.ON) versionsOf(key)
+    }
+
     val requests = CopyOnWriteArrayList<Seen>()
     val objects = ConcurrentHashMap<String, Stored>()
     val uploads = ConcurrentHashMap<String, Upload>()
@@ -315,7 +377,7 @@ class FakeS3Server(
         val out = c.getOutputStream()
         val head = StringBuilder("HTTP/1.1 ${r.code} $reason\r\n")
         for ((k, v) in r.headers) head.append(k).append(": ").append(v).append("\r\n")
-        if (r.headers.none { it.first.equals("Date", ignoreCase = true) }) head.append("Date: ").append(java.time.format.DateTimeFormatter.RFC_1123_DATE_TIME.format(java.time.ZonedDateTime.now(java.time.ZoneOffset.UTC))).append("\r\n")
+        if (answersDate && r.headers.none { it.first.equals("Date", ignoreCase = true) }) head.append("Date: ").append(httpDate(clockMs())).append("\r\n")
         head.append("Content-Length: ").append(r.declaredLength ?: r.body.size).append("\r\nConnection: close\r\n\r\n")
         out.write(head.toString().toByteArray(Charsets.ISO_8859_1))
         out.write(r.body)
@@ -462,6 +524,7 @@ class FakeS3Server(
     private fun bucketCall(r: Seen): Reply = when {
         r.method == "HEAD" -> Reply(200)
         r.method == "GET" && r.param("list-type") == "2" -> list(r)
+        r.method == "GET" && r.has("versions") -> listVersions(r)
         r.method == "GET" && r.has("uploads") -> listUploads(r)
         else -> error(400, "InvalidRequest", "not supported by the fake")
     }
@@ -482,10 +545,81 @@ class FakeS3Server(
         val xml = buildString {
             append("<?xml version=\"1.0\" encoding=\"UTF-8\"?><ListBucketResult><Name>$bucket</Name><Prefix>${escape(prefix)}</Prefix><KeyCount>${page.size}</KeyCount><MaxKeys>$max</MaxKeys><IsTruncated>$truncated</IsTruncated>")
             if (truncated && !listDropsToken) append("<NextContinuationToken>${escape(page.last() + (if (listTokenPadding > 0) "~" + "t".repeat(listTokenPadding) else ""))}</NextContinuationToken>")
-            for (k in page) append("<Contents><Key>${escape(k)}</Key><Size>${listedSize(k) ?: objects.getValue(k).bytes.size}</Size></Contents>")
+            for (k in page) append("<Contents><Key>${escape(k)}</Key><LastModified>${java.time.Instant.ofEpochMilli(modified[k] ?: modifiedDefaultMs)}</LastModified><Size>${listedSize(k) ?: objects.getValue(k).bytes.size}</Size></Contents>")
             append("</ListBucketResult>")
         }
         return Reply(200, listOf("Content-Type" to "application/xml"), xml.toByteArray())
+    }
+
+    private fun httpDate(ms: Long): String =
+        IMF_FIXDATE.format(java.time.Instant.ofEpochMilli(ms).atZone(java.time.ZoneOffset.UTC))
+
+    /** `ListObjectVersions`: the newest version of a name first, as S3 lists them. */
+    private fun listVersions(r: Seen): Reply {
+        if (versioning == Versioning.NOT_IMPLEMENTED) return error(501, "NotImplemented", "ListObjectVersions is not implemented")
+        val prefix = decode(r.param("prefix") ?: "")
+        val all = ArrayList<Triple<String, Ver, Boolean>>()
+        val names = if (versioning == Versioning.ON) (objects.keys + history.keys).toSortedSet() else objects.keys.toSortedSet()
+        for (k in names) {
+            if (!k.startsWith(prefix)) continue
+            if (versioning == Versioning.ON) {
+                val list = versionsOf(k).toList()
+                for ((i, v) in list.withIndex().reversed()) all += Triple(k, v, i == list.lastIndex)
+            } else {
+                all += Triple(k, Ver("null", objects.getValue(k), modified[k] ?: modifiedDefaultMs), true)
+            }
+        }
+        val from = r.param("key-marker")?.let { decode(it).toIntOrNull() } ?: 0
+        val page = all.drop(from).take(versionsPageSize ?: Int.MAX_VALUE)
+        val truncated = from + page.size < all.size
+        val xml = buildString {
+            append("<?xml version=\"1.0\" encoding=\"UTF-8\"?><ListVersionsResult><Name>$bucket</Name><Prefix>${escape(prefix)}</Prefix><IsTruncated>$truncated</IsTruncated>")
+            if (truncated) append("<NextKeyMarker>${from + page.size}</NextKeyMarker><NextVersionIdMarker>m</NextVersionIdMarker>")
+            for ((k, v, latest) in page) {
+                val kind = if (v.stored == null) "DeleteMarker" else "Version"
+                append("<$kind><Key>${escape(k)}</Key><VersionId>${v.id}</VersionId><IsLatest>$latest</IsLatest><LastModified>${java.time.Instant.ofEpochMilli(v.modifiedMs)}</LastModified></$kind>")
+            }
+            append("</ListVersionsResult>")
+        }
+        return Reply(200, listOf("Content-Type" to "application/xml"), xml.toByteArray())
+    }
+
+    /** A `DELETE` of an object: one version, or the name (final without versions, a delete marker with them). */
+    @Synchronized
+    private fun delete(r: Seen, key: String): Reply {
+        val versionId = r.param("versionId")?.let { decode(it) }
+        if (versionId != null && versioning == Versioning.ON) {
+            if (!canEraseVersions) return error(403, "AccessDenied", "this key may not delete a version")
+            val list = versionsOf(key)
+            list.removeAll { it.id == versionId }
+            val latest = list.lastOrNull()?.stored
+            if (latest == null) objects.remove(key) else objects[key] = latest
+            if (list.isEmpty()) history.remove(key)
+            return Reply(204)
+        }
+        if (!canDeleteByName) return error(403, "AccessDenied", "this key may not delete")
+        if (versioning == Versioning.ON) {
+            val list = versionsOf(key)
+            list += Ver("v" + nextVersion.getAndIncrement(), null, clockMs())
+        } else {
+            writtenUnversioned.remove(key)
+        }
+        objects.remove(key)
+        return Reply(204)
+    }
+
+    /** `CopyObject` inside the bucket, from a version of a name to a name. */
+    @Synchronized
+    private fun copy(r: Seen, key: String, source: String): Reply {
+        val path = decode(source.substringBefore('?')).removePrefix("/")
+        if (path.substringBefore('/') != bucket) return error(400, "InvalidRequest", "the source is another bucket")
+        val from = path.substringAfter('/')
+        val versionId = source.substringAfter("versionId=", "").let { decode(it) }
+        val stored = (if (versionId.isEmpty()) objects[from] else versionsOf(from).firstOrNull { it.id == versionId }?.stored) ?: return error(404, "NoSuchVersion")
+        val copied = Stored(stored.bytes, stored.meta, stored.etag)
+        store(key, copied)
+        onStored?.invoke(key)
+        return Reply(200, listOf("Content-Type" to "application/xml"), "<?xml version=\"1.0\"?><CopyObjectResult><ETag>${etag(stored.bytes)}</ETag></CopyObjectResult>".toByteArray())
     }
 
     private fun listUploads(r: Seen): Reply {
@@ -536,13 +670,12 @@ class FakeS3Server(
             }
             r.method == "POST" && uploadId != null -> complete(r, key, uploadId)
             r.method == "DELETE" && uploadId != null -> if (uploads.remove(uploadId) != null) Reply(204) else error(404, "NoSuchUpload")
-            r.method == "DELETE" -> {
-                objects.remove(key)
-                Reply(204)
-            }
+            r.method == "DELETE" -> delete(r, key)
+            r.method == "PUT" && r.headers["x-amz-copy-source"] != null -> copy(r, key, r.headers.getValue("x-amz-copy-source"))
             r.method == "PUT" -> {
                 val stored = storedBody(r.body)
-                objects[key] = Stored(stored, metaOf(r))
+                val kept = Stored(stored, metaOf(r))
+                store(key, kept)
                 onStored?.invoke(key)
                 Reply(200, writeHeaders(answeredEtag(stored)))
             }
@@ -553,7 +686,7 @@ class FakeS3Server(
                 // A real provider answers a ranged GET with the object's own ETag too.
                 val tag = if (readsWithoutEtag) emptyList() else listOf("ETag" to (o.etag ?: etag(o.bytes)))
                 if (range == null) {
-                    val headers = tag + listOf("Accept-Ranges" to "bytes") + meta
+                    val headers = tag + listOf("Accept-Ranges" to "bytes", "Last-Modified" to httpDate(modified[key] ?: modifiedDefaultMs)) + meta
                     return if (r.method == "HEAD") Reply(200, headers, ByteArray(0), o.bytes.size) else Reply(200, headers, o.bytes)
                 }
                 val from = range.groupValues[1].toInt() + rangeShift
@@ -579,7 +712,8 @@ class FakeS3Server(
         if (listed.size < 2) return error(400, "InvalidRequest", "a multipart upload has at least two parts (Backblaze)")
         val md5 = MessageDigest.getInstance("MD5")
         val ofParts = if (!multipartEtagsOfParts) null else "\"" + hex(md5.digest(listed.flatMap { md5.digest(u.parts.getValue(it.first)).toList() }.toByteArray())) + "-" + listed.size + "\""
-        objects[key] = Stored(out.toByteArray(), u.meta, ofParts)
+        val kept = Stored(out.toByteArray(), u.meta, ofParts)
+        store(key, kept)
         onStored?.invoke(key)
         uploads.remove(uploadId)
         return Reply(200, listOf("Content-Type" to "application/xml"), "<?xml version=\"1.0\"?><CompleteMultipartUploadResult><Key>${escape(key)}</Key><ETag>${ofParts ?: etag(out.toByteArray())}</ETag></CompleteMultipartUploadResult>".toByteArray())
@@ -601,3 +735,6 @@ class FakeS3Server(
         private const val BAD_EXPIRES = "X-Amz-Expires is not 1 to 604800"
     }
 }
+
+/** The day in two digits, as RFC 9110 has it (Java's own RFC 1123 form writes "6 Mar"). */
+private val IMF_FIXDATE = java.time.format.DateTimeFormatter.ofPattern("EEE, dd MMM yyyy HH:mm:ss 'GMT'", java.util.Locale.ROOT)

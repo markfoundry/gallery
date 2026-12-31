@@ -19,6 +19,8 @@ import com.markfoundry.sealedbucket.backup.KeyedTarget
 import com.markfoundry.sealedbucket.backup.LedgerFull
 import com.markfoundry.gallery.backup.MediaStoreReader
 import com.markfoundry.gallery.backup.cloud.library.DeviceLink
+import com.markfoundry.gallery.backup.cloud.removal.CloudDeleteStatus
+import com.markfoundry.gallery.backup.cloud.removal.DeleteNotes
 import com.markfoundry.gallery.backup.cloud.restore.AndroidRestorePhone
 import com.markfoundry.gallery.backup.cloud.restore.RestoreScheduler
 import com.markfoundry.gallery.backup.selected.SelectedBackups
@@ -125,6 +127,9 @@ object CloudStores {
         CloudSession.phoneRepository(app).forgetLocal(AndroidRestorePhone(app))
         // What was removed from Photos names objects of that destination only (docs/CLOUD_GRID.md): none is kept for the next one.
         CloudHiddenStore.of(app).update { CloudHidden() }
+        // The notes of this phone's own deletes (sizes, the last result) are that destination's too.
+        File(app.noBackupFilesDir, DeleteNotes.FILE_NAME).delete()
+        CloudDeleteStatus.refreshSoon(app)
         RestoreScheduler.refresh(app)
     }
 
@@ -247,7 +252,7 @@ object CloudSession {
      */
     internal fun repository(config: () -> CloudConfig, keep: File, cache: File, wrap: SecretWrap, doors: (BucketConsent) -> BucketDoors = ::doors): Repository {
         val consent = BucketConsent { host, bucket -> config().consents(host, bucket) }
-        return Repository(Host(keep, cache, wrap, doors(consent), consent, AppLog)) { destinationOf(config()) }
+        return Repository(Host(keep, cache, wrap, doors(consent), consent, AppLog, android.os.SystemClock::elapsedRealtime)) { destinationOf(config()) }
     }
 
     /** The repository of the destination this phone saves: its no-backup folder, its cache folder and the Keystore key the secrets are sealed with. */
@@ -274,6 +279,6 @@ object CloudSession {
      */
     fun setup(context: Context, consent: BucketConsent): BucketSetup {
         val app = context.applicationContext
-        return BucketSetup(Host(app.noBackupFilesDir, app.cacheDir, KeystoreDeviceKey(CloudStores.KEY_ALIAS), doors(consent), consent, AppLog))
+        return BucketSetup(Host(app.noBackupFilesDir, app.cacheDir, KeystoreDeviceKey(CloudStores.KEY_ALIAS), doors(consent), consent, AppLog, android.os.SystemClock::elapsedRealtime))
     }
 }

@@ -9,7 +9,13 @@ package com.markfoundry.sealedbucket.backup.cloud
  * [segments]: the names (32 hex characters) of the index segments this was read from, so a later look reads only the new ones.
  */
 @SealedBucketInternal
-class DeletedRead(val deleted: Map<String, Long>, val liveAt: Map<String, Long>, val segments: Set<String>)
+class DeletedRead(
+    val deleted: Map<String, Long>,
+    val liveAt: Map<String, Long>,
+    val segments: Set<String>,
+    /** The list holds a line of format 2 or later, as far as this source can tell (a deletion, one that could not be read, a line of a later format). */
+    val raises: Boolean = deleted.isNotEmpty(),
+)
 
 @SealedBucketInternal
 interface ContentSource : AutoCloseable {

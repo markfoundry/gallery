@@ -144,6 +144,10 @@ object CloudLibraryText {
     /** Part of the list cannot be read: said only while a file may be missing with it. How many parts is not said (it tells the user nothing). */
     const val INCOMPLETE_LIST = "Part of the list cannot be read. Files it named may be missing here; they are not necessarily gone."
 
+    /** Deletions in the list that could not be read: they delete nothing, so what they named may be shown again (sealed-bucket/spec/CLOUD_DELETE.md 13.1). */
+    fun damagedDeletes(count: Int, locale: Locale = Locale.getDefault()): String =
+        "${SizeFormat.count(count, locale)} ${if (count == 1) "deletion" else "deletions"} in the list could not be read, so some items deleted from the cloud may still show here."
+
     fun lost(count: Int, locale: Locale = Locale.getDefault()): String =
         "${SizeFormat.count(count, locale)} ${if (count == 1) "item is" else "items are"} missing in the cloud. ${if (count == 1) "It is" else "They are"} marked and cannot be restored."
 

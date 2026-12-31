@@ -234,6 +234,23 @@ class RestoreQueueFile(
         if (it.status == RestoreStatus.GOING) it.copy(status = status, refused = refused.takeIf { status == RestoreStatus.REFUSED }) else it
     }
 
+    /**
+     * These ids were deleted from the backup on purpose: an item of one that is not on the phone yet (waiting, part written, or failed for another reason)
+     * ends as [RestoreWhy.DELETED_FROM_BACKUP], and a hidden row of it goes with the next run or clear. One that was published or found here stays as it
+     * is: its file is the user's. Call with no run going.
+     */
+    fun endDeleted(ids: Set<String>): QueueData? = change { q ->
+        val hit = q.items.filter { it.id in ids && (it.step < Step.PUBLISHED || it.step == Step.FAILED) && it.why != RestoreWhy.DELETED_FROM_BACKUP }
+        if (hit.isEmpty()) {
+            q
+        } else {
+            q.copy(
+                items = q.items.map { if (it in hit) QueuedItem(it.id, it.size, Step.FAILED, why = RestoreWhy.DELETED_FROM_BACKUP) else it },
+                orphans = q.orphans + hit.mapNotNull { it.uri },
+            )
+        }
+    }
+
     /** Forgets the queue (a host calls it through `RestoreJob.clear` or `Repository.forgetLocal`, which remove its hidden rows first). */
     fun delete(): Unit = synchronized(lock) {
         saved = null

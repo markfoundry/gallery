@@ -175,6 +175,64 @@ class Repository internal constructor(
         }
     }
 
+    /** The writer of deletions for this destination, or why there is none. [close] ends its requests and wipes its keys. */
+    @SealedBucketInternal
+    sealed interface RemovalsOpen {
+        class Ready(val removals: Removals, private val closing: () -> Unit) : RemovalsOpen, AutoCloseable {
+            override fun close() = closing()
+        }
+
+        class Cannot(val why: CloudWhy) : RemovalsOpen
+    }
+
+    /**
+     * **Not host API, and no screen calls it yet**: the one way to [Removals], the only writer of deletions (spec/CLOUD_DELETE.md section 5). Held back behind
+     * [SealedBucketInternal] until the screens that confirm a delete exist; a source scan in the app holds that nothing there opts in to it. Its files are
+     * stamped for this key and this place, as a run's are, so a request can never follow a change of destination, **and they are files of this place
+     * alone** ([RepoFiles.removalQueue]): what waits for one place is never written over while another is in use.
+     */
+    @SealedBucketInternal
+    fun removals(ledger: com.markfoundry.sealedbucket.backup.BackupLedger, settled: RemovalSettled = RemovalSettled.None, stop: () -> Boolean = { false }): RemovalsOpen {
+        val to = destination()
+        val saved = load()
+        var s3: S3Client? = null
+        var keys: CloudKeys? = null
+        try {
+            why(to, saved)?.let {
+                saved?.wipe()
+                return RemovalsOpen.Cannot(it)
+            }
+            checkNotNull(to)
+            checkNotNull(saved)
+            val door = host.doors.open(to) { BucketCredentials(saved.keyId, saved.secret) } ?: run {
+                saved.wipe()
+                return RemovalsOpen.Cannot(CloudWhy.WRONG_ENDPOINT)
+            }
+            val client = S3Client(door, to.prefix, stop, log = host.log, clock = BucketClock(host.elapsedMs))
+            s3 = client
+            val own = CloudKeys(saved.master)
+            keys = own
+            saved.master.fill(0) // CloudKeys holds its own copy
+            val stamp = own.stamp(to.targetId)
+            val state = CloudState(File(host.keep, RepoFiles.STATE), stamp)
+            val removals = Removals(
+                client, own, saved.code, CloudIndex(client, own, File(host.keep, RepoFiles.JOURNAL), state, stamp = stamp), state,
+                RemovalQueue(File(host.keep, RepoFiles.removalQueue(to.targetId)), own, stamp), RemovalState(File(host.keep, RepoFiles.removalRecords(to.targetId)), stamp),
+                ledger, to.targetId, saved.keyId, settled = settled, log = host.log,
+            )
+            return RemovalsOpen.Ready(removals) {
+                client.cancel()
+                own.wipe()
+                saved.wipe()
+            }
+        } catch (t: Throwable) {
+            saved?.wipe()
+            keys?.wipe()
+            s3?.cancel()
+            throw t
+        }
+    }
+
     /**
      * What a run reads to skip files the bucket holds (docs/CLOUD_BACKUP.md 13.14): the cloud library's index, with its saved list ([RepoFiles.LIBRARY],
      * shared with the screens), over a read-only session of the run's own. The session has copies of the keys and the code (it wipes its own once it
@@ -207,7 +265,7 @@ class Repository internal constructor(
 
     /** A client of [to] over a new door of its own, so a cancel closes only its connections; null when the host may not reach [to]. */
     private fun client(to: Destination, access: () -> BucketCredentials, stop: () -> Boolean, maxTries: Int = 5): S3Client? =
-        host.doors.open(to, access)?.let { S3Client(it, to.prefix, stop, maxTries = maxTries, log = host.log) }
+        host.doors.open(to, access)?.let { S3Client(it, to.prefix, stop, maxTries = maxTries, log = host.log, clock = BucketClock(host.elapsedMs)) }
 
     // The read-only session of the screens and the restore: not host API ([library] and [restore] open it), held back for the package's tests.
 
@@ -269,7 +327,7 @@ class Repository internal constructor(
             saved.master.fill(0) // CloudKeys holds its own copy
             val stamp = keys.stamp(to.targetId)
             val reader = CloudReader(
-                makeClient = { stop, tries -> S3Client(first.getAndSet(null) ?: checkNotNull(host.doors.open(to) { access }), to.prefix, stop, maxTries = tries, log = host.log) },
+                makeClient = { stop, tries -> S3Client(first.getAndSet(null) ?: checkNotNull(host.doors.open(to) { access }), to.prefix, stop, maxTries = tries, log = host.log, clock = BucketClock(host.elapsedMs)) },
                 keys = keys, code = saved.code, stamp = stamp, targetId = to.targetId, link = link,
                 lostIds = CloudState(File(host.keep, RepoFiles.STATE), stamp).lostIds(),
                 log = host.log,
@@ -316,6 +374,14 @@ class Repository internal constructor(
      */
     fun sweepOpen(cap: () -> Long) = caches.sweepOpen(cap)
 
+    /**
+     * A removal settled and the purge time of [ids] has come: their saved thumbnails and copies go from this device now. The next read of the list would
+     * sweep them too; this does not wait for one. Nothing when nothing could start from what is saved. Blocking.
+     */
+    fun forgetGone(ids: Set<String>, cap: () -> Long) {
+        stamp()?.let { caches.forgetIds(it, ids, cap) }
+    }
+
     /** "Clear saved copies": every kept original goes (what is open now reads from the bucket); they are kept again from the next open. Blocking. */
     fun clearSavedCopies() = caches.clearSaved()
 
@@ -342,8 +408,11 @@ class Repository internal constructor(
     /**
      * What the device keeps for the destination besides its keys, in this order: the library's saved list; the restore's queue, first the hidden rows
      * it names (through [phone], which deletes only a hidden row of the host's own, so a published file stays), then the file; the caches (thumbnails,
-     * saved copies, what is open); the links and the share site; then the index journal and the state. No key is read. A queue file that stays is
-     * logged and the rest goes all the same: it is bound to this destination's stamp, so it is no queue for the next. Call with no restore running.
+     * saved copies, what is open); the links and the share site; then the index journal and the state; then the removal writer's queue and records
+     * **of this place** (left behind, the same place set up again with the same key would apply the old requests and look at the old put backs
+     * again). Another place's are not touched; with no destination known, every place's go. No key is read. A queue file that stays is
+     * logged and the rest goes all the same: it is bound to this destination's stamp, so it is no queue for the next. Call with no restore running,
+     * and with no removal run going.
      */
     fun forgetLocal(phone: PhoneSide) {
         File(host.keep, RepoFiles.LIBRARY).deleteRecursively()
@@ -358,6 +427,18 @@ class Repository internal constructor(
         File(host.keep, RepoFiles.JOURNAL).delete()
         File(host.keep, RepoFiles.STATE).delete()
         File(host.keep, "${RepoFiles.STATE}.tmp").delete()
+        forgetRemovals(destination()?.targetId)
+    }
+
+    /** The requests that wait and the purge's records of the place [targetId] go; null: no place is in use, and those of every place go. */
+    private fun forgetRemovals(targetId: String?) {
+        val names = if (targetId != null) {
+            listOf(RepoFiles.removalQueue(targetId), RepoFiles.removalRecords(targetId)).flatMap { listOf(it, "$it.tmp") }
+        } else {
+            host.keep.list()?.filter(RepoFiles::isRemovalFile).orEmpty()
+        }
+        val stayed = names.count { name -> File(host.keep, name).let { it.exists() && !it.delete() } }
+        if (stayed > 0) host.log.w(TAG, "forgetLocal: $stayed removal files could not be removed")
     }
 
     companion object {

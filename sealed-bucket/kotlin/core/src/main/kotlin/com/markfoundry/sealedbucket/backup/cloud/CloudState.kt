@@ -23,6 +23,7 @@ class CloudState(private val file: File?, private val stamp: String? = null) {
     private var lost = LinkedHashSet<String>()
     private var damaged = 0
     private var unreachable = 0
+    private var format = 0
     private var adoptFrom = ""
     private var loaded = false
 
@@ -41,10 +42,29 @@ class CloudState(private val file: File?, private val stamp: String? = null) {
             o.optJSONArray("lost")?.let { a -> for (i in 0 until a.length()) lost += a.getString(i) }
             damaged = o.optInt("damaged")
             unreachable = o.optInt("unreachable").coerceAtLeast(0)
+            format = o.optInt("format").coerceIn(0, CloudFormat.MARKER_MAX)
             adoptFrom = o.optString("adoptFrom")
         } catch (_: JSONException) {
             // A damaged file is a new one: the upload list is only a convenience (the next run lists the bucket's own), and the index is checked again.
         }
+    }
+
+    /**
+     * What was read is given up: the next question reads the file again. For a holder that outlives other work on the same file (the removal writer,
+     * kept across a backup), called with that work shut out, so that it never saves what it read before over what was saved since.
+     */
+    @Synchronized
+    fun reopen() {
+        uploads.clear()
+        reconciled = 0L
+        seq = 1
+        seqKnown = false
+        lost = LinkedHashSet()
+        damaged = 0
+        unreachable = 0
+        format = 0
+        adoptFrom = ""
+        loaded = false
     }
 
     private fun save() {
@@ -55,7 +75,7 @@ class CloudState(private val file: File?, private val stamp: String? = null) {
             it.write(
                 // The number is written only once it is known (the bucket's own segments were looked at): a file that says 1 for a number nobody worked out would be believed after a restart.
                 JSONObject().put("uploads", JSONArray(uploads.toList())).put("reconciledAt", reconciled).also { if (seqKnown) it.put("nextSeq", seq) }
-                    .put("lost", JSONArray(lost.toList())).put("damaged", damaged).put("unreachable", unreachable).put("adoptFrom", adoptFrom).also { if (stamp != null) it.put("stamp", stamp) }.toString().toByteArray(),
+                    .put("lost", JSONArray(lost.toList())).put("damaged", damaged).put("unreachable", unreachable).put("format", format).put("adoptFrom", adoptFrom).also { if (stamp != null) it.put("stamp", stamp) }.toString().toByteArray(),
             )
             it.fd.sync()
         }
@@ -155,6 +175,22 @@ class CloudState(private val file: File?, private val stamp: String? = null) {
         if (reconciled == 0L) return
         reconciled = 0L
         save()
+    }
+
+    /** The highest version this device saw the repository's marker say (0: none yet). A repair never writes a lower one (spec/CLOUD_DELETE.md section 4). */
+    @Synchronized
+    fun format(): Int {
+        load()
+        return format
+    }
+
+    @Synchronized
+    fun sawFormat(version: Int) {
+        load()
+        if (version in (format + 1)..CloudFormat.MARKER_MAX) {
+            format = version
+            save()
+        }
     }
 
     /** What the last check found missing and not put right since (ids of files the index names and the bucket lacks), kept until a later check says otherwise. */

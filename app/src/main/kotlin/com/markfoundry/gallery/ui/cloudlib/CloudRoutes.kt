@@ -20,6 +20,8 @@ import androidx.navigation.NavController
 import com.markfoundry.gallery.backup.BackupScheduler
 import com.markfoundry.gallery.backup.BackupStores
 import com.markfoundry.gallery.backup.cloud.CloudStores
+import com.markfoundry.gallery.backup.cloud.removal.CloudDeletes
+import com.markfoundry.gallery.backup.cloud.removal.PhoneCloudDeletes
 import com.markfoundry.gallery.backup.cloud.restore.PhoneRestoreQueue
 import com.markfoundry.gallery.cloudgrid.CloudHiddenStore
 import com.markfoundry.gallery.settings.AppSettings
@@ -45,6 +47,9 @@ class CloudVisitModel(app: Application) : AndroidViewModel(app) {
     val library = CloudLibraryWiring.visit(app)
     // The sheet counts from the rows of this visit (sizes, kinds, on this phone); the entry only for an id they do not name.
     val restore: RestoreQueue = PhoneRestoreQueue(app, library::details) { CloudViewerModel.rowsOf(library.state.value) }
+
+    /** Delete from cloud over this visit's list: requests are saved on this phone, the worker applies them. */
+    val deletes: CloudDeletes = PhoneCloudDeletes(app, library)
 
     /** The ids the viewer pages over, in the order the list showed them; null after the process ended. Main thread. */
     var viewerIds: List<String>? = null
@@ -133,6 +138,7 @@ fun CloudLibraryEntry(entry: NavBackStackEntry, nav: NavController, settings: Ap
                 tileLoader = visit.tileLoader,
                 sharing = sharing,
                 hidden = hidden,
+                deletes = visit.deletes,
             )
         }
     }

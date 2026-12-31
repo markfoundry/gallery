@@ -129,7 +129,7 @@ object CloudSetup {
     /** `repo.json`, written (asking [live] first) and read back. */
     private fun putMarker(s3: S3Client, code: CloudCode, live: () -> Boolean, version: Int = CloudFormat.VERSION): Created {
         if (!live()) return Created.Cancelled
-        s3.put("repo.json", CloudRepo.repoJson(code, version))
+        s3.put("repo.json", CloudRepo.repoJson(code, version, s3.clock.nowMs()))
         val back = s3.getMarker()?.let(CloudRepo::parseRepo)
         if (back?.isFor(code) != true) return Created.Failed(CloudWhy.WRONG_CODE, IOException("repo.json does not read back"))
         return Created.Done

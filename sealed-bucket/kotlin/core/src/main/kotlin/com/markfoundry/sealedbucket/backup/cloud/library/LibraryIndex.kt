@@ -498,6 +498,7 @@ class LibraryIndex(
     /** [cut]: the listing was not read to its end, so the list is not whole (counted as one part that cannot be read). */
     private fun health(built: IndexMerge.Built, keyObjectMissing: Boolean, cut: Boolean) = LibraryHealth(
         unreadable = built.stats.unreadable + (if (cut) 1 else 0), gaps = built.stats.gaps, badLines = built.stats.badLines, lost = built.lost, keyObjectMissing = keyObjectMissing,
+        damagedDeletes = built.stats.damagedTombstones,
     )
 
     /** A visit that could not go on because of the network rule or the reader. */
@@ -628,6 +629,9 @@ class LibraryIndex(
      * short, or a segment that was not kept, not there or does not open, may hide a deletion; null before a visit finished.
      */
     fun readWhole(): Boolean? = listed?.let { !it.cut && it.built.stats.unreadable == 0 }
+
+    /** The list read last counted a line of a later format or a deletion that could not be read. */
+    fun format2Lines(): Boolean = listed?.built?.stats?.let { it.newer > 0 || it.damagedTombstones > 0 } == true
 
     /** The bytes the last visit asked the bucket for (the sizes of the segments it had no saved copy of): what a visit on mobile data cost at most. */
     fun fetchedBytes(): Long = fetched

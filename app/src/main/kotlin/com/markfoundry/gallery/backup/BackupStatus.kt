@@ -199,8 +199,19 @@ object BackupMessages {
     /** What to tell the user about how [r] ended, or null when it went as hoped and skipped nothing. [dest] is the drive's name. */
     fun finish(r: BackupResult, dest: String, locale: Locale = Locale.getDefault(), cloud: Boolean = false): BackupMessage? {
         val m = finishWithLoss(r, dest, locale, cloud)
-        val skipped = duplicates(r, locale) ?: return m
-        return m?.copy(body = m.body + " " + skipped) ?: BackupMessage(BackupMessage.Tone.INFO, "Backed up", skipped)
+        val skipped = duplicates(r, locale)
+        // Files left out because their copy was deleted from the cloud are said with a message that is shown anyway, never as a message of their
+        // own: they are left out by every run, and a run that went as hoped stays quiet.
+        val left = removed(r, locale).takeIf { m != null || skipped != null }
+        val more = listOfNotNull(skipped, left).joinToString(" ").ifEmpty { return m }
+        return m?.copy(body = m.body + " " + more) ?: BackupMessage(BackupMessage.Tone.INFO, "Backed up", more)
+    }
+
+    /** "2 files were not backed up because they were deleted from the cloud.", or null when none were (sealed-bucket/spec/CLOUD_DELETE.md section 5.4). */
+    fun removed(r: BackupResult, locale: Locale = Locale.getDefault()): String? = when {
+        r.removed <= 0 -> null
+        r.removed == 1 -> "1 file was not backed up because it was deleted from the cloud."
+        else -> "${BackupText.files(r.removed, locale)} were not backed up because they were deleted from the cloud."
     }
 
     /** "3 files were already in the bucket and were skipped (4.2 MB).", or null when none were (sealed-bucket/spec/DEDUP.md section 5). */

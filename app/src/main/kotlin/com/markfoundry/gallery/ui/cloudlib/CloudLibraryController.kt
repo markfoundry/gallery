@@ -1,5 +1,6 @@
 package com.markfoundry.gallery.ui.cloudlib
 
+import com.markfoundry.gallery.backup.cloud.removal.DeleteItem
 import com.markfoundry.gallery.data.DateSource
 import com.markfoundry.gallery.data.MediaItem
 import com.markfoundry.gallery.ui.components.BannerTone
@@ -131,6 +132,8 @@ object CloudLibraryPage {
                 // Another try reads the part again when the comparison did not finish (a part lost under it is one such) or more can be read.
                 action = if (h.objects == ObjectsCheck.PARTIAL || (h.hidden > 0 && h.moreToRead)) PageAction.TRY_AGAIN else null,
             )
+            // A deletion that cannot be read deletes nothing: what it named is shown again, and that is said even when every file is shown.
+            h.damagedDeletes > 0 -> PageBanner(CloudLibraryText.damagedDeletes(h.damagedDeletes, locale), BannerTone.WARNING)
             // Try again is offered only when it can show more: past what one visit keeps, the same ones would be read again.
             h.hidden > 0 && !h.moreToRead && h.objects == ObjectsCheck.CHECKED -> PageBanner(CloudLibraryText.notShownForNow(h.hidden, locale), BannerTone.WARNING)
             h.hidden > 0 -> PageBanner(CloudLibraryText.notShown(h.hidden, locale), BannerTone.WARNING, action = PageAction.TRY_AGAIN)
@@ -266,6 +269,11 @@ class CloudTiles(val rows: LibraryRows, val items: List<MediaItem>, private val 
         }
 
         /** The chosen tiles [selected] that [rows] still has: a list read again keeps the choice. None when there is no list. */
+        /** The rows of [ids] as the delete sheet is handed them: each id once, with the size, kind and "on this phone" mark its tile showed. An id the rows do not name is left out. */
+        fun deleteItems(rows: LibraryRows, ids: List<String>): List<DeleteItem> = ids.distinct().mapNotNull { id ->
+            rows.indexOf(id).takeIf { it >= 0 }?.let { DeleteItem(id, rows.sizeBytes(it), rows.isVideo(it), rows.onPhone(it)) }
+        }
+
         fun stillThere(selected: Set<Long>, rows: LibraryRows): Set<Long> {
             if (selected.isEmpty()) return selected
             val live = HashSet<Long>(rows.size * 2)
