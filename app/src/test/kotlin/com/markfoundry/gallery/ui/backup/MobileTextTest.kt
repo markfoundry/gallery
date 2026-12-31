@@ -93,7 +93,7 @@ class MobileTextTest {
         val refused = BackupPageText.cloudDestination(hasKey = true, allowed = false, chargingOnly = true)
         assertEquals("a bucket that is not allowed sends nothing, on any network", refused, MobileText.destination(refused, mobileOn = true, allowed = false))
         assertEquals(
-            "Photos and videos are encrypted on this phone, then sent on an unmetered network (usually Wi-Fi) to the bucket you chose, and only while you allow it. ",
+            "Photos and videos are encrypted on this phone, then sent on an unmetered network (usually Wi-Fi) to the cloud you chose, and only while you allow it. ",
             MobileText.privacyLead(false),
         )
         assertEquals("Photos and videos are encrypted on this phone, then sent on Wi-Fi or another connection that is not mobile data, or on mobile data for the new items you allowed, to your cloud, and only while you allow it. ", MobileText.privacyLead(true))
@@ -109,7 +109,7 @@ class MobileTextTest {
         val now = 1_800_000_000_000L
         assertNull("the Wi-Fi backup's own line is shown", MobileText.queuedLine(mobile = false, retryAtMs = 0, startsAtMs = 0, nowMs = now))
         assertEquals("Waiting for mobile data or Wi-Fi, not roaming", MobileText.queuedLine(true, 0, 0, now))
-        assertEquals("Could not reach the bucket. Trying again in about 2 minutes.", MobileText.queuedLine(true, now + 90_000, 0, now))
+        assertEquals("Could not reach the cloud. Trying again in about 2 minutes.", MobileText.queuedLine(true, now + 90_000, 0, now))
         assertEquals("Starting again in about a minute.", MobileText.queuedLine(true, 0, now + 20_000, now))
     }
 
