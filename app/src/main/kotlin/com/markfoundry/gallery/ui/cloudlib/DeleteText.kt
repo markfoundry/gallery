@@ -73,7 +73,7 @@ object DeleteText {
     const val FIRST_DELETE = "After this, older versions of the app on your other devices must be updated to open this backup."
     const val NOT_BACKED_UP_AGAIN = "A photo you delete from the cloud is not backed up again by itself. If you move or edit it on this phone, it is backed up as a new item."
     const val NOTHING_YET = "Nothing is erased when you tap Delete. The request is saved on this phone and sent on Wi-Fi, after any backup or restore has finished."
-    const val SOONER = "To erase sooner, open \"$HELD_TITLE\" and choose Erase now. That takes about a day."
+    const val SOONER = "To erase sooner, open \"$HELD_TITLE\" and choose Erase now. That takes a day or more."
     const val LINKS = "People who have a share link to these items can open them until they are erased."
 
     /** The number as plain digits, as it must be typed (no grouping: "1200", not "1,200"). */
@@ -81,7 +81,7 @@ object DeleteText {
     fun deleteButton(count: Int, locale: Locale = Locale.getDefault()): String = "Delete ${n(count, locale)} from cloud"
 
     /** Why a tap on the red button saved nothing. */
-    fun refused(asked: DeleteAsked.Refused): String = asked.why?.let { "${CloudLibraryText.refusedTitle(it)}. Nothing was deleted." } ?: "The request could not be saved. Nothing was deleted."
+    fun refused(asked: DeleteAsked.Refused): String = asked.why?.let { "${CloudLibraryText.refusedTitle(it)}. Nothing was deleted." } ?: "That could not be done now. Nothing was deleted. Try again in a moment."
 
     // ---------------------------------------------------------------------------------------------------------------------------- the card
 
@@ -109,7 +109,7 @@ object DeleteText {
             val then = r.heldBytes?.let { "then ${SizeFormat.bytes(it, locale)} is freed in your cloud." } ?: "then ${they(r.held).lowercase()} ${are(r.held)} erased."
             add("Deleted ${items(r.held, locale)} from the cloud. ${they(r.held)} ${if (r.held == 1) "stays" else "stay"} held for ${r.holdDays} days, $then")
         }
-        if (r.erasing > 0) add("${items(r.erasing, locale)} will be erased from your cloud. That takes about a day.")
+        if (r.erasing > 0) add("${items(r.erasing, locale)} will be erased from your cloud. That takes a day or more.")
         if (r.erased > 0) add("Erased ${items(r.erased, locale)} from your cloud." + (r.erasedBytes?.let { " ${SizeFormat.bytes(it, locale)} is freed." } ?: ""))
         if (r.putBack > 0) add("Put ${items(r.putBack, locale)} back in the cloud.")
         if (r.putBackElsewhere > 0) add("${items(r.putBackElsewhere, locale)} ${wasWere(r.putBackElsewhere)} put back on another device and ${wasWere(r.putBackElsewhere)} not erased.")
@@ -135,7 +135,7 @@ object DeleteText {
     /** Where one item is, in a sentence. */
     fun kind(item: HeldItem, nowMs: Long): String = when {
         item.asked -> "A request for this item is waiting."
-        item.kind == HeldKind.HELD -> CloudDeleteRules.daysLeft(item.purgeAfterMs, nowMs).let { if (it == 1) "Erased in 1 day" else "Erased in $it days" }
+        item.kind == HeldKind.HELD -> CloudDeleteRules.daysLeft(item.purgeAfterMs, nowMs).let { if (it == 1) "Erased in about 1 day" else "Erased in about $it days" }
         item.kind == HeldKind.BEING_ERASED -> "Being erased. It can still be put back."
         item.kind == HeldKind.KEPT -> "Kept. Put it back to restore it."
         item.kind == HeldKind.ERASED_ON_PHONE -> if (item.againAsked) "Erased from the cloud. Backed up again at the next backup." else "Erased from the cloud. Still on this phone."
@@ -155,7 +155,7 @@ object DeleteText {
         if (cannotErase) "Hide ${items(count, locale)} in your cloud?" else "Erase ${items(count, locale)} from your cloud?"
 
     fun eraseBody(count: Int, cannotErase: Boolean): String =
-        if (cannotErase) "${they(count)} will still be stored. This key cannot erase files." else "This cannot be undone. ${they(count)} ${are(count)} erased in about a day."
+        if (cannotErase) "${they(count)} will still be stored. This key cannot erase files." else "This cannot be undone. Erasing takes a day or more."
 
     /** For how many of them this phone knows of no copy. It says what was found, not that there is none. */
     fun eraseNoCopy(count: Int, noCopy: Int, locale: Locale = Locale.getDefault()): String? = when {
@@ -169,9 +169,10 @@ object DeleteText {
 
     /** What a tap in the list was answered with. */
     fun askedPutBack(count: Int, locale: Locale = Locale.getDefault()): String = "Saved. ${items(count, locale)} will be put back when your cloud can be reached on Wi-Fi."
-    fun askedErase(count: Int, locale: Locale = Locale.getDefault()): String = "Saved. ${items(count, locale)} will be erased. That takes about a day."
+    fun askedErase(count: Int, locale: Locale = Locale.getDefault()): String = "Saved. ${items(count, locale)} will be erased. That takes a day or more."
     const val ASKED_AGAIN = "It is backed up again at the next backup."
-    const val NOT_ASKED = "Nothing was changed. Close this list and open it again."
+    const val NOT_ASKED = "That could not be done now. Nothing was changed. Try again in a moment."
+    const val NOT_CANCELLED = "Could not cancel now. Nothing was changed. Try again in a moment."
 }
 
 /**

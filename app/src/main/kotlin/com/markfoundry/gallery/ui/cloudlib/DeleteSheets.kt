@@ -67,12 +67,14 @@ fun DeleteCard(deletes: CloudDeletes, onShow: () -> Unit, modifier: Modifier = M
     val locale = LocalConfiguration.current.locales[0]
     val scope = rememberCoroutineScope()
     val page = DeleteCardPage.of(state, locale) ?: return
+    // A Cancel that took nothing back (a run is inside, or it has started on them): said under the card until the card changes.
+    var notCancelled by remember(state) { mutableStateOf(false) }
     val actions = when {
         page.isResult -> listOf(BannerAction(DeleteText.SHOW, onShow), BannerAction(DeleteText.OK) { deletes.dismissResult() })
-        page.canCancel -> listOf(BannerAction(DeleteText.CANCEL) { scope.launch { deletes.cancel() } })
+        page.canCancel -> listOf(BannerAction(DeleteText.CANCEL) { scope.launch { notCancelled = deletes.cancel() == 0 } })
         else -> emptyList()
     }
-    Banner(page.text, modifier = modifier, tone = page.tone, actions = actions, live = true)
+    Banner(if (notCancelled) "${page.text} ${DeleteText.NOT_CANCELLED}" else page.text, modifier = modifier, tone = page.tone, actions = actions, live = true)
 }
 
 /** The count typed before a red button works: digits only, the number keyboard. */
