@@ -169,15 +169,23 @@ case $rc in
   *) record "conflict markers" FAIL "git grep rc $rc" ;;
 esac
 
-# 8. No test file deleted since the base (a move is a rename, not a deletion).
+# 8. No test file deleted since the base (a move is a rename, not a deletion), but for the intended ones on the list.
 git diff -M --diff-filter=D --name-only "$base" HEAD > "$logs/deleted-all.log" 2>&1
 rc=$?
-grep -E '(/src/test/|/src/testFixtures/|/src/androidTest/|(^|/)test/|/Tests/|(^|/)test_[^/]*\.py$|\.test\.mjs$)' "$logs/deleted-all.log" > "$logs/deleted-tests.log"
+grep -E '(/src/test/|/src/testFixtures/|/src/androidTest/|(^|/)test/|/Tests/|(^|/)test_[^/]*\.py$|\.test\.mjs$)' "$logs/deleted-all.log" > "$logs/deleted-tests-all.log"
+# A deletion made on purpose is named by its exact path, with the reason, in tools/split/audit-deleted-ok.txt; any other fails.
+awk '!/^#/ && NF { print $1 }' tools/split/audit-deleted-ok.txt > "$logs/deleted-ok.lst" 2>/dev/null
+if [ -s "$logs/deleted-ok.lst" ]; then
+  grep -vxF -f "$logs/deleted-ok.lst" "$logs/deleted-tests-all.log" > "$logs/deleted-tests.log"
+else
+  cp "$logs/deleted-tests-all.log" "$logs/deleted-tests.log"
+fi
 deleted=$(wc -l < "$logs/deleted-tests.log" | tr -d ' ')
+listed=$(( $(wc -l < "$logs/deleted-tests-all.log" | tr -d ' ') - deleted ))
 if [ $rc -ne 0 ]; then
   record "no test deleted" FAIL "git diff rc $rc"
 elif [ "$deleted" -eq 0 ]; then
-  record "no test deleted" PASS "since $(git rev-parse --short "$base")"
+  record "no test deleted" PASS "since $(git rev-parse --short "$base"), $listed on the list of intended deletions"
 else
   record "no test deleted" FAIL "$deleted test files deleted, see deleted-tests.log"
 fi

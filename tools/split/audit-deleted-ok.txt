@@ -1,0 +1,3 @@
+# Test files deleted on purpose, which the final audit's "no test deleted" step lets through (tools/split/final-audit.sh).
+# One line each: the exact path, then why. Only a path named here passes; a test of a feature that stays is never listed.
+app/src/test/kotlin/com/markfoundry/gallery/ui/audio/AudioLogicTest.kt	Utilities > Audio was removed (chore/remove-audio): the code it tested is gone, NoAudioTest pins the removal
