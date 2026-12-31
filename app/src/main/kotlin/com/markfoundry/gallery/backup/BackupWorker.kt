@@ -459,6 +459,8 @@ internal class BackupRun(private val app: Context, private val host: BackupHost)
         // For a selection's run too ([BigFiles.remember]).
         // Not from a mobile run: a cut on mobile data says nothing of the line the Wi-Fi backup uses.
         val cutCounted = BigFiles.remember(watch, runLog.cut, runLog.copiedIds, background && !mobile, BackupWhy.isTimeLimit(stoppedBy), System.currentTimeMillis())
+        // A mobile run has a memory of its own: a file it was cut in is left to Wi-Fi, so the day's limit is not spent on sending it again ([MobileCuts]).
+        val mobileCut = mobile && MobileCuts.remember(watch, runLog.cut, runLog.copiedIds, background, BackupWhy.isTimeLimit(stoppedBy), MobileData.dayOf(System.currentTimeMillis()))
         // Stopped in Android's own list of running apps: the user's Stop, remembered like the page's.
         if (BackupStops.isUsers(stoppedBy)) {
             // A selection's set is marked stopped, as by the page's Stop: only "Back up" on its card starts it again. The library's automatic
@@ -490,7 +492,7 @@ internal class BackupRun(private val app: Context, private val host: BackupHost)
                 // A cancelled job has the state CANCELLED already; one the system stopped is still running, and WorkManager runs it again.
                 val byUser = changed || host.cancelledByUser()
                 BackupEndings.toShow(result.copy(end = BackupEnd.Stopped), byUser)?.let { ended(it) }
-                when (val next = SliceEnd.afterStop(byUser, stoppedBy, background, result.copied, cutCounted)) {
+                when (val next = SliceEnd.afterStop(byUser, stoppedBy, background, result.copied, cutCounted || mobileCut)) {
                     SliceEnd.Next.DONE -> {
                         // Stopped in Android's list of running apps: the system only stopped the work and would run it again. It is taken out.
                         if (BackupStops.isUsers(stoppedBy)) host.retire()
@@ -500,8 +502,8 @@ internal class BackupRun(private val app: Context, private val host: BackupHost)
                         // Ten minutes in the background and nothing copied: going on would send the same bytes again, slice after slice.
                         // The library's run holds the automatic backup for some hours; a selection's ends its work and says that it needs the app
                         // open (it never holds the automatic backup: that is the library's).
-                        // A mobile run holds nothing: the Wi-Fi backup is not kept back by a slow evening on mobile data, and the day's limit bounds what is sent again.
-                        if (mobile) Unit else
+                        // A mobile run holds only the next mobile run ([MobileCuts.held]): the Wi-Fi backup is not kept back by a slow evening on mobile data.
+                        if (mobile) watch.update { MobileCuts.held(it, System.currentTimeMillis()) } else
                         if (picked != null && SelectedPark.afterStop(next)) park(result.remaining) else watch.update { it.copy(noProgressAtMs = System.currentTimeMillis()) }
                         Log.i(TAG, "doWork: a slice in the background copied nothing, the run does not go on by itself, remaining ${result.remaining}")
                         // WorkManager would run the stopped work again: it is taken out.

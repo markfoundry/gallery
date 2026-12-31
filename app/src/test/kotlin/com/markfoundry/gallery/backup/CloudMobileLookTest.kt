@@ -208,4 +208,30 @@ class CloudMobileLookTest {
         env.foreground = true
         assertNull("with the foreground every file is taken", env.look())
     }
+
+    @Test
+    fun filesAMobileSliceWasCutInAreNoReasonToStartUntilTheirHoldIsOver() {
+        val env = Env()
+        env.store.update { it.copy(mobileCutDay = fresh.associate { f -> f.id to MobileData.dayOf(now, utc) }) }
+        assertEquals("sent again they would only use up the day's limit", No.NOTHING_NEW, env.look())
+        assertTrue(env.started.isEmpty() && env.alerts.isEmpty())
+        // One of them was not cut: it goes, the others stay for Wi-Fi.
+        env.store.update { it.copy(mobileCutDay = it.mobileCutDay - 12L) }
+        assertNull(env.look())
+        assertEquals(1, env.started.size)
+        val later = Env()
+        later.store.update { it.copy(mobileCutDay = fresh.associate { f -> f.id to MobileData.dayOf(now, utc) }) }
+        assertNull("tried again after the hold", later.look(now + MobileCuts.HOLD_DAYS * 86_400_000L))
+    }
+
+    @Test
+    fun aMobileSliceThatCopiedNothingHoldsTheNextMobileRunForSomeHoursBeforeAnythingIsRead() {
+        val env = Env()
+        env.store.update { MobileCuts.held(it, now - 60_000) }
+        assertEquals(No.HELD, env.look())
+        assertEquals(0, env.libraryReads)
+        assertTrue(env.started.isEmpty())
+        assertNull(env.look(now - 60_000 + BackupAutoRule.NO_PROGRESS_HOLD_MS))
+        assertEquals(1, env.started.size)
+    }
 }

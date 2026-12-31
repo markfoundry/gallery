@@ -54,6 +54,10 @@ internal data class BackupWatchState(
     val mobileBytes: Long = 0,
     /** When the backup that may use mobile data last started a run (epoch ms), or 0: its own gap, apart from the Wi-Fi backup's ([lastAutoStartMs]). */
     val lastMobileStartMs: Long = 0,
+    /** Library id to the day ([MobileData.dayOf]) a time limit last cut that file's upload in a mobile run: it is left to Wi-Fi for a while ([MobileCuts]). Numbers only. */
+    val mobileCutDay: Map<Long, Long> = emptyMap(),
+    /** When a mobile slice in the background last ended at Android's time limit with nothing copied (epoch ms), or 0 ([MobileCuts.held]). It holds the mobile backup only. */
+    val mobileNoProgressAtMs: Long = 0,
 ) {
     fun toJson(): String = JSONObject()
         .put("version", VERSION)
@@ -77,6 +81,8 @@ internal data class BackupWatchState(
         .put("mobileDay", mobileDay)
         .put("mobileBytes", mobileBytes)
         .put("mobileAt", lastMobileStartMs)
+        .put("mobileCutDay", JSONObject().also { o -> mobileCutDay.forEach { (k, v) -> o.put(k.toString(), v) } })
+        .put("mobileNoProgressAt", mobileNoProgressAtMs)
         .toString()
 
     companion object {
@@ -87,7 +93,8 @@ internal data class BackupWatchState(
             val said = o.optJSONObject("said")?.let { s -> s.keys().asSequence().mapNotNull { k -> s.optLong(k, -1).takeIf { it >= 0 }?.let { k to it } }.toMap() }
             val cuts = o.optJSONObject("cuts")?.let { c -> c.keys().asSequence().mapNotNull { k -> k.toLongOrNull()?.let { id -> c.optInt(k, 0).takeIf { it > 0 }?.let { id to it } } }.toMap() }
             val cutAt = o.optJSONObject("cutAt")?.let { c -> c.keys().asSequence().mapNotNull { k -> k.toLongOrNull()?.let { id -> c.optLong(k, 0).takeIf { it > 0 }?.let { id to it } } }.toMap() }
-            return BackupWatchState(cutAtMs = cutAt ?: emptyMap(), bigSinceMs = o.optLong("bigSince", 0), selectedParked = o.optJSONObject("pickedParked")?.let { p -> p.keys().asSequence().mapNotNull { k -> p.optLong(k, 0).takeIf { it > 0 }?.let { k to it } }.toMap() } ?: emptyMap(), userStopAtMs = o.optLong("userStopAt", 0), noProgressAtMs = o.optLong("noProgressAt", 0), cuts = cuts ?: emptyMap(), bigFromBytes = o.optLong("bigFrom", 0), bigAtMs = o.optLong("bigAt", 0), autoToldAtMs = o.optLong("autoToldAt", 0), mobileDay = o.optLong("mobileDay", 0), mobileBytes = o.optLong("mobileBytes", 0).coerceAtLeast(0), lastMobileStartMs = o.optLong("mobileAt", 0), said = said ?: emptyMap(), foregroundLimitAtMs = o.optLong("limitAt", 0), lastAutoStartMs = o.optLong("autoAt", 0), pendingSinceMs = o.optLong("pendingSince", 0), lastCopiedAtMs = o.optLong("copiedAt", 0), libraryFails = o.optInt("libraryFails", 0), errors = o.optInt("errors", 0), errorAtMs = o.optLong("errorAt", 0))
+            val mobileCut = o.optJSONObject("mobileCutDay")?.let { c -> c.keys().asSequence().mapNotNull { k -> k.toLongOrNull()?.let { id -> c.optLong(k, 0).takeIf { it > 0 }?.let { id to it } } }.toMap() }
+            return BackupWatchState(mobileCutDay = mobileCut ?: emptyMap(), mobileNoProgressAtMs = o.optLong("mobileNoProgressAt", 0), cutAtMs = cutAt ?: emptyMap(), bigSinceMs = o.optLong("bigSince", 0), selectedParked = o.optJSONObject("pickedParked")?.let { p -> p.keys().asSequence().mapNotNull { k -> p.optLong(k, 0).takeIf { it > 0 }?.let { k to it } }.toMap() } ?: emptyMap(), userStopAtMs = o.optLong("userStopAt", 0), noProgressAtMs = o.optLong("noProgressAt", 0), cuts = cuts ?: emptyMap(), bigFromBytes = o.optLong("bigFrom", 0), bigAtMs = o.optLong("bigAt", 0), autoToldAtMs = o.optLong("autoToldAt", 0), mobileDay = o.optLong("mobileDay", 0), mobileBytes = o.optLong("mobileBytes", 0).coerceAtLeast(0), lastMobileStartMs = o.optLong("mobileAt", 0), said = said ?: emptyMap(), foregroundLimitAtMs = o.optLong("limitAt", 0), lastAutoStartMs = o.optLong("autoAt", 0), pendingSinceMs = o.optLong("pendingSince", 0), lastCopiedAtMs = o.optLong("copiedAt", 0), libraryFails = o.optInt("libraryFails", 0), errors = o.optInt("errors", 0), errorAtMs = o.optLong("errorAt", 0))
         }
     }
 }

@@ -108,7 +108,7 @@ internal object MobileData {
         cloud: CloudConfig,
         watch: BackupWatchState,
         today: Long,
-    ): Plan = take(BackupPlanner.plan(covered, records, skipped).pending, addedOf(items), cloud.mobileConsentAtMs, left(limitOrDefault(cloud.mobileLimitBytes), watch, today))
+    ): Plan = take(MobileCuts.left(BackupPlanner.plan(covered, records, skipped).pending, watch, today), addedOf(items), cloud.mobileConsentAtMs, left(limitOrDefault(cloud.mobileLimitBytes), watch, today))
 
     /**
      * By library id, the second an item counts as added ([countsFromSec]: MediaStore's date added, held back to the item's own date for a
