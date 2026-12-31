@@ -471,7 +471,7 @@ class CloudViewerModelTest {
     @Test
     fun theNoticeOfAPageThatIsNotShownFollowsItsFactsNow() {
         val shown = ViewerNotice("an older notice", NoticeAction.TRY_AGAIN)
-        assertEquals("This file is not in the bucket any more.", CloudViewerModel.pageNotice(ViewerFacts.GONE, shown).text)
+        assertEquals("This file is not in the cloud any more.", CloudViewerModel.pageNotice(ViewerFacts.GONE, shown).text)
         assertEquals(NoticeAction.TRY_AGAIN, CloudViewerModel.pageNotice(ViewerFacts.UNCHECKED, shown).action)
         val refused = CloudViewerModel.pageNotice(ViewerFacts.REFUSED, shown)
         assertEquals("Your cloud cannot be read on this phone now. Open Back up to see why.", refused.text)
