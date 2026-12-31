@@ -414,6 +414,22 @@ class BucketPagesTest {
     }
 
     @Test
+    fun freedUpNeverSaysVerifiedOfPhotosThatWentOnAQuickCheckWhicheverCloudTheyAreIn() {
+        val records = (1L..3L).map {
+            record(it, target = bucket.target, stamp = bucket.stamp, verifiedAt = 1_799_000_000_000L)
+                .copy(lookedAfter = true, readLevel = if (it == 3L) com.markfoundry.gallery.freeup.ReadLevel.WHOLE else com.markfoundry.gallery.freeup.ReadLevel.QUICK)
+        }
+        val how = "For 2 of them the check compared the size and checksum the cloud reports for the copy. It did not read the copy back."
+        val own = FreedList.page(records, bucket, bucket.name, UTC, US).sections.single().onlyCopy
+        val old = FreedList.page(records, bucket.copy(stamp = "repo:" + "cd".repeat(32)), bucket.name, UTC, US).sections.single().onlyCopy
+        val off = FreedList.page(records, null, "", UTC, US, RefusedBucket(bucket.target, FreeUpRefusal.BUCKET_NO_CONSENT)).sections.single().onlyCopy
+        assertTrue(own, own.startsWith("They are in your cloud, checked on ") && own.contains(how))
+        assertTrue(old, old.startsWith("They were checked in the cloud they were backed up to on ") && old.contains(how))
+        assertTrue(off, off.startsWith("They were checked in your cloud on ") && off.contains(how))
+        for (line in listOf(own, old, off)) assertFalse(line, line.contains("verified"))
+    }
+
+    @Test
     fun freedUpForTheBackupsBucketThatCannotBeUsedNowSaysYourBucketAndThatItCannotBeUsed() {
         val records = (1L..3L).map { record(it, target = bucket.target, stamp = bucket.stamp, verifiedAt = 1_799_000_000_000L).copy(lookedAfter = true) }
         fun section(refused: RefusedBucket, of: List<FreeUpRecord> = records) = FreedList.page(of, null, "", UTC, US, refused).sections

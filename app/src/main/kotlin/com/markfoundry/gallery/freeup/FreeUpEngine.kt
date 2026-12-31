@@ -17,6 +17,15 @@ object FreeUpLimits {
 
     /** The age choices of the Choose screen, in days. */
     val AGE_CHOICES: List<Int> = listOf(7, 30, 90, 365)
+
+    /**
+     * A Quick check reads one copy back for every this many it passes on the cloud's word (about 5%, and far more than one in a
+     * Trash request of [BATCH_SIZE]): the items wait together until that one is read, so none is checked without it.
+     */
+    const val QUICK_WINDOW = 20
+
+    /** A cloud copy over this many bytes (32 MiB) is spot-checked unless "Check videos in full" is on: the cloud package's own limit (`BucketCopies.readBack`). */
+    const val SPOT_OVER = 32L shl 20
     const val DEFAULT_AGE_DAYS = 30
 
     /** Never under a week, whatever is asked. */
@@ -60,6 +69,14 @@ object FreeUpLimits {
     const val START_LINE_MS = 2_500L
 }
 
+/**
+ * How a check proves a bucket's copy (docs/FREE_UP_SPACE.md section 16). [FULL], the default: every copy is read back from the
+ * cloud. [QUICK]: a copy this phone's own upload recorded (its hash and the cloud's tag, on the ledger row) is taken when the cloud
+ * still reports that very object and the phone's file still hashes the same, with one in [FreeUpLimits.QUICK_WINDOW] read back;
+ * every other copy is read back as [FULL] does. A drive is always [FULL].
+ */
+enum class CheckMethod { FULL, QUICK }
+
 /** Photos and videos, or one of them (the Choose screen's picker). */
 enum class FreeUpKinds { PHOTOS_AND_VIDEOS, PHOTOS, VIDEOS }
 
@@ -75,6 +92,8 @@ data class FreeUpOptions(
     val includePrivate: Boolean = false,
     /** A bucket only: a video over 32 MiB is read back whole too, not spot-checked by its first and last chunk (off: the default). */
     val checkVideosInFull: Boolean = false,
+    /** A bucket only: how the check proves a copy. A choice saved before this was kept is [CheckMethod.FULL]. */
+    val method: CheckMethod = CheckMethod.FULL,
 ) {
     /** The age the rules use: never under the floor. */
     val effectiveAgeDays: Int get() = ageDays.coerceAtLeast(FreeUpLimits.MIN_AGE_DAYS)
@@ -241,6 +260,9 @@ data class FreeUpOffer(
     /** A bucket only: what the check of those not checked yet downloads to read them back, and how many of them are spot-checked. */
     val readBackBytes: Long = 0,
     val spotChecked: Int = 0,
+    /** With the Quick check chosen: of those not checked yet, how many it can take on the cloud's word, and how many it reads back as a full check does. */
+    val quickCount: Int = 0,
+    val quickFullCount: Int = 0,
 )
 
 /** How the last check ended. */
@@ -291,6 +313,8 @@ data class FreeUpCheckState(
     val refusal: FreeUpRefusal? = null,
     /** Items over 32 MiB the last check could not read in full: not in the foreground (or restarted too often), so they wait. */
     val waitingLong: Int = 0,
+    /** The last check was a Quick one that read a copy back, found it wrong or unreadable, and checked the rest in full. */
+    val quickDropped: Boolean = false,
 ) {
     val active: Boolean get() = running || queued
 }
@@ -329,6 +353,8 @@ data class FreeUpSummary(
     val refusedBucket: RefusedBucket? = null,
     /** Of [verified], those whose copy was spot-checked (its first and last parts), not read whole: the move's words say so. */
     val verifiedSpot: Int = 0,
+    /** Of [verified], those checked by the Quick check (not read back): the move's words say so. */
+    val verifiedQuick: Int = 0,
     /**
      * The ids of [verified]: what the confirm built from this summary is about, and all a move it starts may send ([FreeUpEngine.move]).
      * None by default: a summary made without them moves nothing.
@@ -497,6 +523,11 @@ data class FreeUpTrashNote(
     val goneElsewhere: Boolean = false,
     val notLookedElsewhere: Boolean = false,
     val changedThenTrashed: Int = 0,
+    /**
+     * How many of [count] went on a Quick check ([ReadLevel.QUICK]): their copy was not read back, the bucket's word for its length and
+     * checksum was compared. The note never says such a copy was verified against.
+     */
+    val quick: Int = 0,
 )
 
 /**
@@ -592,4 +623,10 @@ interface FreeUpEngine {
      * process can start from them; null when none were saved or they cannot be read whole (then [move] moves nothing).
      */
     suspend fun savedOptions(): FreeUpOptions? = null
+
+    /**
+     * The kept choices were put back to the full read-back by a Quick check that stopped itself (a copy it read back was wrong or
+     * could not be read), and no check was started since. The screen then shows Full, and starts no Quick check the user did not pick again.
+     */
+    suspend fun quickStopped(): Boolean = false
 }

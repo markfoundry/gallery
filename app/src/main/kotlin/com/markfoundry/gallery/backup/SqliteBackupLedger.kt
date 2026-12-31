@@ -39,12 +39,7 @@ class SqliteBackupLedger(context: Context) : BackupLedger {
         }
 
         override fun onCreate(db: SQLiteDatabase) {
-            db.execSQL(
-                """CREATE TABLE copied (
-                    target TEXT NOT NULL, key TEXT NOT NULL, size INTEGER NOT NULL, modified INTEGER NOT NULL,
-                    dest TEXT NOT NULL, at INTEGER NOT NULL, PRIMARY KEY (target, key)
-                )""",
-            )
+            db.execSQL(LedgerSql.CREATE_COPIED)
             db.execSQL(
                 """CREATE TABLE runs (
                     target TEXT PRIMARY KEY, finished INTEGER NOT NULL, copied INTEGER NOT NULL, bytes INTEGER NOT NULL,
@@ -74,6 +69,16 @@ class SqliteBackupLedger(context: Context) : BackupLedger {
                 createSkipped(db)
                 createFinish(db)
             }
+            // The rows from before keep no hash and no tag (NULL): nothing is worked out for them afterwards.
+            // Only the columns that are not there: after a downgrade and an upgrade again they still are.
+            if (oldVersion < 3) LedgerSql.addUploadColumns(columnsOfCopied(db)).forEach(db::execSQL)
+        }
+
+        private fun columnsOfCopied(db: SQLiteDatabase): Set<String> = db.rawQuery(LedgerSql.COPIED_COLUMNS, null).use { c ->
+            val name = c.getColumnIndexOrThrow("name")
+            val out = HashSet<String>()
+            while (c.moveToNext()) out += c.getString(name)
+            out
         }
 
         override fun onDowngrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) = Unit
@@ -98,8 +103,12 @@ class SqliteBackupLedger(context: Context) : BackupLedger {
     @Synchronized
     override fun records(target: String): Map<String, BackupRecord> = guarded {
         val out = HashMap<String, BackupRecord>()
-        db().rawQuery("SELECT key, size, modified, dest, at FROM copied WHERE target = ?", arrayOf(target)).use { c ->
-            while (c.moveToNext()) out[c.getString(0)] = BackupRecord(c.getString(0), c.getLong(1), c.getLong(2), c.getString(3), c.getLong(4))
+        db().rawQuery(LedgerSql.SELECT_COPIED, arrayOf(target)).use { c ->
+            while (c.moveToNext()) {
+                val sha = if (c.isNull(5)) null else c.getString(5)
+                val tag = if (c.isNull(6)) null else c.getString(6)
+                out[c.getString(0)] = BackupRecord(c.getString(0), c.getLong(1), c.getLong(2), c.getString(3), c.getLong(4), sha, tag)
+            }
         }
         out
     }
@@ -156,6 +165,9 @@ class SqliteBackupLedger(context: Context) : BackupLedger {
             put("modified", record.modifiedMs)
             put("dest", record.destPath)
             put("at", record.atMs)
+            // Always written, as NULL when the row has none: a row written again never keeps the hash or tag of the copy before it.
+            if (record.sha256 == null) putNull(LedgerSql.SHA) else put(LedgerSql.SHA, record.sha256)
+            if (record.copyTag == null) putNull(LedgerSql.TAG) else put(LedgerSql.TAG, record.copyTag)
         }
         db().insertWithOnConflict("copied", null, values, SQLiteDatabase.CONFLICT_REPLACE)
         changed()
@@ -211,7 +223,7 @@ class SqliteBackupLedger(context: Context) : BackupLedger {
         }
 
         const val FILE_NAME = "backup-ledger.db"
-        private const val SCHEMA = 2
+        private const val SCHEMA = 3
 
         /** Less than this free on the phone and a run does not start: the ledger could not be written. */
         const val MIN_ROOM_BYTES = 16L * 1024 * 1024

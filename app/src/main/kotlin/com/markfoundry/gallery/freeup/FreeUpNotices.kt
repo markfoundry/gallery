@@ -118,23 +118,44 @@ object FreeUpTrashText {
         }
         // A bucket is never looked at for a confirm: when they were verified there, and that it is not looked at now (never "not connected").
         if (note.bucket) {
+            // Moved on a Quick check: the copy was not read back, so "verified against" is never said of it, and how it was checked is.
+            val quick = note.quick > 0
+            val how = when {
+                !quick -> null
+                note.count == 1 -> "That check compared the size and checksum the cloud reports for the copy. It did not read the copy back."
+                note.quick == 1 -> "For 1 of them the check compared the size and checksum the cloud reports for the copy. It did not read the copy back."
+                else -> "For ${nf.format(note.quick)} of them the check compared the size and checksum the cloud reports for the copy. It did not read the copy back."
+            }
             // Some of the backup's own bucket and some of one it no longer uses: each group is said as it is.
             val own = note.count - note.elsewhereCount
             if (note.elsewhere && note.elsewhereCount > 0 && own > 0) {
-                val ours = if (own == 1) "1 was verified against its copy in your cloud$`when`." else "${nf.format(own)} were verified against their copies in your cloud$`when`."
-                val old = if (note.elsewhereCount == 1) {
-                    "1 was verified in a cloud, or under a key, that your backup no longer uses, so it is not looked at."
-                } else {
-                    "${nf.format(note.elsewhereCount)} were verified in a cloud, or under a key, that your backup no longer uses, so they are not looked at."
+                val ours = when {
+                    quick -> if (own == 1) "1 was checked in your cloud$`when`." else "${nf.format(own)} were checked in your cloud$`when`."
+                    own == 1 -> "1 was verified against its copy in your cloud$`when`."
+                    else -> "${nf.format(own)} were verified against their copies in your cloud$`when`."
                 }
-                return listOfNotNull(freed, ours, old, notLooked, note.refusedNow?.let(::bucketCannotBeUsed) ?: BUCKET_NOT_LOOKED)
+                val verb = if (quick) "checked" else "verified"
+                val old = if (note.elsewhereCount == 1) {
+                    "1 was $verb in a cloud, or under a key, that your backup no longer uses, so it is not looked at."
+                } else {
+                    "${nf.format(note.elsewhereCount)} were $verb in a cloud, or under a key, that your backup no longer uses, so they are not looked at."
+                }
+                return listOfNotNull(freed, ours, old, how, notLooked, note.refusedNow?.let(::bucketCannotBeUsed) ?: BUCKET_NOT_LOOKED)
             }
             if (note.elsewhere) {
-                val verified = if (one) "It was verified against its copy in the cloud it was backed up to$`when`." else "They were verified against their copies in the cloud they were backed up to$`when`."
-                return listOfNotNull(freed, verified, notLooked, BUCKET_ELSEWHERE)
+                val verified = when {
+                    quick -> if (one) "It was checked in the cloud it was backed up to$`when`." else "They were checked in the cloud they were backed up to$`when`."
+                    one -> "It was verified against its copy in the cloud it was backed up to$`when`."
+                    else -> "They were verified against their copies in the cloud they were backed up to$`when`."
+                }
+                return listOfNotNull(freed, verified, how, notLooked, BUCKET_ELSEWHERE)
             }
-            val verified = if (one) "It was verified against its copy in your cloud$`when`." else "They were verified against their copies in your cloud$`when`."
-            return listOfNotNull(freed, verified, notLooked, note.refusedNow?.let(::bucketCannotBeUsed) ?: BUCKET_NOT_LOOKED)
+            val verified = when {
+                quick -> if (one) "It was checked in your cloud$`when`." else "They were checked in your cloud$`when`."
+                one -> "It was verified against its copy in your cloud$`when`."
+                else -> "They were verified against their copies in your cloud$`when`."
+            }
+            return listOfNotNull(freed, verified, how, notLooked, note.refusedNow?.let(::bucketCannotBeUsed) ?: BUCKET_NOT_LOOKED)
         }
         val checked = if (one) "It was checked against its copy on $drive$`when`." else "They were checked against their copies on $drive$`when`."
         val its = if (one) "its copy was" else "the copies were"

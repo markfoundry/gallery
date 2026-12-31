@@ -496,6 +496,36 @@ class CopyCheckTest {
     }
 
     @Test
+    fun aStrictLookTakesOnlyAStandardObjectUnderTheVeryChecksumTagItWasGiven() {
+        val made = (1..7).map { original(it) }
+        segment(1, *made.map { it.second }.toTypedArray())
+        fun bytesOf(n: Int) = rig.server.objects.getValue(path(n)).bytes
+        fun md5(n: Int) = java.security.MessageDigest.getInstance("MD5").digest(bytesOf(n)).joinToString("") { "%02x".format(it) }
+        val tags = (1..7).associate { path(it) to md5(it) }
+        // 2: in an archive class. 3: an archive state. 4: a weak tag on the HEAD. 5: a tag that is no checksum. 6: no tag given. 7: another tag given.
+        rig.server.objects[path(2)] = Stored(bytesOf(2), mapOf("x-amz-storage-class" to "GLACIER"))
+        rig.server.objects[path(3)] = Stored(bytesOf(3), mapOf("x-amz-restore" to "ongoing-request=\"false\""))
+        rig.server.objects[path(4)] = Stored(bytesOf(4), emptyMap(), "W/\"" + md5(4) + "\"")
+        rig.server.objects[path(5)] = Stored(bytesOf(5), emptyMap(), "\"opaque-version-17\"")
+        val expected = (1..7).associate { path(it) to whole(made[it - 1].first) }
+        val given = tags - path(6) + (path(5) to "opaque-version-17") + (path(7) to md5(1))
+        val check = ready()
+        assertEquals(
+            mapOf(
+                path(1) to BucketLook.THERE, path(2) to BucketLook.NOT_CHECKED, path(3) to BucketLook.NOT_CHECKED, path(4) to BucketLook.NOT_CHECKED,
+                path(5) to BucketLook.NOT_CHECKED, path(6) to BucketLook.NOT_CHECKED, path(7) to BucketLook.OTHER_SIZE,
+            ),
+            check.look(expected, given, strict = true),
+        )
+        // The look before a move of copies that were read back is as it was: no class is asked for, a weak or opaque tag is compared as
+        // it is, and a copy with no tag kept goes by its length.
+        val plain = check.look(expected, given)
+        for (n in listOf(1, 2, 3, 4, 5, 6)) assertEquals("object $n", BucketLook.THERE, plain[path(n)])
+        assertTrue(CopyCheck.isChecksumTag(md5(1)) && CopyCheck.isChecksumTag(md5(1) + "-3"))
+        for (other in listOf("", "abc", md5(1) + "-0", md5(1) + "-", "W/" + md5(1), md5(1).dropLast(1))) assertFalse(other, CopyCheck.isChecksumTag(other))
+    }
+
+    @Test
     fun aDeletionWrittenSinceTheCheckKeepsEveryPhoto() {
         val (a, ea) = original(1)
         segment(1, ea)

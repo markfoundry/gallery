@@ -433,8 +433,13 @@ class CopyCheck internal constructor(
      * size and hash, and a `HEAD` of it with exactly the length that size makes and the `ETag` the read-back was answered with ([sameWrite]).
      * [expected]: object path to the size and hash the check verified; [tags]: object path to the `ETag` its read-back gave ([tagOf]), kept by
      * the caller across checks (this check's own when not given). Blocking.
+     *
+     * [strict]: the look that stands in for a read-back (Free up space's Quick check). An object then counts only with a tag given for it
+     * in [tags], of the form a write's checksum has (32 hex characters, or those, a dash and a count of parts), the very same one on the
+     * `HEAD`, not a weak one (`W/`), and in the provider's standard storage class ([S3Head.standard]: an object a lifecycle rule moved to
+     * an archive keeps its length and tag while a read of it fails). Anything else is [BucketLook.NOT_CHECKED], never there.
      */
-    fun look(expected: Map<String, BucketCopy.Whole>, tags: Map<String, String> = emptyMap()): Map<String, BucketLook> {
+    fun look(expected: Map<String, BucketCopy.Whole>, tags: Map<String, String> = emptyMap(), strict: Boolean = false): Map<String, BucketLook> {
         val none = expected.mapValues { BucketLook.NOT_CHECKED }
         if (spoiled || reader.closed) return none
         val again = try {
@@ -454,12 +459,12 @@ class CopyCheck internal constructor(
         }
         val out = HashMap<String, BucketLook>()
         for ((path, want) in expected) {
-            out[path] = lookAt(path, want, tags)
+            out[path] = lookAt(path, want, tags, strict)
         }
         return out
     }
 
-    private fun lookAt(path: String, want: BucketCopy.Whole, tags: Map<String, String>): BucketLook {
+    private fun lookAt(path: String, want: BucketCopy.Whole, tags: Map<String, String>, strict: Boolean): BucketLook {
         val id = idOf(path) ?: return BucketLook.MISSING
         if (wanted != null && path !in wanted) return BucketLook.NOT_CHECKED
         if (id in reader.lostIds) return BucketLook.MISSING
@@ -473,7 +478,20 @@ class CopyCheck internal constructor(
         } ?: return BucketLook.MISSING
         if (head.length < 0) return BucketLook.NOT_CHECKED
         if (head.length != CloudFormat.objectLength(CloudFormat.KIND_ORIGINAL, want.size)) return BucketLook.OTHER_SIZE
-        return sameWrite(path, head, tags)
+        return if (strict) sameWriteStrict(path, head, tags) else sameWrite(path, head, tags)
+    }
+
+    /**
+     * [sameWrite] for a look that stands in for a read-back: no tag kept, a tag of another form, a weak tag or none on the `HEAD`, or an
+     * object outside the standard storage class is [BucketLook.NOT_CHECKED]; another strict tag is [BucketLook.OTHER_SIZE].
+     */
+    private fun sameWriteStrict(path: String, head: S3Head, tags: Map<String, String>): BucketLook {
+        val kept = tags[path]?.takeIf(::isChecksumTag) ?: return BucketLook.NOT_CHECKED
+        if (!head.standard) return BucketLook.NOT_CHECKED
+        val raw = head.etag?.trim() ?: return BucketLook.NOT_CHECKED
+        if (raw.startsWith("W/")) return BucketLook.NOT_CHECKED
+        val now = raw.trim('"').takeIf(::isChecksumTag) ?: return BucketLook.NOT_CHECKED
+        return if (now == kept) BucketLook.THERE else BucketLook.OTHER_SIZE
     }
 
     /**
@@ -543,6 +561,11 @@ class CopyCheck internal constructor(
         internal const val OBJECT = "o/"
         private const val LIST_PAGE = 1000
         private const val TOO_LARGE = "TooLarge"
+
+        private val CHECKSUM_TAG = Regex("[0-9a-fA-F]{32}(-[1-9][0-9]{0,4})?")
+
+        /** [tag] has the form of a write's checksum: the MD5 of one write (32 hex characters), or of its parts' MD5s with a dash and their count. */
+        fun isChecksumTag(tag: String): Boolean = CHECKSUM_TAG.matches(tag)
 
         /** An `ETag` as compared here: without its quotes and a weak `W/`; null when there is none. */
         private fun etagOf(raw: String?): String? = raw?.trim()?.removePrefix("W/")?.trim('"')?.takeIf { it.isNotEmpty() }

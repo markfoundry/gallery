@@ -54,7 +54,13 @@ class FreeUpWorker(context: Context, params: WorkerParameters) : CoroutineWorker
     override suspend fun doWork(): Result = withContext(Dispatchers.IO) {
         val app = applicationContext
         val service = FreeUp.service(app)
-        val options = FreeUpScheduler.optionsOf(inputData)
+        val asked = FreeUpScheduler.optionsOf(inputData)
+        // A Quick check that read a copy back and found it wrong dropped to the full read-back and kept the choices so: this work
+        // going on after a pause stays full, and its end says so.
+        val kept = service.store.options()
+        val stopped = service.store.quickStopped()
+        val options = FreeUpRules.checkOptions(kept, asked, stopped)
+        var quickDropped = FreeUpRules.dropped(kept, asked, stopped)
         when (val refusal = service.refusalNow()) {
             null -> Unit
             // The check starts after the backup.
@@ -111,7 +117,18 @@ class FreeUpWorker(context: Context, params: WorkerParameters) : CoroutineWorker
         // others, and not again once the work was restarted FreeUpLimits.LONG_READ_TRIES times (each restart reads it from its first byte).
         val longOver = if (dest.isBucket && options.checkVideosInFull) BucketCopies.readBack(inFull = false).wholeUpTo else Long.MAX_VALUE
         val longReads = FreeUpRules.longReadsNow(foreground, runAttemptCount)
-        val checker = FreeUpChecker(service.store, service.local, copies, FreeUpRunning.global, inFull = options.checkVideosInFull, longOver = longOver)
+        // The Quick check, only when the choices ask for it and the reader can ask the cloud about an object without reading it (a
+        // bucket's). When it stops, the kept choices go back to the full read-back before anything else is checked, so no summary
+        // and no move takes a Quick-checked record after it; choices that cannot be kept then move nothing at all.
+        val quick = if (options.method == CheckMethod.QUICK && copies is HashedLook) {
+            QuickCheck(copies, dropped = { refused ->
+                quickDropped = true
+                if (!FreeUpRules.keepFull(service.store, refused)) Log.w(TAG, "doWork: the choices could not be kept after the Quick check stopped, so none are believed")
+            })
+        } else {
+            null
+        }
+        val checker = FreeUpChecker(service.store, service.local, copies, FreeUpRunning.global, inFull = options.checkVideosInFull, longOver = longOver, quick = quick)
         val result = try {
             check(checker, choice, job, stop, hold, updates, notifier, foreground, longReads).also { lookAfterMoves(service.store, copies) }
         } finally {
@@ -121,20 +138,23 @@ class FreeUpWorker(context: Context, params: WorkerParameters) : CoroutineWorker
         if (result.busy) return@withContext Result.retry()
         service.store.compact()
         val reason = if (isStopped && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) stopReason else -1
-        Log.i(TAG, "doWork: ended ${result.end}, verified ${result.verified}, no match ${result.noMatch}, looked ${result.looked} of ${result.total}, stop reason $reason")
+        Log.i(TAG, "doWork: ended ${result.end}, verified ${result.verified}, no match ${result.noMatch}, looked ${result.looked} of ${result.total}, quick ${result.quick}, quick dropped $quickDropped, stop reason $reason")
         val systemStop = isStopped && !cancelledByUser()
         when {
             // Long reads left for the foreground: tried again (Android may allow it next time), a few times only, then said.
             result.end == CheckEnd.DONE && FreeUpRules.retryForLongReads(result.waitingLong, foreground, runAttemptCount) -> Result.retry()
-            result.end == CheckEnd.DONE && result.waitingLong > 0 -> Result.success(FreeUpScheduler.ended(CheckEnd.DONE, null, result.waitingLong))
+            result.end == CheckEnd.DONE && result.waitingLong > 0 -> Result.success(FreeUpScheduler.ended(CheckEnd.DONE, null, result.waitingLong, quickDropped))
             result.end == CheckEnd.DONE -> {
-                val summary = FreeUpCounts.summary(service.store.all(), dest, System.currentTimeMillis(), inFull = options.checkVideosInFull)
+                val summary = FreeUpCounts.summary(
+                    service.store.all(), dest, System.currentTimeMillis(), inFull = options.checkVideosInFull,
+                    quick = options.method == CheckMethod.QUICK && !quickDropped,
+                )
                 if (FreeUpNotices.doneWanted(summary.verified, Perf.appVisible)) notifier.done(FreeUpNotices.done(summary.verifiedBytes))
-                Result.success(FreeUpScheduler.ended(CheckEnd.DONE, null))
+                Result.success(FreeUpScheduler.ended(CheckEnd.DONE, null, quickDropped = quickDropped))
             }
             // Paused by the phone, stopped by Android's limits or held by a backup: it goes on by itself.
             result.end == CheckEnd.PAUSED || result.end == CheckEnd.BACKUP_RUNNING || (result.end == CheckEnd.STOPPED && systemStop) -> Result.retry()
-            else -> Result.success(FreeUpScheduler.ended(result.end, null))
+            else -> Result.success(FreeUpScheduler.ended(result.end, null, quickDropped = quickDropped))
         }
     }
 
@@ -274,6 +294,8 @@ object FreeUpScheduler {
     private const val KEY_END = "end"
     private const val KEY_REFUSAL = "refusal"
     private const val KEY_WAITING_LONG = "waitingLong"
+    private const val KEY_METHOD = "method"
+    private const val KEY_QUICK_DROPPED = "quickDropped"
 
     /** A paused or held check runs again after this, then 2x, 3x (linear), as the backup's retries do. */
     private const val RETRY_MINUTES = 2L
@@ -286,6 +308,7 @@ object FreeUpScheduler {
         .putBoolean(KEY_FAVOURITES, o.includeFavourites)
         .putBoolean(KEY_PRIVATE, o.includePrivate)
         .putBoolean(KEY_VIDEOS_IN_FULL, o.checkVideosInFull)
+        .putString(KEY_METHOD, o.method.name)
         .apply { o.folders?.let { putStringArray(KEY_FOLDERS, it.toTypedArray()) } }
         .build()
 
@@ -300,10 +323,12 @@ object FreeUpScheduler {
         includeFavourites = d.getBoolean(KEY_FAVOURITES, false),
         includePrivate = d.getBoolean(KEY_PRIVATE, false),
         checkVideosInFull = d.getBoolean(KEY_VIDEOS_IN_FULL, false),
+        // Missing or not known: the full read-back.
+        method = CheckMethod.entries.firstOrNull { it.name == d.getString(KEY_METHOD) } ?: CheckMethod.FULL,
     )
 
-    internal fun ended(end: CheckEnd, refusal: FreeUpRefusal?, waitingLong: Int = 0): Data =
-        workDataOf(KEY_END to end.name, KEY_REFUSAL to (refusal?.name ?: ""), KEY_WAITING_LONG to waitingLong)
+    internal fun ended(end: CheckEnd, refusal: FreeUpRefusal?, waitingLong: Int = 0, quickDropped: Boolean = false): Data =
+        workDataOf(KEY_END to end.name, KEY_REFUSAL to (refusal?.name ?: ""), KEY_WAITING_LONG to waitingLong, KEY_QUICK_DROPPED to quickDropped)
 
     fun start(context: Context, options: FreeUpOptions, replace: Boolean = false) {
         val app = context.applicationContext
@@ -338,6 +363,7 @@ object FreeUpScheduler {
                 lastEnd = finished?.getString(KEY_END)?.let { runCatching { CheckEnd.valueOf(it) }.getOrNull() },
                 refusal = finished?.getString(KEY_REFUSAL)?.takeIf { it.isNotEmpty() }?.let { runCatching { FreeUpRefusal.valueOf(it) }.getOrNull() },
                 waitingLong = finished?.getInt(KEY_WAITING_LONG, 0) ?: 0,
+                quickDropped = finished?.getBoolean(KEY_QUICK_DROPPED, false) ?: false,
             )
         }
 

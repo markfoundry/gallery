@@ -42,6 +42,110 @@ class BucketBackupEngineTest {
 
     private fun puts(prefix: String) = rig.server.requests("PUT", prefix).filterNot { it.has("uploadId") }
 
+    // ------------------------------------------------------------------------------- what the ledger keeps of an upload
+
+    private fun hexOf(algorithm: String, bytes: ByteArray) = CloudKeys.hex(java.security.MessageDigest.getInstance(algorithm).digest(bytes))
+
+    private fun headTag(id: String) = rig.s3().head("o/$id")?.etag?.trim('"')
+
+    @Test
+    fun theLedgerRowOfAnUploadKeepsTheHashOfWhatWasSealedAndTheTagTheBucketGaveIt() {
+        val a = phone.add(1, size = 3000)
+        val empty = phone.add(2, size = 0)
+        assertEquals(BackupEnd.Complete, engine(rig.target()).run(listOf(a, empty)).end)
+        for (s in listOf(a, empty)) {
+            val id = rig.idOf(s)
+            val row = ledger.records(rig.target().id).getValue(s.key)
+            // The hash is of the plain bytes the object really holds, and the tag is the bucket's own of the sealed bytes it stored.
+            assertEquals(hexOf("SHA-256", rig.openOriginal(id)), row.sha256)
+            assertEquals(hexOf("MD5", rig.objectBytes("o/$id")), row.copyTag)
+            assertEquals(headTag(id), row.copyTag)
+        }
+    }
+
+    @Test
+    fun theHashKeptIsOfTheBytesThatWereSentNotOfTheFileAsItWasPlanned() {
+        val a = phone.add(1, size = 5000)
+        val planned = phone.content(1).copyOf()
+        // The file's bytes are other ones by the time it is read for the upload (same size, same time).
+        val other = ByteArray(5000) { (it * 7 + 3).toByte() }
+        val reader = object : SourceReader {
+            override fun open(source: com.markfoundry.sealedbucket.domain.BackupSource): InputStream = ByteArrayInputStream(other)
+        }
+        assertEquals(BackupEnd.Complete, engine(rig.target(), reader).run(listOf(a)).end)
+        val row = ledger.records(rig.target().id).getValue(a.key)
+        assertEquals(hexOf("SHA-256", other), row.sha256)
+        assertFalse(hexOf("SHA-256", planned) == row.sha256)
+        assertArrayEquals(other, rig.openOriginal(rig.idOf(a)))
+    }
+
+    @Test
+    fun aBucketWhoseTagIsNotTheChecksumOfTheBytesSentKeepsNoHashAndNoTag() {
+        // A bucket that encrypts with a key of its own: its ETag looks like an MD5 and is not one.
+        rig.server.encryptionHeaders = mapOf("x-amz-server-side-encryption" to "aws:kms")
+        val a = phone.add(1, size = 3000)
+        assertEquals(BackupEnd.Complete, engine(rig.target()).run(listOf(a)).end)
+        val row = ledger.records(rig.target().id).getValue(a.key)
+        assertNull(row.sha256)
+        assertNull(row.copyTag)
+    }
+
+    @Test
+    fun aFileFoundAlreadyInTheBucketGetsARowWithNoHashAndNoTag() {
+        val a = phone.add(1, size = 3000)
+        assertEquals(BackupEnd.Complete, engine(rig.target()).run(listOf(a)).end)
+        // The ledger is lost: the next run finds the object by its id and writes the row again, with nothing of an upload it did not make.
+        val fresh = MemoryLedger()
+        val r = BackupEngine(rig.target(), fresh, phone, BackupArrangement.BY_DATE, utc) { clock++ }.run(listOf(a))
+        assertEquals(BackupEnd.Complete, r.end)
+        assertEquals(0, r.copied)
+        val row = fresh.records(rig.target().id).getValue(a.key)
+        assertEquals("o/" + rig.idOf(a), row.destPath)
+        assertNull(row.sha256)
+        assertNull(row.copyTag)
+    }
+
+    @Test
+    fun aTryThatIsThrownAwayLeavesNoRecordForALaterRowOfTheSameFile() {
+        val a = phone.add(1, size = 3000)
+        val target = rig.target()
+        target.preflight()
+        fun upload(commit: Boolean) = target.startFile(a).also { f ->
+            f.output.write(phone.content(1))
+            f.finish()
+            if (commit) f.commit(a.name, a.modifiedMs)
+        }
+        // An upload that committed left its record; a later try of the same file that is thrown away takes it with it, so a row written
+        // for the file afterwards (found already there) keeps nothing of an upload that is not its own.
+        upload(commit = true)
+        upload(commit = false).discard()
+        assertNull(target.storedAs(a))
+        // And a committed upload's record is given once.
+        upload(commit = true)
+        assertEquals(hexOf("SHA-256", phone.content(1)), target.storedAs(a)?.sha256)
+        assertNull(target.storedAs(a))
+    }
+
+    @Test
+    fun anUploadInPartsKeepsItsTagOnlyWhenTheBucketsTagIsTheOneItsPartsMake() {
+        val size = 9 * 1024 * 1024
+        // S3's own form for parts (the MD5 of the parts' MD5s and their count): kept, and it is what a HEAD answers.
+        rig.server.multipartEtagsOfParts = true
+        val a = phone.add(1, name = "VID_1.mp4", size = size)
+        assertEquals(BackupEnd.Complete, engine(rig.target()).run(listOf(a)).end)
+        val row = ledger.records(rig.target().id).getValue(a.key)
+        assertEquals(hexOf("SHA-256", phone.content(1)), row.sha256)
+        assertTrue(row.copyTag.orEmpty().endsWith("-2"))
+        assertEquals(headTag(rig.idOf(a)), row.copyTag)
+        // A bucket with a tag of another form for parts (here the MD5 of the whole): none is kept, so nothing is taken on trust.
+        rig.server.multipartEtagsOfParts = false
+        val b = phone.add(2, name = "VID_2.mp4", size = size)
+        assertEquals(BackupEnd.Complete, engine(rig.target()).run(listOf(b)).end)
+        val other = ledger.records(rig.target().id).getValue(b.key)
+        assertNull(other.sha256)
+        assertNull(other.copyTag)
+    }
+
     // ----------------------------------------------------------------------------------------------------- first run
 
     @Test

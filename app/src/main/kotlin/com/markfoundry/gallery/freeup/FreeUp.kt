@@ -206,11 +206,16 @@ internal class FreeUpService(private val app: Context) : FreeUpEngine {
         val choice = choice(options) ?: return@withContext null
         val t = now
         // Checked as far as these choices ask: a spot-checked copy is checked again once Check videos in full is on.
-        val checked = choice.candidates.filter { c -> store.get(dest.target, c.item.id)?.let { FreeUpRules.isValid(it, dest, t, options.checkVideosInFull) } == true }
+        val checked = choice.candidates.filter { c -> store.get(dest.target, c.item.id)?.let { FreeUpRules.isValid(it, dest, t, options.checkVideosInFull, quick = options.method == CheckMethod.QUICK) } == true }
         // A bucket's copies are read back by the check (guard 5): what that downloads for those not checked yet, and how many are spot-checked.
         val ids = checked.mapTo(HashSet()) { it.item.id }
-        val toRead = if (dest.isBucket) choice.candidates.filter { it.item.id !in ids }.map { it.item.sizeBytes } else emptyList()
+        val unchecked = if (dest.isBucket) choice.candidates.filter { it.item.id !in ids } else emptyList()
+        // The Quick check takes a copy with an upload record on the cloud's word and reads back one in FreeUpLimits.QUICK_WINDOW of them; the rest as ever.
+        val quick = if (options.method == CheckMethod.QUICK) unchecked.filter { FreeUpRules.uploadProof(it.record) != null && FreeUpRules.quickTakes(it.item.sizeBytes, options.checkVideosInFull) } else emptyList()
+        val quickIds = quick.mapTo(HashSet()) { it.item.id }
+        val toRead = unchecked.filter { it.item.id !in quickIds }.map { it.item.sizeBytes }
         val back = BucketCopies.readBack(options.checkVideosInFull)
+        val sampled = (quick.sumOf { back.bytesFor(it.item.sizeBytes) } + FreeUpLimits.QUICK_WINDOW - 1) / FreeUpLimits.QUICK_WINDOW
         FreeUpOffer(
             destination = dest,
             count = choice.candidates.size,
@@ -219,8 +224,10 @@ internal class FreeUpService(private val app: Context) : FreeUpEngine {
             checkedBytes = checked.sumOf { it.item.sizeBytes },
             kept = choice.kept,
             backedUp = choice.backedUp,
-            readBackBytes = toRead.sumOf(back::bytesFor),
+            readBackBytes = toRead.sumOf(back::bytesFor) + sampled,
             spotChecked = toRead.count(back::spotChecks),
+            quickCount = quick.size,
+            quickFullCount = if (options.method == CheckMethod.QUICK) toRead.size else 0,
         )
     }
 
@@ -255,9 +262,9 @@ internal class FreeUpService(private val app: Context) : FreeUpEngine {
     /** The reader of [dest]'s copies when none is read: a drive's (it reads only when asked), or none for a bucket (its session is opened by [move]). */
     private fun readerOf(dest: FreeUpDestination): CopyReader = if (dest.isBucket) NoCopies(dest) else DriveCopies.reader(app, dest)
 
-    private fun mover(dest: FreeUpDestination, offered: Map<Long, Int>? = null, counted: Set<Long>? = null, copies: CopyReader = readerOf(dest), inFull: Boolean) = FreeUpMover(
+    private fun mover(dest: FreeUpDestination, offered: Map<Long, Int>? = null, counted: Set<Long>? = null, copies: CopyReader = readerOf(dest), inFull: Boolean, proofs: Map<Long, UploadProof>? = null) = FreeUpMover(
         store, local, copies, FreeUpRunning.global,
-        elapsed = SystemClock::elapsedRealtime, sent = sent, current = ::current, offered = offered, counted = counted, inFull = inFull,
+        elapsed = SystemClock::elapsedRealtime, sent = sent, current = ::current, offered = offered, counted = counted, inFull = inFull, proofs = proofs,
         otherTrashAt = { InAppTrash.lastAt(app) },
     )
 
@@ -292,7 +299,7 @@ internal class FreeUpService(private val app: Context) : FreeUpEngine {
             null
         }
         try {
-            mover(dest, plan.offered, counted, bucket ?: readerOf(dest), plan.inFull).move(requests, stop, progress).also {
+            mover(dest, plan.offered, counted, bucket ?: readerOf(dest), plan.inFull, plan.proofs).move(requests, stop, progress).also {
                 store.compact()
                 Log.i(TAG, "move: ended ${it.end}, moved ${it.moved}, not moved ${it.notMoved}, changed ${it.changed}, in use ${it.inUse}, put back ${it.putBack}, waiting ${it.waiting}, copy gone ${it.copyGone}")
             }
@@ -410,6 +417,8 @@ internal class FreeUpService(private val app: Context) : FreeUpEngine {
     override suspend fun trashLook(ids: Collection<Long>): FreeUpTrashNote? = withContext(Dispatchers.IO) { note(ids, look = true) }
 
     override suspend fun savedOptions(): FreeUpOptions? = withContext(Dispatchers.IO) { store.options() }
+
+    override suspend fun quickStopped(): Boolean = withContext(Dispatchers.IO) { store.quickStopped() }
 
     /**
      * The confirm's note: the records against their rows in Trash (one query), a record whose row is not the one it put there made

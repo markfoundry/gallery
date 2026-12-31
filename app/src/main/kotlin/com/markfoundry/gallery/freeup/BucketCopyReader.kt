@@ -41,6 +41,13 @@ interface BucketSession {
      */
     fun look(expected: Map<String, Fingerprint>, tags: Map<String, String> = emptyMap()): Map<String, CopyLook>
 
+    /**
+     * [look] for the Quick check, which takes its answer in place of a read-back: an object counts only with its upload's tag given in
+     * [tags], of a checksum's form and not weak, the same on the `HEAD`, and in the cloud's standard storage class (an archived object
+     * keeps its length and tag, and cannot be read). Anything else is [CopyLook.NOT_CHECKED].
+     */
+    fun lookStrict(expected: Map<String, Fingerprint>, tags: Map<String, String>): Map<String, CopyLook>
+
     /** The look after a move: a `HEAD` of each object whatever the list says (gone or changed is proved by it alone), the list for "there". */
     fun lookAfter(expected: Map<String, Fingerprint>, tags: Map<String, String> = emptyMap()): Map<String, CopyLook>
 
@@ -89,6 +96,12 @@ class BucketCopyReader(override val destination: FreeUpDestination, private val 
     override fun lookHashed(copies: Map<String, Fingerprint>, tags: Map<String, String>): Map<String, CopyLook> {
         if (!session.unmetered()) throw TargetUnavailable("not on an unmetered network")
         val looks = session.look(copies, tags)
+        return copies.keys.associateWith { looks[it] ?: CopyLook.NOT_CHECKED }
+    }
+
+    override fun lookQuick(copies: Map<String, Fingerprint>, tags: Map<String, String>): Map<String, CopyLook> {
+        if (!session.unmetered()) throw TargetUnavailable("not on an unmetered network")
+        val looks = session.lookStrict(copies, tags)
         return copies.keys.associateWith { looks[it] ?: CopyLook.NOT_CHECKED }
     }
 

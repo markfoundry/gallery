@@ -60,6 +60,8 @@ class FreeUpMover(
     private val offered: Map<Long, Int>? = null,
     private val counted: Set<Long>? = null,
     private val inFull: Boolean,
+    /** What each offered item's ledger row says of its upload now ([MovePlan.proofs]); null: no Quick-checked record moves. */
+    private val proofs: Map<Long, UploadProof>? = null,
     private val otherTrashAt: () -> Long = { Long.MAX_VALUE },
 ) {
     private data class Tally(
@@ -111,10 +113,13 @@ class FreeUpMover(
         val here = store.of(dest.target)
         // Read as far as the choices ask now ([inFull]): a spot-checked copy is not enough once "Check videos in full" is on. Only what
         // the confirm counted ([counted]); a group with a member it did not count stays whole.
-        val batches = FreeUpRules.batches(if (counted == null) here else here.filter { it.mediaId in counted }, dest, now(), batchSize, offered, inFull)
-        val byRules = FreeUpRules.batches(here, dest, now(), batchSize, offered, inFull).sumOf { it.size }
+        val batches = FreeUpRules.batches(if (counted == null) here else here.filter { it.mediaId in counted }, dest, now(), batchSize, offered, inFull, proofs != null, proofs)
+        val byRules = FreeUpRules.batches(here, dest, now(), batchSize, offered, inFull, proofs != null, proofs).sumOf { it.size }
         // Checked, but not what the rules offer now (an album, a tag, a date since, or other choices): it stays.
-        val notOffered = if (offered == null) 0 else FreeUpRules.batches(here, dest, now(), batchSize, inFull = inFull).sumOf { it.size } - byRules
+        // Quick-checked, and the ledger row no longer says what it said at the check (backed up again since): counted by the summary
+        // (it has no ledger), not moved here. It stays, and is said with those that stay, so the count asked for is accounted for.
+        val unproven = if (proofs == null) 0 else FreeUpRules.batches(here, dest, now(), batchSize, offered, inFull, quick = true).sumOf { it.size } - byRules
+        val notOffered = unproven + if (offered == null) 0 else FreeUpRules.batches(here, dest, now(), batchSize, inFull = inFull, quick = proofs != null, proofs = proofs).sumOf { it.size } - byRules
         // Checked since the confirm was built (a request settled back to checked, a check that ended): it stays too.
         val notCounted = byRules - batches.sumOf { it.size }
         if (batches.isEmpty()) {
@@ -277,7 +282,7 @@ class FreeUpMover(
     private fun lastLook(sending: List<FreeUpRecord>, tally: Tally): List<FreeUpRecord>? {
         val dest = copies.destination
         val t = now()
-        val (fresh, old) = sending.partition { FreeUpRules.isValid(it, dest, t, inFull) }
+        val (fresh, old) = sending.partition { FreeUpRules.movable(it, dest, t, inFull, proofs) }
         tally.expired += old.size
         val there = if (!dest.isBucket || fresh.isEmpty()) {
             fresh.mapTo(HashSet()) { it.mediaId }
@@ -299,9 +304,16 @@ class FreeUpMover(
      * The copies of [records] looked at: with the hashes they were checked with when the reader knows them ([HashedLook]), and the tags
      * their read-backs gave ([FreeUpRecord.copyTag]), else the sizes.
      */
-    private fun lookAt(records: List<FreeUpRecord>): Map<String, CopyLook> =
-        (copies as? HashedLook)?.lookHashed(records.associate { it.destPath to Fingerprint(it.sizeBytes, it.sha256) }, FreeUpRules.copyTags(records))
-            ?: copies.look(records.associate { it.destPath to it.sizeBytes })
+    private fun lookAt(records: List<FreeUpRecord>): Map<String, CopyLook> {
+        val hashed = copies as? HashedLook ?: return copies.look(records.associate { it.destPath to it.sizeBytes })
+        fun prints(of: List<FreeUpRecord>) = of.associate { it.destPath to Fingerprint(it.sizeBytes, it.sha256) }
+        // A Quick-checked copy was never read back: it is looked at as its check looked at it (the same method, no weaker one).
+        val (quick, read) = records.partition { it.readLevel == ReadLevel.QUICK }
+        val out = HashMap<String, CopyLook>()
+        if (read.isNotEmpty()) out += hashed.lookHashed(prints(read), FreeUpRules.copyTags(read))
+        if (quick.isNotEmpty()) out += hashed.lookQuick(prints(quick), FreeUpRules.copyTags(quick))
+        return out
+    }
 
     /** What the gate sent and what came of the wait. */
     private class Asked(val sent: List<FreeUpRecord>, val before: Map<Long, LocalRow>, val wait: TrashWait.End) : Gated

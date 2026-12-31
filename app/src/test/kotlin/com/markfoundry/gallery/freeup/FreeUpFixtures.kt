@@ -332,16 +332,24 @@ class FakeBucketSession : BucketSession {
     val lookTags = mutableListOf<Map<String, String>>()
     val afterLookTags = mutableListOf<Map<String, String>>()
 
+    /** Object paths the last backup check found missing (the package's lost list): never there, whatever else is known of them. */
+    val lost = HashSet<String>()
+
     /** Another tag given for [p] than the object's now. */
     private fun rewritten(p: String, tags: Map<String, String>) = tags[p]?.let { it != etags[p] } == true
 
     /** Runs once at the next look, before it answers: something that happens in the bucket meanwhile. */
     var onLook: (() -> Unit)? = null
 
+    /** Runs at each read-back, before it answers, with the object's path: something that happens on the phone meanwhile. */
+    var onVerify: ((String) -> Unit)? = null
+
     override fun verify(objectPath: String, size: Long, stop: () -> Boolean): BucketRead {
         verifies += objectPath
+        onVerify?.invoke(objectPath)
         meteredAfterVerifies?.let { if (verifies.size >= it) metered = true }
         answers[objectPath]?.let { return it }
+        if (objectPath in lost) return BucketRead.Missing
         val b = copies[objectPath] ?: return BucketRead.Missing
         if (b.size.toLong() != size) return BucketRead.OtherSize(b.size.toLong())
         return BucketRead.Whole(Fingerprint.of(ByteArrayInputStream(b)), etags[objectPath].orEmpty(), ReadLevel.WHOLE)
@@ -356,11 +364,23 @@ class FakeBucketSession : BucketSession {
         lookTags += tags
         return expected.mapValues { (p, want) ->
             lookAnswers[p] ?: when {
-                copies[p] == null -> CopyLook.MISSING
+                p in lost || copies[p] == null -> CopyLook.MISSING
                 Fingerprint.of(ByteArrayInputStream(copies.getValue(p))) != want || rewritten(p, tags) -> CopyLook.OTHER_SIZE
                 else -> CopyLook.THERE
             }
         }
+    }
+
+    /** Object paths a lifecycle rule moved to an archive: their length and tag are as they were, and no read reaches them. */
+    val archived = HashSet<String>()
+
+    /** The paths of each strict look ([lookStrict]), in order. */
+    val strictLooks = mutableListOf<Set<String>>()
+
+    /** As the real one: [look], and never there without the upload's tag given, or for an archived object. */
+    override fun lookStrict(expected: Map<String, Fingerprint>, tags: Map<String, String>): Map<String, CopyLook> {
+        strictLooks += expected.keys.toSet()
+        return look(expected, tags).mapValues { (p, l) -> if (l == CopyLook.THERE && (tags[p] == null || p in archived)) CopyLook.NOT_CHECKED else l }
     }
 
     /** As the real one: what each `HEAD` proves (gone, changed), whatever [lookAnswers] says of the list; nothing when it cannot be made. */

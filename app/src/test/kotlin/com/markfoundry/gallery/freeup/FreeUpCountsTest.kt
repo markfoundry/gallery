@@ -328,6 +328,41 @@ class FreeUpCountsTest {
     }
 
     @Test
+    fun aTrashNoteNeverSaysAQuickCheckedCopyWasVerifiedAgainstAndSaysHowItWasChecked() {
+        val bucket = FakeBucketSession.DEST
+        fun moved(id: Long, level: ReadLevel) = rec(id, FreeUpState.IN_TRASH, target = bucket.target).copy(stamp = bucket.stamp, lookedAfter = true, readLevel = level)
+        val records = listOf(moved(1, ReadLevel.QUICK), moved(2, ReadLevel.QUICK), moved(3, ReadLevel.WHOLE))
+        val rows: Map<Long, LocalRow?> = records.associate { it.mediaId to trashedRow(it) }
+        val utc = TimeZone.getTimeZone("UTC")
+        fun line(ids: List<Long>, of: List<FreeUpRecord> = records, one: Boolean = false) =
+            FreeUpTrashText.confirmLine(FreeUpCounts.trashNote(of, ids, bucket, rows = rows)!!, Locale.UK, utc, ofOne = one)
+        val how = "the check compared the size and checksum the cloud reports for the copy. It did not read the copy back."
+        assertEquals(2, FreeUpCounts.trashNote(records, listOf(1L, 2L, 3L), bucket, rows = rows)!!.quick)
+        assertEquals("3 of these were freed up. They were checked in your cloud on 27 Dec 2026. For 2 of them $how ${FreeUpTrashText.BUCKET_NOT_LOOKED}", line(listOf(1L, 2L, 3L)))
+        assertEquals("2 of these were freed up. They were checked in your cloud on 27 Dec 2026. For 1 of them $how ${FreeUpTrashText.BUCKET_NOT_LOOKED}", line(listOf(2L, 3L)))
+        assertEquals(
+            "Free up space moved this here. It was checked in your cloud on 27 Dec 2026. That check compared the size and checksum the cloud reports for the copy. " +
+                "It did not read the copy back. ${FreeUpTrashText.BUCKET_NOT_LOOKED}",
+            line(listOf(1L), one = true),
+        )
+        // One that was read back is said as before.
+        assertEquals("Free up space moved this here. It was verified against its copy in your cloud on 27 Dec 2026. ${FreeUpTrashText.BUCKET_NOT_LOOKED}", line(listOf(3L), one = true))
+        // Under a key the backup no longer uses, alone and beside the backup's own: never "verified" either.
+        val old = records.map { if (it.mediaId == 2L) it.copy(stamp = "repo:" + "cd".repeat(32)) else it }
+        assertEquals(
+            "3 of these were freed up. 2 were checked in your cloud on 27 Dec 2026. 1 was checked in a cloud, or under a key, that your backup no longer uses, so it is not looked at. " +
+                "For 2 of them $how ${FreeUpTrashText.BUCKET_NOT_LOOKED}",
+            line(listOf(1L, 2L, 3L), old),
+        )
+        assertEquals(
+            "Free up space moved this here. It was checked in the cloud it was backed up to on 27 Dec 2026. That check compared the size and checksum the cloud reports for the copy. " +
+                "It did not read the copy back. ${FreeUpTrashText.BUCKET_ELSEWHERE}",
+            line(listOf(2L), old, one = true),
+        )
+        for (ids in listOf(listOf(1L), listOf(1L, 2L), listOf(1L, 2L, 3L))) for (of in listOf(records, old)) assertFalse(line(ids, of).contains("verified"))
+    }
+
+    @Test
     fun aBucketsTrashNoteSaysWhenItsCopiesWereVerifiedAndNeverThatItWasLookedAtOrNotConnected() {
         val bucket = FakeBucketSession.DEST
         // Looked at after their move, and there (the look that could not be made is aTrashNoteNeverVouches...'s).

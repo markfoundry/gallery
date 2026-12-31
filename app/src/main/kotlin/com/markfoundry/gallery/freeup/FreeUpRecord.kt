@@ -121,7 +121,18 @@ data class FreeUpDestination(val target: String, val stamp: String, val treeUri:
  * "Check videos in full"). [SPOT]: a bucket's copy over that, by its first and last parts, compared with the phone's file there, and the
  * checksum the backup recorded compared with the whole file. [NONE]: not known (a record from before this was kept): not a check.
  */
-enum class ReadLevel { NONE, SPOT, WHOLE }
+enum class ReadLevel {
+    NONE,
+    SPOT,
+    WHOLE,
+
+    /**
+     * Not read back: the Quick check ([CheckMethod.QUICK]). The ledger row's upload hash was this file's hash at the check, and the
+     * cloud reported the object with the size and the tag the upload recorded ([FreeUpRecord.copyTag], never empty for it). Weaker
+     * than [SPOT]: valid only where the kept choices ask for the Quick check ([FreeUpRules.isValid]), never taken as a read-back.
+     */
+    QUICK,
+}
 
 /**
  * One item as the free-up store keeps it (design 3.1): names, folders, sizes, dates and a hash, no photo content, in `no_backup/`.
@@ -176,6 +187,12 @@ data class FreeUpRecord(
     val lookedAfter: Boolean = false,
     val copyTag: String = "",
     val readLevel: ReadLevel = ReadLevel.NONE,
+    /**
+     * Its Quick check was taken back: the Quick check stopped itself after this record was filed ([FreeUpChecker]). It is never a
+     * check again ([FreeUpRules.isValid]), but it keeps everything else: its level (the notes still say it was Quick-checked,
+     * never read back) and its request times (a late Allow is still settled by recovery, with its look after the move).
+     */
+    val revoked: Boolean = false,
 ) {
     /** Checked against a bucket (its target is a cloud one): only such a record has a look after its move ([lookedAfter]). */
     val ofBucket: Boolean get() = target.startsWith(FreeUpDestination.BUCKET_PREFIX)
