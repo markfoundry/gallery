@@ -50,7 +50,7 @@ class PreviewKeeperTest {
 
     private fun keeper(bucket: Bucket) = PreviewKeeper(
         wanted = { wanted }, kept = { KeptPreviews(bucket.kept.toSet(), bucket.kept.size * PreviewKeeper.ABOUT_BYTES) }, unmetered = { wifi },
-        passes = passes, previews = { onNone -> MovePreviews({ bucket.source() }, onNone = onNone, atOnce = 1) }, nowMs = { clock },
+        passes = passes, previews = { onNone -> MovePreviews({ bucket.source() }, onNone = onNone, atOnce = 1, unmetered = { true }) }, nowMs = { clock },
     )
 
     private fun settle(test: () -> Boolean) {

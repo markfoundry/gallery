@@ -65,7 +65,8 @@ class MovePreviews(
     /** Told each photo the bucket has no usable preview of, so it is not asked for again and again. */
     private val onNone: (String) -> Unit = {},
     /** The phone is on Wi-Fi now: asked before each fetch, so a pass ends when the network changes to mobile data under it. */
-    private val unmetered: () -> Boolean = { true },
+    // Not Wi-Fi unless the caller says so: a caller that forgets to pass it fetches nothing.
+    private val unmetered: () -> Boolean = { false },
 ) {
     /** How many of [objectIds] were fetched and checked. */
     suspend fun keep(objectIds: Collection<String>): Int {
@@ -150,7 +151,7 @@ class MovePreviews(
          * Over a visit of the bucket in use that is online and has no phone library ([CloudGridSession.previewVisitOf]: opening it reads
          * neither MediaStore nor the ledger); its session ends with the pass.
          */
-        fun phone(context: Context, warn: (String) -> Unit, onNone: (String) -> Unit = {}, unmetered: () -> Boolean = { true }): MovePreviews {
+        fun phone(context: Context, warn: (String) -> Unit, onNone: (String) -> Unit = {}, unmetered: () -> Boolean = { false }): MovePreviews {
             val app = context.applicationContext
             return MovePreviews({
                 val visit = CloudGridSession.previewVisitOf(app)

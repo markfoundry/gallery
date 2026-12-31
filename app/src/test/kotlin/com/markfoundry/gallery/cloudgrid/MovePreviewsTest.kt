@@ -53,7 +53,7 @@ class MovePreviewsTest {
     fun eachPreviewIsAskedForOnceAFewAtATimeAndTheSessionIsClosed() {
         val source = Source(none = setOf(gridId(2)))
         val warned = ArrayList<String>()
-        val kept = go { MovePreviews({ source }, { warned += it }).keep(ids(1..40)) }
+        val kept = go { MovePreviews({ source }, { warned += it }, unmetered = { true }).keep(ids(1..40)) }
         assertEquals(39, kept)
         assertEquals(ids(1..40).sorted(), source.asked.sorted())
         assertTrue("more than one at a time, never more than the store's lanes: ${source.most}", source.most in 2..MovePreviews.AT_ONCE)
@@ -65,19 +65,19 @@ class MovePreviewsTest {
     @Test
     fun photosWithNoPreviewInTheBucketDoNotEndThePass() {
         val source = Source(none = ids(1..20).toSet())
-        assertEquals(5, go { MovePreviews({ source }, atOnce = 1).keep(ids(1..25)) })
+        assertEquals(5, go { MovePreviews({ source }, atOnce = 1, unmetered = { true }).keep(ids(1..25)) })
         assertEquals(25, source.asked.size)
     }
 
     @Test
     fun aBucketThatCannotBeAskedIsLeftAfterAFewPhotosWhateverCameBetween() {
         val down = Source(down = ids(1..40).toSet())
-        assertEquals(0, go { MovePreviews({ down }, atOnce = 1).keep(ids(1..40)) })
+        assertEquals(0, go { MovePreviews({ down }, atOnce = 1, unmetered = { true }).keep(ids(1..40)) })
         assertEquals("not forty requests to a bucket that does not answer", MovePreviews.MAX_DOWN, down.asked.size)
         assertEquals(1, down.closed)
         // One that answered between two that did not does not start the count again.
         val crawling = Source(down = setOf(gridId(1), gridId(3), gridId(5)))
-        assertEquals(2, go { MovePreviews({ crawling }, atOnce = 1).keep(ids(1..40)) })
+        assertEquals(2, go { MovePreviews({ crawling }, atOnce = 1, unmetered = { true }).keep(ids(1..40)) })
         assertEquals(5, crawling.asked.size)
     }
 
@@ -87,7 +87,7 @@ class MovePreviewsTest {
         val stalled = Source(stallAt = gridId(2))
         val warned = ArrayList<String>()
         val start = System.nanoTime()
-        val kept = go { MovePreviews({ stalled }, { warned += it }, limitMs = 300, atOnce = 1).keep(ids(1..9)) }
+        val kept = go { MovePreviews({ stalled }, { warned += it }, limitMs = 300, atOnce = 1, unmetered = { true }).keep(ids(1..9)) }
         val ms = (System.nanoTime() - start) / 1_000_000
         assertEquals(1, kept)
         assertTrue("ended at the limit, not at the fetch: $ms ms", ms in 250..5_000)
@@ -131,7 +131,7 @@ class MovePreviewsTest {
         val stuck = Blocking(blockAt = setOf(gridId(2), gridId(3)))
         val warned = ArrayList<String>()
         val start = System.nanoTime()
-        val kept = go { MovePreviews({ stuck }, { warned += it }, limitMs = 300, atOnce = 2).keep(ids(1..9)) }
+        val kept = go { MovePreviews({ stuck }, { warned += it }, limitMs = 300, atOnce = 2, unmetered = { true }).keep(ids(1..9)) }
         assertEquals(1, kept)
         assertTrue("back at the limit: ${ms(start)} ms", ms(start) in 250..4_000)
         assertEquals("closed once, by the limit", 1, stuck.closed.get())
@@ -144,7 +144,7 @@ class MovePreviewsTest {
     fun aPassCancelledFromOutsideClosesItsSessionFirst() {
         val stuck = Blocking(blockAt = setOf(gridId(1)))
         val scope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.Default)
-        val job = scope.launch { MovePreviews({ stuck }, atOnce = 1).keep(ids(1..9)) }
+        val job = scope.launch { MovePreviews({ stuck }, atOnce = 1, unmetered = { true }).keep(ids(1..9)) }
         while (stuck.asked.isEmpty()) Thread.sleep(5)
         val start = System.nanoTime()
         go { job.cancelAndJoin() }
@@ -160,8 +160,8 @@ class MovePreviewsTest {
         val first = Blocking(blockAt = setOf(gridId(3)), folder = folder)
         var secondOpened = 0
         val passes = PreviewPasses()
-        passes.start(ids(1..9)) { MovePreviews({ first }, atOnce = 1) }
-        passes.start(ids(11..19)) { MovePreviews({ secondOpened++; Blocking(emptySet(), folder) }) }
+        passes.start(ids(1..9)) { MovePreviews({ first }, atOnce = 1, unmetered = { true }) }
+        passes.start(ids(11..19)) { MovePreviews({ secondOpened++; Blocking(emptySet(), folder) }, unmetered = { true }) }
         while (first.asked.size < 3) Thread.sleep(5)
         assertEquals("one pass at a time: the second waits", 0, secondOpened)
         val start = System.nanoTime()
@@ -176,7 +176,7 @@ class MovePreviewsTest {
         assertEquals("the pass that waited never opened a session", 0, secondOpened)
         // And a pass after it runs as ever.
         val later = Blocking(emptySet())
-        go { passes.start(ids(1..2)) { MovePreviews({ later }) }.join() }
+        go { passes.start(ids(1..2)) { MovePreviews({ later }, unmetered = { true }) }.join() }
         assertEquals(2, later.asked.size)
     }
 
@@ -199,7 +199,7 @@ class MovePreviewsTest {
             }
         }
         val passes = PreviewPasses()
-        val jobs = (1..3).map { passes.start(ids(1..8)) { MovePreviews({ source() }) } }
+        val jobs = (1..3).map { passes.start(ids(1..8)) { MovePreviews({ source() }, unmetered = { true }) } }
         go { jobs.forEach { it.join() } }
         assertEquals(1, most)
     }
@@ -208,10 +208,10 @@ class MovePreviewsTest {
     @Test
     fun theTilesAreToldWhenPreviewsWereKept() {
         var told = 0
-        assertEquals(50, go { MovePreviews({ Source() }, atOnce = 1, onKept = { told++ }).keep(ids(1..50)) })
+        assertEquals(50, go { MovePreviews({ Source() }, atOnce = 1, onKept = { told++ }, unmetered = { true }).keep(ids(1..50)) })
         assertEquals("at 24, at 48 and at the end", 3, told)
         told = 0
-        go { MovePreviews({ Source(none = ids(1..5).toSet()) }, onKept = { told++ }).keep(ids(1..5)) }
+        go { MovePreviews({ Source(none = ids(1..5).toSet()) }, onKept = { told++ }, unmetered = { true }).keep(ids(1..5)) }
         assertEquals("none kept: no tile has a new picture", 0, told)
     }
 
@@ -219,13 +219,13 @@ class MovePreviewsTest {
     fun nothingItThrowsLeavesItAndNoSessionMeansNoPreview() {
         val warned = ArrayList<String>()
         val broken = Source(throwAt = gridId(2))
-        assertEquals(1, go { MovePreviews({ broken }, { warned += it }, atOnce = 1).keep(ids(1..3)) })
+        assertEquals(1, go { MovePreviews({ broken }, { warned += it }, atOnce = 1, unmetered = { true }).keep(ids(1..3)) })
         assertEquals(1, broken.closed)
         assertEquals("the class, never the words", "keep: the previews could not be kept, IOException", warned[0])
-        assertEquals(0, go { MovePreviews({ null }).keep(ids(1..1)) })
-        assertEquals(0, go { MovePreviews({ throw IllegalStateException("no key") }).keep(ids(1..1)) })
+        assertEquals(0, go { MovePreviews({ null }, unmetered = { true }).keep(ids(1..1)) })
+        assertEquals(0, go { MovePreviews({ throw IllegalStateException("no key") }, unmetered = { true }).keep(ids(1..1)) })
         var opened = 0
-        assertEquals("no photo to keep one of: no session is opened", 0, go { MovePreviews({ opened++; Source() }).keep(emptyList()) })
+        assertEquals("no photo to keep one of: no session is opened", 0, go { MovePreviews({ opened++; Source() }, unmetered = { true }).keep(emptyList()) })
         assertEquals(0, opened)
     }
 
@@ -234,12 +234,24 @@ class MovePreviewsTest {
     fun aPhoneWithNoRoomAsksTheBucketForNothing() {
         val warned = ArrayList<String>()
         var opened = 0
-        val kept = go { MovePreviews({ opened++; Source() }, { warned += it }, room = { false }).keep(ids(1..2)) }
+        val kept = go { MovePreviews({ opened++; Source() }, { warned += it }, room = { false }, unmetered = { true }).keep(ids(1..2)) }
         assertEquals(0, kept)
         assertEquals(0, opened)
         assertEquals(listOf("keep: no room on this phone to keep 2 previews"), warned)
         val filling = Source()
-        assertEquals(3, go { MovePreviews({ filling }, room = { filling.asked.size < 3 }, atOnce = 1).keep(ids(1..9)) })
+        assertEquals(3, go { MovePreviews({ filling }, room = { filling.asked.size < 3 }, atOnce = 1, unmetered = { true }).keep(ids(1..9)) })
+    }
+
+    /** A pass nobody told about the network takes it for not Wi-Fi: wiring that is dropped fetches nothing, instead of fetching on mobile data. */
+    @Test
+    fun aPassThatIsNotToldTheNetworkIsWiFiFetchesNothing() {
+        val source = Source()
+        assertEquals(0, go { MovePreviews({ source }, atOnce = 1).keep(ids(1..9)) })
+        assertTrue(source.asked.isEmpty())
+        val main = generateSequence(java.io.File("").absoluteFile) { it.parentFile }.map { java.io.File(it, "app/src/main/kotlin/com/markfoundry/gallery") }.first { it.isDirectory }
+        val text = java.io.File(main, "cloudgrid/MovePreviews.kt").readText()
+        assertTrue("the phone's pass is not Wi-Fi by default either", "onNone: (String) -> Unit = {}, unmetered: () -> Boolean = { false }): MovePreviews {" in text)
+        assertTrue(Regex("onNone = onNone, unmetered = unmetered\\b").containsMatchIn(text))
     }
 
     /** Wi-Fi went and mobile data took over in the middle of a pass: no further preview is fetched. */
