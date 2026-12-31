@@ -11,6 +11,8 @@ feature, its gate and its screens are not in this branch; what depends on it sta
   code the backup uses now, in state `IN_TRASH` or `FREED` (`cloudgrid/MovedRecords`). A file that is merely not on this phone (a screenshot
   put in Trash, a duplicate Cleanup removed, an older version of an edited photo) is never a tile. No list of the bucket is read for Photos
   and no request is made for the grid.
+- **A photo that changed and was then put in Trash is never a cloud tile** (`FreeUpWhy.CHANGED_THEN_TRASHED`, a `LEFT` record): the bucket
+  holds the version from before the change, not the photo that is in Trash. Free up space's own pages say what happened to it.
 - **One grid type.** `MediaItem.cloud: CloudPart?` (time left in Trash, the former library id, lost, the grid key). A cloud tile's id is the
   Cloud library's tile id for the same object (the first 63 bits of the object id, sign set). The object id is not carried by the item: it is
   looked up by tile id (`MovedTiles.objectOf`).
