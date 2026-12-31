@@ -32,6 +32,7 @@ import com.markfoundry.gallery.backup.selected.SelectedBackups
 import com.markfoundry.gallery.backup.selected.SelectedWork
 import com.markfoundry.gallery.domain.BackupConfig
 import com.markfoundry.gallery.ml.ScanPolicy
+import com.markfoundry.gallery.perf.ForegroundStart
 import com.markfoundry.gallery.perf.Perf
 import com.markfoundry.sealedbucket.backup.BackupEngine
 import com.markfoundry.sealedbucket.backup.BackupFinish
@@ -118,16 +119,8 @@ class BackupWorker(context: Context, params: WorkerParameters) : CoroutineWorker
     override suspend fun getForegroundInfo(): ForegroundInfo = notifier.info(BackupNotices.of(null))
 
     /** Android may refuse (the work began in the background, or today's dataSync time is used up): it then runs as plain work. */
-    override suspend fun show(notice: BackupNotice): Boolean = try {
-        setForeground(notifier.info(notice))
-        true
-    } catch (e: IllegalStateException) {
-        Log.w(TAG, "goForeground: not allowed now, backing up in the background, ${e.javaClass.simpleName}")
-        false
-    } catch (e: SecurityException) {
-        Log.w(TAG, "goForeground: refused, backing up in the background, ${e.javaClass.simpleName}")
-        false
-    }
+    override suspend fun show(notice: BackupNotice): Boolean =
+        ForegroundStart.shared.attempt(TAG, "backing up in the background") { setForeground(notifier.info(notice)) }
 
     override fun retire() {
         WorkManager.getInstance(applicationContext).cancelWorkById(id).result.get()

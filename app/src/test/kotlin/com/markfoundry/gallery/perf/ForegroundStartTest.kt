@@ -84,18 +84,27 @@ class ForegroundStartTest {
         }
     }
 
-    /** The files that still catch the refusal by hand, each with why it is not moved here. */
-    private val byHand = mapOf(
-        "backup/BackupWorker.kt" to "the backup's own builder moves it (it logs once per slice)",
-        "backup/cloud/restore/RestoreWorker.kt" to "the backup's own builder moves it (a refused restore pauses)",
-    )
-
     @Test
     fun everyWorkerGoesForegroundThroughThisOne() {
         val catches = Regex("""setForeground\([^\n]*\n[^\n]*\n\s*\} catch \(e: IllegalStateException\)""")
         val own = SourceScan.appFiles().filter { (_, f) -> catches.containsMatchIn(f.readText()) }.map { it.first }
-        assertEquals("a worker catches a refused setForeground by hand (a stop would be swallowed): use ForegroundStart.shared.attempt", byHand.keys.sorted(), own.sorted())
-        val through = SourceScan.appFiles().count { (_, f) -> "ForegroundStart.shared.attempt(" in f.readText() }
-        assertEquals(8, through)
+        assertEquals("a worker catches a refused setForeground by hand (a stop would be swallowed): use ForegroundStart.shared.attempt", emptyList<String>(), own.sorted())
+        val through = SourceScan.appFiles().filter { (_, f) -> "ForegroundStart.shared.attempt(" in f.readText() }.map { it.first }
+        assertEquals(10, through.size)
+        // The backup and the restore too: a stop while Android is asked must not go on as a run in the background, or as a refusal.
+        assertTrue(through.containsAll(listOf("backup/BackupWorker.kt", "backup/cloud/restore/RestoreWorker.kt")))
+    }
+
+    @Test
+    fun aStopWhileAskingEndsTheCopyAndTheConversionLikeAnyOtherStop() {
+        // Asked inside the block whose handler ends the job (the request's list goes, the engine is told): asked before it, a stop skipped both.
+        val copy = SourceScan.appFiles().first { it.first == "ui/drives/DriveCopyWorker.kt" }.second.readText()
+        val job = copy.indexOf("DriveCopyJob.execute(")
+        val asked = copy.indexOf("goForeground(notifier)")
+        assertTrue(job in 0 until asked && asked < copy.indexOf("} catch (e: CancellationException)"))
+        val single = SourceScan.appFiles().first { it.first == "convert/SingleWorker.kt" }.second.readText()
+        val tried = single.indexOf("try {")
+        val shown = single.indexOf("goForeground(null)")
+        assertTrue(tried in 0 until shown && shown < single.indexOf("} catch (e: CancellationException)"))
     }
 }

@@ -40,7 +40,6 @@ class DriveCopyWorker(context: Context, params: WorkerParameters) : CoroutineWor
             return@withContext Result.success()
         }
         val notifier = DriveCopyNotifier(app, id)
-        val foreground = goForeground(notifier)
         val updates = BackupThrottle(UPDATE_EVERY_MS)
         val tally = CopyTally()
         val folder = com.markfoundry.gallery.data.drive.DriveCopy.phoneFolder("Pictures", request.folderName)
@@ -50,6 +49,8 @@ class DriveCopyWorker(context: Context, params: WorkerParameters) : CoroutineWor
                 onCancelled = { tally.outcome(folder, stopped = true) },
                 willRetry = { !cancelledByUser() },
             ) { stopped, progress ->
+                // Inside the job: a stop while Android is asked frees the job and ends the request like any other stop.
+                val foreground = goForeground(notifier)
                 DriveCopier.run(
                     app, request.tree, request.folderName, request.entries,
                     stopped = { stopped() || isStopped },
