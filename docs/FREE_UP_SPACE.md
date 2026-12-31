@@ -1923,7 +1923,9 @@ destination the refusal page is replaced by the flow; `FreeUpUi.bucket` gives th
   late, so `SelectedMover.strays` (`LEFT` / `ALREADY_IN_TRASH` and asked) only sees other bytes from here on and can be narrowed.
   `BucketSession.look`/`lookAfter`, `HashedLook.lookHashed`/`lookHashedAfter` take a `tags` map (default empty), `CopyRead.Read` and
   `BucketRead.Whole` a tag, a level and parts (defaults), `FreeUpRecord` `copyTag` and `readLevel` (defaults `""` and `WHOLE`; the
-  store reads a missing level as `NONE`), `FreeUpSummary.verifiedSpot` is its last field.
+  store reads a missing level as `NONE`), `FreeUpSummary.verifiedSpot` is its last field. A record B builds for a checked copy must
+  carry `readLevel` (and `copyTag`) from the read (`BucketRead.Whole.level`, `.tag`): left out, the `WHOLE` default trusts a spot check
+  as a full read under Check videos in full. In this branch only `FreeUpChecker` sets them, from the read.
 - Tests that only scan source text, not behaviour (each names what it holds; none is the only test of a rule's logic):
   `FreeUpGuardsTest.theChecksSessionReadsEveryCopyBackAsTheChoicesSay`, `FreeUpGuardsTest.theServiceGivesTheBackupsBucket...`,
   `FreeUpUiGuardTest.freedUpAndTheCard...`.
