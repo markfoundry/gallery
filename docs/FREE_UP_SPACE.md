@@ -217,7 +217,14 @@ before the request is out (tested by reading the journal from the request itself
   with no look after yet (`lookedAfter` false, so a bucket's copy is looked at by the next session), counted, in Put them back by
   its move, and freed when Trash empties. Recovery and the gate (`landedEarlier`) do the same. The row values alone (an item in
   Trash that cannot be read) never make it ours that late. Anything else outside the window (other bytes: a day later, by the user
-  or the Vault) is `LEFT` / `ALREADY_IN_TRASH`: something else's, never put back. A re-check writes a fresh record (`sentAt` 0) and a check expires after 24 hours (dropped), so an Allow of
+  or the Vault) is `LEFT` / `ALREADY_IN_TRASH`: something else's, never put back. **Owner decision:** a byte match cannot tell this
+  late Allow from another feature's trash of the same bytes while the request's record lasts (a Vault import, JPG to HEIC, the user):
+  such a photo is then filed `IN_TRASH`, counted as freed, and offered in Put them back, where one tap brings a vaulted photo back to
+  the library. No durable record of what the Vault trashed exists to exclude it (its import journal is encrypted and deleted when the
+  batch ends); the two tests that held the old rule with that scenario (`FreeUpRecoveryTest.aTrashLongAfterTheRequestIsSomethingElses...`,
+  `FreeUpMoverTest.aTrashLongAfterAnEarlierRequestIsNotTakenAsItsAllowAtTheGate`) now use other bytes. A narrower rule is possible: a
+  request seen declined (its dialog closed) can have no later Allow, so only an unanswered one would be taken by its bytes. Known limit:
+  a phone that cannot read an item in Trash files such a late Allow `LEFT` for good (measurement 2: Android 15 reads Trash). A re-check writes a fresh record (`sentAt` 0) and a check expires after 24 hours (dropped), so an Allow of
   a request older than that belongs to no record: that photo in Trash is not Free up space's. A phone whose Trash keeps items
   for another length than 30 days gets no late Allow at all (its trashes fall outside the window): they stay, in Trash or not,
   and are never counted as freed.
@@ -1874,8 +1881,9 @@ destination the refusal page is replaced by the flow; `FreeUpUi.bucket` gives th
     and matched this phone's file. 1 item over <32 MiB> was spot-checked: its first and last parts were read back and matched this phone's
     file there, and the checksum your backup recorded matched the whole file. Its middle was not read." Then "Your bucket is looked at
     again just before and after each batch."
-  - After a check that left long reads for the foreground: "2 items over <32 MiB> were not read in full yet: that needs the check to run
-    with its notification, which Android did not allow this time. Check again with this screen open."
+  - After a check that left long reads for the foreground: "2 items over <32 MiB> were not read in full yet: a read that long runs only
+    while the check shows its notification, until it ends. Check again with this screen open." (the same words whether Android refused the
+    foreground or the cap of runs was reached: `runAttemptCount` counts every retry of the work, the pacer's and a backup's too)
 - **How far each copy was read (round 6, from the Opus review of rounds 4 and 5).** Turning on Check videos in full did nothing for items
   already checked: the check, the offer and the move took any record of the last 24 hours, and the record did not say whether its copy
   was read whole. Now `FreeUpRecord.readLevel` (`WHOLE`, `SPOT`, `NONE`; kept as `readLevel`) is written by every check (a drive's copy is
@@ -1921,7 +1929,8 @@ destination the refusal page is replaced by the flow; `FreeUpUi.bucket` gives th
   `FreeUpUiGuardTest.freedUpAndTheCard...`.
 - For the owner: rounds 5 and 6 changed prose in `sealed-bucket/spec/FORMAT.md` (lines 397 and 398, where Free up space reads an object
   back) and in `CLOUD_DELETE.md` (sections 11, 12.1 and 13.2); no byte of the format changed. Is the format freeze meant to cover prose too?
-- Known clashes for the merge with the library-integrity branch (R2), left as they are: that branch reports no damage once every object has
+- Known clashes with the library-integrity branch (R2), **merged and live on this branch since 9253e9da** (main b4680c61), left as they are
+  (owner decision): that branch reports no damage once every object has
   an entry, but `CopyCheck.open` still refuses `LIST_DAMAGED` on any gap in the segment numbers (it fails safe: Free up space pauses); and
   an entry rebuilt from an object's own block that gets a hash by a read-back still answers `NoHash` (`entry.rebuilt || hash == null` in
   `verify`), so such photos stay on the phone.
@@ -1931,7 +1940,7 @@ destination the refusal page is replaced by the flow; `FreeUpUi.bucket` gives th
   "the bucket they were backed up to", the expired line, "nothing more was moved" when a move ends after some batches, and the lines
   for the backup's bucket that cannot be used now.
 
-**Tests.** `CopyCheckTest` (sealed-bucket/kotlin/transport-jdk, 50), `BucketCopyReaderTest`, `BucketRulesTest`, `BucketMoverTest`, `BucketEndToEndTest` (the real
+**Tests.** `CopyCheckTest` (sealed-bucket/kotlin/transport-jdk, 56), `BucketCopyReaderTest`, `BucketRulesTest`, `BucketMoverTest`, `BucketEndToEndTest` (the real
 session over a fake bucket on loopback, the real checker and mover over the fake library; the bucket sees GET and HEAD only),
 `BucketReadOnlyTest` (no call in Free up space can put, delete, erase, upload or tombstone, or reach the backup's target, a setup, links or a
 writer; the check's session is `checkReader`'s), `BucketPagesTest`, `BucketControllerTest`, and in `FreeUpCountsTest` and `FreeUpStoreTest` the
@@ -2031,6 +2040,26 @@ were written after the read-back, and plants R6 and R8 prove them):
 | read-back | Stop not asked between windows | `CopyCheckTest.aStopDuringTheReadBack...` |
 | read-back | a cut read-back filed as "Could not be checked" | `BucketCopyReaderTest.aStopOrALostNetworkDuringOneReadBack...` |
 | switch | the session or the worker drops it, the store forgets it, the spot line is not said | `FreeUpGuardsTest.theChecksSessionReadsEveryCopyBack...`, `FreeUpStoreTest.checkVideosInFullComesBack...`, `BucketPagesTest.chooseSaysWhatTheCheckDownloads...` |
+
+Round 6 (31 Dec: the `ETag` compare, the late Allow, and the Opus review of rounds 4 and 5; plants applied a few at a time where each
+is caught by a test the others do not touch, each restored by editing and its hash compared; the log is in `tmp/progress.md`):
+
+| Item | Plant | Caught by |
+|---|---|---|
+| E1 `ETag` | the `HEAD`'s `ETag` not compared | `CopyCheckTest.anObjectWrittenAgainWithOtherBytesOfTheSameLengthSinceItsReadBackIsNotThere` |
+| E2 `ETag` | two `ETag`s in one read-back allowed | `CopyCheckTest.anObjectWrittenAgainBetweenTheAnswersOfOneReadBackIsNotChecked` |
+| E3 `ETag` | the store forgets `copyTag` | `FreeUpStoreTest.everyFieldComesBackAfterARestartAndAfterCompaction` |
+| E4 `ETag` | the mover passes no tags | `BucketMoverTest.guard6_everyLookComparesTheTag...`, `BucketEndToEndTest.aCopyWrittenAgainWithOtherBytes...` |
+| E5 `ETag` | the checker writes no tag | `BucketEndToEndTest.aCopyWrittenAgainWithOtherBytes...` |
+| L1 late Allow | recovery's byte match outside the window off | `FreeUpRecoveryTest.aDialogAnsweredLongAfterItsRequest...` |
+| L2 late Allow | the gate's byte match outside the window off | `FreeUpMoverTest.anAllowTappedLongAfterAnEarlierRequest...` |
+| L3 late Allow | the row values alone allowed outside the window | `FreeUpRecoveryTest.aTrashLongAfterTheRequestIsSomethingElsesNotALateAllow` |
+| P1a read level | `isValid` ignores the level | `BucketEndToEndTest.turningOnCheckVideosInFull...`, `FreeUpStoreTest.aRecordFromBeforeCopyTagsWereKept...` |
+| P1b read level | the store forgets `readLevel` | `FreeUpStoreTest.everyField...` and two more |
+| P2a spot parts | the parts not compared with the phone's file | `BucketEndToEndTest.aSpotCheckedCopyWhoseFirstPartIsNotThePhones...` |
+| PK spot parts | the package keeps no parts | `CopyCheckTest.whatTheReadBackReadIsKeptWholeOrTheSpotChecksParts...` |
+| P2b words | the move's line ignores the spot-checked count | `BucketPagesTest.chooseSaysWhatTheCheckDownloads...` |
+| LR long reads | the foreground gate off | `BucketCopyReaderTest.aLongReadIsLeftForARunThatMayStartOne...` |
 
 **Seen on the emulator** (stax_test, Android 15, debug build, no network): the harness screens (`bucket-*` scenarios) in 13.2's words; and
 the real engine over the integration harness's bucket (`CloudIntegHarnessActivity --es probe seed --ez freeup true`, which puts 11 photos on
