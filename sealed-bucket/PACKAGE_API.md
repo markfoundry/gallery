@@ -11,7 +11,7 @@ designed from facts. It is not that design.
   override is listed where it is the package's). A constructor row is one a host can call; a property row of a class with a
   constructor list is one of its `val`/`var` parameters, and a property row shows its type only. A string in a signature reads `"..."`.
 
-1346 declarations a host may call (1319 in `kotlin/core`, 27 in `kotlin/transport-jdk`); 470 held back.
+1347 declarations a host may call (1320 in `kotlin/core`, 27 in `kotlin/transport-jdk`); 472 held back.
 
 ## What a host may call
 
@@ -311,6 +311,7 @@ designed from facts. It is not that design.
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/CloudFailures.kt` | `CloudWhy` | enum class | `class CloudWhy` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/CloudFormat.kt` | `CloudFormat` | object | `object CloudFormat` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/CloudFormat.kt` | `CloudFormat.VERSION` | const val | `(inferred)` |
+| `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/CloudFormat.kt` | `CloudFormat.MARKER_MAX` | const val | `(inferred)` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/CloudFormat.kt` | `CloudFormat.KIND_ORIGINAL` | const val | `(inferred)` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/CloudFormat.kt` | `CloudFormat.KIND_THUMB` | const val | `(inferred)` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/CloudFormat.kt` | `CloudFormat.KIND_INDEX` | const val | `(inferred)` |
@@ -1396,12 +1397,14 @@ designed from facts. It is not that design.
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/CloudEntry.kt` | `CloudRepo.newMaster` | fun | `fun newMaster(): ByteArray` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/CloudEntry.kt` | `CloudRepo.usable` | fun | `fun usable(master: ByteArray): Boolean` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/CloudEntry.kt` | `CloudRepo.check` | fun | `fun check(code: CloudCode): String` |
-| `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/CloudEntry.kt` | `CloudRepo.repoJson` | fun | `fun repoJson(code: CloudCode): ByteArray` |
+| `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/CloudEntry.kt` | `CloudRepo.repoJson` | fun | `fun repoJson(code: CloudCode, version: Int = CloudFormat.VERSION): ByteArray` |
+| `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/CloudEntry.kt` | `CloudRepo.repairVersion` | fun | `fun repairVersion(marker: ByteArray?, raises: Boolean): Int` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/CloudEntry.kt` | `CloudRepo.Repo` | data class | `class Repo(...)` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/CloudEntry.kt` | `CloudRepo.Repo()` | constructor | `Repo(val version: Int, val check: String?)` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/CloudEntry.kt` | `CloudRepo.Repo.version` | val | `Int` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/CloudEntry.kt` | `CloudRepo.Repo.check` | val | `String?` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/CloudEntry.kt` | `CloudRepo.Repo.isFor` | fun | `fun isFor(code: CloudCode): Boolean` |
+| `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/CloudEntry.kt` | `CloudRepo.Repo.accepted` | val | `Boolean` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/CloudEntry.kt` | `CloudRepo.parseRepo` | fun | `fun parseRepo(bytes: ByteArray): Repo?` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/CloudEntry.kt` | `CloudRepo.markerVersion` | fun | `fun markerVersion(bytes: ByteArray): Int?` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/CloudEntry.kt` | `CloudRepo.isNewer` | fun | `fun isNewer(bytes: ByteArray): Boolean` |

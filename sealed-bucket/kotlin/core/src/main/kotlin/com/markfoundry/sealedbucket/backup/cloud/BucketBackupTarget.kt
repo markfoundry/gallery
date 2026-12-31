@@ -210,7 +210,8 @@ class BucketBackupTarget(
             checkKeyObject()
             // The key object opens to this phone's key, so this is our repository: a marker that is missing, hidden or damaged is written again (a new phone's
             // look at the folder tells a repository from files of someone else's by it), and read back.
-            if (repo?.isFor(code) != true) writeMarker()
+            // The version written is never lower than the bucket said (its marker's text, or a line of format 2 in its index), so the index is read first.
+            if (repo?.isFor(code) != true) writeMarker(CloudRepo.repairVersion(marker, index.read().raisesMarker))
         } catch (e: CloudUnavailable) {
             if (e.why == CloudWhy.NEWER_FORMAT || e.why == CloudWhy.WRONG_CODE) repositoryRefused = true
             throw e
@@ -223,8 +224,8 @@ class BucketBackupTarget(
      * that serves the old text for a while) is **logged and no more**: opening the key object is the test of the repository, never this. A read-back that cannot be made
      * is the same, unless it ends the run for a reason of its own (a stop, a withdrawn consent).
      */
-    private fun writeMarker() {
-        s3.put("repo.json", CloudRepo.repoJson(code))
+    private fun writeMarker(version: Int) {
+        s3.put("repo.json", CloudRepo.repoJson(code, version))
         try {
             if (s3.getMarker()?.let(CloudRepo::parseRepo)?.isFor(code) != true) log.w("BucketBackupTarget", "writeMarker: the marker read back is not the one written, the run goes on")
         } catch (e: IOException) {

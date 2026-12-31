@@ -444,7 +444,7 @@ class CloudResilienceTest {
         // Nothing to copy and the index was checked a moment ago: no request of the run is a look at the repository, and it is now of a newer format.
         rig.index().add(CloudEntry(CloudKeys.hex(rig.keys.id("k1", 1, 1)), "IMG_1.jpg", "DCIM/", "image/jpeg", 100, 1, 1, 10, 10, false, null, true, 1))
         rig.state().setReconciled(rig.nowMs, 1, emptyList(), 0)
-        rig.server.objects["repo.json"] = FakeS3Server.Stored("""{"gcb":2,"check":"x"}""".toByteArray(), emptyMap())
+        rig.server.objects["repo.json"] = FakeS3Server.Stored("""{"gcb":3,"check":"x"}""".toByteArray(), emptyMap())
         val r = engine().run(emptyList())
         assertEquals(BackupEnd.Complete, r.end)
         assertTrue("not a single write into a bucket nobody looked at: ${rig.server.requests}", rig.server.requests.none { it.method == "PUT" || it.method == "POST" || it.method == "DELETE" })
@@ -455,7 +455,7 @@ class CloudResilienceTest {
     fun aRefusedRepositoryIsNotWrittenToEvenByTheIndexThatWaitsInTheJournal() {
         // An entry is waiting in the journal for this very bucket (an earlier run was cut short), and the bucket is now of a newer format.
         rig.index().add(CloudEntry(CloudKeys.hex(rig.keys.id("k1", 1, 1)), "IMG_1.jpg", "DCIM/", "image/jpeg", 100, 1, 1, 10, 10, false, null, true, 1))
-        rig.server.objects["repo.json"] = FakeS3Server.Stored("""{"gcb":2,"check":"x"}""".toByteArray(), emptyMap())
+        rig.server.objects["repo.json"] = FakeS3Server.Stored("""{"gcb":3,"check":"x"}""".toByteArray(), emptyMap())
         val r = engine().run(listOf(phone.add(1)))
         assertEquals(BackupEnd.Cloud(CloudWhy.NEWER_FORMAT), r.end)
         assertTrue("nothing at all was written, the index segment too", rig.server.requests.none { it.method == "PUT" || it.method == "POST" || it.method == "DELETE" })
@@ -729,7 +729,7 @@ class CloudResilienceTest {
 
     @Test
     fun aRepositoryOfANewerFormatIsRefusedAndNothingIsChanged() {
-        rig.server.objects["repo.json"] = FakeS3Server.Stored("""{"gcb":2,"check":"${CloudRepo.check(rig.code)}","future":true}""".toByteArray(), emptyMap())
+        rig.server.objects["repo.json"] = FakeS3Server.Stored("""{"gcb":3,"check":"${CloudRepo.check(rig.code)}","future":true}""".toByteArray(), emptyMap())
         val r = engine().run(listOf(phone.add(1)))
         assertEquals(BackupEnd.Cloud(CloudWhy.NEWER_FORMAT), r.end)
         assertTrue(rig.server.requests.none { it.method == "PUT" })
@@ -787,19 +787,19 @@ class CloudResilienceTest {
 
     /** Markers that say they are of a format newer than this reader's, spelled so that a strict reader cannot parse them (or reads the number as damage). */
     private val newerMarkers = listOf(
-        "a byte-order mark" to "\uFEFF{\"gcb\":2}".toByteArray(),
-        "a key twice" to """{"gcb":2,"gcb":2,"check":"x"}""".toByteArray(),
-        "nested too deep" to ("""{"gcb":2,"x":""" + "[".repeat(20) + "]".repeat(20) + "}").toByteArray(),
+        "a byte-order mark" to "\uFEFF{\"gcb\":3}".toByteArray(),
+        "a key twice" to """{"gcb":3,"gcb":3,"check":"x"}""".toByteArray(),
+        "nested too deep" to ("""{"gcb":3,"x":""" + "[".repeat(20) + "]".repeat(20) + "}").toByteArray(),
         "past Int" to """{"gcb":3000000000}""".toByteArray(),
         "the largest Long" to """{"gcb":9223372036854775807}""".toByteArray(),
         "past Long" to """{"gcb":99999999999999999999}""".toByteArray(),
-        "a text for the number" to """{"gcb":"2"}""".toByteArray(),
-        "a comment" to """{"gcb":2} // newer""".toByteArray(),
-        "single quotes" to """{'gcb':2}""".toByteArray(),
-        "an equals sign" to """{"gcb"=2}""".toByteArray(),
-        "an arrow" to """{"gcb"=>2}""".toByteArray(),
-        "a plus sign" to """{"gcb":+2}""".toByteArray(),
-        "bytes that are not UTF-8" to byteArrayOf('{'.code.toByte(), '"'.code.toByte(), 'n'.code.toByte(), '"'.code.toByte(), ':'.code.toByte(), '"'.code.toByte(), 0xFF.toByte(), '"'.code.toByte(), ','.code.toByte()) + """"gcb":2}""".toByteArray(),
+        "a text for the number" to """{"gcb":"3"}""".toByteArray(),
+        "a comment" to """{"gcb":3} // newer""".toByteArray(),
+        "single quotes" to """{'gcb':3}""".toByteArray(),
+        "an equals sign" to """{"gcb"=3}""".toByteArray(),
+        "an arrow" to """{"gcb"=>3}""".toByteArray(),
+        "a plus sign" to """{"gcb":+3}""".toByteArray(),
+        "bytes that are not UTF-8" to byteArrayOf('{'.code.toByte(), '"'.code.toByte(), 'n'.code.toByte(), '"'.code.toByte(), ':'.code.toByte(), '"'.code.toByte(), 0xFF.toByte(), '"'.code.toByte(), ','.code.toByte()) + """"gcb":3}""".toByteArray(),
     )
 
     @Test
@@ -827,7 +827,7 @@ class CloudResilienceTest {
 
     @Test
     fun aRepoJsonOfANewerVersionIsRefusedWhateverElseItHoldsOrLacks() {
-        for (text in listOf("""{"gcb":2}""", """{"gcb":9,"check":5}""", """{"gcb":2,"check":"${CloudRepo.check(rig.code)}"}""")) {
+        for (text in listOf("""{"gcb":3}""", """{"gcb":9,"check":5}""", """{"gcb":3,"check":"${CloudRepo.check(rig.code)}"}""")) {
             rig.server.objects["repo.json"] = FakeS3Server.Stored(text.toByteArray(), emptyMap())
             val r = engine().run(listOf(phone.add(text.length.toLong(), size = 200)))
             assertEquals(text, BackupEnd.Cloud(CloudWhy.NEWER_FORMAT), r.end)

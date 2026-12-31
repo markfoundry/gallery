@@ -391,10 +391,19 @@ class CopyCheckTest {
     @Test
     fun aMarkerOfANewerFormatRefuses() {
         segment(1, original(1).second)
-        rig.server.objects["repo.json"] = Stored("""{"gcb":2,"check":"x"}""".toByteArray(), emptyMap())
+        rig.server.objects["repo.json"] = Stored("""{"gcb":3,"check":"x"}""".toByteArray(), emptyMap())
         val c = cannot()
         assertEquals(CopyCheckWhy.REFUSED, c.why)
         assertEquals(CloudWhy.NEWER_FORMAT, c.refused)
+    }
+
+    @Test
+    fun aMarkerOfFormatTwoIsThisBackupsAndTheCheckGoesOn() {
+        val (plain, e) = original(1)
+        segment(1, e)
+        rig.server.objects["repo.json"] = Stored("""{"gcb":2,"check":"${CloudRepo.check(rig.code)}","r":5}""".toByteArray(), emptyMap())
+        assertEquals(BucketCopy.Whole(plain.size.toLong(), sha(plain)), ready().verify("o/" + id(1), plain.size.toLong()))
+        assertTrue("nothing but reads", rig.server.requests.all { it.method == "GET" || it.method == "HEAD" })
     }
 
     @Test

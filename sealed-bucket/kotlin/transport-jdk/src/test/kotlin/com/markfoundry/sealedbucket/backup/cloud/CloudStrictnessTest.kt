@@ -116,7 +116,7 @@ class CloudStrictnessTest {
         assertEquals("a version the strict reader cannot parse is still read from the field", 2, CloudRepo.markerVersion("\uFEFF{\"gcb\":2}".toByteArray()))
         assertEquals(1, CloudRepo.markerVersion("""{"gcb":1,"gcb":1}""".toByteArray()))
         assertNull("no version said", CloudRepo.markerVersion("garbage".toByteArray()))
-        assertTrue(CloudRepo.isNewer("""{"gcb":2}""".toByteArray()) && !CloudRepo.isNewer("""{"gcb":1}""".toByteArray()) && !CloudRepo.isNewer("garbage".toByteArray()))
+        assertTrue(CloudRepo.isNewer("""{"gcb":3}""".toByteArray()) && !CloudRepo.isNewer("""{"gcb":1}""".toByteArray()) && !CloudRepo.isNewer("garbage".toByteArray()))
     }
 
     @Test

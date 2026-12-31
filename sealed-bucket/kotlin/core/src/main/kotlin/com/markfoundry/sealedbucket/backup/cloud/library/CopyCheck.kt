@@ -227,7 +227,7 @@ class CopyCheck internal constructor(
         }
         if (marker != null && CloudRepo.isNewer(marker)) throw Fault(CopyCheckWhy.REFUSED, CloudWhy.NEWER_FORMAT)
         // A missing or damaged marker is repaired by the next backup run; until then the bucket is not proved to be a backup of this version.
-        if (marker == null || CloudRepo.parseRepo(marker)?.version != CloudFormat.VERSION) throw Fault(CopyCheckWhy.REPOSITORY_DAMAGED)
+        if (marker == null || CloudRepo.parseRepo(marker)?.accepted != true) throw Fault(CopyCheckWhy.REPOSITORY_DAMAGED)
         when (val c = reader.check()) {
             is CloudReader.RepoCheck.Ok -> if (c.keyObjectMissing) throw Fault(CopyCheckWhy.REPOSITORY_DAMAGED)
             is CloudReader.RepoCheck.Refused -> throw Fault(CopyCheckWhy.REFUSED, c.why)

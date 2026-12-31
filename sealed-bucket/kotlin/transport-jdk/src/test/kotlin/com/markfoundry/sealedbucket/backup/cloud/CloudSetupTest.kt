@@ -105,7 +105,7 @@ class CloudSetupTest {
         rig.server.objects.remove("k")
         assertEquals(CloudSetup.Probe.NotEmpty, CloudSetup.probe(rig.s3()))
         // A newer version is refused whatever else is in the file.
-        rig.server.objects["repo.json"] = FakeS3Server.Stored("{\"gcb\":2}".toByteArray(), emptyMap())
+        rig.server.objects["repo.json"] = FakeS3Server.Stored("{\"gcb\":3}".toByteArray(), emptyMap())
         assertEquals(CloudWhy.NEWER_FORMAT, (CloudSetup.probe(rig.s3()) as CloudSetup.Probe.Failed).why)
     }
 
@@ -152,7 +152,7 @@ class CloudSetupTest {
 
     @Test
     fun aRepoJsonOfANewerFormatIsRefusedAndOneThatIsNotOursIsNotEmpty() {
-        rig.server.objects["repo.json"] = FakeS3Server.Stored("""{"gcb":2,"check":"x"}""".toByteArray(), emptyMap())
+        rig.server.objects["repo.json"] = FakeS3Server.Stored("""{"gcb":3,"check":"x"}""".toByteArray(), emptyMap())
         val probe = CloudSetup.probe(rig.s3()) as CloudSetup.Probe.Failed
         assertEquals(CloudWhy.NEWER_FORMAT, probe.why)
         rig.server.objects["repo.json"] = FakeS3Server.Stored("hello".toByteArray(), emptyMap())
@@ -233,7 +233,7 @@ class CloudSetupTest {
     @Test
     fun aMarkerThatSaysItIsNewerIsRefusedByEveryStepOfTheSetupWhateverItsSpelling() {
         rig.writeRepo()
-        for ((what, text) in listOf("a byte-order mark" to "\uFEFF{\"gcb\":2}", "a key twice" to """{"gcb":2,"gcb":2}""", "past Int" to """{"gcb":3000000000}""", "past Long" to """{"gcb":99999999999999999999}""", "a text" to """{"gcb":"2"}""")) {
+        for ((what, text) in listOf("a byte-order mark" to "\uFEFF{\"gcb\":3}", "a key twice" to """{"gcb":3,"gcb":3}""", "past Int" to """{"gcb":3000000000}""", "past Long" to """{"gcb":99999999999999999999}""", "a text" to """{"gcb":"3"}""")) {
             rig.server.objects["repo.json"] = FakeS3Server.Stored(text.toByteArray(), emptyMap())
             assertEquals(what, CloudWhy.NEWER_FORMAT, (CloudSetup.probe(rig.s3()) as CloudSetup.Probe.Failed).why)
             assertEquals(what, CloudWhy.NEWER_FORMAT, (CloudSetup.writeMarker(rig.s3(), rig.code, rig.master) as CloudSetup.Created.Failed).why)
