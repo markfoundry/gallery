@@ -186,6 +186,7 @@ class SingleCompressor(context: Context) {
         private var bitmap: Bitmap? = null
         private var forResize: ResizeTo? = null
         @Volatile private var closed = false
+        @Volatile private var releaseAsked = false
 
         /** Whether the decoded picture has see-through pixels (known after the first estimate). */
         @Volatile var hasAlpha: Boolean = false
@@ -220,7 +221,8 @@ class SingleCompressor(context: Context) {
                     counting.bytes + EXIF_ALLOWANCE
                 }
             } finally {
-                if (closed) drop()
+                if (closed || releaseAsked) drop()
+                releaseAsked = false
                 mutex.unlock()
             }
         }
@@ -231,10 +233,16 @@ class SingleCompressor(context: Context) {
             forResize = null
         }
 
-        /** Lets go of the decoded picture now (a run is about to decode its own); the next estimate decodes it again. */
+        /**
+         * Lets go of the decoded picture (a run is about to decode its own, or the app left the screen: up to 64 megapixels, about
+         * 256 MB, must not stay with an app in the background), now or as soon as the estimate that is running ends; the next
+         * estimate decodes it again.
+         */
         fun release() {
+            releaseAsked = true
             if (mutex.tryLock()) {
                 drop()
+                releaseAsked = false
                 mutex.unlock()
             }
         }

@@ -15,6 +15,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.markfoundry.gallery.convert.CompressJob
 import com.markfoundry.gallery.convert.CompressKind
@@ -93,6 +95,8 @@ internal fun CompressSheet(items: List<MediaItem>, saveMode: SaveEditMode, engin
     // The photo, decoded once at the size chosen, for as long as the sheet is open.
     val session = remember(one?.id, facts) { if (one != null) facts?.takeIf { !it.animated }?.let { engine.compressSession(one, it) } else null }
     DisposableEffect(session) { onDispose { session?.close() } }
+    // Not with the app in the background: the picture is decoded again by the next measure.
+    LifecycleEventEffect(Lifecycle.Event.ON_STOP) { session?.release() }
 
     val measure by produceState<Measure>(Measure.Working, session, preset, resize, bulkRunning, run.active) {
         value = Measure.Working
