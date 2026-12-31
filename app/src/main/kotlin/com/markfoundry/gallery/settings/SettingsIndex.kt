@@ -39,6 +39,7 @@ object SettingsIndex {
         Page.GRID to listOf(
             g(null, r.grouping, r.sortKey, r.sortDescending, r.gridDirection, r.hideScreenshots),
             g(null, r.pinchToZoom, r.autoGroupingOnZoom, r.fastScroller, r.dragSelect, r.startTab),
+            g(null, r.backupMarks),
             g(null, c.lookLink),
         ),
         Page.VIEWER to listOf(

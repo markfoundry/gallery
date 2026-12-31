@@ -122,6 +122,50 @@ feature, its gate and its screens are not in this branch; what depends on it sta
 - **Privacy**: `cloud-hidden.json` is in the privacy report, in `PRIVACY.md` and in the settings-and-choices sentence; the three sentences
   of the design's 8.2 are changed (below).
 
+## Backup marks
+
+"From the grid itself, how can I confirm if a photo or video is backed up?" (owner, 31 December). Until now only a photo that is only
+in the cloud had a badge. Branch `feat/backup-marks`.
+
+- **A mark on every phone tile that is backed up as it is now**: a small white cloud with a tick (`Icons.Filled.CloudDone`) over its
+  own shadow, at the top end of the tile, 13 dp, at 85%. The bottom corners are the favourite's and the video's, the top start is the
+  selection ring's. It is drawn in the tile's own draw pass (`drawBackedUpMark`): no node, no layout, nothing moves.
+- **The rule is Free up space's** (`BackupMarks.of`, as `FreeUpRules.offer`): the file's key as a backup keys it
+  (`BackupSelection.sources`, so two files of one folder and name are `key#id`), a ledger row under that key with the file's size and
+  modified time now, and a copy path in the row. So an edited or replaced file, a renamed or moved one, and a twin that was not copied
+  have no mark until the next backup. A file in Trash and a photo that is only in the cloud are never marked (the second has its own
+  badge). Every folder is asked, not only the ones the backup takes now: a file backed up before its folder was taken off the list
+  still has its copy, and its mark.
+- **Only with a cloud destination set up** (`BackupConfig.cloudTarget`): with none, or with a drive as the destination, there is no
+  mark, no chip, no line in Info, and the ledger is not opened for this.
+- **A chip "Not backed up (1,204)"** beside the cloud chips: the phone's files a backup could take that have no mark. "All" and this
+  chip show for everyone with a cloud destination; "On this phone" and "Cloud only" still only while a moved photo is in the grid. A
+  filter that shows nothing says "Everything here is backed up."
+- **The viewer's Info** has one line: "Backed up to your cloud on 31 December 2026" or "Not backed up yet" (none for a file in Trash).
+- **Settings > Grid > "Show backup marks"**, on unless turned off ("A small cloud with a tick on photos and videos that are backed up
+  to your cloud"). Off takes the marks away; the chip and the Info line stay.
+- **TalkBack** says ", backed up" after a marked tile's usual words.
+- No network, no new permission, nothing logged but the class of an error.
+
+**How it stays cheap**
+
+- One immutable `BackupMarks` (library id to the time it was copied), made off the main thread by `BackupMarksSource`: the
+  destination's ledger rows are read on IO when the destination changes and when the ledger writes
+  (`SqliteBackupLedger.changes`, a counter), **at most once every 2 seconds**, so a run that writes a row a file is a handful of
+  reads. The marks are made again from the rows held when the library changes, without reading the ledger. Marks equal to the last
+  ones publish nothing. Nothing runs unless Photos or the viewer's Info is on screen.
+- **A tile does one map lookup while drawing** and reads the marks nowhere else, so a change draws tiles again and composes none. The
+  Photos tab hands the `State` on without reading it (it reads only "are there marks at all", through a derived state); the chip's
+  label reads the count, so a backup that runs composes that label and nothing else.
+- The grid's list is made again for the marks only while the "Not backed up" filter is on.
+- `BackupMarksTest`: 20,000 files against 10,000 rows are made in well under the 400 ms bound on the build machine (off the main
+  thread), a million lookups under a second; 500 ledger writes are at most 3 reads; a read that changes nothing publishes nothing.
+  `theMarksAreReadWhereTheyAreDrawnAndNowhereElse` reads the source for where the marks are read (text only).
+
+**Not verified:** nothing of this was looked at on the emulator or a phone: the glyph's size and contrast on real photos, the chips
+row for a phone with no moved photo, the Info line, the frame times with marks on. The recomposition claim rests on where the state is
+read (the text test above), not on a recomposition count on a device.
+
 ## Words for owner sign-off
 
 | Where | Words |
@@ -140,6 +184,10 @@ feature, its gate and its screens are not in this branch; what depends on it sta
 | Cloud viewer, a photo whose copy was found missing | "This file is not in the cloud any more." (the viewer's existing words; the design says "This photo is no longer in your cloud") |
 | Cloud viewer, a freed photo the bucket could not be asked about | "Your cloud could not be checked for this file now. Try again on Wi-Fi." with "Try again" / "Your cloud cannot be read on this phone now. Open Back up to see why." with "Open Back up" |
 | Photos, moved photos of a bucket this phone cannot read | "1 photo in your cloud cannot be shown now. Tap to open Back up." / "14,800 photos in your cloud cannot be shown now. Tap to open Back up." |
+| Backup marks: chip, empty filter | "Not backed up (1,204)" / "Everything here is backed up." |
+| Backup marks: the viewer's Info | "Backed up to your cloud on 31 December 2026" / "Not backed up yet" |
+| Backup marks: Settings > Grid | "Show backup marks", "A small cloud with a tick on photos and videos that are backed up to your cloud" |
+| Backup marks: TalkBack, after the tile's usual words | "backed up" |
 | Cloud viewer opened from Photos, second action | "Remove from Photos" |
 | Its question | "Remove from Photos?" / "It stays in your cloud and in the Cloud library, where you can show it in the Photos tab again. No file is deleted." / for a lost copy: "Its copy is no longer in your cloud. This only takes it out of the Photos tab." / buttons "Remove", "Cancel" |
 | Info, first line | "The original is in your cloud backup, not on this phone." / "The original is in your cloud backup. This phone still has it in Trash." / "The original is no longer in your cloud backup." |

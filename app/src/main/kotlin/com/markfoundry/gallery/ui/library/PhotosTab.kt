@@ -229,14 +229,19 @@ fun PhotosTab(
         topContent
     }
     val filter = timeline.filter
-    val gridTop: (@Composable () -> Unit)? = if (timeline.showFilter || timeline.unshown > 0) {
+    // Which files are backed up: the State is handed on and read where it is drawn (a tile's draw pass, the chip's label), never here,
+    // so a backup that runs composes neither this screen nor a tile. Only whether there are marks at all is read here.
+    val backupMarks = vm.backupMarks.collectAsStateWithLifecycle()
+    val marksActive by remember { derivedStateOf { backupMarks.value.active } }
+    val chips = CloudGridRules.chips(hasCloudTiles, marksActive, filter)
+    val gridTop: (@Composable () -> Unit)? = if (chips.isNotEmpty() || timeline.unshown > 0) {
         {
             // One under the other (the grid's top slot stacks what it is given): the strip and banners, then the chips next to the first section.
             Column {
                 plainTop?.invoke()
                 if (timeline.unshown > 0) com.markfoundry.gallery.ui.cloudgrid.UnshownLine(timeline.unshown) { onOpenRoute(com.markfoundry.gallery.ui.Route.BACKUP) }
-                if (timeline.showFilter) {
-                    GridFilterChips(filter, onChoose = { vm.gridFilter.value = it })
+                if (chips.isNotEmpty()) {
+                    GridFilterChips(filter, chips, backupMarks, onChoose = { vm.gridFilter.value = it })
                     if (all?.isEmpty() == true) EmptyFilterLine(filter)
                 }
             }
@@ -430,6 +435,7 @@ fun PhotosTab(
                         contentPadding = PaddingValues(top = padding.calculateTopPadding(), bottom = clearance),
                         onSettings = onSettings,
                         topContent = gridTop,
+                        backupMarks = CloudGridRules.marksFor(settings.showBackupMarks, backupMarks),
                         tileActions = tileActions,
                         direction = direction,
                         startKey = order,

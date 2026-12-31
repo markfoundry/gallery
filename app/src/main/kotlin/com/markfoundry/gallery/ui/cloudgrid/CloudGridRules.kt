@@ -50,10 +50,36 @@ object CloudGridText {
     const val ONLY_IN_BUCKET = "only in your cloud"
     const val NOT_IN_BUCKET = "no longer in your cloud"
 
-    fun label(filter: GridFilter): String = when (filter) {
+    fun label(filter: GridFilter, notBackedUp: Int = 0): String = when (filter) {
         GridFilter.ALL -> CHIP_ALL
         GridFilter.ON_PHONE -> CHIP_ON_PHONE
         GridFilter.CLOUD_ONLY -> CHIP_CLOUD_ONLY
+        GridFilter.NOT_BACKED_UP -> "$CHIP_NOT_BACKED_UP (${n(notBackedUp)})"
+    }
+
+    const val CHIP_NOT_BACKED_UP = "Not backed up"
+    const val EMPTY_NOT_BACKED_UP = "Everything here is backed up."
+
+    /** What a filter that shows nothing says under its chips. */
+    fun empty(filter: GridFilter): String = when (filter) {
+        GridFilter.CLOUD_ONLY -> EMPTY_CLOUD
+        GridFilter.NOT_BACKED_UP -> EMPTY_NOT_BACKED_UP
+        else -> EMPTY_PHONE
+    }
+
+    /** After a tile's usual words, for TalkBack. */
+    const val SPOKEN_BACKED_UP = "backed up"
+    const val INFO_NOT_BACKED_UP = "Not backed up yet"
+
+    /**
+     * The line in the viewer's Info for a file of this phone: when it was backed up as it is now, or that it is not yet. Null when the
+     * question has no answer: no cloud destination, a file in Trash, a file a backup never takes.
+     */
+    fun backupInfo(marks: com.markfoundry.gallery.cloudgrid.BackupMarks, item: MediaItem, zone: ZoneId = ZoneId.systemDefault(), locale: Locale = Locale.getDefault()): String? {
+        if (!marks.applies(item)) return null
+        val at = marks.at(item.id) ?: return INFO_NOT_BACKED_UP
+        val day = Instant.ofEpochMilli(at).atZone(zone).format(DateTimeFormatter.ofPattern("d MMMM yyyy", locale))
+        return "Backed up to your cloud on $day"
     }
 
     /**
@@ -117,6 +143,34 @@ object CloudGridRules {
         inTrash?.let { ToolbarAction(CloudGridText.PUT_BACK, Icons.Outlined.RestoreFromTrash, { onPutBack(it) }) },
         ToolbarAction(CloudGridText.REMOVE, Icons.Outlined.VisibilityOff, onRemove),
     )
+
+    /**
+     * The chips above the grid: the cloud filters only while a moved photo is in the grid ([hasTiles]), "Not backed up" only while a
+     * cloud destination is set up ([marksActive]); a filter that is on keeps its chip so it can be taken off. Empty: no chips.
+     */
+    fun chips(hasTiles: Boolean, marksActive: Boolean, filter: GridFilter): List<GridFilter> {
+        val out = ArrayList<GridFilter>(4)
+        if (hasTiles || filter == GridFilter.ON_PHONE || filter == GridFilter.CLOUD_ONLY) out += listOf(GridFilter.ON_PHONE, GridFilter.CLOUD_ONLY)
+        if (marksActive || filter == GridFilter.NOT_BACKED_UP) out += GridFilter.NOT_BACKED_UP
+        return if (out.isEmpty()) out else listOf(GridFilter.ALL) + out
+    }
+
+    /** The chip's tag for tests, as the neighbours name theirs. */
+    fun chipTag(chip: GridFilter): String = when (chip) {
+        GridFilter.ALL -> "photos-filter-all-chip"
+        GridFilter.ON_PHONE -> "photos-filter-on-phone-chip"
+        GridFilter.CLOUD_ONLY -> "photos-filter-cloud-only-chip"
+        GridFilter.NOT_BACKED_UP -> "photos-filter-not-backed-up-chip"
+    }
+
+    /**
+     * Whether a tile shows the backup mark: the grid shows marks at all ([marks] is null with the switch off, and in every grid but
+     * Photos) and they have its file. A photo that is only in the cloud (a negative id) has its own badge, never this one.
+     */
+    fun marked(marks: com.markfoundry.gallery.cloudgrid.BackupMarks?, id: Long): Boolean = marks != null && id >= 0 && marks.has(id)
+
+    /** The marks a grid is given: none with the switch "Show backup marks" off. */
+    fun <T> marksFor(show: Boolean, marks: T): T? = marks.takeIf { show }
 
     /**
      * The ids the Cloud viewer is told this phone vouches for: a photo that is a tile now and whose copy is not known to be [lost].

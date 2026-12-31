@@ -35,7 +35,7 @@ class SettingsIndexTest {
         // 16 in design 5.38, plus the owner's scroll direction (12-24), the Dot style (DESIGN-DOT 2.3), the save
         // choice (12-25), Smart search's three switches (12-25), the recents-preview switch and Live Text's three (12-25),
         // and the App icon choice (26 Dec).
-        assertEquals(27, shownSettings(advanced = false).size)
+        assertEquals(28, shownSettings(advanced = false).size)
     }
 
     @Test

@@ -13,6 +13,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onStart
@@ -66,6 +67,8 @@ class GridTimelineSource(
     private val onFirstTiles: (Int) -> Unit = {},
     /** What this phone's Trash holds now: a tile is drawn from its own Trash file only while that file is there with its size and date. */
     trash: Flow<List<MediaItem>> = kotlinx.coroutines.flow.flowOf(emptyList()),
+    /** Which files are backed up: asked only while the filter is "Not backed up", so a backup that runs lays the grid out again only then. */
+    marks: Flow<BackupMarks> = kotlinx.coroutines.flow.flowOf(BackupMarks.NONE),
 ) {
     val filter = MutableStateFlow(GridFilter.ALL)
     private val looks = MutableStateFlow(0)
@@ -94,7 +97,21 @@ class GridTimelineSource(
         MovedRead.UNREAD
     }
 
-    val timeline: StateFlow<GridTimeline> = combine(local, moved, hidden.distinctUntilChanged(), filter, trash) { l, m, h, f, t ->
+    private class Parts(val local: List<MediaItem>?, val moved: MovedRead, val hidden: Set<String>, val filter: GridFilter, val trash: List<MediaItem>)
+
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    private val marksForFilter: Flow<BackupMarks> =
+        filter.map { it == GridFilter.NOT_BACKED_UP }.distinctUntilChanged().flatMapLatest { if (it) marks else kotlinx.coroutines.flow.flowOf(BackupMarks.NONE) }
+
+    val timeline: StateFlow<GridTimeline> = combine(
+        combine(local, moved, hidden.distinctUntilChanged(), filter, trash, ::Parts),
+        marksForFilter,
+    ) { parts, marks ->
+        val l = parts.local
+        val m = parts.moved
+        val h = parts.hidden
+        val f = parts.filter
+        val t = parts.trash
         // With no library yet, no tile says nothing either.
         var read = m.read && l != null
         val tiles = if (l == null) {
@@ -115,7 +132,7 @@ class GridTimelineSource(
             told = true
             onFirstTiles(tiles.items.size)
         }
-        GridTimeline(l, l?.let { MovedTiles.merged(it, tiles, f) }, tiles, f, read, m.unshown)
+        GridTimeline(l, l?.let { MovedTiles.merged(it, tiles, f, marks) }, tiles, f, read, m.unshown)
     }.conflate().flowOn(work).stateIn(scope, SharingStarted.Eagerly, GridTimeline(local.value, local.value, MovedTiles.EMPTY, GridFilter.ALL, read = false))
 
     companion object {

@@ -161,6 +161,8 @@ fun MediaGrid(
     tileSource: TileSource? = null,
     endContent: (@Composable () -> Unit)? = null,
     start: GridStart? = null,
+    // Which files are backed up (Photos, with the switch on): the tiles read it while drawing. Null: no backup marks in this grid.
+    backupMarks: androidx.compose.runtime.State<com.markfoundry.gallery.cloudgrid.BackupMarks>? = null,
 ) {
     val tokens = LocalLookTokens.current
     val motion = LocalMotion.current
@@ -238,8 +240,8 @@ fun MediaGrid(
     val a11y = remember(selection, touch) { TileA11y(selection, selectingState, touch::onTap) }
     val loads = remember(scope) { ThumbLoads(scope) }
     val dot = LocalUiStyle.current.isDot
-    val tileShared = remember(corner, checks, press, a11y, loads, scope, tokens.tileFit, tileSource, dot, motion) {
-        TileShared(corner, checks, press, a11y, loads, scope, tokens.tileFit, tileSource, dot, motion)
+    val tileShared = remember(corner, checks, press, a11y, loads, scope, tokens.tileFit, tileSource, dot, motion, backupMarks) {
+        TileShared(corner, checks, press, a11y, loads, scope, tokens.tileFit, tileSource, dot, motion, backupMarks)
     }
     val target = LocalSharedMediaTarget.current
     // Set when a tile here opens the viewer; read once when the grid comes back, to bring the photo the viewer
@@ -305,6 +307,7 @@ fun MediaGrid(
             a11y.items = shown
             a11y.actions = tileActions
             a11y.source = tileSource
+            a11y.marks = backupMarks
             touch.rows = rows
             touch.items = shown
             touch.geometry = geometry

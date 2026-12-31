@@ -10,6 +10,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Cloud
 import androidx.compose.material3.Icon
 import androidx.compose.ui.Alignment
+import com.markfoundry.gallery.cloudgrid.BackupMarks
 import com.markfoundry.gallery.ui.cloudgrid.CloudGridRules
 import androidx.compose.ui.graphics.toArgb
 import coil3.request.CachePolicy
@@ -116,6 +117,8 @@ internal class TileShared(
     val source: TileSource?,
     val dot: Boolean,
     motion: MotionTokens,
+    /** Which files are backed up, or null for a grid that shows no backup marks. **Read only while drawing**: a change draws tiles again, it composes none. */
+    val marks: State<BackupMarks>? = null,
 ) {
     val pickSpec: AnimationSpec<Float> = if (dot) dotPickSpec(motion.reduced) else motion.spatialFast()
     val heartSpec: AnimationSpec<Float> = motion.tweenOrFade(HEART_POP_MS, easing = LinearEasing)
@@ -138,7 +141,11 @@ internal class TileA11y(
     var actions: TileActions? by mutableStateOf(null, referentialEqualityPolicy())
     var source: TileSource? by mutableStateOf(null, referentialEqualityPolicy())
 
-    fun describe(item: MediaItem): String = source?.describe?.invoke(item) ?: tileDescription(item)
+    /** Which files are backed up (null: this grid shows no backup marks): said after a marked tile's words. */
+    var marks: State<BackupMarks>? by mutableStateOf(null, referentialEqualityPolicy())
+
+    fun describe(item: MediaItem): String =
+        source?.describe?.invoke(item) ?: (tileDescription(item) + if (CloudGridRules.marked(marks?.value, item.id)) ", ${CloudGridText.SPOKEN_BACKED_UP}" else "")
 
     fun clickLabel(selected: Boolean): String = when {
         !selecting.value -> "Open"
@@ -270,6 +277,7 @@ internal fun MediaTile(
             val full = Rect(Offset.Zero, size)
             val h = heart.value
             drawTileBadges(full, badges, item.isVideo, h, heartPop(h, reduced), duration, gif = item.mime == "image/gif") // formats
+            if (CloudGridRules.marked(shared.marks?.value, id)) drawBackedUpMark(full, badges)
         }
     Thumb(item, row, thumbPx, shared, tile, blurred)
 }

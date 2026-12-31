@@ -34,6 +34,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.InsertDriveFile
 import androidx.compose.material.icons.outlined.CameraAlt
+import androidx.compose.material.icons.outlined.Cloud
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.LocationOff
@@ -189,6 +190,7 @@ internal fun InfoSheet(
     onEditDate: (() -> Unit)? = null, // dates4: "Edit" beside the time opens "Change date and time"
     onRemoveLocation: (() -> Unit)? = null, // "Remove" on the location row (owner request 12-25)
     onShowOnMap: ((lat: Double, lon: Double) -> Unit)? = null, // a tap on the location row opens the Map on that place (owner request 29 Dec)
+    backupLine: String? = null, // "Backed up to your cloud on ..." or "Not backed up yet" (docs/CLOUD_GRID.md, "Backup marks"); null: no line
 ) {
     val context = LocalContext.current
     val density = LocalDensity.current
@@ -382,7 +384,7 @@ internal fun InfoSheet(
                     )
                 }
             }
-            InfoRows(rows, dot)
+            InfoRows(if (backupLine != null) rows + InfoRowData(Icons.Outlined.Cloud, backupLine, null) else rows, dot)
             // People (people3): who is in this photo, while People is on (design 5.10).
             if (!item.isVideo) PeopleInPhotoRow(item.id, onOpenPerson = onOpenPerson)
             // Tags (12-25): the photo's tags, suggestions, rating and colour label.

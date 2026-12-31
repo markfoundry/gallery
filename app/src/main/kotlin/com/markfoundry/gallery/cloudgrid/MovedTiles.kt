@@ -17,8 +17,11 @@ object CloudTileIndex {
     fun objectOf(tileId: Long): String? = tiles.objectOf(tileId)
 }
 
-/** What the Photos grid shows: everything, only what is on this phone, or only what this phone moved to the cloud. */
-enum class GridFilter { ALL, ON_PHONE, CLOUD_ONLY }
+/**
+ * What the Photos grid shows: everything, only what is on this phone, only what this phone moved to the cloud, or only the phone's files
+ * that are not backed up as they are now ([BackupMarks]).
+ */
+enum class GridFilter { ALL, ON_PHONE, CLOUD_ONLY, NOT_BACKED_UP }
 
 /**
  * One photo or video this phone moved to the cloud (Move to cloud, Free up space): what its record says, as the grid needs it. A port: the
@@ -200,7 +203,9 @@ class MovedTiles private constructor(
          * The list the timeline is made of: **the very list given** when nothing was moved (or the filter is "On this phone"), so a phone that
          * never moved a photo draws exactly what it drew before; else the library and the tiles, sorted together by the timeline.
          */
-        fun merged(local: List<MediaItem>, tiles: MovedTiles, filter: GridFilter): List<MediaItem> = when {
+        fun merged(local: List<MediaItem>, tiles: MovedTiles, filter: GridFilter, marks: BackupMarks = BackupMarks.NONE): List<MediaItem> = when {
+            // Phone files only (a moved photo is backed up by what it is); with no destination the filter holds nothing back.
+            filter == GridFilter.NOT_BACKED_UP -> marks.notBackedUp(local)
             filter == GridFilter.ON_PHONE || tiles.items.isEmpty() && filter == GridFilter.ALL -> local
             filter == GridFilter.CLOUD_ONLY -> tiles.items
             else -> ArrayList<MediaItem>(local.size + tiles.items.size).apply {
