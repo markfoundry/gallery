@@ -99,7 +99,7 @@ fun CloudLibraryEntry(entry: NavBackStackEntry, nav: NavController, settings: Ap
                         nav.navigate(Route.CLOUD_VIEWER) { launchSingleTop = true }
                         ids.getOrNull(index)?.let { nav.currentBackStackEntry?.savedStateHandle?.set(CLOUD_VIEWER_ID, it) }
                     },
-                    stopBackup = { BackupScheduler.stop(context) },
+                    stopBackup = { BackupScheduler.stopOffMain(context) },
                 )
             }
             val start = entry.savedStateHandle.get<String>(CLOUD_START_FILTER)?.let { name -> LibraryFilter.entries.firstOrNull { it.name == name } }
@@ -144,7 +144,7 @@ fun CloudViewerEntry(entry: NavBackStackEntry, nav: NavController, settings: App
         nav = remember(nav, context) {
             CloudViewerNav(
                 openBackup = { backToBackup(nav) },
-                stopBackup = { BackupScheduler.stop(context) },
+                stopBackup = { BackupScheduler.stopOffMain(context) },
                 openVault = { nav.navigate(Route.VAULT) { launchSingleTop = true } },
             )
         },

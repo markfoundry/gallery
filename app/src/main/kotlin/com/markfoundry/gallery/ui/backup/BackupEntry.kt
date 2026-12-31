@@ -390,10 +390,10 @@ private fun BackupPage(
                             haptics.perform(HapticFeedbackType.Confirm)
                             start()
                         },
-                        onStop = { BackupScheduler.stop(context) },
+                        onStop = { BackupScheduler.stopOffMain(context) },
                     )
                 }
-                val selectedCard = targetId?.let { SelectedText.card(selected, it, running = work.selectedRunning, queued = work.active && !work.selectedRunning, parked = watch.selectedParkedAtMs != 0L) }
+                val selectedCard = targetId?.let { SelectedText.card(selected, it, running = work.selectedRunning, queued = work.active && !work.selectedRunning, parked = watch.selectedParked.isNotEmpty()) }
                 if (selectedCard != null) {
                     item(key = "selected") {
                         val failed = selectedCard.action == SelectedText.RETRY

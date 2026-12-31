@@ -12,7 +12,12 @@ import android.content.Intent
  */
 class BackupStopReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent?) {
-        stopFor(intent?.action) { BackupScheduler.stop(context.applicationContext) }
+        val app = context.applicationContext
+        stopFor(intent?.action) {
+            // Off the main thread (Stop reads WorkManager and writes two small files); the broadcast is held open until it is done.
+            val pending = goAsync()
+            BackupScheduler.stopOffMain(app) { pending.finish() }
+        }
     }
 
     companion object {

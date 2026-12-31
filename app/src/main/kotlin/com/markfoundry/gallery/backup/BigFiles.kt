@@ -57,7 +57,7 @@ internal object BigFiles {
     /** What a new destination starts with: what was learnt of the line to the old one says nothing of this one. */
     fun forgotten(state: BackupWatchState): BackupWatchState =
         state.copy(
-            cuts = emptyMap(), cutAtMs = emptyMap(), bigFromBytes = 0, bigAtMs = 0, bigSinceMs = 0, noProgressAtMs = 0, selectedParkedAtMs = 0,
+            cuts = emptyMap(), cutAtMs = emptyMap(), bigFromBytes = 0, bigAtMs = 0, bigSinceMs = 0, noProgressAtMs = 0, selectedParked = emptyMap(),
             // Since when files wait and when one was last copied were the old destination's: the new one starts its day now, not in the past.
             pendingSinceMs = 0, lastCopiedAtMs = 0,
         )
@@ -107,6 +107,17 @@ internal object BigFiles {
         return After(if (same) state else state.copy(cuts = cuts, cutAtMs = cutAt, bigFromBytes = from, bigAtMs = at), counted)
     }
 
+    /**
+     * [afterSlice] written to [store], for every run that was cut, a selection's too: a file is a file, and the line to the bucket is the
+     * same one. True when a cut was counted. Nothing is written when there is nothing to count and nothing to forget.
+     */
+    fun remember(store: com.markfoundry.gallery.data.JsonFileState<BackupWatchState>, cut: List<Cut>, copied: Set<Long>, background: Boolean, timeLimit: Boolean, nowMs: Long): Boolean {
+        if (store.flow.value.cuts.isEmpty() && !(background && timeLimit && cut.isNotEmpty())) return false
+        var counted = false
+        store.update { s -> afterSlice(s, cut, copied, background, timeLimit, nowMs).also { counted = it.counted }.state }
+        return counted
+    }
+
     /** "1 large file needs Back up now or Unrestricted battery use", for the page; "" for none. */
     fun line(n: Int, locale: Locale = Locale.getDefault()): String = when {
         n <= 0 -> ""
@@ -116,16 +127,19 @@ internal object BigFiles {
 
     private const val WHY = "Android stops a backup in the background after about ten minutes, and a file that takes longer starts again each time."
 
-    /** The notice for a selection whose work was ended because [n] of its files cannot finish in a backup in the background. */
+    /**
+     * The notice for a selection whose work was ended because [n] of its files could not finish in a backup in the background. The words name
+     * no cause: a file too big for ten minutes, a line that stalled, or a slice that only found files the bucket has already.
+     */
     fun pickedTitle(n: Int, locale: Locale = Locale.getDefault()): String =
         if (n == 1) "1 selected file needs the app open to back up" else "${SizeFormat.count(n, locale)} selected files need the app open to back up"
 
-    const val PICKED_TEXT = "Too big for a backup in the background. Open Back up photos, tap Back up and keep the app open."
+    const val PICKED_TEXT = "They could not finish in a backup in the background. Open Back up photos, tap Back up and keep the app open."
 
     /** The same on the selection's card. */
     fun pickedLine(n: Int, locale: Locale = Locale.getDefault()): String =
         (if (n == 1) "1 selected item is" else "${SizeFormat.count(n, locale)} selected items are") +
-            " too big for a backup in the background. Tap Back up and keep the app open until it is done."
+            " not backed up yet: a backup in the background could not finish. Tap Back up and keep the app open until it is done."
 
     /** The notice for files that have waited a day for a run with the foreground. */
     fun noticeTitle(n: Int, locale: Locale = Locale.getDefault()): String =
@@ -150,4 +164,30 @@ internal object SelectedPark {
 
     /** After a run that went through every file it took: the ones it left out still wait. */
     fun afterEnd(leftOut: Int): Boolean = leftOut > 0
+
+    /** [state] with the work of [kind] marked as ended this way at [nowMs]. */
+    fun parked(state: BackupWatchState, kind: String, nowMs: Long): BackupWatchState = state.copy(selectedParked = state.selectedParked + (kind to nowMs))
+
+    /** [state] without the mark of [kind] (null: of every kind). The same object when there is nothing to take away. */
+    fun cleared(state: BackupWatchState, kind: String?): BackupWatchState = when {
+        state.selectedParked.isEmpty() -> state
+        kind == null -> state.copy(selectedParked = emptyMap())
+        kind !in state.selectedParked -> state
+        else -> state.copy(selectedParked = state.selectedParked - kind)
+    }
+
+    /**
+     * The mark of [kind] (null: every kind) is taken away: that work runs with the foreground, has finished, was stopped, or was taken off
+     * the list. True when no kind is marked any more, and the notice is then taken down by the caller.
+     */
+    fun clear(store: com.markfoundry.gallery.data.JsonFileState<BackupWatchState>, kind: String?): Boolean {
+        if (cleared(store.flow.value, kind) !== store.flow.value) store.update { cleared(it, kind) }
+        return store.flow.value.selectedParked.isEmpty()
+    }
+
+    /** [clear] on the phone, with the notice. Blocking: off the main thread. */
+    fun clearOnPhone(context: android.content.Context, kind: String?) {
+        val app = context.applicationContext
+        if (clear(BackupWatch.store(app), kind)) BackupAlertPoster.clearSelected(app)
+    }
 }

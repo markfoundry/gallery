@@ -345,7 +345,7 @@ class BigFilesTest {
         assertEquals(
             "also since when files wait and when one was last copied: those were the old destination's",
             BackupWatchState(userStopAtMs = 4),
-            BigFiles.forgotten(twice.copy(userStopAtMs = 4, noProgressAtMs = 9, bigSinceMs = 3, pendingSinceMs = 5, lastCopiedAtMs = 6, selectedParkedAtMs = 7)),
+            BigFiles.forgotten(twice.copy(userStopAtMs = 4, noProgressAtMs = 9, bigSinceMs = 3, pendingSinceMs = 5, lastCopiedAtMs = 6, selectedParked = mapOf("wifi" to 7L))),
         )
     }
 
@@ -357,7 +357,7 @@ class BigFilesTest {
         assertTrue("big files alone and last in the background", run.contains("bigUploadsAllowed = { if (background) BIG_ALONE else UploadSlots.MAX }") && worker.contains("const val BIG_ALONE = 0"))
         assertTrue(run.contains("val taken = BigFiles.forRun(sources, watch.flow.value, background, System.currentTimeMillis())"))
         assertTrue("the engine gets what was taken", Regex("""engine\.run\(\s*taken,""").containsMatchIn(run))
-        assertTrue(run.contains("BigFiles.afterSlice(s, runLog.cut, runLog.copiedIds, background, BackupWhy.isTimeLimit(stoppedBy), System.currentTimeMillis())"))
+        assertTrue(run.contains("BigFiles.remember(watch, runLog.cut, runLog.copiedIds, background, BackupWhy.isTimeLimit(stoppedBy), System.currentTimeMillis())"))
         assertTrue(run.contains("SliceEnd.afterStop(byUser, stoppedBy, background, result.copied, cutCounted)"))
         val hold = run.substringAfter("SliceEnd.Next.HOLD -> {").substringBefore("SliceEnd.Next.RUN_AGAIN")
         assertTrue("the hold is saved", hold.contains("watch.update { it.copy(noProgressAtMs = System.currentTimeMillis()) }"))

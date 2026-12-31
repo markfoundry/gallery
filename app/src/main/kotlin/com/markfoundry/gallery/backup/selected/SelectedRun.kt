@@ -30,6 +30,9 @@ class SelectedRun private constructor(private val store: SelectedStore, private 
     private val recorded: MutableSet<Long> = ConcurrentHashMap.newKeySet()
     private val refusedForSize: MutableSet<Long> = ConcurrentHashMap.newKeySet()
 
+    /** The user stopped the set of this destination: work that Android runs again does nothing until "Back up" on the card releases it. */
+    fun stopped(): Boolean = target in store.set.value.held
+
     /** Nothing of the set waits for this run: it has nothing to do and must leave no trace (no ending, no notification). */
     fun isEmpty(): Boolean = store.set.value.pendingIds(target, mobileDataOnly).isEmpty()
 

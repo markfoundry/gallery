@@ -64,7 +64,7 @@ class SelectedWiringTest {
     @Test
     fun theWorkerRunsTheSetThroughTheSameEngineTargetAndLedgerAsEveryRun() {
         assertTrue(runBackup.contains("val picked = SelectedWork.runFor(app, host.selected, cloud ?: BackupTargetIds.saf(tree!!), bucket = cloud != null)"))
-        assertTrue("work with nothing waiting leaves no trace", runBackup.contains("if (picked != null && picked.isEmpty()) return RunNext.DONE"))
+        assertTrue("work with nothing waiting leaves no trace", runBackup.substringAfter("if (picked != null && (picked.isEmpty() || picked.stopped())) {").substringBefore("val wholePlan").contains("return RunNext.DONE"))
         assertTrue(
             "the set's files in place of the folders', and the Vault hold for both",
             runBackup.contains("(if (picked != null) SelectedWork.sources(picked, config, items, vaultDir, BackupStores.ledger(app)) else BackupPreflight.sources(config, items, vaultDir)) ?: run {"),
@@ -190,7 +190,7 @@ class SelectedWiringTest {
         val bar = code("ui/components/SelectionBar.kt")
         assertTrue(bar.contains("MenuAction(SelectedText.MENU, Icons.Outlined.Backup)") && bar.contains("backUp(selection.selected(items))"))
         val page = code("ui/backup/BackupEntry.kt")
-        assertTrue(page.contains("SelectedText.card(selected, it, running = work.selectedRunning, queued = work.active && !work.selectedRunning, parked = watch.selectedParkedAtMs != 0L)"))
+        assertTrue(page.contains("SelectedText.card(selected, it, running = work.selectedRunning, queued = work.active && !work.selectedRunning, parked = watch.selectedParked.isNotEmpty())"))
         assertTrue(page.contains("if (failed) SelectedBackups.retry(context) else SelectedBackups.resume(context)"))
         assertTrue(page.contains("BannerAction(SelectedText.FORGET) { scope.launch(Dispatchers.IO) { SelectedBackups.forget(context) } }"))
         val host = code("ui/backup/BackUpSelected.kt")

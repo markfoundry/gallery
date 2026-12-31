@@ -332,7 +332,7 @@ internal class DeviceCloudAutoEnv(private val app: Context) : CloudAutoEnv {
     override fun items(): List<MediaItem>? = (MediaSource.read(app) as? MediaRead.Items)?.items
     override fun sources(config: BackupConfig, items: List<MediaItem>): List<BackupSource>? = BackupPreflight.sources(config, items, VaultImportHold.dir(app))
     override fun ledger(): BackupLedger = BackupStores.ledger(app)
-    override fun active(): Boolean = BackupScheduler.holdsAutomaticNow(app)
+    override fun active(): Boolean = BackupScheduler.activeNow(app)
     override fun restoring(): Boolean = RestoreScheduler.active(app)
     override fun watch(): BackupWatchState = BackupWatch.store(app).flow.value
     override fun foreground(): Boolean = KeepGoingPhone.read(app).unrestricted

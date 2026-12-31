@@ -31,7 +31,7 @@ class BackupStopReceiverTest {
         assertTrue("the button is the receiver's intent", notifier.contains("private val stop: PendingIntent = BackupStopReceiver.pending(context)"))
         assertFalse("WorkManager's cancel for one id is not used by the backup", worker.contains("createCancelPendingIntent"))
         val receiver = SourceScan.code(SourceScan.files().first { it.first == "backup/BackupStopReceiver.kt" }.second)
-        assertTrue("the receiver calls the same Stop as the page", receiver.contains("stopFor(intent?.action) { BackupScheduler.stop(context.applicationContext) }"))
+        assertTrue("the receiver calls the same Stop as the page", receiver.contains("stopFor(intent?.action) {") && receiver.contains("BackupScheduler.stopOffMain(app) { pending.finish() }"))
         assertTrue(receiver.contains("PendingIntent.getBroadcast(") && receiver.contains("PendingIntent.FLAG_IMMUTABLE"))
     }
 

@@ -221,6 +221,8 @@ internal class BackupRun(private val app: Context, private val host: BackupHost)
         } finally {
             keyed?.release()
             BackupRunning.global.exit()
+            // A selection that waited behind this run over the library goes next, now, and not when its growing back-off is over.
+            if (host.selected == null) BackupScheduler.nudgeSelection(app)
         }
     }
 
@@ -250,7 +252,11 @@ internal class BackupRun(private val app: Context, private val host: BackupHost)
         }
         // Work for a selection ("Back up" on chosen items) runs over its set and not over the chosen folders; with nothing waiting it leaves no trace.
         val picked = SelectedWork.runFor(app, host.selected, cloud ?: BackupTargetIds.saf(tree!!), bucket = cloud != null)
-        if (picked != null && picked.isEmpty()) return RunNext.DONE
+        if (picked != null && (picked.isEmpty() || picked.stopped())) {
+            // Nothing waits (the set finished, or was taken off the list), or the user stopped it: a mark that it needs the app says nothing now.
+            if (picked.isEmpty()) SelectedPark.clearOnPhone(app, host.selected)
+            return RunNext.DONE
+        }
         // Whether this run is for everything the backup covers. A run for a few chosen files tells the watch and the status notice nothing of
         // the library, learns nothing of large files and leaves none out, and never holds the automatic backup
         // (docs/BACKUP_UNATTENDED.md section 11): every such place below reads this one value.
@@ -325,7 +331,23 @@ internal class BackupRun(private val app: Context, private val host: BackupHost)
             return RunNext.DONE
         }
         // Every file of the selection was settled without a copy (in the ledger already, or gone from the library): the set says so, no run is shown.
-        if (picked != null && sources.isEmpty()) return RunNext.DONE
+        if (picked != null && sources.isEmpty()) {
+            SelectedPark.clearOnPhone(app, host.selected)
+            return RunNext.DONE
+        }
+        // A selection: a file the user chose by hand is never dropped in silence. What a run in the background leaves out stays waiting in the
+        // set, and when nothing of it may be taken the work ends and says so ([SelectedPark]); with the foreground every file is taken.
+        fun park(files: Int): RunNext {
+            val now = System.currentTimeMillis()
+            host.selected?.let { kind -> watch.update { SelectedPark.parked(it, kind, now) } }
+            Log.i(TAG, "doWork: $files selected files could not finish in the background, the selection waits for the app to be open")
+            BackupTell.tell(app, BackupAlerts.selectedWaiting(files), now)
+            return RunNext.DONE
+        }
+        // A set that a run in the background could only leave waiting again is decided here, before the bucket is asked anything: whether this
+        // run has the foreground is found out now, and one without it ends with no request made.
+        val shownEarly = if (picked != null && SelectedPark.before(BigFiles.forRun(sources, watch.flow.value, true, System.currentTimeMillis()).size, sources.size)) host.show(BackupNotices.of(null)) else null
+        if (shownEarly == false) return park(sources.size)
         val target: BackupTarget = if (cloud != null) {
             when (val made = CloudSession.target(app, stop)) {
                 is CloudSession.Made.Ready -> made.target.also { keyed = it }
@@ -345,27 +367,16 @@ internal class BackupRun(private val app: Context, private val host: BackupHost)
             }
         }
 
-        val shown = host.show(BackupNotices.of(null))
+        val shown = shownEarly ?: host.show(BackupNotices.of(null))
         // Without the foreground Android ends the work every ten minutes: files that cannot finish in that time are left to a run that has it.
         val background = !shown
         val taken = BigFiles.forRun(sources, watch.flow.value, background, System.currentTimeMillis())
         leftOut = sources.size - taken.size
         if (leftOut > 0) Log.i(TAG, "doWork: $leftOut large files are left to a run in the foreground")
-        // A selection: a file the user chose by hand is never dropped in silence. What this run leaves out stays waiting in the set, and when
-        // nothing of it may be taken the work ends here and says so ([SelectedPark]); with the foreground every file is taken.
-        fun park(files: Int): RunNext {
-            val now = System.currentTimeMillis()
-            watch.update { it.copy(selectedParkedAtMs = now) }
-            Log.i(TAG, "doWork: $files selected files cannot finish in the background, the selection waits for the app to be open")
-            BackupTell.tell(app, BackupAlerts.selectedWaiting(files), now)
-            return RunNext.DONE
-        }
         if (picked != null) {
             if (leftOut > 0) picked.notGiven(sources - taken.toSet())
-            if (!background) {
-                if (watch.flow.value.selectedParkedAtMs != 0L) watch.update { it.copy(selectedParkedAtMs = 0) }
-                BackupAlertPoster.clearSelected(app)
-            }
+            // With the foreground this kind of the selection's work needs nothing more of the user.
+            if (!background) SelectedPark.clearOnPhone(app, host.selected)
             if (SelectedPark.before(taken.size, leftOut)) return park(leftOut)
         }
         // The same engine, target and ledger for a selection: its ledger only tells the set of each row as it is written.
@@ -426,11 +437,8 @@ internal class BackupRun(private val app: Context, private val host: BackupHost)
         // The run ended its own way: an earlier error is old news. Not for a run of a few chosen files: it says nothing of the library's run.
         if (wholePlan && watch.flow.value.let { it.errors != 0 || it.errorAtMs != 0L }) watch.update { RunGuard.ended(it) }
         // Which files Android's time limit cut in the background, and which got through: a file cut twice is left to a run with the foreground.
-        var cutCounted = false
-        // For a selection's run too: a file is a file, and the line to the bucket is the same one.
-        if (watch.flow.value.cuts.isNotEmpty() || (background && BackupWhy.isTimeLimit(stoppedBy) && runLog.cut.isNotEmpty())) {
-            watch.update { s -> BigFiles.afterSlice(s, runLog.cut, runLog.copiedIds, background, BackupWhy.isTimeLimit(stoppedBy), System.currentTimeMillis()).also { cutCounted = it.counted }.state }
-        }
+        // For a selection's run too ([BigFiles.remember]).
+        val cutCounted = BigFiles.remember(watch, runLog.cut, runLog.copiedIds, background, BackupWhy.isTimeLimit(stoppedBy), System.currentTimeMillis())
         // Stopped in Android's own list of running apps: the user's Stop, remembered like the page's.
         if (BackupStops.isUsers(stoppedBy)) {
             // A selection's set is marked stopped, as by the page's Stop: only "Back up" on its card starts it again. The library's automatic
@@ -461,7 +469,11 @@ internal class BackupRun(private val app: Context, private val host: BackupHost)
                 val byUser = changed || host.cancelledByUser()
                 BackupEndings.toShow(result.copy(end = BackupEnd.Stopped), byUser)?.let { ended(it) }
                 when (val next = SliceEnd.afterStop(byUser, stoppedBy, background, result.copied, cutCounted)) {
-                    SliceEnd.Next.DONE -> RunNext.DONE
+                    SliceEnd.Next.DONE -> {
+                        // Stopped in Android's list of running apps: the system only stopped the work and would run it again. It is taken out.
+                        if (BackupStops.isUsers(stoppedBy)) host.retire()
+                        RunNext.DONE
+                    }
                     SliceEnd.Next.HOLD -> {
                         // Ten minutes in the background and nothing copied: going on would send the same bytes again, slice after slice.
                         // The library's run holds the automatic backup for some hours; a selection's ends its work and says that it needs the app
@@ -501,7 +513,9 @@ internal class BackupRun(private val app: Context, private val host: BackupHost)
             BackupEndings.RunAfter.SHOW -> {
                 ended(result, free)
                 // A selection that went through what it took and left large files out: those wait for the app to be open.
-                if (picked != null && result.end == BackupEnd.Complete && SelectedPark.afterEnd(leftOut)) park(leftOut)
+                if (picked != null && result.end == BackupEnd.Complete) {
+                    if (SelectedPark.afterEnd(leftOut)) park(leftOut) else SelectedPark.clearOnPhone(app, host.selected)
+                }
                 RunNext.DONE
             }
         }
@@ -544,6 +558,8 @@ internal object SliceEnd {
      */
     fun afterStop(byUser: Boolean, stopCode: Int?, background: Boolean = false, copied: Int = 1, counted: Boolean = false): Next = when {
         byUser -> Next.DONE
+        // Stopped in Android's own list of running apps: a Stop like the page's. The work is not asked for again ([BackupRun] takes it out).
+        BackupStops.isUsers(stopCode) -> Next.DONE
         BackupWhy.isTimeLimit(stopCode) && background && copied <= 0 && !counted -> Next.HOLD
         BackupWhy.isTimeLimit(stopCode) -> Next.CONTINUE_FRESH
         else -> Next.RUN_AGAIN
@@ -1008,11 +1024,23 @@ object BackupScheduler {
     /** Whether the "Paused" line may go with a cancelled automatic start: not while a "Back up now" with these [states] is queued or running. */
     internal fun clearsLine(nowStates: List<WorkInfo.State>): Boolean = !waiting(nowStates) && nowStates.none { it == WorkInfo.State.RUNNING }
 
-    /** "Stop": what was copied stays, and the next run goes on from there. */
+    /** [stop] from the main thread (the page's button, the notification's): it reads WorkManager and writes two small files. [done] is called when it has. */
+    fun stopOffMain(context: Context, done: () -> Unit = {}) {
+        val app = context.applicationContext
+        scope.launch {
+            try {
+                stop(app)
+            } finally {
+                done()
+            }
+        }
+    }
+
+    /** "Stop": what was copied stays, and the next run goes on from there. Blocking: off the main thread ([stopOffMain]). */
     fun stop(context: Context) {
         // What the Stop meets, read before anything is cancelled: one that only meets a selection's work is the selection's own.
         val activeSelected = try {
-            WorkManager.getInstance(context).getWorkInfosByTag(TAG).get().filter { anyActive(listOf(it.state)) }.map { TAG_SELECTED in it.tags }
+            activeSelected(pieces(WorkManager.getInstance(context).getWorkInfosByTag(TAG).get()))
         } catch (e: Exception) {
             emptyList()
         }
@@ -1078,25 +1106,55 @@ object BackupScheduler {
         return anyActive(WorkManager.getInstance(app).getWorkInfosByTag(TAG).get().map { it.state }) || BackupJobs.active(app)
     }
 
-    /**
-     * What keeps the automatic backup of the library from starting: its own work, queued or going, a transfer job, or a selection's run
-     * that is going now. **Not a selection that only waits** (for the charger, Wi-Fi, its turn): that can be days, and the two never run
-     * at once anyway. Blocking: off the main thread.
-     */
-    fun holdsAutomaticNow(context: Context): Boolean {
-        val app = context.applicationContext
-        return holdsAutomatic(WorkManager.getInstance(app).getWorkInfosByTag(TAG).get().map { it.state to (TAG_SELECTED in it.tags) }) || BackupJobs.active(app)
-    }
+    /** One piece of backup work, as the rules below read it: its state, whether it is a selection's, and how often it was started. */
+    internal class Piece(val state: WorkInfo.State, val selected: Boolean, val starts: Int = 0)
 
-    /** [work]: each piece of backup work, its state and whether it is a selection's. */
-    internal fun holdsAutomatic(work: List<Pair<WorkInfo.State, Boolean>>): Boolean =
-        work.any { (state, selected) -> if (selected) state == WorkInfo.State.RUNNING else anyActive(listOf(state)) }
+    internal fun pieces(infos: List<WorkInfo>): List<Piece> = infos.map { Piece(it.state, TAG_SELECTED in it.tags, it.runAttemptCount) }
+
+    /**
+     * For a Stop: of the work that is queued, blocked or going, whether each piece is a selection's. Work that has ended is not counted:
+     * WorkManager keeps it for about a day, and a finished run of the library would make every Stop of a selection hold the library again.
+     */
+    internal fun activeSelected(work: List<Piece>): List<Boolean> = work.filter { anyActive(listOf(it.state)) }.map { it.selected }
+
+    /** A selection's work is running now. */
+    internal fun selectionRuns(work: List<Piece>): Boolean = work.any { it.selected && it.state == WorkInfo.State.RUNNING }
 
     /** A selection's work is running now. Blocking: off the main thread. */
     fun selectionRunning(context: Context): Boolean = try {
-        WorkManager.getInstance(context.applicationContext).getWorkInfosByTag(TAG_SELECTED).get().any { it.state == WorkInfo.State.RUNNING }
+        selectionRuns(pieces(WorkManager.getInstance(context.applicationContext).getWorkInfosByTag(TAG).get()))
     } catch (e: Exception) {
         false
+    }
+
+    /**
+     * Whether a selection's work of one name ([work]) is started afresh once a run over the library has left: it was started before, found
+     * the run going and now waits out WorkManager's back-off, which grows with every such wait (30 s times the start count, up to five hours).
+     * Not while a piece of it runs.
+     */
+    internal fun waitsOutBackOff(work: List<Piece>): Boolean =
+        work.none { it.state == WorkInfo.State.RUNNING } && work.any { it.state == WorkInfo.State.ENQUEUED && it.starts > 0 }
+
+    /**
+     * A run over the library has left its work: a selection that waited behind it is queued afresh, so it goes next and at once (its
+     * constraints allowing) instead of at the end of a back-off. One fresh piece of work takes the place of that name's chain: it runs over
+     * whatever of the set waits. Through the gate of every retry, so a Stop or a change of destination that came first wins. Blocking.
+     */
+    internal fun nudgeSelection(context: Context) {
+        val app = context.applicationContext
+        try {
+            val seen = cancelsSeen()
+            val target = destinationOf(BackupStores.config(app).flow.value) ?: return
+            val wm = WorkManager.getInstance(app)
+            for (kind in listOf(SelectedWork.WIFI, SelectedWork.MOBILE)) {
+                if (!waitsOutBackOff(pieces(wm.getWorkInfosForUniqueWork(uniqueSelected(kind)).get()))) continue
+                retryGate.enqueue(seen, target, { destinationOf(BackupStores.config(app).flow.value) }) {
+                    wm.enqueueUniqueWork(uniqueSelected(kind), ExistingWorkPolicy.REPLACE, request(app, auto = false, forTarget = target, selected = kind))
+                }
+            }
+        } catch (e: Exception) {
+            Log.w("PhotoBackup", "nudgeSelection: the selection's work could not be read, ${e.javaClass.simpleName}")
+        }
     }
 
     /** A backup run is going now (not one that only waits), as work or as a job. Blocking: off the main thread. */
