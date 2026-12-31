@@ -173,7 +173,7 @@ class BackupPageTextTest {
         assertTrue(page.contains("text = BackupPageText.placesHidden(isCloud)"))
         assertTrue("the button asks Android, and opens the app's settings when Android will not ask", page.contains("askPlaces.launch(Manifest.permission.ACCESS_MEDIA_LOCATION)"))
         assertTrue(page.contains("if (overview?.partial == true) {"))
-        assertTrue(page.contains("BackupPageText.pending(overview.pending, partial = overview.partial)"))
+        assertTrue(page.contains("BackupTop.headline(kind, overview?.pending ?: 0, overview?.partial == true, removed = overview?.removed ?: 0),"))
     }
 
     @Test
@@ -271,5 +271,19 @@ class BackupPageTextTest {
         assertEquals(hero, 2, hero.split("Modifier.fillMaxWidth()").size - 1)
         assertEquals("the gap is the 16 dp step", 16f, com.markfoundry.gallery.ui.theme.Spacing.m.value, 0f)
         assertEquals(600f, com.markfoundry.gallery.ui.theme.Spacing.contentMaxWidth.value, 0f)
+    }
+
+    @Test
+    fun withFilesDeletedFromTheCloudEverythingIsNeverSaidToBeBackedUp() {
+        assertEquals("Everything else is backed up", BackupPageText.pending(0, us, removed = 2))
+        assertEquals("The other photos ${AppInfo.NAME} can see are backed up", BackupPageText.pending(0, us, partial = true, removed = 2))
+        for (removed in listOf(1, 2, 1_204)) for (partial in listOf(false, true)) {
+            assertFalse(BackupPageText.pending(0, us, partial, removed).startsWith("Everything is backed up"))
+        }
+        assertEquals("3 items to back up", BackupPageText.pending(3, us, removed = 2))
+        assertEquals("2 files were deleted from your cloud and are left out.", BackupPageText.removedLine(2, us))
+        assertEquals("1 file was deleted from your cloud and is left out.", BackupPageText.removedLine(1, us))
+        assertEquals("1,204 files were deleted from your cloud and are left out.", BackupPageText.removedLine(1_204, us))
+        assertEquals("", BackupPageText.removedLine(0, us))
     }
 }

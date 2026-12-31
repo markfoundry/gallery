@@ -100,6 +100,7 @@ import com.markfoundry.gallery.backup.selected.SelectedText
 import com.markfoundry.gallery.backup.cloud.CloudStores
 import com.markfoundry.gallery.backup.cloud.ShareStores
 import com.markfoundry.sealedbucket.backup.cloud.library.RestoreStatus
+import com.markfoundry.gallery.backup.cloud.removal.CloudDeleteFacts
 import com.markfoundry.gallery.backup.cloud.restore.PhoneRestoreQueue
 import com.markfoundry.gallery.backup.cloud.restore.RestoreScheduler
 import com.markfoundry.gallery.data.LibraryViewModel
@@ -931,12 +932,16 @@ private fun BackupPage(
         )
     }
     if (forget) {
+        // What stopping leaves undone of "Delete from cloud": read only (the saved requests, the notes, the backup's list), each time the question opens.
+        val stopLeaves by produceState<String?>(null, isCloud) {
+            value = if (!isCloud) null else withContext(Dispatchers.IO) { CloudDeleteFacts.left(context).let { StopLeavesText.warning(it, known = it != null) } }
+        }
         AlertDialog(
             onDismissRequest = { forget = false },
             title = { Text("Stop using ${config.destName.ifBlank { "this destination" }}?") },
             text = {
                 Text(
-                    if (isCloud) forgetLinks + CloudText.forgetDialog(config.destName.ifBlank { "this cloud" })
+                    if (isCloud) forgetLinks + CloudText.forgetDialog(config.destName.ifBlank { "this cloud" }) + (stopLeaves?.let { "\n\n$it" } ?: "")
                     else "${AppInfo.NAME} forgets where to back up. Nothing is deleted, on the drive or on this phone. Choosing the same drive again goes on from where this one stopped.",
                 )
             },
@@ -1105,8 +1110,8 @@ private fun StatusCard(
                     val tooBig = BackupPageText.tooBig(overview?.skipped ?: 0, cloud = config.isCloud)
                     Headline(
                         icon,
-                        if (overview != null && BackupTop.offersBackUp(kind)) BackupPageText.pending(overview.pending, partial = overview.partial) else BackupTop.headline(kind, overview?.pending ?: 0, overview?.partial == true),
-                        listOf(BackupTop.detail(kind, overview?.pending ?: 0, BackupText.lastBackup(overview?.lastRun)), tooBig, BackupTop.next(kind, config.isCloud, if (config.isCloud) cloud.autoBackup else config.autoOnOpen)).filter { it.isNotEmpty() }.joinToString("\n"),
+                        BackupTop.headline(kind, overview?.pending ?: 0, overview?.partial == true, removed = overview?.removed ?: 0),
+                        listOf(BackupTop.removed(kind, overview?.removed ?: 0), BackupTop.detail(kind, overview?.pending ?: 0, BackupText.lastBackup(overview?.lastRun)), tooBig, BackupTop.next(kind, config.isCloud, if (config.isCloud) cloud.autoBackup else config.autoOnOpen)).filter { it.isNotEmpty() }.joinToString("\n"),
                     )
                     // The page still counts: a bar that moves says so, where a blank card would look finished.
                     if (kind == BackupTop.Kind.CHECKING) LinearProgressIndicator(Modifier.fillMaxWidth())

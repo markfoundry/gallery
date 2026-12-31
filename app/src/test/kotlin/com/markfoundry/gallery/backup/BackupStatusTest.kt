@@ -203,4 +203,14 @@ class BackupStatusTest {
         val b = BackupStatus.overview(configured, camera, emptyMap(), null)
         assertEquals(a, b)
     }
+
+    @Test
+    fun filesDeletedFromTheCloudAreCountedApartSoThePageCanSayThem() {
+        val ledger = camera.take(3).associate { it.relativePath + it.name to record(it) }
+        val gone = camera.drop(3).associate { item -> record(item).let { r -> r.key to com.markfoundry.sealedbucket.domain.BackupRemoved(r.key, r.sizeBytes, r.modifiedMs, r.destPath, atMs = 1) } }
+        val o = BackupStatus.overview(configured, camera, ledger, null, removed = gone)
+        assertEquals("they do not wait", 0, o.pending)
+        assertEquals("and they are not backed up: the page says how many", 2, o.removed)
+        assertEquals(0, BackupStatus.overview(configured, camera, ledger, null).removed)
+    }
 }

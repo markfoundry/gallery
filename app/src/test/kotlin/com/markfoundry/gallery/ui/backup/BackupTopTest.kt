@@ -225,4 +225,24 @@ class BackupTopTest {
         assertEquals("What is in your cloud stays there.", CloudText.FORGET_LINE)
         assertTrue(CloudText.FORGET_LINE in CloudText.FORGET_SUMMARY)
     }
+
+    @Test
+    fun filesDeletedFromTheCloudAreSaidWithTheCountAndNeverCalledBackedUp() {
+        // Nothing waits, and two files are left out because they were deleted from the cloud: not "Everything is backed up".
+        assertEquals(Kind.DONE, kind(pending = 0))
+        assertEquals("Everything else is backed up", BackupTop.headline(Kind.DONE, 0, false, us, removed = 2))
+        assertEquals("2 files were deleted from your cloud and are left out.", BackupTop.removed(Kind.DONE, 2, us))
+        assertEquals("Everything is backed up", BackupTop.headline(Kind.DONE, 0, false, us, removed = 0))
+        assertEquals("", BackupTop.removed(Kind.DONE, 0, us))
+        // With files that wait too, the line is still said on its own.
+        assertEquals("42 items to back up", BackupTop.headline(Kind.TO_DO, 42, false, us, removed = 1))
+        assertEquals("1 file was deleted from your cloud and is left out.", BackupTop.removed(Kind.TO_DO, 1, us))
+        // A state that says no count says nothing of them.
+        for (k in Kind.entries - setOf(Kind.TO_DO, Kind.DONE)) assertEquals(k.name, "", BackupTop.removed(k, 2, us))
+        // The page gives the card the count of the files left out, in the headline and in a line of its own.
+        val page = java.io.File("src/main/kotlin/com/markfoundry/gallery/ui/backup/BackupEntry.kt").readText()
+        assertTrue(page.contains("BackupTop.headline(kind, overview?.pending ?: 0, overview?.partial == true, removed = overview?.removed ?: 0),"))
+        assertTrue(page.contains("listOf(BackupTop.removed(kind, overview?.removed ?: 0), BackupTop.detail("))
+        assertFalse("no headline is made without it", page.contains("BackupPageText.pending(overview.pending"))
+    }
 }

@@ -48,6 +48,8 @@ data class BackupOverview(
     val mobileNew: Int = 0,
     /** Of [mobileNew], those that do not fit what is left of today's limit for mobile data. */
     val mobileWaiting: Int = 0,
+    /** Files left out of [pending] because their copy was deleted from the cloud on purpose: they are **not** backed up, and the page says so. */
+    val removed: Int = 0,
 )
 
 object BackupStatus {
@@ -70,7 +72,7 @@ object BackupStatus {
         if (held) return BackupOverview(true, config.destName, lastRun = lastRun, heldByVault = true)
         val plan = LedgerFacts(records, skipped, removed).plan(BackupSelection.sources(items, config.albums, insideFolder = config.folderOnThisPhone), isOnDrive)
         val onMobile = mobile(plan.pending)
-        return BackupOverview(true, config.destName, plan.pending.size, plan.pendingBytes, lastRun, plan.skipped, bigWaiting = big(plan.pending), mobileNew = onMobile?.first ?: 0, mobileWaiting = onMobile?.second ?: 0)
+        return BackupOverview(true, config.destName, plan.pending.size, plan.pendingBytes, lastRun, plan.skipped, bigWaiting = big(plan.pending), mobileNew = onMobile?.first ?: 0, mobileWaiting = onMobile?.second ?: 0, removed = plan.removed)
     }
 
     /**

@@ -30,15 +30,19 @@ internal object BackupTop {
     }
 
     /** The sentence of a state that is not a run: a run's own sentence is [running], a waiting one's is the page's queued line. */
-    fun headline(kind: Kind, pending: Int, partial: Boolean, locale: Locale = Locale.getDefault()): String = when (kind) {
+    fun headline(kind: Kind, pending: Int, partial: Boolean, locale: Locale = Locale.getDefault(), removed: Int = 0): String = when (kind) {
         Kind.KEY_MISSING -> "The key is missing on this phone"
         Kind.OFF -> "Backup is off"
         Kind.NO_ACCESS -> "Cannot write to this drive any more"
         Kind.NOT_CONNECTED -> "Drive not connected"
         Kind.CHECKING -> "Checking what is backed up"
         Kind.VAULT -> BackupMessages.VAULT_FIRST
-        else -> BackupPageText.pending(pending, locale, partial)
+        else -> BackupPageText.pending(pending, locale, partial, removed)
     }
+
+    /** The files deleted from the cloud and left out, said wherever the count of what waits is said: never hidden behind "backed up". */
+    fun removed(kind: Kind, removed: Int, locale: Locale = Locale.getDefault()): String =
+        if (kind == Kind.TO_DO || kind == Kind.DONE) BackupPageText.removedLine(removed, locale) else ""
 
     /** The line under the sentence, or "" for none. [lastBackup]: when the last run ended, as the page words it. */
     fun detail(kind: Kind, pending: Int, lastBackup: String, locale: Locale = Locale.getDefault()): String = when (kind) {

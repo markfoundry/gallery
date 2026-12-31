@@ -184,9 +184,24 @@ object BackupPageText {
         else -> 0f
     }
 
-    /** [partial]: Android shows the app only some photos, so "Everything is backed up" would speak for photos it cannot see. */
-    fun pending(n: Int, locale: Locale = Locale.getDefault(), partial: Boolean = false): String =
-        if (n <= 0 && partial) "The photos ${AppInfo.NAME} can see are backed up" else BackupText.notBackedUp(n, locale)
+    /**
+     * [partial]: Android shows the app only some photos, so "Everything is backed up" would speak for photos it cannot see. [removed]: files
+     * left out of [n] because they were deleted from the cloud: they are not backed up, so "everything" is never said with any ([removedLine]
+     * says how many).
+     */
+    fun pending(n: Int, locale: Locale = Locale.getDefault(), partial: Boolean = false, removed: Int = 0): String = when {
+        n > 0 -> BackupText.notBackedUp(n, locale)
+        partial -> "The ${if (removed > 0) "other " else ""}photos ${AppInfo.NAME} can see are backed up"
+        removed > 0 -> "Everything else is backed up"
+        else -> BackupText.notBackedUp(n, locale)
+    }
+
+    /** The line for the files that are left out because they were deleted from the cloud, or "" when there are none. */
+    fun removedLine(removed: Int, locale: Locale = Locale.getDefault()): String = when {
+        removed <= 0 -> ""
+        removed == 1 -> "1 file was deleted from your cloud and is left out."
+        else -> "${BackupText.files(removed, locale)} were deleted from your cloud and are left out."
+    }
 
     const val PARTIAL_ACCESS = "${AppInfo.NAME} can see only some of your photos and videos, so only those are backed up. Allow all of them in the app's settings."
     const val PARTIAL_BUTTON = "App settings"
