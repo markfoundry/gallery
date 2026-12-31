@@ -85,7 +85,7 @@ class CloudTextTest {
         val body = CloudText.consentBody("h.example.com", "bkt")
         assertTrue(body, CloudText.WHAT_READING_SHOWS in body)
         // Review of 28 Dec: the thumbnails fetched for the tiles scrolled past tell the provider which part of the library was looked at.
-        for (fact in listOf("read the copies back", "which files are viewed or restored", "which thumbnails are fetched for the tiles you scroll past", "roughly which part was watched")) {
+        for (fact in listOf("read the copies back", "which files are viewed or restored", "which thumbnails are fetched for the tiles you scroll past", "the previews of photos Free up space moved off this phone, fetched on Wi-Fi so that the Photos tab can show them", "roughly which part was watched")) {
             assertTrue("$fact: $body", fact in body)
         }
         // Share links write to the bucket under the same switch, and the sheet says what a link gives.

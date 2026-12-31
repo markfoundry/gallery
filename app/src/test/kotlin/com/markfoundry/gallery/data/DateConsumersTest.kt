@@ -120,6 +120,7 @@ class DateConsumersTest {
             "convert/ConvertPlan.kt", // heicconv: a JPG of the converter's journal for the system Trash and Restore dialogs: no date, never shown
             "freeup/FreeUpMover.kt", // Free up space: a record of its store for the system Trash and Restore dialogs: no date, never shown
             "ui/cloudlib/CloudLibraryController.kt", // Cloud library: grid tiles for the bucket's rows, dated by the day each item was taken (as backed up); not read from MediaStore
+            "cloudgrid/MovedTiles.kt", // Photos: a tile for a photo moved to the bucket, dated by the day it was taken as the move recorded it; the file is not on the phone to read
         )
         assertEquals("a new place makes items: route its date through DateResolver with the dates set in ${AppInfo.NAME}", allowed, makers)
         val copies = sources().filter { (_, text) -> Regex("""\.copy\([^)]*\b(takenMs|dateSource)\s*=""").containsMatchIn(text) }.keys

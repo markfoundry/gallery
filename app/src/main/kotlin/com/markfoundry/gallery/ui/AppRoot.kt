@@ -70,6 +70,7 @@ import androidx.navigation.navArgument
 import com.markfoundry.gallery.AppLaunch // cloudlib
 import com.markfoundry.gallery.backup.BackupAuto // usbbackup
 import com.markfoundry.gallery.backup.BackupLibrary // usbbackup
+import com.markfoundry.gallery.ui.cloudgrid.CloudGridViewerEntry
 import com.markfoundry.gallery.ui.components.dot.ShutterRoutes
 import com.markfoundry.gallery.ui.components.dot.SnackbarHost
 import com.markfoundry.gallery.ui.components.dot.dotShutter
@@ -108,6 +109,7 @@ import com.markfoundry.gallery.ui.cloudlib.CLOUD_START_FILTER
 import com.markfoundry.gallery.ui.cloudlib.CloudLibraryEntry
 import com.markfoundry.gallery.ui.cloudlib.CloudLibraryGate
 import com.markfoundry.gallery.ui.cloudlib.CloudViewerEntry
+import com.markfoundry.gallery.ui.cloudlib.openCloudViewer
 import com.markfoundry.gallery.ui.albums.UtilitiesTab
 import com.markfoundry.gallery.ui.albums.UtilityToolStatus
 import com.markfoundry.gallery.ui.components.BarHost
@@ -222,12 +224,13 @@ object Route {
     const val FREED = "freed" // freeup: what Free up space took off this phone
     const val CLOUD_LIBRARY = "cloud-library" // cloudlib: Back up photos > Cloud library, the bucket's list
     const val CLOUD_VIEWER = "cloud-viewer" // cloudlib: a photo or video of the bucket's list
+    const val CLOUD_GRID_VIEWER = "cloud-grid-viewer" // cloud grid: the same viewer, opened from a moved photo's tile in Photos
 
     /** The three tab roots, in bar order. */
     val tabs = listOf(PHOTOS, ALBUMS, SEARCH)
 
     /** No bar and no rail: the photo (or the vault) fills the screen. */
-    val fullScreen = setOf(VIEWER, EDITOR, VAULT, VAULT_SETUP, CLOUD_VIEWER) // polish4: stub routes removed; cloudlib: the cloud viewer
+    val fullScreen = setOf(VIEWER, EDITOR, VAULT, VAULT_SETUP, CLOUD_VIEWER, CLOUD_GRID_VIEWER) // polish4: stub routes removed; cloudlib: the cloud viewer
 
     val all = listOf(
         PHOTOS, ALBUMS, SEARCH, SETTINGS, SETTINGS_PAGE, ALBUM, COLLECTION, VIEWER, EDITOR, MEMORIES, MEMORY,
@@ -241,6 +244,7 @@ object Route {
         DRIVES, BACKUP, // usbbackup
         FREEUP, FREED, // freeup
         CLOUD_LIBRARY, CLOUD_VIEWER, // cloudlib
+        CLOUD_GRID_VIEWER, // cloud grid
     )
 
     fun startOf(tab: StartTab): String = when (tab) {
@@ -661,6 +665,7 @@ private fun Routes(
                         onOpenAlbum = { nav.navigate("album/${android.net.Uri.encode(it)}") },
                         onOpenCollection = { nav.navigate("collection/${it.name}") },
                         onOpenRoute = { nav.navigate(it) },
+                        onOpenCloud = { ids, index -> openCloudViewer(nav, Route.PHOTOS, Route.CLOUD_GRID_VIEWER, ids, index) },
                     )
                 }
                 screen(Route.ALBUMS) {
@@ -752,6 +757,7 @@ private fun Routes(
                 // cloudlib: one visit of the bucket's list (its view model is the library entry's), only object ids between the two.
                 screen(Route.CLOUD_LIBRARY) { entry -> CloudLibraryEntry(entry, nav, settings) }
                 screen(Route.CLOUD_VIEWER) { entry -> CloudViewerEntry(entry, nav, settings) }
+                screen(Route.CLOUD_GRID_VIEWER) { entry -> CloudGridViewerEntry(entry, nav, settings, vm, actions) }
                 screen(Route.HIDDEN_ALBUMS) {
                     HiddenAlbumsScreen(vm, onOpenAlbum = { nav.navigate("album/${android.net.Uri.encode(it)}") }, onBack = { nav.popBackStack() })
                 }

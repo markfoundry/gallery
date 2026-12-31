@@ -13,6 +13,7 @@ import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
@@ -72,6 +73,15 @@ import com.markfoundry.gallery.ui.components.dot.TabTitle
 import com.markfoundry.gallery.ui.components.dot.dotBarHairline
 import com.markfoundry.gallery.ui.components.dot.scrolledBarColor
 import com.markfoundry.gallery.actions.MediaActions
+import com.markfoundry.gallery.cloudgrid.CloudHiddenStore
+import com.markfoundry.gallery.cloudgrid.GridFilter
+import com.markfoundry.gallery.ui.cloudgrid.CloudGridRules
+import com.markfoundry.gallery.ui.cloudgrid.CloudGridSession
+import com.markfoundry.gallery.ui.cloudgrid.CloudGridText
+import com.markfoundry.gallery.ui.cloudgrid.CloudSelectionChrome
+import com.markfoundry.gallery.ui.cloudgrid.EmptyFilterLine
+import com.markfoundry.gallery.ui.cloudgrid.GridFilterChips
+import com.markfoundry.gallery.ui.cloudgrid.GridOpen
 import com.markfoundry.gallery.data.Access
 import com.markfoundry.gallery.data.LibraryViewModel
 import com.markfoundry.gallery.data.MediaAccess
@@ -133,9 +143,27 @@ fun PhotosTab(
     onOpenAlbum: (key: String) -> Unit = {},
     onOpenCollection: (CollectionKind) -> Unit = {},
     onOpenRoute: (route: String) -> Unit = {},
+    onOpenCloud: (ids: List<String>, index: Int) -> Unit = { _, _ -> },
 ) {
     val allState = vm.items.collectAsStateWithLifecycle()
-    val all by allState
+    // The photos this phone moved to the cloud show among the phone's (docs/CLOUD_GRID.md). With none moved and no filter on, the list is the
+    // library itself, read as it always was.
+    val timeline by vm.timeline.collectAsStateWithLifecycle()
+    val all = if (timeline.active) timeline.shown else allState.value
+    // The bucket's session (to open the kept thumbnails) is held only while this grid is on and has cloud tiles.
+    val hasCloudTiles = timeline.tiles.items.isNotEmpty()
+    androidx.lifecycle.compose.LifecycleStartEffect(hasCloudTiles) {
+        // Time passed while Photos was away: the records are read again at every start (cheap; a first read that failed is tried again),
+        // and with moved photos shown, what Android did to the files in Trash is settled first.
+        vm.lookAtMoved(settle = hasCloudTiles)
+        if (hasCloudTiles) CloudGridSession.started()
+        onStopOrDispose { if (hasCloudTiles) CloudGridSession.stopped() }
+    }
+    // Their pictures: asked for when Photos comes on and when the moved photos change while it is on (Free up space moved more).
+    androidx.lifecycle.compose.LifecycleStartEffect(timeline.tiles) {
+        if (hasCloudTiles) vm.keepPreviews()
+        onStopOrDispose { }
+    }
     val access by vm.access.collectAsStateWithLifecycle()
     val syncing by vm.syncing.collectAsStateWithLifecycle()
     val index by vm.indexStatus.collectAsStateWithLifecycle()
@@ -190,13 +218,29 @@ fun PhotosTab(
             value = false
         }
     }
-    val gridTop: (@Composable () -> Unit)? = if (slowRead) {
+    val plainTop: (@Composable () -> Unit)? = if (slowRead) {
         {
             ReadingLine(index.reading)
             topContent?.invoke()
         }
     } else {
         topContent
+    }
+    val filter = timeline.filter
+    val gridTop: (@Composable () -> Unit)? = if (timeline.showFilter || timeline.unshown > 0) {
+        {
+            // One under the other (the grid's top slot stacks what it is given): the strip and banners, then the chips next to the first section.
+            Column {
+                plainTop?.invoke()
+                if (timeline.unshown > 0) com.markfoundry.gallery.ui.cloudgrid.UnshownLine(timeline.unshown) { onOpenRoute(com.markfoundry.gallery.ui.Route.BACKUP) }
+                if (timeline.showFilter) {
+                    GridFilterChips(filter, onChoose = { vm.gridFilter.value = it })
+                    if (all?.isEmpty() == true) EmptyFilterLine(filter)
+                }
+            }
+        }
+    } else {
+        plainTop
     }
 
     // Trashed or deleted items leave the selection even while the grid is not shown (empty state).
@@ -257,7 +301,8 @@ fun PhotosTab(
     val content = when {
         all == null && index.failed -> Content.ERROR
         all == null -> Content.LOADING
-        shown.isEmpty() -> Content.EMPTY
+        // A filter that shows nothing keeps the grid, so its chips stay to take it off again.
+        shown.isEmpty() && filter == GridFilter.ALL -> Content.EMPTY
         else -> Content.GRID
     }
     // Cold start ends at the first frame with the grid (or the empty state): `Fully drawn` in logcat, and what a
@@ -341,7 +386,20 @@ fun PhotosTab(
                     Content.GRID -> MediaGrid(
                         items = shown,
                         settings = settings,
-                        onOpen = { openInGridOrder(shown, it, direction, onOpen) },
+                        onOpen = {
+                            if (!timeline.active) {
+                                openInGridOrder(shown, it, direction, onOpen)
+                            } else {
+                                // A phone file opens the main viewer among the phone's files; a moved photo the Cloud viewer among the moved ones.
+                                openInGridOrder(shown, it, direction) { list, at ->
+                                    when (val open = CloudGridRules.open(list, at, timeline.tiles)) {
+                                        is GridOpen.Phone -> onOpen(open.items, open.index)
+                                        is GridOpen.Cloud -> onOpenCloud(open.ids, open.index)
+                                        null -> Unit
+                                    }
+                                }
+                            }
+                        },
                         selection = selection,
                         state = grid,
                         contentPadding = PaddingValues(top = padding.calculateTopPadding(), bottom = clearance),
@@ -367,14 +425,39 @@ fun PhotosTab(
         }
     }
 
-    SelectionChrome(
-        selection = selection,
-        items = shown,
-        settings = settings,
-        actions = actions,
-        snackbars = snackbars,
-        onMessage = { scope.launch { snackbar.showSnackbar(it) } },
-    )
+    // With a moved photo among the chosen the bar is the cloud one: the usual actions need the file on the phone.
+    val chosenCloud by remember(selection, shown, timeline) {
+        // A cloud tile's id is negative: the chosen items are looked up only when one is among them, not at every tick of a drag.
+        derivedStateOf { CloudGridRules.cloudSelection(timeline.active, selection.ids) { selection.selected(shown) } }
+    }
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val cloudChosen = chosenCloud
+    if (cloudChosen == null) {
+        SelectionChrome(
+            selection = selection,
+            items = shown,
+            settings = settings,
+            actions = actions,
+            snackbars = snackbars,
+            onMessage = { scope.launch { snackbar.showSnackbar(it) } },
+        )
+    } else {
+        CloudSelectionChrome(
+            selected = cloudChosen,
+            visible = true,
+            onRemove = { chosen ->
+                val ids = chosen.mapNotNull { timeline.tiles.objectOf(it.id) }
+                val store = CloudHiddenStore.of(context)
+                store.update { it.with(ids) }
+                selection.clear()
+                scope.launch {
+                    val undo = snackbar.showSnackbar(CloudGridText.removed(ids.size, anyLost = chosen.any { it.cloud?.lost == true }), actionLabel = CloudGridText.UNDO)
+                    if (undo == androidx.compose.material3.SnackbarResult.ActionPerformed) store.update { it.without(ids) }
+                }
+            },
+            onMessage = { scope.launch { snackbar.showSnackbar(it) } },
+        )
+    }
     AlbumOptionsHost(sheetKey, vm, settings, actions, snackbars, revealGate, notify, onDismiss = { sheetKey = null })
 }
 

@@ -1,5 +1,20 @@
 package com.markfoundry.gallery.ui.components
 
+import com.markfoundry.gallery.ui.theme.Spacing
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Cloud
+import androidx.compose.material3.Icon
+import androidx.compose.ui.Alignment
+import com.markfoundry.gallery.ui.cloudgrid.CloudGridRules
+import androidx.compose.ui.graphics.toArgb
+import coil3.request.CachePolicy
+import com.markfoundry.gallery.ui.cloudgrid.CloudGridSession
+import com.markfoundry.gallery.ui.cloudgrid.CloudGridText
 import androidx.compose.animation.BoundsTransform
 import androidx.compose.animation.core.AnimationSpec
 import androidx.compose.animation.core.VisibilityThreshold
@@ -303,11 +318,27 @@ private fun Thumb(item: MediaItem, row: Int, sizePx: Int, shared: TileShared, mo
     // A new blur state starts from no placeholder: the previous picture may be the sharp (or the blurred) one. So does a new source: the
     // Cloud library hands the grid a new one whenever its list changes, and an entry that turned private must not show its sharp tile meanwhile.
     val last = remember(blurred, source) { arrayOfNulls<MemoryCache.Key>(1) }
-    val request = remember(item.id, item.isVideo, sizePx, source, blurred) {
+    // A photo this phone moved to the cloud (docs/CLOUD_GRID.md): its tile is the kept thumbnail, opened in memory by the cloud fetcher.
+    val moved = item.isCloudOnly && source == null
+    // While its file is still in this phone's Trash, the tile is that file's own thumbnail (as the Trash screen draws it): no network, no
+    // kept preview needed. If the file is gone after all (Trash was emptied), the load fails and the tile falls back to the kept preview.
+    val ownFailed = if (moved && item.cloud?.inTrashUntilSec.let { it != null && it > 0 }) remember(item.id) { mutableStateOf(false) } else null
+    val own = if (moved) CloudGridRules.ownThumb(item, ownFailed?.value ?: true) else null
+    val paper = if (moved) MaterialTheme.colorScheme.surfaceContainerHigh.toArgb() else 0
+    val ink = if (moved) MaterialTheme.colorScheme.onSurfaceVariant.toArgb() else 0
+    val wake = if (moved) CloudGridSession.epoch.intValue else 0
+    val request = remember(item.id, item.isVideo, sizePx, source, blurred, moved, paper, ink, wake, own != null) {
         ImageRequest.Builder(context)
             .let { b ->
                 if (source != null) {
                     source.image(b, item, sizePx)
+                } else if (own != null) {
+                    val thumb = MediaThumb.of(own, sizePx, blurred)
+                    b.data(thumb).memoryCacheKey(thumb.cacheKey)
+                } else if (moved) {
+                    val thumb = CloudGridSession.thumbOf(item, sizePx, blurred, paper, ink, wake)
+                    // Never a disk cache for a decrypted picture.
+                    b.data(thumb).memoryCacheKey(thumb.cacheKey).diskCachePolicy(CachePolicy.DISABLED)
                 } else {
                     val thumb = MediaThumb.of(item, sizePx, blurred)
                     // No .size(sizePx): with it Coil starts the request in onRemembered, which moved the work into
@@ -324,6 +355,25 @@ private fun Thumb(item: MediaItem, row: Int, sizePx: Int, shared: TileShared, mo
     val waits by remember(loads, row) { derivedStateOf { loads.waits(row) } }
     if (source == null && waits && !inMemory(context, request)) {
         Spacer(modifier)
+        return
+    }
+    if (own != null) {
+        // The phone's own thumbnail has no cloud mark in it (the kept preview's is drawn into its picture): it is drawn over it here.
+        Box(modifier) {
+            AsyncImage(
+                model = request,
+                contentDescription = null,
+                imageLoader = SingletonImageLoader.get(context),
+                contentScale = if (shared.fit) ContentScale.Fit else ContentScale.Crop,
+                modifier = Modifier.fillMaxSize(),
+                onSuccess = { last[0] = it.result.memoryCacheKey },
+                onError = { ownFailed?.value = true },
+            )
+            Box(
+                Modifier.align(Alignment.BottomStart).padding(Spacing.xs).size(Spacing.l).background(Color.Black.copy(alpha = 0.55f), CircleShape),
+                contentAlignment = Alignment.Center,
+            ) { Icon(Icons.Outlined.Cloud, contentDescription = null, tint = Color.White, modifier = Modifier.size(Spacing.m)) }
+        }
         return
     }
     AsyncImage(
@@ -343,10 +393,12 @@ private fun inMemory(context: coil3.PlatformContext, request: ImageRequest): Boo
 
 /** "Photo, 24 Dec 2026", "Video, 42 seconds, 24 Dec 2026, favorite" (design 5.4). */
 internal fun tileDescription(item: MediaItem, zone: ZoneId = ZoneId.systemDefault(), locale: Locale = Locale.getDefault()): String {
-    val kind = if (item.isVideo) "Video, ${spokenDuration(item.durationMs)}" else "Photo"
+    // A moved video's record has no length: it is said as a video, not as one of no seconds.
+    val kind = if (!item.isVideo) "Photo" else if (item.isCloudOnly && item.durationMs <= 0) "Video" else "Video, ${spokenDuration(item.durationMs)}"
     val date = if (item.takenMs > 0) Instant.ofEpochMilli(item.takenMs).atZone(zone).format(DatePatterns.formatter(DateSkeleton.DAY_MONTH_YEAR, locale)) else null
     val fav = if (item.favorite) ", favourite" else ""
-    return if (date != null) "$kind, $date$fav" else "$kind$fav"
+    val cloud = item.cloud?.let { ", " + CloudGridText.spoken(it.inTrashUntilSec, it.lost, zone, locale) }.orEmpty()
+    return if (date != null) "$kind, $date$fav$cloud" else "$kind$fav$cloud"
 }
 
 /** "42 seconds", "1 minute 5 seconds", "1 hour 2 minutes". */

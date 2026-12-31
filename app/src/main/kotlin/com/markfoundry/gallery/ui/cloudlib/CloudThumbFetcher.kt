@@ -239,7 +239,8 @@ private object Art {
     fun marked(picture: Bitmap, data: CloudThumb, damaged: Boolean): Bitmap {
         val lost = data.marks and CloudThumbs.MARK_LOST != 0
         val phone = data.marks and CloudThumbs.MARK_PHONE != 0
-        if (!lost && !phone && !damaged && data.older <= 0) return picture
+        val cloud = data.marks and CloudThumbs.MARK_CLOUD != 0
+        if (!lost && !phone && !cloud && !damaged && data.older <= 0) return picture
         val enlarged = if (max(picture.width, picture.height) < MIN_MARKED_PX) {
             val k = MIN_MARKED_PX.toFloat() / max(picture.width, picture.height)
             Bitmap.createScaledBitmap(picture, max(1, (picture.width * k).roundToInt()), max(1, (picture.height * k).roundToInt()), true)
@@ -259,6 +260,7 @@ private object Art {
         if (phone) drawPhone(canvas, paint, side - (13 + 26 * slot++) * unit, 13 * unit, unit)
         if (damaged) drawBang(canvas, paint, side - (13 + 26 * slot) * unit, 13 * unit, unit)
         if (data.older > 0) drawOlder(canvas, paint, "+${data.older}", side, side, unit)
+        if (cloud) drawCloud(canvas, paint, 13 * unit, side - 13 * unit, unit)
         return target
     }
 
@@ -275,6 +277,18 @@ private object Art {
         canvas.drawCircle(cx, cy, 14 * unit, paint)
         canvas.drawLine(cx - 10 * unit, cy + 10 * unit, cx + 10 * unit, cy - 10 * unit, paint)
         paint.strokeCap = Paint.Cap.BUTT
+    }
+
+    /** The small cloud at the bottom start of a Photos tile that is only in the bucket: a dark disc with a white cloud. */
+    private fun drawCloud(canvas: Canvas, paint: Paint, cx: Float, cy: Float, unit: Float) {
+        paint.style = Paint.Style.FILL
+        paint.color = SCRIM
+        canvas.drawCircle(cx, cy, 11 * unit, paint)
+        paint.color = Color.WHITE
+        canvas.drawCircle(cx - 3.6f * unit, cy + 1.2f * unit, 2.8f * unit, paint)
+        canvas.drawCircle(cx, cy - 1.4f * unit, 3.8f * unit, paint)
+        canvas.drawCircle(cx + 3.8f * unit, cy + 1.0f * unit, 3.0f * unit, paint)
+        canvas.drawRoundRect(RectF(cx - 5.4f * unit, cy + 0.6f * unit, cx + 5.8f * unit, cy + 4.0f * unit), 1.6f * unit, 1.6f * unit, paint)
     }
 
     /** The small phone: a dark disc with a white handset outline. */
@@ -321,6 +335,9 @@ private object Art {
 object CloudThumbs {
     const val MARK_PHONE = 1
     const val MARK_LOST = 2
+
+    /** A tile of the Photos grid whose photo is only in the bucket. */
+    const val MARK_CLOUD = 4
 
     private const val PLACEHOLDER_PX = 128
 

@@ -8,6 +8,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
@@ -20,11 +21,17 @@ import com.markfoundry.gallery.backup.BackupScheduler
 import com.markfoundry.gallery.backup.BackupStores
 import com.markfoundry.gallery.backup.cloud.CloudStores
 import com.markfoundry.gallery.backup.cloud.restore.PhoneRestoreQueue
+import com.markfoundry.gallery.cloudgrid.CloudHiddenStore
 import com.markfoundry.gallery.settings.AppSettings
 import com.markfoundry.gallery.ui.Route
+import com.markfoundry.gallery.ui.components.ToolbarAction
+import androidx.lifecycle.viewModelScope
 import com.markfoundry.sealedbucket.backup.cloud.library.LibraryVisit
 import com.markfoundry.sealedbucket.backup.cloud.library.RestoreQueue
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.withContext
 
 /**
@@ -104,6 +111,11 @@ fun CloudLibraryEntry(entry: NavBackStackEntry, nav: NavController, settings: Ap
             }
             val start = entry.savedStateHandle.get<String>(CLOUD_START_FILTER)?.let { name -> LibraryFilter.entries.firstOrNull { it.name == name } }
             val sharing = remember(visit, context) { phoneShareParts(context, visit.library) }
+            val scope = rememberCoroutineScope()
+            val hidden = remember(context) {
+                val store = CloudHiddenStore.of(context)
+                HiddenFromPhotos(store.flow.map { it.ids }.stateIn(scope, SharingStarted.Eagerly, store.flow.value.ids)) { ids -> store.update { it.without(ids) } }
+            }
             CloudLibraryScreen(
                 visit.library, visit.restore, screenNav,
                 onBack = { nav.popBackStack() },
@@ -114,16 +126,43 @@ fun CloudLibraryEntry(entry: NavBackStackEntry, nav: NavController, settings: Ap
                 meteredAllowed = visit.library.meteredAllowed,
                 lastTiles = visit.lastTiles,
                 sharing = sharing,
+                hidden = hidden,
             )
         }
     }
 }
 
-/** The viewer's route, over the library's visit; without the library under it (nothing pushed it) it goes back. */
+/**
+ * Opens the Cloud viewer at [route] over a visit kept by the back stack entry of [parentRoute] (Photos, for a moved photo's tile): the same viewer
+ * and the same rules as from the library, paging over [ids]. It opens no viewer when [parentRoute] is not on the stack.
+ */
+fun openCloudViewer(nav: NavController, parentRoute: String, route: String, ids: List<String>, index: Int) {
+    val parent = runCatching { nav.getBackStackEntry(parentRoute) }.getOrNull() ?: return
+    val id = ids.getOrNull(index) ?: return
+    androidx.lifecycle.ViewModelProvider(parent)[CloudVisitModel::class.java].viewerIds = ids
+    nav.navigate(route) { launchSingleTop = true }
+    nav.currentBackStackEntry?.savedStateHandle?.set(CLOUD_VIEWER_ID, id)
+}
+
+/**
+ * The viewer's route, over the visit of the entry under it ([parentRoute]: the library, or Photos for a moved photo's tile); without that entry
+ * (nothing pushed it) it goes back.
+ */
 @Composable
-fun CloudViewerEntry(entry: NavBackStackEntry, nav: NavController, settings: AppSettings) {
+fun CloudViewerEntry(
+    entry: NavBackStackEntry,
+    nav: NavController,
+    settings: AppSettings,
+    parentRoute: String = Route.CLOUD_LIBRARY,
+    first: (id: String) -> List<ToolbarAction> = { emptyList() },
+    lostToo: (id: String) -> Boolean = { false },
+    infoNote: (id: String) -> String? = { null },
+    // Photos: the ids this phone moved to the bucket. With it the bucket's list is read once for this viewer, since the list saved on the
+    // phone is only as new as the last visit of the Cloud library and may not name them.
+    expected: ((id: String) -> Boolean)? = null,
+) {
     val context = LocalContext.current
-    val parent = remember(entry) { runCatching { nav.getBackStackEntry(Route.CLOUD_LIBRARY) }.getOrNull() }
+    val parent = remember(entry) { runCatching { nav.getBackStackEntry(parentRoute) }.getOrNull() }
     if (parent == null) {
         LaunchedEffect(Unit) { nav.popBackStack() }
         return
@@ -138,6 +177,12 @@ fun CloudViewerEntry(entry: NavBackStackEntry, nav: NavController, settings: App
     // been swiped to, so no page of it was opened by a tap (docs/PRIVATE-BLUR.md).
     val restored = remember(visit) { visit.viewerIds == null }
     CountedScreen(visit.library)
+    // Opened from Photos: the bucket's list is asked for at each start of the viewer (after the screen was counted, so a session can open).
+    val recheck = { CloudViewerModel.readList(visit.library, visit.viewModelScope) }
+    if (expected != null) LifecycleStartEffect(visit) {
+        recheck()
+        onStopOrDispose { }
+    }
     val sharing = remember(visit, context) { phoneShareParts(context, visit.library) }
     CloudViewerScreen(
         visit.library, visit.restore, start.first, start.second,
@@ -154,6 +199,11 @@ fun CloudViewerEntry(entry: NavBackStackEntry, nav: NavController, settings: App
         doubleTapPercent = settings.doubleTapZoomPercent,
         onShown = { entry.savedStateHandle[CLOUD_VIEWER_ID] = it },
         sharing = sharing,
+        first = first,
+        lostToo = lostToo,
+        infoNote = infoNote,
+        expected = expected ?: { false },
+        recheck = recheck,
         stripLocationOnShare = settings.stripLocationOnShare,
     )
 }

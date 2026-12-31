@@ -25,6 +25,7 @@ class RouteTest {
                 "drives", "backup", // usbbackup
                 "freeup", "freed", // freeup
                 "cloud-library", "cloud-viewer", // cloudlib
+                "cloud-grid-viewer", // a moved photo opened from Photos
             ),
             Route.all,
         )
@@ -40,7 +41,8 @@ class RouteTest {
             Route.TAGS, Route.TAG, Route.STATS, // tags, statsblur
             Route.DRIVES, Route.BACKUP, // usbbackup
             Route.FREEUP, Route.FREED, // freeup
-            Route.CLOUD_LIBRARY, Route.CLOUD_VIEWER) // cloudlib
+            Route.CLOUD_LIBRARY, Route.CLOUD_VIEWER, // cloudlib
+            Route.CLOUD_GRID_VIEWER)
         assertEquals(Route.all.toSet(), built)
     }
 

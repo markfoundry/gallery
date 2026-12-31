@@ -31,7 +31,7 @@ sealed interface Row {
     }
 
     data class Tile(val item: MediaItem) : Row {
-        override val key: Any get() = item.id
+        override val key: Any get() = item.gridKey
     }
 
     /** The grid's `topContent` (memory strip, banners): a full-width line before everything else. */

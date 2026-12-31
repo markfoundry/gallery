@@ -87,6 +87,7 @@ object CloudText {
      */
     const val WHAT_READING_SHOWS = "The same permission lets ${AppInfo.NAME} read the copies back, in the Cloud library and for a restore. " +
         "Your provider then also sees which files are viewed or restored, and when, which thumbnails are fetched for the tiles you scroll past, " +
+        "the previews of photos Free up space moved off this phone, fetched on Wi-Fi so that the Photos tab can show them, " +
         "and for a video which parts are read, so roughly which part was watched."
 
     fun consentBody(host: String, bucket: String): String =

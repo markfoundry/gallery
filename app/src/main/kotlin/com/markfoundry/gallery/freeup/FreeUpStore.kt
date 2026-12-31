@@ -32,6 +32,10 @@ class FreeUpStore(val dir: File) {
     private val journal = File(dir, JOURNAL)
     private val snapshot = File(dir, SNAPSHOT)
     private var records: LinkedHashMap<String, FreeUpRecord>? = null
+    private val _version = kotlinx.coroutines.flow.MutableStateFlow(0L)
+
+    /** Goes up at every change of the records (a put, a removal, a reload): what shows them (the Photos grid's moved tiles) reads them again. */
+    val version: kotlinx.coroutines.flow.StateFlow<Long> get() = _version
 
     /** The snapshot could not be read whole: see the class comment. */
     @Volatile
@@ -82,6 +86,7 @@ class FreeUpStore(val dir: File) {
         val map = loaded()
         append(changed.map { JSONObject().put("v", VERSION).put("op", "put").put("r", encode(it)) })
         for (r in changed) map[r.storeKey] = r
+        _version.value++
     }
 
     fun put(record: FreeUpRecord) = put(listOf(record))
@@ -94,6 +99,7 @@ class FreeUpStore(val dir: File) {
         if (present.isEmpty()) return
         append(present.map { JSONObject().put("v", VERSION).put("op", "rm").put("k", it) })
         present.forEach { map.remove(it) }
+        _version.value++
     }
 
     /**
@@ -169,6 +175,7 @@ class FreeUpStore(val dir: File) {
     @Synchronized
     fun reload() {
         records = null
+        _version.value++
     }
 
     private fun append(lines: List<JSONObject>) {
