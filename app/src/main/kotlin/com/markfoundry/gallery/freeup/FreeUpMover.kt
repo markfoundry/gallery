@@ -592,6 +592,9 @@ internal object FreeUpGate {
                             }
                         AfterMove.Verdict.UNKNOWN -> unread++
                     }
+                    // Long after: still ours when its bytes there, read now, are the checked ones (a dialog answered late), with a look after to come.
+                    row.trashed && r.askedOnce && AfterMove.sameBytes(local, r) ->
+                        settled += r.copy(state = FreeUpState.IN_TRASH, why = null, trashedAt = nowMs, expiresSec = row.expiresSec, lookedAfter = false).also { landedEarlier++ }
                     row.trashed -> settled += r.copy(state = FreeUpState.LEFT, why = FreeUpWhy.ALREADY_IN_TRASH).also { left++ }
                     row.sizeBytes != r.sizeBytes || row.modifiedSec * 1000 != r.modifiedMs || row.generation != r.generation ->
                         settled += r.copy(state = FreeUpState.NO_MATCH, why = FreeUpWhy.PHOTO_CHANGED, sha256 = "", verifiedAt = 0).also { changed++ }

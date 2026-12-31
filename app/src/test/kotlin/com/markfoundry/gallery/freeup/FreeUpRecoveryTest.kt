@@ -371,7 +371,11 @@ class FreeUpRecoveryTest {
             recordOf(1, FreeUpState.VERIFIED).copy(batch = "m1/0", sentAt = clock.t - 3_600_000), // declined an hour ago
             recordOf(2, FreeUpState.MOVING).copy(sentAt = clock.t - 3_600_000), // the process died with it up, an hour ago
         ))
-        lib.trash(1) // moved to the Vault now, which trashes it
+        // Edited since (the bytes only), then trashed now, by the user or another app: not the bytes that were checked.
+        lib.editSilently(1)
+        lib.trash(1)
+        // The other's bytes in Trash cannot be read: its row values alone never make it ours an hour later.
+        lib.unreadable = setOf(2L)
         lib.trash(2)
         val out = recovery(startMs = clock.t - 10 * 60_000).recover(dest)
         assertEquals(0, out.inTrash)
@@ -379,7 +383,34 @@ class FreeUpRecoveryTest {
             assertEquals(FreeUpState.LEFT, stateOf(id))
             assertEquals(FreeUpWhy.ALREADY_IN_TRASH, store.get(dest.target, id)!!.why)
         }
-        assertTrue(lib.opens.isEmpty()) // not even read
+    }
+
+    @Test
+    fun aDialogAnsweredLongAfterItsRequestLandsTheCheckedBytesInTrashAsOursWithALookAfterToCome() {
+        val requests = FakeRequests(lib)
+        val bucket = FakeBucketSession.DEST
+        lib.add(1)
+        lib.add(2)
+        val sent = clock.t - FreeUpLimits.LATE_ALLOW_MS - 60_000
+        store.put(listOf(
+            // Android's dialog stayed up past the wait; Allow is tapped now, eleven minutes after the request.
+            recordOf(1, FreeUpState.MOVING).copy(target = bucket.target, stamp = bucket.stamp, sentAt = sent, firstSentAt = sent),
+            // Its request declined back then (checked as before), and trashed now with the checked bytes.
+            recordOf(2, FreeUpState.VERIFIED).copy(target = bucket.target, stamp = bucket.stamp, batch = "m1/0", sentAt = sent, firstSentAt = sent),
+        ))
+        lib.trash(1)
+        lib.trash(2)
+        val out = recovery(startMs = clock.t - FreeUpLimits.LATE_ALLOW_MS - 120_000).recover(bucket)
+        assertEquals(2, out.inTrash)
+        val all = store.all()
+        assertEquals(listOf(FreeUpState.IN_TRASH, FreeUpState.IN_TRASH), all.sortedBy { it.mediaId }.map { it.state })
+        // Its copy has had no look since it got there: the next session looks, and the screens say so until then.
+        assertEquals(listOf(1L, 2L), AfterMoveLook.pending(all).map { it.mediaId }.sorted())
+        assertEquals(2, FreeUpCounts.summary(all, bucket, clock.t).inTrash)
+        // Put them back takes them out of Trash, by their move.
+        val back = runBlocking { FreeUpMover(store, lib, NoCopies(bucket), running, clock::now, pause = { clock.t += it }).putBack(requests, "m1") }
+        assertEquals(2, back.back)
+        assertEquals(listOf(false, false), listOf(lib.trashed(1), lib.trashed(2)))
     }
 
     @Test

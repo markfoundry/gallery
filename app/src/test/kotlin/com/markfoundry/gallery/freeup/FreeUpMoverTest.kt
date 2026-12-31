@@ -600,10 +600,30 @@ class FreeUpMoverTest {
     }
 
     @Test
+    fun anAllowTappedLongAfterAnEarlierRequestLandsTheCheckedBytesAsOursAtTheGate() {
+        checked(1L..3L)
+        val sent = clock.t - FreeUpLimits.LATE_ALLOW_MS - 60_000
+        store.put(store.get(dest.target, 1)!!.copy(batch = "m0/0", sentAt = sent, firstSentAt = sent)) // its dialog stayed up past the wait
+        store.put(store.get(dest.target, 2)!!.copy(batch = "m0/0", sentAt = sent, firstSentAt = sent))
+        lib.trash(1) // Allow, eleven minutes after: the checked bytes
+        lib.unreadable = setOf(2L)
+        lib.trash(2) // the same, but its bytes in Trash cannot be read: the row values alone are not enough so late
+        lib.trash(3) // never asked for by us: trashed by something else
+        val r = move()
+        assertTrue("nothing left to ask for", requests.trashCalls.isEmpty())
+        assertEquals(FreeUpState.IN_TRASH, stateOf(1))
+        assertFalse(store.get(dest.target, 1)!!.lookedAfter)
+        assertEquals(1, r.landedEarlier)
+        for (id in listOf(2L, 3L)) assertEquals(FreeUpState.LEFT to FreeUpWhy.ALREADY_IN_TRASH, store.get(dest.target, id)!!.let { it.state to it.why })
+        assertEquals(2, r.alreadyInTrash)
+    }
+
+    @Test
     fun aTrashLongAfterAnEarlierRequestIsNotTakenAsItsAllowAtTheGate() {
         checked(1L..2L)
         store.put(store.get(dest.target, 1)!!.copy(batch = "m0/0", sentAt = clock.t - 3_600_000)) // declined an hour ago
-        lib.trash(1) // the Vault took it now
+        lib.editSilently(1) // edited since, then the Vault took it now: not the bytes that were checked
+        lib.trash(1)
         val r = move()
         assertEquals(listOf(listOf(2L)), requests.trashCalls)
         assertEquals(FreeUpState.LEFT, stateOf(1))

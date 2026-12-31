@@ -242,11 +242,18 @@ class FreeUpRecovery(
     }
 
     /**
-     * An item our request was sent for that is in Trash now: it is that request's Allow only when it was trashed within
-     * [FreeUpLimits.LATE_ALLOW_MS] of the request ([FreeUpRules.answers]); later, something else trashed it (design 3.5: LEFT).
+     * An item our request was sent for that is in Trash now. Trashed within [FreeUpLimits.LATE_ALLOW_MS] of the request
+     * ([FreeUpRules.answers]), it is that request's Allow and its bytes there decide ([lateAnswer]). Later (a dialog answered long after
+     * its wait), it is still ours when its bytes there, read now, are the checked ones ([AfterMove.sameBytes]): [FreeUpState.IN_TRASH]
+     * with no look after yet, so a bucket's copy is looked at again and it is in Freed up and Put them back. Anything else then was
+     * trashed by something else (design 3.5: LEFT).
      */
     private fun trashedAfterAsking(r: FreeUpRecord, row: LocalRow, t: Long, changes: MutableList<FreeUpRecord>, out: RecoveryOutcome): RecoveryOutcome {
         if (FreeUpRules.answers(r, row)) return lateAnswer(r, row, t, changes, out)
+        if (AfterMove.sameBytes(local, r)) {
+            changes += r.copy(state = FreeUpState.IN_TRASH, why = null, trashedAt = t, expiresSec = row.expiresSec, lookedAfter = false)
+            return out.copy(inTrash = out.inTrash + 1)
+        }
         changes += r.copy(state = FreeUpState.LEFT, why = FreeUpWhy.ALREADY_IN_TRASH)
         return out.copy(left = out.left + 1)
     }
@@ -276,7 +283,7 @@ class FreeUpRecovery(
         }
     }
 
-    /** An item our request sent that is in Trash now: its bytes there decide whether it is ours (design 3.4). */
+    /** An item our request sent that is in Trash within the late Allow's window: its bytes there decide whether it is ours (design 3.4). */
     private fun lateAnswer(r: FreeUpRecord, row: LocalRow, t: Long, changes: MutableList<FreeUpRecord>, out: RecoveryOutcome): RecoveryOutcome =
         when (AfterMove.check(local, r, row, before = null)) {
             AfterMove.Verdict.SAME -> {
@@ -338,6 +345,17 @@ class FreeUpRecovery(
  */
 object AfterMove {
     enum class Verdict { SAME, CHANGED, UNKNOWN }
+
+    /**
+     * [r]'s photo in Trash read whole now and its bytes are the checked ones: never the row values alone. What a request of ours that
+     * was answered long after its window ([FreeUpRules.answers]) needs before the photo counts as ours.
+     */
+    fun sameBytes(local: LocalPort, r: FreeUpRecord): Boolean = try {
+        val read = BracketedRead.read(local, r.ref, trashed = true)
+        read is LocalRead.Read && read.print.size == r.sizeBytes && r.sha256.isNotEmpty() && read.print.sha256 == r.sha256
+    } catch (e: LocationAccessLost) {
+        false
+    }
 
     fun check(local: LocalPort, r: FreeUpRecord, trashedRow: LocalRow, before: LocalRow?): Verdict {
         val read = try {
