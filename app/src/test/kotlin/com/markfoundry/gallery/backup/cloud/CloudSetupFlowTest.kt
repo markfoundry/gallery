@@ -253,6 +253,16 @@ class CloudSetupFlowTest {
         secrets.save(rig.server.credentials.keyId, rig.server.credentials.secret, rig.code, CloudRepo.newMaster(), targetId)
         flow.finishExisting(flow.look(form(), consent = true) as CloudSetupFlow.Look.ExistingRepository, rig.code.text)
         assertEquals(listOf(Triple(targetId, true, true)), selectionsForgotten)
+        // The phone holds this key for another place: the ledger's rows stay, the records of the bucket on this phone (its journal) go,
+        // and with them the selections, or a file that was sent and not listed would read as listed from the empty journal.
+        selectionsForgotten.clear()
+        ledgerCleared.clear()
+        val before = forgotten
+        secrets.save(rig.server.credentials.keyId, rig.server.credentials.secret, rig.code, rig.master, "cloud:elsewhere/bucket/")
+        assertTrue(flow.finishExisting(flow.look(form(), consent = true) as CloudSetupFlow.Look.ExistingRepository, rig.code.text) is CloudSetupFlow.Finished.Done)
+        assertEquals("the ledger is kept", emptyList<String>(), ledgerCleared)
+        assertEquals("the records go", before + 1, forgotten)
+        assertEquals("after the run was stopped", listOf(targetId to true), selectionsForgotten.map { it.first to it.second })
     }
 
     @Test

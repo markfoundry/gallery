@@ -64,6 +64,7 @@ sealed interface SelectedOutcome {
      * edited since: a caller that is about to rely on the copy compares it with the file as it is now.
      */
     data class Done(val copy: BackupRecord?) : SelectedOutcome
+    /** Waiting to be copied, or sent to the bucket by a run that has not yet ended and asked the index. */
     data object Pending : SelectedOutcome
 
     /**
@@ -72,14 +73,15 @@ sealed interface SelectedOutcome {
      */
     data object NotInRequest : SelectedOutcome
 
-    /** In the bucket, and the bucket's index could not be updated: not listed, so not to be relied on (nothing of the phone's copy may be removed for it). */
+    /** In the bucket, the run that sent it has ended, and the bucket's index, asked then, does not list it: not listed, so not to be relied on (nothing of the phone's copy may be removed for it). */
     data object NotListed : SelectedOutcome
     data class Failed(val why: SelectedFailure) : SelectedOutcome
 }
 
 /**
- * Where one request stands. [finished]: no file of it waits to be copied; each is backed up, has failed, or is in the bucket without being listed
- * ([notListed]). Only [SelectedOutcome.Done] means backed up: [flushFailed] says the run ended with files the bucket's index does not list.
+ * Where one request stands. [finished]: no file of it waits to be copied or for the index to be asked; each is backed up, has failed, or is in
+ * the bucket and the index, asked after the run, does not list it ([notListed]). A file that was sent to a bucket stays among [pendingIds] until
+ * the run that sent it has ended and asked the index, so [finished] is never true in between. Only [SelectedOutcome.Done] means backed up: [flushFailed] says the run ended with files the bucket's index does not list.
  */
 data class SelectedProgress(val request: SelectedRequest, val pendingIds: Set<Long>, val failed: Map<Long, SelectedFailure>, val notListed: Set<Long> = emptySet()) {
     val pending: Int get() = pendingIds.size
@@ -111,15 +113,22 @@ data class SelectedSet(
     val rows: List<SelectedRow> = emptyList(),
     /** The destinations whose selections the user stopped: they wait for "Back up" on the card, and are not started again when the app opens. */
     val held: Set<String> = emptySet(),
+    /**
+     * The destinations with files that were sent since their index was last asked ([uploaded] until [asked] or [listed]): the run that sent them
+     * has not ended yet, or was killed before it could ask. Their sent files are neither listed nor "not listed" yet: they still wait.
+     */
+    val unasked: Set<String> = emptySet(),
 ) {
     fun progress(requestId: String): SelectedProgress? {
         val request = requests.firstOrNull { it.id == requestId } ?: return null
         val mine = rows.filter { it.requestId == requestId }
+        // A file that was sent counts as waiting until the run that sent it has asked the index: only then is it known to be listed (done) or not.
+        val asked = request.target !in unasked
         return SelectedProgress(
             request,
-            pendingIds = mine.filter { it.failure == null && !it.uploaded }.mapTo(LinkedHashSet()) { it.item.mediaId },
+            pendingIds = mine.filter { it.failure == null && !(it.uploaded && asked) }.mapTo(LinkedHashSet()) { it.item.mediaId },
             failed = mine.filter { it.failure != null }.associate { it.item.mediaId to it.failure!! },
-            notListed = mine.filter { it.uploaded }.mapTo(LinkedHashSet()) { it.item.mediaId },
+            notListed = mine.filter { it.uploaded && asked }.mapTo(LinkedHashSet()) { it.item.mediaId },
         )
     }
 
@@ -170,7 +179,13 @@ data class SelectedSet(
     /** [mediaIds] are in the ledger of [target]: their rows go, in every request for it. */
     fun done(target: String, mediaIds: Collection<Long>): SelectedSet {
         val gone = mediaIds.toHashSet()
-        return copy(rows = rows.filterNot { it.item.mediaId in gone && targetOf(it) == target }).pruned()
+        return copy(rows = rows.filterNot { it.item.mediaId in gone && targetOf(it) == target }).tidy().pruned()
+    }
+
+    /** A destination with no sent file left has nothing to ask its index about. */
+    private fun tidy(): SelectedSet {
+        val still = unasked.filterTo(LinkedHashSet()) { t -> rowsOf(t).any { it.uploaded } }
+        return if (still.size == unasked.size) this else copy(unasked = still)
     }
 
     /**
@@ -193,20 +208,24 @@ data class SelectedSet(
         return copy(
             rows = rows.map { if (it.uploaded && it.item.mediaId in back && targetOf(it) == target) it.copy(uploaded = false) else it },
             requests = requests.map { r -> byRequest[r.id]?.let { ids -> r.copy(copies = r.copies - ids.toSet()) } ?: r },
-        )
+        ).tidy()
     }
 
     /** [mediaIds] are in the bucket of [target] and in the ledger, and not in the bucket's index yet: kept, marked, until [listed]. */
     fun uploaded(target: String, mediaIds: Collection<Long>): SelectedSet {
         val up = mediaIds.toHashSet()
-        return copy(rows = rows.map { if (it.item.mediaId in up && targetOf(it) == target) it.copy(uploaded = true, failure = null) else it })
+        if (rows.none { it.item.mediaId in up && targetOf(it) == target }) return this
+        return copy(rows = rows.map { if (it.item.mediaId in up && targetOf(it) == target) it.copy(uploaded = true, failure = null) else it }, unasked = unasked + target)
     }
 
+    /** The run that sent files to [target] has asked its index and the answer was "not all listed": the sent files are known to be not listed. */
+    fun asked(target: String): SelectedSet = if (target in unasked) copy(unasked = unasked - target) else this
+
     /** The bucket's index of [target] holds every file it was sent: the uploaded files are done. */
-    fun listed(target: String): SelectedSet = copy(rows = rows.filterNot { it.uploaded && targetOf(it) == target }).pruned()
+    fun listed(target: String): SelectedSet = copy(rows = rows.filterNot { it.uploaded && targetOf(it) == target }, unasked = unasked - target).pruned()
 
     fun failed(target: String, mediaId: Long, why: SelectedFailure): SelectedSet =
-        copy(rows = rows.map { if (it.item.mediaId == mediaId && targetOf(it) == target) it.copy(failure = why, uploaded = false) else it })
+        copy(rows = rows.map { if (it.item.mediaId == mediaId && targetOf(it) == target) it.copy(failure = why, uploaded = false) else it }).tidy()
 
     /** Retry: every failed file of [target] waits again. */
     fun retried(target: String): SelectedSet = copy(rows = rows.map { if (it.failure != null && targetOf(it) == target) it.copy(failure = null) else it }, held = held - target)
@@ -214,14 +233,14 @@ data class SelectedSet(
     /** "Remove from list": what is not backed up of [target] is forgotten, with its requests. What was backed up stays backed up. */
     fun forgotten(target: String): SelectedSet {
         val mine = requests.filter { it.target == target }.mapTo(HashSet()) { it.id }
-        return copy(requests = requests.filterNot { it.id in mine }, rows = rows.filterNot { it.requestId in mine }, held = held - target)
+        return copy(requests = requests.filterNot { it.id in mine }, rows = rows.filterNot { it.requestId in mine }, held = held - target, unasked = unasked - target)
     }
 
     /** The destination is [target] now: a set that was made for another one can no longer run, and goes. */
     fun keptOnly(target: String): SelectedSet {
         val kept = requests.filter { it.target == target }
         val ids = kept.mapTo(HashSet()) { it.id }
-        return if (kept.size == requests.size) this else copy(requests = kept, rows = rows.filter { it.requestId in ids }, held = held.intersect(setOf(target)))
+        return if (kept.size == requests.size) this else copy(requests = kept, rows = rows.filter { it.requestId in ids }, held = held.intersect(setOf(target)), unasked = unasked.intersect(setOf(target)))
     }
 
     /** A request with no rows left is finished: the newest [KEEP_FINISHED] stay known (a caller may still ask how one ended), older ones go. */

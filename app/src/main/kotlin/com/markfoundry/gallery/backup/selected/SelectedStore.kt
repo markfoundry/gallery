@@ -33,6 +33,9 @@ interface SelectedStore {
 
     /** The bucket's index of [target] is up to date: its uploaded files are done. */
     fun listed(target: String)
+
+    /** The index of [target] was asked after a run and does not list every file that was sent ([SelectedSet.asked]). */
+    fun asked(target: String)
     fun failed(target: String, mediaId: Long, why: SelectedFailure)
     fun retry(target: String)
 
@@ -87,6 +90,11 @@ class FileSelectedStore(private val file: File, private val compactEvery: Int = 
     override fun listed(target: String) {
         if (state.value.rowsOf(target).none { it.uploaded }) return
         change(JSONObject().put(EVENT, LISTED).put(TARGET, target)) { it.listed(target) }
+    }
+
+    override fun asked(target: String) {
+        if (target !in state.value.unasked) return
+        change(JSONObject().put(EVENT, ASKED).put(TARGET, target)) { it.asked(target) }
     }
 
     override fun failed(target: String, mediaId: Long, why: SelectedFailure) {
@@ -169,6 +177,11 @@ class FileSelectedStore(private val file: File, private val compactEvery: Int = 
                     count++
                 }
             }
+            // The lines above mark every destination with sent files as not asked yet: those that were asked say so again.
+            for (t in now.requests.filter { r -> now.rows.any { it.requestId == r.id && it.uploaded } }.mapTo(LinkedHashSet()) { it.target } - now.unasked) {
+                text.append(JSONObject().put(EVENT, ASKED).put(TARGET, t)).append('\n')
+                count++
+            }
             for (t in now.held) {
                 text.append(JSONObject().put(EVENT, STOP).put(TARGET, t)).append('\n')
                 count++
@@ -227,6 +240,7 @@ class FileSelectedStore(private val file: File, private val compactEvery: Int = 
             UP -> o.getJSONArray(IDS).let { ids -> set.uploaded(target, (0 until ids.length()).map(ids::getLong)) }
             UNSENT -> o.getJSONArray(IDS).let { ids -> set.unsent(target, (0 until ids.length()).map(ids::getLong)) }
             LISTED -> set.listed(target)
+            ASKED -> set.asked(target)
             FAIL -> set.failed(target, o.getLong(ID), SelectedFailure.valueOf(o.getString(WHY)))
             RETRY -> set.retried(target)
             STOP -> set.stopped(target)
@@ -262,6 +276,7 @@ class FileSelectedStore(private val file: File, private val compactEvery: Int = 
         const val UP = "up"
         const val COPY = "copy"
         const val UNSENT = "unsent"
+        const val ASKED = "asked"
         const val ROW = "row"
         const val MEMBERS = "members"
         const val COPIES = "copies"

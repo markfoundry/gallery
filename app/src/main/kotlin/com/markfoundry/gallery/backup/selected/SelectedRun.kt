@@ -93,13 +93,14 @@ class SelectedRun private constructor(private val store: SelectedStore, private 
         if (result.end == BackupEnd.Complete) settleUnrecorded(isThere)
         if (!bucket) return
         if (store.set.value.rowsOf(target).none { it.uploaded }) return
-        if (!vouchedFor()) return
-        val waiting = store.set.value.rowsOf(target).count { it.uploaded }
+        val waiting = if (vouchedFor()) store.set.value.rowsOf(target).count { it.uploaded } else -1
         if (waiting == 0) return
-        if (listed()) {
+        // Until here the sent files counted as waiting: the answer of the index is what makes them done or "not listed".
+        if (waiting > 0 && listed()) {
             store.listed(target)
         } else {
-            Log.w(TAG, "ended: the bucket's index could not be updated, $waiting selected files are uploaded and not listed: not done")
+            store.asked(target)
+            Log.w(TAG, "ended: the bucket's index does not list every file it was sent (or the backup's list could not be read): the selected files that were sent are not done")
         }
     }
 
@@ -107,6 +108,8 @@ class SelectedRun private constructor(private val store: SelectedStore, private 
      * Before the index is asked: a file marked as sent is listed only if the ledger still has the very row that was recorded for it (the same
      * object). When the bucket was set up again or its records were cleared, the ledger's rows and this phone's journal went, and an empty journal
      * answers "everything is listed": such a file is not done, it waits to be sent again. False when the ledger cannot say now: nothing is listed.
+     * This guards against lost ledger rows only. A journal that is lost while the ledger and the set are kept is not seen here: nothing does that
+     * today (the setup forgets the selections before it clears the bucket's records, and "Stop using" clears the ledger first).
      */
     private fun vouchedFor(): Boolean {
         val rows = try {
@@ -118,7 +121,9 @@ class SelectedRun private constructor(private val store: SelectedStore, private 
         val copies = set.requests.filter { it.target == target }.associate { it.id to it.copies }
         val stale = set.rowsOf(target).filter { it.uploaded }.filter { row ->
             val copy = copies[row.requestId]?.get(row.item.mediaId)
-            val now = rows[row.item.key]
+            // By the key the ledger row itself carries: the key of the tap can differ from the run's (a file renamed since, or a twin with its
+            // name that came or went), and the row was recorded under the run's.
+            val now = copy?.let { rows[it.key] }
             copy == null || now == null || now.destPath != copy.destPath || now.sizeBytes != copy.sizeBytes || now.modifiedMs != copy.modifiedMs
         }
         if (stale.isNotEmpty()) {

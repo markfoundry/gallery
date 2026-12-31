@@ -47,7 +47,7 @@ class SelectedCloudTest {
     private val ledger = MemoryLedger()
     private var clock = 1_800_000_000_000L
     private val store by lazy { FileSelectedStore(File(tmp.root, "selected.log")) }
-    private val library: List<MediaItem> = (1L..12L).map { id -> testItem(id, sizeBytes = 2_000 + 37 * id).also { phone.put(id, ByteArray(2_000 + 37 * id.toInt()) { (it * 7 + id).toByte() }) } }
+    private var library: List<MediaItem> = (1L..12L).map { id -> testItem(id, sizeBytes = 2_000 + 37 * id).also { phone.put(id, ByteArray(2_000 + 37 * id.toInt()) { (it * 7 + id).toByte() }) } }
     private val config by lazy { BackupConfig(cloudTarget = rig.targetId, destName = "bucket") }
 
     @After
@@ -262,6 +262,64 @@ class SelectedCloudTest {
         val p = store.set.value.progress("r1")!!
         assertEquals(SelectedOutcome.Pending, p.outcomeOf(1))
         assertEquals("the one the ledger still vouches for follows the index", SelectedOutcome.Done(ledger.records(rig.targetId).getValue(sourceOf(2).key)), p.outcomeOf(2))
+    }
+
+    @Test
+    fun aFileIsNeitherDoneNorNotListedBetweenItsUploadAndTheQuestionToTheIndex() {
+        accept("r1", ask(listOf(1L, 2L)) as AskPlan.Go)
+        val picked = SelectedRun.of(store, rig.targetId, mobileDataOnly = false, bucket = true)
+        val target = rig.target()
+        val r = BackupEngine(target, picked.ledger(ledger), reader, BackupArrangement.BY_DATE, ZoneId.of("UTC")) { clock++ }.run(picked.sources(library, null, ledger), BackupControl())
+        assertEquals(2, r.copied)
+        // The engine has ended, both files are in the bucket and its segments list them; the set has not asked yet.
+        assertEquals(2, rig.segmentEntries().size)
+        fun check(set: SelectedSet, state: String) {
+            val p = set.progress("r1")!!
+            assertFalse("$state: a caller that waits for the request is not let go yet", p.finished)
+            assertFalse("$state: nothing says the index failed", p.flushFailed)
+            for (id in 1L..2L) assertEquals(state, SelectedOutcome.Pending, p.outcomeOf(id))
+            assertEquals(0, p.done)
+        }
+        check(store.set.value, "before the index was asked")
+        check(FileSelectedStore(File(tmp.root, "selected.log")).set.value, "read back after a kill at that moment")
+        picked.ended(r, target::isThere, listed = target::listed)
+        val p = store.set.value.progress("r1")!!
+        assertTrue(p.finished)
+        assertFalse(p.flushFailed)
+        for (id in 1L..2L) assertTrue(p.outcomeOf(id) is SelectedOutcome.Done)
+    }
+
+    @Test
+    fun aFileRenamedBetweenTheTapAndTheRunIsDoneAfterOneRun() {
+        accept("r1", ask(listOf(1L, 2L)) as AskPlan.Go)
+        val keyAtTheTap = sourceOf(1).key
+        library = library.map { if (it.id == 1L) it.copy(name = "IMG_renamed.jpg") else it }
+        assertFalse(keyAtTheTap == sourceOf(1).key)
+        val r = run()!!
+        assertEquals(2, r.copied)
+        val p = store.set.value.progress("r1")!!
+        assertTrue(p.finished)
+        assertEquals("the ledger row is under the run's key", SelectedOutcome.Done(ledger.records(rig.targetId).getValue(sourceOf(1).key)), p.outcomeOf(1))
+        assertTrue(p.outcomeOf(2) is SelectedOutcome.Done)
+        assertNull("and nothing is left to run again", run())
+    }
+
+    @Test
+    fun aFileWhoseKeyChangedBecauseATwinWithItsNameAppearedIsDoneAfterOneRun() {
+        accept("r1", ask(listOf(1L, 2L)) as AskPlan.Go)
+        val keyAtTheTap = sourceOf(2).key
+        // Another file with the same folder and name (another volume): both get the key with their id from now on.
+        val twin = library.first { it.id == 2L }.copy(id = 77)
+        phone.put(77, ByteArray(900) { (it * 3).toByte() })
+        library = library + twin.copy(sizeBytes = 900)
+        assertFalse("the key of the run is not the key of the tap", keyAtTheTap == sourceOf(2).key)
+        val r = run()!!
+        assertEquals(2, r.copied)
+        val p = store.set.value.progress("r1")!!
+        assertTrue(p.finished)
+        for (id in 1L..2L) assertTrue("file $id", p.outcomeOf(id) is SelectedOutcome.Done)
+        assertEquals(SelectedOutcome.NotInRequest, p.outcomeOf(77))
+        assertNull(run())
     }
 
     @Test

@@ -82,6 +82,7 @@ class SelectedSetTest {
         // A file that is copied and not done yet (a bucket's, not listed) is not done because its row is known.
         store.copied(drive, 2, copyOf(2))
         store.uploaded(drive, listOf(2L))
+        store.asked(drive)
         assertEquals(SelectedOutcome.NotListed, store.set.value.progress("r1")!!.outcomeOf(2))
         assertEquals(SelectedOutcome.Pending, store.set.value.progress("r1")!!.outcomeOf(3))
         store.listed(drive)
@@ -114,6 +115,7 @@ class SelectedSetTest {
         store.add(request("b", 1), listOf(edited))
         store.copied(drive, 1, v2)
         store.uploaded(drive, listOf(1L))
+        store.asked(drive)
         fun check(set: SelectedSet, state: String) {
             assertEquals("$state: the first request still names the copy it was done on", SelectedOutcome.Done(copyOf(1)), set.progress("a")!!.outcomeOf(1))
         }
@@ -132,6 +134,45 @@ class SelectedSetTest {
     }
 
     @Test
+    fun aSentFileWaitsUntilTheIndexWasAskedAndThatIsKeptPastTheProcessAndTheSmallFile() {
+        val f = file()
+        val store = FileSelectedStore(f, compactEvery = 3)
+        store.add(request("r1", 2), listOf(item(1), item(2)))
+        store.uploaded(drive, listOf(1L, 2L))
+        fun waits(set: SelectedSet, state: String) {
+            val p = set.progress("r1")!!
+            assertFalse(state, p.finished)
+            assertFalse(state, p.flushFailed)
+            assertEquals(state, SelectedOutcome.Pending, p.outcomeOf(1))
+        }
+        waits(store.set.value, "sent, the run has not asked the index")
+        waits(stored(f).set.value, "read back")
+        store.stop(drive)
+        store.release(drive)
+        assertTrue("the file was written small again", f.readLines().size <= 3)
+        waits(stored(f).set.value, "read back from the small file")
+        store.asked(drive)
+        fun notListed(set: SelectedSet, state: String) {
+            val p = set.progress("r1")!!
+            assertTrue(state, p.finished && p.flushFailed)
+            assertEquals(state, SelectedOutcome.NotListed, p.outcomeOf(2))
+        }
+        notListed(store.set.value, "asked, not listed")
+        notListed(stored(f).set.value, "read back")
+        store.stop(drive)
+        store.release(drive)
+        store.stop(drive)
+        notListed(stored(f).set.value, "read back from the small file")
+        assertEquals(store.set.value, stored(f).set.value)
+        // A file sent again by the next run waits again until that run has asked.
+        store.uploaded(drive, listOf(1L))
+        waits(store.set.value, "sent again")
+        store.listed(drive)
+        assertTrue(store.set.value.progress("r1")!!.outcomeOf(1) is SelectedOutcome.Done)
+        assertTrue(store.set.value.unasked.isEmpty())
+    }
+
+    @Test
     fun aFileMarkedAsSentThatMustBeSentAgainWaitsAgainWithoutItsCopy() {
         val f = file()
         val store = stored(f)
@@ -139,6 +180,7 @@ class SelectedSetTest {
         for (id in 1L..2L) {
             store.copied(drive, id, copyOf(id))
             store.uploaded(drive, listOf(id))
+            store.asked(drive)
         }
         store.resend(drive, listOf(1L, 3L, 999L))
         fun check(set: SelectedSet) {
@@ -298,6 +340,7 @@ class SelectedSetTest {
         val store = FileSelectedStore(f, compactEvery = 4)
         store.add(request("r1", 3), listOf(item(1), item(2), item(3)))
         store.uploaded(drive, listOf(1L, 2L))
+        store.asked(drive)
         val p = store.set.value.progress("r1")!!
         assertEquals(setOf(1L, 2L), p.notListed)
         assertEquals(0, p.done)
