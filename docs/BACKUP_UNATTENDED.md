@@ -607,7 +607,7 @@ retry after a bucket that could not be reached is a mobile run again.
 **The page.** The status card's line for queued work says "Waiting for mobile data or Wi-Fi, not roaming" when only the mobile run waits.
 Under the card one line says what new items wait for: that mobile data is allowed, "Today's limit for mobile data is used", "Waiting for
 Wi-Fi: 3 items are bigger than what is left of today's limit", "Data Saver is on", "The phone is roaming" (`MobileText.line`).
-"Keep backups going" says "New items go on mobile data, up to the limit a day" in the place of its mobile-data row.
+"Keep backups going" says "New items go on mobile data, up to the limit a day. Everything else waits for Wi-Fi." in the place of its mobile-data row.
 
 **The notice.** `MOBILE_LIMIT`, id 4135, "3 new items wait for Wi-Fi": when new items wait only because of the limit, at most once a day
 (`BackupAlerts.mayPost`), only when no screen of the app shows, taken down by a run of the library that left nothing.

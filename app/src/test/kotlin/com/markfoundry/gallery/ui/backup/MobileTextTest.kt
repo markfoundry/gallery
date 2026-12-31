@@ -96,11 +96,11 @@ class MobileTextTest {
             "Photos and videos are encrypted on this phone, then sent on an unmetered network (usually Wi-Fi) to the bucket you chose, and only while you allow it. ",
             MobileText.privacyLead(false),
         )
-        assertTrue(MobileText.privacyLead(true).contains("or on mobile data for the new items you allowed, to the bucket you chose, and only while you allow it. "))
+        assertEquals("Photos and videos are encrypted on this phone, then sent on Wi-Fi or another connection that is not mobile data, or on mobile data for the new items you allowed, to your cloud, and only while you allow it. ", MobileText.privacyLead(true))
         val phone = KeepGoing.Phone(batterySaver = false, unrestricted = true, notifications = true, mobileDataOnly = true, samsung = false)
         assertEquals(listOf(Blocker.MOBILE_DATA), KeepGoing.blockers(phone))
         assertEquals(listOf(Blocker.MOBILE_DATA_NEW_ONLY), KeepGoing.blockers(phone.copy(mobileAllowed = true)))
-        assertEquals("New items go on mobile data, up to the limit a day. Everything else waits for Wi-Fi or another unmetered network.", Blocker.MOBILE_DATA_NEW_ONLY.body)
+        assertEquals("New items go on mobile data, up to the limit a day. Everything else waits for Wi-Fi.", Blocker.MOBILE_DATA_NEW_ONLY.body)
         assertEquals(emptyList<Blocker>(), KeepGoing.blockers(phone.copy(mobileDataOnly = false, mobileAllowed = true)))
     }
 
@@ -123,6 +123,8 @@ class MobileTextTest {
         for (w in words) {
             assertFalse(w, '—' in w || '–' in w)
             assertFalse(w, Regex("""\b(4G|5G|LTE|cellular)\b""").containsMatchIn(w))
+            // The owner's words (31 Dec): "cloud", never the storage word; and no network jargon in anything new.
+            if (w != MobileText.chargingSummary(true)) assertFalse(w, Regex("""(?i)\b(bucket|unmetered|ledger)\b""").containsMatchIn(w))
         }
     }
 

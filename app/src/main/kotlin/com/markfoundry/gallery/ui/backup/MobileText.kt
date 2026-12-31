@@ -55,7 +55,7 @@ internal object MobileText {
 
     /** How the page's privacy paragraph starts for a bucket: on which network copies are sent. */
     fun privacyLead(mobileOn: Boolean): String =
-        if (mobileOn) "Photos and videos are encrypted on this phone, then sent on an unmetered network (usually Wi-Fi), or on mobile data for the new items you allowed, to the bucket you chose, and only while you allow it. "
+        if (mobileOn) "Photos and videos are encrypted on this phone, then sent on Wi-Fi or another connection that is not mobile data, or on mobile data for the new items you allowed, to your cloud, and only while you allow it. "
         else "Photos and videos are encrypted on this phone, then sent on an unmetered network (usually Wi-Fi) to the bucket you chose, and only while you allow it. "
 
     const val QUEUED = "Waiting for mobile data or Wi-Fi, not roaming"

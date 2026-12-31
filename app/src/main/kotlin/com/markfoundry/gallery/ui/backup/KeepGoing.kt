@@ -23,7 +23,7 @@ object KeepGoing {
         MOBILE_DATA("The phone is on mobile data", "A backup waits for Wi-Fi or another unmetered network.", "Wi-Fi settings"),
 
         /** In the place of [MOBILE_DATA] while new items may go on mobile data: the sentence above would not be true of them. */
-        MOBILE_DATA_NEW_ONLY("The phone is on mobile data", "New items go on mobile data, up to the limit a day. Everything else waits for Wi-Fi or another unmetered network.", "Wi-Fi settings"),
+        MOBILE_DATA_NEW_ONLY("The phone is on mobile data", "New items go on mobile data, up to the limit a day. Everything else waits for Wi-Fi.", "Wi-Fi settings"),
         NOT_UNRESTRICTED(
             "Battery use is not Unrestricted",
             "Android may stop a long backup in the background, and an automatic backup then runs only in short turns. In the app's settings, open Battery and choose Unrestricted.",
