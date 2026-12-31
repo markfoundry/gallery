@@ -207,8 +207,8 @@ class BucketControllerTest {
             FreeUpText.putBackDone(r, US, drive = bucket.name, bucket = true),
         )
         assertTrue(FreeUpText.putBackDone(r, US, drive = "Stick").endsWith("its only copy is on Stick, as last checked."))
-        assertEquals("2 photos in Trash are no longer in your bucket. Open to put them back.", BucketText.cardStatus(null, 0, 5, 0, US, copyGone = 2))
-        assertEquals("1 photo in Trash is no longer in your bucket. Open to put it back.", BucketText.cardStatus(null, 0, 5, 9, US, copyGone = 1))
+        assertEquals("2 photos in Trash have no copy in your bucket as they were checked. Open to put them back.", BucketText.cardStatus(null, 0, 5, 0, US, copyGone = 2))
+        assertEquals("1 photo in Trash has no copy in your bucket as it was checked. Open to put it back.", BucketText.cardStatus(null, 0, 5, 9, US, copyGone = 1))
         assertEquals("Checking with your bucket: 1 of 2", BucketText.cardStatus(1 to 2, 0, 5, 0, US, copyGone = 2))
     }
 }

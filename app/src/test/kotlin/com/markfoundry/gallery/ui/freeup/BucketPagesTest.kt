@@ -150,7 +150,7 @@ class BucketPagesTest {
         val choose = page(ui(summary = s))
         assertTrue(choose.actions().any { it.action == FreeUpAction.PUT_BACK_GONE })
         // With no move's list above it, never "of these".
-        assertTrue(choose.everyText().any { it == "1 photo in Trash is no longer in your bucket as it was checked, so it has no copy there now. Put it back on this phone." })
+        assertTrue(choose.everyText().any { it == "1 photo in Trash has no copy in your bucket as it was checked: the copy is gone, or changed since. Put it back on this phone." })
         assertTrue(choose.everyText().none { it.startsWith("1 of these") })
         assertTrue(choose.everyText().none { it.contains("delete those photos in Trash") })
         // Nothing gone: nothing said.
@@ -162,13 +162,13 @@ class BucketPagesTest {
         for (u in listOf(ui(summary = since.copy(destination = drive)).copy(bucket = false, driveName = "Stick"), ui(summary = since.copy(destination = null), refusal = FreeUpRefusal.NO_DESTINATION).copy(bucket = false))) {
             val other = page(u)
             assertTrue(other.step.toString(), other.actions().any { it.action == FreeUpAction.PUT_BACK_GONE })
-            assertTrue(other.everyText().any { it == "1 photo in Trash is no longer in the bucket it was backed up to as it was checked, so it has no copy there now. Put it back on this phone." })
+            assertTrue(other.everyText().any { it == "1 photo in Trash has no copy in the bucket it was backed up to as it was checked: the copy is gone, or changed since. Put it back on this phone." })
             assertTrue(other.everyText().none { it.contains("your bucket") })
             assertTrue(other.everyText().none { it.contains("delete those photos in Trash") })
         }
         // Under a move's result, with an old bucket's among them.
         val mixed = page(ui(summary = s.copy(copyGone = 2, goneElsewhere = 1)).copy(result = moved, resultInTrash = 3))
-        assertTrue(mixed.everyText().any { it == "2 of these are no longer in the bucket they were backed up to as they were checked, so they have no copy there now. Put them back on this phone." })
+        assertTrue(mixed.everyText().any { it == "2 of these have no copy in the bucket they were backed up to as they were checked: the copies are gone, or changed since. Put them back on this phone." })
     }
 
     @Test
@@ -238,8 +238,8 @@ class BucketPagesTest {
             notes(all.copy(notLookedElsewhere = 1)).single { it.text.startsWith("3 photos in Trash") }.text,
         )
         // The card, for a drive's backup and a bucket's alike.
-        assertEquals("1 photo in Trash is no longer in the bucket it was backed up to. Open to put it back.", BucketText.trashCardLine(1, 0, US, goneElsewhere = 1))
-        assertEquals("2 photos in Trash are no longer in the bucket they were backed up to. Open to put them back.", BucketText.trashCardLine(2, 0, US, goneElsewhere = 1))
+        assertEquals("1 photo in Trash has no copy in the bucket it was backed up to as it was checked. Open to put it back.", BucketText.trashCardLine(1, 0, US, goneElsewhere = 1))
+        assertEquals("2 photos in Trash have no copy in the bucket they were backed up to as they were checked. Open to put them back.", BucketText.trashCardLine(2, 0, US, goneElsewhere = 1))
         assertEquals("1 photo in Trash could not be looked at in the bucket it was backed up to after its move. Open to put it back.", BucketText.trashCardLine(0, 1, US, notLookedElsewhere = 1))
         assertEquals(
             "3 photos in Trash could not be looked at in the bucket they were backed up to after their move. Open to look again or put them back.",
@@ -319,7 +319,7 @@ class BucketPagesTest {
         assertEquals("Their copies are in your bucket.", said(com.markfoundry.gallery.freeup.AfterLookCount(there = 2)))
         assertEquals("Its copy is in your bucket.", said(com.markfoundry.gallery.freeup.AfterLookCount(there = 1)))
         assertEquals(
-            "1 is no longer in your bucket. 2 are in your bucket. 3 could still not be looked at. Look again later, on Wi-Fi. " +
+            "1 has no copy in your bucket as checked. 2 are in your bucket. 3 could still not be looked at. Look again later, on Wi-Fi. " +
                 "1 was moved against a bucket or key your backup no longer uses, so it cannot be looked at. Put it back to keep it on this phone.",
             said(com.markfoundry.gallery.freeup.AfterLookCount(gone = 1, there = 2, pending = 3, elsewhere = 1)),
         )

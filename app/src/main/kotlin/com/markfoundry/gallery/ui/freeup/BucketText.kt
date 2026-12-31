@@ -197,11 +197,15 @@ object BucketText {
         return listOfNotNull(wholeLine, spotLine).joinToString(" ")
     }
 
-    /** The counts of what a move left alone, as a drive's ([FreeUpText.leftLines]), with a bucket's words for a copy gone at the last look. */
+    /**
+     * The counts of what a move left alone, as a drive's ([FreeUpText.leftLines]), with a bucket's words for a copy not as checked at
+     * the last look: gone, or another length or `ETag` (written again since its read-back, or a provider whose looks tag it apart).
+     */
     fun leftLines(r: MoveResult, locale: Locale = Locale.getDefault()): List<String> = buildList {
         addAll(FreeUpText.leftLines(r.copy(copyMissing = 0), "", locale))
         val n = r.copyMissing
-        if (n > 0) add("${n(n, locale)} ${if (n == 1) "was" else "were"} not in your bucket as checked at the last look and ${if (n == 1) "stays" else "stay"} on this phone.")
+        if (n == 1) add("1 stays on this phone: at the last look, its copy in your bucket was gone or had changed since it was checked.")
+        if (n > 1) add("${n(n, locale)} stay on this phone: at the last look, their copies in your bucket were gone or had changed since they were checked.")
     }
 
     // ---- 4. Done ----
@@ -224,17 +228,17 @@ object BucketText {
      */
     fun goneAfterMove(count: Int, locale: Locale = Locale.getDefault(), elsewhere: Boolean = false): String =
         if (count == 1) {
-            "1 of these is no longer in ${bucketOf(true, elsewhere)} as it was checked, so it has no copy there now. Put it back on this phone."
+            "1 of these has no copy in ${bucketOf(true, elsewhere)} as it was checked: the copy is gone, or changed since. Put it back on this phone."
         } else {
-            "${n(count, locale)} of these are no longer in ${bucketOf(false, elsewhere)} as they were checked, so they have no copy there now. Put them back on this phone."
+            "${n(count, locale)} of these have no copy in ${bucketOf(false, elsewhere)} as they were checked: the copies are gone, or changed since. Put them back on this phone."
         }
 
     /** [goneAfterMove] on a page with no move's list above it. */
     fun goneInTrash(count: Int, locale: Locale = Locale.getDefault(), elsewhere: Boolean = false): String =
         if (count == 1) {
-            "1 photo in Trash is no longer in ${bucketOf(true, elsewhere)} as it was checked, so it has no copy there now. Put it back on this phone."
+            "1 photo in Trash has no copy in ${bucketOf(true, elsewhere)} as it was checked: the copy is gone, or changed since. Put it back on this phone."
         } else {
-            "${n(count, locale)} photos in Trash are no longer in ${bucketOf(false, elsewhere)} as they were checked, so they have no copy there now. Put them back on this phone."
+            "${n(count, locale)} photos in Trash have no copy in ${bucketOf(false, elsewhere)} as they were checked: the copies are gone, or changed since. Put them back on this phone."
         }
 
     /** What "Put them back" for the photos whose copy was gone did: how many are back, and what is still in Trash. */
@@ -320,7 +324,7 @@ object BucketText {
         fun are(count: Int) = if (count == 1) "is" else "are"
         val only = r.gone == 0 && r.pending == 0 && r.elsewhere == 0
         return listOfNotNull(
-            "${n(r.gone, locale)} ${are(r.gone)} no longer in your bucket.".takeIf { r.gone > 0 },
+            "${n(r.gone, locale)} ${if (r.gone == 1) "has" else "have"} no copy in your bucket as checked.".takeIf { r.gone > 0 },
             when {
                 r.there == 0 -> null
                 only -> if (r.there == 1) "Its copy is in your bucket." else "Their copies are in your bucket."
@@ -338,8 +342,8 @@ object BucketText {
      * or key the backup no longer uses ([bucketOf]); when every one not looked at is, no look from here can help, so it says put back.
      */
     fun trashCardLine(copyGone: Int, notLookedAfter: Int, locale: Locale = Locale.getDefault(), goneElsewhere: Int = 0, notLookedElsewhere: Int = 0): String? = when {
-        copyGone == 1 -> "1 photo in Trash is no longer in ${bucketOf(true, goneElsewhere > 0)}. Open to put it back."
-        copyGone > 1 -> "${n(copyGone, locale)} photos in Trash are no longer in ${bucketOf(false, goneElsewhere > 0)}. Open to put them back."
+        copyGone == 1 -> "1 photo in Trash has no copy in ${bucketOf(true, goneElsewhere > 0)} as it was checked. Open to put it back."
+        copyGone > 1 -> "${n(copyGone, locale)} photos in Trash have no copy in ${bucketOf(false, goneElsewhere > 0)} as they were checked. Open to put them back."
         notLookedAfter > 0 -> {
             val one = notLookedAfter == 1
             val them = if (one) "it" else "them"
