@@ -16,10 +16,12 @@ object FreeUpCounts {
         // Of a bucket or key the backup no longer uses: never "your bucket" on the card and the pages.
         val goneElsewhere = gone.count { elsewhere(it, destination, refused) }
         val notLookedElsewhere = pending.count { elsewhere(it, destination, refused) }
+        // And those it may have moved there after they changed: recovery keeps them current (taken out, trashed again, deleted).
+        val changedThenTrashed = records.count { it.isChangedThenTrashed }
         if (destination == null) {
             return FreeUpSummary(
                 destination = null, copyGone = gone.size, goneBatches = goneBatches, notLookedAfter = notLooked,
-                goneElsewhere = goneElsewhere, notLookedElsewhere = notLookedElsewhere, refusedBucket = refused,
+                goneElsewhere = goneElsewhere, notLookedElsewhere = notLookedElsewhere, refusedBucket = refused, changedThenTrashed = changedThenTrashed,
             )
         }
         val here = records.filter { it.target == destination.target }
@@ -50,6 +52,7 @@ object FreeUpCounts {
             notLookedAfter = notLooked,
             goneElsewhere = goneElsewhere,
             notLookedElsewhere = notLookedElsewhere,
+            changedThenTrashed = changedThenTrashed,
         )
     }
 
@@ -61,18 +64,20 @@ object FreeUpCounts {
         summary(store.all(), destination, nowMs, refused, inFull = store.options()?.checkVideosInFull == true)
 
     /**
-     * The records of [ids] a permanent delete's note is made of: [FreeUpState.IN_TRASH], changed while moved and left in Trash, and
-     * [FreeUpState.MOVING] (not settled: it makes the note unknown). The service reads their rows; [trashNote] takes the same set.
+     * The records of [ids] a permanent delete's note is made of: [FreeUpState.IN_TRASH], changed while moved and left in Trash, maybe
+     * moved after they changed ([FreeUpRecord.isChangedThenTrashed]), and [FreeUpState.MOVING] (not settled: it makes the note unknown).
+     * The service reads their rows; [trashNote] takes the same set.
      */
     fun atDelete(records: List<FreeUpRecord>, ids: Collection<Long>): List<FreeUpRecord> {
         val wanted = ids.toHashSet()
-        return records.filter { it.mediaId in wanted && (it.state == FreeUpState.IN_TRASH || it.isChangedLeft || it.state == FreeUpState.MOVING) }
+        return records.filter { it.mediaId in wanted && (it.state == FreeUpState.IN_TRASH || it.isChangedLeft || it.isChangedThenTrashed || it.state == FreeUpState.MOVING) }
     }
 
     /**
      * For a permanent delete's confirm: of [ids] about to be deleted for good, those Free up space moved there itself (whose check
      * after the move passed) and whose row in Trash is still the one it put there ([rows], one query: [FreeUpRules.stillAsMoved]),
-     * and those it moved there after they changed and that are still in that trash ([FreeUpRules.sameTrash]): no checked copy.
+     * and those it moved there, or may have moved there, after they changed and that are still in that trash ([FreeUpRules.sameTrash]):
+     * no checked copy.
      * [rows] null (MediaStore did not answer), without an entry for one of those records (a row with no size), or a record of them
      * still [FreeUpState.MOVING] (its settle could not be written, or no one settled it yet: whether its bytes in Trash are the checked
      * ones is not known) counts nothing: the note is [FreeUpTrashNote.unknown], so the confirm asks and says it cannot tell.
@@ -94,8 +99,9 @@ object FreeUpCounts {
             return if (asked.isEmpty()) null else FreeUpTrashNote(0, "", unknown = true)
         }
         val all = inTrash(records, ids, rows)
-        val changed = changedInTrash(records, ids, rows)
-        if (all.isEmpty() && changed.isEmpty()) return null
+        val changed = inSameTrash(records, ids, rows) { it.isChangedLeft }
+        val changedThenTrashed = inSameTrash(records, ids, rows) { it.isChangedThenTrashed }
+        if (all.isEmpty() && changed.isEmpty() && changedThenTrashed.isEmpty()) return null
         // Those whose bucket copy was not found after their move are never vouched for: counted apart, with a line of their own.
         val (gone, ours) = all.partition { FreeUpMover.isGoneBatch(it.batch) }
         val current = destination?.takeIf { d -> ours.isNotEmpty() && ours.all { it.target == d.target } }
@@ -127,6 +133,7 @@ object FreeUpCounts {
             refusedNow = refused?.refusal?.takeIf { bucket && destination == null && !elsewhere },
             goneElsewhere = gone.any { elsewhere(it, destination, refused) },
             notLookedElsewhere = AfterMoveLook.pending(ours).any { elsewhere(it, destination, refused) },
+            changedThenTrashed = changedThenTrashed.size,
         )
     }
 
@@ -157,10 +164,11 @@ object FreeUpCounts {
         }
     }
 
-    private fun changedInTrash(records: List<FreeUpRecord>, ids: Collection<Long>, rows: Map<Long, LocalRow?>): List<FreeUpRecord> {
+    /** Records of [ids] that are [which] and still in the trash they were found in. */
+    private fun inSameTrash(records: List<FreeUpRecord>, ids: Collection<Long>, rows: Map<Long, LocalRow?>, which: (FreeUpRecord) -> Boolean): List<FreeUpRecord> {
         val wanted = ids.toHashSet()
         return records.filter { r ->
-            r.isChangedLeft && r.mediaId in wanted && rows[r.mediaId]?.let { FreeUpRules.sameTrash(r, it) } == true
+            which(r) && r.mediaId in wanted && rows[r.mediaId]?.let { FreeUpRules.sameTrash(r, it) } == true
         }
     }
 

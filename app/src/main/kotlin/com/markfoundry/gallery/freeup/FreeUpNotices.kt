@@ -73,6 +73,13 @@ object FreeUpTrashText {
                 else -> "${nf.format(note.changed)} of these ${if (note.changed == 1) "was" else "were"} moved here by Free up space after ${if (note.changed == 1) "it" else "they"} changed: ${if (note.changed == 1) "it has" else "they have"} no checked copy."
             }
         }
+        val maybe = note.changedThenTrashed
+        if (maybe > 0) {
+            parts += when {
+                ofOne -> "It may have been moved here by Free up space after it changed: it has no checked copy."
+                else -> "${nf.format(maybe)} of these may have been moved here by Free up space after ${if (maybe == 1) "it" else "they"} changed: ${if (maybe == 1) "it has" else "they have"} no checked copy."
+            }
+        }
         return parts.joinToString(" ")
     }
 
@@ -183,6 +190,7 @@ object FreeUpTrashText {
     fun changedAtStart(n: Int, locale: Locale = Locale.getDefault()): String =
         if (n == 1) "A photo changed while Free up space moved it to Trash. It has no checked copy, so it is being put back."
         else "${NumberFormat.getIntegerInstance(locale).format(n)} photos changed while Free up space moved them to Trash. They have no checked copy, so they are being put back."
+
 }
 
 /**

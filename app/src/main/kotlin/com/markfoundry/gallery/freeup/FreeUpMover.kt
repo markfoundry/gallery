@@ -80,12 +80,13 @@ class FreeUpMover(
         var copyGone: Int = 0,
         var notLookedAfter: Int = 0,
         var expired: Int = 0,
+        var changedThenTrashed: Int = 0,
         val moveId: String = "",
     ) {
         fun result(batch: String) = MoveResult(
             end, moved, movedBytes, trashEndsSec, notMoved, changed, inUse, copyMissing, alreadyInTrash, putBack, waiting, batch, notOffered, landedEarlier,
             copyGone = copyGone, goneBatch = if (copyGone > 0) goneBatchOf(moveId) else "", notLookedAfter = notLookedAfter, expired = expired,
-            notCounted = notCounted,
+            notCounted = notCounted, changedThenTrashed = changedThenTrashed,
         )
     }
 
@@ -190,6 +191,7 @@ class FreeUpMover(
             // Restore is declined; never in both.
             tally.changed += before.changed
             tally.alreadyInTrash += before.left
+            tally.changedThenTrashed += before.changedThenTrashed
             tally.landedEarlier += before.landedEarlier
             tally.notMoved += before.unread + before.partners
             store.put(before.settled)
@@ -561,7 +563,9 @@ internal object FreeUpGate {
      * The look, counted: [settled] are the records whose state it changed (changed, gone, in Trash), [rows] the row values just
      * before. [landedEarlier]: in Trash already from an earlier request of ours, in its late Allow's window or answered late as
      * [FreeUpRules.mayBeLateAllow] allows, its bytes there the checked ones (now IN_TRASH); [changedInTrash]: in Trash from an earlier
-     * request within that window but changed since the check (now LEFT, to be put back).
+     * request within that window but changed since the check (now LEFT, to be put back); [changedThenTrashed]: in Trash from within a
+     * day of an earlier request of ours, not taken as its Allow, and not the checked bytes ([FreeUpWhy.CHANGED_THEN_TRASHED]: said,
+     * never put back, and not in [left]).
      */
     class Before(
         val settled: List<FreeUpRecord>,
@@ -573,6 +577,7 @@ internal object FreeUpGate {
         val partners: Int,
         val landedEarlier: Int = 0,
         val changedInTrash: List<FreeUpRecord> = emptyList(),
+        val changedThenTrashed: Int = 0,
     )
 
     /** [otherTrashAt]: when this app last sent another feature's Trash request ([InAppTrash.lastAt]). */
@@ -586,6 +591,7 @@ internal object FreeUpGate {
             var left = 0
             var unread = 0
             var landedEarlier = 0
+            var changedThenTrashed = 0
             val changedInTrash = ArrayList<FreeUpRecord>()
             for (r in batch) {
                 if (r.mediaId !in held) {
@@ -612,12 +618,22 @@ internal object FreeUpGate {
                             }
                         AfterMove.Verdict.UNKNOWN -> unread++
                     }
-                    // Long after: a dialog answered late only within a day and with no other Trash request of this app since; then ours
-                    // when its bytes there, read now, are the checked ones, with a look after to come. Unreadable now: left as it is.
-                    row.trashed && r.askedOnce && FreeUpRules.mayBeLateAllow(r, row, otherTrashAt) -> when (AfterMove.sameBytes(local, r)) {
-                        true -> settled += r.copy(state = FreeUpState.IN_TRASH, why = null, trashedAt = nowMs, expiresSec = row.expiresSec, lookedAfter = false).also { landedEarlier++ }
-                        false -> settled += r.copy(state = FreeUpState.LEFT, why = FreeUpWhy.ALREADY_IN_TRASH).also { left++ }
-                        null -> unread++
+                    // Long after: a dialog answered late only within a day and with no other Trash request of this app since (decided
+                    // before the read); then ours when its bytes there are the checked ones, with a look after to come. Not ours but
+                    // within that day: read only to tell one that changed, said and never put back. Unreadable now: left as it is.
+                    row.trashed && r.askedOnce && FreeUpRules.mayBeOurTrash(r, row) -> {
+                        val claim = FreeUpRules.mayBeLateAllow(r, row, otherTrashAt)
+                        when (AfterMove.inTrash(local, r, row)) {
+                            AfterMove.InTrash.CHECKED_BYTES -> settled += if (claim) {
+                                r.copy(state = FreeUpState.IN_TRASH, why = null, trashedAt = nowMs, expiresSec = row.expiresSec, lookedAfter = false).also { landedEarlier++ }
+                            } else {
+                                r.copy(state = FreeUpState.LEFT, why = FreeUpWhy.ALREADY_IN_TRASH).also { left++ }
+                            }
+                            AfterMove.InTrash.SAME_ROW -> settled += r.copy(state = FreeUpState.LEFT, why = FreeUpWhy.ALREADY_IN_TRASH).also { left++ }
+                            AfterMove.InTrash.CHANGED ->
+                                settled += r.copy(state = FreeUpState.LEFT, why = FreeUpWhy.CHANGED_THEN_TRASHED, trashedAt = nowMs, expiresSec = row.expiresSec).also { changedThenTrashed++ }
+                            AfterMove.InTrash.UNKNOWN -> unread++
+                        }
                     }
                     row.trashed -> settled += r.copy(state = FreeUpState.LEFT, why = FreeUpWhy.ALREADY_IN_TRASH).also { left++ }
                     row.sizeBytes != r.sizeBytes || row.modifiedSec * 1000 != r.modifiedMs || row.generation != r.generation ->
@@ -648,6 +664,6 @@ internal object FreeUpGate {
             for (members in units.values) {
                 if (members.all { it.mediaId in ok }) sending += members else partners += members.count { it.mediaId in ok }
             }
-            send(sending, Before(settled, rows, inUse, changed, left, unread, partners, landedEarlier, changedInTrash))
+            send(sending, Before(settled, rows, inUse, changed, left, unread, partners, landedEarlier, changedInTrash, changedThenTrashed))
         }
 }

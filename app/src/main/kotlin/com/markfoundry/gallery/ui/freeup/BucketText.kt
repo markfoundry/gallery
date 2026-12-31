@@ -154,6 +154,7 @@ object BucketText {
         FreeUpWhy.GONE -> "No longer on this phone"
         FreeUpWhy.CHANGED_WHILE_MOVED -> "Changed while it was moved"
         FreeUpWhy.TAKEN_BACK -> "Put back"
+        FreeUpWhy.CHANGED_THEN_TRASHED -> FreeUpText.CHANGED_THEN_TRASHED
     }
 
     /** A kept reason as a row of the result: its words and its count, one button (13.2, TalkBack). */

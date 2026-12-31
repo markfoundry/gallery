@@ -265,22 +265,34 @@ object FreeUpRules {
 
     /**
      * No other Trash request of this app went out since [r]'s request started ([otherTrashAt], [InAppTrash.lastAt]: the Vault, JPG to
-     * HEIC, a delete). Without it, an item of [r]'s found in Trash may be that request's Allow or the other's trash of the same bytes
-     * (after a Deny, the Vault trashes the very bytes that were checked), so it is never taken as ours, in the window ([answers]) or
-     * after it ([mayBeLateAllow]), and never read.
+     * HEIC, the library's Move to Trash, an undo's copies; a permanent delete is no Trash request and keeps no time). Without it, an item
+     * of [r]'s found in Trash may be that request's Allow or the other's trash of the same bytes (after a Deny, the Vault trashes the very
+     * bytes that were checked), so it is never taken as ours, in the window ([answers]) or after it ([mayBeLateAllow]). It is still read
+     * when [mayBeOurTrash], only to tell a photo that changed ([FreeUpWhy.CHANGED_THEN_TRASHED]).
      */
     fun noOtherTrashSince(r: FreeUpRecord, otherTrashAt: Long): Boolean = r.sentAt > 0 && otherTrashAt < requestFrom(r)
 
     /**
      * [row] in Trash outside [answers]'s window may still be a dialog of [r]'s request answered late (it stayed up past the wait), so
-     * the bytes there are read ([AfterMove.sameBytes]) only when all of these hold: a checked hash is kept, it went to Trash from just
-     * before the request to [FreeUpLimits.LATE_CLAIM_MS] after it, and no other Trash request of this app went out since the request
-     * ([otherTrashAt], [InAppTrash.lastAt]: after a Deny, the Vault trashes the very bytes that were checked, and putting those back
-     * would undo the Vault). Decided before anything is read.
+     * it is taken as ours on its bytes there ([AfterMove.inTrash]) only when all of these hold: a checked hash is kept, it went to Trash
+     * within [mayBeOurTrash]'s day, and no other Trash request of this app went out since the request ([otherTrashAt],
+     * [InAppTrash.lastAt]: after a Deny, the Vault trashes the very bytes that were checked, and putting those back would undo the
+     * Vault). Decided before anything is read: the read only says whether the bytes are the checked ones.
      */
-    fun mayBeLateAllow(r: FreeUpRecord, row: LocalRow, otherTrashAt: Long): Boolean {
+    fun mayBeLateAllow(r: FreeUpRecord, row: LocalRow, otherTrashAt: Long): Boolean =
+        r.sha256.isNotEmpty() && noOtherTrashSince(r, otherTrashAt) && inLateSpan(r, row)
+
+    /**
+     * [row] in Trash may have been put there by a dialog of [r]'s request: in [answers]'s window, or from just before the request to
+     * [FreeUpLimits.LATE_CLAIM_MS] after it. Whether it is ours is [answers] and [mayBeLateAllow]'s to say; one that is not taken as ours
+     * is still read, so a photo that changed since its check is said and kept in a delete's note ([FreeUpWhy.CHANGED_THEN_TRASHED]),
+     * never put back. Later or earlier than that, it is something else's and not read.
+     */
+    fun mayBeOurTrash(r: FreeUpRecord, row: LocalRow): Boolean = answers(r, row) || inLateSpan(r, row)
+
+    private fun inLateSpan(r: FreeUpRecord, row: LocalRow): Boolean {
         val at = trashedAtMs(row)
-        if (at <= 0 || r.sentAt <= 0 || r.sha256.isEmpty() || !noOtherTrashSince(r, otherTrashAt)) return false
+        if (at <= 0 || r.sentAt <= 0) return false
         val from = requestFrom(r)
         return at >= from - FreeUpLimits.TRASH_TIME_SLACK_MS && at <= from + FreeUpLimits.LATE_CLAIM_MS
     }

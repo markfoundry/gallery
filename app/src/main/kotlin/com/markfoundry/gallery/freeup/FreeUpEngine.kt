@@ -334,6 +334,11 @@ data class FreeUpSummary(
      * None by default: a summary made without them moves nothing.
      */
     val verifiedIds: Set<Long> = emptySet(),
+    /**
+     * Whatever the backup goes to now: photos in Trash that Free up space may have moved there after they changed
+     * ([FreeUpWhy.CHANGED_THEN_TRASHED]), until they leave that trash. The pages say them and do not invite emptying Trash.
+     */
+    val changedThenTrashed: Int = 0,
 )
 
 /**
@@ -424,6 +429,8 @@ data class MoveProgress(val moved: Int, val total: Int)
  * answer): the page says so and does not invite a delete. [expired]: their check was over 24 hours old by the time Android was to be
  * asked, so they were not moved and need a new check (not in [notMoved], which stay checked). [notCounted]: checked after the confirm
  * was built (a request settled back to checked, a check that ended), so not what it said: they stay checked, for the next confirm.
+ * [changedThenTrashed]: in Trash from within a day of an earlier request of ours, not taken as its Allow, and not the checked bytes
+ * ([FreeUpWhy.CHANGED_THEN_TRASHED]): Free up space may have moved them after they changed; not in [alreadyInTrash], never put back.
  */
 data class MoveResult(
     val end: MoveEnd,
@@ -445,6 +452,7 @@ data class MoveResult(
     val notLookedAfter: Int = 0,
     val expired: Int = 0,
     val notCounted: Int = 0,
+    val changedThenTrashed: Int = 0,
 )
 
 /**
@@ -463,7 +471,8 @@ data class MoveResult(
  * bucket or its key is not the one the backup uses now: the note never calls it "your bucket". [refusedNow]: [bucket], all of the
  * bucket the backup goes to but cannot use now ([RefusedBucket]), and why: still "your bucket", and the note says it cannot be used.
  * [goneElsewhere], [notLookedElsewhere]: some of [gone], or of [notLookedAfter], were moved against a bucket or key the backup no
- * longer uses (a drive's note too): their line never says "your bucket".
+ * longer uses (a drive's note too): their line never says "your bucket". [changedThenTrashed]: items Free up space may have moved there
+ * after they changed ([FreeUpWhy.CHANGED_THEN_TRASHED]), still in that trash: no checked copy, said apart from [changed].
  */
 data class FreeUpTrashNote(
     val count: Int,
@@ -485,6 +494,7 @@ data class FreeUpTrashNote(
     val elsewhereCount: Int = 0,
     val goneElsewhere: Boolean = false,
     val notLookedElsewhere: Boolean = false,
+    val changedThenTrashed: Int = 0,
 )
 
 /**

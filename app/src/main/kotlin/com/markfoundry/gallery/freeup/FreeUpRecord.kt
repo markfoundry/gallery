@@ -84,6 +84,13 @@ enum class FreeUpWhy {
 
     /** A bucket only: the copy's index entry has no checksum (found again after a lost ledger), so the hash cannot be compared. Kept. */
     NO_CHECKSUM,
+
+    /**
+     * In Trash, not the checked bytes, from within a day of our request, but not taken as its Allow (another Trash request of this app
+     * went out since, or that time could not be read): Free up space may have moved it there after it changed. Never put back (the trash
+     * may be the Vault's), but said, and in a permanent delete's note: it has no checked copy.
+     */
+    CHANGED_THEN_TRASHED,
     ;
 
     /** "Back up again" drops the ledger row of such an item, so the next backup makes a new copy beside the old one. */
@@ -184,6 +191,9 @@ data class FreeUpRecord(
 
     /** Moved to Trash by Free up space after it changed since its check: no checked copy, and to be put back. */
     val isChangedLeft: Boolean get() = state == FreeUpState.LEFT && why == FreeUpWhy.CHANGED_WHILE_MOVED
+
+    /** In Trash with no checked copy, maybe moved there by Free up space after it changed ([FreeUpWhy.CHANGED_THEN_TRASHED]): said, never put back. */
+    val isChangedThenTrashed: Boolean get() = state == FreeUpState.LEFT && why == FreeUpWhy.CHANGED_THEN_TRASHED
 
     /** The id the store files it under: one record per library id and destination. */
     val storeKey: String get() = keyOf(target, mediaId)
