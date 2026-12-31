@@ -9,13 +9,13 @@ words that are new (for the owner to sign off), and what was decided. The recove
 
 1. The list shows as before, at once (the saved list, then the bucket's parts).
 2. Then the app compares the list with the files the bucket itself holds, behind the grid: one listing request for every 1,000 files. The
-   banner says "Checking your library" and the footer claims no total while this goes on.
+   state line over the tiles says "Checking your library" with the items so far, and claims no total while this goes on.
 3. A file that is in the bucket and in no part of the list is **added to the grid** from its own record (one small read each, at most 2,000
    a visit, kept on the phone still encrypted so the next visit does not ask again). It can be opened and restored like any other.
 4. When such files were found the banner says how many, and that the next backup adds them to the list. The next backup run does that
    in its own check, which that finding makes due at once instead of within a week.
 5. When the comparison could not be finished (no network, mobile data not allowed, the bucket stopped answering, more files than one visit
-   reads) the banner says so with Try again, the footer says "listed so far" and no total. **With no item to show, "Nothing in the cloud yet" is
+   reads) the banner says so with Try again, the state line says "so far" and no total. **With no item to show, "Nothing in the cloud yet" is
    said only when the bucket's own files were compared, none is left out and no part of the list is unread**; otherwise the page says "No
    items to show yet" with the banner's words, and Try again whenever another try can change what is shown (not after a finished
    comparison with nothing more to read), and "Checking your library" while the comparison goes on. When another try would read the same files again
@@ -34,18 +34,25 @@ bucket any more" only when the bucket was listed to its end and does not hold it
 
 | Where | Words |
 |---|---|
-| Cloud library, banner while the bucket's files are compared with the list | Checking your library |
-| Cloud library, banner, files found that the list does not name (one) | 1 item in your bucket is not in the list yet. It is shown here, and the next backup adds it to the list. |
-| The same, several | 23 items in your cloud are not in the list yet. They are shown here, and the next backup adds them to the list. |
-| Cloud library, banner with Try again, files that could not be shown this visit (one) | 1 item in your bucket is not shown here yet. It is not gone. Try again to read more. |
-| The same, several | 310 items in your cloud are not shown here yet. They are not gone. Try again to read more. |
-| Cloud library, banner with no Try again, files that another visit would not show either (one) | 1 item in your bucket is not shown here yet. It is not gone. The next backups add it to the list. |
-| The same, several | 310 items in your cloud are not shown here yet. They are not gone. The next backups add them to the list. |
+| Cloud library, state line while the cloud's files are compared with the list | Checking your library. 31 items so far, 48.4 MB. |
+| Cloud library, banner, files found that the list does not name (one) | 1 item is shown here, and the next backup adds it to the list. |
+| The same, several | 23 items are shown here, and the next backup adds them to the list. |
+| Cloud library, banner with Try again, files that could not be shown this visit (one) | 1 item in your cloud is not shown here yet. It is not gone. |
+| The same, several | 310 items in your cloud are not shown here yet. They are not gone. |
+| Cloud library, banner with no Try again, files that another visit would not show either (one) | 1 item in your cloud is not shown here yet. It is not gone, and the next backups add it. |
+| The same, several | 310 items in your cloud are not shown here yet. They are not gone, and the next backups add them. |
 | Cloud library, banner with Try again, the comparison could not be finished | Could not check everything in your cloud. Some items may be missing here; they are not gone. |
 | Cloud library, no item to show and the bucket not known to be empty, title (the text under it is the banner's own words, with Try again when the banner has it) | No items to show yet |
-| Cloud library, footer while the list is not known to be whole | 31 items, 48.4 MB listed so far. |
+| Cloud library, state line while the list is not known to be whole | 31 items so far, 48.4 MB |
+| Cloud library, state line of a whole list | 18,204 items in your cloud, 96.1 GB |
 
-Words that did not change and now show in fewer cases: "Part of the list cannot be read ..." (only while a file may be missing with it).
+Words that did not change and now show in fewer cases: "Part of the list cannot be read ..." (only while a file may be missing with it; how
+many parts is no longer said).
+
+The screen's layout (UI polish, 31 Dec): one state line over the tiles says what is on screen (how much is in the cloud, loading, checking,
+offline, mobile data, a cloud that cannot be read now) and carries the one button when the state itself has one (Use mobile data this time,
+Try again); a banner is only for something wrong with the list, one at a time, with its own Try again. The state line and the banner never
+both carry a button, and a page with no tiles has its title as its state and one button at most. The bottom footer is gone.
 
 ## 3. Decisions made here (the owner can overrule each)
 
