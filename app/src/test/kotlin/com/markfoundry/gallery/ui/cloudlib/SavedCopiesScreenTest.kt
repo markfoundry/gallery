@@ -35,6 +35,9 @@ class SavedCopiesScreenTest {
             "Kept encrypted for 24 hours after you last opened them (7 days for photos and videos taken in the last week), and removed by the next time you open the app after that.",
             SavedCopiesText.KEPT,
         )
+        // The sheet shows the short line; the whole sentence is one tap away, word for word.
+        assertEquals("Kept for 24 hours after you last open them, 7 days for recent ones.", SavedCopiesText.KEPT_SHORT)
+        assertTrue("the whole sentence is in the sheet", source("ui/cloudlib/SavedCopies.kt").contains("DetailsRow(SavedCopiesText.KEPT_DETAILS, listOf(SavedCopiesText.KEPT))"))
         assertTrue("Clear names the copies of what was opened", CloudLibraryText.CLEAR_BODY.contains("the copies of the photos and videos you opened"))
     }
 
