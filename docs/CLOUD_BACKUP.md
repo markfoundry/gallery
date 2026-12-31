@@ -1763,20 +1763,41 @@ delete, a put back and a purge followed by a run that must end the same, the pur
 `Repository.removals` makes it; the only `DELETE` requests to a bucket are the erase and the end of an unfinished upload) and the app's
 `NoDeleteFromCloudYetTest` (no shipped source or build file of the app names the writer or opts in to the package's own API).
 
-**Not reachable in this release.** `Repository.removals(ledger, settled, stop)` is `@SealedBucketInternal`; the app opts in nowhere outside
-its tests, so a call does not compile, and the scan above fails if a name appears. Nothing schedules `Removals.run`, so nothing is
-purged yet either.
+**Reachable from the app through two files and no other** (branch `feat/delete-from-cloud-ui`). `Repository.removals` stays
+`@SealedBucketInternal`; the app opts in only in `backup/cloud/removal/PhoneCloudDeletes.kt` (saves a request a confirm sheet handed it) and
+`backup/cloud/removal/CloudDeleteWorker.kt` (runs the writer as work). `DeleteFromCloudEntryPointsTest` replaces `NoDeleteFromCloudYetTest`: no
+other shipped source or build file names the writer, a request is made only by the first file, a run only by the second, the entry point is made
+only for the Cloud library's visit, and both red buttons are off until the count is typed.
 
-**What the screens round must do.**
+**The screens (the app's `ui/cloudlib`, words in `DeleteText`).**
 
-- The screens of the spec's section 13.1 with "cloud" in place of "bucket": the sheets, "Deleted from cloud", the cards, the typed count
-  for Erase now (D6), the closing words from `RemovalRun`'s counts, "Back up again" in the info sheet.
-- Call `request` from the sheets (passing the tombstone shown for Erase now and a put back), and run `Removals.run` from a worker: after a
-  backup run and at app start, on an unmetered network, never from the tap. Take the names it uses out of `NoDeleteFromCloudYetTest`.
-- Give `RemovalSettled`: `deleted(ids)` to end waiting restore rows and `gone(ids)` to drop saved thumbnails and copies at once. Both are
-  conveniences today: restore ends such an item itself and the library's read sweeps the caches.
-- Show a damaged tombstone in the health line and `BackupResult.removed` in the run's words.
-- Check one real Backblaze bucket by hand (`tools/b2-check`): the shape of its version listing, a key without `deleteFiles`, the copy back.
+- **Delete from cloud**: the Cloud library's selection bar (the bin, off until the list of this visit is complete and the phone was looked at).
+  The confirm sheet says how many and how much, that they leave the library on every device, which copies on this phone stay, the 30 days in
+  "Deleted from cloud", what is permanent after them, and in red: how many are not on this phone, a large part of the backup, the first delete in
+  this cloud. The red button works only once the count is typed (`CloudDeleteRules.mayConfirm`; asked for every delete and every erase, which is
+  stricter than decision D6). The tap saves the request on this phone and asks for the worker; nothing is sent from the tap.
+- **The card** in the Cloud library: what waits and for what (Wi-Fi, a backup or restore going, the cloud's time, its confirmation, a refusal),
+  with Cancel while no run has started on it; then what the last run did, from `RemovalRun`'s counts ("Deleted 12 items from the cloud. They stay
+  held for 30 days, then 340 MB is freed in your cloud."). "Erased" is said only of what the purge says is gone, never with a key that cannot erase.
+- **Deleted from cloud** (the library's menu, and Show on the card): the lines of the list read whole in this visit (`LibraryVisit.deleted`), each
+  with Put back, Erase now (a second step with the typed count) or Back up again (only once it can no longer be put back and its file is on this
+  phone), and Erase all now. A put back and an erase hand back exactly the line that was shown (`seenOf`). No thumbnail is drawn: the list of a
+  deleted item no longer says whether its folder was private. Any answer of the writer but "queued" is said as "could not be done now".
+- **The worker** (`CloudDeleteWorker`, unique work `cloud-delete`): asked for after a request, after a cloud backup run ended and at app start;
+  constraints an unmetered network and a battery that is not low, linear back-off, at most 5 tries. It checks the network again itself, stops
+  between items when it is gone, and looks for items to erase only in a cloud this phone saw hold deletes and at most once a day. It never asks
+  the mobile backup's consent or limit anything.
+- **Settled on this phone** (`DeleteSettled`): `deleted(ids)` ends the restore queue's items of those ids that are not on the phone yet as
+  `DELETED_FROM_BACKUP` (`RestoreJob.endDeleted`; a published file stays), `gone(ids)` drops their saved thumbnail and copy
+  (`Repository.forgetGone`). What a run's purge said (gone, kept, a key that cannot erase) and the sizes of what this phone deleted are kept in the
+  app's own `cloud-delete-notes.json`, stamped, cleared with the destination; nothing in it can cause a delete.
+- **Elsewhere**: the library says "N deletions in the list could not be read" (`LibraryHealth.damagedDeletes`); a backup's end says the files it
+  left out as deleted, with a message that is shown anyway; the consent sheet and the privacy pages say the app erases only when asked.
+
+**Not built in the screens round.** The phone gallery's tick box "Also delete from the cloud" (D3), "From the cloud and this phone", the viewer's
+menu entry, the choice of 7 or 90 days, the warning and tick box for items in share links (D10; the sheet's details say links work until the items
+are erased), "N other files share this copy", the row on the Trash screen and the count in the menu, thumbnails in the list, a run through the
+real writer against the fake cloud from the app's tests, and the check of one real Backblaze cloud by hand (`tools/b2-check`).
 
 **Limits, said plainly.**
 
