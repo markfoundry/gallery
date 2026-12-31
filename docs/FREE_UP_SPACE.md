@@ -213,33 +213,60 @@ before the request is out (tested by reading the journal from the request itself
   believed: the second alone counts. Then it runs the check after the move: same bytes is `IN_TRASH`, changed is `LEFT` /
   `CHANGED_WHILE_MOVED`, but only when **no other Trash request of this app went out since the request** (`FreeUpRules.noOtherTrashSince`,
   round 7): a Deny then the Vault a minute later trashes the very bytes inside the window. With one since, whose trash it is cannot be
-  told, and it is `LEFT` / `ALREADY_IN_TRASH`, never read. **A trash outside the window** (Android's dialog can stay up past the two-minute wait and be answered later
+  told, so it is never ours (but still read, below). **A trash outside the window** (Android's dialog can stay up past the two-minute wait and be answered later
   than 10 minutes) is taken as that request's late Allow only under the narrow rule (round 7, `FreeUpRules.mayBeLateAllow`, decided
   before anything is read): a checked hash is kept; it went to Trash from just before the request to `FreeUpLimits.LATE_CLAIM_MS` (24
-  hours) after it; and no other Trash request of this app went out since the request (as in the window). Only then are its bytes there read whole
-  (`AfterMove.sameBytes`): the checked ones make it `IN_TRASH` with no look after yet (`lookedAfter` false, so a bucket's copy is looked
-  at by the next session), counted, in Put them back by its move, and freed when Trash empties; other bytes, bytes that change while
-  read, or an item Trash will not let be read are `LEFT` / `ALREADY_IN_TRASH`; nothing known now (photo location access off, the row gone
-  meanwhile) leaves the record as it is, as the window's own check does. Recovery and the gate (`landedEarlier`) use the same rule.
+  hours) after it; and no other Trash request of this app went out since the request (as in the window). Then its bytes there, read whole
+  (`AfterMove.inTrash`), make it ours only when they are the checked ones: `IN_TRASH` with no look after yet (`lookedAfter` false, so a
+  bucket's copy is looked at by the next session), counted, in Put them back by its move, and freed when Trash empties. **Not taken as
+  ours is still read** (round 8): anything of ours in Trash from just before its request to a day after it (`FreeUpRules.mayBeOurTrash`)
+  that the rules above do not claim (another Trash request since, a time that could not be read, the first run after an update) is read
+  once, only to tell: the checked bytes, or bytes Trash will not let be read with the checked size and modified time, are `LEFT` /
+  `ALREADY_IN_TRASH`; other bytes, bytes that change while read, other row values, or a record whose hash was dropped when its row changed
+  after the request (not read: nothing can match it) are `LEFT` / **`CHANGED_THEN_TRASHED`**, with the trash's expiry date kept: Free up
+  space may have moved it there after it changed. Never put back by itself (the trash may be the Vault's, and putting it back would undo
+  the Vault), and in none of the put backs (the start's, Put them back by its move, the gone and not-looked ones); said instead: "N photos
+  may have been moved to Trash by Free up space after they changed. Check Trash; they stay there for 30 days." at the shell's start (in
+  the put back's line when there is one: one line at a time), on every Free up page while they are in that trash (with the way to Trash,
+  and no word of deleting there), under a move's result (`MoveResult.changedThenTrashed`, not in "Left alone: already in Trash"), and in a
+  permanent delete's confirm ("1 of these may have been moved here by Free up space after it changed: it has no checked copy."). Recovery
+  watches them as it does the changed ones: taken out is `PUT_BACK`, trashed again is `ALREADY_IN_TRASH` (no longer said), deleted is
+  `GONE`. Nothing known now (photo location access off, the row gone meanwhile) leaves the record as it is, as the window's own check
+  does. Recovery and the gate (`landedEarlier`, `changedThenTrashed`) use the same rule. Earlier or later than that day it is something
+  else's and is not read.
   The other features' requests are one durable time (`InAppTrash`, `no_backup/freeup/trash-requests.json`, no ids, no names): every
-  `MediaActions.trash` (the Vault, JPG to HEIC, every delete) and `OriginalWrites.trashCopies` keep it on the IO thread before their writes
-  or dialog; Free up space's own requests (`MediaActions.trashForFreeUp`, through `freeUpRequests`) do not, so its own second batch never
-  rules out the first's late Allow. The time only goes forward (the later of the clock and the kept one); a damaged file or a write that
-  never finished claims nothing. With no time kept yet (a new install, or an update from a build that kept none, whose Vault may have
-  trashed something an hour ago) the first look keeps now and gives it, so nothing asked before this build ran is ever claimed; if that
-  write fails, nothing is. Why not the dialog's own answer: the launcher drops the result code when no
+  `MediaActions.trash` (the Vault, JPG to HEIC, the library's Move to Trash) and `OriginalWrites.trashCopies` keep it on the IO thread
+  before their writes or dialog (a permanent delete is no Trash request and keeps none); Free up space's own requests
+  (`MediaActions.trashForFreeUp`, through `freeUpRequests`) do not, so its own second batch never rules out the first's late Allow, and
+  nothing else calls them (`FreeUpGuardsTest.everyTrashOfTheAppButFreeUpSpacesOwnKeepsItsTime`). The time only goes forward (the later of
+  the clock and the kept one). Anything unsure keeps now (round 8): a damaged file, or a write that never finished (its temporary file
+  left), is written again at the next look as the later of now and any time still readable in either; a write that fails takes the old
+  file away, so the next look, in this process or after a restart, keeps now instead of an older time; when even that write fails, nothing
+  is claimed. With no time kept yet (a new install, or an update from a build that kept none, whose Vault may have trashed something an
+  hour ago) the first look keeps now and gives it, so nothing asked before this build ran is ever claimed. Why not the dialog's own answer: the launcher drops the result code when no
   `MediaActions` holds it (`latest.value()` in `rememberMediaActions`), and a process killed with the dialog up gets no result at all, so
   a Deny then a kill then the Vault is exactly what a result code misses. **Why the rule (coordinator decision, 31 Dec, the broad byte
   claim of round 6 not accepted):** after a Deny the Vault trashes the very bytes that were checked; filed as ours, one tap of Put them
   back would bring a vaulted photo back to the library in the clear. With the rule, a photo the user did allow, whose copy is checked,
-  can be missing from Freed up (bookkeeping only). **One case is more than bookkeeping, for the coordinator to weigh:** an Allow in the
-  window of a photo that changed after its check, with another in-app Trash request since, is `LEFT` / `ALREADY_IN_TRASH`, not
-  `CHANGED_WHILE_MOVED`, so it is not put back by itself: the changed photo (no checked copy) stays in Trash until the user takes it out
-  or Android empties it after 30 days. Putting it back instead would undo the Vault when the trash was the Vault's. A record whose row
-  changed after its request (`NO_MATCH` / `PHOTO_CHANGED`, in recovery as at the gate) keeps no hash, so nothing after it is ever claimed
-  by bytes. Known limits: another app's trash after a Deny leaves no time here, so the same bytes trashed by it within the window or
-  the day are still taken as ours; a clock set back between our request and another feature's can make that one look older; a phone
-  that cannot read Trash files a late Allow `LEFT`. A re-check writes a fresh record (`sentAt` 0) and a check expires after 24 hours (dropped), so an Allow of
+  can be missing from Freed up (bookkeeping only). The one case that was more than bookkeeping (round 7: an Allow of a photo that changed
+  after its check, with another in-app Trash request since, filed `ALREADY_IN_TRASH` with no word) is `CHANGED_THEN_TRASHED` since round 8:
+  still not put back, but said, and in a delete's note. A record whose row changed after its request (`NO_MATCH` / `PHOTO_CHANGED`, in
+  recovery as at the gate) keeps no hash, so nothing after it is ever claimed by bytes. Known limits: another app's trash after a Deny
+  leaves no time here, so the same bytes trashed by it within the window or the day are still taken as ours; a clock set back between
+  our request and another feature's can make that one look older; a clock set ahead when another feature's request went out keeps that
+  later time, so nothing asked before the clock catches up with it is claimed (it is still read, and said when it changed); a phone that
+  cannot read Trash files a late Allow `LEFT` (with the checked size and modified time) or `CHANGED_THEN_TRASHED` (other row values).
+  **One kept time, not a few** (round 8, owner-level P3 decided): any other in-app Trash request since ours rules out every later claim
+  of that request, also when it went out after the photo was already in Trash, so a real late Allow of unchanged photos then ends
+  `ALREADY_IN_TRASH` (bookkeeping: the photo is in Trash with its checked copy; a changed one is said). Keeping a few recent times and
+  comparing each with the photo's trash time would claim those, but it trusts the clock between another feature's stamp and its own
+  trash: a clock set back during that request's dialog makes its trash of the checked bytes look earlier than its stamp, so it would be
+  claimed, and Put them back would undo the Vault. The one time fails closed there, so it stays. **Unverified assumption** (the
+  rule's ordering): another feature's request stamped before ours whose dialog is answered after ours (its wait ended with the dialog
+  still up, then ours went out) would have its trash taken as ours in the window. It assumes Android shows such dialogs one at a time
+  and in order, and the app's bulk-action lock holds every request behind the one before (it does, up to that request's wait): not
+  measured on a phone. The request's start is its first stamp, not its second: another feature's request between the two rules out
+  its Allow (`FreeUpRecoveryTest.anotherTrashOfTheAppBetweenARequestsFirstStampAndItsSecondRulesOutItsAllow`). A re-check writes a fresh record (`sentAt` 0) and a check expires after 24 hours (dropped), so an Allow of
   a request older than that belongs to no record: that photo in Trash is not Free up space's. A phone whose Trash keeps items
   for another length than 30 days gets no late Allow at all (its trashes fall outside the window): they stay, in Trash or not,
   and are never counted as freed.
@@ -1943,10 +1970,24 @@ destination the refusal page is replaced by the flow; `FreeUpUi.bucket` gives th
   - `FreeUpEngine.move(requests, counted, stop, progress)`: the ids the confirm counted (`FreeUpSummary.verifiedIds`, its new last field);
     fakes of the engine take it. `FreeUpMover` has `counted` (null: no limit) and `otherTrashAt` (by default "just now", so nothing in
     Trash after the late Allow's window is ever claimed); `MoveResult.notCounted` is its new last field; `FreeUpGate.release` takes
-    `otherTrashAt`; `AfterMove.sameBytes` answers `Boolean?` (null: unknown, leave the record).
+    `otherTrashAt`; `AfterMove.sameBytes` answers `Boolean?` (null: unknown, leave the record). Since round 8 it is kept for B and F1 no
+    longer calls it: `AfterMove.inTrash(local, r, row)` reads once and answers `CHECKED_BYTES`, `CHANGED`, `SAME_ROW` or `UNKNOWN`
+    (leave the record).
+  - Round 8, all added, nothing B uses changed: `FreeUpWhy.CHANGED_THEN_TRASHED` (a new value, last: **an exhaustive `when` over
+    `FreeUpWhy` in B's code needs a branch**; the labels are `FreeUpText.CHANGED_THEN_TRASHED`), `FreeUpRecord.isChangedThenTrashed`,
+    and new last fields `MoveResult.changedThenTrashed`, `FreeUpSummary.changedThenTrashed`, `FreeUpTrashNote.changedThenTrashed`,
+    `RecoveryOutcome.changedThenTrashed`, `FreeUpGate.Before.changedThenTrashed`; `FreeUpRules.mayBeOurTrash`; overloads
+    `StartUp.run(filed, offer)` and `FreeUp.recoverAtStart(filed, offer)` beside the one-lambda forms; `FreeUpTrashText.changedThenTrashed`
+    and `atStart`. **Every gate (B's mover too, with or without `otherTrashAt`) now reads**, under the photos' locks, an earlier
+    request's item it finds in Trash within a day of that request and does not claim, and files a changed one `CHANGED_THEN_TRASHED`,
+    not `ALREADY_IN_TRASH` (`mayBeOurTrash` does not look at the other-trash time): a B test that asserts such an item is not read fails
+    once B merges this; `SelectedMover.strays` no longer sees the changed ones, and B's pages should say them as F1's do
+    (`FreeUpSummary.changedThenTrashed`). `InAppTrash.lastAt` keeps its signature; a damaged or half-written file now gives now
+    (written again) instead of `Long.MAX_VALUE` until the next request.
   - A late Allow outside the 10-minute window is claimed only within a day, with no other Trash request of the app since, by its bytes
-    (above). A Move to cloud request that should not rule out F1's late Allow must go through `freeUpRequests` (`trashForFreeUp`), never
-    `MediaActions.trash`, which keeps the time; B's mover gets the rule only if it passes `otherTrashAt = { InAppTrash.lastAt(app) }`
+    (above). A Move to cloud request that should not rule out F1's late Allow must go through `freeUpRequests` (which calls
+    `trashForFreeUp`; since round 8 the guard holds that nothing else calls `trashForFreeUp`, and that nothing under `vault/` or `convert/`
+    takes `freeUpRequests`), never `MediaActions.trash`, which keeps the time; B's mover gets the rule only if it passes `otherTrashAt = { InAppTrash.lastAt(app) }`
     (with the default, its gate files every earlier request's item found in Trash `LEFT`, in the 10-minute window too).
     So `SelectedMover.strays` (`LEFT` / `ALREADY_IN_TRASH` and asked) still sees real late Allows the rule declines: it cannot be narrowed.
   - A read-back cut by Stop or a lost Wi-Fi ends the check `STOPPED` or `DESTINATION_GONE` part way through an item, never
@@ -2099,9 +2140,9 @@ L1 to L3 held round 6's broad byte claim, which round 7 replaced (the two tests 
 Round 7 (31 Dec, from the Opus pass on 55fc0d6e: safe on photo safety, no P1; three P2s and P3s):
 
 - **The narrow late claim** (P2-1): the rule, the kept time of the app's other Trash requests and why not the dialog's result code are in
-  the move's rules above ("A trash outside the window", `FreeUpRules.mayBeLateAllow`). Tests: `FreeUpRecoveryTest.aDenyThenTheVaultTrashingTheSameBytesWithinADayIsNeverClaimedNorRead`,
+  the move's rules above ("A trash outside the window", `FreeUpRules.mayBeLateAllow`). Tests: `FreeUpRecoveryTest.aDenyThenTheVaultTrashingTheSameBytesWithinADayIsNeverClaimed`,
   `aRowOnlyChangeAfterTheRequestDropsTheHashSoNoLaterTrashIsEverClaimed`, `aTrashMoreThanADayAfterTheRequest...`,
-  `aLateAllowWhoseBytesCannotBeReadNowIsLeftAsItIs`, `FreeUpMoverTest.aVaultTrashAfterADenyIsNotTakenAsALateAllowAtTheGateNorRead`,
+  `aLateAllowWhoseBytesCannotBeReadNowIsLeftAsItIs`, `FreeUpMoverTest.aVaultTrashAfterADenyIsNotTakenAsALateAllowAtTheGate`,
   `InAppTrashTest`, `ActionEngineTest.aTrashsMarkRunsOffTheCallingThreadBeforeAnyWriteOrDialog`; the two positive late Allow tests are
   one dialog that stayed up, with no other request since (`otherTrashAt` given), and the two round-6 edits are restored verbatim.
 - **The window too** (from the closing review): the 10-minute window still took a Deny then a Vault trash a minute later as the
@@ -2139,11 +2180,71 @@ Round 7 (31 Dec, from the Opus pass on 55fc0d6e: safe on photo safety, no P1; th
 | Pk P2-3 | the record's level defaults to `WHOLE` again | `FreeUpRulesTest.aRecordThatDoesNotSayHowFarItsCopyWasReadIsNeverValid` |
 | Pl | a level-less or part-less read is a check | `FreeUpCheckerTest.aReadThatDoesNotSayHowFarItWentOrASpotCheck...` |
 | Pm | one more long-read retry | `FreeUpRulesTest.longReadsRunOnlyInTheForegroundAndAreTriedAFewTimesInAllThenSaid` |
-| Pn | recovery's window ignores the other-trash time | `FreeUpRecoveryTest.aVaultTrashSoonAfterADenyIsNotTakenAsTheRequestsAllowNorRead` |
-| Po | the gate's window ignores it | `FreeUpMoverTest.aVaultTrashSoonAfterADenyIsNotTakenAsItsAllowAtTheGateNorRead` |
+| Pn | recovery's window ignores the other-trash time | `FreeUpRecoveryTest.aVaultTrashSoonAfterADenyIsNotTakenAsTheRequestsAllow` |
+| Po | the gate's window ignores it | `FreeUpMoverTest.aVaultTrashSoonAfterADenyIsNotTakenAsItsAllowAtTheGate` |
 | Pp | no kept time reads as 0 | `InAppTrashTest.withNoTimeKeptTheFirstLookKeepsNowSoNothingAskedBeforeIsEverClaimed` |
 
 The defaults removed from `CopyRead.Read`, `BucketRead.Whole` and the `inFull` parameters are held by the compiler, not by a test.
+
+Round 8 (31 Dec, from the Opus pass on f61811f4: SAFE, no P1; one P2, five P3s):
+
+- **A trash of ours not claimed is still read** (P2, owner-level, the reviewer's recommendation taken): an Allow of a photo that changed
+  after its check, with another in-app Trash request since (or a kept time damaged or half-written, the first run after an update, a
+  clock set ahead), ended `ALREADY_IN_TRASH` unread, with "Left alone: 1 was already in Trash or is no longer on this phone." and
+  nothing in a delete's note. Now it is read and filed `CHANGED_THEN_TRASHED` (the rule and the words are in the move's rules above,
+  "Not taken as ours is still read"), never put back. Tests: `FreeUpRecoveryTest.aChangedPhotoAllowedAfterAnotherTrashOfTheAppIsSaidAndNeverPutBack`,
+  `aTimeOfTheAppsOtherTrashNeverKeptDamagedOrHalfWrittenClaimsNothingButAChangedPhotoIsStillSaid` (through the real `InAppTrash.lastAt`),
+  `aPhotoSaidAsMaybeChangedIsWatchedUntilItLeavesThatTrashAndThenNotSaid`, `theStartSaysWhatEachSettleFiledAsMaybeChanged...`,
+  `FreeUpMoverTest.aPhotoThatChangedAndWasAllowedAfterAnotherTrashOfTheAppIsSaidAtTheGateNotLeftAlone`,
+  `FreeUpCountsTest.aPhotoMaybeMovedAfterItChangedIsInTheNoteApartWhileItIsInThatTrash`,
+  `FreeUpPagesTest.photosMaybeMovedAfterTheyChangedAreSaidOnceWithTheWayToTrashAndNoWordOfDeleting`. **Superseded assertions** (they
+  pinned "not even read", which this item reverses; only those lines changed, and the four `...NorRead` names lost that word):
+  `FreeUpRecoveryTest.aTrashLongAfterTheRequestIsSomethingElsesNotALateAllow`, `aDenyThenTheVaultTrashingTheSameBytesWithinADayIsNeverClaimed`,
+  `aVaultTrashSoonAfterADenyIsNotTakenAsTheRequestsAllow`, `FreeUpMoverTest.aVaultTrashSoonAfterADenyIsNotTakenAsItsAllowAtTheGate`,
+  `aVaultTrashAfterADenyIsNotTakenAsALateAllowAtTheGate` (each now asserts the read, and still no claim); and
+  `FreeUpRecoveryTest.aRowOnlyChangeAfterTheRequestDropsTheHash...` ends `CHANGED_THEN_TRASHED`, still unread and never ours.
+- P3 (1) decided: one kept time, documented as a known limit with the reason (above, "One kept time, not a few").
+- P3 (2): the request's start is its first stamp, tested (`FreeUpRecoveryTest.anotherTrashOfTheAppBetweenARequestsFirstStampAndItsSecondRulesOutItsAllow`);
+  the dialogs' ordering is written down as an unverified assumption (above).
+- P3 (3): `FreeUpGuardsTest.everyTrashOfTheAppButFreeUpSpacesOwnKeepsItsTime` now also holds that `trashForFreeUp` is named only where
+  it is defined and in `FreeUp.kt` (app and debug sources), and that nothing under `vault/` or `convert/` takes `freeUpRequests`.
+- P3 (4): the kept time fails closed on a failed write and heals a damaged or half-written file; a clock set ahead is documented
+  (`InAppTrash`, above; `InAppTrashTest.aWriteThatFailsTakesTheOlderTimeAway...`, `aWriteThatNeverFinishedKeepsTheLaterOfNowAndWhatItHeld`,
+  `aDamagedFileOrAWriteThatNeverFinishedClaimsNothing`, whose two values are now the healed time, not `Long.MAX_VALUE`).
+- P3 (5): "a delete" left the kept time's words (`InAppTrash`, `FreeUpRules.noOtherTrashSince`, the guard's comment): a permanent delete is
+  no Trash request and keeps no time.
+
+| Item | Plant | Caught by |
+|---|---|---|
+| Qa P2 | recovery reads an unclaimed trash only when it could be claimed | `FreeUpRecoveryTest.aChangedPhotoAllowedAfterAnotherTrash...` (and 5 more) |
+| Qb P2 | the gate the same | `FreeUpMoverTest.aPhotoThatChangedAndWasAllowedAfterAnotherTrash...AtTheGateNotLeftAlone` |
+| Qc P2 | recovery claims the checked bytes whatever the rule says | `FreeUpRecoveryTest.aDenyThenTheVault...`, `aVaultTrashSoonAfterADeny...` |
+| Qd P2 | the gate the same | `FreeUpMoverTest.aVaultTrashSoonAfterADeny...`, `aVaultTrashAfterADeny...` |
+| Qe P2 | the expiry date not kept (the note's `sameTrash` drops it) | `FreeUpRecoveryTest.aChangedPhotoAllowedAfterAnotherTrash...` |
+| Qf P2 | the gate counts it as already in Trash | `FreeUpMoverTest.aPhotoThatChangedAndWasAllowed...` |
+| Qg P2 | a delete's records leave it out | `FreeUpCountsTest.aPhotoMaybeMovedAfterItChanged...` |
+| Qh P2 | a note with only these is none | `FreeUpCountsTest.aPhotoMaybeMovedAfterItChanged...` |
+| Qi P2 | recovery does not watch them | `FreeUpRecoveryTest.aPhotoSaidAsMaybeChangedIsWatched...` |
+| Qj P2 | the summary does not count them | `FreeUpRecoveryTest.aChangedPhotoAllowed...`, `aPhotoSaidAsMaybeChangedIsWatched...` |
+| Qk P2 | the standing note not shown | `FreeUpPagesTest.photosMaybeMovedAfterTheyChanged...` |
+| Ql P2 | the result counts the move's own twice | `FreeUpPagesTest.photosMaybeMovedAfterTheyChanged...` |
+| Qm P2 | the Trash note says how to delete beside them | `FreeUpPagesTest.photosMaybeMovedAfterTheyChanged...` |
+| Qn P2 | the start does not hand the count on | `FreeUpRecoveryTest.theStartSaysWhatEachSettleFiled...` |
+| Qo P2 | the shell says nothing when there is nothing to put back | `FreeUpGuardsTest.theShellPutsBackAtStart...` |
+| Qp P3 (4) | a failed write leaves the older time | `InAppTrashTest.aWriteThatFailsTakesTheOlderTimeAway...` |
+| Qq P3 (4) | a left temporary file blocks claims for good | `InAppTrashTest.aDamagedFile...`, `aWriteThatNeverFinishedKeeps...` |
+| Qr P3 (4) | the heal forgets a later time it could read | `InAppTrashTest.aWriteThatNeverFinishedKeeps...` |
+| Qs P3 (2) | the request starts at its second stamp (M15) | `FreeUpRecoveryTest.anotherTrashOfTheAppBetweenARequestsFirstStamp...` |
+| Qt P3 (3) | the Vault's import takes the unmarked request (M13) | `FreeUpGuardsTest.everyTrashOfTheAppButFreeUpSpacesOwnKeepsItsTime` |
+| Qu P2 | an unreadable Trash file is always "changed" | `FreeUpMoverTest.anAllowTappedLongAfterAnEarlierRequest...` |
+| Qv P2 | a record with no hash is read anyway | `FreeUpRecoveryTest.aRowOnlyChangeAfterTheRequestDropsTheHash...` |
+| Qw P2 | these join the start's put back | `FreeUpRecoveryTest.aChangedPhotoAllowedAfterAnotherTrash...` |
+| Qx P3 (3) | JPG to HEIC takes the unmarked request | `FreeUpGuardsTest.everyTrashOfTheAppButFreeUpSpacesOwnKeepsItsTime` |
+
+That a record filed so survives the start's compaction and a restart, with its reason and its trash's expiry date, is
+`FreeUpRecoveryTest.aPhotoSaidAsMaybeChangedKeepsItsReasonAndItsTrashAcrossACompactAndARestart`; the bucket's pages,
+`BucketPagesTest.photosMaybeMovedAfterTheyChangedAreSaidOnTheBucketsPagesOnceAndNoDeleteIsInvited`. The start's line comes only from the
+settle that files them: when the shell could not show it then, it does not come back (the pages and a delete's note still say them).
 
 **Seen on the emulator** (stax_test, Android 15, debug build, no network): the harness screens (`bucket-*` scenarios) in 13.2's words; and
 the real engine over the integration harness's bucket (`CloudIntegHarnessActivity --es probe seed --ez freeup true`, which puts 11 photos on

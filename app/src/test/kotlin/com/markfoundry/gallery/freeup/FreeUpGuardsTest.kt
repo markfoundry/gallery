@@ -84,9 +84,10 @@ class FreeUpGuardsTest {
         )
         val bad = sources().flatMap { (rel, text) -> forbidden.filter { it in text }.map { "$rel: $it" } }
         assertEquals("Free up space moves to Trash through MediaActions only, and only reads the drive:", emptyList<String>(), bad)
-        // The only files it removes are its own: the journal, and the marker of a save of the choices once the save is done.
+        // The only files it removes are its own: the journal, the marker of a save of the choices once the save is done, and the kept
+        // time of the app's other Trash requests when a write of it failed (so no older time is read after it).
         val deletes = sources().flatMap { (rel, text) -> Regex("""\b(\w+)\.delete\(""").findAll(text).map { "$rel: ${it.groupValues[1]}" }.toList() }
-        assertEquals(listOf("freeup/FreeUpStore.kt: journal", "freeup/FreeUpStore.kt: saving"), deletes)
+        assertEquals(listOf("freeup/FreeUpStore.kt: journal", "freeup/FreeUpStore.kt: saving", "freeup/InAppTrash.kt: file"), deletes)
     }
 
     @Test
@@ -209,16 +210,18 @@ class FreeUpGuardsTest {
     @Test
     fun theShellPutsBackAtStartWhatChangedWhileMovedAfterSayingWhyOnceAProcess() {
         val actions = source("actions/MediaActions.kt")
-        assertTrue(actions.contains("freeUp.recoverAtStart { n ->"))
+        assertTrue(actions.contains("val offered = freeUp.recoverAtStart(filed = { changedThenTrashed = it }) { n ->"))
         // A shell that is gone (Back, a recreated screen) shows no line and launches nothing: the next shell offers again.
-        assertTrue(Regex("""if \(!startScope\.isActive\) return@recoverAtStart false\s*status\.message\(FreeUpTrashText\.changedAtStart\(n\)\)\s*(//[^\n]*\s*)?freeUp\.putBackAtStart\(startScope, actions\.freeUpRequests\(\)\)\s*true""").containsMatchIn(actions))
+        assertTrue(Regex("""if \(!startScope\.isActive\) return@recoverAtStart false\s*status\.message\(FreeUpTrashText\.atStart\(n, changedThenTrashed\)\)\s*(//[^\n]*\s*)?freeUp\.putBackAtStart\(startScope, actions\.freeUpRequests\(\)\)\s*true""").containsMatchIn(actions))
+        // Photos filed as maybe moved after they changed are said in that line, or alone when there is nothing to put back; never put back.
+        assertTrue(actions.contains("if (offered == 0 && changedThenTrashed > 0 && startScope.isActive) ActionStatus.shared?.message(FreeUpTrashText.atStart(0, changedThenTrashed))"))
         // The delay, the start that always runs and the "did it run" rule are StartUp's and the mover's (FreeUpRecoveryTest,
         // FreeUpMoverTest); the service joins them.
         val wired = source("freeup/FreeUp.kt")
         assertTrue(wired.contains("startUp.launchPutBack(scope, FreeUpLimits.START_LINE_MS, startPutBack(requests))"))
         assertTrue(Regex("""startPutBack\(requests: TrashRequests\): suspend \(\(\) -> Unit\) -> Boolean = \{ sent ->\s*withContext\(Dispatchers\.IO\) \{ restorer\(\)\.putBackChangedAtStart\(requests, sent\)""").containsMatchIn(wired))
         val service = source("freeup/FreeUp.kt")
-        assertTrue(service.contains("startUp.run(offer)"))
+        assertTrue(service.contains("startUp.run(filed, offer)"))
         assertTrue(service.contains("StartUp(settle = { settle(destination().first) }, changedInTrash = { restorer().changedInTrash().size })"))
         // Taking out of Trash needs no drive: with the destination forgotten it still works.
         val recover = service.substring(service.indexOf("override suspend fun recover("))
@@ -308,8 +311,9 @@ class FreeUpGuardsTest {
 
     @Test
     fun everyTrashOfTheAppButFreeUpSpacesOwnKeepsItsTime() {
-        // Text only (the requests need Android): the Vault, JPG to HEIC and every delete go through MediaActions.trash, which keeps
-        // the time; Free up space's own requests do not, or its late Allow could never be its own.
+        // Text only (the requests need Android): the Vault, JPG to HEIC and the library's Move to Trash go through MediaActions.trash,
+        // which keeps the time (a permanent delete is no Trash request and keeps none); Free up space's own requests do not, or its
+        // late Allow could never be its own.
         val actions = source("actions/MediaActions.kt")
         assertTrue(actions.contains("fun trash(items: List<MediaItem>): Job? = engine.run(BulkKind.TRASH, items, marking = { InAppTrash.sent(app) })"))
         assertTrue(actions.contains("internal fun trashForFreeUp(items: List<MediaItem>): Job? = engine.run(BulkKind.TRASH, items)\n"))
@@ -318,6 +322,18 @@ class FreeUpGuardsTest {
         // No other way into Trash: the engine's runs and the one direct write of the app's own copies.
         val all = SourceScan.files().map { (rel, f) -> rel to SourceScan.code(f) }
         assertEquals(listOf("actions/MediaActions.kt"), all.filter { (_, t) -> t.contains("BulkKind.TRASH, items") }.map { it.first })
+        // The unmarked request is Free up space's alone, in the app and its debug build: the Vault's import or JPG to HEIC switched to it
+        // would trash with no time kept, and a Deny then that trash would be taken as Free up space's Allow.
+        val debugRoot = File("src/debug/kotlin")
+        check(debugRoot.isDirectory) { "run from the app module: ${debugRoot.absolutePath}" }
+        val debug = debugRoot.walkTopDown().filter { it.isFile && it.extension == "kt" }.map { it.relativeTo(debugRoot).invariantSeparatorsPath to SourceScan.code(it) }.toList()
+        val unmarked = Regex("""\btrashForFreeUp\b""")
+        assertEquals(
+            listOf("actions/MediaActions.kt" to 1, "freeup/FreeUp.kt" to 1),
+            (all + debug).map { (rel, t) -> rel to unmarked.findAll(t).count() }.filter { it.second > 0 },
+        )
+        // Nor through Free up space's requests: the Vault and the converters never take them.
+        assertEquals(emptyList<String>(), all.filter { (rel, t) -> (rel.startsWith("vault/") || rel.startsWith("convert/")) && t.contains("freeUpRequests") }.map { it.first })
         assertEquals(setOf("actions/MediaActions.kt", "actions/OriginalWrites.kt"), all.filter { (_, t) -> t.contains("IS_TRASHED, 1") || t.contains("createTrashRequest(") || t.contains("IS_TRASHED, if") || t.contains("MediaColumns.IS_TRASHED, trashed") }.map { it.first }.toSet())
     }
 

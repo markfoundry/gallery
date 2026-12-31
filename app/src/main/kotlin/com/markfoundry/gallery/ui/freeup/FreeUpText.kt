@@ -670,7 +670,11 @@ object FreeUpText {
         FreeUpWhy.CHANGED_WHILE_MOVED -> "Changed while it was moved"
         FreeUpWhy.TAKEN_BACK -> "Put back"
         FreeUpWhy.NO_CHECKSUM -> BucketText.NO_CHECKSUM
+        FreeUpWhy.CHANGED_THEN_TRASHED -> CHANGED_THEN_TRASHED
     }
+
+    /** The label of [FreeUpWhy.CHANGED_THEN_TRASHED], a drive's and a bucket's. */
+    const val CHANGED_THEN_TRASHED = "Changed, then moved to Trash"
 
     // ---- Freed up (screen 6) ----
 

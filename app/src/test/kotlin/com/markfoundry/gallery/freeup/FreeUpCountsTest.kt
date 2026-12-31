@@ -390,6 +390,31 @@ class FreeUpCountsTest {
         LocalRow(r.mediaId, size, r.modifiedMs / 1000, 7, trashed = true, expiresSec = r.expiresSec + laterMs / 1000, volume = "external_primary")
 
     @Test
+    fun aPhotoMaybeMovedAfterItChangedIsInTheNoteApartWhileItIsInThatTrash() {
+        val records = listOf(
+            rec(1, FreeUpState.IN_TRASH, expires = 2_000_000),
+            rec(2, FreeUpState.LEFT, FreeUpWhy.CHANGED_THEN_TRASHED, expires = 2_000_000),
+            rec(3, FreeUpState.LEFT, FreeUpWhy.CHANGED_THEN_TRASHED, expires = 2_000_000),
+        )
+        assertEquals(listOf(1L, 2L, 3L), FreeUpCounts.atDelete(records, listOf(1L, 2L, 3L)).map { it.mediaId })
+        val utc = TimeZone.getTimeZone("UTC")
+        // 3 was taken out and trashed again since: no longer what Free up space found.
+        val rows: Map<Long, LocalRow?> = records.associate { it.mediaId to trashedRow(it, laterMs = if (it.mediaId == 3L) 60_000 else 0) }
+        val alone = FreeUpCounts.trashNote(records, listOf(2L, 3L), dest, rows = rows)!!
+        assertEquals(0 to 1, alone.count to alone.changedThenTrashed)
+        assertTrue(DeleteNote.ask(DeleteNote(alone), setting = false))
+        assertEquals(
+            "1 of these may have been moved here by Free up space after it changed: it has no checked copy.",
+            FreeUpTrashText.confirmLine(alone, Locale.UK, utc),
+        )
+        assertEquals("It may have been moved here by Free up space after it changed: it has no checked copy.", FreeUpTrashText.confirmLine(alone, Locale.UK, utc, ofOne = true))
+        assertNull(FreeUpCounts.trashNote(records, listOf(3L), dest, rows = rows))
+        val both = FreeUpCounts.trashNote(records, listOf(1L, 2L), dest, rows = rows)!!
+        assertEquals(1 to 1, both.count to both.changedThenTrashed)
+        assertTrue(FreeUpTrashText.confirmLine(both, Locale.UK, utc).endsWith(" 1 of these may have been moved here by Free up space after it changed: it has no checked copy."))
+    }
+
+    @Test
     fun theNoteVouchesOnlyForRowsStillAsFreeUpSpaceLeftThem() {
         val records = listOf(
             rec(1, FreeUpState.IN_TRASH, expires = 2_000_000),

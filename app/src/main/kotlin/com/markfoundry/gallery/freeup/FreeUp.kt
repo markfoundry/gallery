@@ -352,10 +352,14 @@ internal class FreeUpService(private val app: Context) : FreeUpEngine {
 
     /**
      * At the shell's start (design 3.3): settles what a kill left and, once a process, how many photos that changed while they were
-     * moved are still in Trash, for the shell to say why and then put them back ([putBackChanged]) before Android's dialog. No
-     * request goes out from here. See [StartUp].
+     * moved are still in Trash, for the shell to say why and then put them back ([putBackChanged]) before Android's dialog; [filed]
+     * gets those the settle filed as maybe moved after they changed, which are only said. No request goes out from here. See [StartUp].
      */
-    suspend fun recoverAtStart(offer: (Int) -> Boolean): Int = withContext(Dispatchers.IO) { startUp.run(offer).also { store.compact() } }
+    suspend fun recoverAtStart(filed: (Int) -> Unit, offer: (Int) -> Boolean): Int =
+        withContext(Dispatchers.IO) { startUp.run(filed, offer).also { store.compact() } }
+
+    /** [recoverAtStart] with no word of the photos filed as maybe moved after they changed. */
+    suspend fun recoverAtStart(offer: (Int) -> Boolean): Int = recoverAtStart(filed = {}, offer = offer)
 
     private val startUp = StartUp(settle = { settle(destination().first) }, changedInTrash = { restorer().changedInTrash().size })
 

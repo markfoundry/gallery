@@ -643,7 +643,7 @@ class FreeUpMoverTest {
     }
 
     @Test
-    fun aVaultTrashSoonAfterADenyIsNotTakenAsItsAllowAtTheGateNorRead() {
+    fun aVaultTrashSoonAfterADenyIsNotTakenAsItsAllowAtTheGate() {
         checked(1L..2L)
         store.put(store.get(dest.target, 1)!!.copy(batch = "m0/0", sentAt = clock.t - 3 * 60_000)) // declined three minutes ago
         lib.trash(1) // the Vault's request a minute later, inside the late Allow's window
@@ -651,11 +651,11 @@ class FreeUpMoverTest {
         assertEquals(listOf(listOf(2L)), requests.trashCalls)
         assertEquals(FreeUpState.LEFT to FreeUpWhy.ALREADY_IN_TRASH, store.get(dest.target, 1)!!.let { it.state to it.why })
         assertEquals(0, r.landedEarlier)
-        assertTrue(lib.opens.none { it.first == 1L && it.second })
+        assertTrue(lib.opens.any { it.first == 1L && it.second }) // read in Trash only to tell a changed one: the checked bytes, not ours
     }
 
     @Test
-    fun aVaultTrashAfterADenyIsNotTakenAsALateAllowAtTheGateNorRead() {
+    fun aVaultTrashAfterADenyIsNotTakenAsALateAllowAtTheGate() {
         checked(1L..2L)
         store.put(store.get(dest.target, 1)!!.copy(batch = "m0/0", sentAt = clock.t - 3_600_000)) // declined an hour ago
         lib.trash(1) // the Vault's request, half an hour ago, trashed the very bytes that were checked
@@ -663,7 +663,28 @@ class FreeUpMoverTest {
         assertEquals(listOf(listOf(2L)), requests.trashCalls)
         assertEquals(FreeUpState.LEFT to FreeUpWhy.ALREADY_IN_TRASH, store.get(dest.target, 1)!!.let { it.state to it.why })
         assertEquals(0, r.landedEarlier)
-        assertTrue(lib.opens.none { it.first == 1L && it.second })
+        assertTrue(lib.opens.any { it.first == 1L && it.second }) // read in Trash only to tell a changed one: the checked bytes, not ours
+    }
+
+    @Test
+    fun aPhotoThatChangedAndWasAllowedAfterAnotherTrashOfTheAppIsSaidAtTheGateNotLeftAlone() {
+        checked(1L..3L)
+        val sent = clock.t - 5 * 60_000
+        // Its dialog stayed up past the wait; edited in another app, the Vault's request out, then Allow.
+        for (id in 1L..2L) store.put(store.get(dest.target, id)!!.copy(batch = "m0/0", sentAt = sent, firstSentAt = sent))
+        lib.edit(1, sameSecond = false)
+        lib.trash(1)
+        lib.trash(2) // the same request's other photo, allowed as checked
+        val r = move(otherTrashAt = { clock.t - 3 * 60_000 })
+        assertEquals(listOf(listOf(3L)), requests.trashCalls)
+        assertEquals(FreeUpState.LEFT to FreeUpWhy.CHANGED_THEN_TRASHED, store.get(dest.target, 1)!!.let { it.state to it.why })
+        assertEquals(lib.entries.getValue(1).row.expiresSec, store.get(dest.target, 1)!!.expiresSec)
+        assertEquals(FreeUpState.LEFT to FreeUpWhy.ALREADY_IN_TRASH, store.get(dest.target, 2)!!.let { it.state to it.why })
+        assertEquals(1 to 1, r.changedThenTrashed to r.alreadyInTrash) // not in "Left alone: already in Trash"
+        assertEquals(0, r.landedEarlier + r.putBack + r.changed)
+        // Never put back: the trash may be the Vault's.
+        assertTrue(requests.restoreCalls.isEmpty())
+        assertEquals(true, lib.trashed(1))
     }
 
     @Test

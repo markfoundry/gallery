@@ -73,6 +73,13 @@ object FreeUpTrashText {
                 else -> "${nf.format(note.changed)} of these ${if (note.changed == 1) "was" else "were"} moved here by Free up space after ${if (note.changed == 1) "it" else "they"} changed: ${if (note.changed == 1) "it has" else "they have"} no checked copy."
             }
         }
+        val maybe = note.changedThenTrashed
+        if (maybe > 0) {
+            parts += when {
+                ofOne -> "It may have been moved here by Free up space after it changed: it has no checked copy."
+                else -> "${nf.format(maybe)} of these may have been moved here by Free up space after ${if (maybe == 1) "it" else "they"} changed: ${if (maybe == 1) "it has" else "they have"} no checked copy."
+            }
+        }
         return parts.joinToString(" ")
     }
 
@@ -183,6 +190,24 @@ object FreeUpTrashText {
     fun changedAtStart(n: Int, locale: Locale = Locale.getDefault()): String =
         if (n == 1) "A photo changed while Free up space moved it to Trash. It has no checked copy, so it is being put back."
         else "${NumberFormat.getIntegerInstance(locale).format(n)} photos changed while Free up space moved them to Trash. They have no checked copy, so they are being put back."
+
+    /**
+     * Photos Free up space may have moved to Trash after they changed ([FreeUpWhy.CHANGED_THEN_TRASHED]): never put back by itself (the
+     * trash may be the Vault's), so the owner is told where they are and for how long. The shell at start and the Free up pages.
+     */
+    fun changedThenTrashed(n: Int, locale: Locale = Locale.getDefault()): String =
+        if (n == 1) "1 photo may have been moved to Trash by Free up space after it changed. Check Trash; it stays there for 30 days."
+        else "${NumberFormat.getIntegerInstance(locale).format(n)} photos may have been moved to Trash by Free up space after they changed. Check Trash; they stay there for 30 days."
+
+    /**
+     * The shell's one line at start (a second one would take the first's place): [changed] being put back ([changedAtStart]), then
+     * [changedThenTrashed]'s; each only when it is not 0.
+     */
+    fun atStart(changed: Int, changedThenTrashed: Int, locale: Locale = Locale.getDefault()): String =
+        listOfNotNull(
+            changedAtStart(changed, locale).takeIf { changed > 0 },
+            changedThenTrashed(changedThenTrashed, locale).takeIf { changedThenTrashed > 0 },
+        ).joinToString(" ")
 }
 
 /**
