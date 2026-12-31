@@ -1390,6 +1390,84 @@ class RemovalsTest {
         assertEquals(setOf("o/${ids[0]}"), w.removedPlaces())
     }
 
+    // ------------------------------------------------------------------------------------------------ a run that does not look for items to erase
+
+    // A host looks for items to erase at most once a day, and never before a cloud held a delete: most runs that apply a request are run(purge = false).
+    // What such a run stored is settled against the list read again after it, as in any other run.
+
+    @Test
+    fun theFirstDeleteEverIsSettledByARunThatDoesNotPurge() {
+        val w = World()
+        val ids = w.backup(2)
+        w.pass(HOUR)
+        assertTrue(w.removals().request(ids.take(1), RemovalMode.Delete(30)) is Asked.Queued)
+        val run = w.removals().run(purge = false)
+        assertEquals(RemovalEnd.DONE, run.end)
+        assertEquals("it is deleted and held, and said so", 1, run.marked)
+        assertEquals("nobody put it back", 0, run.putBackElsewhere)
+        assertEquals(0, run.waiting)
+        assertTrue(w.view().of(ids[0]).deleted)
+        assertEquals("the phone's file is never sent again", setOf("o/${ids[0]}"), w.removedPlaces())
+        assertEquals("a restore that waits for it is told", listOf(ids[0]), w.deleted)
+        assertEquals("held: its saved copies stay", emptyList<String>(), w.gone)
+        assertEquals(emptyList<RemovalRow>(), w.removals().pending())
+    }
+
+    @Test
+    fun aDeleteWithinADayOfALookIsSettledByARunThatDoesNotPurge() {
+        val w = World()
+        val ids = w.backup(3)
+        w.pass(HOUR)
+        // The cloud holds deletes already, and was looked at for items to erase a moment ago.
+        w.delete(ids.take(1))
+        w.deleted.clear()
+        w.pass(HOUR)
+        assertTrue(w.removals().request(listOf(ids[1]), RemovalMode.Delete(30)) is Asked.Queued)
+        val run = w.removals().run(purge = false)
+        assertEquals(RemovalEnd.DONE, run.end)
+        assertEquals(1, run.marked)
+        assertEquals(0, run.putBackElsewhere)
+        assertEquals(setOf("o/${ids[0]}", "o/${ids[1]}"), w.removedPlaces())
+        assertEquals(listOf(ids[1]), w.deleted)
+        assertEquals(w.winner(ids[1]).atMs, w.ledger.removed(w.rig.targetId).values.single { it.destPath == "o/${ids[1]}" }.atMs)
+        assertEquals(emptyList<RemovalRow>(), w.removals().pending())
+    }
+
+    @Test
+    fun anEraseNowWithinADayOfALookIsSettledByItsOwnTombstone() {
+        val w = World()
+        val ids = w.backup(2)
+        w.pass(HOUR)
+        w.delete(ids.take(1))
+        val seen = w.winner(ids[0])
+        w.deleted.clear()
+        w.pass(HOUR)
+        assertTrue(w.removals().request(ids.take(1), RemovalMode.EraseNow, mapOf(ids[0] to seen)) is Asked.Queued)
+        val run = w.removals().run(purge = false)
+        assertEquals(RemovalEnd.DONE, run.end)
+        assertEquals(1, run.marked)
+        val now = w.winner(ids[0])
+        assertTrue("its own line won", now.atMs > seen.atMs && now.purgeAfterMs == now.atMs)
+        assertEquals(listOf(ids[0]), w.deleted)
+        assertEquals("its time has come: it is said to be going, and its saved copies go", listOf(ids[0]), w.gone)
+        assertTrue("nothing is erased by this run", w.both(ids[0]))
+    }
+
+    @Test
+    fun aPutBackIsSettledByARunThatDoesNotPurge() {
+        val w = World()
+        val ids = w.backup(1)
+        w.pass(HOUR)
+        w.delete(ids)
+        w.pass(HOUR)
+        assertTrue(w.removals().request(ids, RemovalMode.PutBack, mapOf(ids[0] to w.winner(ids[0]))) is Asked.Queued)
+        val run = w.removals().run(purge = false)
+        assertEquals(RemovalEnd.DONE, run.end)
+        assertEquals(1, run.putBack)
+        assertFalse(w.view().of(ids[0]).deleted)
+        assertEquals("the phone's file counts as backed up again", emptySet<String>(), w.removedPlaces())
+    }
+
     private class Marker(val version: Int, val raisedMs: Long?)
 
     private companion object {
