@@ -16,7 +16,9 @@ class KeepGoingTest {
     @Test
     fun nothingInTheWaySaysSo() {
         assertEquals(emptyList<Blocker>(), KeepGoing.blockers(fine))
-        assertEquals("None of the settings this app can read is holding backups back.", KeepGoing.summary(emptyList()))
+        // Then the page shows no group at all: a card that says "nothing is wrong" is one more thing to read.
+        val card = File("src/main/kotlin/com/markfoundry/gallery/ui/backup/KeepGoingCard.kt").readText()
+        assertTrue(card.substringAfter("val blockers = KeepGoing.blockers(phone)").trimStart().startsWith("if (blockers.isEmpty()) return"))
     }
 
     @Test
@@ -27,8 +29,6 @@ class KeepGoingTest {
         assertEquals(listOf(Blocker.MOBILE_DATA), KeepGoing.blockers(fine.copy(mobileDataOnly = true)))
         val all = KeepGoing.blockers(Phone(batterySaver = true, unrestricted = false, notifications = false, mobileDataOnly = true, samsung = true))
         assertEquals("what stops a run now comes first", listOf(Blocker.BATTERY_SAVER, Blocker.MOBILE_DATA, Blocker.NOT_UNRESTRICTED, Blocker.NOTIFICATIONS_OFF), all)
-        assertEquals("4 things on this phone can hold a backup back.", KeepGoing.summary(all))
-        assertEquals("1 thing on this phone can hold a backup back.", KeepGoing.summary(listOf(Blocker.MOBILE_DATA)))
     }
 
     @Test

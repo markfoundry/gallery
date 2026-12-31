@@ -20,7 +20,10 @@ object BackupText {
 
     fun files(n: Int, locale: Locale = Locale.getDefault()): String = if (n == 1) "1 file" else "${SizeFormat.count(n, locale)} files"
 
-    /** "Not backed up yet: 214", or "Everything is backed up". */
-    fun notBackedUp(n: Int, locale: Locale = Locale.getDefault()): String =
-        if (n <= 0) "Everything is backed up" else "Not backed up yet: ${SizeFormat.count(n, locale)}"
+    /** "214 items to back up", "1 item to back up", or "Everything is backed up". */
+    fun notBackedUp(n: Int, locale: Locale = Locale.getDefault()): String = when {
+        n <= 0 -> "Everything is backed up"
+        n == 1 -> "1 item to back up"
+        else -> "${SizeFormat.count(n, locale)} items to back up"
+    }
 }

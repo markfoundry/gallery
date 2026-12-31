@@ -62,7 +62,7 @@ class BackupStatusTest {
         val o = BackupStatus.overview(configured, camera, ledger, null, isOnDrive = { it.key !in gone })
         assertEquals(1, o.pending)
         assertEquals(1_000L, o.pendingBytes)
-        assertEquals("Not backed up yet: 1", com.markfoundry.gallery.domain.BackupText.notBackedUp(o.pending, Locale.US))
+        assertEquals("1 item to back up", com.markfoundry.gallery.domain.BackupText.notBackedUp(o.pending, Locale.US))
     }
 
     @Test

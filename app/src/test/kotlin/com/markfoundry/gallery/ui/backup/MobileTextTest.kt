@@ -146,7 +146,7 @@ class MobileTextTest {
         assertTrue(off.indexOf("CloudAuto.ensure(context)") < off.indexOf("BackupScheduler.cancelMobile(context)"))
         assertFalse(off.contains("mobileAsk"))
         assertTrue(row.contains("val usable = MobileText.enabled(cloud.autoBackup, cloud.mobileAllowed)") && row.contains("enabled = usable,"))
-        assertTrue(row.contains("RowContent(title = MobileText.TITLE, supporting = MobileText.summary(cloud.autoBackup, cloud.mobileAllowed, cloud.mobileLimitBytes), enabled = usable)"))
+        assertTrue(row.contains("RowContent(title = MobileText.TITLE, supporting = MobileText.rowLine(cloud.autoBackup, cloud.mobileAllowed, cloud.mobileLimitBytes), enabled = usable)"))
         assertTrue(row.contains("semantics = { toggleableState = ToggleableState(cloud.mobileAllowed) }"))
         assertTrue(row.contains("Modifier.testTag(\"backup-mobile-data-switch\")"))
     }
@@ -181,9 +181,16 @@ class MobileTextTest {
         assertTrue(page.contains("MobileText.line(mobileOn && !work.running, mobileLink, overview?.mobileNew ?: 0, overview?.mobileWaiting ?: 0, MobileData.spent(watch, MobileData.dayOf(System.currentTimeMillis())), cloud.mobileLimitBytes)"))
         assertTrue(page.contains("value = if (mobileOn) withContext(Dispatchers.IO) { MobileRun.link(context) } else null"))
         assertTrue(page.contains("MobileText.queuedLine(work.queuedMobile, retryAt, startsAt, nowMs) ?: BackupPageText.cloudQueuedLine(retryAt, startsAt, nowMs, BackupScheduler.needsCharger(work.queuedAuto, cloud.chargingOnly))"))
-        assertTrue(page.contains("supporting = MobileText.chargingSummary(mobileOn)"))
+        // The charger rule's whole sentence, and the switch's, are in the page's sheet; the rows say one line each.
+        val sheet = BackupPageText.how(chosen = true, isCloud = true, autoOn = true, mobileOn = true, mobileAllowed = true, mobileLimitBytes = 0, makerSteps = null, locale = uk)
+        assertTrue(sheet.any { MobileText.chargingSummary(true) in it.second })
+        assertTrue(sheet.any { it.second == MobileText.summary(true, true, 0, uk) })
+        assertTrue(page.contains("BackupPageText.how(config.hasDestination, isCloud, cloud.autoBackup, mobileOn, cloud.mobileAllowed, cloud.mobileLimitBytes, keepGoing?.let(KeepGoing::makerSteps))"))
+        assertEquals("On, up to 300 MB a day. Never while roaming.", MobileText.rowLine(autoOn = true, allowed = true, limitBytes = 0, locale = uk))
+        assertEquals(MobileText.OFF, MobileText.rowLine(true, false, 0, uk))
+        assertEquals(MobileText.NEEDS_AUTO, MobileText.rowLine(false, true, 0, uk))
         assertTrue(page.contains("MobileText.privacyLead(mobileOn) +"))
-        assertEquals(2, Regex("""MobileText\.destination\(BackupPageText\.cloudDestination\(hasKey, cloud\.allowed, cloud\.chargingOnly\)""").findAll(page).count())
+        assertEquals("under the cloud's own row: the top card says the state", 1, Regex("""MobileText\.destination\(BackupPageText\.cloudDestination\(hasKey, cloud\.allowed, cloud\.chargingOnly\)""").findAll(page).count())
         assertTrue("the card is told by the page, which has the stores open", page.contains("val keepGoing = keepGoingRead?.copy(mobileAllowed = mobileOn)"))
         assertTrue("the count is taken again when the switch or the limit changes", page.contains("produceState<BackupOverview?>(null, items, config, work.active, cloud.mobileAllowed, cloud.mobileLimitBytes)"))
     }

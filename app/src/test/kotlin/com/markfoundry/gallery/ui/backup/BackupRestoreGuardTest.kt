@@ -40,7 +40,7 @@ class BackupRestoreGuardTest {
     fun bothBackUpNowButtonsAreOffWhileARestoreGoes() {
         val card = source("BackupEntry.kt").substringAfter("private fun StatusCard(").substringBefore("\n}\n")
         val buttons = card.lines().filter { it.contains("Button(onClick = onBackUp") }
-        assertEquals("the retry's and the main one", 2, buttons.size)
+        assertEquals("the retry's, and the main one in its two weights", 3, buttons.size)
         for (b in buttons) assertTrue(b.trim(), b.contains("restoring"))
         assertTrue("and the page says why", card.contains("if (restoring) RestoringLine()") && card.contains("if (retryLine != null && restoring) RestoringLine()"))
     }
