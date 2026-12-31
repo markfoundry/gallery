@@ -43,6 +43,22 @@ class MovedRecordsTest {
         assertEquals(1, MovedRecords.of(listOf(record(1, FreeUpState.FREED)), bucket, now).size)
     }
 
+    /** The key is not on this phone, or the consent is off: the moved photos are not shown, and that is said, never read as "none moved". */
+    @Test
+    fun whenTheBucketCannotBeReadTheMovedPhotosAreCountedNotForgotten() {
+        val all = listOf(record(1, FreeUpState.FREED), record(2, FreeUpState.IN_TRASH, stamp = "stamp-0"), record(3, FreeUpState.VERIFIED), record(4, FreeUpState.FREED, target = "saf:tree", dest = "Backup/IMG_4.jpg"))
+        var asked = 0
+        val refused = MovedRecords.read(all, null, now) { _, _ -> asked++; emptyMap() }
+        assertEquals("of any recovery code: none of them can be opened now", 2, refused.unshown)
+        assertTrue(refused.items.isEmpty())
+        assertEquals("the ledger is not read for photos that are not shown", 0, asked)
+        val ok = MovedRecords.read(all, bucket, now) { _, _ -> asked++; emptyMap() }
+        assertEquals(listOf(gridId(1)), ok.items.map { it.objectId })
+        assertEquals(0, ok.unshown)
+        assertEquals(1, asked)
+        assertEquals("nothing moved: nothing to say", MovedRead.NONE, MovedRecords.read(listOf(record(3, FreeUpState.VERIFIED)), null, now) { _, _ -> emptyMap() })
+    }
+
     @Test
     fun onlyWhatThisPhoneMovedToTheBucketInUseIsATile() {
         val all = FreeUpState.entries.mapIndexed { i, state -> record(i + 1, state) }

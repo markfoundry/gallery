@@ -20,7 +20,8 @@ class DuplicateTilesTest {
         "Pictures/Copies/IMG_1 (1).jpg#55" to BackupRecord("Pictures/Copies/IMG_1 (1).jpg#55", 1_000, 0, "o/" + gridId(1), 0),
         "DCIM/Camera/IMG_2.jpg" to BackupRecord("DCIM/Camera/IMG_2.jpg", 2_000, 0, "o/" + gridId(2), 0),
     )
-    private val twin = phoneFile(1, id = 55, folder = "Pictures/Copies/").copy(name = "IMG_1 (1).jpg")
+    // Its date is not the camera's (a copy made by a file manager): only the ledger's row says it is the object's bytes.
+    private val twin = phoneFile(1, id = 55, folder = "Pictures/Copies/").copy(name = "IMG_1 (1).jpg", takenMs = T0 + 7)
 
     @Test
     fun whileAnotherFileOfTheSameObjectIsOnThePhoneThereIsNoCloudTileAndWhenTheLastGoesThereIs() {
@@ -38,11 +39,11 @@ class DuplicateTilesTest {
         assertEquals(listOf(gridId(1), gridId(2)), ids(MovedTiles.of(freed, listOf(twin.copy(sizeBytes = 999)), copies = copies)))
     }
 
-    /** A photo that came back by another way (copied over a cable, saved again) is the phone's once a backup filed it under its object. */
+    /** A photo that came back by another way with its camera date lost is the phone's once a backup filed it under its object. */
     @Test
-    fun aFreedPhotoThatCameBackUnderAnotherNameIsNotShownTwiceOnceTheLedgerFilesIt() {
+    fun aFreedPhotoThatCameBackUnderAnotherNameAndDateIsNotShownTwiceOnceTheLedgerFilesIt() {
         val freed = listOf(moved(1))
-        val back = phoneFile(1, id = 300, folder = "Download/").copy(name = "holiday.jpg")
+        val back = phoneFile(1, id = 300, folder = "Download/").copy(name = "holiday.jpg", takenMs = T0 + 5)
         assertEquals("not known yet: no backup has looked at it", 1, MovedTiles.of(freed, listOf(back)).items.size)
         val after = rows + ("Download/holiday.jpg" to BackupRecord("Download/holiday.jpg", 1_000, 0, "o/" + gridId(1), 0))
         assertEquals(0, MovedTiles.of(freed, listOf(back), copies = MovedRecords.copies(freed, after)).items.size)

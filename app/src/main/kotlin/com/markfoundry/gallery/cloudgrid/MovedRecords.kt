@@ -11,7 +11,13 @@ import com.markfoundry.sealedbucket.domain.BackupRecord
  * What the grid reads of the moved photos in one go: the records that are tiles, and the files the ledger says a restore made of them.
  * [read] is false when the records could not be read (or were not yet): no tile then says nothing about what was moved.
  */
-data class MovedRead(val items: List<MovedItem> = emptyList(), val copies: Map<String, List<PhoneCopy>> = emptyMap(), val read: Boolean = true) {
+data class MovedRead(
+    val items: List<MovedItem> = emptyList(),
+    val copies: Map<String, List<PhoneCopy>> = emptyMap(),
+    val read: Boolean = true,
+    /** Photos this phone moved to a bucket that cannot be read now (its key is not on the phone, the consent is off): said in one line, never as "none moved". */
+    val unshown: Int = 0,
+) {
     companion object {
         val NONE = MovedRead()
 
@@ -52,6 +58,19 @@ object MovedRecords {
                 lost = FreeUpMover.isGoneBatch(r.batch),
             )
         }
+    }
+
+    /**
+     * One read for the grid: [all] the store's records, the backup's bucket now ([place]; null when it is refused or the backup is not to
+     * a bucket) and the ledger's files for what is shown ([copiesOf]). With no place the moved photos cannot be shown, and their number
+     * is kept ([MovedRead.unshown]) so the grid can say so instead of looking as if nothing had been moved.
+     */
+    fun read(all: List<FreeUpRecord>, place: FreeUpDestination?, nowSec: Long, copiesOf: (FreeUpDestination, List<MovedItem>) -> Map<String, List<PhoneCopy>>): MovedRead {
+        val ours = all.filter { isMoved(it) && it.destPath.startsWith(OBJECTS) }
+        if (ours.isEmpty()) return MovedRead.NONE
+        if (place == null || !place.isBucket) return MovedRead(unshown = ours.size)
+        val moved = of(ours, place, nowSec)
+        return if (moved.isEmpty()) MovedRead.NONE else MovedRead(moved, copiesOf(place, moved))
     }
 
     /** Of the ledger's rows ([rows], by key), the files filed under the objects of [moved]: what a restore of a moved photo wrote. */

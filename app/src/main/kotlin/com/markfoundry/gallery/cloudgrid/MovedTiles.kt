@@ -129,9 +129,12 @@ class MovedTiles private constructor(
             val onPhone = HashMap<Long, MediaItem>(local.size * 2)
             // Every file of the library by its folder, name and size.
             val files = HashSet<String>(local.size * 2)
+            // And by its size and the moment it was taken: the same bytes under another name or in another folder.
+            val shots = HashSet<Long>(local.size * 2)
             for (item in local) {
                 onPhone[item.id] = item
                 files += fileOf(item.relativePath + item.name, item.sizeBytes)
+                if (item.takenMs > 0 && item.dateSource == DateSource.TAKEN) shots += shotOf(item.sizeBytes, item.takenMs)
             }
             // Of one file (its folder, name and date) moved more than once, only the last move is the photo; the ones before are older versions.
             val last = HashMap<String, MovedItem>()
@@ -150,6 +153,9 @@ class MovedTiles private constructor(
                 if (back != null && back.relativePath == r.folder && back.name == r.name) continue
                 // By folder, name and size, not by the modified time (a file a restore wrote has its own): another photo of that folder,
                 // name and exact size hides the tile too, which errs towards the phone's file being shown once.
+                // A photo that came back by another way (saved from a chat, copied to Download) under another name: the same size and the
+                // same moment taken. It errs the same way: another photo of that exact size taken in that very millisecond hides the tile.
+                if (r.takenMs > 0 && shotOf(r.sizeBytes, r.takenMs) in shots) continue
                 if (fileOf(r.folder + r.name, r.sizeBytes) in files || copies[r.objectId]?.any { fileOf(it.path, it.sizeBytes) in files } == true) continue
                 if (last[lineOf(r)]?.objectId != r.objectId || !objects.add(r.objectId)) continue
                 var tile = base
@@ -170,6 +176,8 @@ class MovedTiles private constructor(
         }
 
         private fun fileOf(path: String, sizeBytes: Long): String = "$path\u0000$sizeBytes"
+
+        private fun shotOf(sizeBytes: Long, takenMs: Long): Long = sizeBytes * 1_000_003L xor takenMs
 
         private fun lineOf(r: MovedItem): String = "${r.folder}\u0000${r.name}\u0000${r.takenMs}"
 

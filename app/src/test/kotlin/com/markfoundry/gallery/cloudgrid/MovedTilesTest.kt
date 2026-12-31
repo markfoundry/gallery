@@ -99,13 +99,26 @@ class MovedTilesTest {
         val record = moved(1, media = 11)
         assertEquals("the same folder, name and size under another id: it is on the phone", emptyList<String>(), ids(MovedTiles.of(listOf(record), listOf(phoneFile(1, id = 77)))))
         assertEquals("another file that only has its name: the moved photo stays", listOf(gridId(1)), ids(MovedTiles.of(listOf(record), listOf(phoneFile(1, id = 77, size = 5)))))
-        assertEquals("the same name in another folder is another file", listOf(gridId(1)), ids(MovedTiles.of(listOf(record), listOf(phoneFile(1, id = 77, folder = "Pictures/")))))
+        assertEquals("the same name in another folder, taken at another moment, is another file", listOf(gridId(1)), ids(MovedTiles.of(listOf(record), listOf(phoneFile(1, id = 77, folder = "Pictures/").copy(takenMs = T0)))))
+    }
+
+    /** Saved again from a chat, copied to Download: another name and folder, which no backup may ever file. The same size and moment taken tell. */
+    @Test
+    fun aPhotoBackUnderAnotherNameAndFolderWithTheSameSizeAndMomentTakenIsNotShownTwice() {
+        val record = moved(1, media = 11)
+        val back = phoneFile(1, id = 300, folder = "Download/").copy(name = "holiday.jpg")
+        assertEquals(emptyList<String>(), ids(MovedTiles.of(listOf(record), listOf(back))))
+        assertEquals("another size: not those bytes", listOf(gridId(1)), ids(MovedTiles.of(listOf(record), listOf(back.copy(sizeBytes = 999)))))
+        assertEquals("another moment: another photo", listOf(gridId(1)), ids(MovedTiles.of(listOf(record), listOf(back.copy(takenMs = back.takenMs + 1)))))
+        assertEquals("a date that is not the camera's (the file's own time) proves nothing", listOf(gridId(1)), ids(MovedTiles.of(listOf(record), listOf(back.copy(dateSource = com.markfoundry.gallery.data.DateSource.UNKNOWN)))))
+        assertEquals("a record with no date taken is never matched by it", listOf(gridId(1)), ids(MovedTiles.of(listOf(record.copy(takenMs = 0)), listOf(back.copy(takenMs = 0)))))
     }
 
     @Test
     fun aFileTheLedgerFilesUnderTheObjectHidesItsTileWhereverTheRestorePutIt() {
         val record = moved(1, media = 11)
-        val restored = phoneFile(1, id = 77, folder = "Pictures/Restored/")
+        // A restore that did not keep the camera's date: only the ledger's row says it is the object's file.
+        val restored = phoneFile(1, id = 77, folder = "Pictures/Restored/").copy(takenMs = T0)
         val copies = mapOf(gridId(1) to listOf(PhoneCopy("Pictures/Restored/IMG_1.jpg", 1_000)))
         assertEquals(emptyList<String>(), ids(MovedTiles.of(listOf(record), listOf(restored), copies = copies)))
         assertEquals("that file is gone again: only the bucket has the photo", listOf(gridId(1)), ids(MovedTiles.of(listOf(record), emptyList(), copies = copies)))

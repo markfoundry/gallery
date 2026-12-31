@@ -30,6 +30,12 @@ object CloudGridText {
     const val RESTORE_FIRST = "Restore these to the phone first."
     const val RESTORE_SOME_FIRST = "Some of these are only in your bucket. Restore them to the phone first."
     const val PUT_BACK = "Put back on this phone"
+
+    /** The grid's line when the bucket cannot be read on this phone now: the photos are not gone, and Back up says what is wrong. */
+    fun unshown(count: Int): String =
+        if (count == 1) "1 photo in your bucket cannot be shown now. Tap to open Back up." else "${n(count)} photos in your bucket cannot be shown now. Tap to open Back up."
+
+    private fun n(count: Int): String = java.text.NumberFormat.getIntegerInstance(Locale.getDefault()).format(count)
     const val INFO_CLOUD = "The original is in your cloud backup, not on this phone."
     const val INFO_IN_TRASH = "The original is in your cloud backup. This phone still has it in Trash."
     const val INFO_LOST = "The original is no longer in your cloud backup."

@@ -1,5 +1,6 @@
 package com.markfoundry.gallery.ui.cloudgrid
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row
@@ -52,6 +53,17 @@ fun GridFilterChips(filter: GridFilter, onChoose: (GridFilter) -> Unit, modifier
             FilterChip(selected = chip == filter, onClick = { onChoose(chip) }, label = { Text(dotCase(CloudGridText.label(chip))) })
         }
     }
+}
+
+/** Above the grid when moved photos cannot be shown (the bucket cannot be read on this phone now): one line, a tap opens Back up. */
+@Composable
+fun UnshownLine(count: Int, onOpenBackup: () -> Unit) {
+    Text(
+        CloudGridText.unshown(count),
+        style = androidx.compose.material3.MaterialTheme.typography.bodyMedium,
+        color = androidx.compose.material3.MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.fillMaxWidth().clickable(onClick = onOpenBackup).padding(horizontal = Spacing.screenMargin, vertical = Spacing.s),
+    )
 }
 
 /** Under the chips when the filter shows nothing. */

@@ -164,11 +164,8 @@ class LibraryViewModel(private val app: Application) : AndroidViewModel(app) {
                 // The destination and the ledger are asked only when a record could be a tile: a phone that never moved a photo reads one small folder.
                 val all = freeUp.store.all().filter(com.markfoundry.gallery.cloudgrid.MovedRecords::isMoved)
                 val place = if (all.isEmpty()) null else freeUp.destination().first
-                val moved = com.markfoundry.gallery.cloudgrid.MovedRecords.of(all, place, System.currentTimeMillis() / 1000)
-                if (place == null || moved.isEmpty()) {
-                    com.markfoundry.gallery.cloudgrid.MovedRead.NONE
-                } else {
-                    com.markfoundry.gallery.cloudgrid.MovedRead(moved, copies.of(place.target, moved, com.markfoundry.gallery.cloudgrid.RestoreLedger.epoch.get()))
+                com.markfoundry.gallery.cloudgrid.MovedRecords.read(all, place, System.currentTimeMillis() / 1000) { at, moved ->
+                    copies.of(at.target, moved, com.markfoundry.gallery.cloudgrid.RestoreLedger.epoch.get())
                 }
             },
             warn = { Log.w(TAG, it) },

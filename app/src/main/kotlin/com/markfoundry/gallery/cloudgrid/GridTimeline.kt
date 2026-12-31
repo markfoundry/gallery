@@ -30,6 +30,8 @@ class GridTimeline(
     val filter: GridFilter,
     /** The moved records were read for this value. False (not yet, or the read failed): [tiles] being empty does not say a photo is no tile any more. */
     val read: Boolean = true,
+    /** Moved photos that cannot be shown now (the bucket cannot be read on this phone): the grid says so in one line. */
+    val unshown: Int = 0,
 ) {
     /** The grid differs from the plain library: there are moved tiles, or a filter is on. False: the screen draws exactly what it always drew. */
     val active: Boolean get() = tiles.items.isNotEmpty() || filter != GridFilter.ALL
@@ -111,7 +113,7 @@ class GridTimelineSource(
             told = true
             onFirstTiles(tiles.items.size)
         }
-        GridTimeline(l, l?.let { MovedTiles.merged(it, tiles, f) }, tiles, f, read)
+        GridTimeline(l, l?.let { MovedTiles.merged(it, tiles, f) }, tiles, f, read, m.unshown)
     }.conflate().flowOn(work).stateIn(scope, SharingStarted.Eagerly, GridTimeline(local.value, local.value, MovedTiles.EMPTY, GridFilter.ALL, read = false))
 
     companion object {

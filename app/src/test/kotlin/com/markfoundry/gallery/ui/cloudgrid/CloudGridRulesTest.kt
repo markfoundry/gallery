@@ -97,6 +97,12 @@ class CloudGridRulesTest {
     }
 
     @Test
+    fun theGridSaysWhenMovedPhotosCannotBeShown() {
+        assertEquals("1 photo in your bucket cannot be shown now. Tap to open Back up.", CloudGridText.unshown(1))
+        assertEquals("14,800 photos in your bucket cannot be shown now. Tap to open Back up.", CloudGridText.unshown(14_800))
+    }
+
+    @Test
     fun infoSaysWhereTheOriginalIs() {
         assertEquals("The original is in your cloud backup, not on this phone.", CloudGridRules.infoNote(lost = false, inTrash = false))
         assertEquals("The original is in your cloud backup. This phone still has it in Trash.", CloudGridRules.infoNote(lost = false, inTrash = true))

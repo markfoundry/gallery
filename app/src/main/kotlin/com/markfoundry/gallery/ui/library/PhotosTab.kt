@@ -227,13 +227,16 @@ fun PhotosTab(
         topContent
     }
     val filter = timeline.filter
-    val gridTop: (@Composable () -> Unit)? = if (timeline.showFilter) {
+    val gridTop: (@Composable () -> Unit)? = if (timeline.showFilter || timeline.unshown > 0) {
         {
             // One under the other (the grid's top slot stacks what it is given): the strip and banners, then the chips next to the first section.
             Column {
                 plainTop?.invoke()
-                GridFilterChips(filter, onChoose = { vm.gridFilter.value = it })
-                if (all?.isEmpty() == true) EmptyFilterLine(filter)
+                if (timeline.unshown > 0) com.markfoundry.gallery.ui.cloudgrid.UnshownLine(timeline.unshown) { onOpenRoute(com.markfoundry.gallery.ui.Route.BACKUP) }
+                if (timeline.showFilter) {
+                    GridFilterChips(filter, onChoose = { vm.gridFilter.value = it })
+                    if (all?.isEmpty() == true) EmptyFilterLine(filter)
+                }
             }
         }
     } else {
