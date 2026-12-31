@@ -9,12 +9,8 @@ import android.os.PowerManager
 import android.provider.Settings
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyListScope
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.Info
 import androidx.compose.ui.Modifier
 import androidx.core.app.NotificationManagerCompat
-import com.markfoundry.gallery.ui.components.Banner
-import com.markfoundry.gallery.ui.components.BannerTone
 import com.markfoundry.gallery.ui.components.segmentShape
 import com.markfoundry.gallery.ui.models.Connection
 import com.markfoundry.gallery.ui.models.DeviceConditions
@@ -68,17 +64,11 @@ internal object KeepGoingPhone {
     }
 }
 
-/** The group "Keep backups going": one line that says how many things are in the way (and a phone maker's own steps), then a row for each. */
+/** The group "Keep backups going": a row for each thing in the way, and nothing at all when nothing is (a phone maker's own steps are in the page's sheet). */
 internal fun LazyListScope.keepGoingItems(phone: KeepGoing.Phone, onOpen: (KeepGoing.Blocker) -> Unit) {
     val blockers = KeepGoing.blockers(phone)
+    if (blockers.isEmpty()) return
     item(key = "keep-going") { GroupLabel(KeepGoing.TITLE, Modifier.padding(top = Spacing.sm)) }
-    item(key = "keep-going-summary") {
-        Banner(
-            text = listOfNotNull(KeepGoing.summary(blockers), KeepGoing.makerSteps(phone)).joinToString("\n"),
-            icon = Icons.Outlined.Info,
-            tone = BannerTone.NEUTRAL,
-        )
-    }
     blockers.forEachIndexed { i, b ->
         item(key = "keep-going-" + b.name) {
             NavRow(title = b.title, summary = b.body, shape = segmentShape(i, blockers.size), onClick = { onOpen(b) }, trailingText = b.button)

@@ -135,7 +135,7 @@ internal object BigFiles {
     fun pickedTitle(n: Int, locale: Locale = Locale.getDefault()): String =
         if (n == 1) "1 selected file needs the app open to back up" else "${SizeFormat.count(n, locale)} selected files need the app open to back up"
 
-    const val PICKED_TEXT = "They could not finish in a backup in the background. Open Back up photos, tap Back up and keep the app open."
+    const val PICKED_TEXT = "They could not finish in a backup in the background. Open Backup, tap Back up and keep the app open."
 
     /** The same on the selection's card. */
     fun pickedLine(n: Int, locale: Locale = Locale.getDefault()): String =
@@ -146,7 +146,7 @@ internal object BigFiles {
     fun noticeTitle(n: Int, locale: Locale = Locale.getDefault()): String =
         if (n == 1) "1 large file is waiting for Back up now" else "${SizeFormat.count(n, locale)} large files are waiting for Back up now"
 
-    const val NOTICE_TEXT = "They are too big for a backup in the background. Open Back up photos and tap Back up now."
+    const val NOTICE_TEXT = "They are too big for a backup in the background. Open Backup and tap Back up now."
 }
 
 /**

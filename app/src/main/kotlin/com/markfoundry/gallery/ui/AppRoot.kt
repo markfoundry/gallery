@@ -217,10 +217,10 @@ object Route {
     const val TAG = "tag/{id}" // tags: one tag's photos, from a tag chip in a photo's details
     const val STATS = "stats" // statsblur: Utilities > Stats
     const val DRIVES = "drives" // usbbackup: Utilities > Drives and folders
-    const val BACKUP = "backup" // usbbackup: Settings > Back up photos
+    const val BACKUP = "backup" // usbbackup: Settings > Backup
     const val FREEUP = "freeup" // freeup: Utilities > Cleanup > Free up space
     const val FREED = "freed" // freeup: what Free up space took off this phone
-    const val CLOUD_LIBRARY = "cloud-library" // cloudlib: Back up photos > Cloud library, the bucket's list
+    const val CLOUD_LIBRARY = "cloud-library" // cloudlib: Backup > Cloud library, the bucket's list
     const val CLOUD_VIEWER = "cloud-viewer" // cloudlib: a photo or video of the bucket's list
     const val CLOUD_GRID_VIEWER = "cloud-grid-viewer" // cloud grid: the same viewer, opened from a moved photo's tile in Photos
 

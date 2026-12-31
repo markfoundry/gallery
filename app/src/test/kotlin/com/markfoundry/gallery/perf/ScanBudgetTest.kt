@@ -133,7 +133,7 @@ class ScanBudgetTest {
         assertEquals("Slowed while you use the app", ScanStatusText.line(ScanCondition.Slowed(Reason.USING_APP)))
         assertEquals("Waiting: Smart search is scanning", ScanStatusText.line(ScanCondition.Waiting("Smart search")))
         assertEquals("Finish adding to the Vault first", ScanStatusText.line(ScanCondition.VaultImport))
-        assertEquals("the Back up photos page says the same", BackupMessages.VAULT_FIRST, ScanStatusText.VAULT_IMPORT)
+        assertEquals("the Backup page says the same", BackupMessages.VAULT_FIRST, ScanStatusText.VAULT_IMPORT)
         assertEquals(ScanCondition.Paused(Reason.THERMAL), ScanCondition.of(Decision(Verdict.PAUSE, Reason.THERMAL, 0f)))
         assertEquals(ScanCondition.Running, ScanCondition.of(Decision(Verdict.RUN, null, 0.4f)))
     }

@@ -72,7 +72,7 @@ internal object BackupAlerts {
 
     fun timeLimit() = BackupAlert(BackupAlert.Kind.TIME_LIMIT, "Backup paused by Android after 6 hours", "It continues on its own.")
 
-    private const val SEE_WHAT = "Open Back up photos to see what to do."
+    private const val SEE_WHAT = "Open Backup to see what to do."
 
     /**
      * How a run ended, when that is worth a notice: files that could not be copied, or an ending with a reason. Null for a run that went as hoped and
@@ -111,13 +111,13 @@ internal object BackupAlerts {
 
     /** [pending] files have waited more than a day. It guesses no reason: the page shows what holds the backup back. */
     fun stale(pending: Int, locale: Locale = Locale.getDefault()): BackupAlert =
-        BackupAlert(BackupAlert.Kind.STALE, BackupTruth.waited(pending, locale) + " for backup", "Open Back up photos to see why.")
+        BackupAlert(BackupAlert.Kind.STALE, BackupTruth.waited(pending, locale) + " for backup", "Open Backup to see why.")
 
     /** Said once, at the first run the app starts by itself, on a phone that had a bucket before the automatic backup existed. */
     fun autoOn() = BackupAlert(
         BackupAlert.Kind.AUTO_ON,
         "Automatic backup is on",
-        "${AppInfo.NAME} now backs up to your cloud by itself while the phone charges on Wi-Fi. You can turn this off in Back up photos.",
+        "${AppInfo.NAME} now backs up to your cloud by itself while the phone charges on Wi-Fi. You can turn this off in Backup.",
     )
 
     /** Whether [autoOn] is due: never said, and no screen of the app shows (with one up, the switch on the page says it). */

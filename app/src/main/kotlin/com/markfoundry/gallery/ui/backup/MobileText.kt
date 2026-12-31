@@ -18,6 +18,13 @@ internal object MobileText {
         else -> OFF
     }
 
+    /** The switch's own line on the page. The whole of what it allows is in the question it asks and in the sheet ([summary]). */
+    fun rowLine(autoOn: Boolean, allowed: Boolean, limitBytes: Long, locale: Locale = Locale.getDefault()): String = when {
+        !autoOn -> NEEDS_AUTO
+        allowed -> "On, up to ${limit(limitBytes, locale)} a day. Never while roaming."
+        else -> OFF
+    }
+
     const val OFF = "Off. The automatic backup waits for Wi-Fi."
     const val NEEDS_AUTO = "Not available while \"${CloudText.AUTO_TITLE}\" is off: this only adds to the automatic backup."
 

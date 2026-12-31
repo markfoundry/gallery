@@ -51,10 +51,10 @@ class BackupPageTextTest {
     fun theCloudLinesSayWhatIsMissingWhatIsAllowedAndWhatTheRunWaitsFor() {
         assertEquals("The key is missing on this phone. Set it up again.", BackupPageText.cloudDestination(hasKey = false, allowed = true, chargingOnly = true))
         assertTrue(BackupPageText.cloudDestination(hasKey = true, allowed = false, chargingOnly = true).startsWith("Not allowed."))
-        assertEquals("Encrypted on this phone, then sent on an unmetered network while charging", BackupPageText.cloudDestination(true, true, true))
-        assertEquals("Encrypted on this phone, then sent on an unmetered network", BackupPageText.cloudDestination(true, true, false))
-        assertEquals("Waiting for an unmetered network and the charger", BackupPageText.cloudQueued(true))
-        assertEquals("Waiting for an unmetered network", BackupPageText.cloudQueued(false))
+        assertEquals("Encrypted on this phone, then sent on Wi-Fi while charging", BackupPageText.cloudDestination(true, true, true))
+        assertEquals("Encrypted on this phone, then sent on Wi-Fi", BackupPageText.cloudDestination(true, true, false))
+        assertEquals("Waiting for Wi-Fi and the charger", BackupPageText.cloudQueued(true))
+        assertEquals("Waiting for Wi-Fi", BackupPageText.cloudQueued(false))
         assertEquals("Could not reach the cloud. Trying again in about 4 minutes.", BackupPageText.cloudRetry(retryAtMs = 1_000_000 + 4 * 60_000, nowMs = 1_000_000))
         assertEquals("a part of a minute is a minute", "Could not reach the cloud. Trying again in about a minute.", BackupPageText.cloudRetry(1_000_000 + 20_000, 1_000_000))
         assertEquals("part of a minute rounds up, so 'about 1 minute' is never said of 90 seconds", "Could not reach the cloud. Trying again in about 2 minutes.", BackupPageText.cloudRetry(1_000_000 + 90_000, 1_000_000))
@@ -75,8 +75,8 @@ class BackupPageTextTest {
         assertEquals("Could not reach the cloud. Trying again in about 2 minutes.", BackupPageText.cloudQueuedLine(now + 90_000, now + 20_000, now, true))
         assertEquals("Starting again in about a minute.", BackupPageText.cloudQueuedLine(0, now + 20_000, now, true))
         assertEquals("Starting again in about a minute.", BackupPageText.cloudQueuedLine(now - 1, now + 20_000, now, false))
-        assertEquals("only now does it wait for the network and the charger", "Waiting for an unmetered network and the charger", BackupPageText.cloudQueuedLine(0, now - 1, now, true))
-        assertEquals("Waiting for an unmetered network", BackupPageText.cloudQueuedLine(0, 0, now, false))
+        assertEquals("only now does it wait for the network and the charger", "Waiting for Wi-Fi and the charger", BackupPageText.cloudQueuedLine(0, now - 1, now, true))
+        assertEquals("Waiting for Wi-Fi", BackupPageText.cloudQueuedLine(0, 0, now, false))
     }
 
     @Test
@@ -123,13 +123,13 @@ class BackupPageTextTest {
 
     @Test
     fun theProgressLine() {
-        assertEquals("Getting ready", BackupPageText.progress(BackupWorkState(queued = true), us))
-        assertEquals("Getting ready", BackupPageText.progress(BackupWorkState(running = true), us))
-        assertEquals(
-            "12 of 214 files, 40.0 MB of 1.2 GB",
-            BackupPageText.progress(BackupWorkState(running = true, done = 12, total = 214, bytesDone = 40_000_000, bytesTotal = 1_200_000_000), us),
-        )
-        assertEquals("3 of 3 files", BackupPageText.progress(BackupWorkState(running = true, done = 3, total = 3), us))
+        assertEquals("Getting ready", BackupTop.running(BackupWorkState(queued = true), us))
+        assertEquals("Getting ready", BackupTop.running(BackupWorkState(running = true), us))
+        val going = BackupWorkState(running = true, done = 12, total = 214, bytesDone = 40_000_000, bytesTotal = 1_200_000_000)
+        assertEquals("Backing up 12 of 214", BackupTop.running(going, us))
+        assertEquals("40.0 MB of 1.2 GB", BackupTop.runningDetail(going, us))
+        assertEquals("Backing up 3 of 3", BackupTop.running(BackupWorkState(running = true, done = 3, total = 3), us))
+        assertEquals("no sizes known, no line", "", BackupTop.runningDetail(BackupWorkState(running = true, done = 3, total = 3), us))
     }
 
     @Test
@@ -144,11 +144,11 @@ class BackupPageTextTest {
         assertEquals("Everything is backed up", BackupPageText.pending(0, us))
         // With only some photos visible "everything" would be a lie: it speaks of what can be seen.
         assertEquals("The photos ${AppInfo.NAME} can see are backed up", BackupPageText.pending(0, us, partial = true))
-        assertEquals("Not backed up yet: 3", BackupPageText.pending(3, us, partial = true))
+        assertEquals("3 items to back up", BackupPageText.pending(3, us, partial = true))
         assertTrue(BackupPageText.PARTIAL_ACCESS.contains("only some of your photos and videos, so only those are backed up"))
         assertEquals("App settings", BackupPageText.PARTIAL_BUTTON)
-        assertEquals("Not backed up yet: 1", BackupPageText.pending(1, us))
-        assertEquals("Not backed up yet: 1,204", BackupPageText.pending(1_204, us))
+        assertEquals("1 item to back up", BackupPageText.pending(1, us))
+        assertEquals("1,204 items to back up", BackupPageText.pending(1_204, us))
     }
 
     @Test
@@ -160,7 +160,7 @@ class BackupPageTextTest {
     @Test
     fun thePlacesNoteNamesThePermissionAndTheEffect() {
         assertTrue(BackupPageText.PLACES_HIDDEN.contains("Photo locations"))
-        assertTrue(BackupPageText.PLACES_HIDDEN.contains("copies would have no place"))
+        assertTrue(BackupPageText.PLACES_HIDDEN.contains("copies do not keep where a photo was taken"))
         // A bucket gets the banner too, with what is true of it: a copy made without the place is not sent again later.
         assertEquals(BackupPageText.PLACES_HIDDEN, BackupPageText.placesHidden(cloud = false))
         val cloud = BackupPageText.placesHidden(cloud = true)
@@ -265,8 +265,10 @@ class BackupPageTextTest {
         }
         assertTrue("the list pads both sides by the centred width", entry.contains("PaddingValues(start = side, end = side,"))
         assertTrue("the form pads both sides by the centred width", form.contains(".padding(horizontal = side, vertical = Spacing.m)"))
-        val hero = entry.substring(entry.indexOf("Column(verticalArrangement = Arrangement.spacedBy(Spacing.m)) {"), entry.indexOf("} else {", entry.indexOf("OutlinedButton(onClick = onChooseCloud)")))
-        assertTrue(hero, hero.contains("textAlign = TextAlign.Center") && hero.indexOf("Button(onClick = onChoose)") < hero.indexOf("OutlinedButton(onClick = onChooseCloud)"))
+        val hero = entry.substring(entry.indexOf("Column(verticalArrangement = Arrangement.spacedBy(Spacing.m)) {"), entry.indexOf("} else {", entry.indexOf("FilledTonalButton(onClick = onChooseCloud,")))
+        // One main button and a tonal one, both the width of the card.
+        assertTrue(hero, hero.contains("textAlign = TextAlign.Center") && hero.indexOf("Button(onClick = onChoose,") in 0 until hero.indexOf("FilledTonalButton(onClick = onChooseCloud,"))
+        assertEquals(hero, 2, hero.split("Modifier.fillMaxWidth()").size - 1)
         assertEquals("the gap is the 16 dp step", 16f, com.markfoundry.gallery.ui.theme.Spacing.m.value, 0f)
         assertEquals(600f, com.markfoundry.gallery.ui.theme.Spacing.contentMaxWidth.value, 0f)
     }

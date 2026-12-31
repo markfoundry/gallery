@@ -16,8 +16,55 @@ import java.util.Locale
 /** Whether the chosen destination can be written to right now. */
 enum class DestState { NONE, CHECKING, CONNECTED, NOT_CONNECTED, NO_ACCESS }
 
-/** The words of the Back up photos page. Pure, so the wording is tested. */
+/** The words of the Backup page. Pure, so the wording is tested. */
 object BackupPageText {
+    /** The page's name, as the Settings row and the Utilities card say it. */
+    const val TITLE = "Backup"
+
+    /** The row that opens the long explanations, and the title of its sheet. */
+    const val HOW_TITLE = "How backup works"
+    const val HOW_SUMMARY = "When it runs, what leaves this phone, and what never does"
+
+    const val CHOOSE_TITLE = "Choose where backups go"
+    const val CHOOSE_LINE = "A drive, a folder, or cloud storage of your own. A backup never deletes anything from this phone."
+
+    /** Said in full in the sheet, for someone who has not chosen yet. */
+    const val CHOOSE_HOW = "Pick a USB drive, memory card or a folder. ${AppInfo.NAME} copies each new photo and video there once, reads every copy back to check it, " +
+        "and the backup never deletes anything from this phone. Or back up to cloud storage of your own: everything is encrypted on this phone first."
+
+    const val BACK_UP_NOW = "Back up now"
+    const val TRY_NOW = "Try now"
+    const val STOP = "Stop"
+
+    /** A backup folder that is on the phone's own storage: said under the destination, where it is chosen. */
+    const val ON_THIS_PHONE = "This folder is on the phone itself. A copy here does not protect photos if the phone is lost."
+
+    const val STOP_USING_DRIVE = "Stop using this drive"
+    const val STOP_USING_DRIVE_LINE = "Files already copied stay where they are."
+    const val STOP_USING_CONFIRM = "Stop using"
+
+    /**
+     * The sheet's sections above its last one (what leaves this phone, which the page words itself): a heading and a paragraph each. The long
+     * sentences the rows no longer carry are here, whole. [makerSteps]: a phone maker's own steps ([KeepGoing.makerSteps]), or null.
+     */
+    fun how(chosen: Boolean, isCloud: Boolean, autoOn: Boolean, mobileOn: Boolean, mobileAllowed: Boolean, mobileLimitBytes: Long, makerSteps: String?, locale: Locale = Locale.getDefault()): List<Pair<String, String>> = buildList {
+        if (!chosen) add("Where backups go" to CHOOSE_HOW)
+        if (isCloud) {
+            add(WHEN_GROUP to CloudText.autoSummary(autoOn) + "\n" + MobileText.chargingSummary(mobileOn))
+            add(MOBILE_GROUP to MobileText.summary(autoOn, mobileAllowed, mobileLimitBytes, locale))
+            if (makerSteps != null) add(KeepGoing.TITLE to makerSteps)
+            add(CloudText.FORGET_TITLE to CloudText.FORGET_SUMMARY)
+        }
+    }
+
+    const val WHEN_GROUP = "When it runs"
+    const val MOBILE_GROUP = "Mobile data"
+    const val FOLDERS_GROUP = "Folders"
+    const val CLOUD_GROUP = "Your cloud"
+    const val DRIVE_GROUP = "Your drive"
+    const val MORE_GROUP = "More"
+    const val LEAVES_GROUP = "What leaves this phone"
+
     /** The switch that starts a backup when the app opens: it needs a drive to start one for, so it waits for one. */
     const val AUTO_TITLE = "Back up when the drive is there"
     private const val AUTO_HELP = "Starts a backup of new photos when you open the app."
@@ -67,8 +114,8 @@ object BackupPageText {
         DestState.NO_ACCESS -> "${AppInfo.NAME} can no longer write here. Choose it again."
     }
 
-    /** What a cloud run that is queued (not running) waits for: an unmetered network (usually Wi-Fi), and the charger when that is asked. */
-    fun cloudQueued(chargingOnly: Boolean): String = if (chargingOnly) "Waiting for an unmetered network and the charger" else "Waiting for an unmetered network"
+    /** What a cloud run that is queued (not running) waits for: Wi-Fi (any network the phone counts as unmetered, as the sheet says), and the charger when that is asked. */
+    fun cloudQueued(chargingOnly: Boolean): String = if (chargingOnly) "Waiting for Wi-Fi and the charger" else "Waiting for Wi-Fi"
 
     /**
      * What a cloud run waits for after it could not reach the bucket: its own short delay, then the same network and charger it always needs.
@@ -112,14 +159,7 @@ object BackupPageText {
     fun cloudDestination(hasKey: Boolean, allowed: Boolean, chargingOnly: Boolean): String = when {
         !hasKey -> "The key is missing on this phone. Set it up again."
         !allowed -> "Not allowed. ${AppInfo.NAME} sends nothing until you allow this cloud."
-        else -> "Encrypted on this phone, then sent on an unmetered network" + if (chargingOnly) " while charging" else ""
-    }
-
-    /** "12 of 214 files, 40.0 MB of 1.2 GB". */
-    fun progress(w: BackupWorkState, locale: Locale = Locale.getDefault()): String {
-        if (w.total <= 0) return "Getting ready"
-        val bytes = if (w.bytesTotal > 0) ", ${SizeFormat.bytes(w.bytesDone.coerceIn(0, w.bytesTotal), locale)} of ${SizeFormat.bytes(w.bytesTotal, locale)}" else ""
-        return "${SizeFormat.count(w.done.coerceIn(0, w.total), locale)} of ${SizeFormat.count(w.total, locale)} files$bytes"
+        else -> "Encrypted on this phone, then sent on Wi-Fi" + if (chargingOnly) " while charging" else ""
     }
 
     /**
@@ -164,10 +204,10 @@ object BackupPageText {
     fun layout(a: BackupArrangement): String = "Files go in folders like ${a.example}"
 
     /** Shown when the Photo locations permission is off: without it Android blanks the place inside every photo it hands over. */
-    const val PLACES_HIDDEN = "Android hides where a photo was taken unless ${AppInfo.NAME} has the Photo locations permission, so copies would have no place. Allow it in the app's settings to keep it."
+    const val PLACES_HIDDEN = "Without the Photo locations permission, copies do not keep where a photo was taken."
 
     /** The same for a bucket, where a copy is made once: one made without the place stays without it. */
-    const val PLACES_HIDDEN_CLOUD = "Android hides where a photo was taken unless ${AppInfo.NAME} has the Photo locations permission. Copies made without it have no place, and they are not sent again when you allow it later."
+    const val PLACES_HIDDEN_CLOUD = "$PLACES_HIDDEN Copies made without it have no place, and they are not sent again when you allow it later."
     const val PLACES_BUTTON = "Allow"
 
     fun placesHidden(cloud: Boolean): String = if (cloud) PLACES_HIDDEN_CLOUD else PLACES_HIDDEN

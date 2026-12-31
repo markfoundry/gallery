@@ -32,8 +32,8 @@ class BackupTextTest {
 
     @Test
     fun theNotBackedUpCount() {
-        assertEquals("Not backed up yet: 214", BackupText.notBackedUp(214, Locale.US))
-        assertEquals("Not backed up yet: 12,214", BackupText.notBackedUp(12_214, Locale.US))
+        assertEquals("214 items to back up", BackupText.notBackedUp(214, Locale.US))
+        assertEquals("12,214 items to back up", BackupText.notBackedUp(12_214, Locale.US))
         assertEquals("Everything is backed up", BackupText.notBackedUp(0, Locale.US))
     }
 }

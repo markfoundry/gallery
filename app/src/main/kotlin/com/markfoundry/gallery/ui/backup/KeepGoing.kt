@@ -20,7 +20,7 @@ object KeepGoing {
     /** In the order they are shown: what stops a run now, then what makes a long one fragile, then what keeps the app from saying so. */
     enum class Blocker(val title: String, val body: String, val button: String) {
         BATTERY_SAVER("Battery saver is on", "A backup waits while battery saver is on.", "Battery saver settings"),
-        MOBILE_DATA("The phone is on mobile data", "A backup waits for Wi-Fi or another unmetered network.", "Wi-Fi settings"),
+        MOBILE_DATA("The phone is on mobile data", "A backup waits for Wi-Fi.", "Wi-Fi settings"),
 
         /** In the place of [MOBILE_DATA] while new items may go on mobile data: the sentence above would not be true of them. */
         MOBILE_DATA_NEW_ONLY("The phone is on mobile data", "New items go on mobile data, up to the limit a day. Everything else waits for Wi-Fi.", "Wi-Fi settings"),
@@ -40,12 +40,6 @@ object KeepGoing {
     }
 
     const val TITLE = "Keep backups going"
-
-    fun summary(blockers: List<Blocker>): String = when (blockers.size) {
-        0 -> "None of the settings this app can read is holding backups back."
-        1 -> "1 thing on this phone can hold a backup back."
-        else -> "${blockers.size} things on this phone can hold a backup back."
-    }
 
     /** A phone maker's own list of apps it puts to sleep cannot be read: the steps are said in words. Null for a phone with no such list we know. */
     fun makerSteps(p: Phone): String? =

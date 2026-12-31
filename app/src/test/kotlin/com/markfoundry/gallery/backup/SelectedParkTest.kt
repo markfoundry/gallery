@@ -160,7 +160,7 @@ class SelectedParkTest {
         val one = BackupAlerts.selectedWaiting(1, Locale.UK)
         assertEquals(BackupAlert.Kind.SELECTED_WAITING, one.kind)
         assertEquals("1 selected file needs the app open to back up", one.title)
-        assertEquals("They could not finish in a backup in the background. Open Back up photos, tap Back up and keep the app open.", one.text)
+        assertEquals("They could not finish in a backup in the background. Open Backup, tap Back up and keep the app open.", one.text)
         assertEquals("1,234 selected files need the app open to back up", BackupAlerts.selectedWaiting(1234, Locale.UK).title)
         assertEquals(BackupAlerts.SELECTED_NOTIFICATION_ID, BackupAlerts.idOf(BackupAlert.Kind.SELECTED_WAITING))
         assertFalse((one.title + one.text).contains("big", ignoreCase = true))

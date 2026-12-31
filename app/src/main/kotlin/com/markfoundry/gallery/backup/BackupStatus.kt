@@ -166,7 +166,7 @@ object BackupStatus {
     const val TOOL_RUNNING = "Backing up now"
     const val TOOL_PARTIAL = "Sees only some photos"
 
-    /** The one line under Settings' "Back up photos" row. */
+    /** The one line under Settings' "Backup" row. */
     fun settingsLine(configured: Boolean, run: BackupRun?, zone: ZoneId = ZoneId.systemDefault(), locale: Locale = Locale.getDefault()): String =
         if (!configured) NOT_SET_UP else BackupText.lastBackup(run, zone, locale)
 
@@ -317,11 +317,11 @@ object BackupMessages {
             )
             com.markfoundry.sealedbucket.backup.cloud.CloudWhy.NO_SECRETS -> BackupMessage(
                 BackupMessage.Tone.ERROR, "The saved key cannot be used",
-                "${AppInfo.NAME} cannot use the key and the recovery code it saved on this phone for this cloud (a phone that was reset or restored loses them, and a setup that was cut short can leave an empty key), so nothing was sent. Set up this cloud again in Back up photos, with your key and the recovery code. If it says the backup's key is empty, delete what it uploaded (anyone who can read your cloud can read those files) or choose another, empty folder, and set up a new backup.",
+                "${AppInfo.NAME} cannot use the key and the recovery code it saved on this phone for this cloud (a phone that was reset or restored loses them, and a setup that was cut short can leave an empty key), so nothing was sent. Set up this cloud again in Backup, with your key and the recovery code. If it says the backup's key is empty, delete what it uploaded (anyone who can read your cloud can read those files) or choose another, empty folder, and set up a new backup.",
             )
             com.markfoundry.sealedbucket.backup.cloud.CloudWhy.BAD_FOLDER -> BackupMessage(
                 BackupMessage.Tone.ERROR, "The folder name cannot be used",
-                "The folder name saved for this cloud has a part that ${AppInfo.NAME} uses for its own files (o, t, x, k, s or repo.json), so nothing was sent. Set up this cloud again in Back up photos with another folder name.",
+                "The folder name saved for this cloud has a part that ${AppInfo.NAME} uses for its own files (o, t, x, k, s or repo.json), so nothing was sent. Set up this cloud again in Backup with another folder name.",
             )
             com.markfoundry.sealedbucket.backup.cloud.CloudWhy.CLOCK -> BackupMessage(
                 BackupMessage.Tone.ERROR, "The date and time do not fit: the phone's, or the server's certificate",
@@ -353,7 +353,7 @@ object BackupMessages {
             )
             com.markfoundry.sealedbucket.backup.cloud.CloudWhy.NOT_ALLOWED -> BackupMessage(
                 BackupMessage.Tone.ERROR, "Cloud backup is not allowed",
-                "${AppInfo.NAME} sends nothing to the cloud until you allow it. Allow this cloud in Back up photos, then back up again.",
+                "${AppInfo.NAME} sends nothing to the cloud until you allow it. Allow this cloud in Backup, then back up again.",
             )
             com.markfoundry.sealedbucket.backup.cloud.CloudWhy.FULL -> BackupMessage(
                 BackupMessage.Tone.ERROR, "Your cloud is full or over its limit",
@@ -361,7 +361,7 @@ object BackupMessages {
             )
             com.markfoundry.sealedbucket.backup.cloud.CloudWhy.WRONG_ENDPOINT -> BackupMessage(
                 BackupMessage.Tone.ERROR, "The endpoint or the region looks wrong",
-                "The address sent the request somewhere else, or did not accept it. Check the endpoint and the region in Back up photos.",
+                "The address sent the request somewhere else, or did not accept it. Check the endpoint and the region in Backup.",
             )
             com.markfoundry.sealedbucket.backup.cloud.CloudWhy.WRONG_CODE -> BackupMessage(
                 BackupMessage.Tone.ERROR, "This cloud holds a different backup",

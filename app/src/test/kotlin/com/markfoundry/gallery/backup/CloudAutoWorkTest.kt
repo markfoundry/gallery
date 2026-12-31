@@ -4,6 +4,7 @@ import androidx.work.NetworkType
 import com.markfoundry.gallery.SourceScan
 import com.markfoundry.gallery.domain.BackupConfig
 import com.markfoundry.gallery.domain.CloudConfig
+import com.markfoundry.gallery.ui.backup.BackupPageText
 import com.markfoundry.gallery.ui.backup.CloudText
 import java.io.File
 import org.json.JSONObject
@@ -92,6 +93,11 @@ class CloudAutoWorkTest {
     @Test
     fun thePageHasOneSwitchForItAndTurningItOffTakesAWaitingAutomaticRunAway() {
         assertEquals("Back up automatically while charging on Wi-Fi", CloudText.AUTO_TITLE)
+        // The row says the rule in one line; the whole of it is in the page's sheet.
+        assertEquals("On. It looks about every six hours, and soon after new photos arrive.", CloudText.autoLine(true))
+        assertTrue("the same promise as the whole sentence", CloudText.autoSummary(true).contains("It looks about every six hours, and soon after new photos arrive."))
+        assertEquals(CloudText.autoSummary(false), CloudText.autoLine(false))
+        assertTrue(BackupPageText.how(chosen = true, isCloud = true, autoOn = true, mobileOn = false, mobileAllowed = false, mobileLimitBytes = 0, makerSteps = null).any { CloudText.autoSummary(true) in it.second })
         assertTrue(CloudText.autoSummary(true).startsWith("Starts by itself when the phone is charging on an unmetered network"))
         assertEquals("Off. A backup starts only when you tap Back up now.", CloudText.autoSummary(false))
         for (w in listOf(CloudText.AUTO_TITLE, CloudText.autoSummary(true), CloudText.autoSummary(false))) assertFalse(w, '\u2014' in w || '\u2013' in w)
@@ -101,7 +107,7 @@ class CloudAutoWorkTest {
         assertTrue(row.contains("cloudState?.update { it.copy(autoBackup = on) }"))
         // Off means off now: the run the app started by itself is stopped as well, by the tag every piece of automatic work carries.
         assertTrue(row.indexOf("CloudAuto.ensure(context)") in 0 until row.indexOf("if (!on) BackupScheduler.cancelAutomatic(context)"))
-        assertTrue(row.contains("RowContent(title = CloudText.AUTO_TITLE, supporting = CloudText.autoSummary(cloud.autoBackup))"))
+        assertTrue(row.contains("RowContent(title = CloudText.AUTO_TITLE, supporting = CloudText.autoLine(cloud.autoBackup))"))
         val worker = src("backup/BackupWorker.kt")
         assertTrue(worker.contains("if (auto) it.addTag(TAG_AUTO)"))
         assertTrue(worker.substringAfter("fun cancelAutomatic(context: Context) {").substringBefore("internal fun restartsAsAuto").contains("retryGate.cancelling { wm.cancelAllWorkByTag(TAG_AUTO) }.result.get()"))

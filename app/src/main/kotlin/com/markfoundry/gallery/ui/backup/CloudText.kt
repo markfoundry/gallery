@@ -4,7 +4,7 @@ import com.markfoundry.gallery.AppInfo
 import com.markfoundry.gallery.domain.CloudConfig
 import com.markfoundry.gallery.domain.CloudProvider
 
-/** The words of the cloud setup and the cloud rows of Back up photos. Pure, so the wording is tested (it makes promises about what is sent). */
+/** The words of the cloud setup and the cloud rows of Backup. Pure, so the wording is tested (it makes promises about what is sent). */
 object CloudText {
     const val OPEN_TITLE = "Back up to the cloud"
     const val OPEN_BUTTON = "Back up to the cloud"
@@ -159,6 +159,9 @@ object CloudText {
 
     /** The switch of the automatic cloud backup ([com.markfoundry.gallery.backup.BackupAutoRule.cloudStart]): on unless the user turns it off. */
     const val AUTO_TITLE = "Back up automatically while charging on Wi-Fi"
+
+    /** The switch's own line: the title says when, this says how often. What else makes it wait is in the sheet ([autoSummary]). */
+    fun autoLine(on: Boolean): String = if (on) "On. It looks about every six hours, and soon after new photos arrive." else AUTO_OFF
     private const val AUTO_ON = "Starts by itself when the phone is charging on an unmetered network (usually Wi-Fi) and there are new photos. It looks about every six hours, and soon after new photos arrive. It waits while battery saver is on, and after the phone was restarted it waits until you open ${AppInfo.NAME} once."
 
     /** For a phone set up before the automatic backup, when no notice could say it. */
@@ -166,12 +169,15 @@ object CloudText {
     const val AUTO_ON_OK = "OK"
 
     /** On the last step of the setup, when the switch is on (a bucket set up again keeps the user's off): a new backup starts without a press. */
-    const val STARTS_BY_ITSELF = "When this is done, the backup starts by itself whenever the phone is charging on Wi-Fi, the first one too. A switch in Back up photos turns that off."
+    const val STARTS_BY_ITSELF = "When this is done, the backup starts by itself whenever the phone is charging on Wi-Fi, the first one too. A switch in Backup turns that off."
     private const val AUTO_OFF = "Off. A backup starts only when you tap Back up now."
 
     fun autoSummary(on: Boolean): String = if (on) AUTO_ON else AUTO_OFF
 
     const val CHARGING_TITLE = "Only while charging"
+
+    /** The switch's own line. The app's own starts wait for the charger either way, so off speaks only of Back up now. */
+    fun chargingLine(on: Boolean): String = if (on) "On. Backups on Wi-Fi wait for the charger." else "Off. Back up now also runs on battery."
     const val CHARGING_SUMMARY = "Cloud backups wait for an unmetered network (usually Wi-Fi) and for the charger. Turn this off to back up on battery as well."
 
     /** sealed-bucket/spec/DEDUP.md section 5: on by default, and only exact copies are skipped. */
@@ -189,6 +195,9 @@ object CloudText {
     const val SHOW_CODE_ROW = "Show the recovery code"
     const val SHOW_CODE_SUMMARY = "Asks for your screen lock first"
     const val FORGET_TITLE = "Stop using this cloud"
+
+    /** The row's own line; everything that is forgotten is listed in the question it opens and in the sheet. */
+    const val FORGET_LINE = "What is in your cloud stays there."
     const val FORGET_SUMMARY = "${AppInfo.NAME} forgets your cloud, its key, the code, its list of copies and its share links on this phone. What is in your cloud stays there."
 
     fun forgetDialog(name: String): String =
