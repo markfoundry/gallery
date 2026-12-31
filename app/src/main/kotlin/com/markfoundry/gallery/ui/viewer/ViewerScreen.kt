@@ -138,6 +138,7 @@ import com.markfoundry.gallery.actions.RotateText
 import com.markfoundry.gallery.actions.WriteResult
 import com.markfoundry.gallery.backup.selected.SelectedText
 import com.markfoundry.gallery.data.LibraryViewModel
+import com.markfoundry.gallery.data.MediaAccess
 import com.markfoundry.gallery.data.MediaItem
 import com.markfoundry.gallery.data.MediaManage
 import com.markfoundry.gallery.data.MotionPhotoReader
@@ -1088,7 +1089,7 @@ private fun ViewerContent(
                 confirmRemove = null
                 scope.launch {
                     // Checked again: a card put back since the photo failed to open means the file is there.
-                    val missing = withContext(Dispatchers.IO) { MissingFile.isMissing { context.contentResolver.openFileDescriptor(item.uri, "r")?.close() } }
+                    val missing = withContext(Dispatchers.IO) { MissingFile.isMissing(MediaAccess.current(context)) { context.contentResolver.openFileDescriptor(item.uri, "r")?.close() } }
                     if (missing) {
                         pending = Pending(item, sessionIndexOf(item), Change.DELETED)
                         actions.deletePermanently(listOf(item))

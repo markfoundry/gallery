@@ -85,6 +85,7 @@ import coil3.memory.MemoryCache
 import coil3.request.CachePolicy
 import coil3.request.ImageRequest
 import coil3.request.crossfade
+import com.markfoundry.gallery.data.MediaAccess
 import com.markfoundry.gallery.data.MediaItem
 import com.markfoundry.gallery.domain.FormatSupport
 import com.markfoundry.gallery.domain.ZoomMath
@@ -349,7 +350,7 @@ internal fun ZoomableImage(
     // "Remove from library" only when the file itself is gone (5.7), not when it is merely unreadable.
     val missing by produceState(false, item.id, failed) {
         value = failed && withContext(Dispatchers.IO) {
-            MissingFile.isMissing { context.contentResolver.openFileDescriptor(item.uri, "r")?.close() }
+            MissingFile.isMissing(MediaAccess.current(context)) { context.contentResolver.openFileDescriptor(item.uri, "r")?.close() }
         }
     }
     val slow by produceState(false, item.id, fromFull, failed) {
