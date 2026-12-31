@@ -29,6 +29,20 @@ class MovedRecordsTest {
 
     private fun row(n: Int, key: String = "DCIM/Camera/IMG_$n.jpg", size: Long = n * 1_000L) = BackupRecord(key, size, 0, "o/" + gridId(n), 0)
 
+    /** In Trash with other bytes than were checked: the bucket has the older version only, so the photo is not "in your bucket". */
+    @Test
+    fun aPhotoThatChangedAndWasThenTrashedIsNeverACloudTile() {
+        val why = com.markfoundry.gallery.freeup.FreeUpWhy.CHANGED_THEN_TRASHED
+        val left = record(1, FreeUpState.LEFT).copy(why = why)
+        assertTrue(left.isChangedThenTrashed)
+        assertEquals(emptyList<MovedItem>(), MovedRecords.of(listOf(left), bucket, now))
+        // Whatever state such a record is later given, the reason alone keeps it out.
+        for (state in listOf(FreeUpState.IN_TRASH, FreeUpState.FREED)) {
+            assertEquals(state.name, emptyList<MovedItem>(), MovedRecords.of(listOf(record(1, state).copy(why = why)), bucket, now))
+        }
+        assertEquals(1, MovedRecords.of(listOf(record(1, FreeUpState.FREED)), bucket, now).size)
+    }
+
     @Test
     fun onlyWhatThisPhoneMovedToTheBucketInUseIsATile() {
         val all = FreeUpState.entries.mapIndexed { i, state -> record(i + 1, state) }

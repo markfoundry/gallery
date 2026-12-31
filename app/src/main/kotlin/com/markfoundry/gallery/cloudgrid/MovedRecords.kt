@@ -4,6 +4,7 @@ import com.markfoundry.gallery.freeup.FreeUpDestination
 import com.markfoundry.gallery.freeup.FreeUpMover
 import com.markfoundry.gallery.freeup.FreeUpRecord
 import com.markfoundry.gallery.freeup.FreeUpState
+import com.markfoundry.gallery.freeup.FreeUpWhy
 import com.markfoundry.sealedbucket.domain.BackupRecord
 
 /**
@@ -23,8 +24,13 @@ data class MovedRead(val items: List<MovedItem> = emptyList(), val copies: Map<S
 object MovedRecords {
     const val OBJECTS = "o/"
 
-    /** A record that can be a tile: a bucket's, in Trash by our move or gone from it. Every other state is a photo on the phone, or never ours. */
-    fun isMoved(r: FreeUpRecord): Boolean = r.ofBucket && (r.state == FreeUpState.IN_TRASH || r.state == FreeUpState.FREED)
+    /**
+     * A record that can be a tile: a bucket's, in Trash by our move or gone from it. Every other state is a photo on the phone, or never
+     * ours. A photo that changed and was then put in Trash ([FreeUpWhy.CHANGED_THEN_TRASHED], a `LEFT` record) is never one, whatever its
+     * state says: the bucket holds the version from before the change, not the photo that is in Trash.
+     */
+    fun isMoved(r: FreeUpRecord): Boolean =
+        r.ofBucket && (r.state == FreeUpState.IN_TRASH || r.state == FreeUpState.FREED) && r.why != FreeUpWhy.CHANGED_THEN_TRASHED
 
     /**
      * The records that are tiles: of the bucket and recovery code the backup uses **now** ([now]: its target and stamp; a record of another
