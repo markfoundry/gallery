@@ -29,7 +29,7 @@ class PrivacyClaimsTest {
         File(set, "kotlin").walkTopDown().filter { it.isFile && it.extension == "kt" }.toList()
     }.also { all -> assertTrue("the cloud package's sources are read too", all.any { it.name == "SigV4.kt" }) }
 
-    private val sentence = "${AppInfo.NAME} can connect to the internet to download model files you choose and, only if you set it up and allow it, to back up to a bucket of your own, encrypted on this phone first. It never sends an identifier, and nothing else leaves the phone."
+    private val sentence = "${AppInfo.NAME} can connect to the internet to download model files you choose and, only if you set it up and allow it, to back up to cloud storage of your own, encrypted on this phone first. It never sends an identifier, and nothing else leaves the phone."
 
     /** Pages the user or a reviewer reads. Dated review records (docs/REVIEW-*) say what main was at that commit and are not here. */
     private val documents = listOf(
@@ -87,9 +87,9 @@ class PrivacyClaimsTest {
         Regex(""""Nothing is sent"|WelcomeFact\("Nothing is sent"""") to "the title is Nothing of yours is sent: the app sends requests",
         Regex("""(?i)your photos stay on (this|your) phone|photos stay on your phone|private photo gallery[^\n]{0,80}stays on your phone""") to "a cloud backup can copy them, encrypted, to the user's own bucket: they stay with the user, not on the phone",
         Regex("""keeps your photos on your phone(?!,| unless)""") to "say what a cloud backup does beside it (it sends copies only to a bucket of the user's own)",
-        Regex("""(?i)cloud backup[^\n]{0,200}\bover Wi-Fi\b|sent over Wi-Fi to a storage bucket""") to "a cloud backup waits for an unmetered network, which is not always Wi-Fi",
+        Regex("""(?i)cloud backup[^\n]{0,200}\bover Wi-Fi\b|sent over Wi-Fi to (a storage bucket|cloud storage)""") to "a cloud backup waits for an unmetered network, which is not always Wi-Fi",
         Regex("""(?i)unmetered[^\n]{0,60}never (use )?mobile data|never (use|uses) mobile data""") to "an unmetered network can be a mobile plan the phone counts as unmetered, and the connections are not bound to the network the work waited for",
-        Regex("""No connection except a model download you chose\.|Nothing connects until you allow a download\b(?! or a bucket)|^\| Internet \| Only to download|<td>Internet</td><td>Only to download""") to "the app also connects, only if the user sets one up and allows it, for a cloud backup",
+        Regex("""No connection except a model download you chose\.|Nothing connects until you allow a download\b(?! or a cloud backup)|^\| Internet \| Only to download|<td>Internet</td><td>Only to download""") to "the app also connects, only if the user sets one up and allows it, for a cloud backup",
         Regex("""\.part\b(?!\.json)[^\n]{0,60}(unfinished|not finished|download)|(unfinished|not finished|download)[^\n]{0,60}`?\.part`?\b""") to "a download's unfinished file is .dl, .part is the folder copy",
         // Review of 27 Dec (the cloud backup): each was a sentence of a page that the backup made false.
         Regex("""(?i)nothing else in the app uses the network""") to "the cloud backup uses the network too: say \"apart from these downloads and the cloud backup\"",
@@ -108,14 +108,14 @@ class PrivacyClaimsTest {
         Regex("""(?i)everything else works offline""") to "the cloud library and a restore read the backup back over the internet",
         Regex("""(?i)mobile data only if you allow it for model files(?! or)""") to "a restore from a cloud backup can use mobile data too",
         Regex("""(?i)restore[^\n]{0,40}while it is queued""") to "the restore's queue file stays after the restore, until its card is cleared",
-        Regex("""(?i)nothing is deleted in the bucket or on this phone""") to "Stop using deletes the hidden files of a restore that has not finished",
+        Regex("""(?i)nothing is deleted in the cloud or on this phone""") to "Stop using deletes the hidden files of a restore that has not finished",
         Regex("""^(?![^\n]*rebuil)[^\n]*fingerprint the backup recorded""") to "an entry the index rebuilt has no fingerprint and is checked by the tags of its parts and its length: say so",
-        Regex("""Send to this bucket""") to "the bucket's switch also lets the cloud library and a restore read from it",
+        Regex("""Send to this cloud""") to "the bucket's switch also lets the cloud library and a restore read from it",
         // Review of 29 Dec (share links): each was a sentence that a share link, or a share service of the user's own, made false.
-        Regex("""(?i)writes nothing (there|to the bucket)(?! but)""") to "a share link you make writes one encrypted file to the bucket: say so",
+        Regex("""(?i)writes nothing (there|to the (bucket|cloud))(?! but)""") to "a share link you make writes one encrypted file to the bucket: say so",
         Regex("""(?i)except a model download you chose and a cloud backup you set up\b""") to "a share service set up for share links connects too",
         Regex("""(?i)apart from these downloads and the cloud backup, nothing""") to "share links use the network too: say \"the cloud backup and its share links\"",
-        Regex("""(?i)a model download you allowed and, only if you set one up and allow it, a cloud backup to a bucket of your own\.""") to "a share service of the user's own is a third connection",
+        Regex("""(?i)a model download you allowed and, only if you set one up and allow it, a cloud backup to (a bucket|storage) of your own\.""") to "a share service of the user's own is a third connection",
         Regex("""(?i)talks to outside parties in two cases only""") to "a share service of the user's own is a third",
     )
 
@@ -152,7 +152,7 @@ class PrivacyClaimsTest {
     @Test
     fun everyParagraphThatPromisesNoIdentifierSaysThatABackupRequestCarriesTheKeyId() {
         val promise = "never sends an identifier"
-        val clause = "A backup request carries the key ID of your bucket's key, in its signature, because your provider needs it to check the request; the application key itself is never sent."
+        val clause = "A backup request carries the key ID of your cloud's key, in its signature, because your provider needs it to check the request; the application key itself is never sent."
         val files = documents + listOf("site/privacy.html", "docs/play/PRIVACY-POLICY.md")
         val promising = files.flatMap { path -> text(path).lines().withIndex().filter { (_, line) -> promise in line }.map { (i, line) -> Triple(path, i + 1, line) } }
         assertTrue("the promise is made in the README and on the pages: ${promising.map { it.first }.distinct()}", promising.map { it.first }.distinct().containsAll(listOf("README.md", "PRIVACY.md", "site/index.html")))
@@ -291,15 +291,15 @@ class PrivacyClaimsTest {
             "It asks first, names the files and where they come from. Everything else works offline.",
             "Lets WorkManager wait for an unmetered network (usually Wi-Fi; mobile data only if you allow it for model files, and a mobile plan also qualifies)",
             "| `cloud-restore.json` | no_backup | A restore while it is queued: which backed-up files |",
-            "Nothing is deleted in the bucket or on this phone.",
+            "Nothing is deleted in the cloud or on this phone.",
             "each one is written into a hidden file, checked against the fingerprint the backup recorded, and only then shown",
-            "const val CONSENT_ROW_TITLE = \"Send to this bucket\"",
+            "const val CONSENT_ROW_TITLE = \"Send to this cloud\"",
             // Made false by share links (29 Dec).
-            "It only reads from your bucket and writes nothing there, uses mobile data only when you allow it",
+            "It only reads from your cloud and writes nothing there, uses mobile data only when you allow it",
             "- No connection except a model download you chose and a cloud backup you set up. No account, no server of ours.",
             "- Nothing connects except a model download you chose and a cloud backup you set up and allowed (see above).",
             "Apart from these downloads and the cloud backup, nothing in the app uses the network: no analytics, no crash reports.",
-            "The only connections Photos makes are a model download you allowed and, only if you set one up and allow it, a cloud backup to a bucket of your own.",
+            "The only connections Photos makes are a model download you allowed and, only if you set one up and allow it, a cloud backup to storage of your own.",
             "Your phone talks to outside parties in two cases only: the file hosts above, and the storage provider you chose.",
         )
         for (line in lines) assertTrue(line, staleHits("x", line).isNotEmpty())
@@ -310,15 +310,15 @@ class PrivacyClaimsTest {
             "Cancel deletes the unfinished file; finished files stay.",
             "A download that is not finished is kept here as .dl and .dl.json files; files being copied from a folder use .part",
             "Your photos stay with you.",
-            "- <app name> keeps your photos on your phone, and sends copies only to a bucket of your own if you set up a cloud backup.",
+            "- <app name> keeps your photos on your phone, and sends copies only to cloud storage of your own if you set up a cloud backup.",
             "and for a cloud backup you set up and allow, encrypted on this phone first: a backup waits for an unmetered network, and reading it back (the cloud library, a restore) uses mobile data only after you allow it",
             "checked against the fingerprint the backup recorded (an entry the index had to rebuild has none: its file is checked by the tag of each encrypted part and by its length only)",
             "are only ever handed files on the phone (`file` and `content` addresses). The one other player is the cloud library's: it plays a video through Photos' own `cloudvid` address",
             "mobile data only if you allow it for model files or for one restore from a cloud backup",
-            "A restore that has not finished stops there: what it put back stays, and the hidden files it had not finished writing are deleted. Nothing else is deleted on this phone, and nothing in the bucket.",
+            "A restore that has not finished stops there: what it put back stays, and the hidden files it had not finished writing are deleted. Nothing else is deleted on this phone, and nothing in the cloud.",
             "- No connection except a model download you chose, a cloud backup you set up and a share service you set up for share links. No account, no server of ours.",
             "Apart from these downloads, the cloud backup and its share links, nothing in the app uses the network: no analytics, no crash reports.",
-            "It only reads from your bucket and writes nothing there but one encrypted file for each share link you make",
+            "It only reads from your cloud and writes nothing there but one encrypted file for each share link you make",
             "The only outside parties your phone talks to are the model file hosts, when you download a model, and the storage provider you chose.",
             "- What the app makes (indexes, settings, face groups, the Vault) is kept in the app's private storage on your phone.",
             "Your face data, the names you give people, your tags, ratings and searches are never sent anywhere.",
@@ -655,7 +655,7 @@ class PrivacyClaimsTest {
             }
             val row = cells(path, "A cloud backup")[1]
             assertTrue("$path: the deletion table says how to stop, in the app's words ($stop): $row", row.contains(stop))
-            assertTrue("$path: and that the bucket keeps the copies: $row", row.contains("deletes nothing in the bucket"))
+            assertTrue("$path: and that the bucket keeps the copies: $row", row.contains("deletes nothing in the cloud"))
         }
         for (path in listOf("docs/play/PRIVACY-POLICY.md", "site/privacy.html")) {
             val body = unescape(text(path))
@@ -690,7 +690,7 @@ class PrivacyClaimsTest {
         }
         // The files, how a link is ended, and what Share and a share link do with a photo's place, on the pages that list them.
         val privacy = text("PRIVACY.md").lines()
-        for (file in listOf("cloud-shares.json", "share-site.bin")) assertTrue(file, privacy.single { it.startsWith("| `$file` |") }.contains("Gone with Stop using this bucket"))
+        for (file in listOf("cloud-shares.json", "share-site.bin")) assertTrue(file, privacy.single { it.startsWith("| `$file` |") }.contains("Gone with Stop using this cloud"))
         for (path in listOf("PRIVACY.md", "docs/play/PRIVACY-POLICY.md", "site/privacy.html")) {
             val row = cells(path, "A share link")[1]
             assertTrue("$path: $row", "Cancel link" in row && "cannot be cancelled early" in row && "Remove from list takes a link off this phone only" in row)
@@ -722,7 +722,7 @@ class PrivacyClaimsTest {
      */
     @Test
     fun theModelDownloadDialogNamesEveryConnectionInAboutsWords() {
-        val connections = "The only connections ${AppInfo.NAME} makes are a model download you allowed and, only if you set them up and allow them, a cloud backup to a bucket of your own and a share service of your own."
+        val connections = "The only connections ${AppInfo.NAME} makes are a model download you allowed and, only if you set them up and allow them, a cloud backup to storage of your own and a share service of your own."
         for (shown in listOf(true, false)) assertTrue("About's Network row", com.markfoundry.gallery.ui.settings.AboutText.network(shown).contains(connections))
         assertTrue("the sentence of the download sheets", com.markfoundry.gallery.settings.PrivacyReport.DOWNLOAD_SENTENCE.contains(connections))
         assertTrue("the Allow all model downloads dialog", com.markfoundry.gallery.ui.models.ModelsText.allowBody().contains(connections))
