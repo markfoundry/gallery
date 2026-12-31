@@ -242,6 +242,17 @@ class MovePreviewsTest {
         assertEquals(3, go { MovePreviews({ filling }, room = { filling.asked.size < 3 }, atOnce = 1).keep(ids(1..9)) })
     }
 
+    /** Wi-Fi went and mobile data took over in the middle of a pass: no further preview is fetched. */
+    @Test
+    fun aNetworkThatTurnsMeteredMidPassEndsIt() {
+        val source = Source()
+        assertEquals(3, go { MovePreviews({ source }, atOnce = 1, unmetered = { source.asked.size < 3 }).keep(ids(1..9)) })
+        assertEquals(3, source.asked.size)
+        // Text only: the real fetch is also told never to use a metered link, which the thumbnail store checks itself for each one.
+        val main = generateSequence(java.io.File("").absoluteFile) { it.parentFile }.map { java.io.File(it, "app/src/main/kotlin/com/markfoundry/gallery") }.first { it.isDirectory }
+        assertTrue("visit.thumbs.jpeg(objectId, allowMetered = false)" in java.io.File(main, "cloudgrid/MovePreviews.kt").readText())
+    }
+
     @Test
     fun onlyABucketThatCouldNotBeAskedCountsAgainstThePass() {
         assertEquals(PreviewEnd.KEPT, MovePreviews.endOf(ThumbResult.Jpeg(ByteArray(1))))

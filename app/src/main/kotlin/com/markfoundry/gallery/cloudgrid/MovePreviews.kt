@@ -64,6 +64,8 @@ class MovePreviews(
     private val onKept: () -> Unit = {},
     /** Told each photo the bucket has no usable preview of, so it is not asked for again and again. */
     private val onNone: (String) -> Unit = {},
+    /** The phone is on Wi-Fi now: asked before each fetch, so a pass ends when the network changes to mobile data under it. */
+    private val unmetered: () -> Boolean = { true },
 ) {
     /** How many of [objectIds] were fetched and checked. */
     suspend fun keep(objectIds: Collection<String>): Int {
@@ -85,7 +87,7 @@ class MovePreviews(
                     val work = launch(start = CoroutineStart.LAZY) {
                         repeat(atOnce) {
                             launch {
-                                while (isActive && !closed.get() && down.get() < MAX_DOWN && room()) {
+                                while (isActive && !closed.get() && down.get() < MAX_DOWN && room() && unmetered()) {
                                     val id = left.poll() ?: break
                                     when (source.keep(id)) {
                                         PreviewEnd.KEPT -> if (!closed.get() && kept.incrementAndGet() % TELL_EVERY == 0) onKept()
@@ -148,7 +150,7 @@ class MovePreviews(
          * Over a visit of the bucket in use that is online and has no phone library ([CloudGridSession.previewVisitOf]: opening it reads
          * neither MediaStore nor the ledger); its session ends with the pass.
          */
-        fun phone(context: Context, warn: (String) -> Unit, onNone: (String) -> Unit = {}): MovePreviews {
+        fun phone(context: Context, warn: (String) -> Unit, onNone: (String) -> Unit = {}, unmetered: () -> Boolean = { true }): MovePreviews {
             val app = context.applicationContext
             return MovePreviews({
                 val visit = CloudGridSession.previewVisitOf(app)
@@ -161,7 +163,7 @@ class MovePreviews(
                         visit.end()
                     }
                 }
-            }, warn, room = { app.cacheDir.usableSpace >= MIN_FREE_BYTES }, onKept = CloudGridSession::previewsKept, onNone = onNone)
+            }, warn, room = { app.cacheDir.usableSpace >= MIN_FREE_BYTES }, onKept = CloudGridSession::previewsKept, onNone = onNone, unmetered = unmetered)
         }
     }
 }

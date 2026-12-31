@@ -113,18 +113,54 @@ class PreviewKeeperTest {
     fun aTileOnScreenWithNoPictureAsksForOneButNotForEveryTile() {
         val bucket = Bucket()
         val k = keeper(bucket)
+        // An ask that could not start a pass (no Wi-Fi) does not use up the minute.
         wifi = false
         k.missed(gridId(5))
         k.missed(gridId(3))
+        assertEquals(0, bucket.opened.get())
         wifi = true
-        clock += PreviewKeeper.MISS_GAP_MS - 1
         k.missed(gridId(4))
-        Thread.sleep(100)
-        assertEquals("a tile a minute at most starts a pass", 0, bucket.opened.get())
-        clock += 1
-        k.missed(gridId(6))
         settle { bucket.kept.size == 6 }
-        assertEquals("the tiles that were on screen first, the latest first", listOf(gridId(6), gridId(4), gridId(3), gridId(5)), bucket.asked.take(4))
+        assertEquals("the tiles that were on screen first, the latest first", listOf(gridId(4), gridId(3), gridId(5)), bucket.asked.take(3))
+        // A pass started: for a minute a tile with no picture starts none.
+        wanted = wanted + moved(7) + moved(8)
+        clock += PreviewKeeper.MISS_GAP_MS - 1
+        k.missed(gridId(7))
+        Thread.sleep(150)
+        assertFalse(gridId(7) in bucket.asked)
+        clock += 1
+        k.missed(gridId(8))
+        settle { gridId(8) in bucket.kept }
+    }
+
+    /** Tiles that come on screen with no picture while a pass runs are not left for a later ask: one pass for them follows at once. */
+    @Test
+    fun tilesMissedWhileAPassRunsGetAPassOfTheirOwnStraightAfterIt() {
+        val gate = CountDownLatch(1)
+        val bucket = Bucket(gate = gate)
+        val k = keeper(bucket)
+        wanted = (1..3).map { moved(it) }
+        assertTrue(k.kick())
+        settle { bucket.asked.size == 1 }
+        // Free up space moved two more while the pass was out, and their tiles are on screen.
+        wanted = wanted + moved(8) + moved(9)
+        k.missed(gridId(9))
+        k.missed(gridId(8))
+        gate.countDown()
+        settle { bucket.kept.size == 5 }
+        assertEquals("first the plan, then the two tiles, latest first", ids(1..3) + listOf(gridId(8), gridId(9)), bucket.asked.toList())
+        assertEquals("a pass of its own", 2, bucket.opened.get())
+        Thread.sleep(150)
+        assertEquals("and no more than that", 2, bucket.opened.get())
+    }
+
+    /** A photo still in this phone's Trash draws its own thumbnail, so its preview is not fetched, unless its tile asked for one after all. */
+    @Test
+    fun aPhotoStillInTrashIsNotFetchedUnlessItsTileAsked() {
+        val items = listOf(moved(1, trashUntil = 99), moved(2), moved(3, trashUntil = 99))
+        val nothing = KeptPreviews(emptySet(), 0)
+        assertEquals(listOf(gridId(2)), PreviewKeeper.plan(items, nothing, emptySet(), emptyList()))
+        assertEquals("Trash was emptied under it: the tile asked", listOf(gridId(3), gridId(2)), PreviewKeeper.plan(items, nothing, emptySet(), listOf(gridId(3))))
     }
 
     @Test

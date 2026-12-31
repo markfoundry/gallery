@@ -35,7 +35,8 @@ class KeptPreviews(val ids: Set<String>, val bytes: Long) {
  * tried at the next ask.
  *
  * - On Wi-Fi only ([unmetered]); on mobile data or offline a kick opens no session.
- * - One pass at a time ([PreviewPasses]); a kick while one runs, or within [GAP_MS] of the last one's end, does nothing. The pass itself
+ * - One pass at a time ([PreviewPasses]); a kick while one runs, or within [GAP_MS] of the last one's end, does nothing. Tiles that came on
+ *   screen with no picture while a pass ran get one more pass straight after it, for them alone. The pass itself
  *   is [MovePreviews]: a few at once, a time limit that closes the session, a floor of free space, ended by Stop using.
  * - **What a pass asks for** ([plan]): first the photos whose tile was on screen with no picture, then the newest of the others, until
  *   the folder holds [FILL_BYTES] (under the thumbnail store's cap, so the store does not throw out one preview for the next). With more
@@ -67,8 +68,8 @@ class PreviewKeeper(
         }
         val now = nowMs()
         if (now - missKickAt < MISS_GAP_MS) return
-        missKickAt = now
-        kick()
+        // The minute counts from a pass that really started: an ask that was refused (one runs, one just ended, no Wi-Fi) uses up nothing.
+        if (kick()) missKickAt = now
     }
 
     /** Asks for a pass. Returns at once; false when none was started (one runs, one just ended, no Wi-Fi). */
@@ -83,6 +84,17 @@ class PreviewKeeper(
                     val got = previews { none += it }.keep(ids)
                     synchronized(missed) { missed.removeAll(ids.toSet()) }
                     log("pass: $got of ${ids.size} previews kept")
+                }
+                // Tiles that came on screen with no picture while that pass ran were not in its plan: they get one pass of their own
+                // at once (they are on screen now), and no more than that.
+                val late = synchronized(missed) { missed.toList() }
+                if (late.isNotEmpty() && unmetered()) {
+                    val more = plan(wanted(), kept(), none, late, fillBytes = 0)
+                    if (more.isNotEmpty()) {
+                        val got = previews { none += it }.keep(more)
+                        log("pass: $got of ${more.size} previews kept, for tiles on screen")
+                    }
+                    synchronized(missed) { missed.removeAll(late.toSet()) }
                 }
             } finally {
                 endedAt = nowMs()
@@ -115,7 +127,7 @@ class PreviewKeeper(
 
         /**
          * The object ids a pass asks for, in order: of [wanted] (no lost photo: the bucket has no copy of it to show), those not [kept] and
-         * not known to have [none]; the [missed] ones first, latest miss first, then the newest by date taken while the folder has room
+         * not known to have [none], and not still in this phone's Trash (those tiles draw the file's own thumbnail); the [missed] ones first, latest miss first, then the newest by date taken while the folder has room
          * under [fillBytes]. At most [max].
          */
         fun plan(
@@ -130,6 +142,8 @@ class PreviewKeeper(
             for (item in wanted) if (!item.lost && item.objectId !in kept.ids && item.objectId !in none) open.putIfAbsent(item.objectId, item)
             if (open.isEmpty()) return emptyList()
             val first = missed.asReversed().filter { it in open }.distinct()
+            // A photo still in this phone's Trash draws its own thumbnail: its preview is fetched only if its tile asked for one after all.
+            open.values.removeIf { it.inTrashUntilSec > 0 && it.objectId !in first }
             val room = ((fillBytes - kept.bytes) / ABOUT_BYTES).coerceIn(0, max.toLong()).toInt()
             val firstSet = first.toSet()
             val rest = if (room == 0) emptyList() else open.values.filter { it.objectId !in firstSet }.sortedByDescending { it.takenMs }.take(room).map { it.objectId }
@@ -148,7 +162,7 @@ class PreviewKeeper(
                     kept = { KeptPreviews.read(File(app.cacheDir, THUMBS)) },
                     unmetered = { host.link() == Link.UNMETERED },
                     passes = PreviewPasses.phone,
-                    previews = { onNone -> MovePreviews.phone(app, { Log.w(TAG, it) }, onNone) },
+                    previews = { onNone -> MovePreviews.phone(app, { Log.w(TAG, it) }, onNone, unmetered = { host.link() == Link.UNMETERED }) },
                     log = { Log.i(TAG, it) },
                 ).also { phoneKeeper = it }
             }
