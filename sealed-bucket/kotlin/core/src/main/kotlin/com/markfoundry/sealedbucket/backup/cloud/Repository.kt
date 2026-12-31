@@ -188,7 +188,8 @@ class Repository internal constructor(
     /**
      * **Not host API, and no screen calls it yet**: the one way to [Removals], the only writer of deletions (spec/CLOUD_DELETE.md section 5). Held back behind
      * [SealedBucketInternal] until the screens that confirm a delete exist; a source scan in the app holds that nothing there opts in to it. Its files are
-     * stamped for this key and this place, as a run's are, so a request can never follow a change of destination.
+     * stamped for this key and this place, as a run's are, so a request can never follow a change of destination, **and they are files of this place
+     * alone** ([RepoFiles.removals]): what waits for one place is never written over while another is in use.
      */
     @SealedBucketInternal
     fun removals(ledger: com.markfoundry.sealedbucket.backup.BackupLedger, settled: RemovalSettled = RemovalSettled.None, stop: () -> Boolean = { false }): RemovalsOpen {
@@ -216,7 +217,7 @@ class Repository internal constructor(
             val state = CloudState(File(host.keep, RepoFiles.STATE), stamp)
             val removals = Removals(
                 client, own, saved.code, CloudIndex(client, own, File(host.keep, RepoFiles.JOURNAL), state, stamp = stamp), state,
-                RemovalQueue(File(host.keep, RepoFiles.REMOVALS), own, stamp), RemovalState(File(host.keep, RepoFiles.REMOVED), stamp),
+                RemovalQueue(File(host.keep, RepoFiles.removals(to.targetId)), own, stamp), RemovalState(File(host.keep, RepoFiles.removed(to.targetId)), stamp),
                 ledger, to.targetId, saved.keyId, settled = settled, log = host.log,
             )
             return RemovalsOpen.Ready(removals) {
@@ -399,8 +400,11 @@ class Repository internal constructor(
     /**
      * What the device keeps for the destination besides its keys, in this order: the library's saved list; the restore's queue, first the hidden rows
      * it names (through [phone], which deletes only a hidden row of the host's own, so a published file stays), then the file; the caches (thumbnails,
-     * saved copies, what is open); the links and the share site; then the index journal and the state. No key is read. A queue file that stays is
-     * logged and the rest goes all the same: it is bound to this destination's stamp, so it is no queue for the next. Call with no restore running.
+     * saved copies, what is open); the links and the share site; then the index journal and the state; then the removal writer's queue and records
+     * **of this place** (left behind, the same place set up again with the same key would apply the old requests and look at the old put backs
+     * again). Another place's are not touched; with no destination known, every place's go. No key is read. A queue file that stays is
+     * logged and the rest goes all the same: it is bound to this destination's stamp, so it is no queue for the next. Call with no restore running,
+     * and with no removal run going.
      */
     fun forgetLocal(phone: PhoneSide) {
         File(host.keep, RepoFiles.LIBRARY).deleteRecursively()
@@ -415,6 +419,18 @@ class Repository internal constructor(
         File(host.keep, RepoFiles.JOURNAL).delete()
         File(host.keep, RepoFiles.STATE).delete()
         File(host.keep, "${RepoFiles.STATE}.tmp").delete()
+        forgetRemovals(destination()?.targetId)
+    }
+
+    /** The requests that wait and the purge's records of the place [targetId] go; null: no place is in use, and those of every place go. */
+    private fun forgetRemovals(targetId: String?) {
+        val names = if (targetId != null) {
+            listOf(RepoFiles.removals(targetId), RepoFiles.removed(targetId)).flatMap { listOf(it, "$it.tmp") }
+        } else {
+            host.keep.list()?.filter(RepoFiles::isRemovalFile).orEmpty()
+        }
+        val stayed = names.count { name -> File(host.keep, name).let { it.exists() && !it.delete() } }
+        if (stayed > 0) host.log.w(TAG, "forgetLocal: $stayed removal files could not be removed")
     }
 
     companion object {
