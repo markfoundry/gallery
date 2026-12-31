@@ -123,6 +123,9 @@ feature, its gate and its screens are not in this branch; what depends on it sta
 | TalkBack, after the tile's usual words | "only in your bucket" / "only in your bucket, in Trash on this phone until 30 January" |
 | TalkBack, a photo whose copy was found missing | "no longer in your bucket" / "no longer in your bucket, in Trash on this phone until 30 January" |
 | Cloud viewer, a photo whose copy was found missing | "This file is not in the bucket any more." (the viewer's existing words; the design says "This photo is no longer in your bucket") |
+| Cloud viewer opened from Photos, second action | "Remove from Photos" |
+| Its question | "Remove from Photos?" / "It stays in your bucket and in the Cloud library, where you can show it in the Photos tab again. No file is deleted." / for a lost copy: "Its copy is no longer in your bucket. This only takes it out of the Photos tab." / buttons "Remove", "Cancel" |
+| Info, first line | "The original is in your cloud backup, not on this phone." / "The original is in your cloud backup. This phone still has it in Trash." / "The original is no longer in your cloud backup." |
 | Settings > Privacy, settings and choices sentence | adds "the photos you removed from Photos" |
 | Settings > Privacy and `PRIVACY.md`, `cloud-thumbs` | "Thumbnails seen in the cloud library and the previews of photos you moved to your bucket, still encrypted as they came from the bucket, ..." (the rest as before) |
 | `PRIVACY.md`, browsing the cloud backup | "... a thumbnail only for a tile on screen (and, once, the preview of each photo Free up space moved off this phone, on Wi-Fi, so that the Photos tab can still show it), ..." |
@@ -158,39 +161,40 @@ runs off the main thread (`GridTimelineSource` on `Dispatchers.Default`, the row
 | The set of grid keys, 22,000 | 0.9 ms |
 
 **On the emulator** (`stax_test`, software renderer). A **debug** build, speed-compiled: the fake bucket lives in the debug harness, so no
-release build can run this, and a debug build's frames are slower than a release build's. 20,000 photos from `tools/perf/make_library.py`;
-2,005 moved photos seeded through the harness (a real-format bucket in the app's files, real free-up records, the real offline session
-with its key unwrap); `tools/perf/measure.py` flows; 5 rounds, the two columns interleaved round by round (the free-up store moved aside
-for "none moved"), one warm-up a column dropped; medians:
+release build can run this, and a debug build's frames are slower than a release build's. 12,000 photos from `tools/perf/make_library.py`
+(20,000 leave this emulator under 1 GB free, where no preview is kept); 2,005 moved photos seeded through the harness with **no preview**:
+the keeper fetched all of them from the harness bucket at the first start of Photos (2,000 sealed thumbnails in 14 seconds, the fake
+bucket being on the phone). `tools/perf/measure.py` flows; 5 rounds, the two columns interleaved round by round (the free-up store moved
+aside for "none moved"), one warm-up a column dropped; medians. The host's load was 9 to 11 and a Gradle test ran during the rounds:
 
-| | None moved | 2,005 moved |
+| | None moved | 2,005 moved, pictures kept |
 |---|---|---|
-| Cold start, displayed / fully drawn | 1,023 / 2,448 ms | 932 / 2,458 ms |
-| First moved tiles after the process started | | 3,333 ms (runs 3,333, 3,346, 2,808, 3,456, 3,234) |
-| `fling`: frames, janky, p50 / p90 / p99 | 365, 272, 73 / 101 / 125 ms | 384, 260, 61 / 89 / 117 ms |
-| `slow`: frames, janky, p50 / p90 / p99 | 478, 321, 57 / 85 / 117 ms | 482, 312, 57 / 85 / 109 ms |
-| PSS / Java heap after the three flows | 183.7 / 37.8 MB | 170.3 / 32.6 MB |
+| Cold start, first frame (displayed) | 854 ms (704 to 1,108) | 974 ms (911 to 1,051) |
+| Cold start, fully drawn | 2,241 ms (1,895 to 2,559) | 2,724 ms (2,644 to 2,916) |
+| First moved tiles after the process started | | 4,087 ms (3,545 to 5,131) |
+| `fling`: frames, janky, p50 / p90 / p99 | 323, 272, 81 / 113 / 150 ms | 330, 268, 73 / 105 / 150 ms |
+| `slow`: frames, janky, p50 / p90 / p99 | 438, 335, 61 / 93 / 121 ms | 488, 303, 57 / 85 / 129 ms |
+| PSS / Java heap after the three flows | 191.1 / 30.2 MB | 199.3 / 34.3 MB |
 
-What this run includes: the session's key unwrap, the records and ledger read, the rules, the sort and the rows for 22,005 items, and one
-image request a cloud tile. What it leaves out, plainly:
+What it says:
 
-- **The pictures.** The emulator's disk had 0.8 GB free with 20,000 photos on it, and the thumbnail store keeps nothing under 1 GB free, so
-  in this run every moved photo was the "not saved on this phone" tile (the seed's line "2005 previews kept" counted fetches, not files;
-  `MovePreviews` now fetches nothing when there is no room). A second run with room (5,000 photos, 305 moved, 2.4 MB of sealed
-  thumbnails in `cache/cloud-thumbs`) showed the kept thumbnails drawn on the tiles with the cloud mark, through the offline session, with
-  no crash. Its timings are not given: the host's load was 16 to 18 while it ran. So the cost of unsealing and decoding 2,000 thumbnails in
-  a fling at 20,000 photos is **not measured**.
-- The first moved tiles arrive about 0.9 s after "fully drawn" on this emulator: the chips' row and the tiles come in after the first grid.
-  How much of the 3.3 s is the start itself and how much the read was not split.
-- Memory is lower with moved photos in this run, which is noise between rounds, not a saving.
+- **With none moved** the grid is the library's own list and no session, chip or keeper pass exists: that column is the app as it was.
+- **Scrolling with 2,005 cloud tiles and their pictures is no slower** than without, in either flow. (The absolute frame times are a
+  debug build on a software renderer: both columns are far from a phone's.)
+- **The first frame is within the spread** (the ranges overlap).
+- **"Fully drawn" is about 0.5 s later with moved photos**, in every round. Not found out why: the first screen's sealed thumbnails are
+  opened and decoded while the library's own first thumbnails load, and the session's key is unwrapped then. On a phone, with a release
+  build, it was not measured.
+- **The chips and the cloud tiles arrive about 1.4 s after "fully drawn"** (the records are read off the main thread after the library is
+  there), so the grid moves down by the chips' row then.
+- Java heap about 4 MB more for 2,005 moved photos.
 
-**Against the design's budgets for the thin slice** (first grid at most 10 ms later than today; main-thread work per frame within 10% in
-`fling` and `scroller`): the medians above do not show a cost (fully drawn 2,448 against 2,458 ms; frames no slower), but the run is a
-debug build on a software renderer with empty tiles, and the spread between rounds is larger than 10 ms. **Not shown either way** on a
-release build, a real device or with real thumbnails. `docs/EFFICIENCY.md` has no budget for the grid.
+**Against the design's budgets** (first grid at most 10 ms later than today; frames within 10%): the frames hold; the first frame is not
+shown either way at this spread; "fully drawn" does not hold on this emulator with moved photos. **Not measured:** a release build, a real
+phone, 20,000 photos with pictures, 8,000 and more moved photos.
 
 The harness: the debug activity's probe `moved` (`adb shell am start -n <package>/.CloudIntegHarnessActivity --es probe moved --ei photos N
---el first <ms> --el last <ms> --ez previews true`) seeds the fake bucket, writes one `FREED` record a photo for it and keeps the previews
+--el first <ms> --el last <ms> --ez previews false`) seeds the fake bucket and writes one `FREED` record a photo for it
 (`app/src/debug/.../cloudgrid/CloudGridPerf.kt`); probe `clean` removes all of it.
 
 ## Duplicates
@@ -260,25 +264,21 @@ in `DateConsumersTest`.
 
 ## Not verified
 
-- The Cloud viewer on a real moved photo: no bucket was used. On the emulator a made-up tile opened the viewer, which said "This file is
-  not in the bucket any more." as it should for an id no bucket has. Whether a photo moved a minute ago, which the library's saved list does
-  not name yet, opens from its entry was read in the code (`ViewerFacts.of(entry)`) and not run.
-- "Put back on this phone" with Android's dialog, and the viewer closing after it: unit tests for the rule and the item only; not run on a
-  device (it needs a real move, which needs a bucket).
-- A kept thumbnail drawn on a tile was seen on the emulator through the harness bucket (305 moved photos), and the empty tile with the
-  mark when the disk had no room. A preview kept by a real move against a real bucket was not run.
-- A restore taking its tile away: the whole flow is a unit test over the real store and a ledger; not run on a device.
-- Two rules of this round have no test, they are in composables: Photos asking for a read at every start (`PhotosTab.kt`), and the
-  viewer staying open on a read that failed (`CloudGridUi.kt`; the flag it reads, `GridTimeline.read`, is tested).
-- The preview pass against a bucket that really stalls: tested with a fake whose fetch blocks a thread until the session is closed.
-  That closing the real session ends a request in flight is the package's rule (`CloudReader.close` cancels its clients), read and not
-  run here against a dead network.
-- Stop using in the middle of a real pass on a device, and a tile gaining its picture when a pass ends: unit tests only.
-- `MovePreviews.MIN_FREE_BYTES` repeats the package's floor (a host app cannot name `ThumbStore`): nothing ties the two numbers.
+- **Nothing here ran against a real bucket or a real phone.** A real Free up space move, its tiles, the keeper against a real network
+  (and a metered one), the Cloud viewer loading a real original, Restore ending the record on a device: unit tests and the emulator's
+  fake bucket only.
+- Seen on the emulator (debug build, fake bucket): 2,005 moved photos whose pictures the keeper fetched at the first start of Photos,
+  drawn on the tiles with the cloud mark; the chips. In the earlier rounds on `feat/cloud-grid-thin`: "Cloud only", the selection bar
+  with "Remove from Photos", the snackbar with Undo, the empty tile when the disk had no room.
+- **Not looked at on the emulator:** the viewer's "Remove from Photos" question, Info's first line, a tile of a twin appearing when the
+  last file leaves the phone. They are in unit tests (the rules and the words), the composables themselves are not tested.
+- Rules in composables with no test: Photos asking for a read and for the previews at every start (`PhotosTab.kt`), the viewer staying
+  open on a read that failed and closing after Remove (`CloudGridUi.kt`), a tile on screen with no picture asking the keeper
+  (`CloudGridSession.fetcher`).
+- "Put back on this phone" with Android's dialog: the rule and the item are tested; not run on a device.
+- That closing the real session ends a request in flight is the package's rule (`CloudReader.close` cancels its clients): read, not run
+  against a dead network.
+- `MovePreviews.MIN_FREE_BYTES` (1 GB) and `PreviewKeeper.FILL_BYTES` (200 MB under the store's 256 MB) repeat the package's numbers (a
+  host app cannot name `ThumbStore`): nothing ties them.
 - TalkBack on a cloud tile: the words are tested, not listened to.
-- Seen on the emulator in the first round (debug build, 40 made-up moved photos): the chips under the memory strip, cloud tiles sorted in by day with the mark,
-  "Cloud only", the selection bar with "Remove from Photos", the snackbar with Undo, the tile gone after it. The emulator was set to a
-  right-to-left layout by another run, so the screens were seen mirrored.
-- The speed budgets, and the cost of real thumbnails in a fling (see "Speed").
-- The words changed in the review round (the lost snackbar, "Restore them to the phone first", "Move to Trash" hidden) are tested as
-  text and rule, not looked at on the emulator.
+- Speed on a release build and on a phone (see "Speed").
