@@ -136,6 +136,7 @@ import com.markfoundry.gallery.vault.sampleSizeFor
 import com.markfoundry.sealedbucket.backup.cloud.CloudEntry
 import com.markfoundry.sealedbucket.backup.cloud.library.CloudLibrary
 import com.markfoundry.sealedbucket.backup.cloud.library.LibraryRows
+import com.markfoundry.sealedbucket.backup.cloud.library.LibraryState
 import com.markfoundry.sealedbucket.backup.cloud.library.OpenResult
 import com.markfoundry.sealedbucket.backup.cloud.library.PhonePlace
 import com.markfoundry.sealedbucket.backup.cloud.library.RestoreQueue
@@ -190,6 +191,8 @@ fun CloudViewerScreen(
     lostToo: (id: String) -> Boolean = { false },
     // A line the opener puts at the top of Info for the page shown (Photos: the original is only in the bucket).
     infoNote: (id: String) -> String? = { null },
+    // The ids the opener knows to be in the bucket though the list saved on this phone may not name them yet (Photos: what this phone moved).
+    expected: (id: String) -> Boolean = { false },
     // "Remove location when sharing" (Settings > Privacy), for Send.
     stripLocationOnShare: Boolean = false,
 ) {
@@ -226,7 +229,7 @@ fun CloudViewerScreen(
     val veil = rememberCloudVeil(blurInViewer, openedId)
     val revealGate = rememberRevealGate(nav.openVault) { Toast.makeText(context, it, Toast.LENGTH_SHORT).show() }
     val currentId = ids.getOrNull(pager.currentPage)
-    val currentFacts = rememberFacts(library, rows, currentId, lostToo)
+    val currentFacts = rememberFacts(library, rows, currentId, lostToo, state, expected)
     val currentLost = currentFacts?.lost != false
     val currentCovered = currentId != null && veil.covers(currentId, currentFacts?.isPrivate != false)
     // A covered page shows no name or folder: Info closes with it (the app was left, so a page shown by a tap is covered again).
@@ -312,7 +315,11 @@ fun CloudViewerScreen(
                 },
         ) { page ->
             val id = ids.getOrNull(page) ?: return@HorizontalPager
-            val facts = rememberFacts(library, rows, id, lostToo) ?: return@HorizontalPager
+            val facts = rememberFacts(library, rows, id, lostToo, state, expected) ?: run {
+                // A photo the opener knows, while the bucket's list is read: loading, never "not in the bucket".
+                if (expected(id)) Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
+                return@HorizontalPager
+            }
             // An entry of a private folder holds the secure window (no screenshot, a blank Recents card) while its page is on screen, as the Photos viewer does.
             if (facts.isPrivate) VaultSecureWindow()
             if (veil.covers(id, facts.isPrivate)) {
@@ -394,12 +401,26 @@ fun CloudViewerScreen(
  * since lost); null while that is read, so nothing is opened for an item that is not known to be a photo or a video.
  */
 @Composable
-private fun rememberFacts(library: CloudLibrary, rows: LibraryRows?, id: String?, lostToo: (String) -> Boolean): ViewerFacts? =
-    rememberListed(library, rows, id)?.lostIf(id != null && lostToo(id))
+private fun rememberFacts(
+    library: CloudLibrary,
+    rows: LibraryRows?,
+    id: String?,
+    lostToo: (String) -> Boolean,
+    state: LibraryState,
+    expected: (String) -> Boolean,
+): ViewerFacts? = rememberListed(library, rows, id, state, id != null && expected(id))?.lostIf(id != null && lostToo(id))
 
 /** [rememberFacts] as the list and the entry say it, before what the opener knows. */
 @Composable
-private fun rememberListed(library: CloudLibrary, rows: LibraryRows?, id: String?): ViewerFacts? {
+private fun rememberListed(library: CloudLibrary, rows: LibraryRows?, id: String?, state: LibraryState, expected: Boolean): ViewerFacts? {
+    val saved = rememberSaved(library, rows, id) ?: return null
+    // Named by no list: for an item the opener knows, that is a verdict only once the bucket's list was read in this visit.
+    return if (saved === ViewerFacts.GONE && id != null) CloudViewerModel.factsOf(null, state, expected) else saved
+}
+
+/** The facts of [id] from the list shown, else from the list saved on this phone; [ViewerFacts.GONE] when neither names it. */
+@Composable
+private fun rememberSaved(library: CloudLibrary, rows: LibraryRows?, id: String?): ViewerFacts? {
     val known = remember(rows, id) { if (id == null) ViewerFacts.GONE else ViewerFacts.of(rows, id) }
     if (known != null) return known
     val read by produceState<EntryRead?>(null, id) { value = EntryRead(id, id?.let { library.details(it) }) }
@@ -484,7 +505,7 @@ private fun CloudPhotoPage(
     LaunchedEffect(id, allow, tries, isCurrent, facts.lost, returns) {
         val facts = factsNow
         if (facts.lost) {
-            page = PhotoPage.Notice(CloudViewerModel.lostNotice())
+            page = PhotoPage.Notice(CloudViewerModel.lostNotice(facts.unchecked))
             return@LaunchedEffect
         }
         if (!isCurrent || image != null || !awake()) return@LaunchedEffect
@@ -699,7 +720,7 @@ private fun CloudVideoPage(
         }
     }
     val notice = when {
-        facts.lost -> CloudViewerModel.lostNotice()
+        facts.lost -> CloudViewerModel.lostNotice(facts.unchecked)
         // A video that played and stopped at a part not saved on this phone says so for that part.
         loaded && player.failed -> CloudViewerModel.videoNotice(player.failure, player.unplayable, player.phoneFailed, facts.sizeBytes, part = player.renderedId == id)
         else -> null

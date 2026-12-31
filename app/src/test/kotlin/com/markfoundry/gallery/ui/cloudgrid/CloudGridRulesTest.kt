@@ -77,6 +77,13 @@ class CloudGridRulesTest {
     }
 
     @Test
+    fun theViewerClosesOnlyWhenAReadThatWorkedSaysThePhotoIsNoTile() {
+        assertTrue(CloudGridRules.closes(read = true, stillATile = false))
+        assertFalse("still a tile: the dialog was declined", CloudGridRules.closes(read = true, stillATile = true))
+        assertFalse("a failed read shows no tile at all: not an answer", CloudGridRules.closes(read = false, stillATile = false))
+    }
+
+    @Test
     fun infoSaysWhereTheOriginalIs() {
         assertEquals("The original is in your cloud backup, not on this phone.", CloudGridRules.infoNote(lost = false, inTrash = false))
         assertEquals("The original is in your cloud backup. This phone still has it in Trash.", CloudGridRules.infoNote(lost = false, inTrash = true))

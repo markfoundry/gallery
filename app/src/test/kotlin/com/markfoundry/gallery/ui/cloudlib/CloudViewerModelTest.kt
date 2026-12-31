@@ -322,4 +322,41 @@ class CloudViewerModelTest {
         assertEquals("27 December 2026, 4.2 MB", CloudInfo.olderRow(entry(at = 0), utc, uk))
         assertNotNull(CloudInfo.olderRow(entry(at = 0, taken = 0), utc, uk))
     }
+
+    /**
+     * A photo Free up space moved, opened from Photos, on a phone whose saved list does not name it (it was backed up after the last visit
+     * of the Cloud library, or no list was ever saved): it is loading while the bucket's list is read, never "not in the bucket".
+     */
+    @Test
+    fun aFreedPhotoTheSavedListDoesNotNameIsLoadingOrUncheckedAndGoneOnlyWhenAFreshListSaysSo() {
+        val rows = com.markfoundry.sealedbucket.backup.cloud.library.LibraryRows.EMPTY
+        fun facts(state: LibraryState, expected: Boolean = true) = CloudViewerModel.factsOf(null, state, expected)
+        assertNull("nothing asked yet: loading", facts(LibraryState.Idle))
+        assertNull("being read: loading", facts(LibraryState.Reading(0, 0, null, 0)))
+        for (state in listOf(LibraryState.Offline(null, 0), LibraryState.NeedsMeteredOk(1, null, 0), LibraryState.Refused(CloudWhy.NO_CONNECTION, null, 0), LibraryState.Ready(rows, LibraryHealth(), 0, fresh = false))) {
+            val f = facts(state)!!
+            assertTrue("$state: could not be checked, so nothing is opened", f.lost && f.unchecked)
+            assertEquals("Your bucket could not be checked for this file now. Try again on Wi-Fi.", CloudViewerModel.lostNotice(f.unchecked).text)
+        }
+        val gone = facts(LibraryState.Ready(rows, LibraryHealth(), 0, fresh = true))!!
+        assertTrue("the bucket's own list, read now, does not name it", gone.lost && !gone.unchecked)
+        assertEquals("This file is not in the bucket any more.", CloudViewerModel.lostNotice(gone.unchecked).text)
+        // An id nobody vouches for (the Cloud library's own viewer) is gone as ever, whatever the state.
+        assertSame(ViewerFacts.GONE, facts(LibraryState.Idle, expected = false))
+        // What the saved list does name is shown from it at once.
+        val known = ViewerFacts.GONE.copy(lost = false)
+        assertSame(known, CloudViewerModel.factsOf(known, LibraryState.Idle, expected = true))
+    }
+
+    /** Opened from Photos, the viewer reads the bucket's list once, and never on mobile data without the user's word. */
+    @Test
+    fun theListIsReadOnceForAViewerOpenedFromPhotos() {
+        val scope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Job())
+        val idle = FakeLibrary()
+        assertTrue(CloudViewerModel.readListOnce(idle, scope))
+        assertEquals(listOf(scope to false), idle.reads)
+        val busy = FakeLibrary(LibraryState.Reading(0, 0, null, 0))
+        assertFalse(CloudViewerModel.readListOnce(busy, scope))
+        assertTrue(busy.reads.isEmpty())
+    }
 }

@@ -25,6 +25,7 @@ import com.markfoundry.gallery.cloudgrid.CloudHiddenStore
 import com.markfoundry.gallery.settings.AppSettings
 import com.markfoundry.gallery.ui.Route
 import com.markfoundry.gallery.ui.components.ToolbarAction
+import androidx.lifecycle.viewModelScope
 import com.markfoundry.sealedbucket.backup.cloud.library.LibraryVisit
 import com.markfoundry.sealedbucket.backup.cloud.library.RestoreQueue
 import kotlinx.coroutines.Dispatchers
@@ -156,6 +157,9 @@ fun CloudViewerEntry(
     first: (id: String) -> List<ToolbarAction> = { emptyList() },
     lostToo: (id: String) -> Boolean = { false },
     infoNote: (id: String) -> String? = { null },
+    // Photos: the ids this phone moved to the bucket. With it the bucket's list is read once for this viewer, since the list saved on the
+    // phone is only as new as the last visit of the Cloud library and may not name them.
+    expected: ((id: String) -> Boolean)? = null,
 ) {
     val context = LocalContext.current
     val parent = remember(entry) { runCatching { nav.getBackStackEntry(parentRoute) }.getOrNull() }
@@ -173,6 +177,7 @@ fun CloudViewerEntry(
     // been swiped to, so no page of it was opened by a tap (docs/PRIVATE-BLUR.md).
     val restored = remember(visit) { visit.viewerIds == null }
     CountedScreen(visit.library)
+    if (expected != null) LaunchedEffect(visit) { CloudViewerModel.readListOnce(visit.library, visit.viewModelScope) }
     val sharing = remember(visit, context) { phoneShareParts(context, visit.library) }
     CloudViewerScreen(
         visit.library, visit.restore, start.first, start.second,
@@ -192,6 +197,7 @@ fun CloudViewerEntry(
         first = first,
         lostToo = lostToo,
         infoNote = infoNote,
+        expected = expected ?: { false },
         stripLocationOnShare = settings.stripLocationOnShare,
     )
 }

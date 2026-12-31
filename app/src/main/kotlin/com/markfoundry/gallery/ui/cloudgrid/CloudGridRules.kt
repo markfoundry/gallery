@@ -109,6 +109,12 @@ object CloudGridRules {
         ToolbarAction(CloudGridText.REMOVE, Icons.Outlined.VisibilityOff, onRemove),
     )
 
+    /**
+     * The viewer closes after Put back or Remove once the photo asked for is no tile any more, and only on a list whose records were
+     * [read]: a read that failed (or has not happened yet) shows no tile at all, which says nothing about this photo.
+     */
+    fun closes(read: Boolean, stillATile: Boolean): Boolean = read && !stillATile
+
     /** Info's first line for a moved photo: where the original is. */
     fun infoNote(lost: Boolean, inTrash: Boolean): String = when {
         lost -> CloudGridText.INFO_LOST

@@ -99,7 +99,7 @@ fun CloudGridViewerEntry(entry: NavBackStackEntry, nav: NavController, settings:
     LaunchedEffect(timeline, askedFor) {
         val asked = askedFor ?: return@LaunchedEffect
         // Only a read that worked says the photo is no tile any more: a read that failed shows no tile at all for a moment.
-        if (timeline.read && !timeline.tiles.has(asked)) nav.popBackStack()
+        if (CloudGridRules.closes(timeline.read, timeline.tiles.has(asked))) nav.popBackStack()
     }
     var removing by rememberSaveable { mutableStateOf<String?>(null) }
     val context = LocalContext.current
@@ -122,6 +122,7 @@ fun CloudGridViewerEntry(entry: NavBackStackEntry, nav: NavController, settings:
     }
     CloudViewerEntry(
         entry, nav, settings, parentRoute = Route.PHOTOS,
+        expected = { id -> timeline.tiles.has(id) && !timeline.tiles.lost(id) },
         infoNote = { id -> CloudGridRules.infoNote(lost = timeline.tiles.lost(id), inTrash = timeline.tiles.inTrash(id) != null) },
         first = { id ->
             CloudGridRules.first(
