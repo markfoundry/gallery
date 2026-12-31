@@ -143,6 +143,7 @@ class MobileWiringTest {
         assertTrue(run.contains("val meter = if (mobile) MobileRun.meter(app) else null"))
         assertTrue("every progress report is counted, not one a second", run.indexOf("meter?.seen(p.bytesDone)") in 0 until run.indexOf("if (updates.due()) {"))
         assertTrue(run.indexOf("meter?.close()") > run.indexOf("engine.run("))
+        assertTrue("the list the run reads before it sends is counted too", run.contains("listRead = { meter?.read(it) },"))
         assertTrue("it says nothing of the library", run.contains("val wholePlan = picked == null && !mobile"))
         assertTrue(run.contains("BigFiles.remember(watch, runLog.cut, runLog.copiedIds, background && !mobile,"))
         assertTrue("no hold of the automatic backup from a mobile slice", run.contains("if (mobile) Unit else\n                        if (picked != null && SelectedPark.afterStop(next)) park(result.remaining) else watch.update { it.copy(noProgressAtMs = System.currentTimeMillis()) }"))

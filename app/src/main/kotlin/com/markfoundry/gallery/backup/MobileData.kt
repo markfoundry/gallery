@@ -151,6 +151,17 @@ internal class MobileMeter(
         if (waiting >= everyBytes || (waiting > 0 && clock() - at >= everyMs)) write()
     }
 
+    /**
+     * Bytes the run downloaded that its progress does not show (the cloud's list, read before a file is sent): counted like the bytes it sent, and
+     * written at once (a run that sends nothing after it has still used them).
+     */
+    @Synchronized
+    fun read(bytes: Long) {
+        if (bytes <= 0) return
+        seen += bytes
+        write()
+    }
+
     /** The run ended: what was not written yet is. */
     @Synchronized
     fun close() = write()
