@@ -26,6 +26,23 @@ class CloudTilesTest {
         assertEquals(DateSource.TAKEN, tiles.items[0].dateSource)
     }
 
+    /** The grid hands back an index of the list it drew; the tiles may be a shorter list by then. `tiles.items[i]` ended the app there. */
+    @Test
+    fun aTapPastTheTilesOpensNothing() {
+        val tiles = CloudTiles.of(rows, LibraryFilter.VIDEOS)
+        assertEquals(tiles.items[1], tiles.tapped(1))
+        assertNull(tiles.tapped(tiles.items.size))
+        assertNull(tiles.tapped(4))
+        assertNull(tiles.tapped(-1))
+        assertNull(CloudTiles.EMPTY.tapped(0))
+        // Text only: the screen opens the tile of the list the grid was drawn from, never an index into whatever the tiles are at the tap.
+        val screen = java.io.File("src/main/kotlin/com/markfoundry/gallery/ui/cloudlib/CloudLibraryScreen.kt").readText()
+        assertTrue("no bare index into the tiles", !screen.contains("tiles.items[") && !screen.contains("drawn.items["))
+        assertTrue(Regex("""val drawn = tiles\s+MediaGrid\(\s+items = drawn\.items,""").containsMatchIn(screen))
+        assertTrue("val tile = drawn.tapped(i) ?: return@MediaGrid" in screen)
+        assertTrue("if (selectMode) selection.toggle(tile.id) else nav.openViewer(drawn.ids, i)" in screen)
+    }
+
     @Test
     fun theChipsKeepTheirRows() {
         assertEquals(listOf(testId(1), testId(2), testId(4)), CloudTiles.of(rows, LibraryFilter.NOT_ON_PHONE).ids)

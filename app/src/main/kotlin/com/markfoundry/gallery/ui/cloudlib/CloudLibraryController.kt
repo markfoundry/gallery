@@ -27,7 +27,6 @@ import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.mapLatest
 import kotlinx.coroutines.flow.onEach
-import kotlinx.coroutines.flow.runningFold
 import kotlinx.coroutines.flow.stateIn
 
 /** The chips under the top bar (design 1 A). */
@@ -203,6 +202,12 @@ class CloudTiles(val rows: LibraryRows, val items: List<MediaItem>, private val 
     /** The object ids of the tiles in order (what the viewer pages over). */
     val ids: List<String> by lazy(LazyThreadSafetyMode.NONE) { items.map { rows.id(rowOfTile.getValue(it.id)) } }
 
+    /**
+     * The tile a tap at [index] of a grid drawn from these tiles means; null for an index that is none of theirs (a tap in the frame the list
+     * became shorter must open nothing, not end the app).
+     */
+    fun tapped(index: Int): MediaItem? = items.getOrNull(index)
+
     /** The place of [objectId] among the tiles, or -1. */
     fun indexOfObject(objectId: String): Int {
         val tile = tileId(objectId)
@@ -311,6 +316,23 @@ class LastTiles {
     @Volatile private var made: Pair<TilesOf, CloudTiles>? = null
     var filter: LibraryFilter = LibraryFilter.ALL
 
+    /** Whether the bucket could be asked when the visit last looked, and how many times that has changed: the loader's turn ([KeptLoader]). */
+    @Volatile private var asked: Boolean? = null
+    @Volatile var epoch: Int = 0
+        private set
+
+    /**
+     * The turn for a list that [asks] the bucket or cannot now: a new one only when that changed. A screen made again after the viewer goes on
+     * from the turn it left, so its loader is the one it left too.
+     */
+    fun turn(asks: Boolean): Int {
+        if (asked != asks) {
+            asked = asks
+            epoch++
+        }
+        return epoch
+    }
+
     /** The tiles made for [of] earlier in this visit, or null. */
     fun of(of: TilesOf): CloudTiles? = made?.takeIf { it.first == of }?.second
 
@@ -382,8 +404,8 @@ class CloudLibraryController(
      * Changes each time the list goes between "the bucket cannot be asked now" (offline, mobile data not allowed, refused) and a state that asks it: a tile
      * drawn as a placeholder for "not now" must not stay in the loader's cache when the bucket can be reached again, so the loader is made again.
      */
-    val epoch: StateFlow<Int> = library.state.map { CloudLibraryPage.asks(it) }.distinctUntilChanged().runningFold(0) { n, _ -> n + 1 }
-        .stateIn(scope, SharingStarted.Eagerly, 0)
+    val epoch: StateFlow<Int> = library.state.map { CloudLibraryPage.asks(it) }.distinctUntilChanged().map(last::turn)
+        .stateIn(scope, SharingStarted.Eagerly, last.epoch)
 
     /**
      * The chips offered: "Not restored" only while some item failed to restore, "Hidden from Photos" only while something was removed from

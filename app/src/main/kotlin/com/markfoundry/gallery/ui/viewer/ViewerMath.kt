@@ -1,5 +1,6 @@
 package com.markfoundry.gallery.ui.viewer
 
+import com.markfoundry.gallery.vault.sampleSizeFor
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
@@ -159,4 +160,23 @@ internal object ViewerDecodeSize {
      * page on screen keeps its photo so coming back shows it at once.
      */
     fun keepsFull(isCurrent: Boolean, appInFront: Boolean): Boolean = isCurrent || appInFront
+
+    /**
+     * The most pixels one decoded photo may hold: 64 MB as ARGB_8888. Android refuses to draw a bitmap over 100 MB, and that refusal is thrown
+     * while the page is drawn, where nothing can catch it.
+     */
+    const val MAX_PIXELS = 16_000_000
+
+    /**
+     * The sample size a [width] x [height] photo is decoded at by a page that has no sharp tiles to zoom into (the Cloud viewer: its photo is
+     * not a file of the phone a region can be read from). Halved while the shorter side stays at or above [screenPx], so a zoom has detail;
+     * and halved on while that still holds more than [MAX_PIXELS] (a 13000 x 3000 panorama was 156 MB, a 108 MP photo 108 MB). A sample
+     * size and not an exact size at the cap: for an exact size the decoder first holds the sampled picture whole, which is the memory this
+     * rule is there to save.
+     */
+    fun sample(width: Int, height: Int, screenPx: Int): Int {
+        var sample = sampleSizeFor(width, height, screenPx)
+        while ((width / sample).toLong() * (height / sample) > MAX_PIXELS) sample *= 2
+        return sample
+    }
 }

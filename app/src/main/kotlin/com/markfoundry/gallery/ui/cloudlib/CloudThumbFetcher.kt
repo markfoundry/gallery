@@ -16,6 +16,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.Lifecycle
@@ -425,25 +426,62 @@ sealed interface TileAnswer {
 }
 
 /**
- * The loader the cloud tiles draw with: its own bounded memory cache (24 MB), no disk cache, shut down with the screen. It is made again when mobile
- * data is allowed (fewer lanes) and when [epoch] changes (the network came back: a placeholder drawn for "not now" must not stand in the cache).
+ * The loader the cloud tiles draw with: its own bounded memory cache (24 MB), no disk cache, shut down with the screen, or with the visit when
+ * the visit keeps it ([kept]: the library's tiles, so a return from the viewer finds their pictures). It is made again when mobile data is allowed
+ * (fewer lanes) and when [epoch] changes (the network came back: a placeholder drawn for "not now" must not stand in the cache).
  * [awake] says whether the screen is on: nothing is fetched while it is not.
  */
 @Composable
-fun rememberCloudImageLoader(thumbs: ThumbSource, allowMetered: Boolean, epoch: Int, awake: () -> Boolean): ImageLoader {
-    val context = LocalContext.current
-    val loader = remember(context, thumbs, allowMetered, epoch) {
-        ImageLoader.Builder(context)
-            .components {
-                add(CloudThumbKeyer())
-                add(CloudThumbFetcher.Factory(thumbs, allowMetered, LaneGate(CloudThumbs.lanes(allowMetered)), awake, phoneThumbs(context.applicationContext)))
-            }
-            .memoryCache { MemoryCache.Builder().maxSizeBytes(MEMORY_BYTES).build() }
-            .diskCache(null)
-            .build()
+fun rememberCloudImageLoader(thumbs: ThumbSource, allowMetered: Boolean, epoch: Int, kept: KeptLoader<Any, ImageLoader>? = null, awake: () -> Boolean): ImageLoader {
+    val context = LocalContext.current.applicationContext
+    val awakeNow by rememberUpdatedState(awake)
+    val loader = remember(context, thumbs, allowMetered, epoch, kept) {
+        // A kept loader outlives this screen: it asks the screen that draws with it now, and is not on when there is none.
+        val isAwake: () -> Boolean = if (kept == null) ({ awakeNow() }) else ({ kept.awake() })
+        val make = {
+            ImageLoader.Builder(context)
+                .components {
+                    add(CloudThumbKeyer())
+                    add(CloudThumbFetcher.Factory(thumbs, allowMetered, LaneGate(CloudThumbs.lanes(allowMetered)), isAwake, phoneThumbs(context)))
+                }
+                .memoryCache { MemoryCache.Builder().maxSizeBytes(MEMORY_BYTES).build() }
+                .diskCache(null)
+                .build()
+        }
+        if (kept == null) make() else kept.of(Triple(thumbs, allowMetered, epoch), make)
     }
-    DisposableEffect(loader) { onDispose { loader.shutdown() } }
+    if (kept != null) {
+        DisposableEffect(kept) {
+            kept.awake = { awakeNow() }
+            onDispose { kept.awake = { false } }
+        }
+    }
+    DisposableEffect(loader) { onDispose { if (kept == null) loader.shutdown() } }
     return loader
+}
+
+/**
+ * The loader of one visit's tiles, kept by the visit and not by the screen: the library screen is made again after a trip to the viewer, and a
+ * loader of its own came back empty, so every tile on screen was opened from the saved copies, or fetched from the bucket, once more. One loader
+ * for one [K] (the source, mobile data, the turn): another key shuts the old one down and makes a new one, as the screen's own did. Main thread.
+ */
+class KeptLoader<K : Any, L : Any>(private val shut: (L) -> Unit) {
+    private var kept: Pair<K, L>? = null
+
+    /** Whether the screen that draws with the loader is on. The loader outlives that screen, so it asks through here; no screen: not on. */
+    @Volatile var awake: () -> Boolean = { false }
+
+    fun of(key: K, make: () -> L): L {
+        kept?.let { (k, loader) -> if (k == key) return loader else shut(loader) }
+        return make().also { kept = key to it }
+    }
+
+    /** The visit is over: the loader's threads and its pictures go. */
+    fun end() {
+        kept?.let { shut(it.second) }
+        kept = null
+        awake = { false }
+    }
 }
 
 private const val MEMORY_BYTES = 24L * 1024 * 1024

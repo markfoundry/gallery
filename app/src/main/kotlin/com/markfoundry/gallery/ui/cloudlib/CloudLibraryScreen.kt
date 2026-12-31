@@ -52,6 +52,7 @@ import androidx.lifecycle.compose.LifecycleStartEffect
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.activity.compose.BackHandler
+import coil3.ImageLoader
 import coil3.request.CachePolicy
 import com.markfoundry.sealedbucket.backup.cloud.library.CloudLibrary
 import com.markfoundry.sealedbucket.backup.cloud.library.LibraryRows
@@ -116,6 +117,8 @@ fun CloudLibraryScreen(
     meteredAllowed: Boolean = false,
     // The tiles and the chip this visit showed last, for the first frame after the viewer.
     lastTiles: LastTiles? = null,
+    // The visit's loader of the tiles, kept across the viewer with their pictures; null: one of this screen's own.
+    tileLoader: KeptLoader<Any, ImageLoader>? = null,
     // Share link (sealed-bucket/spec/WEB_SHARING.md section 7) over the selection; null where links cannot be made.
     sharing: ShareSheetParts? = null,
     // What was removed from Photos, and how to show it there again: the "Hidden from Photos" chip and its one action. Null: no such chip.
@@ -179,7 +182,7 @@ fun CloudLibraryScreen(
     val epoch by controller.epoch.collectAsStateWithLifecycle()
     val wake = rememberReturns()
     val lifecycle = LocalLifecycleOwner.current.lifecycle
-    val loader = rememberCloudImageLoader(library.thumbs, allowMetered, epoch) { lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED) }
+    val loader = rememberCloudImageLoader(library.thumbs, allowMetered, epoch, tileLoader) { lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED) }
     val scheme = MaterialTheme.colorScheme
     val paper = scheme.surfaceContainerHigh.toArgb()
     val ink = scheme.onSurfaceVariant.toArgb()
@@ -336,12 +339,14 @@ fun CloudLibraryScreen(
                     )
                 } else if (tiles.items.isNotEmpty()) {
                     val banner = page.banner
+                    // The tiles this grid is drawn from: a tap's index is of this list, whatever the tiles have become when it lands.
+                    val drawn = tiles
                     MediaGrid(
-                        items = tiles.items,
+                        items = drawn.items,
                         settings = gridSettings,
                         onOpen = { i ->
-                            val tile = tiles.items[i]
-                            if (selectMode) selection.toggle(tile.id) else nav.openViewer(tiles.ids, i)
+                            val tile = drawn.tapped(i) ?: return@MediaGrid
+                            if (selectMode) selection.toggle(tile.id) else nav.openViewer(drawn.ids, i)
                         },
                         selection = selection,
                         contentPadding = PaddingValues(),
