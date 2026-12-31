@@ -15,10 +15,12 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.isTraversalGroup
 import androidx.compose.ui.semantics.semantics
+import com.markfoundry.gallery.data.MediaAccess
 import com.markfoundry.gallery.ui.components.Banner
 import com.markfoundry.gallery.ui.components.BannerAction
 import com.markfoundry.gallery.ui.components.BannerTone
@@ -49,7 +51,10 @@ fun PartialAccessBanner(
         modifier = modifier,
     ) {
         val swipe = rememberSwipeToDismissBoxState()
-        val text = remember(count) { OnboardingCopy.partialBanner(count) }
+        // Read when the banner shows or the count changes: the permissions change only while the app is away, and both do then.
+        val context = LocalContext.current
+        val kind = remember(count) { MediaAccess.partialKind(context) }
+        val text = remember(count, kind) { OnboardingCopy.partialBanner(count, kind = kind) }
         SwipeToDismissBox(
             state = swipe,
             backgroundContent = {},
@@ -60,8 +65,8 @@ fun PartialAccessBanner(
                 text = text,
                 icon = Icons.Outlined.Info,
                 tone = BannerTone.INFO,
-                actions = listOf(
-                    BannerAction(OnboardingCopy.SELECT_MORE, onSelectMore),
+                actions = listOfNotNull(
+                    BannerAction(OnboardingCopy.SELECT_MORE, onSelectMore).takeIf { OnboardingCopy.offersSelectMore(kind) },
                     BannerAction(OnboardingCopy.ALLOW_ALL, onAllowAll),
                 ),
                 modifier = Modifier

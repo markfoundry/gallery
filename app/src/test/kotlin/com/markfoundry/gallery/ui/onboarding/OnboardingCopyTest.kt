@@ -1,6 +1,8 @@
 package com.markfoundry.gallery.ui.onboarding
 
 import com.markfoundry.gallery.AppInfo
+import com.markfoundry.gallery.data.MediaAccess
+import com.markfoundry.gallery.data.PartialKind
 import java.util.Locale
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -14,6 +16,25 @@ class OnboardingCopyTest {
         assertEquals("Showing 24 selected photos", OnboardingCopy.partialBanner(24, Locale.US))
         assertEquals("Showing 0 selected photos", OnboardingCopy.partialBanner(0, Locale.US))
         assertEquals("Showing 1,204 selected photos", OnboardingCopy.partialBanner(1204, Locale.US))
+    }
+
+    /**
+     * With only the photo or only the video permission allowed (two switches on Android 13) the grid shows every photo or
+     * every video. The banner said "Showing 11 selected photos" with "Select more", and nothing had been selected.
+     */
+    @Test
+    fun oneKindAllowedIsNotCalledSelected() {
+        assertEquals(PartialKind.PHOTOS_ONLY, MediaAccess.partialKind(images = true, video = false))
+        assertEquals(PartialKind.VIDEOS_ONLY, MediaAccess.partialKind(images = false, video = true))
+        // Neither as a whole: what shows is what the user chose in the system's own chooser.
+        assertEquals(PartialKind.CHOSEN, MediaAccess.partialKind(images = false, video = false))
+        for (kind in listOf(PartialKind.PHOTOS_ONLY, PartialKind.VIDEOS_ONLY)) {
+            val text = OnboardingCopy.partialBanner(11, Locale.US, kind)
+            assertFalse(text, text.contains("selected"))
+            assertFalse("there is no chooser to open", OnboardingCopy.offersSelectMore(kind))
+        }
+        assertEquals("Showing videos only. Photos are not allowed.", OnboardingCopy.partialBanner(11, Locale.US, PartialKind.VIDEOS_ONLY))
+        assertTrue(OnboardingCopy.offersSelectMore(PartialKind.CHOSEN))
     }
 
     @Test

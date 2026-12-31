@@ -1,6 +1,7 @@
 package com.markfoundry.gallery.ui.onboarding
 
 import com.markfoundry.gallery.AppInfo
+import com.markfoundry.gallery.data.PartialKind
 import java.text.NumberFormat
 import java.util.Locale
 
@@ -28,8 +29,18 @@ object OnboardingCopy {
         WelcomeAction.OPEN_SETTINGS -> "Photo access is off. Turn it on under Permissions > ${if (sdk >= 33) "Photos and videos" else "Files and media"}."
     }
 
-    fun partialBanner(count: Int, locale: Locale = Locale.getDefault()): String =
-        if (count == 1) "Showing 1 selected photo" else "Showing ${NumberFormat.getIntegerInstance(locale).format(count)} selected photos"
+    /**
+     * The banner over the grid under partial access. Photos the user chose are "selected"; with only one of the two kinds
+     * allowed everything of that kind is shown and nothing was selected, so it says which kind is missing instead.
+     */
+    fun partialBanner(count: Int, locale: Locale = Locale.getDefault(), kind: PartialKind = PartialKind.CHOSEN): String = when (kind) {
+        PartialKind.PHOTOS_ONLY -> "Showing photos only. Videos are not allowed."
+        PartialKind.VIDEOS_ONLY -> "Showing videos only. Photos are not allowed."
+        PartialKind.CHOSEN -> if (count == 1) "Showing 1 selected photo" else "Showing ${NumberFormat.getIntegerInstance(locale).format(count)} selected photos"
+    }
+
+    /** "Select more" opens the system's photo chooser, which exists only for chosen photos; "Allow all" is offered always. */
+    fun offersSelectMore(kind: PartialKind): Boolean = kind == PartialKind.CHOSEN
 
     const val SELECT_MORE = "Select more"
     const val ALLOW_ALL = "Allow all"
