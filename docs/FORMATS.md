@@ -26,9 +26,7 @@ and the picker read it; `FormatSupportTest` pins it.
   DNG, TIFF, ICO and BMP included; MOV and 3GP as `video/mp4`). The untyped half
   matters on phones whose MediaStore leaves a new format untyped and on Android versions that relax that rule; where
   there are none it costs one small query a minute.
-- **Utilities > Audio** lists `MediaStore.Audio` (music, recordings, voice notes), newest first, after
-  `READ_MEDIA_AUDIO` is granted (asked for the first time Audio is opened).
-- **Open with** (ACTION_VIEW of `image/*`, `video/*`, `audio/*`, `application/ogg`; `content:` and `file:`) and
+- **Open with** (ACTION_VIEW of `image/*` and `video/*`; `content:` and `file:`) and
   **share-in** (SEND, SEND_MULTIPLE of photos and videos) open what was handed over; **GET_CONTENT and PICK** make
   the app a photo and video picker.
 
@@ -97,26 +95,17 @@ soon as they are known). Grid thumbnails are Android's own; where it makes none 
 
 ## Audio
 
-Never in the Photos grid (an MP3 in `Pictures` stays out of it on the emulator). Utilities > Audio lists every file
-MediaStore types as audio and plays it in the app's audio player (media3): play and pause, seek, back and forward
-10 s, speed 0.5x to 2x, loop; it stops when the screen closes and pauses when the app goes to the background. Info
-shows format, length, bit rate, size, artist and album when known, the file name and its folder. "Open with" of one
-audio file opens the same player. Audio access is asked for the first time Audio is opened (Android 13 and later:
-READ_MEDIA_AUDIO; before 13 the storage permission the library already holds covers audio, so there is no prompt).
-
-| Format | Android 30 to 37 | Emulator 35 |
-|---|---|---|
-| MP3, M4A, AAC, FLAC, WAV, Ogg, Opus | plays | all listed with length, size and format; MP3 played in Audio, FLAC through Open with |
-| AMR | plays | not tried |
-| MIDI, WMA | no: "This audio can't be played here" with Open with another app | not tried |
-
-Emulator 35, the permission: the system prompt appears on first open of Audio, "Don't allow" shows the "Allow
-audio" page, its button asks again, and allowing lists the files.
+The app has no audio list and no audio player (removed 31 Dec 2026), asks for no audio permission and does not offer
+itself to open audio files. Audio is never in the Photos grid (an MP3 in `Pictures` stays out of it on the emulator).
+`FormatSupport` still knows the common audio types by name (MP3, M4A, AAC, FLAC, WAV, Ogg, Opus, AMR, MIDI, WMA) for
+one reason: so the library query and the header check never take an audio file for a photo or a video. An audio file
+that reaches the standalone viewer anyway gets the "MP3 can't be shown on this phone" page with Share and Open with
+another app.
 
 ## Open with, share-in and the picker
 
 - Whatever another app opens with the app, a library photo or video too, opens in a standalone viewer that swipes only
-  through what was handed over, with Share and Open with another app; one audio file opens the audio player. The screen has
+  through what was handed over, with Share and Open with another app. The screen has
   no task affinity and `documentLaunchMode="always"` (manifest): every start, from the sender's task or a new one (`am start`, a
   notification), is a task of its own, never on top of the app's own task and never on top of an earlier photo's task. Back
   closes it and shows the sender again; `autoRemoveFromRecents` keeps a finished one out of the recent-apps list. While a
