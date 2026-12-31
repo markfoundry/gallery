@@ -6,6 +6,7 @@ import com.markfoundry.sealedbucket.backup.cloud.rust.RustReaders
  * A format 2 `del` line of the index (spec/CLOUD_DELETE.md section 3.1): [id] was deleted from the backup at [atMs], and its objects may be erased once a
  * purger's clock reaches [purgeAfterMs]. It carries no name, folder, size or hash.
  */
+@SealedBucketInternal
 data class Tombstone(val id: String, val atMs: Long, val purgeAfterMs: Long)
 
 /** An id a tombstone decides: the winning [tombstone], and the [entry] shown when any entry names the id (null when none does). */

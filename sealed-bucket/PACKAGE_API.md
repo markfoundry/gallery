@@ -11,7 +11,7 @@ designed from facts. It is not that design.
   override is listed where it is the package's). A constructor row is one a host can call; a property row of a class with a
   constructor list is one of its `val`/`var` parameters, and a property row shows its type only. A string in a signature reads `"..."`.
 
-1320 declarations a host may call (1293 in `kotlin/core`, 27 in `kotlin/transport-jdk`); 412 held back.
+1320 declarations a host may call (1293 in `kotlin/core`, 27 in `kotlin/transport-jdk`); 456 held back.
 
 ## What a host may call
 
@@ -1430,6 +1430,10 @@ designed from facts. It is not that design.
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/CloudIndex.kt` | `IndexRead.duplicateSeqs` | val | `Int` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/CloudIndex.kt` | `IndexRead.strays` | val | `Int` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/CloudIndex.kt` | `IndexRead.badLines` | val | `Int` |
+| `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/CloudIndex.kt` | `IndexRead.deleted` | val | `List<Deleted>` |
+| `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/CloudIndex.kt` | `IndexRead.newer` | val | `Int` |
+| `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/CloudIndex.kt` | `IndexRead.damagedTombstones` | val | `Int` |
+| `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/CloudIndex.kt` | `IndexRead.raisesMarker` | val | `Boolean` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/CloudIndex.kt` | `CloudIndex` | class | `class CloudIndex(...)` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/CloudIndex.kt` | `CloudIndex()` | constructor | `CloudIndex(private val s3: S3Client, private val keys: CloudKeys, private val journal: File?, private val state: CloudState = CloudState(null), private val r...` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/CloudIndex.kt` | `CloudIndex.pendingCount` | fun | `fun pendingCount(): Int` |
@@ -1458,6 +1462,44 @@ designed from facts. It is not that design.
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/ContentIds.kt` | `ContentIds.Builder.build` | fun | `fun build(): ContentIds` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/ContentSource.kt` | `ContentSource` | interface | `interface ContentSource : AutoCloseable` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/ContentSource.kt` | `ContentSource.read` | fun | `fun read(): ContentIds?` |
+| `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/IndexView.kt` | `Tombstone` | data class | `class Tombstone(...)` |
+| `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/IndexView.kt` | `Tombstone()` | constructor | `Tombstone(val id: String, val atMs: Long, val purgeAfterMs: Long)` |
+| `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/IndexView.kt` | `Tombstone.id` | val | `String` |
+| `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/IndexView.kt` | `Tombstone.atMs` | val | `Long` |
+| `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/IndexView.kt` | `Tombstone.purgeAfterMs` | val | `Long` |
+| `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/IndexView.kt` | `Deleted` | class | `class Deleted(...)` |
+| `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/IndexView.kt` | `Deleted()` | constructor | `Deleted(val tombstone: Tombstone, val entry: CloudEntry?)` |
+| `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/IndexView.kt` | `Deleted.tombstone` | val | `Tombstone` |
+| `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/IndexView.kt` | `Deleted.entry` | val | `CloudEntry?` |
+| `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/IndexView.kt` | `Deleted.heldAt` | fun | `fun heldAt(nowMs: Long): Boolean` |
+| `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/IndexView.kt` | `Segment2` | class | `class Segment2(...)` |
+| `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/IndexView.kt` | `Segment2()` | constructor | `Segment2(val seq: Int, val replaces: List<Int>, val entries: List<CloudEntry>, val tombstones: List<Tombstone>, val malformed: Int, val damagedTombstones: In...` |
+| `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/IndexView.kt` | `Segment2.seq` | val | `Int` |
+| `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/IndexView.kt` | `Segment2.replaces` | val | `List<Int>` |
+| `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/IndexView.kt` | `Segment2.entries` | val | `List<CloudEntry>` |
+| `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/IndexView.kt` | `Segment2.tombstones` | val | `List<Tombstone>` |
+| `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/IndexView.kt` | `Segment2.malformed` | val | `Int` |
+| `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/IndexView.kt` | `Segment2.damagedTombstones` | val | `Int` |
+| `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/IndexView.kt` | `Segment2.newer` | val | `Int` |
+| `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/IndexView.kt` | `Segment2.raisesMarker` | val | `Boolean` |
+| `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/IndexView.kt` | `IndexView` | class | `class IndexView(...)` |
+| `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/IndexView.kt` | `IndexView()` | constructor | `IndexView(val live: List<CloudEntry>, val deleted: List<Deleted>, val unreadable: Int, val gaps: Int, val badLines: Int, val damagedTombstones: Int, val newe...` |
+| `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/IndexView.kt` | `IndexView.live` | val | `List<CloudEntry>` |
+| `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/IndexView.kt` | `IndexView.deleted` | val | `List<Deleted>` |
+| `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/IndexView.kt` | `IndexView.unreadable` | val | `Int` |
+| `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/IndexView.kt` | `IndexView.gaps` | val | `Int` |
+| `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/IndexView.kt` | `IndexView.badLines` | val | `Int` |
+| `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/IndexView.kt` | `IndexView.damagedTombstones` | val | `Int` |
+| `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/IndexView.kt` | `IndexView.newer` | val | `Int` |
+| `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/IndexView.kt` | `IndexView.raisesMarker` | val | `Boolean` |
+| `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/IndexView.kt` | `IndexView.paused` | val | `Boolean` |
+| `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/IndexView.kt` | `IndexView.held` | fun | `fun held(nowMs: Long): List<Deleted>` |
+| `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/IndexView.kt` | `IndexView.due` | fun | `fun due(nowMs: Long): List<Deleted>` |
+| `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/IndexView.kt` | `IndexView.purgeable` | fun | `fun purgeable(nowMs: Long): List<String>` |
+| `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/IndexView.kt` | `IndexView.holders` | fun | `fun holders(sha256: String): List<String>` |
+| `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/IndexView.kt` | `IndexView.DAY_MS` | const val | `(inferred)` |
+| `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/IndexView.kt` | `IndexView.parseSegment` | fun | `fun parseSegment(plain: ByteArray): Segment2?` |
+| `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/IndexView.kt` | `IndexView.of` | fun | `fun of(segments: List<Segment2?>): IndexView` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/Repository.kt` | `Repository.Reader` | sealed interface | `interface Reader` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/Repository.kt` | `Repository.Reader.Ready` | class | `class Ready(...) : Reader` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/Repository.kt` | `Repository.Reader.Ready()` | constructor | `Ready(val reader: CloudReader, val share: ShareTools)` |
@@ -1554,7 +1596,7 @@ designed from facts. It is not that design.
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/library/CloudReader.kt` | `CloudReader.withKeys` | fun | `fun <T> withKeys(block: (CloudKeys) -> T): T` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/library/CloudReader.kt` | `CloudReader.withMaster` | fun | `fun <T> withMaster(block: (ByteArray) -> T): T` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/library/IndexMerge.kt` | `IndexStats` | class | `class IndexStats(...)` |
-| `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/library/IndexMerge.kt` | `IndexStats()` | constructor | `IndexStats(val segments: Int, val unreadable: Int, val gaps: Int, val maxSeq: Int, val duplicateSeqs: Int, val strays: Int, val badLines: Int)` |
+| `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/library/IndexMerge.kt` | `IndexStats()` | constructor | `IndexStats(val segments: Int, val unreadable: Int, val gaps: Int, val maxSeq: Int, val duplicateSeqs: Int, val strays: Int, val badLines: Int, val newer: Int...` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/library/IndexMerge.kt` | `IndexStats.segments` | val | `Int` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/library/IndexMerge.kt` | `IndexStats.unreadable` | val | `Int` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/library/IndexMerge.kt` | `IndexStats.gaps` | val | `Int` |
@@ -1562,6 +1604,8 @@ designed from facts. It is not that design.
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/library/IndexMerge.kt` | `IndexStats.duplicateSeqs` | val | `Int` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/library/IndexMerge.kt` | `IndexStats.strays` | val | `Int` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/library/IndexMerge.kt` | `IndexStats.badLines` | val | `Int` |
+| `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/library/IndexMerge.kt` | `IndexStats.newer` | val | `Int` |
+| `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/library/IndexMerge.kt` | `IndexStats.damagedTombstones` | val | `Int` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/library/LibraryContents.kt` | `LibraryContents` | class | `class LibraryContents(...) : ContentSource` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/library/LibraryContents.kt` | `LibraryContents()` | constructor | `LibraryContents(private val reader: CloudReader, private val index: LibraryIndex, private val log: CoreLog = CoreLog.None)` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/library/LibraryIndex.kt` | `LibraryIndex` | class | `class LibraryIndex(...)` |
