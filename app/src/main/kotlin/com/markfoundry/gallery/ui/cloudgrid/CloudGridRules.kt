@@ -43,6 +43,9 @@ object CloudGridText {
     const val REMOVE_BODY = "It stays in your bucket and in the Cloud library, where you can show it in the Photos tab again. No file is deleted."
     const val REMOVE_BODY_LOST = "Its copy is no longer in your bucket. This only takes it out of the Photos tab."
     const val CANCEL = "Cancel"
+
+    /** What the Remove question says: a photo whose copy the bucket [lost] is not said to stay there. */
+    fun removeBody(lost: Boolean): String = if (lost) REMOVE_BODY_LOST else REMOVE_BODY
     const val REMOVE_CONFIRM = "Remove"
     const val ONLY_IN_BUCKET = "only in your bucket"
     const val NOT_IN_BUCKET = "no longer in your bucket"
@@ -116,6 +119,12 @@ object CloudGridRules {
     )
 
     /**
+     * The ids the Cloud viewer is told this phone vouches for: a photo that is a tile now and whose copy is not known to be [lost].
+     * For these the viewer never says "not in the bucket" from the list saved on this phone alone.
+     */
+    fun expected(isTile: Boolean, lost: Boolean): Boolean = isTile && !lost
+
+    /**
      * The viewer closes after Put back or Remove once the photo asked for is no tile any more, and only on a list whose records were
      * [read]: a read that failed (or has not happened yet) shows no tile at all, which says nothing about this photo.
      */
@@ -125,10 +134,13 @@ object CloudGridRules {
      * The phone's own file a moved photo's tile is drawn from: while the file is still in this phone's Trash, its own thumbnail (by the
      * library id it had), as the Trash screen draws it, with no request and no kept preview. Null for a photo that is gone from the phone,
      * and once that thumbnail [failed] to load (Trash was emptied before the record heard of it): then the kept preview is the tile.
+     * **Only while that id is still this photo**: the tile's key is that id and Trash has a file under it with the record's size and
+     * date (`CloudPart.ownFile`). An id the system gave to another file since draws the kept preview, never that other file.
      */
     fun ownThumb(item: MediaItem, failed: Boolean): MediaItem? {
         val cloud = item.cloud ?: return null
         if (failed || cloud.inTrashUntilSec <= 0 || cloud.formerMediaId <= 0) return null
+        if (!cloud.ownFile || cloud.gridKey != cloud.formerMediaId) return null
         return item.copy(id = cloud.formerMediaId, cloud = null)
     }
 

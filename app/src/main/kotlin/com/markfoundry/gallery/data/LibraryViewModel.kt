@@ -171,6 +171,7 @@ class LibraryViewModel(private val app: Application) : AndroidViewModel(app) {
                 }
             },
             warn = { Log.w(TAG, it) },
+            trash = _trashed,
             onFirstTiles = { Log.i(TAG, "grid: first moved tiles, $it, ${android.os.SystemClock.elapsedRealtime() - android.os.Process.getStartElapsedRealtime()} ms after the process started") },
         )
     }

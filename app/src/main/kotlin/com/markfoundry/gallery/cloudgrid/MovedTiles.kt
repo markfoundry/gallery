@@ -122,10 +122,19 @@ class MovedTiles private constructor(
          * **Tile ids:** of two objects that share their first 63 bits, the lower full id keeps the base id and the other gets the next one
          * that is free, whatever order the records come in. **Grid keys:** a tile whose file is still in Trash keeps its library id as its key,
          * unless a library file or another tile has that key: then its tile id. So no two items of the merged list ever share a key (a lazy
-         * grid crashes on one).
+         * grid crashes on one). **Its own file:** a tile is drawn from the Trash file of its library id only when [trash] has a file under
+         * that id with the record's size and date (`CloudPart.ownFile`): after the system rebuilt its media list the id can be another file's.
          */
-        fun of(records: List<MovedItem>, local: List<MediaItem>, hidden: Set<String> = emptySet(), copies: Map<String, List<PhoneCopy>> = emptyMap()): MovedTiles {
+        fun of(
+            records: List<MovedItem>,
+            local: List<MediaItem>,
+            hidden: Set<String> = emptySet(),
+            copies: Map<String, List<PhoneCopy>> = emptyMap(),
+            trash: List<MediaItem> = emptyList(),
+        ): MovedTiles {
             if (records.isEmpty()) return EMPTY
+            // What this phone's Trash holds now, by library id: a record's id is its file only while the size and the date still match.
+            val binned = if (trash.isEmpty()) emptyMap() else trash.associateBy { it.id }
             val onPhone = HashMap<Long, MediaItem>(local.size * 2)
             // Every file of the library by its folder, name and size.
             val files = HashSet<String>(local.size * 2)
@@ -169,7 +178,10 @@ class MovedTiles private constructor(
                     dateSource = if (r.takenMs > 0) DateSource.TAKEN else DateSource.UNKNOWN, sizeBytes = r.sizeBytes, width = 0, height = 0,
                     durationMs = 0, bucket = r.folder.trimEnd('/').substringAfterLast('/'), relativePath = r.folder, favorite = false,
                     addedSec = r.takenMs / 1000, modifiedSec = r.takenMs / 1000,
-                    cloud = CloudPart(inTrashUntilSec = r.inTrashUntilSec, formerMediaId = r.mediaId, lost = r.lost, gridKey = former),
+                    cloud = CloudPart(
+                        inTrashUntilSec = r.inTrashUntilSec, formerMediaId = r.mediaId, lost = r.lost, gridKey = former,
+                        ownFile = former != null && binned[r.mediaId].let { it != null && it.sizeBytes == r.sizeBytes && it.takenMs == r.takenMs },
+                    ),
                 )
             }
             return MovedTiles(items, moved)

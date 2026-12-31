@@ -64,6 +64,8 @@ class GridTimelineSource(
     private val warn: (String) -> Unit = {},
     /** Once, when the first list with moved tiles is made: how many (the speed runs time the grid from the process's start to here). */
     private val onFirstTiles: (Int) -> Unit = {},
+    /** What this phone's Trash holds now: a tile is drawn from its own Trash file only while that file is there with its size and date. */
+    trash: Flow<List<MediaItem>> = kotlinx.coroutines.flow.flowOf(emptyList()),
 ) {
     val filter = MutableStateFlow(GridFilter.ALL)
     private val looks = MutableStateFlow(0)
@@ -92,14 +94,14 @@ class GridTimelineSource(
         MovedRead.UNREAD
     }
 
-    val timeline: StateFlow<GridTimeline> = combine(local, moved, hidden.distinctUntilChanged(), filter) { l, m, h, f ->
+    val timeline: StateFlow<GridTimeline> = combine(local, moved, hidden.distinctUntilChanged(), filter, trash) { l, m, h, f, t ->
         // With no library yet, no tile says nothing either.
         var read = m.read && l != null
         val tiles = if (l == null) {
             MovedTiles.EMPTY
         } else {
             try {
-                MovedTiles.of(m.items, l, h, m.copies)
+                MovedTiles.of(m.items, l, h, m.copies, t)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {

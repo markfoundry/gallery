@@ -29,15 +29,17 @@ class GridTimelineSourceTest {
     private val firstTiles = java.util.concurrent.CopyOnWriteArrayList<Int>()
     @Volatile private var failing: Exception? = null
     @Volatile private var copies: Map<String, List<PhoneCopy>> = emptyMap()
+    @Volatile private var unshown = 0
+    private val trash = MutableStateFlow<List<MediaItem>>(emptyList())
 
     private fun source() = GridTimelineSource(
         scope, local, version, place, hidden,
         records = {
             reads.incrementAndGet()
             failing?.let { throw it }
-            MovedRead(records.toList(), copies)
+            MovedRead(records.toList(), copies, unshown = unshown)
         },
-        warn = { warned += it }, onFirstTiles = { firstTiles += it },
+        warn = { warned += it }, onFirstTiles = { firstTiles += it }, trash = trash,
     )
 
     @After
@@ -49,6 +51,19 @@ class GridTimelineSourceTest {
             if (System.currentTimeMillis() > end) fail("timed out waiting for: $what")
             Thread.sleep(10)
         }
+    }
+
+    /** The count of moved photos that cannot be shown reaches the screen, and so does what Trash holds (a tile's own file). */
+    @Test
+    fun theCountOfPhotosThatCannotBeShownAndTheTrashReachTheTimeline() {
+        unshown = 7
+        records = listOf(moved(2, media = 41, trashUntil = 99))
+        val s = source()
+        await("the count") { s.timeline.value.unshown == 7 }
+        await("the tile") { s.timeline.value.tiles.items.size == 1 }
+        assertFalse("Trash has no such file yet", s.timeline.value.tiles.items[0].cloud!!.ownFile)
+        trash.value = listOf(phoneFile(2, id = 41))
+        await("the tile's own file") { s.timeline.value.tiles.items.firstOrNull()?.cloud?.ownFile == true }
     }
 
     @Test

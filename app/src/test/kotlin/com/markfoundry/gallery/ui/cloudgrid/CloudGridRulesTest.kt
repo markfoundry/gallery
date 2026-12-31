@@ -87,7 +87,8 @@ class CloudGridRulesTest {
     /** Right after a move every photo is still in this phone's Trash: its tile is its own thumbnail, with no network and no kept preview. */
     @Test
     fun aTileOfAPhotoStillInTrashIsDrawnFromThePhonesOwnFile() {
-        val inTrash = MovedTiles.of(listOf(moved(1, media = 41, trashUntil = 99)), emptyList()).items[0]
+        val record = moved(1, media = 41, trashUntil = 99)
+        val inTrash = MovedTiles.of(listOf(record), emptyList(), trash = listOf(phoneFile(1, id = 41))).items[0]
         val own = CloudGridRules.ownThumb(inTrash, failed = false)!!
         assertEquals("the library id it had", 41L, own.id)
         assertFalse(own.isCloudOnly)
@@ -95,6 +96,39 @@ class CloudGridRulesTest {
         val freed = MovedTiles.of(listOf(moved(2)), emptyList()).items[0]
         assertNull("gone from the phone", CloudGridRules.ownThumb(freed, failed = false))
         assertNull(CloudGridRules.ownThumb(phoneFile(3, id = 13), failed = false))
+        // After the system rebuilt its media list the record's id can be another file's: only a Trash file of this photo's size and
+        // date is this photo. Anything else draws the kept preview, never that other file.
+        fun tile(trash: List<MediaItem>, local: List<MediaItem> = emptyList()) = MovedTiles.of(listOf(record), local, trash = trash).items[0]
+        assertNull("Trash has no file under that id", CloudGridRules.ownThumb(tile(emptyList()), failed = false))
+        assertNull("another file's id now", CloudGridRules.ownThumb(tile(listOf(phoneFile(7, id = 41))), failed = false))
+        assertNull("another size", CloudGridRules.ownThumb(tile(listOf(phoneFile(1, id = 41, size = 77))), failed = false))
+        assertNull("another date", CloudGridRules.ownThumb(tile(listOf(phoneFile(1, id = 41).copy(takenMs = 5))), failed = false))
+        assertNull("the same file under another id", CloudGridRules.ownThumb(tile(listOf(phoneFile(1, id = 42))), failed = false))
+        // A library file has that id now: the tile keeps its own key and is never drawn from it, whatever Trash says.
+        val reused = tile(listOf(phoneFile(1, id = 41)), local = listOf(phoneFile(9, id = 41)))
+        assertNull(reused.cloud!!.gridKey)
+        assertFalse("that id is the library file's now", reused.cloud!!.ownFile)
+        assertNull(CloudGridRules.ownThumb(reused, failed = false))
+        assertNull("a key that is not the id", CloudGridRules.ownThumb(inTrash.copy(cloud = inTrash.cloud!!.copy(gridKey = 5)), failed = false))
+        // Text only: the tile asks this rule, and the grid is given what Trash holds.
+        val main = generateSequence(java.io.File("").absoluteFile) { it.parentFile }.map { java.io.File(it, "app/src/main/kotlin/com/markfoundry/gallery") }.first { it.isDirectory }
+        assertTrue("val own = if (moved) CloudGridRules.ownThumb(item, ownFailed?.value ?: true) else null" in java.io.File(main, "ui/components/MediaTile.kt").readText())
+        assertTrue("            trash = _trashed,\n" in java.io.File(main, "data/LibraryViewModel.kt").readText())
+    }
+
+    @Test
+    fun theViewerIsToldWhichPhotosThisPhoneVouchesForAndTheRemoveQuestionSaysWhatIsTrue() {
+        assertTrue(CloudGridRules.expected(isTile = true, lost = false))
+        assertFalse("a copy the look after the move found missing", CloudGridRules.expected(isTile = true, lost = true))
+        assertFalse("no tile: nothing this phone knows of", CloudGridRules.expected(isTile = false, lost = false))
+        assertEquals("It stays in your bucket and in the Cloud library, where you can show it in the Photos tab again. No file is deleted.", CloudGridText.removeBody(lost = false))
+        assertEquals("Its copy is no longer in your bucket. This only takes it out of the Photos tab.", CloudGridText.removeBody(lost = true))
+        val main = generateSequence(java.io.File("").absoluteFile) { it.parentFile }.map { java.io.File(it, "app/src/main/kotlin/com/markfoundry/gallery") }.first { it.isDirectory }
+        assertTrue("text = { Text(CloudGridText.removeBody(timeline.tiles.lost(id))) }," in java.io.File(main, "ui/cloudgrid/CloudGridUi.kt").readText())
+        // Text only: Photos draws the line for photos that cannot be shown, with the way to the Back up page.
+        val tab = java.io.File(main, "ui/library/PhotosTab.kt").readText()
+        assertTrue("if (timeline.showFilter || timeline.unshown > 0) {" in tab)
+        assertTrue("if (timeline.unshown > 0) com.markfoundry.gallery.ui.cloudgrid.UnshownLine(timeline.unshown) { onOpenRoute(com.markfoundry.gallery.ui.Route.BACKUP) }" in tab)
     }
 
     @Test

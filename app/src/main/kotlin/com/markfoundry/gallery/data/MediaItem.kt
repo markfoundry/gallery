@@ -17,9 +17,17 @@ val DateSource.isSet: Boolean get() = this == DateSource.SET || this == DateSour
 /**
  * What a moved item is beside a library item's fields. No object id is kept here: it is looked up by the item's id where the item came from
  * (`MovedTiles.of`). [inTrashUntilSec]: while this phone still has the file in Trash, when Android deletes it for good (epoch seconds), else 0.
- * [formerMediaId]: the library id it had on this phone. [gridKey]: the tile's key, or null for the item's own id.
+ * [formerMediaId]: the library id it had on this phone. [gridKey]: the tile's key, or null for the item's own id. [ownFile]: this phone's
+ * Trash has a file under [formerMediaId] now with this photo's size and date, so that id is still this photo (after the system rebuilt its
+ * media list an id can be another file's).
  */
-data class CloudPart(val inTrashUntilSec: Long = 0, val formerMediaId: Long = 0, val lost: Boolean = false, val gridKey: Long? = null)
+data class CloudPart(
+    val inTrashUntilSec: Long = 0,
+    val formerMediaId: Long = 0,
+    val lost: Boolean = false,
+    val gridKey: Long? = null,
+    val ownFile: Boolean = false,
+)
 
 data class MediaItem(
     val id: Long,

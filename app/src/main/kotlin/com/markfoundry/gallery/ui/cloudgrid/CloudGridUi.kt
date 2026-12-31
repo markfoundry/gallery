@@ -120,7 +120,7 @@ fun CloudGridViewerEntry(entry: NavBackStackEntry, nav: NavController, settings:
             onDismissRequest = { removing = null },
             shape = GalleryShape.xl,
             title = { Text(CloudGridText.REMOVE_TITLE) },
-            text = { Text(if (timeline.tiles.lost(id)) CloudGridText.REMOVE_BODY_LOST else CloudGridText.REMOVE_BODY) },
+            text = { Text(CloudGridText.removeBody(timeline.tiles.lost(id))) },
             confirmButton = {
                 TextButton(onClick = {
                     removing = null
@@ -134,7 +134,7 @@ fun CloudGridViewerEntry(entry: NavBackStackEntry, nav: NavController, settings:
     }
     CloudViewerEntry(
         entry, nav, settings, parentRoute = Route.PHOTOS,
-        expected = { id -> timeline.tiles.has(id) && !timeline.tiles.lost(id) },
+        expected = { id -> CloudGridRules.expected(timeline.tiles.has(id), timeline.tiles.lost(id)) },
         infoNote = { id -> CloudGridRules.infoNote(lost = timeline.tiles.lost(id), inTrash = timeline.tiles.inTrash(id) != null) },
         first = { id ->
             CloudGridRules.first(
