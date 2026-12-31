@@ -5,6 +5,7 @@ import com.markfoundry.sealedbucket.backup.cloud.library.SealedStore
 import com.markfoundry.sealedbucket.backup.cloud.library.SegmentCache
 import com.markfoundry.sealedbucket.backup.cloud.library.ThumbStore
 import com.markfoundry.sealedbucket.backup.cloud.restore.RestoreQueueFile
+import com.markfoundry.sealedbucket.backup.cloud.restore.RestoreQueueLog
 import com.markfoundry.sealedbucket.backup.cloud.share.ShareList
 import com.markfoundry.sealedbucket.backup.cloud.share.ShareSiteStore
 
@@ -19,6 +20,9 @@ internal object RepoFiles {
     const val STATE = "cloud-state.json"
     const val LIBRARY = SegmentCache.ROOT
     const val RESTORE_QUEUE = RestoreQueueFile.FILE_NAME
+
+    /** The steps of a going restore, beside its queue and removed with it ([RestoreQueueFile.delete]). */
+    const val RESTORE_STEPS = RestoreQueueFile.FILE_NAME + RestoreQueueLog.SUFFIX
     const val SHARES = ShareList.FILE
     const val SHARE_SITE = ShareSiteStore.FILE
 

@@ -13,6 +13,7 @@ class RepoFilesTest {
             RepoFiles.STATE to "cloud-state.json",
             RepoFiles.LIBRARY to "cloud-library",
             RepoFiles.RESTORE_QUEUE to "cloud-restore.json",
+            RepoFiles.RESTORE_STEPS to "cloud-restore.json.log",
             RepoFiles.SHARES to "cloud-shares.json",
             RepoFiles.SHARE_SITE to "share-site.bin",
             RepoFiles.THUMBS to "cloud-thumbs",

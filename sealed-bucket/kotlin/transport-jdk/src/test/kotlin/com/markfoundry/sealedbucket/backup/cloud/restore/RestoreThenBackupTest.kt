@@ -147,6 +147,9 @@ class RestoreThenBackupTest {
             val dyingQueue = RestoreQueueFile(file, reader.stamp, writer = { f, bytes ->
                 if ((killAt == "the save after the publish" && published) || (killAt == "the save after the ledger row" && recorded)) throw com.markfoundry.sealedbucket.backup.SimulatedKill()
                 RestoreQueueFile.writeSynced(f, bytes)
+            }, appender = { f, bytes ->
+                if ((killAt == "the save after the publish" && published) || (killAt == "the save after the ledger row" && recorded)) throw com.markfoundry.sealedbucket.backup.SimulatedKill()
+                RestoreQueueFile.appendSynced(f, bytes)
             })
             val dyingLedger = object : LedgerSide {
                 override fun records() = ledger.records(rig.targetId)

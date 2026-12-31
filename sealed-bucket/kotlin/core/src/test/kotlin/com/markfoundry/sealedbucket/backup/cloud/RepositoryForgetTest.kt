@@ -39,7 +39,13 @@ class RepositoryForgetTest {
     private fun queue(uris: List<String>) {
         val q = RestoreQueueFile(File(keep, "cloud-restore.json"), "s".repeat(32))
         val data = checkNotNull(q.begin(uris.indices.map { "%064x".format(it + 1) to 10L }, allowMetered = false))
-        q.save(data.copy(items = data.items.mapIndexed { i, item -> item.copy(step = Step.WRITING, uri = uris[i]) }))
+        // One save an item, as a run makes them: each row is named only in the queue's log.
+        var now = data
+        for (i in uris.indices) {
+            now = now.copy(items = now.items.mapIndexed { n, item -> if (n == i) item.copy(step = Step.WRITING, uri = uris[i]) else item })
+            q.save(now)
+        }
+        check(uris.isEmpty() || File(keep, "cloud-restore.json.log").isFile)
     }
 
     /** The phone port, noting at each delete what was still there: the queue, the saved list and the journal. */
@@ -55,7 +61,7 @@ class RepositoryForgetTest {
     }
 
     private val keepNames = listOf(
-        "cloud-library/seg-1", "cloud-restore.json", "cloud-shares.json", "cloud-shares.json.tmp", "share-site.bin", "share-site.bin.tmp",
+        "cloud-library/seg-1", "cloud-restore.json", "cloud-restore.json.log", "cloud-shares.json", "cloud-shares.json.tmp", "share-site.bin", "share-site.bin.tmp",
         "cloud-index.journal", "cloud-state.json", "cloud-state.json.tmp",
     )
     private val cacheNames = listOf("cloud-thumbs/s/" + "a".repeat(64), "cloud-open/" + "b".repeat(32) + "/0", "cloud-media/s/x")
@@ -63,7 +69,7 @@ class RepositoryForgetTest {
     @Test
     fun forgetLocalTakesWhatTheDeviceKeepsForTheDestinationInTheDesignsOrderAndLeavesTheKeysAndTheHostsOwn() {
         saveSecrets()
-        for (n in keepNames - "cloud-restore.json") put(keep, n)
+        for (n in keepNames - "cloud-restore.json" - "cloud-restore.json.log") put(keep, n)
         queue(listOf("content://media/1", "content://media/2"))
         for (n in cacheNames) put(cache, n)
         val mine = listOf(put(keep, "vault/keys.json"), put(cache, "share/x.jpg"))

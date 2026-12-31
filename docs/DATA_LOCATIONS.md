@@ -49,7 +49,7 @@ share links, and above all **the Vault**. None of it is in the bucket today and 
 | `no_backup/cloud-index.journal` | Index entries of files just uploaded, not yet in a segment, each sealed | 352 B an entry (measured: 2,818 B for 8) | The objects' own metadata blocks (the weekly check) | code, drill (a) |
 | `no_backup/cloud-state.json` | Open multipart upload ids, when the list was last checked, losses, the next segment number, the stamp | 151 B (measured) | Worked out again from the bucket (first use is a full check) | code, drill (b) |
 | `no_backup/cloud-library/` | The index segments as last read, still encrypted | About the size of `x/` (10 KB for 31 entries) | The bucket | code, drill |
-| `no_backup/cloud-restore.json` | A restore's queue and how far each file is | Small | The restore is started again | code |
+| `no_backup/cloud-restore.json` (and `.log` while it runs) | A restore's queue and how far each file is; the log holds the steps since the queue was last written whole | Small | The restore is started again | code |
 
 ## 3. Caches (category A): rebuilt from the photos
 

@@ -95,8 +95,13 @@ internal class QueueGone : IOException("the restore queue was removed")
 /**
  * The durable restore queue, `no_backup/cloud-restore.json` (design 2 and 4): object ids, each item's step, its pending row's Uri and the
  * bytes written; **no name, folder or key**. Bound to the destination by [stamp] (a queue of another bucket, folder or key is not this one's).
- * Every save is whole: written beside the file, synced, then renamed over it, so a kill leaves the old queue or the new one, never half of
+ * A whole save is written beside the file, synced, then renamed over it, so a kill leaves the old queue or the new one, never half of
  * one. A file that cannot be read whole is no queue (its pending rows are hidden, and Android removes them after about a week).
+ *
+ * A save that changes one item of a going queue is **one synced line** added to `cloud-restore.json.log` instead ([RestoreQueueLog]), so a
+ * restore of thousands of items does not write the whole list at every step. The queue is the file plus the lines of its own generation; the
+ * log is folded back into the file on any other change, on the first save of each queue object (so of each run) and once it is
+ * as large as the file.
  *
  * A [stamp] of null is the view of what holds no key (the card's Stop, Continue and counts, Stop using): it reads the queue whatever its stamp and
  * keeps the file's own stamp on a save. It may change the status or remove the queue; it never begins one, and only a stamped queue is run.
@@ -106,14 +111,21 @@ class RestoreQueueFile(
     private val stamp: String?,
     /** Writes [bytes] into a file and makes them durable (a test's own breaks part way, as a kill would). */
     private val writer: (File, ByteArray) -> Unit = ::writeSynced,
+    /** Adds [bytes] to the end of a file and makes them durable: one step in the log (a test's own breaks part way, as a kill would). */
+    private val appender: (File, ByteArray) -> Unit = ::appendSynced,
 ) {
-    /** Shared by every queue object of this file and by [pauseUnread]: the worker's and the screen's never interleave a look and a save. */
-    private val lock: Any = lockOf(file)
+    /** Shared by every queue object of this file: the worker's and the screen's never interleave a look and a save. */
+    private val lock: Shared = sharedOf(file)
+    private val log = File(file.parentFile, file.name + RestoreQueueLog.SUFFIX)
+
+    /** What this object saved last, for as long as no other save or removal came between ([Shared.saves]). */
+    private var saved: Saved? = null
 
     fun load(): QueueData? = synchronized(lock) {
         if (!file.isFile) return null
         return try {
-            parse(JSONObject(file.readText()))
+            val o = JSONObject(file.readText())
+            parse(o)?.let { whole -> RestoreQueueLog.replay(whole, o.optString("gen"), log) }
         } catch (e: IOException) {
             null
         } catch (e: JSONException) {
@@ -124,20 +136,58 @@ class RestoreQueueFile(
     }
 
     /**
-     * Saves [data] whole (beside, synced, renamed). Throws [IOException] when it could not: the step it was to record has not happened. A queue that
-     * is gone (Clear, Stop using) is not made again: [QueueGone] (only [begin] makes a queue).
+     * Saves [data]: one line in the log when it differs by one item from what this object saved last, else whole (beside, synced, renamed).
+     * Throws [IOException] when it could not: the engine does nothing more, as after a kill at this step. A queue that is gone (Clear, Stop using)
+     * is not made again: [QueueGone] (only [begin] makes a queue).
      */
     fun save(data: QueueData): Unit = synchronized(lock) {
         if (!file.isFile) throw QueueGone()
-        write(data)
+        val was = saved
+        val index = was?.let { stepIn(it, data) }
+        if (was == null || index == null || !step(was, index, data)) write(data)
     }
 
     private fun write(data: QueueData) {
         file.parentFile?.mkdirs()
         val tmp = File(file.parentFile, file.name + ".tmp")
         val stamped = stamp ?: rawOf(file)?.optString("stamp")?.takeIf { it.isNotEmpty() } ?: throw IOException("no restore queue to change")
-        writer(tmp, toJson(data, stamped).toString().toByteArray(Charsets.UTF_8))
+        // Only a going queue takes steps: its file names a generation, and only a log of that generation is ever read with it.
+        val gen = if (data.status == RestoreStatus.GOING) RestoreQueueLog.newGeneration() else null
+        saved = null
+        lock.saves++
+        writer(tmp, toJson(data, stamped, gen).toString().toByteArray(Charsets.UTF_8))
         if (!tmp.renameTo(file)) throw IOException("could not save the restore queue")
+        // The file holds every step now. A log that will not go is of an older generation: never read, and no step is added to it.
+        log.delete()
+        if (gen != null && !log.exists()) saved = Saved(data, gen, 0, 0, file.length(), file.lastModified(), lock.saves)
+    }
+
+    /** The one item that [next] changes in what [was] saved, when nothing else differs and the files are as this object left them; else null. */
+    private fun stepIn(was: Saved, next: QueueData): Int? {
+        if (lock.saves != was.saves) return null
+        if (next.status != RestoreStatus.GOING || next.items.size != was.data.items.size || was.data.copy(items = next.items) != next) return null
+        if (file.length() != was.fileBytes || file.lastModified() != was.fileTime || log.length() != was.logBytes) return null
+        var index = -1
+        for (i in next.items.indices) {
+            val a = was.data.items[i]
+            val b = next.items[i]
+            if (a === b || a == b) continue
+            if (index >= 0 || a.id != b.id || a.size != b.size) return null
+            index = i
+        }
+        return index.takeIf { it >= 0 }
+    }
+
+    /** Adds the step to the log. False when the log has grown as large as the file (or [MIN_LOG]): the caller saves whole, which empties it. */
+    private fun step(was: Saved, index: Int, next: QueueData): Boolean {
+        val bytes = RestoreQueueLog.line(was.gen, was.seq + 1, index, itemJson(next.items[index]), first = was.logBytes == 0L)
+        if (was.logBytes + bytes.size > maxOf(was.fileBytes, MIN_LOG)) return false
+        // Nothing is known of the log until the line is through: a save after a failed one is whole.
+        saved = null
+        lock.saves++
+        appender(log, bytes)
+        saved = Saved(next, was.gen, was.seq + 1, was.logBytes + bytes.size, was.fileBytes, was.fileTime, lock.saves)
+        return true
     }
 
     /**
@@ -186,11 +236,15 @@ class RestoreQueueFile(
 
     /** Forgets the queue (a host calls it through `RestoreJob.clear` or `Repository.forgetLocal`, which remove its hidden rows first). */
     fun delete(): Unit = synchronized(lock) {
+        saved = null
+        lock.saves++
         File(file.parentFile, file.name + ".tmp").delete()
         if (file.exists() && !file.delete()) throw IOException("could not remove the restore queue")
+        // After the file: a log with no file is nothing, a file without its log would be an older queue.
+        log.delete()
     }
 
-    /** One look and one save under the file's lock (every queue object of this file, and [pauseUnread], take the same one). */
+    /** One look and one save under the file's lock (every queue object of this file takes the same one). */
     private inline fun change(block: (QueueData) -> QueueData): QueueData? = synchronized(lock) {
         val now = load() ?: return null
         val next = block(now)
@@ -201,8 +255,10 @@ class RestoreQueueFile(
     /** Every hidden row's Uri the queue names (its items' and its orphans'): for Clear and Stop using, which delete them (the phone deletes only a hidden row of this app). */
     fun uris(): List<String> = load()?.let { q -> (q.items.mapNotNull { it.uri } + q.orphans).distinct() }.orEmpty()
 
-    private fun toJson(d: QueueData, stamped: String): JSONObject = JSONObject()
-        .put("v", VERSION)
+    private fun toJson(d: QueueData, stamped: String, gen: String?): JSONObject = JSONObject()
+        // A file that steps may follow is one an older build must not read without them: it has its own version.
+        .put("v", if (gen == null) VERSION else STEPPED)
+        .also { o -> gen?.let { o.put("gen", it) } }
         .put("stamp", stamped)
         .put("status", d.status.name)
         .put("metered", d.allowMetered)
@@ -210,40 +266,18 @@ class RestoreQueueFile(
         // An unusable format layer is this process's alone, and an older build has no such name: it is never saved.
         .also { o -> d.refused?.takeIf { it != CloudWhy.FORMAT_UNAVAILABLE }?.let { o.put("refused", it.name) } }
         .put("orphans", JSONArray(d.orphans))
-        .put(
-            "items",
-            JSONArray(
-                d.items.map { i ->
-                    JSONObject().put("id", i.id).put("s", i.size).put("step", i.step.name).put("done", i.done)
-                        .also { o -> i.uri?.let { o.put("uri", it) } }
-                        .also { o -> i.why?.let { o.put("why", it.name) } }
-                        .also { o -> if (i.dateLost) o.put("dl", true) }
-                        .also { o -> i.shown?.let { o.put("shown", JSONArray().put(it.mediaId).put(it.sizeBytes).put(it.modifiedMs)) } }
-                },
-            ),
-        )
+        .put("items", JSONArray(d.items.map(::itemJson)))
 
-    /** The queue in [o], or null when it is not this destination's, of another version, or not whole (a row it names by anything but a MediaStore Uri, a step that needs a row and names none). */
+    /**
+     * The queue in [o], or null when it is not this destination's, of another version, or not whole (a row it names by anything but a MediaStore
+     * Uri, a step that needs a row and names none, a file that takes steps and names no generation).
+     */
     private fun parse(o: JSONObject): QueueData? {
-        if (o.optInt("v") != VERSION || (stamp != null && o.optString("stamp") != stamp)) return null
+        val v = o.optInt("v")
+        if ((v != VERSION && v != STEPPED) || (stamp != null && o.optString("stamp") != stamp)) return null
+        require(v == VERSION || o.optString("gen").isNotEmpty()) { "no generation" }
         val list = o.getJSONArray("items")
-        val items = (0 until list.length()).map { n ->
-            val i = list.getJSONObject(n)
-            val id = i.getString("id")
-            require(isId(id)) { "not an id" }
-            val size = i.getLong("s")
-            val done = i.getLong("done")
-            require(size >= 0 && done in 0..size) { "not a size" }
-            val shown = i.optJSONArray("shown")?.let { Shown(it.getLong(0), it.getLong(1), it.getLong(2)) }
-            val step = Step.valueOf(i.getString("step"))
-            val uri = i.optString("uri").ifEmpty { null }
-            // A row being written or shown is named by its Uri; only MediaStore's own are ever saved.
-            require(uri?.let(::isMediaUri) ?: (step != Step.WRITING && step != Step.PUBLISHED)) { "not a row" }
-            QueuedItem(
-                id, size, step, uri, done,
-                if (i.has("why")) RestoreWhy.valueOf(i.getString("why")) else null, i.optBoolean("dl"), shown,
-            )
-        }
+        val items = (0 until list.length()).map { n -> itemOf(list.getJSONObject(n)) }
         val orphans = o.optJSONArray("orphans")?.let { a -> (0 until a.length()).map { a.getString(it).also { u -> require(isMediaUri(u)) { "not a row" } } } }.orEmpty()
         return QueueData(
             RestoreStatus.valueOf(o.getString("status")),
@@ -255,11 +289,49 @@ class RestoreQueueFile(
         )
     }
 
+    /** What one queue object saved last: the queue, where its file and its log stood, and the count of saves then. */
+    private class Saved(val data: QueueData, val gen: String, val seq: Int, val logBytes: Long, val fileBytes: Long, val fileTime: Long, val saves: Long)
+
+    /** One per queue file in the process: the lock of every look and save, and a count of the saves and removals by any queue object. */
+    private class Shared {
+        var saves = 0L
+    }
+
     companion object {
         const val VERSION = 1
         const val FILE_NAME = "cloud-restore.json"
 
+        /** The version of a going queue's file, which steps in the log may follow: an older build reads it as no queue, never as an old one. */
+        private const val STEPPED = 2
+
+        /** A log smaller than this is not folded into a small file: a short queue does not write itself whole at every step. */
+        private const val MIN_LOG = 64L * 1024
+
         private fun isId(text: String) = text.length == 64 && text.all { it in '0'..'9' || it in 'a'..'f' }
+
+        private fun itemJson(i: QueuedItem): JSONObject = JSONObject().put("id", i.id).put("s", i.size).put("step", i.step.name).put("done", i.done)
+            .also { o -> i.uri?.let { o.put("uri", it) } }
+            .also { o -> i.why?.let { o.put("why", it.name) } }
+            .also { o -> if (i.dateLost) o.put("dl", true) }
+            .also { o -> i.shown?.let { o.put("shown", JSONArray().put(it.mediaId).put(it.sizeBytes).put(it.modifiedMs)) } }
+
+        /** The item in [i]; throws when it is not whole (the file and the log read their items alike). */
+        internal fun itemOf(i: JSONObject): QueuedItem {
+            val id = i.getString("id")
+            require(isId(id)) { "not an id" }
+            val size = i.getLong("s")
+            val done = i.getLong("done")
+            require(size >= 0 && done in 0..size) { "not a size" }
+            val shown = i.optJSONArray("shown")?.let { Shown(it.getLong(0), it.getLong(1), it.getLong(2)) }
+            val step = Step.valueOf(i.getString("step"))
+            val uri = i.optString("uri").ifEmpty { null }
+            // A row being written or shown is named by its Uri; only MediaStore's own are ever saved.
+            require(uri?.let(::isMediaUri) ?: (step != Step.WRITING && step != Step.PUBLISHED)) { "not a row" }
+            return QueuedItem(
+                id, size, step, uri, done,
+                if (i.has("why")) RestoreWhy.valueOf(i.getString("why")) else null, i.optBoolean("dl"), shown,
+            )
+        }
 
         /** A MediaStore row's Uri, as the phone port makes them: a queue that names anything else is not one of ours. */
         internal fun isMediaUri(text: String) = text.startsWith(MEDIA_URI) && text.length > MEDIA_URI.length && text.none { it.isWhitespace() }
@@ -267,20 +339,28 @@ class RestoreQueueFile(
         private const val MEDIA_URI = "content://media/"
 
         private fun rawOf(file: File): JSONObject? = try {
-            if (file.isFile) JSONObject(file.readText()).takeIf { it.optInt("v") == VERSION } else null
+            if (file.isFile) JSONObject(file.readText()).takeIf { it.optInt("v") == VERSION || it.optInt("v") == STEPPED } else null
         } catch (e: IOException) {
             null
         } catch (e: JSONException) {
             null
         }
 
-        private val locks = java.util.concurrent.ConcurrentHashMap<String, Any>()
+        private val shared = java.util.concurrent.ConcurrentHashMap<String, Shared>()
 
-        private fun lockOf(file: File): Any = locks.getOrPut(file.absolutePath) { Any() }
+        private fun sharedOf(file: File): Shared = shared.getOrPut(file.absolutePath) { Shared() }
 
         /** The default writer: the bytes, then an fsync, before the rename makes them the queue. */
         fun writeSynced(file: File, bytes: ByteArray) {
             FileOutputStream(file).use {
+                it.write(bytes)
+                it.fd.sync()
+            }
+        }
+
+        /** The default appender: the bytes at the end of the file, then an fsync. */
+        fun appendSynced(file: File, bytes: ByteArray) {
+            FileOutputStream(file, true).use {
                 it.write(bytes)
                 it.fd.sync()
             }

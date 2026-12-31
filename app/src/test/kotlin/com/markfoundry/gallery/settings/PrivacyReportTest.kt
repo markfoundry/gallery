@@ -214,7 +214,9 @@ class PrivacyReportTest {
         assertEquals(PrivacyReport.Folder.NO_BACKUP, row.folder)
         assertTrue(row.what.contains("never a name"))
         assertTrue("it says when it goes", row.what.contains("Clear") && row.what.contains("Stop using"))
-        assertEquals(listOf(".tmp", ".bak"), PrivacyReport.companions("cloud-restore.json"))
+        assertTrue("the steps beside it are said", row.what.contains(".log file") && row.what.contains("no more"))
+        assertEquals("and counted in its size", listOf(".tmp", ".bak", ".log"), PrivacyReport.companions("cloud-restore.json"))
+        assertEquals("the name the package writes", "cloud-restore.json.log", com.markfoundry.sealedbucket.backup.cloud.restore.RestoreQueueFile.FILE_NAME + ".log")
     }
 
     @Test

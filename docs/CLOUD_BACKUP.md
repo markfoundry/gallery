@@ -184,7 +184,7 @@ names; the app's `CloudStores.forgetNow` and `clearLocal` are this sequence over
 
 **A second host's restore** goes through `Repository.restore(parts)` (`backup/cloud/restore/RestoreJob.kt`), where `parts` is a
 `LibraryHost` (the network now, the phone's media library as a `PhoneSide`, the backup ledger). The job is the queue file
-(`cloud-restore.json` in `keep`, its format and stored names unchanged) and one engine run; scheduling, notices and any gate of the host's
+(`cloud-restore.json` in `keep`, its stored names unchanged, with its step log `cloud-restore.json.log` beside it while it runs, 13.19) and one engine run; scheduling, notices and any gate of the host's
 own stay the host's. Its queue operations need no key and no network (`state`, `stop`, `continueNow`, `retryFailed`, `pause`, and `clear`,
 which deletes the hidden rows the queue names before the file). A host with no gates of its own calls `begin(items, allowMetered, phone)`
 (false: the destination cannot be read now, or a queue of it has not ended; a queue another destination left is forgotten first; an
@@ -241,7 +241,7 @@ confirm.
   free), what is open now decrypted in `cache/cloud-open` (deleted on close, swept on a thread at app start, removed by Stop using). Both are
   measured against the free space of the cache folder's volume. The library's saved list is `no_backup/cloud-library` (the index's segment cache).
 - **The restore** (`restore/`): a durable queue (`no_backup/cloud-restore.json`: object ids, steps, the hidden row's address and the bytes written,
-  never a name), the engine (`RestoreEngine`: match, room, a hidden row whose address is saved before a byte is written, fetch in windows, verify,
+  never a name; a going restore adds one line a step to `cloud-restore.json.log` instead of writing the list again, 13.19), the engine (`RestoreEngine`: match, room, a hidden row whose address is saved before a byte is written, fetch in windows, verify,
   the file's own date, publish, record the ledger row), the phone port (`AndroidRestorePhone`) and the worker (`RestoreWorker`).
 - **The phone port** writes only into **a new hidden (`IS_PENDING`) row of this app**: in the folder the file came from, else under
   `Pictures/Restored/<folder>`, else `Pictures/Restored/` (a folder with a `.` or `..` part only ever goes there). Open, publish and delete look at
@@ -1645,6 +1645,37 @@ phone's own steps, what Stop using forgets, and what leaves this phone. A row sa
 
 Not done here: the notification "Backup paused" that stays while a later run copies files (stability review, area B, finding 2) needs the
 worker to clear it, which is not a change of the page. The notification channel is still named "Back up photos".
+
+### 13.19 Robustness: the restore's step log
+
+**A restore no longer writes its whole queue at every step.** Before, each step of each item (the hidden row, each synced count, the publish,
+the ledger row) wrote the whole list again: about 2.3 MB a save for 15,000 items, 139 GB over the restore in the test that counts it. Now
+`RestoreQueueFile.save` adds **one synced line** to `no_backup/cloud-restore.json.log` when the save changes one item of a going queue
+(`RestoreQueueLog`): the same test writes 27 MB in all (six whole saves and 60,000 lines).
+
+- **The queue is the file plus the lines of its own generation.** A going queue's file names a random generation (`gen`) and is version 2;
+  the log's first line names the log's version and that generation, and each line after it a step: its number (1, 2, 3, in order), the item's
+  place and the item as it is now. Ids, a hidden row's address and byte counts only, as in the file.
+- **Folded back into the file** (one whole save, a new generation, the log removed after the rename) on any save that is not one item's step
+  (Stop, Continue, Try again, a pause, the run's end, an orphan row), on the first save of each queue object (so of each run: a run never
+  adds a line after what an earlier process left) and once the log is as large as the file (64 KiB for a small queue).
+- **A kill at any point reads back as the queue before that save or after it.** A last line with no line end did not happen. A log of another
+  generation is one the file already holds (a kill between the rename and the removal) and is not read. A step is saved before the step after
+  it begins, as before.
+- **Never a guess.** A log of this generation that is not exactly this queue's steps (a newer log version, a name this build does not know, a
+  line that does not parse, a number out of turn, another item or size at that place, a row that is not MediaStore's) makes the whole queue
+  unreadable: `load` answers null, nothing runs, Stop changes nothing, as for a queue file that is not whole.
+- **Older and newer builds.** A file of the build before (version 1, no generation) is read as it is, and a log beside it is not its own. A
+  queue that is not going is written as version 1 again, with no log. A going queue is version 2 so that an older build reads it as no queue
+  rather than as the file without its steps.
+- **A save that fails** (a full phone) may leave its line whole or cut: the engine does nothing more in that run, as after a kill at that
+  save, and the next save is whole.
+- Clear and Stop using remove the file, then the log (`RestoreQueueFile.delete`); the rows named only in the log are deleted with the rest
+  (`uris` reads both). The Privacy page counts the log with the queue and says it.
+
+Tests: `RestoreQueueLogTest` (the bytes for 15,000 items, a kill before, half way through and after each save around every fold, each kind
+of log that is not this queue's, the older file, the fold on Stop from the keyless view), `RestoreEngineTest` (a kill at every step of a
+run, the saves now lines), `RepositoryForgetTest` (rows named only in the log).
 
 ## 14. Delete from cloud: what is built, and the order of the rest
 

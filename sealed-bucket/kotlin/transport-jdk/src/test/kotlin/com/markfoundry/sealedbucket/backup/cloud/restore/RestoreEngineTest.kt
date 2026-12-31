@@ -70,7 +70,8 @@ class RestoreEngineTest {
 
     private fun folder(): File = dir ?: tmp.newFolder().also { dir = it }
 
-    private fun queue(writer: (File, ByteArray) -> Unit = RestoreQueueFile::writeSynced) = RestoreQueueFile(File(folder(), RestoreQueueFile.FILE_NAME), reader.stamp, writer)
+    private fun queue(writer: (File, ByteArray) -> Unit = RestoreQueueFile::writeSynced, appender: (File, ByteArray) -> Unit = RestoreQueueFile::appendSynced) =
+        RestoreQueueFile(File(folder(), RestoreQueueFile.FILE_NAME), reader.stamp, writer, appender)
 
     private fun ledgerSide(): LedgerSide = LedgerOf(ledger, rig.targetId)
 
@@ -159,11 +160,19 @@ class RestoreEngineTest {
         val a = put(1, plain(3 * c + 7, 3), name = "Holiday.jpg", folder = "DCIM/Trip/")
         begin(a)
         var syncs = 0
-        phone.onEvent = { if (it == "sync" && ++syncs == 2) stopWith = RestoreStop.USER }
+        // The steps of the run are lines in the queue's log until the run's end folds them into the file.
+        var steps = ""
+        phone.onEvent = {
+            if (it == "sync" && ++syncs == 2) {
+                stopWith = RestoreStop.USER
+                steps = File(folder(), RestoreQueueFile.FILE_NAME + ".log").readText()
+            }
+        }
         val stopped = run()
         assertEquals(RestoreStatus.STOPPED, stopped.status)
         assertEquals(2L * c, stopped.bytesDone)
-        val text = File(folder(), RestoreQueueFile.FILE_NAME).readText()
+        assertTrue("a first line and the first synced count", steps.lines().size > 2)
+        val text = File(folder(), RestoreQueueFile.FILE_NAME).readText() + steps
         for (word in listOf("Holiday", "Trip", "DCIM", "jpg", "image/")) assertFalse(word, word in text)
         assertEquals("the hidden row is kept with what was synced", 2L * c, (phone.pending.values.single().synced).toLong())
         stopWith = null
@@ -626,7 +635,10 @@ class RestoreEngineTest {
         begin(a)
         var full = false
         phone.onEvent = { if (it == "create") full = true }
-        val q = queue { f, b -> if (full) throw java.io.IOException("no room") else RestoreQueueFile.writeSynced(f, b) }
+        val q = queue(
+            writer = { f, b -> if (full) throw java.io.IOException("no room") else RestoreQueueFile.writeSynced(f, b) },
+            appender = { f, b -> if (full) throw java.io.IOException("no room") else RestoreQueueFile.appendSynced(f, b) },
+        )
         assertEquals(RestoreStatus.NO_ROOM, engine(queue = q).run().status)
         assertTrue("the hidden row nothing knows of went", phone.pending.isEmpty())
         assertEquals("delete", phone.events.last())
@@ -690,6 +702,7 @@ class RestoreEngineTest {
             var ticks = 0
             var killedAt = ""
             var before = ""
+            var steps = 0
             fun kill(what: String) {
                 killedAt = what
                 phone.crash()
@@ -707,6 +720,15 @@ class RestoreEngineTest {
                 }
                 before = "save"
                 RestoreQueueFile.writeSynced(f, bytes)
+            }, appender = { f, bytes ->
+                if (++ticks == k) {
+                    // Half of the step's line reaches the log, then the process is gone.
+                    FileOutputStream(f, true).use { it.write(bytes, 0, bytes.size / 2) }
+                    kill("save")
+                }
+                before = "save"
+                steps++
+                RestoreQueueFile.appendSynced(f, bytes)
             })
             val dyingLedger = object : LedgerSide {
                 override fun records() = ledger.records(rig.targetId)
@@ -723,7 +745,10 @@ class RestoreEngineTest {
             } catch (_: SimulatedKill) {
                 true
             }
-            if (!killed) break
+            if (!killed) {
+                assertTrue("the saves of a run are steps in the log: $steps", steps > 8)
+                break
+            }
             phone.onEvent = {}
             val end = run()
             val at = "kill at step $k ($killedAt after $before)"
