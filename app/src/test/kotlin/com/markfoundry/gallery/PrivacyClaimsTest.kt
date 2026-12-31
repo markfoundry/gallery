@@ -113,6 +113,8 @@ class PrivacyClaimsTest {
         Regex("""Send to this cloud""") to "the bucket's switch also lets the cloud library and a restore read from it",
         // Review of 29 Dec (share links): each was a sentence that a share link, or a share service of the user's own, made false.
         Regex("""(?i)writes nothing (there|to the (bucket|cloud))(?! but)""") to "a share link you make writes one encrypted file to the bucket: say so",
+        // Review of 31 Dec (Delete from cloud): the Cloud library no longer "only reads" with one exception.
+        Regex("""(?i)writes nothing (there|to the (bucket|cloud)) but one encrypted file for each share link""") to "Delete from cloud writes and erases there too: say the Cloud library writes only when you ask, and what",
         Regex("""(?i)except a model download you chose and a cloud backup you set up\b""") to "a share service set up for share links connects too",
         Regex("""(?i)apart from these downloads and the cloud backup, nothing""") to "share links use the network too: say \"the cloud backup and its share links\"",
         Regex("""(?i)a model download you allowed and, only if you set one up and allow it, a cloud backup to (a bucket|storage) of your own\.""") to "a share service of the user's own is a third connection",
@@ -296,6 +298,8 @@ class PrivacyClaimsTest {
             "const val CONSENT_ROW_TITLE = \"Send to this cloud\"",
             // Made false by share links (29 Dec).
             "It only reads from your cloud and writes nothing there, uses mobile data only when you allow it",
+            // Made false by Delete from cloud (31 Dec).
+            "It only reads from your cloud and writes nothing there but one encrypted file for each share link you make",
             "- No connection except a model download you chose and a cloud backup you set up. No account, no server of ours.",
             "- Nothing connects except a model download you chose and a cloud backup you set up and allowed (see above).",
             "Apart from these downloads and the cloud backup, nothing in the app uses the network: no analytics, no crash reports.",
@@ -318,7 +322,7 @@ class PrivacyClaimsTest {
             "A restore that has not finished stops there: what it put back stays, and the hidden files it had not finished writing are deleted. Nothing else is deleted on this phone, and nothing in the cloud.",
             "- No connection except a model download you chose, a cloud backup you set up and a share service you set up for share links. No account, no server of ours.",
             "Apart from these downloads, the cloud backup and its share links, nothing in the app uses the network: no analytics, no crash reports.",
-            "It only reads from your cloud and writes nothing there but one encrypted file for each share link you make",
+            "It reads from your cloud and writes there only when you ask (one encrypted file for each share link you make, and what Delete from cloud needs",
             "The only outside parties your phone talks to are the model file hosts, when you download a model, and the storage provider you chose.",
             "- What the app makes (indexes, settings, face groups, the Vault) is kept in the app's private storage on your phone.",
             "Your face data, the names you give people, your tags, ratings and searches are never sent anywhere.",
@@ -658,7 +662,7 @@ class PrivacyClaimsTest {
             assertTrue("$path: and that the bucket keeps the copies: $row", row.contains("deletes nothing in the cloud"))
             // Stopping drops the delete requests not sent yet and ends every later erase there: the row must not promise an erase after it.
             assertTrue("$path: after stopping the app erases nothing there: $row", row.contains("after it the app erases nothing there"))
-            assertTrue("$path: what was deleted and not erased yet stays: $row", row.contains("a delete that was not sent yet is dropped, and items you deleted that are not erased yet stay stored"))
+            assertTrue("$path: what was deleted and not erased yet stays: $row", row.contains("a delete that was not sent yet is dropped, and items you deleted that are not erased yet stay stored unless another phone or computer that uses this cloud erases them."))
             assertTrue("$path: the way to have items erased: $row", row.contains("keep using the cloud until they are erased (30 days or more, with a key that can delete files)"))
             assertTrue("$path: $row", row.contains("After you stop, remove what is left with your provider's own tools"))
             for (false_ in listOf("before you stop", "they are erased after 30 days")) assertTrue("$path still says: $false_", !row.contains(false_))
@@ -718,6 +722,10 @@ class PrivacyClaimsTest {
             assertTrue(path, body.contains("this phone can no longer cancel the links made with your share service one by one; Cancel all links still ends them"))
             // S is in the link and in the phone's sealed list; one file for each link.
             assertTrue(path, body.contains("only in the link and in the phone's sealed list of links") && body.contains("one encrypted file for each share link you make"))
+            // The Cloud library writes for a share link and for Delete from cloud, and says both where it says what it reads.
+            assertTrue(path, body.contains("only when you ask: one encrypted file for each share link you make"))
+            assertTrue(path, body.contains("when you confirm Delete from cloud, a small marker file and lines in the cloud's list of deleted items, and it erases the stored versions of the items you chose once they are due"))
+            assertFalse(path, body.contains("It only reads"))
             assertFalse(path, body.contains("two reasons"))
         }
     }
