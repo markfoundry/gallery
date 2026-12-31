@@ -19,20 +19,35 @@ class RestoreSheetPageTest {
     private val ok = RestoreCheck(photos = 100, videos = 20, bytes = 3_400_000_000, freeBytes = 21_000_000_000)
 
     @Test
-    fun anAllowedRestoreListsTheFactsAndOffersMobileData() {
+    fun anAllowedRestoreLeadsWithTwoLinesAndOffersMobileData() {
         val page = RestoreSheetPage.of(ok, uk)
         assertEquals("Restore 120 photos and videos (3.4 GB)", page.title)
-        assertEquals(listOf(RestoreText.WHERE, RestoreText.LEFT_OUT, RestoreText.NOTHING_REPLACED, "Needs 3.4 GB. 21.0 GB free."), page.facts)
+        assertEquals(listOf("They go back to the folders they came from. Nothing is replaced.", "Needs 3.4 GB. 21.0 GB free."), page.facts)
         assertTrue(page.refusals.isEmpty())
         assertEquals("Use mobile data for this restore (about 3.4 GB)", page.mobileData)
-        assertEquals(listOf(RestoreText.NETWORK_RULE, RestoreText.KEEP_OPEN), page.footnotes)
+        assertEquals(listOf("Needs Wi-Fi, or turn on mobile data above."), page.footnotes)
         assertTrue(page.canRestore)
     }
 
+    /** The promises the sheet made as paragraphs are still made, word for word, behind "More details". */
     @Test
-    fun filesAlreadyOnThePhoneAreCountedRightAfterTheRuleThatLeavesThemOut() {
+    fun theLongerPromisesAreAllBehindMoreDetails() {
+        assertEquals(listOf(RestoreText.WHERE, RestoreText.LEFT_OUT, RestoreText.NOTHING_REPLACED, RestoreText.KEEP_OPEN), RestoreSheetPage.of(ok, uk).details)
+        assertEquals("Nothing on this phone is replaced. Nothing in the cloud changes.", RestoreText.NOTHING_REPLACED)
+        assertEquals("Files already on this phone are left out, checked by their content.", RestoreText.LEFT_OUT)
+        assertTrue(RestoreText.WHERE.contains("Pictures/Restored"))
+        // A restore that cannot start says nothing about leaving the app; the other promises stay.
+        val off = RestoreSheetPage.of(ok.copy(refusals = listOf(RestoreRefusal.BACKUP_RUNNING)), uk)
+        assertEquals(listOf(RestoreText.WHERE, RestoreText.LEFT_OUT, RestoreText.NOTHING_REPLACED), off.details)
+        assertTrue("nothing to restore, nothing to explain", RestoreSheetPage.of(ok.copy(alreadyHere = 120), uk).details.isEmpty())
+        val sheet = com.markfoundry.gallery.SourceScan.code(com.markfoundry.gallery.SourceScan.files().first { it.first == "ui/cloudlib/RestoreSheet.kt" }.second)
+        assertTrue("the sheet draws them", sheet.contains("if (p.details.isNotEmpty()) DetailsRow(RestoreText.MORE_DETAILS, p.details)"))
+    }
+
+    @Test
+    fun filesAlreadyOnThePhoneAreCountedBeforeTheRoom() {
         val page = RestoreSheetPage.of(ok.copy(alreadyHere = 6), uk)
-        assertEquals(listOf(RestoreText.WHERE, RestoreText.LEFT_OUT, "6 of these are already on this phone and are left out.", RestoreText.NOTHING_REPLACED), page.facts.take(4))
+        assertEquals(listOf(RestoreText.IN_SHORT, "6 of these are already on this phone and are left out.", "Needs 3.4 GB. 21.0 GB free."), page.facts)
         assertTrue(page.canRestore)
     }
 
@@ -177,7 +192,7 @@ class RestoreCardPageTest {
     fun theTapsThatQueueWorkAskTheNetworkFirstAndSayWhy() {
         val card = com.markfoundry.gallery.SourceScan.code(com.markfoundry.gallery.SourceScan.files().first { it.first == "ui/cloudlib/RestoreCard.kt" }.second)
         for (call in listOf("restore.continueNow()", "restore.retryFailed()")) {
-            assertTrue(call, card.contains("val held = RestoreText.network(restore.networkNow(state.allowMetered), atStart = false)\n                                        said = held?.let { state.status to it }\n                                        if (held == null) $call"))
+            assertTrue(call, card.contains("val held = RestoreText.network(restore.networkNow(state.allowMetered), atStart = false)\n                                    said = held?.let { state.status to it }\n                                    if (held == null) $call"))
         }
         val sheet = com.markfoundry.gallery.SourceScan.code(com.markfoundry.gallery.SourceScan.files().first { it.first == "ui/cloudlib/RestoreSheet.kt" }.second)
         val tap = sheet.substring(sheet.indexOf("val why = RestoreText.network(restore.networkNow(mobileData), atStart = true) ?: beginCheck?.cannotBegin()"))
@@ -191,6 +206,20 @@ class RestoreCardPageTest {
         assertTrue("beside the button, at the sheet's own level and not in the scrolled facts", beside > sheet.indexOf(".verticalScroll(") && beside < sheet.indexOf("\n            Button("))
         val check = sheet.substring(sheet.indexOf("suspend fun cannotBegin()"))
         assertTrue("the destination as the run opens it", check.indexOf("RestoreWiring.open(") > 0)
+    }
+
+    /** One filled button at most, on a warning only, and never Clear: every card's other buttons are text buttons, Clear last. */
+    @Test
+    fun onlyAWarningsFirstActionIsFilledAndClearNeverIs() {
+        for (status in RestoreStatus.entries - RestoreStatus.IDLE) {
+            val p = page(RestoreState(status, total = 10, restored = 4, failed = mapOf(RestoreWhy.DAMAGED to 1), refused = CloudWhy.NOT_ALLOWED))
+            val filled = p.actions.filterIndexed { i, a -> RestoreCardPage.leads(i, a, p.tone) }
+            assertTrue("$status: $filled", filled.size <= 1 && RestoreAction.CLEAR !in filled)
+            assertEquals("$status", p.tone == BannerTone.WARNING && p.actions.first() != RestoreAction.CLEAR, filled.isNotEmpty())
+            if (RestoreAction.CLEAR in p.actions) assertEquals("$status: Clear is last", RestoreAction.CLEAR, p.actions.last())
+        }
+        assertEquals(listOf(RestoreAction.CONTINUE), page(RestoreState(RestoreStatus.NO_ROOM, total = 9, needBytes = 5)).let { p -> p.actions.filterIndexed { i, a -> RestoreCardPage.leads(i, a, p.tone) } })
+        assertTrue("a pause is no warning: text buttons only", page(RestoreState(RestoreStatus.PAUSED_NETWORK, total = 9)).let { p -> p.actions.indices.none { RestoreCardPage.leads(it, p.actions[it], p.tone) } })
     }
 
     @Test
