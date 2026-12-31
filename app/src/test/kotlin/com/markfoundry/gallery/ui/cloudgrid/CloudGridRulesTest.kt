@@ -83,6 +83,19 @@ class CloudGridRulesTest {
         assertFalse("a failed read shows no tile at all: not an answer", CloudGridRules.closes(read = false, stillATile = false))
     }
 
+    /** Right after a move every photo is still in this phone's Trash: its tile is its own thumbnail, with no network and no kept preview. */
+    @Test
+    fun aTileOfAPhotoStillInTrashIsDrawnFromThePhonesOwnFile() {
+        val inTrash = MovedTiles.of(listOf(moved(1, media = 41, trashUntil = 99)), emptyList()).items[0]
+        val own = CloudGridRules.ownThumb(inTrash, failed = false)!!
+        assertEquals("the library id it had", 41L, own.id)
+        assertFalse(own.isCloudOnly)
+        assertNull("Trash was emptied under it: the kept preview is the tile", CloudGridRules.ownThumb(inTrash, failed = true))
+        val freed = MovedTiles.of(listOf(moved(2)), emptyList()).items[0]
+        assertNull("gone from the phone", CloudGridRules.ownThumb(freed, failed = false))
+        assertNull(CloudGridRules.ownThumb(phoneFile(3, id = 13), failed = false))
+    }
+
     @Test
     fun infoSaysWhereTheOriginalIs() {
         assertEquals("The original is in your cloud backup, not on this phone.", CloudGridRules.infoNote(lost = false, inTrash = false))

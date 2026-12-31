@@ -115,6 +115,17 @@ object CloudGridRules {
      */
     fun closes(read: Boolean, stillATile: Boolean): Boolean = read && !stillATile
 
+    /**
+     * The phone's own file a moved photo's tile is drawn from: while the file is still in this phone's Trash, its own thumbnail (by the
+     * library id it had), as the Trash screen draws it, with no request and no kept preview. Null for a photo that is gone from the phone,
+     * and once that thumbnail [failed] to load (Trash was emptied before the record heard of it): then the kept preview is the tile.
+     */
+    fun ownThumb(item: MediaItem, failed: Boolean): MediaItem? {
+        val cloud = item.cloud ?: return null
+        if (failed || cloud.inTrashUntilSec <= 0 || cloud.formerMediaId <= 0) return null
+        return item.copy(id = cloud.formerMediaId, cloud = null)
+    }
+
     /** Info's first line for a moved photo: where the original is. */
     fun infoNote(lost: Boolean, inTrash: Boolean): String = when {
         lost -> CloudGridText.INFO_LOST

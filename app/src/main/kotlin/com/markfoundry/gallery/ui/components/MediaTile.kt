@@ -1,5 +1,15 @@
 package com.markfoundry.gallery.ui.components
 
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Cloud
+import androidx.compose.material3.Icon
+import androidx.compose.ui.Alignment
+import com.markfoundry.gallery.ui.cloudgrid.CloudGridRules
 import androidx.compose.ui.graphics.toArgb
 import coil3.request.CachePolicy
 import com.markfoundry.gallery.ui.cloudgrid.CloudGridSession
@@ -309,14 +319,21 @@ private fun Thumb(item: MediaItem, row: Int, sizePx: Int, shared: TileShared, mo
     val last = remember(blurred, source) { arrayOfNulls<MemoryCache.Key>(1) }
     // A photo this phone moved to the cloud (docs/CLOUD_GRID.md): its tile is the kept thumbnail, opened in memory by the cloud fetcher.
     val moved = item.isCloudOnly && source == null
+    // While its file is still in this phone's Trash, the tile is that file's own thumbnail (as the Trash screen draws it): no network, no
+    // kept preview needed. If the file is gone after all (Trash was emptied), the load fails and the tile falls back to the kept preview.
+    val ownFailed = if (moved && item.cloud?.inTrashUntilSec.let { it != null && it > 0 }) remember(item.id) { mutableStateOf(false) } else null
+    val own = if (moved) CloudGridRules.ownThumb(item, ownFailed?.value ?: true) else null
     val paper = if (moved) MaterialTheme.colorScheme.surfaceContainerHigh.toArgb() else 0
     val ink = if (moved) MaterialTheme.colorScheme.onSurfaceVariant.toArgb() else 0
     val wake = if (moved) CloudGridSession.epoch.intValue else 0
-    val request = remember(item.id, item.isVideo, sizePx, source, blurred, moved, paper, ink, wake) {
+    val request = remember(item.id, item.isVideo, sizePx, source, blurred, moved, paper, ink, wake, own != null) {
         ImageRequest.Builder(context)
             .let { b ->
                 if (source != null) {
                     source.image(b, item, sizePx)
+                } else if (own != null) {
+                    val thumb = MediaThumb.of(own, sizePx, blurred)
+                    b.data(thumb).memoryCacheKey(thumb.cacheKey)
                 } else if (moved) {
                     val thumb = CloudGridSession.thumbOf(item, sizePx, blurred, paper, ink, wake)
                     // Never a disk cache for a decrypted picture.
@@ -337,6 +354,25 @@ private fun Thumb(item: MediaItem, row: Int, sizePx: Int, shared: TileShared, mo
     val waits by remember(loads, row) { derivedStateOf { loads.waits(row) } }
     if (source == null && waits && !inMemory(context, request)) {
         Spacer(modifier)
+        return
+    }
+    if (own != null) {
+        // The phone's own thumbnail has no cloud mark in it (the kept preview's is drawn into its picture): it is drawn over it here.
+        Box(modifier) {
+            AsyncImage(
+                model = request,
+                contentDescription = null,
+                imageLoader = SingletonImageLoader.get(context),
+                contentScale = if (shared.fit) ContentScale.Fit else ContentScale.Crop,
+                modifier = Modifier.fillMaxSize(),
+                onSuccess = { last[0] = it.result.memoryCacheKey },
+                onError = { ownFailed?.value = true },
+            )
+            Box(
+                Modifier.align(Alignment.BottomStart).padding(4.dp).size(20.dp).background(Color.Black.copy(alpha = 0.55f), CircleShape),
+                contentAlignment = Alignment.Center,
+            ) { Icon(Icons.Outlined.Cloud, contentDescription = null, tint = Color.White, modifier = Modifier.size(13.dp)) }
+        }
         return
     }
     AsyncImage(
