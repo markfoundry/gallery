@@ -151,6 +151,41 @@ class BackupAlertsTest {
     }
 
     @Test
+    fun aRunThatCopiesTakesDownANoticeThatSaysTheBackupIsPausedOrStoppedByAnErrorAndNoOther() {
+        fun said(vararg kinds: Pair<BackupAlert.Kind, Long>) = BackupWatchState(said = kinds.associate { it.first.name to it.second })
+        val pauses = listOf(BackupAlert.Kind.PAUSED_NO_NETWORK, BackupAlert.Kind.PAUSED_BATTERY_SAVER, BackupAlert.Kind.PAUSED_LOW_BATTERY, BackupAlert.Kind.PAUSED_MEMORY, BackupAlert.Kind.ERROR)
+        for (k in pauses) {
+            assertTrue(k.name, BackupAlerts.clearsOnProgress(1, wholePlan = true, said(k to 100)))
+            assertFalse("$k: nothing sent yet (the run may pause again before it copies)", BackupAlerts.clearsOnProgress(0, wholePlan = true, said(k to 100)))
+            assertFalse("$k: a few chosen files or a mobile run say nothing of the library", BackupAlerts.clearsOnProgress(1, wholePlan = false, said(k to 100)))
+        }
+        assertFalse("nothing was said", BackupAlerts.clearsOnProgress(1, wholePlan = true, BackupWatchState()))
+        // One id: the last one said is the one on screen. A notice of files that failed, waited a day or met Android's limit stays.
+        for (k in listOf(BackupAlert.Kind.FAILED, BackupAlert.Kind.STALE, BackupAlert.Kind.TIME_LIMIT)) {
+            assertFalse(k.name, BackupAlerts.clearsOnProgress(1, wholePlan = true, said(k to 100)))
+            assertFalse("$k replaced the pause", BackupAlerts.clearsOnProgress(1, wholePlan = true, said(BackupAlert.Kind.PAUSED_NO_NETWORK to 100, k to 200)))
+            assertTrue("the pause replaced $k", BackupAlerts.clearsOnProgress(1, wholePlan = true, said(k to 100, BackupAlert.Kind.PAUSED_NO_NETWORK to 200)))
+        }
+        // Notices with an id of their own are not in its place, whenever they were said.
+        for (k in listOf(BackupAlert.Kind.LARGE_WAITING, BackupAlert.Kind.SELECTED_WAITING, BackupAlert.Kind.MOBILE_LIMIT, BackupAlert.Kind.AUTO_ON)) {
+            assertTrue(k.name, BackupAlerts.clearsOnProgress(1, wholePlan = true, said(BackupAlert.Kind.PAUSED_MEMORY to 100, k to 200)))
+            assertFalse(k.name, BackupAlerts.clearsOnProgress(1, wholePlan = true, said(k to 200)))
+        }
+        // The worker asks once a run, at the first bytes it sends (a file the bucket already held sends none), and only the one id goes.
+        val worker = SourceScan.code(SourceScan.files().first { it.first == "backup/BackupWorker.kt" }.second)
+        val progress = worker.substringAfter("progress = { p ->").substringBefore("hold = vaultOpen")
+        assertTrue(progress.contains("val sent = p.bytesDone - p.bytesSkipped"))
+        assertTrue(progress.indexOf("if (sent > 0 && saidCopying.compareAndSet(false, true)) BackupTell.copying(app, sent, wholePlan)") in 0 until progress.indexOf("if (updates.due()) {"))
+        val poster = SourceScan.code(SourceScan.files().first { it.first == "backup/BackupAlertPoster.kt" }.second)
+        assertTrue(poster.contains("if (BackupAlerts.clearsOnProgress(sentBytes, wholePlan, BackupWatch.store(context.applicationContext).flow.value)) BackupAlertPoster.clearStatus(context)"))
+        assertEquals(
+            "the large files', a selection's and mobile data's notices stay",
+            "= NotificationManagerCompat.from(context.applicationContext).cancel(BackupAlerts.NOTIFICATION_ID)",
+            poster.substringAfter("fun clearStatus(context: Context) ").substringBefore("\n"),
+        )
+    }
+
+    @Test
     fun onlyARunOfTheWholeLibraryThatEndedWithNothingLeftTakesANoticeDown() {
         assertTrue(BackupAlerts.clearsNotice(result(BackupEnd.Complete), wholePlan = true))
         assertFalse("a few chosen files say nothing of the library", BackupAlerts.clearsNotice(result(BackupEnd.Complete), wholePlan = false))

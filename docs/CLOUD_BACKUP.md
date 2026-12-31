@@ -1643,8 +1643,9 @@ footnote, unchanged: when the automatic backup starts and what makes it wait, th
 phone's own steps, what Stop using forgets, and what leaves this phone. A row says "Wi-Fi"; the sheet keeps "an unmetered network
 (usually Wi-Fi)", which is the rule.
 
-Not done here: the notification "Backup paused" that stays while a later run copies files (stability review, area B, finding 2) needs the
-worker to clear it, which is not a change of the page. The notification channel is still named "Back up photos".
+The notification "Backup paused" that stayed while a later run copied files (stability review, area B, finding 2) is taken down by the
+worker at the run's first sent bytes (`BackupAlerts.clearsOnProgress`, docs/BACKUP_UNATTENDED.md section 4). The notification channel is
+still named "Back up photos".
 
 ### 13.19 Robustness: the restore's step log, a part that stands still, skipped files and the limit a day
 

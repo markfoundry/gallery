@@ -264,7 +264,10 @@ evening waits for a press, or for seven days. INFERRED: the ten minutes; not see
 importance: it shows and makes no sound, since most of these come at night) under the one id 4130: a new notice replaces the one before it, they never stack. The same kind is posted at most once in 24
 hours (`BackupAlerts.mayPost`, kept in `files/backup-watch.json`). A notice is posted only when no screen of the app shows
 (`BackupAlerts.tells`): with one up, the page says it. A tap opens Back up photos (`AppLaunch.ROUTE_BACKUP`). A run of the whole library that ends complete
-with nothing left takes an older notice down (`BackupAlerts.clearsNotice`). Notices carry counts and reasons only, never a name, and a drive's own name is left out.
+with nothing left takes an older notice down (`BackupAlerts.clearsNotice`). So does a run of the whole library at the first bytes it sends, when the
+last notice said under the id is a pause (`PAUSED_*`) or `ERROR` (`BackupAlerts.clearsOnProgress`): "Backup paused" must not stay beside a backup that copies
+for hours. It takes down that one id only, never a notice of files that failed, waited a day or met Android's limit, and never for a selection or a mobile run.
+The once-in-24-hours rule is unchanged, so a second pause of the same kind on the same day is said by the page, not by a new notice. Notices carry counts and reasons only, never a name, and a drive's own name is left out.
 Tests: `BackupAlertsTest`, `NotificationIdsTest`.
 
 | Kind | When | Title / text |
