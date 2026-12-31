@@ -41,7 +41,11 @@ class LibraryContents(private val reader: CloudReader, private val index: Librar
     }
 
     override fun deleted(asked: Set<String>): DeletedRead? = try {
-        val deleted = if (visit(metered = true)) index.deleted() else null
+        // Only a list read to its end with every segment opened: a listing that was cut, or a segment that was not kept or does not open, may hold a
+        // deletion, and its name would count as looked at. Null sends the run to the bucket's own whole read, or ends it when that cannot be had.
+        val whole = visit(metered = true) && index.readWhole() == true
+        if (!whole) log.i(TAG, "deleted: the saved list is not whole, not used")
+        val deleted = if (whole) index.deleted() else null
         val segments = index.segmentNames()
         if (deleted == null || segments == null) {
             null
@@ -54,6 +58,8 @@ class LibraryContents(private val reader: CloudReader, private val index: Librar
         log.w(TAG, "deleted: the list could not be read, ${e.javaClass.simpleName}")
         null
     }
+
+    override fun fetchedBytes(): Long = index.fetchedBytes()
 
     override fun close() = reader.close()
 

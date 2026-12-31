@@ -107,6 +107,12 @@ object CloudSetup {
             } finally {
                 keys.wipe()
             }
+            // The read took a while: a marker another device wrote meanwhile is looked at as it is now, and never written over.
+            val now = s3.getMarker()
+            if (!java.util.Arrays.equals(marker, now)) {
+                if (now != null && CloudRepo.isNewer(now)) return Created.Failed(CloudWhy.NEWER_FORMAT, IOException("a newer format"))
+                return if (now?.let(CloudRepo::parseRepo)?.isFor(code) == true) Created.Done else Created.Failed(null, IOException("repo.json changed while the list was read"))
+            }
             return putMarker(s3, code, live, CloudRepo.repairVersion(marker, raises))
         } catch (e: IOException) {
             return Created.Failed((CloudErrors.classify(e) as? CloudFailure)?.why, e)

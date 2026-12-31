@@ -42,6 +42,8 @@ class IndexRead(
     val raisesMarker: Boolean = false,
     /** The names (32 hex characters) of the segments listed, so a later look reads only the new ones ([CloudIndex.newTombstones]). */
     val names: Set<String> = emptySet(),
+    /** The bytes of the segments this read fetched. */
+    val bytes: Long = 0,
 )
 
 /**
@@ -209,6 +211,7 @@ class CloudIndex(
         val segments = ArrayList<Segment2>()
         var unreadable = 0
         var strays = 0
+        var fetched = 0L
         val listed = s3.listAll("x/")
         val master = keys.master()
         try {
@@ -225,6 +228,7 @@ class CloudIndex(
                     unreadable++
                     continue
                 }
+                fetched += bytes.size
                 try {
                     // A segment with no valid first line (the header) is unreadable: it leaves a gap, and its lines are not taken for entries.
                     val seg = IndexView.parseSegment(CloudSeal.open(master, CloudFormat.KIND_INDEX, id, bytes))
@@ -251,15 +255,19 @@ class CloudIndex(
             view.live, listed.size, unreadable, gaps, max, duplicateSeqs = seqs.size - seqs.toSet().size, strays = strays, badLines = view.badLines,
             deleted = view.deleted, newer = view.newer, damagedTombstones = view.damagedTombstones, raisesMarker = view.raisesMarker,
             names = listed.mapNotNullTo(HashSet()) { o -> o.key.removePrefix("x/").takeIf { segmentId(it) != null } },
+            bytes = fetched,
         )
     }
 
     /**
      * The ids that have a tombstone in a segment the bucket lists now and [seen] does not name (spec/CLOUD_DELETE.md section 5.3: read again before
-     * each segment a run uploads). Every name listed is added to [seen]; a new segment that cannot be read now is not, so it is looked at again.
+     * each segment a run uploads), each with the latest time a tombstone gives it. The names read are added to [seen] **only once every one was read**:
+     * a look cut short by a request that fails gives nothing and marks nothing, so the next look reads them all again. A new segment that is not
+     * there now is not marked either.
      */
-    fun newTombstones(seen: MutableSet<String>): Set<String> {
-        val out = HashSet<String>()
+    fun newTombstones(seen: MutableSet<String>): Map<String, Long> {
+        val out = HashMap<String, Long>()
+        val read = ArrayList<String>()
         val master = keys.master()
         try {
             for (o in s3.listAll("x/")) {
@@ -272,12 +280,13 @@ class CloudIndex(
                 } catch (_: CloudCryptoException) {
                     null
                 }
-                seg?.tombstones?.mapTo(out) { it.id }
-                seen += name
+                seg?.tombstones?.forEach { t -> out.merge(t.id, t.atMs, ::maxOf) }
+                read += name
             }
         } finally {
             master.fill(0)
         }
+        seen += read
         return out
     }
 

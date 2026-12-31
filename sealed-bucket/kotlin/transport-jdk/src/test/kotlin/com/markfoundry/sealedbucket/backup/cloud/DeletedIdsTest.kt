@@ -6,6 +6,7 @@ import com.markfoundry.sealedbucket.backup.BackupLedger
 import com.markfoundry.sealedbucket.backup.MemoryLedger
 import com.markfoundry.sealedbucket.backup.MemoryPhone
 import com.markfoundry.sealedbucket.backup.cloud.library.CloudReader
+import com.markfoundry.sealedbucket.backup.cloud.library.LibraryContents
 import com.markfoundry.sealedbucket.backup.cloud.library.LibraryIndex
 import com.markfoundry.sealedbucket.backup.cloud.library.LibraryRows
 import com.markfoundry.sealedbucket.backup.cloud.library.SegmentCache
@@ -307,6 +308,9 @@ class DeletedIdsTest {
         assertEquals("only the other file's entry was stored", listOf(rig.idOf(b)), read.entries.map { it.id })
         assertEquals(0, rig.index().pendingCount())
         assertEquals("its entries are the tombstone alone: this run wrote no line for it", null, read.deleted.single().entry)
+        // The ledger says so at the end of this very run: the file it sent is a removed row, not a copied one that no list names.
+        assertEquals(setOf(b.key), copied().keys)
+        assertEquals(listOf("o/" + rig.idOf(a), later), removed().getValue(a.key).let { listOf(it.destPath, it.atMs) })
     }
 
     @Test
@@ -323,5 +327,75 @@ class DeletedIdsTest {
         engine().run(listOf(a, b, c))
         assertEquals(setOf(rig.idOf(b), rig.idOf(c)), rig.index().read().entries.map { it.id }.toSet())
         assertEquals(0, rig.index().pendingCount())
+    }
+
+    @Test
+    fun aSavedListThatWasNotKeptWholeIsNotTrustedForWhatWasDeleted() {
+        val a = phone.add(1, size = 400)
+        engine().run(listOf(a))
+        rig.putSegment(rig.tombstone(rig.idOf(a), later, later + 30 * day))
+        // A phone with no room: the library keeps no segment on disk and one byte of them in memory, so its visit ends with segments it could not read.
+        val reader = rig.reader().also { readers += it }
+        val full = LibraryContents(reader, LibraryIndex(reader, SegmentCache(File(tmp.newFolder(), SegmentCache.ROOT), reader.stamp) { 0L }, inMemoryMax = 1))
+        val fresh = MemoryLedger()
+        val b = phone.add(2, size = 400)
+        val before = puts("o/")
+        val r = engine(rig.target(contents = full), fresh).run(listOf(a, b))
+        assertEquals("the deleted file is not sent again", before + 1, puts("o/"))
+        assertEquals(listOf(1, 1), listOf(r.copied, r.removed))
+        assertEquals(setOf(a.key), removed(fresh).keys)
+    }
+
+    @Test
+    fun aSavedListWhoseListingWasCutIsNotTrustedForWhatWasDeleted() {
+        val a = phone.add(1, size = 400)
+        engine().run(listOf(a))
+        rig.putSegment(rig.tombstone(rig.idOf(a), later, later + 30 * day))
+        // A server that ignores the page size sends more names than were asked for: the library reads the first thousand (all strays here) and calls
+        // the listing cut. The segments are among the names it did not read.
+        for (n in 1..1001) rig.server.objects["x/!%04d".format(n)] = FakeS3Server.Stored(ByteArray(10), emptyMap())
+        rig.server.listPageSize = 1_200
+        val fresh = MemoryLedger()
+        val b = phone.add(2, size = 400)
+        val before = puts("o/")
+        val r = engine(rig.target(), fresh).run(listOf(a, b))
+        rig.server.listPageSize = null
+        assertEquals("the deleted file is not sent again", before + 1, puts("o/"))
+        assertEquals(listOf(1, 1), listOf(r.copied, r.removed))
+        assertEquals(setOf(a.key), removed(fresh).keys)
+    }
+
+    @Test
+    fun aLookAtTheNewSegmentsThatFailsPartWayMarksNoneAsLookedAt() {
+        val first = rig.putSegment(rig.tombstone("ab".repeat(32), later, later + 30 * day))
+        val second = rig.putSegment(rig.tombstone("cd".repeat(32), later + 5, later + 30 * day), rig.tombstone("ab".repeat(32), later + 9, later + 30 * day))
+        assertTrue(first < second)
+        rig.server.inject(times = 1000, fault = Fault.Status(503, "SlowDown")) { it.method == "GET" && it.key == second }
+        val seen = HashSet<String>()
+        try {
+            rig.index().newTombstones(seen)
+            org.junit.Assert.fail("a segment could not be read")
+        } catch (_: java.io.IOException) {
+        }
+        assertEquals("nothing is marked: the first segment's deletion would be lost with it", emptySet<String>(), seen)
+        rig.server.clearFaults()
+        assertEquals(mapOf("ab".repeat(32) to later + 9, "cd".repeat(32) to later + 5), rig.index().newTombstones(seen))
+        assertEquals(setOf(first, second).map { it.removePrefix("x/") }.toSet(), seen)
+        assertEquals("and a look after that reads nothing again", emptyMap<String, Long>(), rig.index().newTombstones(seen))
+    }
+
+    @Test
+    fun theBytesOfTheListReadBeforeAFileIsSentAreToldToTheHost() = bothReads { target ->
+        val told = ArrayList<Long>()
+        val control = com.markfoundry.sealedbucket.backup.BackupControl(listRead = { told += it })
+        engine(target()).run(listOf(phone.add(11, size = 400)), control)
+        assertEquals("an empty list costs nothing", emptyList<Long>(), told)
+        val segments = rig.server.objects.filterKeys { it.startsWith("x/") }.values.sumOf { it.bytes.size.toLong() }
+        assertTrue(segments > 0)
+        engine(target()).run(listOf(phone.add(12, size = 400)), control)
+        assertEquals("the segments it fetched, once", listOf(segments), told)
+        // A run with nothing to send reads no list and tells nothing.
+        engine(target()).run(emptyList(), control)
+        assertEquals(1, told.size)
     }
 }

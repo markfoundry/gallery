@@ -151,12 +151,18 @@ class BucketBackupTarget(
     /** What this run's own check of the index ([reconcile]) found deleted, by place; null when no check ran in this run. */
     private var deletedAtCheck: Map<String, Long>? = null
 
+    /** Places a look before a segment upload found deleted since the run read the list ([deletedMeanwhile]). */
+    private val late = java.util.concurrent.ConcurrentHashMap<String, Long>()
+
+    override fun deletedMeanwhile(): Map<String, Long> = HashMap(late)
+
     /** Stores the journal, without the entries of ids deleted since the list was read. A look that fails stores nothing: the entries wait in the journal. */
     private fun flushLive() = synchronized(index) {
         if (index.pendingCount() > 0) {
             val seen = seenSegments ?: HashSet<String>().also { seenSegments = it }
             val gone = index.newTombstones(seen)
-            if (gone.isNotEmpty()) log.i("BucketBackupTarget", "flush: entries left out for ids deleted meanwhile=${index.drop(gone)}")
+            for ((id, at) in gone) late.merge("o/$id", at, ::maxOf)
+            if (gone.isNotEmpty()) log.i("BucketBackupTarget", "flush: entries left out for ids deleted meanwhile=${index.drop(gone.keys)}")
         }
         index.flush()
     }
@@ -171,13 +177,14 @@ class BucketBackupTarget(
         deletedAtCheck?.takeIf { asked.isEmpty() }?.let { return@startOfRun Deletions(it) }
         val ids = asked.mapNotNullTo(HashSet()) { place -> place.removePrefix("o/").takeIf { place.startsWith("o/") && isObjectName(it) } }
         val saved = listSource?.deleted(ids)
+        val through = listSource?.fetchedBytes() ?: 0
         if (saved != null) {
             seenSegments = HashSet(saved.segments)
-            Deletions(saved.deleted.mapKeys { "o/" + it.key }, saved.liveAt.mapKeys { "o/" + it.key })
+            Deletions(saved.deleted.mapKeys { "o/" + it.key }, saved.liveAt.mapKeys { "o/" + it.key }, through)
         } else {
             val read = index.read()
             seenSegments = HashSet(read.names)
-            Deletions(read.deleted.associate { "o/" + it.tombstone.id to it.tombstone.atMs }, read.entries.filter { it.id in ids }.associate { "o/" + it.id to it.atMs })
+            Deletions(read.deleted.associate { "o/" + it.tombstone.id to it.tombstone.atMs }, read.entries.filter { it.id in ids }.associate { "o/" + it.id to it.atMs }, through + read.bytes)
         }
     }
 
@@ -211,7 +218,11 @@ class BucketBackupTarget(
             // The key object opens to this phone's key, so this is our repository: a marker that is missing, hidden or damaged is written again (a new phone's
             // look at the folder tells a repository from files of someone else's by it), and read back.
             // The version written is never lower than the bucket said (its marker's text, or a line of format 2 in its index), so the index is read first.
-            if (repo?.isFor(code) != true) writeMarker(CloudRepo.repairVersion(marker, index.read().raisesMarker))
+            if (repo?.isFor(code) != true) {
+                val version = CloudRepo.repairVersion(marker, index.read().raisesMarker)
+                // The read took a while: a marker another device wrote meanwhile is not written over. This run goes on (the key object opened), and the next one looks again.
+                if (java.util.Arrays.equals(marker, s3.getMarker())) writeMarker(version) else log.w("BucketBackupTarget", "verify: the marker changed while the list was read, left as it is")
+            }
         } catch (e: CloudUnavailable) {
             if (e.why == CloudWhy.NEWER_FORMAT || e.why == CloudWhy.WRONG_CODE) repositoryRefused = true
             throw e

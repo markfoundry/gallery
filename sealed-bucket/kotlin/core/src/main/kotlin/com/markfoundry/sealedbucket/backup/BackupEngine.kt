@@ -56,6 +56,11 @@ class BackupControl(
      * or **zero for big files alone**: every small file first, then one big file at a time with nothing beside it ([UploadSlots.take]).
      */
     val bigUploadsAllowed: () -> Int = { UploadSlots.MAX },
+    /**
+     * Told once, before the first file is sent, how many bytes the destination fetched to read its list of what was deleted ([Deletions.fetchedBytes]),
+     * when that is more than none: [progress] counts only what is sent, and a host that counts a link's data counts these too.
+     */
+    val listRead: (Long) -> Unit = {},
 )
 
 /** Why a run ended. */
@@ -217,7 +222,7 @@ class BackupEngine(
                 }
                 // A bucket's list is read before anything is sent: what was deleted from the backup, here or on another device, is settled in the
                 // ledger and left out of this run (spec/CLOUD_DELETE.md sections 3.6, 5.3 and 5.4).
-                if (keyed != null && toCopy.isNotEmpty() && settleDeletions(keyed, records, toCopy.map { it.source })) {
+                if (keyed != null && toCopy.isNotEmpty() && settleDeletions(keyed, records, toCopy.map { it.source }, control.listRead)) {
                     records = ledger.records(target.id)
                     jobs = plan().pending.map { Job(it, Dir(emptyList()), it.name, check = false) }
                     toCopy = jobs
@@ -338,6 +343,12 @@ class BackupEngine(
         } finally {
             // However the run ended, a target that holds something back (a bucket's index) puts it down.
             keyed?.finishRun()
+            // A file this run sent whose id another device deleted meanwhile: its entry was left out, and its row says so now, not at some later run.
+            try {
+                keyed?.deletedMeanwhile()?.forEach { (place, at) -> ledger.markRemoved(target.id, place, at) }
+            } catch (_: LedgerFull) {
+                // The next run's read of the list settles it.
+            }
         }
     }
 
@@ -348,9 +359,10 @@ class BackupEngine(
      * - A file about to be sent whose own object is deleted (no row: a lost ledger, a new phone with the same file) gets a removed row instead of an
      *   upload. An edited or moved file has another id, so it is not one of these and is sent.
      */
-    private fun settleDeletions(keyed: KeyedTarget, records: Map<String, BackupRecord>, pending: List<BackupSource>): Boolean {
+    private fun settleDeletions(keyed: KeyedTarget, records: Map<String, BackupRecord>, pending: List<BackupSource>, listRead: (Long) -> Unit): Boolean {
         val removed = ledger.removed(target.id)
         val d = keyed.deletions(removed.values.mapTo(HashSet()) { it.destPath }) ?: return false
+        if (d.fetchedBytes > 0) listRead(d.fetchedBytes)
         var changed = false
         for (place in records.values.mapTo(LinkedHashSet()) { it.destPath }) {
             val at = d.removedAt[place] ?: continue
