@@ -26,7 +26,7 @@ class RecoveryCodeFlowsLeakNothingTest {
     }
 
     private val roads = mapOf(
-        "a log line" to Regex("""\b(\w*Log|log)\??\.\w+\(|println|printStackTrace"""),
+        "a log line" to Regex("""\b(\w*Log|LogFile|log|logger)(\?|!!)?\s*\.\s*\w+\(|println|printStackTrace"""),
         "the clipboard, but through the marked copy" to Regex("""ClipboardManager|ClipData|setPrimaryClip|primaryClip"""),
         "a notification" to Regex("""Notification|NotificationManager|NotificationCompat"""),
         "a toast or a snackbar" to Regex("""\bToast\b|showSnackbar|SnackbarHost"""),

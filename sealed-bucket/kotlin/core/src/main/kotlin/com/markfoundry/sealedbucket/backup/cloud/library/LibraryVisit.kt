@@ -220,7 +220,9 @@ class LibraryVisit @SealedBucketInternal constructor(
             val s = _state.value
             // A list checked against the bucket a moment ago in this visit is not listed again because a screen came back on (the viewer closed, a turn).
             // One whose look at the bucket's objects could not be finished is: its Try again must ask again.
-            val settled = s is LibraryState.Ready && s.fresh && (s.health.complete || s.health.objects == ObjectsCheck.CHECKING)
+            // "Checking" counts only while the comparison is running: one the screen's stop cut short left that state behind, and nothing ends it but a new read.
+            val comparing = s is LibraryState.Ready && s.health.objects == ObjectsCheck.CHECKING && reading?.isActive == true
+            val settled = s is LibraryState.Ready && s.fresh && (s.health.complete || comparing)
             if (!allowMetered && settled && now() - freshAtMs < RECHECK_MS) return
             gen = ++generation
             before = reading

@@ -214,6 +214,38 @@ class LibraryVisitTest {
     }
 
     @Test
+    fun aComparisonTheScreenStopCutShortIsStartedAgainWhenTheScreenComesBackAtOnce() {
+        fill()
+        rig.putObject(LibraryKit.entry(101, sha = null))
+        fun objectLists() = rig.server.requests.count { it.method == "GET" && it.key.isEmpty() && it.param("prefix") == "o%2F" }
+        // The comparison is slow: the list is on the screen, "Checking your library", when the viewer opens over it and the app is left.
+        rig.server.inject(1, com.markfoundry.sealedbucket.net.FakeS3Server.Fault.Slow(4_000)) { it.method == "GET" && it.key.isEmpty() && it.param("prefix") == "o%2F" }
+        val library = LibraryVisit(Parts())
+        library.screenStarted()
+        library.read(scope(), allowMetered = false)
+        val end = System.currentTimeMillis() + 10_000
+        while (objectLists() == 0) {
+            if (System.currentTimeMillis() > end) fail("the comparison did not start")
+            Thread.sleep(10)
+        }
+        assertEquals(ObjectsCheck.CHECKING, ready(library.state.value).health.objects)
+        library.screenStopped()
+        // Back within the minute: nothing compares any more, so "Checking" must not count as a list that was just checked.
+        library.screenStarted()
+        var s = library.state.value
+        val until = System.currentTimeMillis() + 12_000
+        while (System.currentTimeMillis() < until) {
+            library.read(scope(), allowMetered = false)
+            Thread.sleep(200)
+            s = library.state.value
+            if (s is LibraryState.Ready && s.health.objects != ObjectsCheck.CHECKING) break
+        }
+        assertEquals("the comparison ran again and ended", LibraryHealth(objects = ObjectsCheck.CHECKED, unlisted = 1), ready(s).health)
+        assertEquals(10, ready(s).rows.size)
+        assertTrue("the bucket's objects were listed again", objectLists() >= 2)
+    }
+
+    @Test
     fun aLookThatCouldNotBeFinishedIsNotCompleteAndTryAgainAsksAgainAtOnce() {
         fill()
         rig.putObject(LibraryKit.entry(101, sha = null))

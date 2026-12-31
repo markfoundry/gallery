@@ -17,10 +17,12 @@ words that are new (for the owner to sign off), and what was decided. The recove
 5. When the comparison could not be finished (no network, mobile data not allowed, the bucket stopped answering, more files than one visit
    reads) the banner says so with Try again, the footer says "listed so far" and no total. **With no item to show, "Nothing in the bucket yet" is
    said only when the bucket's own files were compared, none is left out and no part of the list is unread**; otherwise the page says "No
-   items to show yet" with the banner's words and its Try again, and "Checking your library" while the comparison goes on. When another try would read the same files again
+   items to show yet" with the banner's words, and Try again whenever another try can change what is shown (not after a finished
+   comparison with nothing more to read), and "Checking your library" while the comparison goes on. When another try would read the same files again
    (more than 20,000 files in no part of the list, or no room on the phone to keep what was read) there is no Try again, and the banner
    says the next backups add them.
-6. A part of the list that cannot be read is said only while a file may be missing with it. Once every file of the bucket is on the screen,
+6. A part of the list that cannot be read is said only while a file may be missing with it, with Try again when the comparison did not
+   finish or more can be read. Once every file of the bucket is on the screen,
    the warning goes. The Back up page's "damaged" count follows the same rule after the next check.
 7. Two different photos that share a folder and a name are two tiles. Only the same photo sent twice (the same bytes) is one tile with
    "+1 older". A photo edited in place now shows as two tiles (the old version and the new one).

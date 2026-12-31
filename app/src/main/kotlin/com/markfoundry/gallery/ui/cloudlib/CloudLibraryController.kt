@@ -109,6 +109,8 @@ object CloudLibraryPage {
             h.damaged && !h.complete -> PageBanner(
                 if (h.lost > 0) CloudLibraryText.partialAndLost(h.unreadable, h.lost, locale) else if (h.unreadable > 0) CloudLibraryText.unreadableParts(h.unreadable, locale) else CloudLibraryText.INCOMPLETE_LIST,
                 BannerTone.WARNING,
+                // Another try reads the part again when the comparison did not finish (a part lost under it is one such) or more can be read.
+                action = if (h.objects == ObjectsCheck.PARTIAL || (h.hidden > 0 && h.moreToRead)) PageAction.TRY_AGAIN else null,
             )
             // Try again is offered only when it can show more: past what one visit keeps, the same ones would be read again.
             h.hidden > 0 && !h.moreToRead && h.objects == ObjectsCheck.CHECKED -> PageBanner(CloudLibraryText.notShownForNow(h.hidden, locale), BannerTone.WARNING)
@@ -128,8 +130,8 @@ object CloudLibraryPage {
             if (h.objects == ObjectsCheck.CHECKING) return working(CloudLibraryText.CHECKING_LIBRARY, null)
             // No row and no such claim: the same words the banner would say over a grid, with its Try again.
             val said = banner?.takeIf { it.tone == BannerTone.WARNING || it.action != null }
-            // Try again is always there, but where another visit would read the same files again.
-            val forNow = h.objects == ObjectsCheck.CHECKED && h.hidden > 0 && !h.moreToRead
+            // Try again is there when another visit can change what is shown: not after a finished comparison with nothing more to read.
+            val forNow = h.objects == ObjectsCheck.CHECKED && (h.hidden == 0 || !h.moreToRead)
             return LibraryPage(
                 PageKind.MESSAGE, LibraryRows.EMPTY,
                 message = PageMessage(CloudLibraryText.NOT_READ_TITLE, said?.text ?: if (h.damaged) CloudLibraryText.INCOMPLETE_LIST else CloudLibraryText.COULD_NOT_CHECK, if (forNow) null else PageAction.TRY_AGAIN),

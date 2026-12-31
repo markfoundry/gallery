@@ -85,6 +85,28 @@ class CloudLibraryPageTest {
     }
 
     @Test
+    fun aPartThatCannotBeReadOffersTryAgainExactlyWhenAnotherTryCanChangeIt() {
+        fun banner(h: LibraryHealth) = page(LibraryState.Ready(list, h, saved, fresh = true)).banner
+        // A part of the list lost under the comparison, or a comparison that did not finish: another try reads it again.
+        for (h in listOf(
+            LibraryHealth(unreadable = 1, objects = ObjectsCheck.PARTIAL), LibraryHealth(gaps = 1, objects = ObjectsCheck.PARTIAL, hidden = 4),
+            LibraryHealth(unreadable = 1, objects = ObjectsCheck.CHECKED, hidden = 4, moreToRead = true),
+        )) {
+            assertTrue("$h", banner(h)!!.text.startsWith("Part of the list cannot be read"))
+            assertEquals("$h", PageAction.TRY_AGAIN, banner(h)!!.action)
+        }
+        // Compared to the end with files past what a visit reads: another try would read the same ones.
+        assertNull(banner(LibraryHealth(unreadable = 1, objects = ObjectsCheck.CHECKED, hidden = 4))!!.action)
+        // With no rows the page and the banner agree.
+        fun empty(h: LibraryHealth) = page(LibraryState.Ready(LibraryRows.EMPTY, h, saved, fresh = true)).message
+        assertEquals(PageAction.TRY_AGAIN, empty(LibraryHealth(unreadable = 1, objects = ObjectsCheck.PARTIAL))?.action)
+        // Compared, nothing left out, and a part unread: nothing another try could change, so none is offered.
+        val whole = empty(LibraryHealth(gaps = 1, objects = ObjectsCheck.CHECKED))
+        assertEquals("No items to show yet", whole?.title)
+        assertNull(whole?.action)
+    }
+
+    @Test
     fun noRowsIsCalledAnEmptyBucketOnlyWhenTheBucketsOwnFilesWereComparedAndNoneIsLeftOut() {
         fun empty(h: LibraryHealth, fresh: Boolean = true) = page(LibraryState.Ready(LibraryRows.EMPTY, h, saved, fresh = fresh))
         // A first backup killed before its list was stored, and the records could not be read: three files are there and none is a row.
@@ -95,7 +117,7 @@ class CloudLibraryPageTest {
         assertEquals(PageAction.TRY_AGAIN, hidden.message?.action)
         val cases = listOf(
             LibraryHealth(objects = ObjectsCheck.PARTIAL), LibraryHealth(), LibraryHealth(objects = ObjectsCheck.CHECKED, hidden = 2, moreToRead = true),
-            LibraryHealth(objects = ObjectsCheck.CHECKED, unreadable = 1), LibraryHealth(objects = ObjectsCheck.CHECKED, gaps = 1), LibraryHealth(objects = ObjectsCheck.PARTIAL, badLines = 1),
+            LibraryHealth(objects = ObjectsCheck.PARTIAL, unreadable = 1), LibraryHealth(objects = ObjectsCheck.PARTIAL, badLines = 1),
         )
         for (h in cases) {
             val p = empty(h)
