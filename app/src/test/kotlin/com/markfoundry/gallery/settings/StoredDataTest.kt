@@ -149,4 +149,66 @@ class StoredDataTest {
         val hits = inRoot.findAll(sample).map { it.groupValues[1] to it.groupValues[2] }.toList()
         assertEquals(listOf("filesDir" to "\"new_store.json\"", "cacheDir" to "\"tmp-${'$'}{n}\""), hits)
     }
+
+    /**
+     * The cloud package makes its files itself (`File(host.keep, RepoFiles.<name>)`), where the scan above does not look: its list of names
+     * (`RepoFiles`) is read here, each resolved to its text, and each must be on the Privacy page in the folder the package keeps it in
+     * (`Host.keep` is no_backup, `Host.cache` is cache). A name built for each place (`cloud-removals-<place>.json`) is listed by its start.
+     */
+    @Test
+    fun everyFileTheCloudPackageKeepsIsOnThePrivacyPage() {
+        val pkg = File("../sealed-bucket/kotlin/core/src/main/kotlin/com/markfoundry/sealedbucket")
+        val repoFiles = File(pkg, "backup/cloud/RepoFiles.kt").readText()
+        val sources = pkg.walkTopDown().filter { it.isFile && it.extension == "kt" }.map { it.readText() }.toList()
+
+        /** `Owner.NAME`: the first constant of that name after the declaration of Owner, in whichever file declares it. */
+        fun literal(owner: String, name: String): String? = sources.firstNotNullOfOrNull { text ->
+            Regex("""\b(?:class|object) $owner\b""").find(text)?.let { at -> Regex("""const val $name\s*=\s*"([^"$]+)"""").find(text, at.range.first)?.groupValues?.get(1) }
+        }
+        fun resolve(expr: String): String? = when {
+            expr.startsWith("\"") -> expr.trim('"').takeIf { '$' !in it }
+            else -> Regex("""(\w+)\.(\w+)""").matchEntire(expr)?.let { literal(it.groupValues[1], it.groupValues[2]) }
+        }
+        // Not files: the alias of a key in the Android Keystore. Named by what it is, so a new constant is not excepted by accident.
+        val notFiles = mapOf("DEVICE_KEY" to "photos_cloud_device")
+        // Kept beside a listed file and counted with it (PrivacyReport.companions).
+        val beside = mapOf("RESTORE_STEPS" to ("cloud-restore.json" to ".log"))
+        val keepAt = repoFiles.indexOf("// In Host.keep.")
+        val cacheAt = repoFiles.indexOf("// In Host.cache.")
+        assertTrue("RepoFiles still sorts its names by folder", keepAt in 0 until cacheAt)
+        val consts = Regex("""const val (\w+)\s*=\s*([^\n]+)""").findAll(repoFiles).map { Triple(it.groupValues[1], it.groupValues[2].trim(), it.range.first) }.toList()
+        assertTrue("the package's names are read: ${consts.map { it.first }}", consts.map { it.first }.containsAll(listOf("SECRETS", "JOURNAL", "STATE", "REMOVALS", "REMOVED", "LIBRARY", "THUMBS", "MEDIA")))
+        val missing = ArrayList<String>()
+        for ((name, expr, at) in consts) {
+            val alias = notFiles[name]
+            val companion = beside[name]
+            val value = resolve(expr)
+            val folder = if (at > cacheAt) Folder.CACHE else Folder.NO_BACKUP
+            when {
+                alias != null -> assertEquals(name, "\"$alias\"", expr)
+                companion != null -> assertTrue(name, companion.second in PrivacyReport.companions(companion.first))
+                value == null -> missing += "$name = $expr (cannot be read: name it here)"
+                PrivacyReport.stored.none { s -> s.folder == folder && (s.path == value || (s.path.endsWith("*") && s.path.removeSuffix("*").removeSuffix("-") == value)) } ->
+                    missing += "$folder/$value ($name)"
+            }
+        }
+        assertEquals("add these files of the cloud package to PrivacyReport.stored, PRIVACY.md and docs/DATA_LOCATIONS.md:", emptyList<String>(), missing)
+        // The two names built for each place are the starts listed, as the package builds them.
+        assertTrue(repoFiles.contains("fun removalQueue(targetId: String) = \"\$REMOVALS-\${placeTag(targetId)}.json\""))
+        assertTrue(repoFiles.contains("fun removalRecords(targetId: String) = \"\$REMOVED-\${placeTag(targetId)}.json\""))
+        for (start in listOf("cloud-removals-*", "cloud-removed-*")) {
+            val row = PrivacyReport.stored.single { it.path == start }
+            assertEquals(Folder.NO_BACKUP, row.folder)
+            assertTrue(row.what, "It stays on this phone" in row.what && "never a name" in row.what)
+            assertTrue("PRIVACY.md lists it", "`$start` | no_backup |" in File("../PRIVACY.md").readText())
+            assertTrue("docs/DATA_LOCATIONS.md lists it", "no_backup/${start.removeSuffix("*")}<place>.json" in File("../docs/DATA_LOCATIONS.md").readText())
+        }
+        // What each holds is said as it is: the queue is sealed, the records are plain and may hold the key ID (RemovalState writes it as text).
+        val files = File(pkg, "backup/cloud/RemovalFiles.kt").readText()
+        assertTrue(files.contains("it.write(Gcm.seal(key, o.toString().toByteArray(Charsets.UTF_8), ad))"))
+        assertTrue(files.contains(".put(\"cannotErase\", cannotEraseKey ?: \"\")"))
+        assertTrue("encrypted" in PrivacyReport.stored.single { it.path == "cloud-removals-*" }.what)
+        val records = PrivacyReport.stored.single { it.path == "cloud-removed-*" }.what
+        assertTrue(records, "not encrypted" in records && "the key ID of that key (never the application key)" in records)
+    }
 }
