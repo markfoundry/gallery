@@ -2511,16 +2511,21 @@ have no new field. The worker's input carries the method; missing or unknown the
 - "Check videos in full" still decides how far a read-back goes (the picked one, and every fallback).
 - A full phone at the stop. The choices, with the refused copy, are one write and come first. If that write fails, the
   choices are unreadable and nothing moves; the refused copy is then known only by its own record, and if that cannot be
-  written either it is a candidate again with nothing kept against it (both writes must fail). If the choices are written and
+  written either it is a candidate again with nothing kept against it (both writes must fail). Choices that are already
+  unreadable when the stop comes (a save of new ones that did not finish, a file this version cannot read, no file) are left
+  as they are, and the refused copy is still added to their file (`FreeUpStore.refuse`), so a kill before its own record is
+  filed does not lose it; a file that holds only refused copies is no choices. If the choices are written and
   the list of records cannot be, the refused copy is still refused (the kept list), and the old Quick stamps stay on disk not
   taken back: they count nowhere under Full, and would count again only if Quick is picked again within their 24 hours, when
   the move still asks the cloud and the ledger row again for each.
 - A taken-back stamp whose Trash request is out waits (not checked again) until recovery settles it: its late Allow, or the
-  end of its 24 hours. Items already in Trash when a Quick check stops are not read back; the stop's text says so.
+  end of its 24 hours. Until then the rules do not offer it either (`FreeUpRules.waitsForRecovery`, kept as "in progress"), so
+  Choose's counts and its download estimate are of the items a check reads. Items already in Trash when a Quick check stops are not read back; the stop's text says so.
 - The kept list of refused copies grows by one per stop and is cleared only by a matching read-back of that copy. An older
   build that saves the choices drops it (it does not know the field); it also runs no Quick check.
 - A Quick-checked record whose ledger row changed since its check is counted by the summary (which has no ledger) and left by
-  the move; the move's result counts it with those that stayed (`notOffered`), so the numbers add up.
+  the move; the move's result counts it with those that stayed (`notOffered`), so the numbers add up. One that is also no
+  longer offered is counted there once (`notOffered` is everything the summary counts less what the rules move now).
 - Storage class: only what the `HEAD` says is known. A provider that archives without saying so on a `HEAD` is not seen (S3,
   B2 and R2 say it). A class named anything but `STANDARD` (S3's `STANDARD_IA` too) is read back in full: slower, never wrong.
 - A commit that ends part way after its upload record was set is not reachable any more (the record is set last); the order
@@ -2676,6 +2681,17 @@ refuses a weak tag too; H2 takes both away), and the worker's and `FreeUp.kt`'s 
 | N7 merge with ledger schema 4 | nothing to change: `LedgerSql.addUploadColumns` (after `PRAGMA table_info`) is the only place the two columns are added on an upgrade; a schema 4 step must not add them itself | `LedgerSqlTest` | L1 |
 
 Plants of this round: `tmp/plants4.py`, 18, the same way.
+
+**Four small findings of the stability review, fixed after it** (fix/restore-upload-robustness).
+
+| Finding | What changed | Test |
+|---|---|---|
+| The refused copy was not written when the choices could not be read at the stop | `FreeUpRules.keepFull` adds it to the file as it is (`FreeUpStore.refuse`) | `QuickChoicesTest.aRefusedCopyIsKeptEvenWhenTheChoicesCannotBeReadAtTheStop` |
+| The offer counted a taken-back stamp whose request is out as still to check; the check skips it | `FreeUpRules.waitsForRecovery`, one rule for both: not offered, kept as in progress | `FreeUpRulesTest.aStampTakenBackWhileItsRequestIsOutIsNotOfferedSoTheCountsAreWhatACheckReads` |
+| A record not offered and unproven was in neither part of `notOffered` | one count: checked by the choices' method less what the rules move | `QuickCheckTest.aRecordThatIsNotOfferedAndWhoseRowChangedTooIsCountedOnceWithThoseThatStay` |
+| The comment on reading `revoked` said an older version reads the level as none because of it | it says what is so: the key came with the Quick level, a version from before knows neither | none (a comment) |
+
+Planted together (each key line put back, the three classes run): exactly the three tests above failed.
 
 **Not verified.** That S3, B2 and R2 send `x-amz-storage-class` or an archive header on a `HEAD` of an archived object as
 their documents say (the fake cloud sends what the test tells it to). No real provider: that B2, R2 or S3 answer the same `ETag` on the `HEAD` after a write and on a later `HEAD`,

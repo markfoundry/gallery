@@ -133,8 +133,8 @@ class FreeUpChecker(
                 r == null -> true
                 r.state in busy -> false
                 // Its Quick check was taken back while a Trash request was out: the record waits for recovery to settle that request
-                // (a late Allow, or its time running out), and is not written over by a new check meanwhile.
-                r.revoked && r.askedOnce && r.state == FreeUpState.VERIFIED -> false
+                // (a late Allow, or its time running out), and is not written over by a new check meanwhile. The rules do not offer it either.
+                FreeUpRules.waitsForRecovery(r) -> false
                 // Checked already (as far as these choices ask, by a method they take), and the photo is as it was then: nothing to read again.
                 FreeUpRules.isValid(r, dest, now(), inFull, quick = quick != null) && r.sizeBytes == c.item.sizeBytes && r.modifiedMs == c.item.modifiedSec * 1000 -> false
                 else -> true
