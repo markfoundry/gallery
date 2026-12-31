@@ -63,9 +63,13 @@ class UserDataInvisibleTest {
         out += "the setup's look: " + CloudSetup.probe(rig.s3()).javaClass.simpleName
 
         val reader = rig.reader()
-        val visit = runBlocking { LibraryIndex(reader, SegmentCache(File(tmp.newFolder(), SegmentCache.ROOT), reader.stamp) { Long.MAX_VALUE }).visit(false) }
+        val library = LibraryIndex(reader, SegmentCache(File(tmp.newFolder(), SegmentCache.ROOT), reader.stamp) { Long.MAX_VALUE })
+        val visit = runBlocking { library.visit(false) }
         val done = visit as? LibraryIndex.Visit.Done ?: throw AssertionError("the library's visit did not end: ${visit.javaClass.simpleName}")
         out += "the library: ${done.rows.size} rows, ${done.health}, " + (0 until done.rows.size).map { done.rows.id(it) }
+        // The list set beside the bucket's own objects (spec/LIBRARY_CHECK.md): o/ is listed, and an object no entry names is read.
+        val checked = runBlocking { library.checkObjects(allowMetered = false) } ?: throw AssertionError("the library's check gave nothing")
+        out += "the library's check: ${checked.rows.size} rows, ${checked.health}, " + (0 until checked.rows.size).map { checked.rows.id(it) }
 
         // A week on, so the run checks its index against the bucket's objects.
         rig.nowMs += 8 * day
@@ -148,6 +152,36 @@ class UserDataInvisibleTest {
         val seen = readAll()
         assertNotEquals("the same objects under x/ change the answers", plain.answers, seen.answers)
         assertNotEquals(plain.requests, seen.requests)
+    }
+
+    /** The library's list and its check of `o/`, as ids, and every key a GET named. */
+    private fun libraryIds(): Pair<List<String>, List<String>> {
+        rig.server.requests.clear()
+        val reader = rig.reader()
+        val library = LibraryIndex(reader, SegmentCache(File(tmp.newFolder(), SegmentCache.ROOT), reader.stamp) { Long.MAX_VALUE })
+        val done = runBlocking { library.visit(false) } as? LibraryIndex.Visit.Done ?: throw AssertionError("the library's visit did not end")
+        val checked = runBlocking { library.checkObjects(allowMetered = false) } ?: throw AssertionError("the library's check gave nothing")
+        reader.close()
+        val ids = (0 until done.rows.size).map { "listed " + done.rows.id(it) } + (0 until checked.rows.size).map { "checked " + checked.rows.id(it) }
+        return ids to rig.server.requests("GET").map { it.key }.filter { it.isNotEmpty() }.sorted()
+    }
+
+    @Test
+    fun aProviderThatIgnoresThePrefixNeverMakesABatchOfUserDataAnObjectOfTheLibrary() {
+        first.add("IMG_1.jpg", Random(1).nextBytes(4_000), modifiedMs = 1_700_000_000_000)
+        first.add("IMG_2.jpg", Random(2).nextBytes(5_000), modifiedMs = 1_700_000_100_000)
+        assertEquals(2, backup().run(first.sources()).copied)
+        // One object the list does not name, so the check has something to find and read.
+        val lost = rig.segments().last()
+        rig.server.objects.remove(lost)
+        rig.server.listIgnoresPrefix = true
+        val (plainIds, plainGets) = libraryIds()
+        assertTrue("the check found the objects the list lost: $plainIds", plainIds.any { it.startsWith("checked ") })
+        put("u/")
+        val (ids, gets) = libraryIds()
+        assertEquals("the same files, listed and found, with u/ named in every listing", plainIds, ids)
+        assertTrue("no key under u/ is read as an object, a thumbnail or a segment: $gets", gets.none { it.startsWith("u/") })
+        assertEquals(plainGets, gets)
     }
 
     @Test
