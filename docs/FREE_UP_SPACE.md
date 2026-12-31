@@ -493,7 +493,7 @@ Words the screens need:
   they are."; with `busy`: "Free up space is busy. Try again in a moment."
 - `IN_ANDROID_FOLDER`: "This backup folder is inside Android/ on the drive, which Android empties with the app it belongs to.
   Choose another folder for the backup."
-- `CLOUD_DESTINATION`: "Your bucket cannot be used now. Open Back up to see why." (since F1; the bucket's own refusals are in section 14).
+- `CLOUD_DESTINATION`: "Your cloud cannot be used now. Open Back up to see why." (since F1; the bucket's own refusals are in section 14).
 - The Freed up list, a record with `destName` `""` (checked before round 3): "on the drive it was backed up to".
 
 ### 8.1 Interface changes in round 2 (off 950ca831)
@@ -1842,7 +1842,7 @@ destination the refusal page is replaced by the flow; `FreeUpUi.bucket` gives th
 - Rules that differ from a drive's: no volume rules, no `COPY_JUST_WRITTEN` (a bucket's copy is not read back from the phone's memory), a
   file whose row is of another size or time is `CHANGED_SINCE_BACKUP`, an entry without a checksum is `NO_CHECKSUM`, "Back up again" is
   not offered, and the Trash screen's permanent delete note does not look at the bucket: it says "They were verified against their
-  copies in your bucket on <date>. Your bucket is not looked at for this." (`FreeUpTrashNote.bucket`, never "Looking at" or "not
+  copies in your bucket on <date>. Your cloud is not looked at for this." (`FreeUpTrashNote.bucket`, never "Looking at" or "not
   connected").
 - The move: a session of its own; before each batch the new segments and a `HEAD` of each object with the checked size and hash; the
   same look again right before Android is asked (after the photos' second read), where the 24 hours of the check are checked again too:
@@ -1856,27 +1856,27 @@ destination the refusal page is replaced by the flow; `FreeUpUi.bucket` gives th
   or changed is filed under its own move's `<move>/gone` (`FreeUpMover.goneBatchOf`). The journal counts them (`FreeUpSummary.copyGone`,
   whatever the backup goes to now), so "Put them back" for exactly those (`FreeUpAction.PUT_BACK_GONE`) is offered on every page, after a
   restart and after a switch of the backup too, and no page invites emptying Trash while they stand. The Cleanup card says so too ("2
-  photos in Trash are no longer in your bucket. Open to put them back."), and a put back's line for a deleted one says its only copy is "in
+  photos in Trash are no longer in your cloud. Open to put them back."), and a put back's line for a deleted one says its only copy is "in
   your bucket, as last verified".
 - A look after the move that cannot be made (no unmetered network) is never silent: those photos stay pending (`FreeUpSummary.notLookedAfter`),
   the Done page and the others say "3 photos in Trash could not be looked at in your bucket after their move, so whether their copies are
   still there is not known. Look again on Wi-Fi, or put them back on this phone.", with no invitation to delete, a "Look again" button
   (`FreeUpAction.LOOK_AGAIN`: `AfterMoveLook.again` over a session of its own, so it works with nothing left to check) and a "Put them
   back" for exactly those (`FreeUpAction.PUT_BACK_UNLOOKED`, `FreeUpMover.putBackNotLooked`, whatever their batch). Its answer never
-  vouches for one it could not look at ("1 is no longer in your bucket. 2 are in your bucket. 3 could still not be looked at. Look again
+  vouches for one it could not look at ("1 is no longer in your cloud. 2 are in your bucket. 3 could still not be looked at. Look again
   later, on Wi-Fi."); those of a bucket or key the backup no longer uses are said to be so, with Put them back. When no look could be
-  made it says why (`LookAgain`): busy ("Free up space is busy with your bucket. Look again when it has finished."), no room, no Wi-Fi,
+  made it says why (`LookAgain`): busy ("Free up space is busy with your cloud. Look again when it has finished."), no room, no Wi-Fi,
   the bucket not reached, and for an answer no later look changes (the list damaged, a newer format, the repository damaged, no consent,
   another key or backup) the bucket's own words and "Whether their copies are still there cannot be told now: put them back to keep
   them on this phone.". The next check's session (`FreeUpWorker`, under the engine's hold) looks at them too, and so does a later move
   that has something to move. The Trash confirm says it ("Its copy could not be looked at in your bucket after
-  the move."), with a drive's photos too, and Freed up says "They were verified in your bucket on <date>. The copy of 1 of them could not
+  the move."), with a drive's photos too, and Freed up says "They were verified in your cloud on <date>. The copy of 1 of them could not
   be looked at after its move." instead of "They are in your bucket".
 - A bucket, or a key, the backup no longer uses (another bucket, the same one under another key, a drive now, none): Freed up names it
-  "In the bucket they were backed up to", says "They were verified in the bucket they were backed up to on <date>. Your backup no longer
+  "In the cloud they were backed up to", says "They were verified in the cloud they were backed up to on <date>. Your backup no longer
   uses that bucket or key, so this phone cannot look at them." and "A photo already emptied from Trash is only in that bucket, under the
   key it was backed up with: this phone cannot restore it now." (no Cloud library); the Trash confirm says "in the bucket they were backed
-  up to" and "Your backup no longer uses that bucket or key, so it is not looked at." (`FreeUpTrashNote.elsewhere`: target and stamp).
+  up to" and "Your backup no longer uses that cloud or key, so it is not looked at." (`FreeUpTrashNote.elsewhere`: target and stamp).
   One rule says which photos those are (`FreeUpCounts.elsewhere`), for Look again, the summary, the Trash confirm and Freed up alike.
 - The backup's own bucket when the phone cannot use it now (consent off, the saved key, a newer format, a folder or endpoint it cannot
   use: `FreeUpRules.refusedOf` gives a `RefusedBucket`, its target and why) is still "your bucket", never one the backup no longer
@@ -1885,25 +1885,25 @@ destination the refusal page is replaced by the flow; `FreeUpUi.bucket` gives th
   again.") and "Whether their copies are still there cannot be told now: put them back to keep them on this phone."; the Trash
   confirm says "They were verified against their copies in your bucket on <date>." and "Your bucket cannot be used now: cloud backup
   is not allowed. Allow this bucket in Back up photos." (for any other reason "Your bucket cannot be used now. Open Back up to see
-  why."); Freed up shows them first, under "In your bucket", with "They were verified in your bucket on <date>.", the same line, and
+  why."); Freed up shows them first, under "In your bucket", with "They were verified in your cloud on <date>.", the same line, and
   "A photo already emptied from Trash comes back from the Cloud library once your bucket can be used again, if your backup still uses the key
   it was backed up under: pick it and use Restore." (the key cannot be read while the bucket is refused, so a photo moved under an older key
   of the same bucket counts as the bucket's and is told that condition)
 - Photos in Trash of a bucket or key the backup no longer uses (`FreeUpSummary.goneElsewhere` and `notLookedElsewhere`,
   `FreeUpTrashNote.goneElsewhere` and `notLookedElsewhere`) are never said to be in "your bucket", whatever the backup goes to now: the
-  card says "1 photo in Trash is no longer in the bucket it was backed up to. Open to put it back." (for a drive's backup too), the
-  pages "... are no longer in the bucket they were backed up to as they were checked, ...", the Trash confirm "1 of these has no copy
-  in the bucket it was backed up to: ..." and, among a drive's photos, "1 of them could not be looked at in that bucket after the
-  move.". With some of them among the backup's own the line says "the bucket they were backed up to", which is true of both. When
+  card says "1 photo in Trash is no longer in the cloud it was backed up to. Open to put it back." (for a drive's backup too), the
+  pages "... are no longer in the cloud they were backed up to as they were checked, ...", the Trash confirm "1 of these has no copy
+  in the cloud it was backed up to: ..." and, among a drive's photos, "1 of them could not be looked at in that bucket after the
+  move.". With some of them among the backup's own the line says "the cloud they were backed up to", which is true of both. When
   every photo not looked at is of such a bucket no look from here can help: the page says "3 photos in Trash could not be looked at in
-  the bucket they were backed up to after their move, and your backup no longer uses that bucket or key, so whether their copies are
+  the cloud they were backed up to after their move, and your backup no longer uses that cloud or key, so whether their copies are
   still there cannot be told from here. Put them back on this phone." and the card "... Open to put them back." (the Look again button
   stays, and says the same).
-- Off the move's result the gone note has no list to point at: "1 photo in Trash is no longer in your bucket as it was checked, ...".
+- Off the move's result the gone note has no list to point at: "1 photo in Trash is no longer in your cloud as it was checked, ...".
   A bucket's gone photo among a drive's in a delete no longer keeps the drive's copies from being looked at.
 - The Trash screen's permanent delete confirm never vouches for a photo whose copy was not found after its move: "1 of these has no copy in
   your bucket: it was not found there after Free up space moved it here. Deleting it is permanent, and nothing can bring it back." Freed
-  up lists such photos apart ("Not in your bucket": "They cannot be restored from your bucket or from this phone."), never as in the bucket.
+  up lists such photos apart ("Not in your bucket": "They cannot be restored from your cloud or from this phone."), never as in the bucket.
 - **The read-back (round 5, 31 Dec).** The check proved structure, not bytes: a `HEAD` of the right length, the first 2,088 bytes and the
   index's own hash. Now `CopyCheck.verify` reads the copy back from the bucket (the restore's windowed reader, `CloudChunks.window`, every
   answer a `206` of exactly the range, every chunk opened with its own counter and tag): an object of up to 32 MiB of content whole, and the
@@ -1916,7 +1916,7 @@ destination the refusal page is replaced by the flow; `FreeUpUi.bucket` gives th
   unmetered network, are asked before each window of 8 MiB of a read-back: either ends the check there (`STOPPED`, `DESTINATION_GONE`),
   never files the photo as "Could not be checked". The rule is by size, so an image over 32 MiB (a RAW, a panorama) is spot-checked too, and
   the words say "item". The words, for sign-off:
-  - Choose, under Check with your bucket: "The check will download about 1.2 GB from your bucket to read the copies back." (said before
+  - Choose, under Check with your bucket: "The check will download about 1.2 GB from your cloud to read the copies back." (said before
     the check, never as progress; `CopyReadBack.bytesFor` of each item not checked as far as the choices ask) and, when some are
     spot-checked, "3 items over <32 MiB in the app's size words> are spot-checked: their first and last parts are read back. Turn on Check
     videos in full to read them whole." Then: "Uses Wi-Fi only, never mobile data. If Wi-Fi drops while a copy is read back, the check
@@ -2015,10 +2015,10 @@ destination the refusal page is replaced by the flow; `FreeUpUi.bucket` gives th
   an entry, but `CopyCheck.open` still refuses `LIST_DAMAGED` on any gap in the segment numbers (it fails safe: Free up space pauses); and
   an entry rebuilt from an object's own block that gets a hash by a read-back still answers `NoHash` (`entry.rebuilt || hash == null` in
   `verify`), so such photos stay on the phone.
-- Words that are not 13.2's (13.2 has none for them): "Not found in your bucket" (a kept file the ledger counts as backed up whose copy is not
+- Words that are not 13.2's (13.2 has none for them): "Not found in your cloud" (a kept file the ledger counts as backed up whose copy is not
   there; never "Not backed up yet"), the gone and not-looked-at lines above, Look again and its answers (each reason), the not-looked
   Put them back, Freed up's "were verified" line and its lines for a bucket or key the backup no longer uses, the Trash confirm's
-  "the bucket they were backed up to", the expired line, "nothing more was moved" when a move ends after some batches, and the lines
+  "the cloud they were backed up to", the expired line, "nothing more was moved" when a move ends after some batches, and the lines
   for the backup's bucket that cannot be used now.
 
 **Tests.** `CopyCheckTest` (sealed-bucket/kotlin/transport-jdk, 56), `BucketCopyReaderTest`, `BucketRulesTest`, `BucketMoverTest`, `BucketEndToEndTest` (the real
@@ -2169,7 +2169,7 @@ Round 7 (31 Dec, from the Opus pass on 55fc0d6e: safe on photo safety, no P1; th
   `VERIFIED` record only for its destination and time (`isValid(..., inFull = false)`): how far it was read is the offer's and the move's
   to judge.
 - P3: the words for a copy of another length or tag (the result, gone-after-move, card and Look again lines; not the kept list's label
-  for `COPY_DIFFERENT`, "The copy in the bucket is not the same file", which is 13.2's own and stays for the owner); the long-read rule tested; the stale KDocs (`FreeUpRecord.VERIFIED`, the checker,
+  for `COPY_DIFFERENT`, "The copy in the cloud is not the same file", which is 13.2's own and stays for the owner); the long-read rule tested; the stale KDocs (`FreeUpRecord.VERIFIED`, the checker,
   `CopyReader`, `BucketCopyReader`, the rules' bucket settle line and window, `LATE_ALLOW_MS`); this doc's `FORMAT.md` note.
 
 | Item | Plant | Caught by |
@@ -2284,16 +2284,16 @@ Round 9 (1 Jan, from the Opus delta check on 9c185c56: SAFE, no P1; 35 mutations
 **Seen on the emulator** (stax_test, Android 15, debug build, no network): the harness screens (`bucket-*` scenarios) in 13.2's words; and
 the real engine over the integration harness's bucket (`CloudIntegHarnessActivity --es probe seed --ez freeup true`, which puts 11 photos on
 the phone, their copies in the harness bucket and the ledger rows, with the clock moved 33 days on so they are old enough): Cleanup's card
-"About 198 KB is in your bucket", Choose "9 items, 198 KB can be checked", the check (6 verified; kept: "Not found in your bucket", not the
+"About 198 KB is in your bucket", Choose "9 items, 198 KB can be checked", the check (6 verified; kept: "Not found in your cloud", not the
 same file, no checksum), Move 6 through Android's own Trash dialog, Put them back through its Restore dialog; then a second move with every
-object erased while the dialog was up: "6 of these are no longer in your bucket", still offered after Done and opening the screen again, and
+object erased while the dialog was up: "6 of these are no longer in your cloud", still offered after Done and opening the screen again, and
 put back. That walk found "Back up again" in a bucket's kept list and the Trash note inviting a delete while copies were gone; both are
 fixed. The review round's walks (30 Dec): with every object erased during the dialog, Trash's permanent delete confirm for one of them read
 "1 of these has no copy in your bucket: it was not found there after Free up space moved it here. Deleting it is permanent, and nothing can
 bring it back."; with the harness bucket made unreachable during the dialog, the Done page said the 6 could not be looked at, with no
 invitation to delete, and Trash's confirm said "Its copy could not be looked at in your bucket after the move."; Look again with the bucket
-still unreachable said "Your bucket could not be looked at now. Look again later, on Wi-Fi." (the words of that build, before round 3 gave
-each reason its own; an unreachable bucket now reads "Could not reach your bucket. Look again in a moment."), and with it back "Their
+still unreachable said "Your cloud could not be looked at now. Look again later, on Wi-Fi." (the words of that build, before round 3 gave
+each reason its own; an unreachable bucket now reads "Could not reach your cloud. Look again in a moment."), and with it back "Their
 copies are in your bucket." (the note went), then Put them back brought the 6 back. That walk found Look again's line left on the page after
 Put them back; fixed. After the merge onto the renamed package (31 Dec, cbd8c4e2): Look again with the harness bucket down was refused as
 `BUCKET_UNREACHABLE` in the log (its line on the screen was not captured), and with a junk segment in the list the page said the damaged

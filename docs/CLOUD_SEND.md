@@ -116,7 +116,7 @@ real reader above a transport that refuses every write), "Remove location when s
 - **Cancel mid-way** (the harness's reads slowed): "Getting 2 of 3: 18.3 KB of 52.8 KB" with the bar and Cancel; the first copy was under
   `cache/cloud-send`; right after Cancel the folder was empty, the selection kept, `cache/share` unchanged.
 - **Offline** (aeroplane mode): "The phone is offline. Connect to the internet to send these. Nothing was sent." **The bucket down**
-  (the harness's switch): "Could not reach the bucket. Nothing was sent." Nothing left in the cache either time.
+  (the harness's switch): "Could not reach the cloud. Nothing was sent." Nothing left in the cache either time.
 - **The share sheet dismissed**: the copies stayed in `cache/share`. With their time set two days back, leaving the app and coming back
   removed every one and their folders.
 - **The process killed mid-send**: the one whole copy made so far was still under `cache/cloud-send` and `cache/share` was empty; the next
@@ -169,7 +169,7 @@ Refused before anything is fetched:
 - This item is private. Open it and show it, then send it from there. (the grid)
 - These items are private. Open one and show it, then send it from there.
 - None of these can be sent.
-- This file is not in the bucket any more. (the viewer's existing sentence)
+- This file is not in the cloud any more. (the viewer's existing sentence)
 
 Said with the share sheet (a toast):
 
@@ -181,15 +181,15 @@ A send that stopped:
 
 - The phone is offline. Connect to the internet to send this. Nothing was sent.
 - The phone is offline. Connect to the internet to send these. Nothing was sent.
-- Could not reach the bucket. Nothing was sent.
+- Could not reach the cloud. Nothing was sent.
 - The app left the screen before the share sheet opened. Nothing was sent.
-- The bucket cannot be used now. Open Back up to see why. Nothing was sent.
-- This does not open with the recovery code on this phone: the bucket holds another backup. Nothing was sent.
+- The cloud cannot be used now. Open Back up to see why. Nothing was sent.
+- This does not open with the recovery code on this phone: the cloud holds another backup. Nothing was sent.
 - This copy does not pass its check. It may be damaged, or not from this backup. Nothing was sent.
 - One of these does not pass its check. It may be damaged, or not from this backup. Nothing was sent.
-- This file is not in the bucket any more. Nothing was sent.
-- One of these is not in the bucket any more. Nothing was sent.
-- This bucket's answers cannot be used to open files. Nothing was sent.
+- This file is not in the cloud any more. Nothing was sent.
+- One of these is not in the cloud any more. Nothing was sent.
+- This cloud's answers cannot be used to open files. Nothing was sent.
 - The share sheet could not be opened. Nothing was sent.
 - For the key, connections turned off and the other reasons the bucket refuses: the backup's own title for the reason, then "Nothing was sent."
 

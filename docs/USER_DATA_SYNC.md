@@ -489,6 +489,6 @@ Each with the recommended default. Slice 1 needs 3, 6, 7, 8, 9, 10 and the limit
 
 - **Other listings do not read `S3Client.Page.unfinished`** (on main, not changed here): the library's listing of `x/`, its check of
   `o/` and `S3Client.listAll` take a page that says more follow and gives no token as the last page. With such a provider
-  `checkObjects` can answer `CHECKED` on a part of `o/`, and the cloud library screen can say "Nothing in the bucket yet" for a bucket
+  `checkObjects` can answer `CHECKED` on a part of `o/`, and the cloud library screen can say "Nothing in the cloud yet" for a bucket
   that is not empty. Only the read of `u/` treats it as a cut. To be fixed in those readers, with a test for each.
 - `sealed-bucket/vectors/README.md` still says the live check seals 7 objects in one older line; the line added with `userdata/` says 8.
