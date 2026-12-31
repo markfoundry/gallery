@@ -203,6 +203,12 @@ class CloudTiles(val rows: LibraryRows, val items: List<MediaItem>, private val 
     /** The object ids of the tiles in order (what the viewer pages over). */
     val ids: List<String> by lazy(LazyThreadSafetyMode.NONE) { items.map { rows.id(rowOfTile.getValue(it.id)) } }
 
+    /**
+     * The tile a tap at [index] of a grid drawn from these tiles means; null for an index that is none of theirs (a tap in the frame the list
+     * became shorter must open nothing, not end the app).
+     */
+    fun tapped(index: Int): MediaItem? = items.getOrNull(index)
+
     /** The place of [objectId] among the tiles, or -1. */
     fun indexOfObject(objectId: String): Int {
         val tile = tileId(objectId)

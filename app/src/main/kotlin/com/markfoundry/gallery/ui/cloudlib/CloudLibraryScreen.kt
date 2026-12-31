@@ -336,12 +336,14 @@ fun CloudLibraryScreen(
                     )
                 } else if (tiles.items.isNotEmpty()) {
                     val banner = page.banner
+                    // The tiles this grid is drawn from: a tap's index is of this list, whatever the tiles have become when it lands.
+                    val drawn = tiles
                     MediaGrid(
-                        items = tiles.items,
+                        items = drawn.items,
                         settings = gridSettings,
                         onOpen = { i ->
-                            val tile = tiles.items[i]
-                            if (selectMode) selection.toggle(tile.id) else nav.openViewer(tiles.ids, i)
+                            val tile = drawn.tapped(i) ?: return@MediaGrid
+                            if (selectMode) selection.toggle(tile.id) else nav.openViewer(drawn.ids, i)
                         },
                         selection = selection,
                         contentPadding = PaddingValues(),
