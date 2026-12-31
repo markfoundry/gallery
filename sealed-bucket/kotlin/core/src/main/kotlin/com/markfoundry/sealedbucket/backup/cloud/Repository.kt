@@ -189,7 +189,7 @@ class Repository internal constructor(
      * **Not host API, and no screen calls it yet**: the one way to [Removals], the only writer of deletions (spec/CLOUD_DELETE.md section 5). Held back behind
      * [SealedBucketInternal] until the screens that confirm a delete exist; a source scan in the app holds that nothing there opts in to it. Its files are
      * stamped for this key and this place, as a run's are, so a request can never follow a change of destination, **and they are files of this place
-     * alone** ([RepoFiles.removals]): what waits for one place is never written over while another is in use.
+     * alone** ([RepoFiles.removalQueue]): what waits for one place is never written over while another is in use.
      */
     @SealedBucketInternal
     fun removals(ledger: com.markfoundry.sealedbucket.backup.BackupLedger, settled: RemovalSettled = RemovalSettled.None, stop: () -> Boolean = { false }): RemovalsOpen {
@@ -217,7 +217,7 @@ class Repository internal constructor(
             val state = CloudState(File(host.keep, RepoFiles.STATE), stamp)
             val removals = Removals(
                 client, own, saved.code, CloudIndex(client, own, File(host.keep, RepoFiles.JOURNAL), state, stamp = stamp), state,
-                RemovalQueue(File(host.keep, RepoFiles.removals(to.targetId)), own, stamp), RemovalState(File(host.keep, RepoFiles.removed(to.targetId)), stamp),
+                RemovalQueue(File(host.keep, RepoFiles.removalQueue(to.targetId)), own, stamp), RemovalState(File(host.keep, RepoFiles.removalRecords(to.targetId)), stamp),
                 ledger, to.targetId, saved.keyId, settled = settled, log = host.log,
             )
             return RemovalsOpen.Ready(removals) {
@@ -425,7 +425,7 @@ class Repository internal constructor(
     /** The requests that wait and the purge's records of the place [targetId] go; null: no place is in use, and those of every place go. */
     private fun forgetRemovals(targetId: String?) {
         val names = if (targetId != null) {
-            listOf(RepoFiles.removals(targetId), RepoFiles.removed(targetId)).flatMap { listOf(it, "$it.tmp") }
+            listOf(RepoFiles.removalQueue(targetId), RepoFiles.removalRecords(targetId)).flatMap { listOf(it, "$it.tmp") }
         } else {
             host.keep.list()?.filter(RepoFiles::isRemovalFile).orEmpty()
         }

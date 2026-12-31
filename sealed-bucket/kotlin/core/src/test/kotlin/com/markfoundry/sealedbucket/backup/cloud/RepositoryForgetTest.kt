@@ -83,7 +83,7 @@ class RepositoryForgetTest {
     @Test
     fun forgetLocalTakesTheRemovalFilesOfItsPlaceAndWithNoPlaceThoseOfEveryPlace() {
         val other = Destination("s3.example.com", "b", "tablet/", "r1")
-        fun names(to: Destination) = listOf(RepoFiles.removals(to.targetId), RepoFiles.removed(to.targetId)).flatMap { listOf(it, "$it.tmp") }
+        fun names(to: Destination) = listOf(RepoFiles.removalQueue(to.targetId), RepoFiles.removalRecords(to.targetId)).flatMap { listOf(it, "$it.tmp") }
         assertEquals("a place has files of its own", emptySet<String>(), names(place).toSet() intersect names(other).toSet())
         for (n in names(place) + names(other)) put(keep, n)
         loads.clear()

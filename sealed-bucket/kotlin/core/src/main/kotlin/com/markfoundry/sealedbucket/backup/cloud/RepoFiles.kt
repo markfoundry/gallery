@@ -24,10 +24,10 @@ internal object RepoFiles {
     private const val REMOVED = "cloud-removed"
 
     /** The queue of requests of the place [targetId] (`RemovalQueue`). */
-    fun removals(targetId: String) = "$REMOVALS-${placeTag(targetId)}.json"
+    fun removalQueue(targetId: String) = "$REMOVALS-${placeTag(targetId)}.json"
 
     /** The purge's and the put backs' records of the place [targetId] (`RemovalState`). */
-    fun removed(targetId: String) = "$REMOVED-${placeTag(targetId)}.json"
+    fun removalRecords(targetId: String) = "$REMOVED-${placeTag(targetId)}.json"
 
     /** A removal file of any place, or one of the names a build before the files were kept for each place used: what a Forget with no place known takes. */
     fun isRemovalFile(name: String): Boolean = Regex("""($REMOVALS|$REMOVED)(-[0-9a-f]{16})?\.json(\.tmp)?""").matches(name)
