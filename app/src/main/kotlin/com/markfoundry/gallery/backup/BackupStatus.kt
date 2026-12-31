@@ -43,6 +43,10 @@ data class BackupOverview(
     val partial: Boolean = false,
     /** Of [pending], the files a run in the background leaves to one with the foreground ([BigFiles]). */
     val bigWaiting: Int = 0,
+    /** Of [pending], the new items that may go on mobile data ([MobileData.isNew]); 0 while that is not allowed. */
+    val mobileNew: Int = 0,
+    /** Of [mobileNew], those that do not fit what is left of today's limit for mobile data. */
+    val mobileWaiting: Int = 0,
 )
 
 object BackupStatus {
@@ -56,11 +60,14 @@ object BackupStatus {
         held: Boolean = false,
         isOnDrive: (BackupRecord) -> Boolean = { true },
         big: (List<BackupSource>) -> Int = { 0 },
+        /** For the files that wait: how many are new items that may go on mobile data, and how many of those do not fit what is left of today; null while that is not allowed. */
+        mobile: (List<BackupSource>) -> Pair<Int, Int>? = { null },
     ): BackupOverview {
         if (!config.hasDestination) return BackupOverview(configured = false)
         if (held) return BackupOverview(true, config.destName, lastRun = lastRun, heldByVault = true)
         val plan = BackupPlanner.plan(BackupSelection.sources(items, config.albums, insideFolder = config.folderOnThisPhone), records, skipped, isOnDrive)
-        return BackupOverview(true, config.destName, plan.pending.size, plan.pendingBytes, lastRun, plan.skipped, bigWaiting = big(plan.pending))
+        val onMobile = mobile(plan.pending)
+        return BackupOverview(true, config.destName, plan.pending.size, plan.pendingBytes, lastRun, plan.skipped, bigWaiting = big(plan.pending), mobileNew = onMobile?.first ?: 0, mobileWaiting = onMobile?.second ?: 0)
     }
 
     /**
@@ -75,7 +82,13 @@ object BackupStatus {
         // Only a bucket's backup runs in the background slices that leave large files out.
         val watch = if (config.isCloud) BackupWatch.store(context).flow.value else null
         val big: (List<BackupSource>) -> Int = { pending -> watch?.let { BigFiles.count(pending, it, System.currentTimeMillis()) } ?: 0 }
-        return readFrom(BackupStores.ledger(context), config, items, VaultImportHold.isOpen(context), presence, big)
+        // Counted only while new items may go on mobile data: which of the files that wait are new, and which of those fit what is left of today.
+        val cloud = if (config.isCloud) com.markfoundry.gallery.backup.cloud.CloudStores.config(context).flow.value else null
+        val mobile: (List<BackupSource>) -> Pair<Int, Int>? = { pending ->
+            if (cloud == null || watch == null || !MobileData.wanted(config, cloud)) null
+            else MobileData.take(pending, MobileData.addedOf(items), cloud.mobileConsentAtMs, MobileData.left(MobileData.limitOrDefault(cloud.mobileLimitBytes), watch, MobileData.dayOf(System.currentTimeMillis()))).let { it.fresh to it.waiting }
+        }
+        return readFrom(BackupStores.ledger(context), config, items, VaultImportHold.isOpen(context), presence, big, mobile)
             ?.copy(partial = MediaAccess.current(context) == Access.PARTIAL)
     }
 
@@ -87,6 +100,7 @@ object BackupStatus {
         held: Boolean,
         isOnDrive: ((BackupRecord) -> Boolean)? = null,
         big: (List<BackupSource>) -> Int = { 0 },
+        mobile: (List<BackupSource>) -> Pair<Int, Int>? = { null },
     ): BackupOverview? {
         val id = BackupTargetIds.of(config) ?: return BackupOverview(configured = false)
         return try {
@@ -94,16 +108,16 @@ object BackupStatus {
             val lastRun = ledger.lastRun(id)
             val skipped = ledger.skipped(id)
             if (isOnDrive == null) {
-                overview(config, items, records, lastRun, skipped, held, big = big)
+                overview(config, items, records, lastRun, skipped, held, big = big, mobile = mobile)
             } else {
                 try {
-                    overview(config, items, records, lastRun, skipped, held, isOnDrive, big)
+                    overview(config, items, records, lastRun, skipped, held, isOnDrive, big, mobile)
                 } catch (e: TargetUnavailable) {
                     // The drive went away while it was looked at: the ledger's own count is what there is.
-                    overview(config, items, records, lastRun, skipped, held, big = big)
+                    overview(config, items, records, lastRun, skipped, held, big = big, mobile = mobile)
                 } catch (e: TargetFull) {
                     // DrivePresence tells a full drive on, since a copy is never made on a doubt; reading is not writing.
-                    overview(config, items, records, lastRun, skipped, held, big = big)
+                    overview(config, items, records, lastRun, skipped, held, big = big, mobile = mobile)
                 }
             }
         } catch (e: LedgerFull) {

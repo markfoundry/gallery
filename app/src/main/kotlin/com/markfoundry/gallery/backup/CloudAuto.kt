@@ -170,7 +170,8 @@ internal class CloudWatchLook(private val env: CloudAutoEnv) {
 }
 
 /**
- * The work behind the automatic cloud backup. Two pieces, both waiting for the charger, an unmetered network and a battery that is not low, and
+ * The work behind the automatic cloud backup. Two pieces (and two more of the same shape, with other constraints, while new items may go on mobile
+ * data: [ensureMobile]), both waiting for the charger, an unmetered network and a battery that is not low, and
  * neither tagged as backup work (the page shows a run, not a look):
  *
  * - **every six hours** ([EVERY_HOURS]), periodic work that WorkManager keeps in its own database across a restart of the app and of the phone;
@@ -184,6 +185,11 @@ object CloudAuto {
     internal const val UNIQUE_EVERY = "photo-backup-auto-every"
     internal const val UNIQUE_NEW = "photo-backup-auto-new"
     internal const val UNIQUE_WATCH = "photo-backup-watch"
+
+    /** The looks of the backup that may use mobile data ([CloudMobileLook]), and the look a mobile run asks for when it finds Wi-Fi ([lookOnWifi]). */
+    internal const val UNIQUE_MOBILE_EVERY = "photo-backup-mobile-every"
+    internal const val UNIQUE_MOBILE_NEW = "photo-backup-mobile-new"
+    internal const val UNIQUE_AFTER_MOBILE = "photo-backup-auto-after-mobile"
 
     /** How often the look for a stale backup is taken ([CloudWatchLook]). It waits for nothing: no charger, no network. */
     const val WATCH_HOURS = 12L
@@ -229,9 +235,11 @@ object CloudAuto {
         } else {
             wm.cancelUniqueWork(UNIQUE_WATCH)
         }
+        ensureMobile(app, wm)
         if (!wanted(BackupStores.config(app).flow.value, CloudStores.config(app).flow.value)) {
             wm.cancelUniqueWork(UNIQUE_EVERY)
             wm.cancelUniqueWork(UNIQUE_NEW)
+            wm.cancelUniqueWork(UNIQUE_AFTER_MOBILE)
             return
         }
         wm.enqueueUniquePeriodicWork(
@@ -239,6 +247,64 @@ object CloudAuto {
             PeriodicWorkRequestBuilder<CloudAutoWorker>(EVERY_HOURS, TimeUnit.HOURS).setConstraints(constraints().build()).build(),
         )
         armNew(app, ExistingWorkPolicy.KEEP)
+    }
+
+    /**
+     * The mobile backup's two looks, in place only while "Back up new items on mobile data" is allowed and the automatic backup is on
+     * ([MobileData.wanted]). Pieces of their own with constraints of their own ([MobileData.constraints]): the Wi-Fi backup's two pieces above
+     * wait for what they always did.
+     */
+    private fun ensureMobile(app: Context, wm: WorkManager) {
+        if (!MobileData.wanted(BackupStores.config(app).flow.value, CloudStores.config(app).flow.value)) {
+            wm.cancelUniqueWork(UNIQUE_MOBILE_EVERY)
+            wm.cancelUniqueWork(UNIQUE_MOBILE_NEW)
+            return
+        }
+        wm.enqueueUniquePeriodicWork(
+            UNIQUE_MOBILE_EVERY, ExistingPeriodicWorkPolicy.KEEP,
+            PeriodicWorkRequestBuilder<CloudAutoWorker>(EVERY_HOURS, TimeUnit.HOURS).setConstraints(MobileData.constraints().build()).setInputData(workDataOf(CloudAutoWorker.KEY_MOBILE to true)).build(),
+        )
+        armMobileNew(app, ExistingWorkPolicy.KEEP)
+    }
+
+    /** [armNew] for the mobile backup: the same triggers and the same quiet time, its own constraints. */
+    internal fun armMobileNew(app: Context, policy: ExistingWorkPolicy) {
+        val waitsForNew = MobileData.constraints()
+            .addContentUriTrigger(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, true)
+            .addContentUriTrigger(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, true)
+            .setTriggerContentUpdateDelay(NEW_QUIET_SECONDS, TimeUnit.SECONDS)
+            .setTriggerContentMaxDelay(NEW_MAX_SECONDS, TimeUnit.SECONDS)
+            .build()
+        WorkManager.getInstance(app).enqueueUniqueWork(
+            UNIQUE_MOBILE_NEW, policy,
+            OneTimeWorkRequestBuilder<CloudAutoWorker>().setConstraints(waitsForNew).setInputData(workDataOf(CloudAutoWorker.KEY_MOBILE to true, CloudAutoWorker.KEY_NEW to true)).build(),
+        )
+    }
+
+    /**
+     * A mobile run came to start and found Wi-Fi: it does nothing, and the Wi-Fi backup's look is asked for once more, as work that waits for
+     * the charger, an unmetered network and a battery that is not low like every look of it ([constraints]). Without this the look that came
+     * while the mobile run still waited (and counted it as a run) would be the last for hours.
+     */
+    internal fun lookOnWifi(app: Context) {
+        WorkManager.getInstance(app).enqueueUniqueWork(
+            UNIQUE_AFTER_MOBILE, ExistingWorkPolicy.KEEP,
+            OneTimeWorkRequestBuilder<CloudAutoWorker>().setConstraints(constraints().build()).setInitialDelay(NEW_QUIET_SECONDS, TimeUnit.SECONDS).build(),
+        )
+    }
+
+    @Volatile private var lastMobileLookMs = 0L
+
+    /** One look of the mobile backup, on this phone, unless [forNew] and one was taken a moment ago ([looks]). Blocking. */
+    internal fun mobileLookNow(app: Context, nowMs: Long = System.currentTimeMillis(), forNew: Boolean = false): MobileData.No? {
+        if (!looks(forNew, lastMobileLookMs, nowMs)) return MobileData.No.HELD
+        lastMobileLookMs = nowMs
+        val no = CloudMobileLook(DeviceCloudAutoEnv(app)).look(nowMs)
+        if (no != null) {
+            val why = no.name.lowercase(Locale.ROOT)
+            Log.i(TAG, "mobile: no start, why=$why")
+        }
+        return no
     }
 
     /** Queues the look that waits for new photos. [policy]: KEEP from outside, REPLACE from the look itself (it has just run and must wait again). */
@@ -291,6 +357,7 @@ class CloudAutoWorker(context: Context, params: WorkerParameters) : CoroutineWor
             }
             return@withContext Result.success()
         }
+        if (inputData.getBoolean(KEY_MOBILE, false)) return@withContext mobileLook(app)
         // A look left over from a bucket that is gone, or from before the switch was turned off, takes its own work away and does nothing else.
         if (!CloudAuto.wanted(BackupStores.config(app).flow.value, CloudStores.config(app).flow.value)) {
             CloudAuto.ensureNow(app)
@@ -306,14 +373,38 @@ class CloudAutoWorker(context: Context, params: WorkerParameters) : CoroutineWor
         Result.success()
     }
 
+    /** The mobile backup's look ([CloudMobileLook]): never a look of the Wi-Fi backup, whatever network it wakes on. */
+    private fun mobileLook(app: Context): Result {
+        // Left over from before its switch was turned off: it takes its own work away and does nothing else.
+        if (!MobileData.wanted(BackupStores.config(app).flow.value, CloudStores.config(app).flow.value)) {
+            CloudAuto.ensureNow(app)
+            return Result.success()
+        }
+        try {
+            CloudAuto.mobileLookNow(app, forNew = inputData.getBoolean(KEY_NEW, false))
+        } catch (e: RuntimeException) {
+            Log.w("PhotoBackup", "mobile: the look could not be taken, ${e.javaClass.simpleName}")
+        }
+        if (inputData.getBoolean(KEY_NEW, false)) CloudAuto.armMobileNew(app, ExistingWorkPolicy.REPLACE)
+        return Result.success()
+    }
+
     internal companion object {
         const val KEY_NEW = "new"
         const val KEY_WATCH = "watch"
+        const val KEY_MOBILE = "mobile"
     }
 }
 
 /** [CloudAutoEnv] on this phone. */
-internal class DeviceCloudAutoEnv(private val app: Context) : CloudAutoEnv {
+internal class DeviceCloudAutoEnv(private val app: Context) : MobileEnv {
+    override fun link(): MobileData.Link = MobileRun.link(app)
+
+    override fun startMobile(forTarget: String, nowMs: Long) {
+        BackupWatch.store(app).update { it.copy(lastMobileStartMs = nowMs) }
+        BackupScheduler.startMobile(app, forTarget)
+    }
+
     override fun config(): BackupConfig = BackupStores.config(app).flow.value
     override fun cloud(): CloudConfig = CloudStores.config(app).flow.value
     override fun canRead(): Boolean = MediaAccess.current(app) != Access.NONE
