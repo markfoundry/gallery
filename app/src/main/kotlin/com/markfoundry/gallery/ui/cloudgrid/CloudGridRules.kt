@@ -132,6 +132,14 @@ object CloudGridRules {
         return item.copy(id = cloud.formerMediaId, cloud = null)
     }
 
+    /**
+     * The chosen items when a moved photo is among them, else null. **The one gate between a cloud tile and the usual selection bar**
+     * (Share, Trash, Vault, Edit need the file on the phone): with this not null, Photos draws the cloud bar instead. A cloud tile's id
+     * is negative, so [chosen] is looked up only when one is among [ids], not at every tick of a drag.
+     */
+    fun cloudSelection(active: Boolean, ids: Collection<Long>, chosen: () -> List<MediaItem>): List<MediaItem>? =
+        if (active && ids.any { it < 0 }) chosen().takeIf(::anyCloud) else null
+
     /** Info's first line for a moved photo: where the original is. */
     fun infoNote(lost: Boolean, inTrash: Boolean): String = when {
         lost -> CloudGridText.INFO_LOST

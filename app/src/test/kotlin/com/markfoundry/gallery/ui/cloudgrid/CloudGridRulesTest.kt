@@ -1,5 +1,6 @@
 package com.markfoundry.gallery.ui.cloudgrid
 
+import com.markfoundry.gallery.data.MediaItem
 import com.markfoundry.gallery.cloudgrid.CloudHidden
 import com.markfoundry.gallery.cloudgrid.GridFilter
 import com.markfoundry.gallery.cloudgrid.MovedTiles
@@ -100,6 +101,35 @@ class CloudGridRulesTest {
     fun theGridSaysWhenMovedPhotosCannotBeShown() {
         assertEquals("1 photo in your bucket cannot be shown now. Tap to open Back up.", CloudGridText.unshown(1))
         assertEquals("14,800 photos in your bucket cannot be shown now. Tap to open Back up.", CloudGridText.unshown(14_800))
+    }
+
+    /** A cloud tile among the chosen always gets the cloud bar: the usual bar's Share, Trash and Vault never see an item with no file. */
+    @Test
+    fun aChosenCloudTileNeverReachesTheUsualSelectionBar() {
+        val local = listOf(phoneFile(1, id = 11), phoneFile(3, id = 13))
+        val tiles = MovedTiles.of(listOf(moved(2)), local)
+        val tile = tiles.items[0]
+        var lookups = 0
+        fun gate(chosen: List<MediaItem>, active: Boolean = true) = CloudGridRules.cloudSelection(active, chosen.map { it.id }) { lookups++; chosen }
+        assertEquals("a cloud tile alone", listOf(tile), gate(listOf(tile)))
+        assertEquals("and among phone files", local + tile, gate(local + tile))
+        assertNull("phone files only: the usual bar", gate(local))
+        assertEquals("phone files only: nothing is looked up at each tick of a drag", 2, lookups)
+        assertNull("no moved photo in the grid at all", gate(local, active = false))
+        // Text only: Photos draws the usual bar only when the gate said null, and the viewer's Remove hides the tile only from the
+        // question's own button; Stop using empties the removed set.
+        val main = generateSequence(java.io.File("").absoluteFile) { it.parentFile }.map { java.io.File(it, "app/src/main/kotlin/com/markfoundry/gallery") }.first { it.isDirectory }
+        val tab = java.io.File(main, "ui/library/PhotosTab.kt").readText()
+        assertTrue("derivedStateOf { CloudGridRules.cloudSelection(timeline.active, selection.ids) { selection.selected(shown) } }" in tab)
+        assertTrue(Regex("val cloudChosen = chosenCloud\\s+if \\(cloudChosen == null\\) \\{\\s+SelectionChrome\\(").containsMatchIn(tab))
+        assertEquals("the usual bar is drawn in one place", 1, Regex("\\bSelectionChrome\\(").findAll(tab).count())
+        val viewer = java.io.File(main, "ui/cloudgrid/CloudGridUi.kt").readText()
+        assertTrue("onRemove = { removing = id }" in viewer)
+        assertEquals(1, Regex("CloudHiddenStore\\.of\\(context\\)\\.update").findAll(viewer).count())
+        assertTrue("only inside the question's confirm button", viewer.indexOf("confirmButton = {") in 0 until viewer.indexOf("CloudHiddenStore.of(context).update"))
+        assertTrue(viewer.indexOf("CloudHiddenStore.of(context).update") < viewer.indexOf("dismissButton = {"))
+        val clear = java.io.File(main, "backup/cloud/CloudStores.kt").readText().substringAfter("private fun clearLocal(app: Context) {").substringBefore("\n    }\n")
+        assertTrue("CloudHiddenStore.of(app).update { CloudHidden() }" in clear)
     }
 
     @Test

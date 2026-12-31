@@ -24,6 +24,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
@@ -156,10 +157,11 @@ class LibraryViewModel(private val app: Application) : AndroidViewModel(app) {
      */
     private val grid by lazy {
         val freeUp = com.markfoundry.gallery.freeup.FreeUp.service(app)
-        val hidden = com.markfoundry.gallery.cloudgrid.CloudHiddenStore.of(app)
+        // The removed set is a file: it is opened off the main thread, at the first read of the records, not when Photos is first drawn.
+        val hidden = kotlinx.coroutines.flow.flow { emitAll(com.markfoundry.gallery.cloudgrid.CloudHiddenStore.of(app).flow.map { it.ids }) }.flowOn(Dispatchers.IO)
         val copies = com.markfoundry.gallery.cloudgrid.MovedCopies({ target -> com.markfoundry.gallery.backup.BackupStores.ledger(app).records(target) })
         com.markfoundry.gallery.cloudgrid.GridTimelineSource(
-            viewModelScope, items, freeUp.store.version, com.markfoundry.gallery.backup.BackupStores.config(app).flow, hidden.flow.map { it.ids },
+            viewModelScope, items, freeUp.store.version, com.markfoundry.gallery.backup.BackupStores.config(app).flow, hidden,
             records = {
                 // The destination and the ledger are asked only when a record could be a tile: a phone that never moved a photo reads one small folder.
                 val all = freeUp.store.all().filter(com.markfoundry.gallery.cloudgrid.MovedRecords::isMoved)

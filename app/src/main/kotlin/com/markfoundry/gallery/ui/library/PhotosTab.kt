@@ -428,7 +428,7 @@ fun PhotosTab(
     // With a moved photo among the chosen the bar is the cloud one: the usual actions need the file on the phone.
     val chosenCloud by remember(selection, shown, timeline) {
         // A cloud tile's id is negative: the chosen items are looked up only when one is among them, not at every tick of a drag.
-        derivedStateOf { if (timeline.active && selection.ids.any { it < 0 }) selection.selected(shown).takeIf(CloudGridRules::anyCloud) else null }
+        derivedStateOf { CloudGridRules.cloudSelection(timeline.active, selection.ids) { selection.selected(shown) } }
     }
     val context = androidx.compose.ui.platform.LocalContext.current
     val cloudChosen = chosenCloud

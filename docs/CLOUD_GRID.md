@@ -9,8 +9,9 @@ feature, its gate and its screens are not in this branch; what depends on it sta
 
 - **Only what this phone moved is a cloud tile.** A tile is a record of the free-up store (`freeup/FreeUpStore`) of the bucket and recovery
   code the backup uses now, in state `IN_TRASH` or `FREED` (`cloudgrid/MovedRecords`). A file that is merely not on this phone (a screenshot
-  put in Trash, a duplicate Cleanup removed, an older version of an edited photo) is never a tile. No list of the bucket is read for Photos
-  and no request is made for the grid.
+  put in Trash, a duplicate Cleanup removed, an older version of an edited photo) is never a tile. No list of the bucket is read for the grid, and drawing a
+  tile makes no request; the previews that are not on the phone yet are fetched on Wi-Fi by the keeper (below), and the viewer reads the
+  bucket's list when a moved photo is opened.
 - **A photo that changed and was then put in Trash is never a cloud tile** (`FreeUpWhy.CHANGED_THEN_TRASHED`, a `LEFT` record): the bucket
   holds the version from before the change, not the photo that is in Trash. Free up space's own pages say what happened to it.
 - **One grid type.** `MediaItem.cloud: CloudPart?` (time left in Trash, the former library id, lost, the grid key). A cloud tile's id is the
@@ -52,6 +53,13 @@ feature, its gate and its screens are not in this branch; what depends on it sta
   next start of Photos, the next change of the records or of the bucket reads again; nothing retries on a timer.
 - **Filter chips** above the grid, only while a moved photo exists: "All", "On this phone", "Cloud only". A filter that shows nothing keeps
   its chips and says why in one line.
+- **A photo still in this phone's Trash is drawn from its own file** (right after a move that is every moved photo): the tile is the
+  file's own thumbnail by the library id it had, as the Trash screen draws it, with the cloud mark over it. No network, no kept preview,
+  no floor of free space. If that thumbnail does not load (Trash was emptied before the record heard of it), the tile falls back to the
+  kept preview and asks the keeper for it. The keeper fetches no preview for a photo that is still in Trash unless its tile asked.
+- **When the bucket cannot be read on this phone** (its key is not here, the consent is off, the backup goes elsewhere) the moved photos
+  cannot be shown; the grid then has one line above it, "N photos in your bucket cannot be shown now. Tap to open Back up.", with the
+  count of the records of any recovery code, instead of looking as if nothing had been moved.
 - **The tile**: the thumbnail kept in the sealed `ThumbStore` (`cache/cloud-thumbs`), opened by an offline visit Photos holds only while it
   shows moved photos (`ui/cloudgrid/CloudGridSession`; its link is always "none", so it can make no request, and it is given no phone
   library and no ledger, so opening it reads neither MediaStore nor the ledger). A cloud mark is drawn at the bottom left, and the lost mark
@@ -61,9 +69,11 @@ feature, its gate and its screens are not in this branch; what depends on it sta
   space fetches no preview, so while Photos shows moved photos the keeper fetches the sealed thumbnail of each one that is not in
   `cache/cloud-thumbs` yet. Its rules:
   - **only when asked, never on a timer**: when Photos comes on, when the moved photos change while it is on (Free up space moved more),
-    and when a tile on screen had no picture (one such ask a minute at most). What a pass did not get is tried at the next ask; an ask
-    within 15 seconds of the last pass's end does nothing;
-  - **on Wi-Fi only**: on mobile data or offline no session is opened (the fetch itself is refused on a metered link too);
+    and when a tile on screen had no picture (a pass a minute at most is started that way; an ask that could start none uses up
+    nothing). Tiles that came on screen while a pass ran get one more pass straight after it, for them alone. What a pass did not get is
+    tried at the next ask; an ask within 15 seconds of the last pass's end does nothing;
+  - **on Wi-Fi only**: on mobile data or offline no session is opened, the link is asked again before each fetch, and the fetch itself
+    is refused on a metered link too;
   - one pass at a time, four fetches at once, three minutes a pass at most; at the limit the session is closed first, which ends a
     request a thread is blocked in; no new fetch starts once three photos could not be asked for (the up to three already out may fail
     too);
@@ -130,19 +140,19 @@ feature, its gate and its screens are not in this branch; what depends on it sta
 | Info, first line | "The original is in your cloud backup, not on this phone." / "The original is in your cloud backup. This phone still has it in Trash." / "The original is no longer in your cloud backup." |
 | Settings > Privacy, settings and choices sentence | adds "the photos you removed from Photos" |
 | Settings > Privacy and `PRIVACY.md`, `cloud-thumbs` | "Thumbnails seen in the cloud library and the previews of photos you moved to your bucket, still encrypted as they came from the bucket, ..." (the rest as before) |
-| `PRIVACY.md`, browsing the cloud backup | "... a thumbnail only for a tile on screen (and, once, the preview of each photo Free up space moved off this phone, on Wi-Fi, so that the Photos tab can still show it), ..." |
+| `PRIVACY.md`, browsing the cloud backup | "... a thumbnail only for a tile on screen (and, on Wi-Fi, the preview of each photo Free up space moved off this phone, so that the Photos tab can still show it), ..." |
 | Privacy report and `PRIVACY.md`, `cloud-hidden.json` | "The photos in your bucket that you removed from Photos, by their ids in the bucket. No name and no picture. Emptied when you stop using that bucket" |
 
 Privacy sentences that became false (design 8.2), changed here:
 
 | Where | Change |
 |---|---|
-| `ui/backup/CloudText.kt` (`WHAT_READING_SHOWS`: the consent sheet, the Back up page, Settings > Privacy) | after the thumbnails of the tiles you scroll past: "and the previews of photos Free up space moved off this phone, fetched once so that the Photos tab can show them" |
+| `ui/backup/CloudText.kt` (`WHAT_READING_SHOWS`: the consent sheet, the Back up page, Settings > Privacy) | after the thumbnails of the tiles you scroll past: "and the previews of photos Free up space moved off this phone, fetched on Wi-Fi so that the Photos tab can show them" |
 | `docs/CLOUD_BACKUP.md`, the consent words | the same clause |
 | `sealed-bucket/spec/FORMAT.md`, what the provider can see | the same clause |
 | `docs/CLOUD_BACKUP.md` 13.6 | the session also lives, with no network, while Photos shows photos that are only in your bucket |
 | `PRIVACY.md` and `settings/PrivacyReport.kt` (Settings > Privacy), the `cloud-thumbs` row; `docs/CLOUD_BACKUP.md`, both caches rows | "Thumbnails seen in the cloud library and the previews of photos you moved to your bucket, ..." |
-| `PRIVACY.md`, "Browsing and restoring from the cloud backup" | after "a thumbnail only for a tile on screen": "(and, once, the preview of each photo Free up space moved off this phone, on Wi-Fi, so that the Photos tab can still show it)" |
+| `PRIVACY.md`, "Browsing and restoring from the cloud backup" | after "a thumbnail only for a tile on screen": "(and, on Wi-Fi, the preview of each photo Free up space moved off this phone, so that the Photos tab can still show it)" |
 
 Not changed here, for the owner to place: `README`, the two policies (`docs/play/PRIVACY-POLICY.md`, `site/privacy.html`) and the model
 consent sheet, wherever they say what the cloud library fetches: none names the previews fetched after a move yet. Also
@@ -210,9 +220,12 @@ One photo is one tile. The cases, each with a test in `DuplicateTilesTest` or `M
   a photo was moved that the last read did not ask about, after a restore, and when they are ten minutes old at a read of the records.
   No file is hashed and MediaStore is not scanned for it.
 - **A freed photo that is on the phone again.** Restored by the app: its record ends in the same step (`RestoreLedger`). Put back from
-  Trash: the phone's id is live again. Back by another way (copied over a cable, saved from a chat): it is the phone's once it has the
-  record's folder, name and size, or once a backup has filed it under the object (the next backup run does); **until that run it shows
-  twice**, as the file and as the tile. Telling sooner would need the file hashed.
+  Trash: the phone's id is live again. Back by another way (copied over a cable, saved from a chat, in Download): it is the phone's when it has the
+  record's folder, name and size; or the record's size and the same camera date taken, to the millisecond, under any name and folder; or
+  once a backup has filed it under the object. A copy whose camera date was lost on the way (a chat app that strips it) in a folder the
+  backup does not cover (it covers `DCIM/Camera/` unless more was chosen) **shows twice and stays so**, as the file and as the tile,
+  until the user removes the tile from Photos. Telling would need the file hashed. Both cheap rules err the same way: another photo with
+  that folder, name and size, or with that exact size taken in that very millisecond, hides the tile.
 - **Two moves of one object** are one tile, the later record's.
 - **The Cloud viewer** pages over the tiles of the list, so one page an object.
 - **Counts.** The chips have no counts; a day's header counts the list, which has each photo once.
@@ -224,6 +237,10 @@ it loads) shows the kept preview at once and loads the original on demand: by it
 user's mobile-data rule allows it, with its own states for loading, offline and a file that is no longer in the bucket. Its actions:
 
 - "Put back on this phone", only while the file is in this phone's Trash (no download);
+- **The bucket's list is read once when the viewer opens from Photos** (never on mobile data without the user's word). The list saved
+  on the phone is only as new as the last visit of the Cloud library, so a photo backed up since then and freed is not in it: such a
+  page is loading while the list is read, "Your bucket could not be checked for this file now. Try again on Wi-Fi." when it could not be
+  read, and "This file is not in the bucket any more." only when a list read just now does not name it;
 - "Remove from Photos": asks first ("Remove from Photos?", "It stays in your bucket and in the Cloud library, where you can show it in
   the Photos tab again. No file is deleted."), then hides the tile and closes the viewer. No Undo there; the Cloud library's "Hidden from
   Photos" chip brings it back;

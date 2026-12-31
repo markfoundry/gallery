@@ -1,5 +1,6 @@
 package com.markfoundry.gallery.ui.components
 
+import com.markfoundry.gallery.ui.theme.Spacing
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
@@ -369,9 +370,9 @@ private fun Thumb(item: MediaItem, row: Int, sizePx: Int, shared: TileShared, mo
                 onError = { ownFailed?.value = true },
             )
             Box(
-                Modifier.align(Alignment.BottomStart).padding(4.dp).size(20.dp).background(Color.Black.copy(alpha = 0.55f), CircleShape),
+                Modifier.align(Alignment.BottomStart).padding(Spacing.xs).size(Spacing.l).background(Color.Black.copy(alpha = 0.55f), CircleShape),
                 contentAlignment = Alignment.Center,
-            ) { Icon(Icons.Outlined.Cloud, contentDescription = null, tint = Color.White, modifier = Modifier.size(13.dp)) }
+            ) { Icon(Icons.Outlined.Cloud, contentDescription = null, tint = Color.White, modifier = Modifier.size(Spacing.m)) }
         }
         return
     }
