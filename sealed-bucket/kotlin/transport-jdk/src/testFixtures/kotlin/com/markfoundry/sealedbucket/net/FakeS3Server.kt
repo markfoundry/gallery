@@ -100,6 +100,12 @@ class FakeS3Server(
     /** A server that ignores `max-keys`: every page holds this many entries (more or fewer than asked). */
     @Volatile var listPageSize: Int? = null
 
+    /** A server that ignores `prefix`: every listing names every key of the bucket. */
+    @Volatile var listIgnoresPrefix = false
+
+    /** A server that says more names follow and gives no token to ask for them with. */
+    @Volatile var listDropsToken = false
+
     /** Characters added to every continuation token (a token of kilobytes, sent back in the next request's address). */
     @Volatile var listTokenPadding = 0
 
@@ -443,12 +449,12 @@ class FakeS3Server(
             return Reply(200, listOf("Content-Type" to "application/xml"), empty.toByteArray())
         }
         val after = if (listGoesRound) "" else sent?.substringBefore('~') ?: ""
-        val keys = objects.keys.filter { it.startsWith(prefix) && it > after }.sorted()
+        val keys = objects.keys.filter { (listIgnoresPrefix || it.startsWith(prefix)) && it > after }.sorted()
         val page = keys.take(listPageSize ?: max)
         val truncated = keys.size > page.size
         val xml = buildString {
             append("<?xml version=\"1.0\" encoding=\"UTF-8\"?><ListBucketResult><Name>$bucket</Name><Prefix>${escape(prefix)}</Prefix><KeyCount>${page.size}</KeyCount><MaxKeys>$max</MaxKeys><IsTruncated>$truncated</IsTruncated>")
-            if (truncated) append("<NextContinuationToken>${escape(page.last() + (if (listTokenPadding > 0) "~" + "t".repeat(listTokenPadding) else ""))}</NextContinuationToken>")
+            if (truncated && !listDropsToken) append("<NextContinuationToken>${escape(page.last() + (if (listTokenPadding > 0) "~" + "t".repeat(listTokenPadding) else ""))}</NextContinuationToken>")
             for (k in page) append("<Contents><Key>${escape(k)}</Key><Size>${listedSize(k) ?: objects.getValue(k).bytes.size}</Size></Contents>")
             append("</ListBucketResult>")
         }

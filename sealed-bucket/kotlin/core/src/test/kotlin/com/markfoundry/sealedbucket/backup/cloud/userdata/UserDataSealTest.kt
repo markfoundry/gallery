@@ -238,6 +238,14 @@ class UserDataSealTest {
         val long = Pager(keys, tokenOf = { "t".repeat(UserDataSeal.MAX_TOKEN + 1) })
         assertTrue(UserDataLook.look(long::list).health.cut)
         assertEquals(1, long.requests)
+        // A page that says more follow and gives no token for them: what came is taken, and the read is not a whole one.
+        val dropped = UserDataLook.look { _, _ -> S3Client.Page(keys.take(3).map { S3Object(it.first, it.second) }, null, unfinished = true) }
+        assertEquals(3, dropped.fetch.size)
+        assertTrue(dropped.health.cut)
+        assertFalse(dropped.health.complete)
+        // Exactly the limit of names, and a provider that still gives a token for an empty page after them: called cut, the safe side.
+        val full = Pager((0 until UserDataSeal.MAX_NAMES).map { "u/%05d.junk".format(it) to 1L } + listOf("u/zz" to 1L))
+        assertTrue(UserDataLook.look { n, t -> full.list(n, t).let { p -> if (p.next == null) S3Client.Page(emptyList(), null) else p } }.health.cut)
         // A page that holds more than was asked for: only the thousand asked for are read.
         val fat = UserDataLook.look { _, _ -> S3Client.Page(keys.map { S3Object(it.first, it.second) }, null) }
         assertEquals(1000, fat.fetch.size)
@@ -260,7 +268,7 @@ class UserDataSealTest {
     fun damageUnderTheUserDataIsNeverTheHealthOfTheListOfPhotos() {
         // Two unrelated values: a `u/` that cannot be read leaves the photo list complete, so it pauses no purge and no Free up space.
         assertFalse(UserDataHealth(unreadable = 3, tooLong = 1, cut = true).complete)
-        assertTrue(LibraryHealth().complete)
+        assertFalse(LibraryHealth().damaged)
         assertFalse(LibraryHealth::class.java.isAssignableFrom(UserDataHealth::class.java) || UserDataHealth::class.java.isAssignableFrom(LibraryHealth::class.java))
         assertTrue(LibraryHealth::class.java.declaredFields.none { it.type == UserDataHealth::class.java })
         assertTrue(UserDataHealth::class.java.declaredFields.none { it.type == LibraryHealth::class.java })

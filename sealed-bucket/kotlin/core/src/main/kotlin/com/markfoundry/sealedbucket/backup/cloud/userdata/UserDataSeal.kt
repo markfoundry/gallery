@@ -131,7 +131,9 @@ internal object UserDataLook {
      * The listing of `u/` read a page at a time through [list] (`S3Client.list` or `CloudReader.list` of [UserDataSeal.PREFIX], given the
      * page size and the token), bounded whatever the bucket sends: at most [UserDataSeal.LIST_PAGE] names of a page are read, and the
      * listing ends, cut, at [UserDataSeal.MAX_NAMES] names, at [UserDataSeal.MAX_LIST_PAGES] requests, at a token too long to be one or at
-     * a token it gave before. A reader never uses `listAll` here.
+     * a token it gave before, or when a page says more follow and gives no token. A reader never uses `listAll` here. It fails towards
+     * `cut`: a bucket holding exactly [UserDataSeal.MAX_NAMES] names whose provider still hands a token for an empty last page is called
+     * cut though nothing was left out.
      */
     fun look(list: (maxKeys: Int, token: String?) -> S3Client.Page): Plan {
         val sorter = Sorter()
@@ -149,6 +151,8 @@ internal object UserDataLook {
                 if (!sorter.take(UserDataListed(name, o.size))) break@listing
             }
             token = page.next
+            // More names follow and there is no token to ask for them with: not a whole read, whatever came so far.
+            if (page.unfinished) sorter.cut = true
             if (token != null && (token.length > UserDataSeal.MAX_TOKEN || pages >= UserDataSeal.MAX_LIST_PAGES || sorter.names >= UserDataSeal.MAX_NAMES || !tokens.add(token))) {
                 sorter.cut = true
                 token = null
