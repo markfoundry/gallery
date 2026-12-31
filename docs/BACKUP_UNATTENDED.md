@@ -132,7 +132,10 @@ written to `files/backup-watch.json` at once and row 8a holds on it; the saved e
 `CloudAutoLookTest.aStopOnWorkThatOnlyWaitedIsRememberedAndHoldsTheAutomaticBackupForADay` runs the four cases through the code Stop
 runs, on a real file. A Stop in Android's own list of running apps is remembered the same way when the app is told of it (the job's
 `onStopJob`, the worker's stop reason); **not** when Android kills the process without a word. A press of "Back up now" ends the hold
-(`BackupStops.pressed`). Row 12 does not count files that are left to a run with the foreground (section 3a) unless battery use is
+(`BackupStops.pressed`, through `BackupScheduler.noteStart`, which the test calls), and so does turning the switch off and on again
+(`BackupScheduler.turnedOn`). While it holds, the page says so: "You stopped the backup, so it does not start by itself for a day. Tap
+Back up now, or turn the automatic backup off and on, to start it again." A clock that goes back a little after a Stop does not release
+the hold (`BackupStops.holds` is true while the two times are less than the hold apart, either way). Row 12 does not count files that are left to a run with the foreground (section 3a) unless battery use is
 Unrestricted.
 
 Rows 5 to 8 are asked before the library is read, so a phone on battery or mobile data reads nothing
@@ -179,8 +182,12 @@ and one that still comes due ends at once (`BackupScheduler.autoStillOn`). Chang
 automatic work, not as a press (`restartsAsAuto`). An automatic start does not take down an ending the user has not seen.
 
 **Told once, and at setup.** A phone that had its bucket before this version gets the switch on without having chosen it. At the first
-run the app starts by itself there, one notification says so (`BackupAlerts.autoOn`, once ever, `autoToldAtMs`). A setup made with this
-version says it on its last step, above nothing else, and a new backup on a charging phone on Wi-Fi starts at once.
+run the app starts by itself there, one notification says so (`BackupAlerts.autoOn`, once ever, `autoToldAtMs`), under an id of its own
+(4131) so it never takes the place of a failure nobody has seen. It counts as told **only when a notice can be shown**
+(`BackupAlertPoster.canShow`: the permission and the app's notifications on); otherwise the Back up page shows a banner with the same
+words and an OK, until it is tapped (`BackupTruth.showsAutoOn`). A setup made with this version says it on its last step, when the
+switch is on (a bucket set up again keeps the user's off, and then the line is not shown), and a new backup on a charging phone on
+Wi-Fi starts at once. A look that new photos asked for and that is skipped for the 15-minute gap writes a line in the log.
 
 **No start storm, no double run** (`CloudAutoRuleTest.noStartStorm`, `CloudAutoLookTest.manyLooksInARowStartOnce` and
 `aRunThatIsGoingOrWaitingIsNeverDoubled`): row 13 is kept in `files/backup-watch.json` (`lastAutoStartMs`), row 9 reads WorkManager and
@@ -196,29 +203,48 @@ seen on the S24.
 
 A cut upload starts again from its first byte (section 7). In ten-minute slices a file that needs longer was sent again in every
 slice, for as long as the phone charged: at 20 Mbit/s about 1.5 GB a slice, tens of gigabytes a night, and the file never arrived.
-New small photos kept the "last copied" time fresh, so the stale notice never came either.
 
-The rule (`BigFiles`, pure; `BigFilesTest` drives it with a fake slice clock through the three calls the run makes):
+The rule (`BigFiles`, pure; `BigFilesTest` drives it with a fake slice clock through the three calls the run makes, with the review's
+probes as tests):
 
-- A **cut** is a file the run was stopped in. It **counts** only when Android's time limit ended a slice that had no foreground, and the
-  file had been in flight for 4 minutes or more (one that began in the slice's last minutes proves nothing). A Stop, a pause, a lost
-  network and the six-hour limit count nothing. The run log hands over the cut files and the copied ids (`BackupRunLog.cut`, `copiedIds`).
-- A file with **2 counted cuts** is left out of runs in the background, and with it every file at least as large, for 7 days
-  (`bigFromBytes`): the others are not each sent twice to find out. After a week the size is tried again (another network, another night).
+- **In the background one big file is sent at a time** (`BackupControl.bigUploadsAllowed`, a new value of the package's control, said as 1
+  by a run without the foreground; `UploadSlots.take(limit, bigLimit)`). Big is 32 MiB or more, the lanes' own line. Photos keep their
+  lanes beside it. Three videos side by side shared the line and all missed the cut where each alone gets through: three 700 MB videos
+  at 20 Mbit/s were all cut twice before; now they are done in two slices (`threeVideosThatEachFitASliceAloneAllGetThrough...`,
+  `ParallelUploadsTest.aHostThatAllowsOneBigUploadGetsOneVideoAtATime...` on the real engine).
+- A **cut** is a file the run was stopped in. It **counts** only when all of this holds: Android's time limit ended a slice that had no
+  foreground; the file had been in flight for 4 minutes or more; and it was the only big file in flight, so the time measures the file
+  and not the files it shared the line with. A Stop, a pause, a lost network and the six-hour limit count nothing.
+- A file with **2 counted cuts** is left out of runs in the background **for 7 days after its last cut** (`cutAtMs`), then tried again
+  like any other. A cut after that starts its count at one.
+- With it, **every file at least as large** is left out for the same 7 days (`bigFromBytes`), so the others are not each sent twice to
+  find out. **That size is never under 256 MiB** (`BigFiles.MIN_BYTES`): a slow evening cuts small files too, and that says nothing of
+  the next night. A file under 256 MiB that was cut twice steps aside alone, for 12 hours (`SMALL_HOLD_MS`), so it does not hold the
+  one lane from the files behind it that evening.
 - A run **with the foreground takes every file**: a press on any Android version, the transfer job, and an automatic run on a phone
   where battery use is Unrestricted. A file that gets through is no longer counted.
 - A slice in the background that **copied nothing and counted no cut** ends the chain: nothing is queued, the stopped work is taken out,
   and the time is saved (`noProgressAtMs`, `SliceEnd.Next.HOLD`). The automatic backup looks again 6 hours later (row 8b); a copy or a
   press ends the hold.
+- A **new destination forgets all of it** (`BigFiles.forgotten`, in `CloudStores.keepNewDestination`): what was learnt of the line to
+  one bucket is not another's.
 
-So one 4 GB video among new photos costs two slices sent in vain, then the photos finish and the run ends. The page says
-"N large files need Back up now or Unrestricted battery use. Android stops a backup in the background after about ten minutes, and a
-file that takes longer starts again each time." (`BigFiles.line`, counted by `BackupStatus` from the pending files), and after a hold
-"The backup stopped going on by itself: ten minutes in the background copied nothing. Tap Back up now."
-A run that left files out is not "nothing left": the watch keeps counting them as waiting, so the stale notice still comes.
+So one 4 GB video among new photos costs two slices sent in vain, then the photos finish and the run ends.
 
-Kept in `files/backup-watch.json`: library ids and counts (`cuts`, at most 500), a size and a time. No names. The Privacy page lists them.
-INFERRED: the ten minutes, and that four minutes in flight is the right proof; not seen on the S24.
+**What the user is told.** On the page: "N large files need Back up now or Unrestricted battery use. Android stops a backup in the
+background after about ten minutes, and a file that takes longer starts again each time." (`BigFiles.line`, counted by `BackupStatus`
+from the pending files; shown only while the automatic backup is on and battery use is not Unrestricted, since otherwise every run takes
+them), and after a hold "The backup stopped going on by itself: its last turn in the background copied nothing. Tap Back up now."
+**And a notice of their own**: new photos are copied every night, so the backup as a whole is never "stale" (section 4) and that notice
+would never come for them. The twice-daily look counts the large files that wait (`BackupWatchState.bigSinceMs`, `BackupTruth.bigStale`,
+ignoring when anything else was copied) and after 24 hours posts, once a day, "N large files are waiting for Back up now" / "They are too
+big for a backup in the background. Open Back up photos and tap Back up now." A run that left files out does not take a notice down
+(`BackupAlerts.clearsNotice(..., leftOut)`), and it is not "nothing left" for the watch.
+
+Kept in `files/backup-watch.json`: library ids with a count and a time each (at most 500), a size and two times. No names. The Privacy
+page and PRIVACY.md list them. **The numbers are guesses** to be set after a night on the S24: 4 minutes, 2 cuts, 7 days, 256 MiB, 12
+hours, 6 hours. What a slow line teaches is still wrong for a week for files of 256 MiB and more: a 700 MB video cut twice on a slow
+evening waits for a press, or for seven days. INFERRED: the ten minutes; not seen on the S24.
 
 ## 4. Telling the truth when nobody is looking
 
@@ -238,7 +264,8 @@ Tests: `BackupAlertsTest`, `NotificationIdsTest`.
 | `PAUSED_NO_NETWORK` | WorkManager stops a run because the unmetered network went, with files left | "Backup paused: no Wi-Fi" / "It continues when the phone is on Wi-Fi or another unmetered network." |
 | `PAUSED_MEMORY` | the pacer defers or ends a run for memory | "Backup paused: the phone is short of memory" / "It continues on its own." |
 | `STALE` | files have waited more than a day and no run copied a file in that day | "N files have waited more than a day for backup" / "Open Back up photos to see why." No reason is guessed: the first row of the card (battery use) was named before, and it is not known to be the cause |
-| `AUTO_ON` | the first run the app starts by itself on a phone set up before this version (section 3), once ever | "Automatic backup is on" / "<app> now backs up to your bucket by itself while the phone charges on Wi-Fi. You can turn this off in Back up photos." |
+| `LARGE_WAITING` | large files have waited more than a day for a run with the foreground (section 3a), whatever else was copied | "N large files are waiting for Back up now" / "They are too big for a backup in the background. Open Back up photos and tap Back up now." |
+| `AUTO_ON` | the first run the app starts by itself on a phone set up before this version (section 3), once ever, under its own id 4131 | "Automatic backup is on" / "<app> now backs up to your bucket by itself while the phone charges on Wi-Fi. You can turn this off in Back up photos." |
 | `ERROR` | section 6, G6 | "Backup stopped by an error" / "It tries again on its own." |
 
 Not told: heat (it passes in minutes), unplugging (the user's own act), a Stop. The midnight pause of 30 Dec (`why=battery
@@ -319,12 +346,16 @@ only by a run that has the foreground: a press of "Back up now", or an automatic
 | Back up page, after an error | "The last backup was stopped by an error. Tap Back up now to try again." | 6 |
 | Notification, error | "Backup stopped by an error" / "It tries again on its own." and, after three in a row, "Open Back up photos to see what to do." | 6 |
 | Back up page, large files | "N large files need Back up now or Unrestricted battery use. Android stops a backup in the background after about ten minutes, and a file that takes longer starts again each time." (singular: "1 large file needs ...") | 3a |
-| Back up page, after a slice that copied nothing | "The backup stopped going on by itself: ten minutes in the background copied nothing. Tap Back up now." | 3a |
+| Back up page, after a slice that copied nothing | "The backup stopped going on by itself: its last turn in the background copied nothing. Tap Back up now." | 3a |
+| Back up page, after a Stop | "You stopped the backup, so it does not start by itself for a day. Tap Back up now, or turn the automatic backup off and on, to start it again." | 3 |
+| Notification, large files | "N large files are waiting for Back up now" (singular: "1 large file is waiting for Back up now") / "They are too big for a backup in the background. Open Back up photos and tap Back up now." | 3a |
+| Back up page, banner when no notice could say it | "Automatic backup is on: <app> backs up to your bucket by itself while the phone charges on Wi-Fi. The switch "Back up automatically while charging on Wi-Fi" below turns it off." Button: "OK" | 3 |
+| PRIVACY.md, the privacy policy, the site's privacy page, the Play declaration | the "When" passages now say that a backup to a bucket starts by itself while charging on an unmetered network, on from setup, with the switch's name | 3 |
 | Notification, once, older setups | "Automatic backup is on" / "<app> now backs up to your bucket by itself while the phone charges on Wi-Fi. You can turn this off in Back up photos." | 3 |
 | Setup, last step (both forms) | "When this is done, the backup starts by itself whenever the phone is charging on Wi-Fi, the first one too. A switch in Back up photos turns that off." | 3 |
 | Switch line, on (longer) | "... It waits while battery saver is on, and after the phone was restarted it waits until you open <app> once." | 3 |
 | Keep backups going, none | "None of the settings this app can read is holding backups back." | 5 |
-| Notification channel description (changed) | "When a backup is paused, has failed, or has photos waiting for more than a day. Silent." | 4 |
+| Notification channel description (changed) | "When a backup is paused, has failed, or has photos waiting for more than a day." (the channel is made quiet; the words do not promise it, since the user can change it) | 4 |
 | Privacy page, `backup-watch.json` (longer) | every field by name: the times it told you, started, was stopped, was cut short, since when files wait, the last copy, failures in a row, and for large files their library numbers, cuts and the size learnt. "Times, counts and numbers only" | 3a |
 | Notification, six-hour limit | "Backup paused by Android after 6 hours" / "It continues on its own." | 1 |
 
@@ -355,8 +386,10 @@ only by a run that has the foreground: a press of "Back up now", or an automatic
 4. **Two notes of `sealed-bucket/spec/FORMAT.md` were corrected** (automatic start, the dataSync limit): notes, not format.
 5. **A new restore is refused while automatic backup work is queued** until Stop is tapped (existing rule, now met more often).
 6. **Resumable uploads**: the four decisions at the end of `docs/RESUMABLE_UPLOAD.md`.
-7. **Large files wait for a press** (section 3a): two cuts, four minutes, a week for the learnt size, six hours for the hold. All four
-   numbers are guesses to be set after a night on the S24.
+7. **Large files wait for a press** (section 3a): one big file at a time in the background, two cuts, four minutes, a week, never
+   under 256 MiB, twelve hours for a smaller file, six hours for the hold. All are guesses to be set after a night on the S24.
+9. **The published privacy texts were changed** (PRIVACY.md, docs/play/PRIVACY-POLICY.md, site/privacy.html, the Play declaration in
+   docs/play/PERMISSIONS.md): they said a backup to a bucket runs only after a tap. The site page is live text: publish it with the release.
 8. **The one-time notice "Automatic backup is on"** for phones set up before this version, and the line on the setup's last step.
 
 ## 11. When "Back up selected" merges (notes for that merge, `BackupWorker.kt`)
@@ -389,6 +422,27 @@ to "not a selection" and nothing else has to be found.
     that ends on a reason of the bucket (key refused, full) holds the automatic backup like any run, since that reason is the bucket's.
     An all-failed selection holds only if the library has nothing else waiting (`pending <= failed`).
 
+**It is a port, not a switch.** `git merge-tree` of this branch and the selection's shows 14 hunks in `BackupWorker.kt`. The selection
+was written against the old worker (`Result.retry()`, `inputData`, `runAttemptCount`, `goForeground`); here the run lives in `BackupRun`
+behind `BackupHost`. Its code has to be carried into `BackupRun`/`BackupHost` by hand, and `wholePlan` then covers points 7 to 10 only.
+Five more things that would build and be wrong:
+
+11. **The HOLD path.** A background slice of a selection that copied nothing must not end in `host.retire()` and DONE: that breaks the
+    selection's rule of never leaving a set without work, and its `noProgressAtMs` would hold the library's automatic backup for 6 hours.
+    For a selection `SliceEnd.afterStop` must be called with `background = false` (or its HOLD mapped to its own continuation), and
+    `noProgressAtMs` written only when `wholePlan`.
+12. **The big-file rule must not touch a selection.** `BigFiles.forRun` would silently drop a large file the user chose by hand, and
+    the selection's own ending would then judge a file the engine never got. A selection takes every file it was given
+    (`background = false` for `forRun`, `leftOut = 0`), counts no cuts (`afterSlice` only when `wholePlan`) and sends big files at the
+    usual number at once.
+13. **Two counts of a library that does not answer**: the selection's (`libraryMisses`, `runAttemptCount`) and `RunGuard.libraryFailed`
+    in `BackupWatchState`. One must go: `RunGuard`'s, with the selection reading it, since `runAttemptCount` counts slices (G10).
+14. **Two `request()` versions.** The selection's has `anyNetwork` for a selection the user allowed on mobile data; this branch's has
+    `needsCharger` and the `photo-backup-automatic` tag. The merged one needs all of it, and `cancelAutomatic` must never cancel a
+    selection (it carries no such tag: keep it so).
+15. **A Stop pressed during a selection** writes `userStopAtMs` like any Stop (point 10). If the selection has a Stop of its own that
+    cancels only the selection, that one must not go through `BackupScheduler.stop`.
+
 Also for that merge: the selection's start must call `BackupStops.pressed` as "Back up now" does (a press ends a hold), a selection in
 the background must go through `BigFiles.forRun` like any run, and `host.keepsAsking` (true for the transfer job) is the second input of
 `whenBusy` beside the selection's own.
@@ -409,5 +463,13 @@ They catch a removed call; they do not prove the call does what it says. Listed 
 | `KeepGoingTest` | no battery-exemption request anywhere; the card's wiring | the list and words are called directly |
 | `ForegroundTypesTest` | which worker names which type | `ForegroundTypes.media` is called directly |
 | `BackupPageTextTest`, `BackupStatusTest`, `BackupAlertsTest` | the banners' wiring, `partial` on the overview, the channel's importance, the one-time notice's two call sites | the words and rules are called directly |
+
+Named one by one, the tests of this branch that read source and nothing else: `BigFilesTest.theRunTakesTheSameThreeSteps` (except its
+last lines, which call the run log), `CloudAutoLookTest.stopStartAndTheSystemsOwnStopAllGoThroughTheSameMemory` (the job's `onStopJob`
+and the worker's stop reason are covered by nothing else), `CloudAutoWorkTest`'s wiring tests, `BackupAlertsTest` (where the one-time
+notice is posted, `canShow`, the channel's importance, the notice id at the call site), `BackupJobsTest` (`keepsAsking`),
+`BackupSchedulerTest` (what Stop cancels), `RunGuardTest` (`whenBusy` at the call site, `wholePlan`), `BackupPageTextTest` (the
+banners), `PrivacyStoredTextTest` reads documents, which is its purpose. "A press ends the hold" is no longer one of them:
+`CloudAutoLookTest.aPressEndsTheHoldOfAStopAndAStartOfTheAppsOwnDoesNot` runs `BackupScheduler.noteStart` on a real file.
 
 None of the wiring was seen running on a phone (section 9).
