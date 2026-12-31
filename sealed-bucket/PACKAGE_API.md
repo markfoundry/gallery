@@ -1443,7 +1443,7 @@ designed from facts. It is not that design.
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/S3Client.kt` | `S3Client.halt` | fun | `fun halt(on: Boolean)` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/S3Client.kt` | `S3Client.cancel` | fun | `fun cancel()` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/S3Client.kt` | `S3Client.failedInARow` | val | `Int` |
-| `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/S3Client.kt` | `S3Client.Page` | class | `class Page(...)` |
+| `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/S3Client.kt` | `S3Client.Page` | class | `class Page @JvmOverloads constructor(...)` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/S3Client.kt` | `S3Client.Page()` | constructor | `Page(val objects: List<S3Object>, val next: String?, val unfinished: Boolean = false)` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/S3Client.kt` | `S3Client.Page.objects` | val | `List<S3Object>` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/S3Client.kt` | `S3Client.Page.next` | val | `String?` |

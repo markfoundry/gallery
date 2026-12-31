@@ -70,7 +70,7 @@ internal object UserDataSeal {
 internal data class UserDataHealth(
     /** Batches that do not open (another key, a changed byte), or whose length is not one the format makes. */
     val unreadable: Int = 0,
-    /** Objects listed as longer than [UserDataSeal.MAX_OBJECT]: never fetched. */
+    /** Objects listed as longer than [UserDataSeal.MAX_OBJECT] (never fetched), and, for a reader, a batch whose body went past that limit though it was listed shorter. */
     val tooLong: Int = 0,
     /** Objects under `u/` whose name is not 32 lower-case hex characters: left alone, never fetched. */
     val strays: Int = 0,
