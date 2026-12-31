@@ -43,6 +43,8 @@ data class CloudConfig(
     val chargingOnly: Boolean = true,
     /** At most how much the cloud library's saved copies take on this phone (1, 2, 5 or 10 GB); 0, or anything else: the default, 2 GB (`CachePolicy.capOrDefault`). */
     val savedCapBytes: Long = 0,
+    /** "Back up automatically while charging on Wi-Fi" (on by default, also for a bucket set up before the switch existed): [com.markfoundry.gallery.backup.BackupAutoRule.cloudStart]. */
+    val autoBackup: Boolean = true,
     /** "Skip files already backed up" (on by default): a file whose exact bytes the bucket holds is not uploaded again (sealed-bucket/spec/DEDUP.md). */
     val skipDuplicates: Boolean = true,
     /**
@@ -68,10 +70,10 @@ data class CloudConfig(
     fun withCodeConfirmedFor(place: String): CloudConfig = if (target == place) copy(codeConfirmed = true) else this
 
     /**
-     * This config, made by a setup, with the user's rules for this phone taken from [old]: "Only while charging", the saved copies' cap and "Skip files already backed up".
+     * This config, made by a setup, with the user's rules for this phone taken from [old]: "Only while charging", the saved copies' cap, "Skip files already backed up" and "Back up automatically".
      * [codeConfirmed] is not one of them: it is about the destination this config is for, so a new setup starts without it.
      */
-    fun withRulesOf(old: CloudConfig): CloudConfig = copy(chargingOnly = old.chargingOnly, savedCapBytes = old.savedCapBytes, skipDuplicates = old.skipDuplicates)
+    fun withRulesOf(old: CloudConfig): CloudConfig = copy(chargingOnly = old.chargingOnly, savedCapBytes = old.savedCapBytes, skipDuplicates = old.skipDuplicates, autoBackup = old.autoBackup)
 
     fun withConsent(on: Boolean): CloudConfig = if (on) copy(consentHost = host, consentBucket = bucket) else copy(consentHost = "", consentBucket = "")
 
@@ -87,6 +89,7 @@ data class CloudConfig(
         .put("chargingOnly", chargingOnly)
         .put("savedCapBytes", savedCapBytes)
         .put("skipDuplicates", skipDuplicates)
+        .put("autoBackup", autoBackup)
         .put("codeConfirmed", codeConfirmed)
         .toString()
 
@@ -106,6 +109,7 @@ data class CloudConfig(
                 chargingOnly = o.optBoolean("chargingOnly", true),
                 savedCapBytes = o.optLong("savedCapBytes", 0),
                 skipDuplicates = o.optBoolean("skipDuplicates", true),
+                autoBackup = o.optBoolean("autoBackup", true),
                 codeConfirmed = o.optBoolean("codeConfirmed", false),
             )
         }

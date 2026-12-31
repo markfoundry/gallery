@@ -1,6 +1,7 @@
 package com.markfoundry.gallery.ui.backup
 
 import com.markfoundry.gallery.AppInfo
+import com.markfoundry.gallery.SourceScan
 import com.markfoundry.gallery.backup.BackupWorkState
 import com.markfoundry.gallery.perf.Reason
 import com.markfoundry.gallery.perf.ScanCondition
@@ -82,7 +83,7 @@ class BackupPageTextTest {
     fun theCardUsesTheQueuedLineAndIsDrawnAgainFromBothTimes() {
         // The card is a composable: what it calls is read from the source (the lines themselves are pinned above).
         val entry = com.markfoundry.gallery.SourceScan.code(com.markfoundry.gallery.SourceScan.files().first { it.first == "ui/backup/BackupEntry.kt" }.second)
-        assertTrue(entry.contains("BackupPageText.cloudQueuedLine(retryAt, startsAt, nowMs, cloud.chargingOnly)"))
+        assertTrue(entry.contains("BackupPageText.cloudQueuedLine(retryAt, startsAt, nowMs, BackupScheduler.needsCharger(work.queuedAuto, cloud.chargingOnly))"))
         assertTrue(entry.contains("delay(BackupPageText.cloudQueuedRedrawMs(retryAt, startsAt, value) ?: break)"))
         assertTrue("it is drawn again when either time changes", entry.contains("produceState(System.currentTimeMillis(), retryAt, startsAt)"))
         assertFalse("never the network-and-charger line on its own for queued cloud work", entry.contains("BackupPageText.cloudQueued(cloud.chargingOnly)"))
@@ -141,6 +142,11 @@ class BackupPageTextTest {
     @Test
     fun aLibraryWithNothingToBackUpIsSaidSo() {
         assertEquals("Everything is backed up", BackupPageText.pending(0, us))
+        // With only some photos visible "everything" would be a lie: it speaks of what can be seen.
+        assertEquals("The photos ${AppInfo.NAME} can see are backed up", BackupPageText.pending(0, us, partial = true))
+        assertEquals("Not backed up yet: 3", BackupPageText.pending(3, us, partial = true))
+        assertTrue(BackupPageText.PARTIAL_ACCESS.contains("only some of your photos and videos, so only those are backed up"))
+        assertEquals("App settings", BackupPageText.PARTIAL_BUTTON)
         assertEquals("Not backed up yet: 1", BackupPageText.pending(1, us))
         assertEquals("Not backed up yet: 1,204", BackupPageText.pending(1_204, us))
     }
@@ -155,6 +161,19 @@ class BackupPageTextTest {
     fun thePlacesNoteNamesThePermissionAndTheEffect() {
         assertTrue(BackupPageText.PLACES_HIDDEN.contains("Photo locations"))
         assertTrue(BackupPageText.PLACES_HIDDEN.contains("copies would have no place"))
+        // A bucket gets the banner too, with what is true of it: a copy made without the place is not sent again later.
+        assertEquals(BackupPageText.PLACES_HIDDEN, BackupPageText.placesHidden(cloud = false))
+        val cloud = BackupPageText.placesHidden(cloud = true)
+        assertTrue(cloud.contains("Photo locations"))
+        assertTrue(cloud.contains("Copies made without it have no place, and they are not sent again when you allow it later."))
+        assertEquals("Allow", BackupPageText.PLACES_BUTTON)
+        val page = SourceScan.code(SourceScan.files().first { it.first == "ui/backup/BackupEntry.kt" }.second)
+        assertFalse("not for a drive alone", page.contains("if (tree != null && placesHidden)"))
+        assertTrue(page.contains("if (placesHidden) {"))
+        assertTrue(page.contains("text = BackupPageText.placesHidden(isCloud)"))
+        assertTrue("the button asks Android, and opens the app's settings when Android will not ask", page.contains("askPlaces.launch(Manifest.permission.ACCESS_MEDIA_LOCATION)"))
+        assertTrue(page.contains("if (overview?.partial == true) {"))
+        assertTrue(page.contains("BackupPageText.pending(overview.pending, partial = overview.partial)"))
     }
 
     @Test

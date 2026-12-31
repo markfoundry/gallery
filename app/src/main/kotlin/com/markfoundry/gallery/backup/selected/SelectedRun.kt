@@ -30,6 +30,12 @@ class SelectedRun private constructor(private val store: SelectedStore, private 
     private val recorded: MutableSet<Long> = ConcurrentHashMap.newKeySet()
     private val refusedForSize: MutableSet<Long> = ConcurrentHashMap.newKeySet()
 
+    /** Whether the work of [kind] ([SelectedWork.WIFI], [SelectedWork.MOBILE]) still has a file of this destination to take. */
+    fun waitsFor(kind: String): Boolean = store.set.value.pendingIds(target, mobileDataOnly = kind == SelectedWork.MOBILE).isNotEmpty()
+
+    /** The user stopped the set of this destination: work that Android runs again does nothing until "Back up" on the card releases it. */
+    fun stopped(): Boolean = target in store.set.value.held
+
     /** Nothing of the set waits for this run: it has nothing to do and must leave no trace (no ending, no notification). */
     fun isEmpty(): Boolean = store.set.value.pendingIds(target, mobileDataOnly).isEmpty()
 
@@ -57,6 +63,14 @@ class SelectedRun private constructor(private val store: SelectedStore, private 
         for (s in taken) given[s.key] = s
         Log.i(TAG, "sources: ${taken.size} selected files for this run, ${wanted.size - taken.size} settled without one")
         return taken
+    }
+
+    /**
+     * [left] of what [sources] returned are not handed to the engine by this run (too big for a run in the background): they are not judged
+     * by its ending and stay waiting in the set.
+     */
+    fun notGiven(left: Collection<BackupSource>) {
+        for (s in left) given.remove(s.key)
     }
 
     /** [inner] for the engine of this run: every row it writes for a file of the set takes that file out of the set, after the row is written. */

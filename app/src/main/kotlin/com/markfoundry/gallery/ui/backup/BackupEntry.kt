@@ -84,7 +84,11 @@ import com.markfoundry.gallery.backup.BackupScheduler
 import com.markfoundry.gallery.backup.BackupStatus
 import com.markfoundry.gallery.backup.BackupStores
 import com.markfoundry.sealedbucket.backup.BackupTargetIds
+import com.markfoundry.gallery.backup.BackupTruth
+import com.markfoundry.gallery.backup.BackupWatch
+import com.markfoundry.gallery.backup.BackupWatchState
 import com.markfoundry.gallery.backup.BackupWorkState
+import com.markfoundry.gallery.backup.CloudAuto
 import com.markfoundry.gallery.backup.SafBackupTarget
 import com.markfoundry.gallery.backup.selected.SelectedBackups
 import com.markfoundry.gallery.backup.selected.SelectedSet
@@ -309,8 +313,18 @@ private fun BackupPage(
         value = if (list == null) value else withContext(Dispatchers.IO) { BackupStatus.read(context, config, list, checkDrive = true) ?: value }
     }
 
-    val placesHidden = remember(reload) {
+    // "Keep backups going": what on this phone holds a backup back, read each time the page comes to the front. Only a bucket's backup runs unattended.
+    val keepGoing by produceState<KeepGoing.Phone?>(null, isCloud, reload) { value = if (isCloud) withContext(Dispatchers.IO) { KeepGoingPhone.read(context) } else null }
+    val watch = rememberOpenedStore(BackupWatch::store).valueOr(BackupWatchState())
+    // Counted up when Android answers the permission request, so the banner goes as soon as it is allowed.
+    var placesAsked by remember { mutableIntStateOf(0) }
+    val placesHidden = remember(reload, placesAsked) {
         ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_MEDIA_LOCATION) != PackageManager.PERMISSION_GRANTED
+    }
+    // Android asks once or twice and then answers "no" without a dialog: the app's settings are the way then.
+    val askPlaces = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        placesAsked++
+        if (!granted) KeepGoingPhone.openAppSettings(context)
     }
     val pick = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
         if (uri == null) return@rememberLauncherForActivityResult
@@ -376,10 +390,10 @@ private fun BackupPage(
                             haptics.perform(HapticFeedbackType.Confirm)
                             start()
                         },
-                        onStop = { BackupScheduler.stop(context) },
+                        onStop = { BackupScheduler.stopOffMain(context) },
                     )
                 }
-                val selectedCard = targetId?.let { SelectedText.card(selected, it, running = work.selectedRunning, queued = work.active && !work.selectedRunning) }
+                val selectedCard = targetId?.let { SelectedText.card(selected, it, running = work.selectedRunning, queued = work.active && !work.selectedRunning, parked = watch.selectedParked.isNotEmpty()) }
                 if (selectedCard != null) {
                     item(key = "selected") {
                         val failed = selectedCard.action == SelectedText.RETRY
@@ -424,6 +438,25 @@ private fun BackupPage(
                         }
                     }
                 }
+                // What the count alone does not say: files that have waited more than a day, and Android's daily limit.
+                val truth = if (isCloud) BackupTruth.lines(watch, overview?.pending ?: 0, work.running, System.currentTimeMillis(), bigWaiting = overview?.bigWaiting ?: 0, autoOn = cloud.autoBackup, unrestricted = keepGoing?.unrestricted == true) else emptyList()
+                // A phone that had its bucket before the app backed up by itself, and could not be told by a notice: said here once, until dismissed.
+                if (isCloud && BackupTruth.showsAutoOn(watch, cloud.autoBackup)) {
+                    item(key = "auto-on") {
+                        Banner(
+                            text = CloudText.AUTO_ON_BANNER,
+                            icon = Icons.Outlined.Info,
+                            tone = BannerTone.INFO,
+                            actions = listOf(BannerAction(CloudText.AUTO_ON_OK) { BackupScheduler.automaticSeen(context) }),
+                            modifier = Modifier.padding(top = Spacing.s),
+                        )
+                    }
+                }
+                if (truth.isNotEmpty()) {
+                    item(key = "truth") {
+                        Banner(text = truth.joinToString("\n"), icon = Icons.Outlined.Info, tone = BannerTone.NEUTRAL, modifier = Modifier.padding(top = Spacing.s))
+                    }
+                }
                 // A bucket whose recovery code was not checked yet: the code is the only way to its photos on a new phone.
                 if (CodeAccess.reminderShown(isCloud, keyRead, cloudState != null, cloud)) {
                     item(key = "code-reminder") {
@@ -451,12 +484,26 @@ private fun BackupPage(
                         )
                     }
                 }
-                if (tree != null && placesHidden) {
+                // Only some photos can be seen: the count above is of those alone, and the page must not read as a complete backup.
+                if (overview?.partial == true) {
+                    item(key = "partial") {
+                        Banner(
+                            text = BackupPageText.PARTIAL_ACCESS,
+                            icon = Icons.Outlined.Info,
+                            tone = BannerTone.WARNING,
+                            actions = listOf(BannerAction(BackupPageText.PARTIAL_BUTTON) { KeepGoingPhone.openAppSettings(context) }),
+                            modifier = Modifier.padding(top = Spacing.s),
+                        )
+                    }
+                }
+                // For a drive and for a bucket: without the permission Android blanks the place inside every copy.
+                if (placesHidden) {
                     item(key = "places") {
                         Banner(
-                            text = BackupPageText.PLACES_HIDDEN,
+                            text = BackupPageText.placesHidden(isCloud),
                             icon = Icons.Outlined.Info,
                             tone = BannerTone.NEUTRAL,
+                            actions = listOf(BannerAction(BackupPageText.PLACES_BUTTON) { askPlaces.launch(Manifest.permission.ACCESS_MEDIA_LOCATION) }),
                             modifier = Modifier.padding(top = Spacing.s),
                         )
                     }
@@ -474,6 +521,7 @@ private fun BackupPage(
                         )
                     }
                 }
+                keepGoing?.let { phone -> keepGoingItems(phone) { KeepGoingPhone.open(context, it) } }
                 item(key = "where") { GroupLabel("Where", Modifier.padding(top = Spacing.sm)) }
                 if (isCloud) {
                     // The bucket is the destination: its name, its library, the switch that allows sending, the charger rule, skipping duplicates, the code and forgetting it.
@@ -542,10 +590,27 @@ private fun BackupPage(
                             RowContent(title = CloudText.CHARGING_TITLE, supporting = CloudText.CHARGING_SUMMARY) { SettingSwitch(cloud.chargingOnly, enabled = true, onChange = null) }
                         }
                     }
+                    item(key = "cloud-auto") {
+                        RowSurface(
+                            segmentShape(3 + below, cloudRows),
+                            onClick = {
+                                val on = !cloud.autoBackup
+                                cloudState?.update { it.copy(autoBackup = on) }
+                                // The automatic backup's own work comes or goes with the switch, and a run it started that only waits goes with it.
+                                CloudAuto.ensure(context)
+                                // Off means off now: a run the app started by itself is stopped too, not left to go on for hours.
+                                if (!on) BackupScheduler.cancelAutomatic(context) else BackupScheduler.automaticTurnedOn(context)
+                            },
+                            role = Role.Switch,
+                            semantics = { toggleableState = ToggleableState(cloud.autoBackup) },
+                        ) {
+                            RowContent(title = CloudText.AUTO_TITLE, supporting = CloudText.autoSummary(cloud.autoBackup)) { SettingSwitch(cloud.autoBackup, enabled = true, onChange = null) }
+                        }
+                    }
                     item(key = "cloud-duplicates") {
                         // Read by the next run: one that is going keeps what it started with.
                         RowSurface(
-                            segmentShape(3 + below, cloudRows),
+                            segmentShape(4 + below, cloudRows),
                             onClick = { cloudState?.update { it.copy(skipDuplicates = !it.skipDuplicates) } },
                             role = Role.Switch,
                             semantics = { toggleableState = ToggleableState(cloud.skipDuplicates) },
@@ -557,7 +622,7 @@ private fun BackupPage(
                         NavRow(
                             title = CloudText.SHOW_CODE_ROW,
                             summary = CloudText.SHOW_CODE_SUMMARY,
-                            shape = segmentShape(4 + below, cloudRows),
+                            shape = segmentShape(5 + below, cloudRows),
                             onClick = { askForCode(CodeAccess.Ask.SHOW) },
                             icon = Icons.Outlined.Key,
                         )
@@ -566,7 +631,7 @@ private fun BackupPage(
                         NavRow(
                             title = CloudText.FORGET_TITLE,
                             summary = CloudText.FORGET_SUMMARY,
-                            shape = segmentShape(5 + below, cloudRows),
+                            shape = segmentShape(6 + below, cloudRows),
                             onClick = {
                                 scope.launch {
                                     forgetLinks = ShareLinksText.stopUsingLine(withContext(Dispatchers.IO) { ShareStores.liveLinks(context) })
@@ -804,6 +869,8 @@ private fun BackupPage(
                                 return@launch
                             }
                             cloudState?.update { CloudConfig() }
+                            // No bucket any more: the automatic backup's own work goes too.
+                            CloudAuto.ensure(context)
                         }
                         configState?.update { it.withoutDestination() }
                         withContext(Dispatchers.IO) { BackupScheduler.cancelRetries(context) }
@@ -820,7 +887,7 @@ private fun BackupPage(
     }
 }
 
-private const val CLOUD_ROWS = 7
+private const val CLOUD_ROWS = 8
 
 /** The Cloud library's rows under the Destination when it is shown: the library, its Saved copies and Share links. */
 private const val LIBRARY_ROWS = 3
@@ -904,7 +971,7 @@ private fun StatusCard(
                     // A cloud run that could not reach the bucket waits out a short delay of its own: it says so, and "Back up now" tries at once.
                     val retryLine = if (config.isCloud && work.queued) BackupPageText.cloudRetry(retryAt, nowMs) else null
                     Text(
-                        if (config.isCloud && work.queued) BackupPageText.cloudQueuedLine(retryAt, startsAt, nowMs, cloud.chargingOnly) else BackupPageText.progress(work),
+                        if (config.isCloud && work.queued) BackupPageText.cloudQueuedLine(retryAt, startsAt, nowMs, BackupScheduler.needsCharger(work.queuedAuto, cloud.chargingOnly)) else BackupPageText.progress(work),
                         style = MaterialTheme.typography.bodyMedium,
                     )
                     // "Paused: phone is warm", "Slowed: low memory" (perf/ScanBudget): why a run that has begun or is queued is not moving.
@@ -930,7 +997,7 @@ private fun StatusCard(
                         when {
                             overview == null -> "Counting"
                             held -> BackupMessages.VAULT_FIRST
-                            else -> BackupPageText.pending(overview.pending)
+                            else -> BackupPageText.pending(overview.pending, partial = overview.partial)
                         },
                         style = MaterialTheme.typography.titleMedium,
                     )

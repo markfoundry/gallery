@@ -3,6 +3,9 @@ package com.markfoundry.gallery.backup.selected
 import androidx.work.NetworkType
 import com.markfoundry.gallery.SourceScan
 import com.markfoundry.gallery.backup.BackupScheduler
+import com.markfoundry.gallery.backup.BigFiles
+import com.markfoundry.gallery.backup.RunGuard
+import com.markfoundry.gallery.backup.RunNext
 import com.markfoundry.gallery.ui.privacy.CoveredPage
 import com.markfoundry.gallery.ui.privacy.PageAction
 import org.junit.Assert.assertEquals
@@ -19,8 +22,8 @@ class SelectedWiringTest {
     private fun code(path: String) = SourceScan.code(SourceScan.files().first { it.first == path }.second)
 
     private val worker by lazy { code("backup/BackupWorker.kt") }
-    private val doWork by lazy { worker.substringAfter("override suspend fun doWork()").substringBefore("private suspend fun runBackup()") }
-    private val runBackup by lazy { worker.substringAfter("private suspend fun runBackup()").substringBefore("private fun cancelledByUser()") }
+    private val doWork by lazy { worker.substringAfter("suspend fun guarded(): RunNext {").substringBefore("private suspend fun runBackup()") }
+    private val runBackup by lazy { worker.substringAfter("private suspend fun runBackup()").substringBefore("internal object SliceEnd") }
     private val scheduler by lazy { worker.substringAfter("object BackupScheduler") }
 
     @Test
@@ -50,15 +53,18 @@ class SelectedWiringTest {
     @Test
     fun aSelectionThatFindsARunGoingWaitsItsTurnAndIsNotDropped() {
         val busy = doWork.substringAfter("if (!BackupRunning.global.tryEnter())").substringBefore("try {")
-        assertTrue("what it answers is SelectedWork's, tested in SelectedQueueTest", busy.contains("return@withContext SelectedWork.whenARunIsGoing(inputData)"))
-        assertFalse(busy.contains("Result.success()"))
+        assertTrue("the rule is RunGuard's: a run with files of its own is always run again", busy.contains("return RunGuard.whenBusy(restoreActive = RestoreScheduler.active(app), ownFiles = host.keepsAsking || host.selected != null, behindSelection = host.selected == null && BackupScheduler.selectionRunning(app))"))
+        assertEquals(RunNext.AGAIN, RunGuard.whenBusy(restoreActive = false, ownFiles = true))
+        assertTrue("and the worker answers that with a retry", worker.contains("RunNext.AGAIN -> Result.retry()"))
+        assertTrue("the work says which kind it is", worker.contains("override val selected: String? get() = inputData.getString(SelectedWork.KEY)"))
+        assertFalse(busy.contains("RunNext.DONE"))
         assertTrue("one run at a time, for a selection too: it enters the same latch", doWork.contains("BackupRunning.global.tryEnter()"))
     }
 
     @Test
     fun theWorkerRunsTheSetThroughTheSameEngineTargetAndLedgerAsEveryRun() {
-        assertTrue(runBackup.contains("val picked = SelectedWork.runFor(app, inputData, cloud ?: BackupTargetIds.saf(tree!!), bucket = cloud != null)"))
-        assertTrue("work with nothing waiting leaves no trace", runBackup.contains("if (picked != null && picked.isEmpty()) return Result.success()"))
+        assertTrue(runBackup.contains("val picked = SelectedWork.runFor(app, host.selected, cloud ?: BackupTargetIds.saf(tree!!), bucket = cloud != null)"))
+        assertTrue("work with nothing waiting leaves no trace", runBackup.substringAfter("if (picked != null && (picked.isEmpty() || picked.stopped())) {").substringBefore("val wholePlan").contains("return RunNext.DONE"))
         assertTrue(
             "the set's files in place of the folders', and the Vault hold for both",
             runBackup.contains("(if (picked != null) SelectedWork.sources(picked, config, items, vaultDir, BackupStores.ledger(app)) else BackupPreflight.sources(config, items, vaultDir)) ?: run {"),
@@ -71,7 +77,9 @@ class SelectedWiringTest {
 
     @Test
     fun aSelectionsRetryIsWorkForTheSelectionAgainNeverARunOverTheFolders() {
-        assertTrue(runBackup.contains("if (picked != null) BackupScheduler.retrySelectedIn(app, inputData, minutes, targetId, cancelsAtStart) else"))
+        assertTrue(runBackup.contains("if (kind != null) BackupScheduler.retrySelectedIn(app, kind, minutes, targetId, cancelsAtStart) else"))
+        // A slice Android ended for its time: the selection's own work is run again, no fresh request (that one is a run over the folders).
+        assertTrue(runBackup.contains("if (wholePlan && BackupScheduler.continueSoon(app, auto, forTarget = targetId, cancelsSeen = cancelsAtStart)) {"))
         val retry = scheduler.substringAfter("internal fun retrySelectedIn(").substringBefore("\n    }\n")
         assertTrue(retry.contains("retryGate.enqueue(cancelsSeen, forTarget"))
         assertTrue(retry.contains("selectedRetry(kind), ExistingWorkPolicy.REPLACE") && retry.contains("selected = kind"))
@@ -84,6 +92,8 @@ class SelectedWiringTest {
         val stop = scheduler.substringAfter("    fun stop(context: Context) {").substringBefore("\n    }\n")
         assertTrue("the page's and the notification's Stop both go through here", stop.contains("cancelAllWorkByTag(TAG)") && stop.contains("SelectedBackups.stopped(context.applicationContext)"))
         assertFalse("the stop is written down before Stop returns, not some time after", stop.contains("launch"))
+        // Stopped in Android's own list of running apps: the set is marked as by the page's Stop.
+        assertTrue(runBackup.substringAfter("if (BackupStops.isUsers(stoppedBy)) {").substringBefore("}").contains("if (picked != null) SelectedBackups.stopped(app) else BackupStops.user(watch, System.currentTimeMillis())"))
         val facade = code("backup/selected/SelectedBackups.kt")
         val opened = facade.substringAfter("fun onAppOpened(context: Context) {").substringBefore("\n    }\n")
         assertTrue("the rule is SelectedQueue's, tested in SelectedQueueTest", opened.contains("queue(app).onAppOpened(target, BackupScheduler.anyActive(workStates(app, BackupScheduler.TAG_SELECTED)))"))
@@ -97,26 +107,35 @@ class SelectedWiringTest {
     @Test
     fun aSelectionsEndingLeavesTheFoldersWaitingRetryAlone() {
         val ended = runBackup.substringAfter("fun ended(").substringBefore("fun nothing(")
-        assertTrue(ended.contains("if (picked == null) BackupScheduler.dropWaitingRetry(app)"))
+        assertTrue(ended.contains("if (wholePlan) BackupScheduler.dropWaitingRetry(app)"))
         assertEquals("and it is dropped nowhere else in a run", 1, Regex("dropWaitingRetry\\(").findAll(runBackup).count())
         assertTrue("the set is known before the first ending can be written", runBackup.indexOf("val picked = SelectedWork.runFor(") < runBackup.indexOf("fun ended("))
     }
 
     @Test
-    fun aSelectionCountsItsOwnFailedReadsOfTheLibraryNotItsWaitsBehindARun() {
+    fun aSelectionsRunTellsTheLibrarysWatchNothingAndTheLargeFileRuleLeavesItAlone() {
+        // One value says which kind of run it is (docs/BACKUP_UNATTENDED.md section 11).
+        assertTrue(runBackup.contains("val wholePlan = picked == null"))
+        // The library's failed reads are counted in one place for both kinds, by the run itself (RunGuardTest): not by the work's attempt
+        // count, which for a selection also grows with every wait behind a run.
         val read = runBackup.substringAfter("if (items == null) {").substringBefore("val vaultDir")
-        assertTrue(read.contains("val again = if (picked != null) SelectedWork.libraryMisses.tryAgain(MAX_LIBRARY_TRIES) else runAttemptCount < MAX_LIBRARY_TRIES"))
-        assertTrue(read.contains("if (again) {"))
-        assertTrue("a good read starts the count again", read.contains("if (picked != null) SelectedWork.libraryMisses.read()"))
+        assertTrue(read.contains("RunGuard.libraryFailed(s)"))
+        assertFalse(runBackup.contains("runAttemptCount") || runBackup.contains("host.attempt"))
+        // The large-file rule and a selection: SelectedParkTest. Its run counts cuts as every run does, and never writes the library's hold.
+        assertTrue(runBackup.contains("val taken = BigFiles.forRun(sources, watch.flow.value, background, System.currentTimeMillis())"))
+        assertTrue(runBackup.contains("if (leftOut > 0) picked.notGiven(sources - taken.toSet())"))
+        // The daily limit's line and notice are the library's.
+        assertTrue(runBackup.contains("if (wholePlan && BackupWhy.isForegroundLimit(stoppedBy)) BackupLimits.reached(app, result.remaining)"))
     }
 
     @Test
     fun changedRulesStartEachKindOfWorkAgainOnlyIfItWasActive() {
         val reapply = scheduler.substringAfter("fun reapplyRules(").substringBefore("internal class ReapplyStarts")
-        assertTrue(reapply.contains("val again = reapplyStarts(plan, infos.filterNot { TAG_SELECTED in it.tags }.map { it.state }, infos.filter { TAG_SELECTED in it.tags }.map { it.state })"))
+        assertTrue(reapply.contains("val again = reapplyStarts(plan, infos.filterNot { TAG_SELECTED in it.tags }.map { it.state } + listOfNotNull(job), infos.filter { TAG_SELECTED in it.tags }.map { it.state })"))
         assertTrue("read before anything is cancelled", reapply.indexOf("val again = reapplyStarts(") < reapply.indexOf("stopAndWait(app)"))
         val after = reapply.substringAfter("if (!startsAfterReapply(")
-        assertTrue(after.contains("if (again.folders) start(app, forTarget = target)"))
+        assertTrue(after.substringAfter("if (again.folders) {").substringBefore("SelectedBackups.afterRulesChanged").contains("start(app, auto = auto, forTarget = target)"))
+        assertTrue("a selection's work is never put back as an automatic run", after.contains("&& TAG_SELECTED !in it.tags }.map { TAG_AUTO in it.tags }"))
         assertTrue(after.contains("SelectedBackups.afterRulesChanged(app, target, again.selection)"))
         assertEquals("no start of a run over the folders that is not asked for", 1, Regex("[^a-zA-Z]start\\(app").findAll(reapply).count())
     }
@@ -171,7 +190,7 @@ class SelectedWiringTest {
         val bar = code("ui/components/SelectionBar.kt")
         assertTrue(bar.contains("MenuAction(SelectedText.MENU, Icons.Outlined.Backup)") && bar.contains("backUp(selection.selected(items))"))
         val page = code("ui/backup/BackupEntry.kt")
-        assertTrue(page.contains("SelectedText.card(selected, it, running = work.selectedRunning, queued = work.active && !work.selectedRunning)"))
+        assertTrue(page.contains("SelectedText.card(selected, it, running = work.selectedRunning, queued = work.active && !work.selectedRunning, parked = watch.selectedParked.isNotEmpty())"))
         assertTrue(page.contains("if (failed) SelectedBackups.retry(context) else SelectedBackups.resume(context)"))
         assertTrue(page.contains("BannerAction(SelectedText.FORGET) { scope.launch(Dispatchers.IO) { SelectedBackups.forget(context) } }"))
         val host = code("ui/backup/BackUpSelected.kt")

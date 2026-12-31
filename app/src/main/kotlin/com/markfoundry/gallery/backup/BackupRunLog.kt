@@ -83,7 +83,33 @@ internal class BackupRunLog(
         log("heartbeat: done=$done/$total mb=${mb(bytesDone)}/${mb(totalBytes)} avg=${rate(rate)} inflight=$inFlight small=$smallCopied big=$bigCopied")
     }
 
+    private class Stopped(val id: Long, val sizeBytes: Long, val seconds: Long, val atMs: Long)
+
+    private val stopped = java.util.concurrent.CopyOnWriteArrayList<Stopped>()
+
+    /** When a file that was not stopped last ended (copied, failed, there already): until then the line was shared with it. */
+    private val lastOtherEndMs = java.util.concurrent.atomic.AtomicLong(Long.MIN_VALUE)
+
+    /**
+     * The files the run was stopped in: what [BigFiles] counts after a slice. Each with the seconds it was in flight and, of those, the
+     * seconds up to the stop in which **no other upload was in flight**: counted from the end of the last file that ended before it, and
+     * none at all when another file was stopped with it (that one was in flight to the end). Filled from the upload threads.
+     */
+    val cut: List<BigFiles.Cut>
+        get() = stopped.map { c ->
+            val beside = stopped.filter { it !== c }.maxOfOrNull { it.atMs } ?: Long.MIN_VALUE
+            val shared = maxOf(lastOtherEndMs.get(), beside)
+            val alone = if (shared == Long.MIN_VALUE) c.seconds else ((c.atMs - shared) / 1000).coerceIn(0, c.seconds)
+            BigFiles.Cut(c.id, c.sizeBytes, c.seconds, alone)
+        }
+
+    /** The ids the run copied. */
+    val copiedIds: MutableSet<Long> = java.util.concurrent.ConcurrentHashMap.newKeySet()
+
     fun fileEnded(id: Long, sizeBytes: Long, seconds: Long, outcome: String) {
+        val now = clock()
+        if (outcome == BackupRunNotes.FILE_STOPPED) stopped += Stopped(id, sizeBytes, seconds, now) else lastOtherEndMs.accumulateAndGet(now, ::maxOf)
+        if (outcome == BackupRunNotes.FILE_COPIED) copiedIds += id
         val small = sizeBytes < UploadSlots.SMALL_BELOW
         val ok = outcome == BackupRunNotes.FILE_COPIED || outcome == BackupRunNotes.FILE_ALREADY
         if (ok) if (small) smallCopied++ else bigCopied++

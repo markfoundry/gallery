@@ -116,7 +116,7 @@ class FreeUpGuardsTest {
         val worker = source("freeup/FreeUpWorker.kt")
         val infos = Regex("""(?<![\w.])ForegroundInfo\(""").findAll(worker).map { SourceScan.args(worker, it.range.last) }.toList()
         assertEquals(1, infos.size)
-        assertEquals(listOf("FreeUpNotices.NOTIFICATION_ID", "notification", "ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC"), infos.single())
+        assertEquals(listOf("FreeUpNotices.NOTIFICATION_ID", "notification", "ForegroundTypes.TRANSFER"), infos.single())
         assertTrue(worker.contains(".addAction(0, FreeUpNotices.STOP, stop)"))
         // The texts shown are the counts-only notice's, never a record's fields.
         val shown = SourceScan.calls(worker, ".setContentText").map { it.second.single() }

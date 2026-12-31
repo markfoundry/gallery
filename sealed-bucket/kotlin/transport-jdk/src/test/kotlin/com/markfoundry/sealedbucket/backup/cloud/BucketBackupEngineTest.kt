@@ -506,6 +506,23 @@ class BucketBackupEngineTest {
     }
 
     @Test
+    fun aFileWhoseOpenThrowsOddlyIsOneFailedFileAndTheOthersAreUploaded() {
+        // A media provider can answer an open with an exception that is no IOException: once for the hash, once for the upload.
+        val sources = (1L..5L).map { phone.add(it, size = 2000 + it.toInt()) }
+        val odd = SourceReader { s -> if (s.mediaId == 1L) throw IllegalStateException("odd") else phone.open(s) }
+        val r = engine(rig.target(), odd).run(sources)
+        assertEquals(BackupEnd.Complete, r.end)
+        assertEquals(1, r.failed)
+        assertEquals("the files behind it are uploaded", 4, r.copied)
+        assertEquals(4, rig.indexEntries().size)
+        // The next run tries it again, and with a provider that answers it is uploaded.
+        val again = engine(rig.target()).run(sources)
+        assertEquals(1, again.copied)
+        assertEquals(0, again.failed)
+        assertEquals(5, rig.indexEntries().size)
+    }
+
+    @Test
     fun aThumbnailThatCannotBeMadeNeverFailsThePhotoAndTheEntrySaysSo() {
         val a = phone.add(1)
         val b = phone.add(2)

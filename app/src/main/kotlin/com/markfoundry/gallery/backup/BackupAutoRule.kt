@@ -2,6 +2,7 @@ package com.markfoundry.gallery.backup
 
 import com.markfoundry.sealedbucket.backup.BackupEnd
 import com.markfoundry.sealedbucket.backup.BackupFinish
+import com.markfoundry.sealedbucket.backup.cloud.CloudWhy
 import com.markfoundry.sealedbucket.domain.BackupSpace
 
 /**
@@ -52,7 +53,7 @@ object BackupAutoRule {
             // Nothing copied and only failures: new files are the only reason to try again.
             BackupEnd.Complete -> !(r.copied == 0 && r.failed > 0 && pending <= r.failed)
             BackupEnd.Unavailable, BackupEnd.Held -> true
-            // A cloud destination is never started by opening the app (it waits for an unmetered network and the charger, as work does).
+            // A cloud destination is never started by opening the app: it has a rule of its own ([cloudStart]: the charger and an unmetered network).
             is BackupEnd.Cloud -> false
         }
     }
@@ -67,5 +68,86 @@ object BackupAutoRule {
         if (freeNow <= before) return false
         val refused = last.result.end as? BackupEnd.Refused ?: return true
         return freeNow >= refused.needed + BackupSpace.RESERVE_BYTES
+    }
+
+    // ------------------------------------------------------------------------------------------------ the cloud's own rule
+
+    /** The phone as the automatic cloud backup needs it. */
+    data class CloudPhone(val charging: Boolean, val unmetered: Boolean, val batterySaver: Boolean, val memoryShort: Boolean)
+
+    /** Why the automatic cloud backup does not start now. Each is one word in the log. */
+    enum class CloudNo {
+        OFF, NOT_SET_UP, NOT_ALLOWED, NO_PHOTO_ACCESS, VAULT_HOLD, ACTIVE, RESTORING, NOT_CHARGING, METERED, BATTERY_SAVER, MEMORY, NOTHING_NEW, TOO_SOON,
+
+        /** The last run ended in a way that would only repeat (the user stopped it, the key was refused, the bucket or the phone is full): tried again a day after. */
+        WAITS,
+    }
+
+    /** A run that ended in a way that needs the user, or that the user stopped, is not started again by itself for this long. "Back up now" is always there. */
+    const val CLOUD_HOLD_MS = 24 * 60 * 60_000L
+
+    /**
+     * "Back up automatically while charging on Wi-Fi": null when the app starts a cloud backup by itself now, else why not. The order is the order of
+     * cost: the switch and the setup, then the phone's state (nothing is read for a phone on battery or on mobile data), then what a look at the library
+     * and the ledger found ([pending]: files that can still succeed), then the gap that keeps new photos from starting run after run ([lastStartMs], 0 for
+     * never), then how the last run ended ([last]).
+     *
+     * [active]: any backup work or transfer job is queued or running, a press included: an automatic start never doubles a run. [restoring]: a restore
+     * from the bucket goes. [held]: a Vault import is unfinished. Battery saver, a phone short of memory and heat also pause a run that has begun
+     * ([BackupPass]); they are asked here so that none is started only to be deferred.
+     */
+    fun cloudStart(
+        on: Boolean,
+        setUp: Boolean,
+        allowed: Boolean,
+        canRead: Boolean,
+        phone: CloudPhone,
+        pending: Int,
+        active: Boolean,
+        restoring: Boolean,
+        held: Boolean,
+        last: BackupFinish?,
+        lastStartMs: Long,
+        nowMs: Long,
+        userStopMs: Long = 0,
+        noProgressMs: Long = 0,
+    ): CloudNo? = when {
+        !on -> CloudNo.OFF
+        !setUp -> CloudNo.NOT_SET_UP
+        !allowed -> CloudNo.NOT_ALLOWED
+        !canRead -> CloudNo.NO_PHOTO_ACCESS
+        !phone.charging -> CloudNo.NOT_CHARGING
+        !phone.unmetered -> CloudNo.METERED
+        phone.batterySaver -> CloudNo.BATTERY_SAVER
+        phone.memoryShort -> CloudNo.MEMORY
+        // The user's Stop, remembered when it was pressed ([BackupStops.user]): also one on work that only waited, which saves no ending.
+        BackupStops.holds(userStopMs, CLOUD_HOLD_MS, nowMs) -> CloudNo.WAITS
+        // The last slice in the background copied nothing before Android ended it: another one now would send the same bytes again.
+        BackupStops.holds(noProgressMs, NO_PROGRESS_HOLD_MS, nowMs) -> CloudNo.WAITS
+        active -> CloudNo.ACTIVE
+        restoring -> CloudNo.RESTORING
+        held -> CloudNo.VAULT_HOLD
+        pending <= 0 -> CloudNo.NOTHING_NEW
+        lastStartMs > 0 && nowMs >= lastStartMs && nowMs - lastStartMs < MIN_GAP_MS -> CloudNo.TOO_SOON
+        last != null && cloudHolds(last, pending, nowMs) -> CloudNo.WAITS
+        else -> null
+    }
+
+    /** After a slice in the background that copied nothing, the automatic backup is not started again for this long. */
+    const val NO_PROGRESS_HOLD_MS = 6 * 60 * 60_000L
+
+    /** Whether [last] is an ending that would only repeat, less than [CLOUD_HOLD_MS] ago. A clock that went back holds nothing. */
+    internal fun cloudHolds(last: BackupFinish, pending: Int, nowMs: Long): Boolean {
+        if (nowMs < last.atMs || nowMs - last.atMs >= CLOUD_HOLD_MS) return false
+        val r = last.result
+        return when (val end = r.end) {
+            // A Stop is not read from the ending: it has its own time ([userStopMs] above), and an ending is also saved by a run for a few chosen files.
+            BackupEnd.PhoneFull -> true
+            // Nothing copied and only failures, with nothing new since: the same files would fail again.
+            BackupEnd.Complete -> r.copied == 0 && r.failed > 0 && pending <= r.failed
+            // The connection and the clock pass by themselves; every other reason needs the user (the key, the consent, the room in the bucket).
+            is BackupEnd.Cloud -> end.why != CloudWhy.NO_CONNECTION && end.why != CloudWhy.CLOCK
+            else -> false
+        }
     }
 }

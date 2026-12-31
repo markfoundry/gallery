@@ -24,14 +24,6 @@ class SelectedQueueTest {
         assertTrue(store.add(SelectedRequest(id, target, ids.size, 0, mobileData, clock), ids.map(::item)))
 
     @Test
-    fun aSelectionThatFindsARunGoingIsTriedAgainAndFoldersWorkHasNothingToDo() {
-        assertEquals(ListenableWorker.Result.retry(), SelectedWork.whenARunIsGoing(workDataOf(SelectedWork.KEY to SelectedWork.WIFI)))
-        assertEquals(ListenableWorker.Result.retry(), SelectedWork.whenARunIsGoing(workDataOf(SelectedWork.KEY to SelectedWork.MOBILE, "auto" to false)))
-        assertEquals("as before for a run over the folders", ListenableWorker.Result.success(), SelectedWork.whenARunIsGoing(workDataOf("auto" to true)))
-        assertEquals(ListenableWorker.Result.success(), SelectedWork.whenARunIsGoing(workDataOf()))
-    }
-
-    @Test
     fun workIsQueuedPerKindOfNetworkAndOnlyForWhatWaits() {
         queue.queue(bucket)
         assertTrue("nothing waits: nothing is queued", started.isEmpty())
@@ -147,18 +139,6 @@ class SelectedQueueTest {
         }
         BackupScheduler.reapplyStarts(ReapplyPlan.NOTHING, folders = running, selection = waiting).let { assertFalse(it.folders || it.selection) }
     }
-
-    @Test
-    fun aFailedReadOfTheLibraryIsCountedByItselfAndAGoodOneStartsTheCountAgain() {
-        val misses = SelectedWork.Misses()
-        assertEquals("three tries, then it gives up", listOf(true, true, true, false), List(4) { misses.tryAgain(3) })
-        assertEquals("giving up starts the count again: the next work has its own three tries", listOf(true, true, true, false), List(4) { misses.tryAgain(3) })
-        misses.tryAgain(3)
-        misses.tryAgain(3)
-        misses.read()
-        assertEquals("and so does a good read", listOf(true, true, true, false), List(4) { misses.tryAgain(3) })
-    }
-
     @Test
     fun forgettingTheDestinationForgetsItsSelectionsAndLeavesAnothers() {
         add("r1", 1, 2)

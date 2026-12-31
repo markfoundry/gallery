@@ -30,7 +30,13 @@
          the Privacy page. -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
+    <!-- Android 15 and newer: the scans and the converters work on photos on the phone itself and run as mediaProcessing, so they do
+         not spend the six hours a day Android gives dataSync, which a backup or a restore needs (ForegroundTypes). -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROCESSING" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- Android 14 and newer: "Back up now" to a bucket runs as a user-initiated data transfer job (backup/BackupJobs.kt), which Android accepts
+         only for a press made while the app is in front. A normal permission: it opens no connection and starts nothing by itself. -->
+    <uses-permission android:name="android.permission.RUN_USER_INITIATED_JOBS" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
 
     <!-- Model downloads (owner decision 12-25): the app downloads model files itself. INTERNET is an install-time permission:
@@ -161,8 +167,14 @@
         <!-- WorkManager's foreground service, used by People "Scan now", Smart search, "Back up now", Copy to phone from a drive, (heicconv) the JPG to HEIC run, model downloads, the check of Free up space and a restore from the cloud backup (which pauses instead of running without it). Android 14+ needs the type declared. -->
         <service
             android:name="androidx.work.impl.foreground.SystemForegroundService"
-            android:foregroundServiceType="dataSync"
+            android:foregroundServiceType="dataSync|mediaProcessing"
             tools:node="merge" />
+
+        <!-- "Back up now" to a bucket on Android 14 and newer: a user-initiated data transfer job. Only the system binds it. -->
+        <service
+            android:name=".backup.BackupJobService"
+            android:exported="false"
+            android:permission="android.permission.BIND_JOB_SERVICE" />
 
         <!-- The backup notification's Stop button: an explicit intent from the app itself, so it is not exported. It calls the same counted stop as the page's. -->
         <receiver

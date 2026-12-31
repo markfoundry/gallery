@@ -7,6 +7,7 @@ import coil3.ImageLoader
 import coil3.PlatformContext
 import coil3.SingletonImageLoader
 import coil3.memory.MemoryCache
+import com.markfoundry.gallery.backup.CloudAuto
 import com.markfoundry.gallery.backup.cloud.library.CloudCaches
 import com.markfoundry.gallery.domain.DatePatterns
 import com.markfoundry.gallery.icon.AppIconSwitcher
@@ -40,6 +41,9 @@ class GalleryApp : Application(), SingletonImageLoader.Factory {
         CloudCaches.sweepAtStart(this)
         // And the saved copies past their time go each time the app comes to the front, by any of its screens (docs/CLOUD_BACKUP.md 13.10).
         ForegroundSweep.watch(this)
+        // The automatic cloud backup's work is put in place (or taken away) to fit the settings, off the main thread: after an update of the app, a
+        // restore of its data or anything that emptied WorkManager's queue, the next start of the app brings it back.
+        CloudAuto.ensure(this)
         // A send from the Cloud library that the process ended under: its half-made copies go, off the main thread (docs/CLOUD_SEND.md).
         ForegroundSweep.run { CloudSendFiles.sweepLeft(File(cacheDir, CloudSendFiles.WORK_DIR), File(cacheDir, CloudSendFiles.SHARE_DIR), System.currentTimeMillis()) }
     }

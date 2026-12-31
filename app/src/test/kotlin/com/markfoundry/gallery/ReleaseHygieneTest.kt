@@ -79,10 +79,10 @@ class ReleaseHygieneTest {
         // Android 14+ refuses a foreground service whose type is not in the manifest (People "Scan now", docs/models.md).
         val service = Regex("""<service[^>]*SystemForegroundService[^>]*>""").find(manifest)?.value
         assertTrue("WorkManager's foreground service entry is missing", service != null)
-        assertTrue(service!!, service.contains("""android:foregroundServiceType="dataSync""""))
+        assertTrue(service!!, service.contains("""android:foregroundServiceType="dataSync|mediaProcessing""""))
         assertTrue(service, service.contains("""tools:node="merge""""))
         // Its permissions are declared, not removed: WorkManager holds a wake lock while the worker is in the foreground.
-        for (p in listOf("FOREGROUND_SERVICE", "FOREGROUND_SERVICE_DATA_SYNC", "WAKE_LOCK", "POST_NOTIFICATIONS")) {
+        for (p in listOf("FOREGROUND_SERVICE", "FOREGROUND_SERVICE_DATA_SYNC", "FOREGROUND_SERVICE_MEDIA_PROCESSING", "WAKE_LOCK", "POST_NOTIFICATIONS")) {
             assertFalse(p, Regex("""android\.permission\.$p"\s+tools:node="remove"""").containsMatchIn(manifest))
         }
     }
@@ -106,7 +106,9 @@ class ReleaseHygieneTest {
                 "READ_MEDIA_IMAGES", "READ_MEDIA_VIDEO", "READ_MEDIA_VISUAL_USER_SELECTED",
                 "READ_EXTERNAL_STORAGE", "ACCESS_MEDIA_LOCATION", "MANAGE_MEDIA",
                 // People "Scan now" (owner decision 10), Smart search indexing and model downloads: a foreground service the user started.
-                "FOREGROUND_SERVICE", "FOREGROUND_SERVICE_DATA_SYNC", "POST_NOTIFICATIONS", "WAKE_LOCK",
+                "FOREGROUND_SERVICE", "FOREGROUND_SERVICE_DATA_SYNC", "FOREGROUND_SERVICE_MEDIA_PROCESSING", "POST_NOTIFICATIONS", "WAKE_LOCK",
+                // "Back up now" to a bucket as a user-initiated data transfer job (Android 14+).
+                "RUN_USER_INITIATED_JOBS",
                 // Model downloads only (owner decision 12-25): the connection, and whether the phone is on Wi-Fi.
                 "INTERNET", "ACCESS_NETWORK_STATE",
                 // Vault fingerprint unlock.

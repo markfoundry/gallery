@@ -32,7 +32,11 @@ public final class ManifestPolicy {
             "android.permission.ACCESS_MEDIA_LOCATION", "android.permission.MANAGE_MEDIA",
             // A foreground service the user started: People and Smart search scans, and model downloads.
             "android.permission.FOREGROUND_SERVICE", "android.permission.FOREGROUND_SERVICE_DATA_SYNC",
+            // Android 15+: the scans and the converters run as mediaProcessing, so they do not spend dataSync's hours (ForegroundTypes).
+            "android.permission.FOREGROUND_SERVICE_MEDIA_PROCESSING",
             "android.permission.POST_NOTIFICATIONS", "android.permission.WAKE_LOCK",
+            // Android 14+: "Back up now" to a bucket as a user-initiated data transfer job (backup/BackupJobs.kt).
+            "android.permission.RUN_USER_INITIATED_JOBS",
             // Model downloads only (owner decision 12-25): the connection, and whether the phone is on Wi-Fi.
             "android.permission.INTERNET", "android.permission.ACCESS_NETWORK_STATE",
             // Vault fingerprint unlock.

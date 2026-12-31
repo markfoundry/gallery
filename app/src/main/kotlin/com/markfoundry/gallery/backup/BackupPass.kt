@@ -4,6 +4,7 @@ import com.markfoundry.gallery.log.Log
 import com.markfoundry.gallery.perf.JobPriority
 import com.markfoundry.gallery.perf.Pacing
 import com.markfoundry.gallery.perf.Perf
+import com.markfoundry.gallery.perf.Reason
 import com.markfoundry.gallery.perf.ScanJob
 import com.markfoundry.gallery.perf.ScanRunner
 
@@ -41,10 +42,16 @@ internal object BackupPass {
      * reason, and for memory the numbers it was decided on), under [tag] (Free up space asks it too, and its line is not a backup's).
      * Blocking, off the main thread.
      */
-    fun deferred(runner: ScanRunner, job: ScanJob, shouldStop: () -> Boolean, tag: String = TAG): Boolean = runner.paced(job, shouldStop) {
+    fun deferred(runner: ScanRunner, job: ScanJob, shouldStop: () -> Boolean, tag: String = TAG): Boolean = deferral(runner, job, shouldStop, tag).deferred
+
+    /** What [deferred] found: whether the run is left for later, and the phone's reason when it gave one (null for a stop). */
+    class Deferral(val deferred: Boolean, val reason: Reason?)
+
+    /** [deferred] with its reason, for a caller that tells the user why ([BackupTell.paused]). */
+    fun deferral(runner: ScanRunner, job: ScanJob, shouldStop: () -> Boolean, tag: String = TAG): Deferral = runner.paced(job, shouldStop) {
         val deferred = !it.mayStart()
         if (deferred) Log.i(tag, "deferred: nothing was started, ${BackupWhy.pauseText(it.deferredFor, held = false, memory = Perf::memoryNumbers)}")
-        deferred
+        Deferral(deferred, if (deferred) it.deferredFor else null)
     }
 
     /**

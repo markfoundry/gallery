@@ -42,7 +42,7 @@ object PrivacyReport {
         put(P + "POST_NOTIFICATIONS", Known(Kind.NOTIFICATIONS, "Notifications", "To show the progress of a scan, a conversion or a compress, a backup, a restore from a cloud backup, a Free up space check, a copy from a drive or a model download"))
         // The ten foreground uses (docs/play/PERMISSIONS.md section 5): the three Scan now, a conversion in Cleanup, Convert or Compress of a selection, a model
         // download, a backup, Copy to phone, the Free up space check and a restore from the cloud backup. A foreground service with a notification, and the wake lock WorkManager holds while it runs.
-        for (p in listOf("FOREGROUND_SERVICE", "FOREGROUND_SERVICE_DATA_SYNC", "FOREGROUND_SERVICE_SPECIAL_USE", "WAKE_LOCK")) {
+        for (p in listOf("FOREGROUND_SERVICE", "FOREGROUND_SERVICE_DATA_SYNC", "FOREGROUND_SERVICE_MEDIA_PROCESSING", "FOREGROUND_SERVICE_SPECIAL_USE", "RUN_USER_INITIATED_JOBS", "WAKE_LOCK")) {
             put(P + p, Known(Kind.BACKGROUND, "Work in the background", "To keep a scan, a conversion or a compress, a backup, a restore from a cloud backup, a Free up space check, a copy from a drive or a model download going after you leave the app, with a notification while it runs in the foreground"))
         }
         // Model downloads (owner decision 12-25): the connection, and WorkManager's wait for Wi-Fi. One row, one reason.
@@ -270,7 +270,8 @@ object PrivacyReport {
         Stored(StoreGroup.CHOICES, Folder.FILES, "drives.json", "Drives and folders you added to browse or back up to"),
         Stored(StoreGroup.CHOICES, Folder.FILES, "backup.json", "Where Back up photos puts copies, which folders it takes and how it arranges them"),
         // Cloud backup (27 Dec 2026, docs/CLOUD_BACKUP.md): the choices, and in no_backup the sealed key, the sealed index journal and the bookkeeping.
-        Stored(StoreGroup.CHOICES, Folder.FILES, "cloud.json", "Where the cloud backup goes (endpoint, region, bucket, folder), which bucket you allowed, the charging rule, how much room the cloud library's saved copies may take and whether you checked your copy of the recovery code. No key and no code"),
+        Stored(StoreGroup.CHOICES, Folder.FILES, "cloud.json", "Where the cloud backup goes (endpoint, region, bucket, folder), which bucket you allowed, the charging rule, whether it backs up automatically, how much room the cloud library's saved copies may take and whether you checked your copy of the recovery code. No key and no code"),
+        Stored(StoreGroup.TEMPORARY, Folder.FILES, "backup-watch.json", "What the backup remembers so it does not repeat itself: when it last told you of each kind of pause or failure, when it last started by itself, when you last stopped it, when Android last cut it short, since when files wait and when one was last copied, how often it failed in a row, and for large files that could not finish in the background their numbers in the library, how often each was cut and the size it learnt from them. Times, counts and numbers only"),
         Stored(StoreGroup.VAULT, Folder.NO_BACKUP, "cloud-secrets.bin", "The cloud backup's key ID, application key, recovery code and the master key that opens the backed-up files, sealed with a key that never leaves this phone's secure hardware"),
         Stored(StoreGroup.INDEXES, Folder.NO_BACKUP, "cloud-index.journal", "Entries of files just sent to the cloud backup that are not in its encrypted list yet, each one encrypted"),
         Stored(StoreGroup.TEMPORARY, Folder.NO_BACKUP, "cloud-state.json", "The cloud backup's bookkeeping: unfinished uploads, when its list was last checked against the bucket, files found missing, the next list number. Nothing secret"),

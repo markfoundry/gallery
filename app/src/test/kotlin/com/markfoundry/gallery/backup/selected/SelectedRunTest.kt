@@ -117,6 +117,28 @@ class SelectedRunTest {
     }
 
     @Test
+    fun aFileTheRunDidNotHandToTheEngineStaysWaitingAndIsNotCalledFailed() {
+        // A run in the background leaves a file too big for it to a run with the app open: the rest is copied, and that one still waits.
+        select("r1", 1, 2, 3)
+        val picked = SelectedRun.of(store.value, target().id, false, bucket = false)
+        val sources = picked.sources(library, null, ledger)
+        val left = sources.filter { it.mediaId == 2L }
+        picked.notGiven(left)
+        val result = BackupEngine(target(), picked.ledger(ledger), phone, BackupArrangement.BY_DATE, ZoneId.of("UTC")) { clock++ }.run(sources - left.toSet(), BackupControl())
+        assertEquals(BackupEnd.Complete, result.end)
+        picked.ended(result, DrivePresence(target())::isThere, listed = { true })
+        val p = progress("r1")
+        assertEquals(2, p.done)
+        assertFalse("one file still waits: the request is not finished", p.finished)
+        val row = store.value.set.value.rows.single()
+        assertEquals(2L, row.item.mediaId)
+        assertEquals("it has not failed", null, row.failure)
+        // The next run, with the foreground, is given it.
+        assertEquals(1, run()!!.copied)
+        assertTrue(progress("r1").finished)
+    }
+
+    @Test
     fun aFileTheLedgerGotJustBeforeAKillLeavesTheSetWithoutASecondCopy() {
         select("r1", 1, 2)
         val one = BackupSelection.explicit(library, setOf(1L)).single()

@@ -144,7 +144,12 @@ object BackupPageText {
         else -> 0f
     }
 
-    fun pending(n: Int, locale: Locale = Locale.getDefault()): String = BackupText.notBackedUp(n, locale)
+    /** [partial]: Android shows the app only some photos, so "Everything is backed up" would speak for photos it cannot see. */
+    fun pending(n: Int, locale: Locale = Locale.getDefault(), partial: Boolean = false): String =
+        if (n <= 0 && partial) "The photos ${AppInfo.NAME} can see are backed up" else BackupText.notBackedUp(n, locale)
+
+    const val PARTIAL_ACCESS = "${AppInfo.NAME} can see only some of your photos and videos, so only those are backed up. Allow all of them in the app's settings."
+    const val PARTIAL_BUTTON = "App settings"
 
     /** The line under the count when the destination refused some files for their size ([cloud]: a bucket, not a drive), or "" when none. */
     fun tooBig(n: Int, locale: Locale = Locale.getDefault(), cloud: Boolean = false): String {
@@ -160,6 +165,12 @@ object BackupPageText {
 
     /** Shown when the Photo locations permission is off: without it Android blanks the place inside every photo it hands over. */
     const val PLACES_HIDDEN = "Android hides where a photo was taken unless ${AppInfo.NAME} has the Photo locations permission, so copies would have no place. Allow it in the app's settings to keep it."
+
+    /** The same for a bucket, where a copy is made once: one made without the place stays without it. */
+    const val PLACES_HIDDEN_CLOUD = "Android hides where a photo was taken unless ${AppInfo.NAME} has the Photo locations permission. Copies made without it have no place, and they are not sent again when you allow it later."
+    const val PLACES_BUTTON = "Allow"
+
+    fun placesHidden(cloud: Boolean): String = if (cloud) PLACES_HIDDEN_CLOUD else PLACES_HIDDEN
 
     private const val CAMERA = "Camera"
 }

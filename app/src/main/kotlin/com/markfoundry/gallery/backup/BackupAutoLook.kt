@@ -4,8 +4,6 @@ import android.content.Context
 import android.database.sqlite.SQLiteException
 import android.net.Uri
 import com.markfoundry.gallery.log.Log
-import androidx.work.WorkInfo
-import androidx.work.WorkManager
 import com.markfoundry.gallery.data.Access
 import com.markfoundry.gallery.data.LibraryViewModel
 import com.markfoundry.gallery.data.MediaAccess
@@ -139,8 +137,7 @@ private class DeviceAutoEnv(private val app: Context) : AutoEnv {
         BackupPreflight.sources(config, items, VaultImportHold.dir(app))
 
     override fun ledger(): BackupLedger = BackupStores.ledger(app)
-    override fun running(): Boolean =
-        WorkManager.getInstance(app).getWorkInfosByTag(BackupScheduler.TAG).get().any { it.state == WorkInfo.State.RUNNING }
+    override fun running(): Boolean = BackupScheduler.runningNow(app)
 
     override fun freeBytes(tree: String): Long? = SafBackupTarget.freeBytesOf(app, tree)
 

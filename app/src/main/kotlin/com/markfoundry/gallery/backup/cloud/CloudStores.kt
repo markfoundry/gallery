@@ -7,6 +7,9 @@ import android.util.Size
 import com.markfoundry.gallery.backup.BackupOutcomes
 import com.markfoundry.gallery.backup.BackupScheduler
 import com.markfoundry.gallery.backup.BackupStores
+import com.markfoundry.gallery.backup.BackupWatch
+import com.markfoundry.gallery.backup.BigFiles
+import com.markfoundry.gallery.backup.CloudAuto
 import com.markfoundry.sealedbucket.backup.BackupTargetIds
 import com.markfoundry.sealedbucket.backup.KeyedTarget
 import com.markfoundry.sealedbucket.backup.LedgerFull
@@ -78,6 +81,13 @@ object CloudStores {
         backup.update { it.withCloud(BackupTargetIds.cloud(done.host, done.bucket, done.prefix), done.displayName) }
         // A retry the old destination's run asked for in its last moments: cancelled now that the choice is made (and refused if it comes later: it is bound to its destination).
         BackupScheduler.cancelRetries(app)
+        // The automatic backup's own work exists from now on ("Back up automatically", on unless the user turned it off).
+        // The setup page said that the backup starts by itself: the one-time notice for older setups is not for this phone.
+        // And what was learnt of the line to the old destination (files cut, the size, a slice with nothing copied) is not this one's.
+        // (Marked as told only when the switch is on: the page says it only then.)
+        val auto = config(app).flow.value.autoBackup
+        BackupWatch.store(app).update { s -> BigFiles.forgotten(if (s.autoToldAtMs == 0L && auto) s.copy(autoToldAtMs = System.currentTimeMillis()) else s) }
+        CloudAuto.ensure(app)
         if (old != null && DriveGrants.canRelease(old, DriveStores.grants(app).flow.value, null)) SafGrants.release(app, old)
         BackupOutcomes.consumed(app)
     }

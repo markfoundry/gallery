@@ -1,15 +1,12 @@
 package com.markfoundry.gallery.backup.selected
 
 import android.content.Context
-import androidx.work.Data
-import androidx.work.ListenableWorker
 import com.markfoundry.gallery.backup.VaultImportHold
 import com.markfoundry.gallery.data.MediaItem
 import com.markfoundry.gallery.domain.BackupConfig
 import com.markfoundry.sealedbucket.backup.BackupLedger
 import com.markfoundry.sealedbucket.domain.BackupSource
 import java.io.File
-import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * When the work for the set is queued, apart from Android so each rule is a unit test: [start] queues one piece of work for a destination
@@ -79,43 +76,18 @@ internal object SelectedWork {
 
     fun kindOf(mobileData: Boolean): String = if (mobileData) MOBILE else WIFI
 
-    fun isSelected(data: Data): Boolean = data.getString(KEY) != null
-
     /**
-     * What work that finds a run going does: a selection waits its turn (WorkManager tries it again after the back-off), it is never dropped; work
-     * for the folders has nothing to do, as before (the run that is going is theirs).
+     * The run over the set for [target], or null for work that is not for a selection ([kind] is null: the work's input has no [KEY]). Work that
+     * finds a run going waits its turn (`RunGuard.whenBusy`: a run with files of its own is always run again), and a library that does not
+     * answer is counted as for every run (`RunGuard.libraryFailed`: by the run itself, not by the work's attempt count, which also grows with
+     * every wait behind a run).
      */
-    fun whenARunIsGoing(data: Data): ListenableWorker.Result = if (isSelected(data)) ListenableWorker.Result.retry() else ListenableWorker.Result.success()
-
-    /** The run over the set for [target], or null for work that is not for a selection. */
-    fun runFor(context: Context, data: Data, target: String, bucket: Boolean): SelectedRun? {
-        val kind = data.getString(KEY) ?: return null
+    fun runFor(context: Context, kind: String?, target: String, bucket: Boolean): SelectedRun? {
+        if (kind == null) return null
         return SelectedRun.of(SelectedBackups.store(context), target, mobileDataOnly = kind == MOBILE, bucket = bucket)
     }
 
     /** The files of this run, or null while an import into the Vault is unfinished (as for a run over the folders: `BackupPreflight.sources`). */
     fun sources(run: SelectedRun, config: BackupConfig, items: List<MediaItem>, vaultDir: File, ledger: BackupLedger): List<BackupSource>? =
         if (VaultImportHold.isOpen(vaultDir)) null else run.sources(items, config.folderOnThisPhone, ledger)
-
-    /**
-     * How many times in a row the library could not be read for a selection's work, in this process: the work's own attempt count also grows with
-     * every wait behind a run, and would give up at the first failed read after three of those.
-     */
-    val libraryMisses = Misses()
-
-    class Misses {
-        private val count = AtomicInteger()
-
-        /**
-         * A read failed. True: try again later (at most [max] times in a row). False: give up, and the count starts again, so the next piece of
-         * work has its own tries.
-         */
-        fun tryAgain(max: Int): Boolean {
-            if (count.incrementAndGet() <= max) return true
-            count.set(0)
-            return false
-        }
-
-        fun read() = count.set(0)
-    }
 }

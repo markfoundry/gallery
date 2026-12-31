@@ -125,10 +125,11 @@ class BackupSchedulerTest {
     @Test
     fun aStartAskedForABucketDoesNothingWhenAnotherDestinationIsChosenAndStopCountsAsAStop() {
         val worker = com.markfoundry.gallery.SourceScan.code(com.markfoundry.gallery.SourceScan.files().first { it.first == "backup/BackupWorker.kt" }.second)
-        val ask = "if (!BackupScheduler.isAskedFor(inputData.getString(KEY_FOR_TARGET), BackupScheduler.destinationOf(config))) {"
+        val ask = "if (!BackupScheduler.isAskedFor(host.forTarget, BackupScheduler.destinationOf(config))) {"
+        assertTrue("what was asked for is the work's own input", worker.contains("override val forTarget: String? get() = inputData.getString(KEY_FOR_TARGET)"))
         assertTrue("the worker asks before it does anything", worker.contains(ask))
-        assertTrue("a start for another destination ends without a run", worker.substringAfter(ask).substringBefore("val auto = ").contains("return Result.success()"))
-        assertTrue("the re-application's start is bound to the bucket it was asked for", worker.contains("start(app, forTarget = target)"))
+        assertTrue("a start for another destination ends without a run", worker.substringAfter(ask).substringBefore("val auto = ").contains("return RunNext.DONE"))
+        assertTrue("the re-application's start is bound to the bucket it was asked for", worker.contains("start(app, auto = auto, forTarget = target)"))
         assertTrue("the check after the stop looks at the stop count and the target again", worker.contains("startsAfterReapply(stopsSeen, stops.get(), target, BackupStores.config(app).flow.value.cloudTarget)"))
     }
 
@@ -150,8 +151,8 @@ class BackupSchedulerTest {
     @Test
     fun theWorkerRunsAgainACloudRunThatLostItsConnectionWithAFreshWaitOfItsOwnAndShowsNothingUntilTheLastTry() {
         val worker = com.markfoundry.gallery.SourceScan.code(com.markfoundry.gallery.SourceScan.files().first { it.first == "backup/BackupWorker.kt" }.second)
-        val retry = worker.substringAfter("BackupEndings.afterRun(result, retryIn, changed, isStopped)")
-        assertTrue("a new request with its own delay, not WorkManager's back-off, bound to this destination", retry.take(600).contains("BackupScheduler.retryIn(app, auto, minutes, forTarget = targetId, cancelsSeen = cancelsAtStart)"))
+        val retry = worker.substringAfter("BackupEndings.afterRun(result, retryIn, changed, host.stopped)")
+        assertTrue("a new request with its own delay, not WorkManager's back-off, bound to this destination", retry.take(900).contains("BackupScheduler.retryIn(app, auto, minutes, forTarget = targetId, cancelsSeen = cancelsAtStart)"))
         assertFalse("nothing is shown while it will be tried again", retry.substringAfter("RunAfter.RETRY_QUEUED ->").substringBefore("RunAfter.RETRY_REFUSED").contains("ended("))
         assertFalse("WorkManager's attempt count (it grows with every start, whatever ended it) decides nothing about the connection", worker.substringAfter("BackupEndings.cloudRetryMinutes").substringBefore("return when (after)").contains("runAttemptCount"))
         assertTrue("the count is the destination's own", worker.contains("keyed?.noteEnd(counted)"))
@@ -168,10 +169,10 @@ class BackupSchedulerTest {
         for (fn in listOf("fun stopAndWait(context: Context) {", "fun cancelRetries(context: Context) {")) {
             assertTrue("$fn cancels through the gate", scheduler.substringAfter(fn).substringBefore("\n    }\n").contains("retryGate.cancelling {"))
         }
-        assertTrue("Stop cancels through the counted stop", scheduler.substringAfter("fun stop(context: Context) {").substringBefore("\n    }\n").contains("stopCounted { WorkManager.getInstance(context).cancelAllWorkByTag(TAG) }"))
+        assertTrue("Stop cancels through the counted stop", scheduler.substringAfter("fun stop(context: Context) {").substringBefore("\n    }\n").contains("cancelWork = { WorkManager.getInstance(context).cancelAllWorkByTag(TAG) }") && scheduler.substringAfter("internal fun stopWith(").substringBefore("\n    }\n").contains("stopCounted(cancelWork)"))
         assertTrue("the retry is queued through the gate with the count the run noted and the destination it was asked for", scheduler.substringAfter("internal fun retryIn(").substringBefore("\n    }\n").contains("retryGate.enqueue(cancelsSeen, forTarget"))
         assertTrue("the count is noted before the run begins", worker.indexOf("val cancelsAtStart = BackupScheduler.cancelsSeen()") in 1 until worker.indexOf("BackupPass.run("))
-        assertFalse("no other cancel of the work", scheduler.replace("retryGate.cancelling { WorkManager.getInstance(context).cancelAllWorkByTag(TAG) }", "").replace("stopCounted { WorkManager.getInstance(context).cancelAllWorkByTag(TAG) }", "").contains("cancelAllWorkByTag"))
+        assertFalse("no other cancel of the work", scheduler.replace("retryGate.cancelling { WorkManager.getInstance(context).cancelAllWorkByTag(TAG) }", "").replace("cancelWork = { WorkManager.getInstance(context).cancelAllWorkByTag(TAG) }", "").replace("retryGate.cancelling { wm.cancelAllWorkByTag(TAG_AUTO) }", "").contains("cancelAllWorkByTag"))
     }
 
     /**

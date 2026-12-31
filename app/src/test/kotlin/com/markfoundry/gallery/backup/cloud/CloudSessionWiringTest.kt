@@ -79,7 +79,8 @@ class CloudSessionWiringTest {
     fun theWorkerReleasesTheTargetsKeysHoweverTheRunEnds() {
         val worker = SourceScan.code(SourceScan.files().first { it.first == "backup/BackupWorker.kt" }.second)
         assertTrue(worker.contains("is CloudSession.Made.Ready -> made.target.also { keyed = it }"))
-        val finallyBlock = worker.substringAfter("runBackup()\n        } finally {").substringBefore("}")
+        // The run's own try: what it throws is caught on the way (RunGuardTest), and the finally still closes it.
+        val finallyBlock = worker.substringAfter("return runBackup()\n").substringAfter("} finally {").substringBefore("}")
         assertTrue("released in the finally of doWork", finallyBlock.contains("keyed?.release()"))
     }
 
@@ -105,10 +106,10 @@ class CloudSessionWiringTest {
         assertTrue(pick.substring(refusal).take(200).contains("CloudText.STOP_USING_FIRST"))
         assertFalse("the key and the code are only ever removed by Stop using, after its confirmation", pick.contains("CloudStores.forget") || pick.contains("CloudConfig()"))
         assertTrue(
-            "Change does not turn \"Only while charging\" back on, nor the saved copies' cap back to its default, nor \"Skip files already backed up\" back on",
+            "Change does not turn \"Only while charging\" back on, nor the saved copies' cap back to its default, nor \"Skip files already backed up\" back on, nor the automatic backup back on",
             session.contains("config(app).update { done.withRulesOf(it) }") &&
                 SourceScan.code(java.io.File(SourceScan.main, "domain/CloudConfig.kt"))
-                    .contains("copy(chargingOnly = old.chargingOnly, savedCapBytes = old.savedCapBytes, skipDuplicates = old.skipDuplicates)"),
+                    .contains("copy(chargingOnly = old.chargingOnly, savedCapBytes = old.savedCapBytes, skipDuplicates = old.skipDuplicates, autoBackup = old.autoBackup)"),
         )
     }
 

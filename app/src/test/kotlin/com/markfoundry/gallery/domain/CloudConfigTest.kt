@@ -13,7 +13,7 @@ class CloudConfigTest {
     fun aConfigRoundTripsAndKeepsNoSecret() {
         val json = config.withConsent(true).toJson()
         assertEquals(config.withConsent(true), CloudConfig.fromJsonObject(JSONObject(json)))
-        assertEquals(setOf("version", "provider", "host", "region", "bucket", "prefix", "consentHost", "consentBucket", "chargingOnly", "savedCapBytes", "skipDuplicates", "codeConfirmed"), JSONObject(json).keys().asSequence().toSet())
+        assertEquals(setOf("version", "provider", "host", "region", "bucket", "prefix", "consentHost", "consentBucket", "chargingOnly", "savedCapBytes", "skipDuplicates", "autoBackup", "codeConfirmed"), JSONObject(json).keys().asSequence().toSet())
         assertEquals(CloudConfig(), CloudConfig.fromJsonObject(null))
         assertTrue("charging only is on unless it was turned off", CloudConfig.fromJsonObject(JSONObject("{}")).chargingOnly)
     }
@@ -62,6 +62,8 @@ class CloudConfigTest {
         assertFalse(kept.chargingOnly)
         assertEquals(5L shl 30, kept.savedCapBytes)
         assertFalse(kept.skipDuplicates)
+        assertTrue("the automatic backup stays as it was: on", kept.autoBackup)
+        assertFalse("and off, when the user had turned it off", made.withRulesOf(old.copy(autoBackup = false)).autoBackup)
         assertFalse("the check belongs to the destination the setup made, not to the one it replaces", kept.codeConfirmed)
         assertTrue("an existing backup opened by its whole code arrives confirmed and stays so", made.copy(codeConfirmed = true).withRulesOf(old).codeConfirmed)
         assertTrue(kept.allowed)

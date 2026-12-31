@@ -372,7 +372,7 @@ class RestoreWorkerTest {
         // The sheet asks the job with the backup's work and the restore's own, each where it is asked.
         val sheet = SourceScan.code(SourceScan.files().first { it.first == "backup/cloud/restore/PhoneRestoreQueue.kt" }.second)
         for (needle in listOf(
-            "backupActive = { BackupScheduler.anyActive(WorkManager.getInstance(app).getWorkInfosByTag(BackupScheduler.TAG).get().map { it.state }) }",
+            "backupActive = { BackupScheduler.activeNow(app) }",
             "restoreWorkActive = { RestoreScheduler.active(app) }",
         )) assertEquals(needle, 1, sheet.split(needle).size - 1)
         // The scheduler's queue edits and the worker's run name the queue only through it: never the file or its class.

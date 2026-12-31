@@ -48,6 +48,12 @@ class BackupControl(
      * the same [PauseKind] decides whether the uploads in flight end or finish, and no file starts. Must be quick and must not sleep.
      */
     val urgentPause: () -> PauseKind? = { null },
+    /**
+     * Of [uploadsAllowed], how many may be files of [UploadSlots.SMALL_BELOW] or more. A host whose run can be cut short (on the phone: a run
+     * in the background, which Android ends after ten minutes) says one, so that long uploads do not share the line and all miss the cut,
+     * or **zero for big files alone**: every small file first, then one big file at a time with nothing beside it ([UploadSlots.take]).
+     */
+    val bigUploadsAllowed: () -> Int = { UploadSlots.MAX },
 )
 
 /** Why a run ended. */
@@ -557,13 +563,7 @@ class BackupEngine(
         return if (total == bytes && check.value == crc) ReadBack.Same else ReadBack.Different
     }
 
-    private fun openOrNull(source: BackupSource): java.io.InputStream? = try {
-        reader.open(source)
-    } catch (e: IOException) {
-        null
-    } catch (e: SecurityException) {
-        null
-    }
+    private fun openOrNull(source: BackupSource): java.io.InputStream? = SourceOpens.orNull(reader, source)
 
     private companion object {
         const val CHUNK = 256 * 1024

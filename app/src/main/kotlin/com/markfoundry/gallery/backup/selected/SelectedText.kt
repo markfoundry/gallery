@@ -85,9 +85,9 @@ object SelectedText {
 
     /**
      * Null when nothing of the destination [target]'s selections waits or failed. [running]: a backup run is going; [queued]: backup work waits to
-     * start. The run's own progress (N of M files) is the page's main card, as for any run.
+     * start. [parked]: the selection's work was ended because its files cannot finish in the background (`SelectedPark`). The run's own progress (N of M files) is the page's main card, as for any run.
      */
-    fun card(set: SelectedSet, target: String, running: Boolean, queued: Boolean, locale: Locale = Locale.getDefault()): Card? {
+    fun card(set: SelectedSet, target: String, running: Boolean, queued: Boolean, locale: Locale = Locale.getDefault(), parked: Boolean = false): Card? {
         val rows = set.rowsOf(target)
         val waiting = rows.filter { it.failure == null && !it.uploaded }.map { it.item.mediaId }.distinct().size
         val notListed = rows.filter { it.uploaded }.map { it.item.mediaId }.distinct().size
@@ -98,6 +98,8 @@ object SelectedText {
             return when {
                 running -> Card("Backing up your selection: ${count(waiting, locale)} to go", null)
                 queued -> Card("${items(waiting)} ${isAre(waiting)} waiting to be backed up", null)
+                // Its work was ended: what is left cannot finish in a backup in the background.
+                parked -> Card(com.markfoundry.gallery.backup.BigFiles.pickedLine(waiting, locale), BACK_UP)
                 else -> Card("${items(waiting)} ${isAre(waiting)} not backed up yet", BACK_UP)
             }
         }

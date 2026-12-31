@@ -7,6 +7,7 @@ import androidx.work.WorkManager
 import com.markfoundry.gallery.backup.BackupScheduler
 import com.markfoundry.gallery.backup.BackupStatus
 import com.markfoundry.gallery.backup.BackupStores
+import com.markfoundry.gallery.backup.SelectedPark
 import com.markfoundry.gallery.backup.VaultImportHold
 import com.markfoundry.gallery.backup.cloud.CloudStores
 import com.markfoundry.gallery.backup.cloud.library.DeviceLink
@@ -143,6 +144,8 @@ object SelectedBackups {
         val app = context.applicationContext
         val target = BackupScheduler.destinationOf(BackupStores.config(app).flow.value) ?: return
         store(app).stop(target)
+        // A set that was waiting for the app to be open waits for "Back up" on its card now: its mark and its notice go.
+        SelectedPark.clearOnPhone(app, null)
     }
 
     /** Where the request [requestId] stands, at every change; null once it is not known (forgotten, or long finished). */
@@ -174,5 +177,6 @@ object SelectedBackups {
         val app = context.applicationContext
         val target = BackupScheduler.destinationOf(BackupStores.config(app).flow.value) ?: return
         store(app).forget(target)
+        SelectedPark.clearOnPhone(app, null)
     }
 }

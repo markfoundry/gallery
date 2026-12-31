@@ -14,7 +14,7 @@ class BackupNotesWiringTest {
         assertTrue(worker.contains("val runLog = BackupRunLog("))
         assertTrue("the engine tells the log what it does, and the log says the pacer's own reason for a pause", worker.contains("notes = runLog.notes { pacing.deferredFor },"))
         assertTrue("the closing line keeps its counts and adds the reason and the numbers", worker.contains("remaining ${'$'}{result.remaining}, why=${'$'}why${'$'}systemStop, ${'$'}{runLog.closing(result.bytes)}"))
-        assertTrue("the reason is the pacer's, else WorkManager's, else a Stop", worker.contains("BackupWhy.ending(result.end, runLog.lastPause, stoppedBy, byUser = changed || (result.end == BackupEnd.Stopped && cancelledByUser()))"))
+        assertTrue("the reason is the pacer's, else WorkManager's, else a Stop", worker.contains("BackupWhy.ending(result.end, runLog.lastPause, stoppedBy, byUser = changed || (result.end == BackupEnd.Stopped && host.cancelledByUser()))"))
     }
 
     @Test

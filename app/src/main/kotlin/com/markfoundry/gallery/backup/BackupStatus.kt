@@ -4,12 +4,15 @@ import android.content.Context
 import android.database.sqlite.SQLiteException
 import android.net.Uri
 import com.markfoundry.gallery.AppInfo
+import com.markfoundry.gallery.data.Access
+import com.markfoundry.gallery.data.MediaAccess
 import com.markfoundry.gallery.data.MediaItem
 import com.markfoundry.gallery.domain.BackupConfig
 import com.markfoundry.sealedbucket.domain.BackupPlanner
 import com.markfoundry.sealedbucket.domain.BackupRecord
 import com.markfoundry.sealedbucket.domain.BackupRun
 import com.markfoundry.sealedbucket.domain.BackupSkip
+import com.markfoundry.sealedbucket.domain.BackupSource
 import com.markfoundry.gallery.domain.BackupSelection
 import com.markfoundry.gallery.domain.BackupText
 import com.markfoundry.gallery.domain.SizeFormat
@@ -36,6 +39,10 @@ data class BackupOverview(
     val skipped: Int = 0,
     /** Adding photos to the Vault is not finished: nothing is backed up until it is. */
     val heldByVault: Boolean = false,
+    /** Android lets the app see only some photos and videos ("Selected photos", or photos without videos): the counts are of those alone. */
+    val partial: Boolean = false,
+    /** Of [pending], the files a run in the background leaves to one with the foreground ([BigFiles]). */
+    val bigWaiting: Int = 0,
 )
 
 object BackupStatus {
@@ -48,11 +55,12 @@ object BackupStatus {
         skipped: Map<String, BackupSkip> = emptyMap(),
         held: Boolean = false,
         isOnDrive: (BackupRecord) -> Boolean = { true },
+        big: (List<BackupSource>) -> Int = { 0 },
     ): BackupOverview {
         if (!config.hasDestination) return BackupOverview(configured = false)
         if (held) return BackupOverview(true, config.destName, lastRun = lastRun, heldByVault = true)
         val plan = BackupPlanner.plan(BackupSelection.sources(items, config.albums, insideFolder = config.folderOnThisPhone), records, skipped, isOnDrive)
-        return BackupOverview(true, config.destName, plan.pending.size, plan.pendingBytes, lastRun, plan.skipped)
+        return BackupOverview(true, config.destName, plan.pending.size, plan.pendingBytes, lastRun, plan.skipped, bigWaiting = big(plan.pending))
     }
 
     /**
@@ -64,7 +72,11 @@ object BackupStatus {
         if (!config.hasDestination) return BackupOverview(configured = false)
         // A bucket is counted by the ledger and by what its last check found missing (kept on the phone): listing it on every visit of the page would be a request per file.
         val presence = if (config.isCloud) cloudPresence(com.markfoundry.gallery.backup.cloud.CloudStores.state(context).lostIds()) else if (checkDrive) config.treeUri?.let { drivePresence(context, it) } else null
-        return readFrom(BackupStores.ledger(context), config, items, VaultImportHold.isOpen(context), presence)
+        // Only a bucket's backup runs in the background slices that leave large files out.
+        val watch = if (config.isCloud) BackupWatch.store(context).flow.value else null
+        val big: (List<BackupSource>) -> Int = { pending -> watch?.let { BigFiles.count(pending, it, System.currentTimeMillis()) } ?: 0 }
+        return readFrom(BackupStores.ledger(context), config, items, VaultImportHold.isOpen(context), presence, big)
+            ?.copy(partial = MediaAccess.current(context) == Access.PARTIAL)
     }
 
     /** [read] with the pieces handed in. */
@@ -74,6 +86,7 @@ object BackupStatus {
         items: List<MediaItem>,
         held: Boolean,
         isOnDrive: ((BackupRecord) -> Boolean)? = null,
+        big: (List<BackupSource>) -> Int = { 0 },
     ): BackupOverview? {
         val id = BackupTargetIds.of(config) ?: return BackupOverview(configured = false)
         return try {
@@ -81,16 +94,16 @@ object BackupStatus {
             val lastRun = ledger.lastRun(id)
             val skipped = ledger.skipped(id)
             if (isOnDrive == null) {
-                overview(config, items, records, lastRun, skipped, held)
+                overview(config, items, records, lastRun, skipped, held, big = big)
             } else {
                 try {
-                    overview(config, items, records, lastRun, skipped, held, isOnDrive)
+                    overview(config, items, records, lastRun, skipped, held, isOnDrive, big)
                 } catch (e: TargetUnavailable) {
                     // The drive went away while it was looked at: the ledger's own count is what there is.
-                    overview(config, items, records, lastRun, skipped, held)
+                    overview(config, items, records, lastRun, skipped, held, big = big)
                 } catch (e: TargetFull) {
                     // DrivePresence tells a full drive on, since a copy is never made on a doubt; reading is not writing.
-                    overview(config, items, records, lastRun, skipped, held)
+                    overview(config, items, records, lastRun, skipped, held, big = big)
                 }
             }
         } catch (e: LedgerFull) {
@@ -130,11 +143,14 @@ object BackupStatus {
         !o.configured -> TOOL_NOT_SET_UP
         o.heldByVault -> "Waiting for the Vault"
         o.pending > 0 -> "${com.markfoundry.gallery.domain.SizeFormat.count(o.pending, locale)} to back up"
+        // With only some photos visible "Up to date" would speak for photos it cannot see.
+        o.partial -> TOOL_PARTIAL
         else -> "Up to date"
     }
 
     const val TOOL_NOT_SET_UP = "Not set up"
     const val TOOL_RUNNING = "Backing up now"
+    const val TOOL_PARTIAL = "Sees only some photos"
 
     /** The one line under Settings' "Back up photos" row. */
     fun settingsLine(configured: Boolean, run: BackupRun?, zone: ZoneId = ZoneId.systemDefault(), locale: Locale = Locale.getDefault()): String =

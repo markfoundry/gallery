@@ -62,6 +62,7 @@ class PrivacyStoredTextTest {
             "heic-convert/single-preview" to listOf("a conversion"),
             "heic-convert/single" to listOf("a conversion"),
             "cloud-state.json" to listOf("cloud backup's notes", "as long as it runs"),
+            "backup-watch.json" to listOf("backup's notes"),
             "drive-copy-request.json" to listOf("a backup", "copies and notes"),
             // Back up on a selection: what is not backed up yet (docs/BACKUP_SELECTED.md).
             "backup-selected.log" to listOf("a backup", "copies and notes"),
@@ -126,5 +127,32 @@ class PrivacyStoredTextTest {
             val line = storedSummary(group).lowercase()
             assertTrue("$group: $line", "for example" in line || "such as" in line)
         }
+    }
+
+    private fun doc(path: String) = java.io.File("..", path).also { assertTrue("${it.absolutePath} not found (run from the app module)", it.isFile) }.readText()
+
+    @Test
+    fun privacyMdListsEveryFileTheInAppListHas() {
+        // PRIVACY.md says it matches the list on the Privacy page. Each file or folder of the list is named there, in code type: by its
+        // own name, or (a folder) by the files in it.
+        val page = doc("PRIVACY.md")
+        val missing = PrivacyReport.stored.map { it.path }.filterNot { "`$it`" in page || "`$it/" in page }
+        assertEquals("in the app's list and not in PRIVACY.md", emptyList<String>(), missing)
+    }
+
+    @Test
+    fun thePublishedTextsSayThatACloudBackupStartsByItself() {
+        // The automatic backup is on by default: a text that says a backup to a bucket runs only after a tap is false.
+        val pages = listOf("PRIVACY.md", "docs/play/PRIVACY-POLICY.md", "site/privacy.html", "docs/play/PERMISSIONS.md")
+        for (path in pages) {
+            val text = doc(path)
+            for (old in listOf("runs only after you tap Back up now", "It runs after you tap Back up now", "the only automatic start is the drive setting", "never when you open the app: that is for drives")) {
+                assertTrue("$path still says: $old", old !in text)
+            }
+            assertTrue("$path says it starts by itself while charging", "starts by itself" in text && "charging" in text)
+            assertTrue("$path says it is on unless turned off", "Back up automatically while charging on Wi-Fi" in text)
+        }
+        val list = doc("PRIVACY.md")
+        assertTrue("the cloud.json row names the switch", list.substringAfter("| `cloud.json` |").substringBefore("\n").contains("whether it backs up automatically"))
     }
 }

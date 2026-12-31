@@ -254,6 +254,70 @@ class ParallelUploadsTest {
         assertEquals(0, uploadThreads())
     }
 
+    @Test
+    fun aHostThatAllowsOneBigUploadGetsOneVideoAtATimeAndThePhotosStillGoBesideIt() {
+        // A run in the background has ten minutes a slice: two long uploads that share the line both miss it where one alone would get through.
+        val videos = (1L..3L).map { video(it, 1).copy(sizeBytes = UploadSlots.SMALL_BELOW + 1) }
+        val photos = (4L..9L).map { phone.add(it, size = 2000 + it.toInt()) }
+        val made = SourceReader { s -> if (s.mediaId <= 3) Made(s.sizeBytes, s.mediaId) else reader.open(s) }
+        val release = CountDownLatch(1)
+        val oneVideoUp = CountDownLatch(1)
+        val photosIn = CountDownLatch(photos.size)
+        val photoObjects = photos.map { "o/" + rig.idOf(it) }.toSet()
+        val photoThumbs = photos.map { "t/" + rig.idOf(it) }.toSet()
+        val videosWhilePhotos = CopyOnWriteArrayList<Int>()
+        rig.server.onRequest = { s ->
+            if (s.method == "POST" && s.has("uploads")) oneVideoUp.countDown()
+            if (s.method == "PUT" && s.has("uploadId")) await(release)
+            if (s.method == "PUT" && s.key in photoThumbs) await(oneVideoUp)
+            if (s.method == "HEAD" && s.key in photoObjects) {
+                videosWhilePhotos += rig.server.requests("POST").count { it.has("uploads") }
+                photosIn.countDown()
+            }
+        }
+        val result = AtomicReference<BackupResult>()
+        val control = BackupControl(stop = { rig.stopped }, bigUploadsAllowed = { 1 })
+        val run = thread { result.set(engine(rig.target(uploads = 4), reader = made).run(videos + photos, control)) }
+        val allIn = await(photosIn)
+        // No photo waits any more: the lanes are all free, and still no second video starts beside the first.
+        Thread.sleep(300)
+        val begun = rig.server.requests("POST").count { it.has("uploads") }
+        rig.stopped = true
+        release.countDown()
+        run.join(30_000)
+        assertTrue("every photo was copied while the video was held", allIn)
+        assertEquals("one video uploads, the others wait for it", List(photos.size) { 1 }, videosWhilePhotos)
+        assertEquals("also once the photos are done and three slots are free", 1, begun)
+        assertEquals(6, result.get().copied)
+        assertEquals(0, uploadThreads())
+    }
+
+    @Test
+    fun aHostThatAsksForBigFilesAloneGetsEveryPhotoInBeforeTheFirstVideoStarts() {
+        val videos = (1L..2L).map { video(it, 1).copy(sizeBytes = UploadSlots.SMALL_BELOW + 1) }
+        val photos = (4L..9L).map { phone.add(it, size = 2000 + it.toInt()) }
+        val made = SourceReader { s -> if (s.mediaId <= 3) Made(s.sizeBytes, s.mediaId) else reader.open(s) }
+        val photoObjects = photos.map { "o/" + rig.idOf(it) }.toSet()
+        val photosIn = java.util.concurrent.atomic.AtomicInteger()
+        val photosAtVideoStart = CopyOnWriteArrayList<Int>()
+        val videosAtOnce = java.util.concurrent.atomic.AtomicInteger()
+        val mostVideosAtOnce = java.util.concurrent.atomic.AtomicInteger()
+        rig.server.onRequest = { s ->
+            if (s.method == "HEAD" && s.key in photoObjects) photosIn.incrementAndGet()
+            if (s.method == "POST" && s.has("uploads")) {
+                photosAtVideoStart += photosIn.get()
+                mostVideosAtOnce.accumulateAndGet(videosAtOnce.incrementAndGet(), ::maxOf)
+            }
+            if (s.method == "POST" && s.has("uploadId")) videosAtOnce.decrementAndGet()
+        }
+        // The videos are first in the plan, and the host asks for big files alone (a run in the background, cut after ten minutes).
+        val result = engine(rig.target(uploads = 4), reader = made).run(videos + photos, BackupControl(bigUploadsAllowed = { 0 }))
+        assertEquals("every photo was in before either video began", listOf(photos.size, photos.size), photosAtVideoStart.toList())
+        assertEquals("and the videos went one at a time", 1, mostVideosAtOnce.get())
+        assertEquals(8, result.copied)
+        assertEquals(0, uploadThreads())
+    }
+
     // --------------------------------------------------------------------------------------------- the order of a commit
 
     @Test

@@ -1,5 +1,6 @@
 package com.markfoundry.gallery
 
+import com.markfoundry.gallery.backup.BackupAlerts
 import com.markfoundry.gallery.backup.BackupNotices
 import com.markfoundry.gallery.backup.cloud.restore.RestoreNotices
 import com.markfoundry.gallery.convert.ConvertNotifications
@@ -26,6 +27,10 @@ class NotificationIdsTest {
         "ScanNotifications" to ScanNotifications.NOTIFICATION_ID,
         "SmartNotices" to SmartNotices.NOTIFICATION_ID,
         "BackupNotices" to BackupNotices.NOTIFICATION_ID,
+        "BackupAlerts" to BackupAlerts.NOTIFICATION_ID,
+        "BackupAlertsAutoOn" to BackupAlerts.AUTO_NOTIFICATION_ID,
+        "BackupAlertsLarge" to BackupAlerts.LARGE_NOTIFICATION_ID,
+        "BackupAlertsSelected" to BackupAlerts.SELECTED_NOTIFICATION_ID,
         "DriveCopyNotices" to DriveCopyNotices.NOTIFICATION_ID,
         "ModelDownloadWorker" to ModelDownloadWorker.NOTIFICATION_ID,
         "ConvertProgress" to ConvertNotifications.PROGRESS_ID,
@@ -70,7 +75,7 @@ class NotificationIdsTest {
         val channels = listOf(
             ScanNotifications.CHANNEL_ID, SmartNotices.CHANNEL_ID, BackupNotices.CHANNEL_ID, DriveCopyNotices.CHANNEL_ID,
             ModelDownloadWorker.CHANNEL_ID, ConvertNotifications.CHANNEL_ID, SingleNotifications.CHANNEL_ID, TextNotices.CHANNEL_ID,
-            FreeUpNotices.CHANNEL_ID, RestoreNotices.CHANNEL_ID,
+            FreeUpNotices.CHANNEL_ID, RestoreNotices.CHANNEL_ID, BackupAlerts.CHANNEL_ID,
         )
         assertEquals(channels.toSet().size, channels.size)
     }

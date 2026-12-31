@@ -1,5 +1,6 @@
 package com.markfoundry.gallery.backup
 
+import com.markfoundry.gallery.SourceScan
 import com.markfoundry.gallery.domain.BackupConfig
 import com.markfoundry.gallery.testItem
 import com.markfoundry.sealedbucket.backup.BackupLedger
@@ -144,6 +145,24 @@ class BackupStatusTest {
     fun whenEverythingIsDoneTheToolCardSaysSo() {
         val ledger = camera.associate { it.relativePath + it.name to record(it) }
         assertEquals("Up to date", BackupStatus.toolLine(BackupStatus.overview(configured, camera, ledger, null), Locale.US))
+    }
+
+    @Test
+    fun withOnlySomePhotosVisibleTheToolCardNeverSaysUpToDate() {
+        val ledger = camera.associate { it.relativePath + it.name to record(it) }
+        val done = BackupStatus.overview(configured, camera, ledger, null)
+        assertEquals("Sees only some photos", BackupStatus.toolLine(done.copy(partial = true), Locale.US))
+        // What is left to copy still leads: the count is true of what can be seen.
+        val left = BackupStatus.overview(configured, camera, emptyMap(), null)
+        assertEquals("5 to back up", BackupStatus.toolLine(left.copy(partial = true), Locale.US))
+        assertEquals("Not set up", BackupStatus.toolLine(BackupOverview(configured = false, partial = true), Locale.US))
+    }
+
+    @Test
+    fun theOverviewCarriesWhetherOnlySomePhotosCanBeSeen() {
+        val status = SourceScan.code(SourceScan.files().first { it.first == "backup/BackupStatus.kt" }.second)
+        val read = status.substringAfter("fun read(context: Context").substringBefore("fun readFrom(")
+        assertTrue(read.contains("?.copy(partial = MediaAccess.current(context) == Access.PARTIAL)"))
     }
 
     @Test

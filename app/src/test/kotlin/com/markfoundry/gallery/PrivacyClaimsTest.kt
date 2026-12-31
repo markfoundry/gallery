@@ -439,7 +439,7 @@ class PrivacyClaimsTest {
 
     private val backgroundRows: Map<String, String>
         get() = mapOf(
-            "PRIVACY.md" to cells("PRIVACY.md", "`FOREGROUND_SERVICE`, `FOREGROUND_SERVICE_DATA_SYNC`, `WAKE_LOCK`")[2],
+            "PRIVACY.md" to cells("PRIVACY.md", "`FOREGROUND_SERVICE`, `FOREGROUND_SERVICE_DATA_SYNC`, `FOREGROUND_SERVICE_MEDIA_PROCESSING`, `RUN_USER_INITIATED_JOBS`, `WAKE_LOCK`")[2],
             "README.md" to cells("README.md", "Work in the background")[1],
             "docs/play/PRIVACY-POLICY.md" to cells("docs/play/PRIVACY-POLICY.md", "Run in the background")[1],
             "site/privacy.html" to cells("site/privacy.html", "Run in the background")[1],
@@ -585,7 +585,7 @@ class PrivacyClaimsTest {
     @Test
     fun thePlayPageNamesEveryForegroundUseOfTheCode() {
         val code = foregroundWorkers()
-        assertEquals("ten, all dataSync through WorkManager's one service", 10, code.size)
+        assertEquals("ten, all through WorkManager's one service", 10, code.size)
         val page = declaredForeground()
         assertEquals("every worker that asks for the foreground has a row, and every row is such a worker", code.keys, page.keys)
         for ((path, manualOnly) in code) {
@@ -593,11 +593,11 @@ class PrivacyClaimsTest {
             if (manualOnly) assertTrue("$path goes in the foreground only for Scan now: $cell", cell.startsWith("Only"))
             else assertTrue("$path asks for the foreground on every run: $cell", cell.startsWith("Every run"))
         }
-        // Every ForegroundInfo the app makes says dataSync (the scans share ScanNotifications.progress for theirs).
+        // Every ForegroundInfo the app makes names its type through ForegroundTypes: dataSync for a transfer, mediaProcessing (Android 15+) for work on the phone itself (ForegroundTypesTest has the list).
         val made = mainSources().flatMap { (path, text) -> text.lines().filter { "ForegroundInfo(" in it && ": ForegroundInfo" !in it && "import " !in it }.map { path to it } }
         assertTrue("the workers make their ForegroundInfo: $made", made.size >= 7)
-        for ((path, line) in made) assertTrue("$path: the dataSync type: ${line.trim()}", line.contains("ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC"))
-        assertTrue(File(main, "AndroidManifest.xml").readText().contains("android:foregroundServiceType=\"dataSync\""))
+        for ((path, line) in made) assertTrue("$path: a type of ForegroundTypes: ${line.trim()}", line.contains("ForegroundTypes.TRANSFER") || line.contains("ForegroundTypes.media()"))
+        assertTrue(File(main, "AndroidManifest.xml").readText().contains("android:foregroundServiceType=\"dataSync|mediaProcessing\""))
         assertTrue("the page says how many", text("docs/play/PERMISSIONS.md").contains("There are ten foreground uses."))
     }
 
