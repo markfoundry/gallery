@@ -125,16 +125,28 @@ class BackupAlertsTest {
         assertEquals("1,234 large files are waiting for Back up now", BackupAlerts.largeWaiting(1234, Locale.UK).title)
         // Every status notice shares one id; "Automatic backup is on" must not take the place of a failure nobody has seen.
         for (kind in BackupAlert.Kind.entries) {
-            assertEquals("$kind", if (kind == BackupAlert.Kind.AUTO_ON) BackupAlerts.AUTO_NOTIFICATION_ID else BackupAlerts.NOTIFICATION_ID, BackupAlerts.idOf(kind))
+            val own = when (kind) {
+                BackupAlert.Kind.AUTO_ON -> BackupAlerts.AUTO_NOTIFICATION_ID
+                // Neither may replace a failure nobody has seen.
+                BackupAlert.Kind.LARGE_WAITING -> BackupAlerts.LARGE_NOTIFICATION_ID
+                BackupAlert.Kind.SELECTED_WAITING -> BackupAlerts.SELECTED_NOTIFICATION_ID
+                else -> BackupAlerts.NOTIFICATION_ID
+            }
+            assertEquals("$kind", own, BackupAlerts.idOf(kind))
         }
-        assertTrue(BackupAlerts.AUTO_NOTIFICATION_ID != BackupAlerts.NOTIFICATION_ID)
+        assertEquals(4, setOf(BackupAlerts.NOTIFICATION_ID, BackupAlerts.AUTO_NOTIFICATION_ID, BackupAlerts.LARGE_NOTIFICATION_ID, BackupAlerts.SELECTED_NOTIFICATION_ID).size)
         val poster = SourceScan.code(SourceScan.files().first { it.first == "backup/BackupAlertPoster.kt" }.second)
         assertTrue(poster.contains("manager.notify(BackupAlerts.idOf(alert.kind), notification)"))
         assertFalse("the channel may be made louder by the user: its description promises no silence", "Silent" in BackupAlerts.CHANNEL_DESCRIPTION)
         // Told only when a notice can be shown: with notifications off the page's banner says it.
         val auto = SourceScan.code(SourceScan.files().first { it.first == "backup/CloudAuto.kt" }.second)
         assertTrue(auto.contains("val tells = BackupAlerts.tellsAutoOn(store.flow.value, Perf.appVisible) && BackupAlertPoster.canShow(app)"))
-        assertTrue(poster.substringAfter("fun canShow(context: Context): Boolean {").substringBefore("fun clear(").contains("return allowed && NotificationManagerCompat.from(app).areNotificationsEnabled()"))
+        val canShow = poster.substringAfter("fun canShow(context: Context): Boolean {").substringBefore("fun clear(")
+        assertTrue(canShow.contains("return allowed && manager.areNotificationsEnabled() && channelOn"))
+        // The "Backup status" channel alone can be turned off: a notice posted to it is shown to nobody.
+        assertTrue(canShow.contains("val channelOn = manager.getNotificationChannel(BackupAlerts.CHANNEL_ID)?.importance != NotificationManagerCompat.IMPORTANCE_NONE"))
+        // A good run of the whole library takes the large-files notice down with the others.
+        assertTrue(poster.substringAfter("fun clear(context: Context) {").substringBefore("fun clearSelected").contains("manager.cancel(BackupAlerts.LARGE_NOTIFICATION_ID)"))
     }
 
     @Test
@@ -170,7 +182,7 @@ class BackupAlertsTest {
     @Test
     fun theWordsHaveNoDashAndNameNoFile() {
         val pauses = listOf(BackupAlert.Kind.PAUSED_BATTERY_SAVER, BackupAlert.Kind.PAUSED_LOW_BATTERY, BackupAlert.Kind.PAUSED_NO_NETWORK, BackupAlert.Kind.PAUSED_MEMORY).map(BackupAlerts::paused)
-        val all = pauses + BackupAlerts.timeLimit() + BackupAlerts.error() + BackupAlerts.autoOn() + BackupAlerts.largeWaiting(3, Locale.UK) + BackupAlerts.stale(3, Locale.UK) +
+        val all = pauses + BackupAlerts.timeLimit() + BackupAlerts.error() + BackupAlerts.autoOn() + BackupAlerts.largeWaiting(3, Locale.UK) + BackupAlerts.selectedWaiting(3, Locale.UK) + BackupAlerts.stale(3, Locale.UK) +
             listOfNotNull(BackupAlerts.ending(result(BackupEnd.Complete, failed = 2), cloud = true), BackupAlerts.ending(result(BackupEnd.Cloud(CloudWhy.FULL)), cloud = true))
         assertEquals("every kind has words", BackupAlert.Kind.entries.toSet(), all.map { it.kind }.toSet())
         val words = all.flatMap { listOf(it.title, it.text) } + BackupAlerts.CHANNEL_NAME + BackupAlerts.CHANNEL_DESCRIPTION

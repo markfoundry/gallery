@@ -393,7 +393,7 @@ private fun BackupPage(
                         onStop = { BackupScheduler.stop(context) },
                     )
                 }
-                val selectedCard = targetId?.let { SelectedText.card(selected, it, running = work.selectedRunning, queued = work.active && !work.selectedRunning) }
+                val selectedCard = targetId?.let { SelectedText.card(selected, it, running = work.selectedRunning, queued = work.active && !work.selectedRunning, parked = watch.selectedParkedAtMs != 0L) }
                 if (selectedCard != null) {
                     item(key = "selected") {
                         val failed = selectedCard.action == SelectedText.RETRY
@@ -447,7 +447,7 @@ private fun BackupPage(
                             text = CloudText.AUTO_ON_BANNER,
                             icon = Icons.Outlined.Info,
                             tone = BannerTone.INFO,
-                            actions = listOf(BannerAction(CloudText.AUTO_ON_OK) { BackupScheduler.automaticTurnedOn(context) }),
+                            actions = listOf(BannerAction(CloudText.AUTO_ON_OK) { BackupScheduler.automaticSeen(context) }),
                             modifier = Modifier.padding(top = Spacing.s),
                         )
                     }

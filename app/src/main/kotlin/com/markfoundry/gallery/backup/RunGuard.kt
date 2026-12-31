@@ -17,9 +17,12 @@ internal object RunGuard {
     /**
      * Another run holds the flag. A restore ([restoreActive]: queued or going): this backup is run again when it may, since work that ends
      * here would end the backup's whole chain. Another backup run: this one has nothing to do, unless it carries files of its own
-     * ([ownFiles]: a run for chosen files, which no other run copies): that one is always run again.
+     * ([ownFiles]: a run for chosen files, which no other run copies): that one is always run again. And a run over the library that finds a
+     * **selection's** run going ([behindSelection]) is run again too: the selection copies none of its files, and a slice of the automatic
+     * backup that ended here would leave its chain waiting for the next look, hours later.
      */
-    fun whenBusy(restoreActive: Boolean, ownFiles: Boolean = false): RunNext = if (restoreActive || ownFiles) RunNext.AGAIN else RunNext.DONE
+    fun whenBusy(restoreActive: Boolean, ownFiles: Boolean = false, behindSelection: Boolean = false): RunNext =
+        if (restoreActive || ownFiles || behindSelection) RunNext.AGAIN else RunNext.DONE
 
     /** The library could not be read. The count is the run's own: WorkManager's attempt count grows with every slice of a long backup. */
     fun libraryFailed(state: BackupWatchState): Step =

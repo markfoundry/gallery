@@ -15,7 +15,7 @@ import java.util.Locale
  * Pure, so the rule is a unit test ([BigFilesTest]).
  */
 internal object BigFiles {
-    /** A cut counts only for a file that had been in flight this long: one that began in a slice's last minute proves nothing. */
+    /** A cut counts only for a file that had the line to itself for this long before the stop: one that began in a slice's last minute, or shared the line, proves nothing. */
     const val CUT_SECONDS = 240L
 
     /** Counted cuts after which a file is left to a run with the foreground. */
@@ -37,8 +37,11 @@ internal object BigFiles {
     /** Cut counts kept at most (the newest files' ids are the largest). */
     const val KEPT = 500
 
-    /** A file the run was stopped in: its library id, its size and how long it had been in flight. */
-    data class Cut(val id: Long, val sizeBytes: Long, val seconds: Long)
+    /**
+     * A file the run was stopped in: its library id, its size, how long it had been in flight, and for how long of that, up to the stop, no
+     * other upload was in flight ([BackupRunLog] measures it; the same as [seconds] for a file that never shared the line).
+     */
+    data class Cut(val id: Long, val sizeBytes: Long, val seconds: Long, val aloneSeconds: Long = seconds)
 
     private fun sizeFrom(state: BackupWatchState, nowMs: Long): Long =
         if (state.bigFromBytes > 0 && BackupStops.holds(state.bigAtMs, SIZE_HOLD_MS, nowMs)) state.bigFromBytes else Long.MAX_VALUE
@@ -53,7 +56,11 @@ internal object BigFiles {
 
     /** What a new destination starts with: what was learnt of the line to the old one says nothing of this one. */
     fun forgotten(state: BackupWatchState): BackupWatchState =
-        state.copy(cuts = emptyMap(), cutAtMs = emptyMap(), bigFromBytes = 0, bigAtMs = 0, bigSinceMs = 0, noProgressAtMs = 0)
+        state.copy(
+            cuts = emptyMap(), cutAtMs = emptyMap(), bigFromBytes = 0, bigAtMs = 0, bigSinceMs = 0, noProgressAtMs = 0, selectedParkedAtMs = 0,
+            // Since when files wait and when one was last copied were the old destination's: the new one starts its day now, not in the past.
+            pendingSinceMs = 0, lastCopiedAtMs = 0,
+        )
 
     /** The files a run takes: all of them with the foreground, else ([background]) without those that only a foreground run can finish. */
     fun forRun(sources: List<BackupSource>, state: BackupWatchState, background: Boolean, nowMs: Long): List<BackupSource> =
@@ -69,8 +76,9 @@ internal object BigFiles {
     /**
      * What is remembered after a slice. [copied]: the ids it copied (a file that got through is no longer counted). [cut]: the files it was stopped
      * in. A cut counts only when all of this holds: Android's time limit ended a slice in the background ([background], [timeLimit]; a Stop, a
-     * pause or a lost network says nothing of a file's size); it had been in flight for [CUT_SECONDS]; and it was the only big file in
-     * flight, so the time measures the file and not the files it shared the line with. A size is learnt only from a file of [MIN_BYTES] or more.
+     * pause or a lost network says nothing of a file's size); and for the last [CUT_SECONDS] before the stop it was in flight with **no other
+     * upload beside it**, photos included ([Cut.aloneSeconds]), so the time measures the file and not the files it shared the line with: three
+     * photo lanes beside a video leave it a quarter of the line. A size is learnt only from a file of [MIN_BYTES] or more.
      */
     fun afterSlice(state: BackupWatchState, cut: List<Cut>, copied: Set<Long>, background: Boolean, timeLimit: Boolean, nowMs: Long): After {
         var cuts = if (copied.isEmpty() || state.cuts.isEmpty()) state.cuts else state.cuts - copied
@@ -81,7 +89,7 @@ internal object BigFiles {
         if (background && timeLimit) {
             val alone = cut.count { it.sizeBytes >= UploadSlots.SMALL_BELOW } == 1
             for (c in cut) {
-                if (!alone || c.sizeBytes < UploadSlots.SMALL_BELOW || c.seconds < CUT_SECONDS) continue
+                if (!alone || c.sizeBytes < UploadSlots.SMALL_BELOW || c.aloneSeconds < CUT_SECONDS) continue
                 // A count that is no longer believed is not added to: the file starts again at one.
                 val n = cutsOf(c.id, c.sizeBytes, state.copy(cuts = cuts, cutAtMs = cutAt), nowMs) + 1
                 cuts = cuts + (c.id to n)
@@ -108,9 +116,38 @@ internal object BigFiles {
 
     private const val WHY = "Android stops a backup in the background after about ten minutes, and a file that takes longer starts again each time."
 
+    /** The notice for a selection whose work was ended because [n] of its files cannot finish in a backup in the background. */
+    fun pickedTitle(n: Int, locale: Locale = Locale.getDefault()): String =
+        if (n == 1) "1 selected file needs the app open to back up" else "${SizeFormat.count(n, locale)} selected files need the app open to back up"
+
+    const val PICKED_TEXT = "Too big for a backup in the background. Open Back up photos, tap Back up and keep the app open."
+
+    /** The same on the selection's card. */
+    fun pickedLine(n: Int, locale: Locale = Locale.getDefault()): String =
+        (if (n == 1) "1 selected item is" else "${SizeFormat.count(n, locale)} selected items are") +
+            " too big for a backup in the background. Tap Back up and keep the app open until it is done."
+
     /** The notice for files that have waited a day for a run with the foreground. */
     fun noticeTitle(n: Int, locale: Locale = Locale.getDefault()): String =
         if (n == 1) "1 large file is waiting for Back up now" else "${SizeFormat.count(n, locale)} large files are waiting for Back up now"
 
     const val NOTICE_TEXT = "They are too big for a backup in the background. Open Back up photos and tap Back up now."
+}
+
+/**
+ * A selection ("Back up" on chosen files) that runs without the foreground. Its files are the user's own choice, so none is dropped in
+ * silence; and it must not send a file that cannot finish in ten minutes again in every slice, for days. So the large-file rule counts its
+ * cuts as for every run, and when what is left of the set can only go with the foreground the work is **ended** (parked): nothing is queued
+ * again, the files stay waiting in the set, a notice and the set's card say that the app must be open, and opening the app (or Back up on
+ * the card) starts it with the foreground. Pure, so the table is a unit test ([SelectedParkTest]).
+ */
+internal object SelectedPark {
+    /** Before a slice: of the set's files this run may take none ([taken]) and leaves [leftOut] to a run with the foreground. */
+    fun before(taken: Int, leftOut: Int): Boolean = taken == 0 && leftOut > 0
+
+    /** After a slice Android ended: one that copied nothing and counted no cut would be the same slice again. */
+    fun afterStop(next: SliceEnd.Next): Boolean = next == SliceEnd.Next.HOLD
+
+    /** After a run that went through every file it took: the ones it left out still wait. */
+    fun afterEnd(leftOut: Int): Boolean = leftOut > 0
 }

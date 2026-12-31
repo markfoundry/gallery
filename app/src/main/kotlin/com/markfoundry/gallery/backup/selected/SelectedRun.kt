@@ -59,6 +59,14 @@ class SelectedRun private constructor(private val store: SelectedStore, private 
         return taken
     }
 
+    /**
+     * [left] of what [sources] returned are not handed to the engine by this run (too big for a run in the background): they are not judged
+     * by its ending and stay waiting in the set.
+     */
+    fun notGiven(left: Collection<BackupSource>) {
+        for (s in left) given.remove(s.key)
+    }
+
     /** [inner] for the engine of this run: every row it writes for a file of the set takes that file out of the set, after the row is written. */
     fun ledger(inner: BackupLedger): BackupLedger {
         written = inner

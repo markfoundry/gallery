@@ -3,11 +3,9 @@ package com.markfoundry.gallery.backup.selected
 import androidx.work.NetworkType
 import com.markfoundry.gallery.SourceScan
 import com.markfoundry.gallery.backup.BackupScheduler
-import com.markfoundry.gallery.backup.BackupWatchState
 import com.markfoundry.gallery.backup.BigFiles
 import com.markfoundry.gallery.backup.RunGuard
 import com.markfoundry.gallery.backup.RunNext
-import com.markfoundry.gallery.backup.SliceEnd
 import com.markfoundry.gallery.ui.privacy.CoveredPage
 import com.markfoundry.gallery.ui.privacy.PageAction
 import org.junit.Assert.assertEquals
@@ -55,7 +53,7 @@ class SelectedWiringTest {
     @Test
     fun aSelectionThatFindsARunGoingWaitsItsTurnAndIsNotDropped() {
         val busy = doWork.substringAfter("if (!BackupRunning.global.tryEnter())").substringBefore("try {")
-        assertTrue("the rule is RunGuard's: a run with files of its own is always run again", busy.contains("return RunGuard.whenBusy(restoreActive = RestoreScheduler.active(app), ownFiles = host.keepsAsking || host.selected != null)"))
+        assertTrue("the rule is RunGuard's: a run with files of its own is always run again", busy.contains("return RunGuard.whenBusy(restoreActive = RestoreScheduler.active(app), ownFiles = host.keepsAsking || host.selected != null, behindSelection = host.selected == null && BackupScheduler.selectionRunning(app))"))
         assertEquals(RunNext.AGAIN, RunGuard.whenBusy(restoreActive = false, ownFiles = true))
         assertTrue("and the worker answers that with a retry", worker.contains("RunNext.AGAIN -> Result.retry()"))
         assertTrue("the work says which kind it is", worker.contains("override val selected: String? get() = inputData.getString(SelectedWork.KEY)"))
@@ -95,7 +93,7 @@ class SelectedWiringTest {
         assertTrue("the page's and the notification's Stop both go through here", stop.contains("cancelAllWorkByTag(TAG)") && stop.contains("SelectedBackups.stopped(context.applicationContext)"))
         assertFalse("the stop is written down before Stop returns, not some time after", stop.contains("launch"))
         // Stopped in Android's own list of running apps: the set is marked as by the page's Stop.
-        assertTrue(runBackup.substringAfter("if (BackupStops.isUsers(stoppedBy)) {").substringBefore("}").contains("if (picked != null) SelectedBackups.stopped(app)"))
+        assertTrue(runBackup.substringAfter("if (BackupStops.isUsers(stoppedBy)) {").substringBefore("}").contains("if (picked != null) SelectedBackups.stopped(app) else BackupStops.user(watch, System.currentTimeMillis())"))
         val facade = code("backup/selected/SelectedBackups.kt")
         val opened = facade.substringAfter("fun onAppOpened(context: Context) {").substringBefore("\n    }\n")
         assertTrue("the rule is SelectedQueue's, tested in SelectedQueueTest", opened.contains("queue(app).onAppOpened(target, BackupScheduler.anyActive(workStates(app, BackupScheduler.TAG_SELECTED)))"))
@@ -123,18 +121,9 @@ class SelectedWiringTest {
         val read = runBackup.substringAfter("if (items == null) {").substringBefore("val vaultDir")
         assertTrue(read.contains("RunGuard.libraryFailed(s)"))
         assertFalse(runBackup.contains("runAttemptCount") || runBackup.contains("host.attempt"))
-        // A file the user chose is never left out for its size, no cut of it is counted, and its slice that copied nothing never holds the
-        // automatic backup nor ends the set's work.
-        assertTrue(runBackup.contains("val taken = BigFiles.forRun(sources, watch.flow.value, background && wholePlan, System.currentTimeMillis())"))
-        assertTrue(runBackup.contains("if (wholePlan && (watch.flow.value.cuts.isNotEmpty() || (background && BackupWhy.isTimeLimit(stoppedBy) && runLog.cut.isNotEmpty()))) {"))
-        assertTrue(runBackup.contains("when (SliceEnd.afterStop(byUser, stoppedBy, background && wholePlan, result.copied, cutCounted)) {"))
-        for (copied in listOf(0, 3)) {
-            assertEquals("never HOLD without the background flag", SliceEnd.Next.CONTINUE_FRESH, SliceEnd.afterStop(byUser = false, stopCode = androidx.work.WorkInfo.STOP_REASON_TIMEOUT, background = false, copied = copied))
-        }
-        val big = BackupWatchState(bigFromBytes = 1, bigAtMs = 10)
-        val file = com.markfoundry.sealedbucket.domain.BackupSource("DCIM/Camera/a", "a", "DCIM/Camera/", 900L * 1024 * 1024, 5, 5, 7, "video/mp4")
-        assertEquals("with the flag off every file is taken", listOf(file), BigFiles.forRun(listOf(file), big, background = false, nowMs = 20))
-        assertEquals(emptyList<Any>(), BigFiles.forRun(listOf(file), big, background = true, nowMs = 20))
+        // The large-file rule and a selection: SelectedParkTest. Its run counts cuts as every run does, and never writes the library's hold.
+        assertTrue(runBackup.contains("val taken = BigFiles.forRun(sources, watch.flow.value, background, System.currentTimeMillis())"))
+        assertTrue(runBackup.contains("if (leftOut > 0) picked.notGiven(sources - taken.toSet())"))
         // The daily limit's line and notice are the library's.
         assertTrue(runBackup.contains("if (wholePlan && BackupWhy.isForegroundLimit(stoppedBy)) BackupLimits.reached(app, result.remaining)"))
     }
@@ -201,7 +190,7 @@ class SelectedWiringTest {
         val bar = code("ui/components/SelectionBar.kt")
         assertTrue(bar.contains("MenuAction(SelectedText.MENU, Icons.Outlined.Backup)") && bar.contains("backUp(selection.selected(items))"))
         val page = code("ui/backup/BackupEntry.kt")
-        assertTrue(page.contains("SelectedText.card(selected, it, running = work.selectedRunning, queued = work.active && !work.selectedRunning)"))
+        assertTrue(page.contains("SelectedText.card(selected, it, running = work.selectedRunning, queued = work.active && !work.selectedRunning, parked = watch.selectedParkedAtMs != 0L)"))
         assertTrue(page.contains("if (failed) SelectedBackups.retry(context) else SelectedBackups.resume(context)"))
         assertTrue(page.contains("BannerAction(SelectedText.FORGET) { scope.launch(Dispatchers.IO) { SelectedBackups.forget(context) } }"))
         val host = code("ui/backup/BackUpSelected.kt")

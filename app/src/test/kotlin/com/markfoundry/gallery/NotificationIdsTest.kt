@@ -29,6 +29,8 @@ class NotificationIdsTest {
         "BackupNotices" to BackupNotices.NOTIFICATION_ID,
         "BackupAlerts" to BackupAlerts.NOTIFICATION_ID,
         "BackupAlertsAutoOn" to BackupAlerts.AUTO_NOTIFICATION_ID,
+        "BackupAlertsLarge" to BackupAlerts.LARGE_NOTIFICATION_ID,
+        "BackupAlertsSelected" to BackupAlerts.SELECTED_NOTIFICATION_ID,
         "DriveCopyNotices" to DriveCopyNotices.NOTIFICATION_ID,
         "ModelDownloadWorker" to ModelDownloadWorker.NOTIFICATION_ID,
         "ConvertProgress" to ConvertNotifications.PROGRESS_ID,

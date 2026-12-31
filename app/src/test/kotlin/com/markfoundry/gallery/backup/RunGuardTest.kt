@@ -83,7 +83,7 @@ class RunGuardTest {
 
     @Test
     fun theRunAsksWhoHoldsTheFlagAndCatchesWhatGetsOut() {
-        assertTrue(guarded.contains("return RunGuard.whenBusy(restoreActive = RestoreScheduler.active(app), ownFiles = host.keepsAsking || host.selected != null)"))
+        assertTrue(guarded.contains("return RunGuard.whenBusy(restoreActive = RestoreScheduler.active(app), ownFiles = host.keepsAsking || host.selected != null, behindSelection = host.selected == null && BackupScheduler.selectionRunning(app))"))
         assertTrue("a cancel is never swallowed", guarded.indexOf("catch (e: CancellationException)") in 0 until guarded.indexOf("catch (e: Exception)"))
         assertEquals("only the cancel goes on up", 1, Regex("""\bthrow e\b""").findAll(guarded).count())
         assertEquals("an exception and memory that ran out both end as an error that is told", 2, guarded.split("return crashed(e.javaClass.simpleName)").size - 1)

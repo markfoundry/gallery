@@ -17,6 +17,13 @@ internal object BackupStops {
         if (store.flow.value.let { it.userStopAtMs != 0L || it.noProgressAtMs != 0L }) store.update { it.copy(userStopAtMs = 0, noProgressAtMs = 0) }
     }
 
+    /**
+     * Whether a Stop holds the automatic backup of the library. [activeSelected]: for each piece of backup work that was queued or going, whether
+     * it was a selection's. [job]: a transfer job was. A Stop that only met the work of a selection is the selection's (its set is marked
+     * stopped): the library's backup was not what the user stopped. With nothing active it is taken as the library's, as before.
+     */
+    fun holdsAutomatic(activeSelected: List<Boolean>, job: Boolean): Boolean = job || activeSelected.isEmpty() || activeSelected.any { !it }
+
     /** The system's stop reason is the user's own Stop in Android's list of running apps. */
     fun isUsers(stopCode: Int?): Boolean = stopCode == WorkInfo.STOP_REASON_USER
 

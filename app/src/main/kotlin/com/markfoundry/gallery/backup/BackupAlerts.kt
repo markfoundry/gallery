@@ -35,6 +35,9 @@ internal data class BackupAlert(val kind: Kind, val title: String, val text: Str
 
         /** Files too big for a backup in the background have waited more than a day ([BigFiles]). */
         LARGE_WAITING,
+
+        /** A selection's work was ended: its files cannot finish in a backup in the background ([SelectedPark]). */
+        SELECTED_WAITING,
     }
 }
 
@@ -52,6 +55,10 @@ internal object BackupAlerts {
 
     /** The one-time "Automatic backup is on" has an id of its own. */
     const val AUTO_NOTIFICATION_ID = 4131
+
+    /** Large files that wait, and a selection that waits for the app, each have their own: neither may take the place of a failure nobody has seen. */
+    const val LARGE_NOTIFICATION_ID = 4132
+    const val SELECTED_NOTIFICATION_ID = 4133
 
     /** The same kind is said at most once in this long. */
     const val SAME_KIND_GAP_MS = 24 * 60 * 60_000L
@@ -120,8 +127,19 @@ internal object BackupAlerts {
     /** [n] large files have waited more than a day for a run with the foreground. */
     fun largeWaiting(n: Int, locale: Locale = Locale.getDefault()): BackupAlert = BackupAlert(BackupAlert.Kind.LARGE_WAITING, BigFiles.noticeTitle(n, locale), BigFiles.NOTICE_TEXT)
 
-    /** The id a kind is posted under: one for every status notice (a new one replaces the old), and one of its own for [autoOn], which must not take a failure's place. */
-    fun idOf(kind: BackupAlert.Kind): Int = if (kind == BackupAlert.Kind.AUTO_ON) AUTO_NOTIFICATION_ID else NOTIFICATION_ID
+    /** [n] files of a selection wait for a run with the app open. */
+    fun selectedWaiting(n: Int, locale: Locale = Locale.getDefault()): BackupAlert = BackupAlert(BackupAlert.Kind.SELECTED_WAITING, BigFiles.pickedTitle(n, locale), BigFiles.PICKED_TEXT)
+
+    /**
+     * The id a kind is posted under: one for the notices of a pause, a failure or a wait (a new one replaces the old), and one of its own for
+     * [autoOn], for [largeWaiting] and for [selectedWaiting], which must not take a failure's place.
+     */
+    fun idOf(kind: BackupAlert.Kind): Int = when (kind) {
+        BackupAlert.Kind.AUTO_ON -> AUTO_NOTIFICATION_ID
+        BackupAlert.Kind.LARGE_WAITING -> LARGE_NOTIFICATION_ID
+        BackupAlert.Kind.SELECTED_WAITING -> SELECTED_NOTIFICATION_ID
+        else -> NOTIFICATION_ID
+    }
 
     /** A notice is posted only when no screen of the app shows: with one up, the page says it. */
     fun tells(appVisible: Boolean): Boolean = !appVisible

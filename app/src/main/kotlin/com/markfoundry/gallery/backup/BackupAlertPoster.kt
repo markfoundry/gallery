@@ -88,9 +88,20 @@ internal object BackupAlertPoster {
         val app = context.applicationContext
         val allowed = Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
             ContextCompat.checkSelfPermission(app, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
-        return allowed && NotificationManagerCompat.from(app).areNotificationsEnabled()
+        val manager = NotificationManagerCompat.from(app)
+        // The channel alone can be turned off ("Backup status"): a notice posted to it is shown to nobody. No channel yet: it is made with the first notice.
+        val channelOn = manager.getNotificationChannel(BackupAlerts.CHANNEL_ID)?.importance != NotificationManagerCompat.IMPORTANCE_NONE
+        return allowed && manager.areNotificationsEnabled() && channelOn
     }
 
     /** The alert on screen says nothing any more (a run goes, or ended well): it is taken down. */
-    fun clear(context: Context) = NotificationManagerCompat.from(context.applicationContext).cancel(BackupAlerts.NOTIFICATION_ID)
+    fun clear(context: Context) {
+        val manager = NotificationManagerCompat.from(context.applicationContext)
+        manager.cancel(BackupAlerts.NOTIFICATION_ID)
+        // A run of the whole library that left nothing: no large file waits either.
+        manager.cancel(BackupAlerts.LARGE_NOTIFICATION_ID)
+    }
+
+    /** A selection runs with the foreground: its "needs the app open" notice says nothing any more. */
+    fun clearSelected(context: Context) = NotificationManagerCompat.from(context.applicationContext).cancel(BackupAlerts.SELECTED_NOTIFICATION_ID)
 }
