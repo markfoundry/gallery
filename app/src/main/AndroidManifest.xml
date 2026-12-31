@@ -46,7 +46,8 @@
          ACCESS_NETWORK_STATE lets WorkManager wait for Wi-Fi first (or for any network that is not roaming, when the user allowed
          mobile data). Cloud backup (owner decision 12-27, docs/CLOUD_BACKUP.md) is the one other use: files encrypted on the phone
          go to the bucket the user set up and allowed, by host and bucket name, through net/BucketGateway, over https only, on an
-         unmetered network. Nothing else uses the network: no analytics, no crash reports, no update checks, and no plain photo,
+         unmetered network (or, for newly added items only and only after the user allowed it, on mobile data that is not roaming,
+         within a limit a day). Nothing else uses the network: no analytics, no crash reports, no update checks, and no plain photo,
          face, name or identifier is ever sent. -->
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />

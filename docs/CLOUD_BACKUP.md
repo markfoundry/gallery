@@ -1557,3 +1557,35 @@ zeroed once imported). Its pages, share mode and service worker come later (`sea
   correct a skewed clock; it tries each request once; and `fetch` strips tabs around header values, so a `Content-Range` with a tab at an end
   is accepted there though section 12 refuses it. `-0` reads as 0, as Android's parser reads it (the JVM's reads a fraction): section 5 does
   not say which.
+
+### 13.17 New items on mobile data
+
+**"Back up new items on mobile data"**: a second switch under "Back up automatically while charging on Wi-Fi", **off by default**, also for
+every bucket set up before it existed (`CloudConfig.mobileData`, read as off when the saved file has no such key). It turns on only through
+its own question ("Use mobile data for new items?", buttons "Allow mobile data" and "Not now"); that answer is the permission, and the
+moment it was given is kept (`mobileConsentAtMs`). Turning it off asks nothing, takes its work away and stops a mobile run that is going.
+A new destination (Change) starts with it off again; the limit that was chosen is kept. With the automatic backup off the row is shown as
+not available and says why. No Android permission was added, and nothing tells 4G from 5G: the phone only says whether the network is
+metered, validated and roaming.
+
+- **Which items.** Only photos and videos the library got at or after that moment: MediaStore's date added (`MediaItem.addedSec`), compared
+  by the second (`MobileData.isNew`). The library as it was never goes over mobile data, and an item with no date added does not either.
+- **How much.** A limit a day, 100 MB, 300 MB (the default) or 1 GB, counted over what a mobile run sent while the phone was not on Wi-Fi
+  (`MobileMeter`, from the run's own progress; written at most once a second or a megabyte). The count is kept in `backup-watch.json` with
+  the local calendar day it belongs to, and the largest day seen wins: a restart keeps it and a clock set back gives nothing back
+  (`MobileData.spent`, `add`).
+- **Whole files only.** Before a mobile run starts, the new items that fit what is left of the day are chosen, smallest first
+  (`MobileData.take`). A file that does not fit waits whole, for Wi-Fi or the next day; nothing is cut mid file because of the limit, and a
+  run with nothing that fits does not start.
+- **On which link.** A metered, validated network that is not roaming, with Data Saver not keeping the app off it
+  (`MobileData.linkNo`; the reads are `DeviceConditions.roaming` and `dataSaverBlocks`, in the one file that reads the network). No charger
+  is needed; a low battery and battery saver still hold it. Data Saver is only read and said on the page, never worked around.
+- **What is sent.** The same encrypted objects to the same bucket through the same engine, target and ledger as every run: a mobile run
+  only narrows the list of files it is given. Its log lines hold counts and one-word reasons.
+
+**Not counted against the limit:** what a run adds besides the files themselves (thumbnails, the index, metadata), bytes of a file the
+bucket turned out to hold already are counted although they were not sent, and "Back up selected" on mobile data, which asks with its own
+size each time. A date added that MediaStore sets again (a file moved between volumes, a rebuilt media database) makes an old item read as
+new; the limit a day bounds what that can cost.
+
+The work and its rules are in docs/BACKUP_UNATTENDED.md section 13.

@@ -571,3 +571,47 @@ banners), `PrivacyStoredTextTest` reads documents, which is its purpose. "A pres
 `CloudAutoLookTest.aPressEndsTheHoldOfAStopAndAStartOfTheAppsOwnDoesNot` runs `BackupScheduler.noteStart` on a real file.
 
 None of the wiring was seen running on a phone (section 9).
+
+## 13. New items on mobile data (`MobileData.kt`, `CloudMobile.kt`, `MobileRun.kt`)
+
+What it is for the user: docs/CLOUD_BACKUP.md 13.17. Here: the work, and why the Wi-Fi backup of section 3 is as it was.
+
+**The Wi-Fi backup's pieces are not touched.** `CloudAuto.constraints()` and `BackupScheduler.constraints(...)` take no new argument and
+are built as before: the two looks still wait for the charger, an unmetered network and a battery that is not low, and the run they start
+still waits for both. Nothing the user allows for mobile data loosens them (`MobileWiringTest`).
+
+**Pieces of its own**, in place only while both switches are on and a bucket is the destination (`MobileData.wanted`, `CloudAuto.ensureMobile`):
+
+| Work | Name | Waits for |
+|---|---|---|
+| look, every six hours | `photo-backup-mobile-every` | a network that is not roaming, a battery that is not low |
+| look, soon after new photos | `photo-backup-mobile-new` | the same, and MediaStore's content trigger with the same quiet time |
+| the run | `photo-backup-mobile` (tags: backup, automatic, mobile) | a network that is not roaming, a battery that is not low |
+
+**The look** (`CloudMobileLook`) asks the link first and reads nothing for a link it cannot use: on Wi-Fi it does nothing at all, whatever
+the charger says (`on_wifi`); then `data_saver`, `no_network`, `roaming`. Then what holds the Wi-Fi backup (`BackupAutoRule.cloudStart`
+with the charger and the network taken as given: a run going or waiting, a restore, a Stop of the user's, battery saver, memory, a Vault
+import, the last ending), with a gap of its own (`lastMobileStartMs`) so that neither backup's start delays the other's. Then the library
+and the ledger: `nothing_new` when no new item waits, `limit` when none fits what is left of the day.
+
+**The run** is ordinary backup work with `mobile` set. It decides again from the link it finds when it starts (`MobileRun.mayStart`): on
+Wi-Fi, roaming, under Data Saver or with a switch off it ends having done nothing. A run that began on Wi-Fi is never turned into a mobile
+run, and a mobile run that finds Wi-Fi asks for one more look of the Wi-Fi backup (`photo-backup-auto-after-mobile`, with that look's own
+constraints, the charger included) and leaves. It takes only its plan (`MobileRun.taken`), counts what it sends, and says nothing of the
+library: no "nothing left", no cut counted for `BigFiles`, no hold after a slice that copied nothing (the limit a day bounds what is sent
+again). A mobile run that must wait (battery saver, heat, memory) ends instead of waiting in the queue; the next look starts another. Its
+retry after a bucket that could not be reached is a mobile run again.
+
+**One run at a time** is still the worker's flag (`BackupRunning.tryEnter`): the start that finds a run going ends at once.
+
+**The page.** The status card's line for queued work says "Waiting for mobile data or Wi-Fi, not roaming" when only the mobile run waits.
+Under the card one line says what new items wait for: that mobile data is allowed, "Today's limit for mobile data is used", "Waiting for
+Wi-Fi: 3 items are bigger than what is left of today's limit", "Data Saver is on", "The phone is roaming" (`MobileText.line`).
+"Keep backups going" says "New items go on mobile data, up to the limit a day" in the place of its mobile-data row.
+
+**The notice.** `MOBILE_LIMIT`, id 4135, "3 new items wait for Wi-Fi": when new items wait only because of the limit, at most once a day
+(`BackupAlerts.mayPost`), only when no screen of the app shows, taken down by a run of the library that left nothing.
+
+**Not verified on a phone:** none of it. Whether a content-triggered job with a network constraint runs promptly on mobile data in Doze,
+what `activeNetwork` reads under Data Saver on each Android version, and how often a ten-minute background slice finishes a video on a
+slow link (a cut upload starts again and its bytes count against the day) were not seen.
