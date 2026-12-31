@@ -278,14 +278,14 @@ class FreeUpCountsTest {
         assertEquals(FreeUpRefusal.BUCKET_NO_CONSENT, off.refusedNow)
         assertEquals(
             "2 of these were freed up. They were verified against their copies in your bucket on 27 Dec 2026. " +
-                "Your bucket cannot be used now: cloud backup is not allowed. Allow this bucket in Back up photos.",
+                "Your bucket cannot be used now: cloud backup is not allowed. Allow this bucket in Backup.",
             FreeUpTrashText.confirmLine(off, Locale.UK, utc),
         )
         // The saved key, a newer format, the place: that it cannot be used now, and where to see why.
         for (why in listOf(FreeUpRefusal.BUCKET_WRONG_KEY, FreeUpRefusal.BUCKET_NEWER_FORMAT, FreeUpRefusal.CLOUD_DESTINATION)) {
             assertEquals(
                 "$why",
-                "2 of these were freed up. They were verified against their copies in your bucket on 27 Dec 2026. Your bucket cannot be used now. Open Back up to see why.",
+                "2 of these were freed up. They were verified against their copies in your bucket on 27 Dec 2026. Your bucket cannot be used now. Open Backup to see why.",
                 FreeUpTrashText.confirmLine(note(RefusedBucket(bucket.target, why)), Locale.UK, utc),
             )
         }
@@ -293,7 +293,7 @@ class FreeUpCountsTest {
         val one = note(RefusedBucket(bucket.target, FreeUpRefusal.BUCKET_NO_CONSENT), records.take(1).map { it.copy(lookedAfter = false) })
         assertEquals(
             "Free up space moved this here. It was verified against its copy in your bucket on 27 Dec 2026. Its copy could not be looked at in your bucket after the move. " +
-                "Your bucket cannot be used now: cloud backup is not allowed. Allow this bucket in Back up photos.",
+                "Your bucket cannot be used now: cloud backup is not allowed. Allow this bucket in Backup.",
             FreeUpTrashText.confirmLine(one, Locale.UK, utc, ofOne = true),
         )
         // A refused bucket they were not moved against: the bucket they were backed up to, as with no backup.

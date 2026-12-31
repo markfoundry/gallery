@@ -82,7 +82,7 @@ class BucketPagesTest {
         for ((r, w) in words) assertEquals(w, BucketText.keptReason(r, 30))
         assertEquals("The copy in the bucket is not the same file", BucketText.why(FreeUpWhy.COPY_DIFFERENT))
         assertEquals("Could not be checked with the bucket", BucketText.why(FreeUpWhy.COPY_NOT_CHECKED))
-        assertEquals("Its backup entry has no checksum yet", BucketText.why(FreeUpWhy.NO_CHECKSUM))
+        assertEquals("Its backup copy cannot be checked yet", BucketText.why(FreeUpWhy.NO_CHECKSUM))
         // A file the ledger counts as backed up is never "not backed up yet": its copy is what is not there.
         assertEquals("Not found in your bucket", BucketText.why(FreeUpWhy.COPY_MISSING))
         assertEquals("Deleted from backup", BucketText.DELETED)
@@ -113,7 +113,7 @@ class BucketPagesTest {
         assertEquals(null, h.sub)
         val kept = p.blocks.filterIsInstance<FreeUpBlock.Kept>().single()
         assertEquals("42 kept", kept.title)
-        assertEquals(listOf("The copy in the bucket is not the same file: 30", "Its backup entry has no checksum yet: 12"), kept.rows.map { it.label })
+        assertEquals(listOf("The copy in the bucket is not the same file: 30", "Its backup copy cannot be checked yet: 12"), kept.rows.map { it.label })
         assertEquals(listOf("freeup-kept-copy-different-btn", "freeup-kept-no-checksum-btn"), kept.rows.map { it.tag })
         assertTrue(p.texts().contains("To see them on a new phone you need your recovery code."))
         assertEquals("Move 1,198 to Trash", p.actions().single { it.action == FreeUpAction.MOVE }.label)
@@ -420,7 +420,7 @@ class BucketPagesTest {
         val off = section(RefusedBucket(bucket.target, FreeUpRefusal.BUCKET_NO_CONSENT)).single()
         assertEquals("In your bucket", off.title)
         assertTrue(off.onlyCopy, off.onlyCopy.startsWith("They were verified in your bucket on "))
-        assertTrue(off.onlyCopy, off.onlyCopy.endsWith(" Your bucket cannot be used now: cloud backup is not allowed. Allow this bucket in Back up photos."))
+        assertTrue(off.onlyCopy, off.onlyCopy.endsWith(" Your bucket cannot be used now: cloud backup is not allowed. Allow this bucket in Backup."))
         assertFalse(off.onlyCopy, off.onlyCopy.contains("no longer uses") || off.onlyCopy.contains("They are in"))
         assertEquals(
             "A photo still in Trash comes back with Restore in Trash. A photo already emptied from Trash comes back from the Cloud library once your bucket can be used again, if your backup still uses the key it was backed up under: pick it and use Restore.",
@@ -430,7 +430,7 @@ class BucketPagesTest {
         assertTrue(off.months.flatMap { it.rows }.all { it.copy.isEmpty() && it.open == null })
         // The saved key, a newer format, the place: where to see why.
         val key = section(RefusedBucket(bucket.target, FreeUpRefusal.BUCKET_WRONG_KEY)).single()
-        assertTrue(key.onlyCopy, key.onlyCopy.endsWith(" Your bucket cannot be used now. Open Back up to see why."))
+        assertTrue(key.onlyCopy, key.onlyCopy.endsWith(" Your bucket cannot be used now. Open Backup to see why."))
         // One whose copy could not be looked at after its move: a past check, and that.
         val unlooked = section(RefusedBucket(bucket.target, FreeUpRefusal.BUCKET_NO_CONSENT), records + record(6, target = bucket.target, stamp = bucket.stamp, verifiedAt = 1_799_000_000_000L)).single()
         assertTrue(unlooked.onlyCopy, unlooked.onlyCopy.contains("The copy of 1 of them could not be looked at after its move."))
@@ -462,20 +462,20 @@ class BucketPagesTest {
         val texts = page(ui(offer = offer)).everyText()
         assertTrue(texts.toString(), texts.contains("The check will download about 1.2 GB from your bucket to read the copies back."))
         val limit = BucketText.wholeUpTo(US)
-        assertTrue(texts.toString(), texts.contains("2 items over $limit are spot-checked: their first and last parts are read back. Turn on Check videos in full to read them whole."))
-        assertEquals("1 item over $limit is spot-checked: its first and last parts are read back. Turn on Check videos in full to read it whole.", BucketText.spotChecked(1, US))
+        assertTrue(texts.toString(), texts.contains("2 items over $limit are spot-checked: their start and end are read back. Turn on Check videos in full to read them whole."))
+        assertEquals("1 item over $limit is spot-checked: its start and end are read back. Turn on Check videos in full to read it whole.", BucketText.spotChecked(1, US))
         // Videos checked in full: no spot-check line; nothing to read: no download line.
         val none = page(ui(offer = offer.copy(readBackBytes = 0, spotChecked = 0))).everyText()
         assertTrue(none.none { it.startsWith("The check will download") || it.contains("spot-checked") })
         // The move's confirm says how each was verified, from the records: read whole, or spot-checked and the checksum, never one phrase.
-        assertTrue(BucketText.moveBody(null, 3, 0, US).contains("Each one was read back from your bucket in full and matched this phone's file. Your bucket is looked at again just before and after each batch."))
+        assertTrue(BucketText.moveBody(null, 3, 0, US).contains("Each one was read back from your bucket in full and matched this phone's file. Your bucket is looked at again just before and after each request."))
         assertEquals(
-            "2 were read back from your bucket in full and matched this phone's file. 1 item over $limit was spot-checked: its first and last parts were read back and " +
-                "matched this phone's file there, and the checksum your backup recorded matched the whole file. Its middle was not read.",
+            "2 were read back from your bucket in full and matched this phone's file. 1 item over $limit was spot-checked: its start and end were read back and " +
+                "matched this phone's file there, and the fingerprint your backup recorded matched the whole file. Its middle was not read.",
             BucketText.readBackLine(3, 1, US),
         )
         assertEquals(
-            "2 items over $limit were spot-checked: their first and last parts were read back and matched this phone's file there, and the checksum your backup " +
+            "2 items over $limit were spot-checked: their start and end were read back and matched this phone's file there, and the fingerprint your backup " +
                 "recorded matched each whole file. Their middle was not read.",
             BucketText.readBackLine(2, 2, US),
         )
@@ -489,7 +489,7 @@ class BucketPagesTest {
     fun theCardSaysWhatIsInTheBucket() {
         assertEquals("About 18.2 GB is in your bucket. Check it to free the space.", BucketText.cardStatus(null, 0, 0, 18_200_000_000L, US))
         assertEquals("Checking with your bucket: 212 of 1,240", BucketText.cardStatus(212 to 1_240, 0, 0, 0, US))
-        assertEquals(FreeUpText.cardStatus(null, 5, 0, 0, "", US), BucketText.cardStatus(null, 5, 0, 9, US))
+        assertEquals(FreeUpText.cardStatus(null, 5, 0, 0, US), BucketText.cardStatus(null, 5, 0, 9, US))
     }
 
     @Test

@@ -47,9 +47,9 @@ object BucketText {
     /** Items read back by their first and last parts only (Check videos in full is off): by size, so a big image too. */
     fun spotChecked(count: Int, locale: Locale = Locale.getDefault()): String =
         if (count == 1) {
-            "1 item over ${wholeUpTo(locale)} is spot-checked: its first and last parts are read back. Turn on Check videos in full to read it whole."
+            "1 item over ${wholeUpTo(locale)} is spot-checked: its start and end are read back. Turn on Check videos in full to read it whole."
         } else {
-            "${n(count, locale)} items over ${wholeUpTo(locale)} are spot-checked: their first and last parts are read back. Turn on Check videos in full to read them whole."
+            "${n(count, locale)} items over ${wholeUpTo(locale)} are spot-checked: their start and end are read back. Turn on Check videos in full to read them whole."
         }
 
     const val CHECK_VIDEOS_IN_FULL = "Check videos in full"
@@ -66,7 +66,7 @@ object BucketText {
         }
 
     /** The switch's line: the size is the spot-check's. */
-    val CHECK_VIDEOS_IN_FULL_BODY: String get() = "Off: an item over ${wholeUpTo()} (a video, mostly) is spot-checked by its first and last parts. On: all of it is read back."
+    val CHECK_VIDEOS_IN_FULL_BODY: String get() = "Off: an item over ${wholeUpTo()} (a video, mostly) is spot-checked at its start and end. On: all of it is read back."
 
     /** The age choice: "Older than 30 days" (7, 30, 90 or 365 days; never under 7). */
     fun ageTitle(days: Int): String = "Older than ${FreeUpText.ageLabel(days)}"
@@ -113,7 +113,7 @@ object BucketText {
     /** Not one of 13.2's words: a file the ledger counts as backed up whose copy the bucket does not have now. */
     const val NOT_FOUND = "Not found in your bucket"
     const val COULD_NOT_CHECK = "Could not be checked with the bucket"
-    const val NO_CHECKSUM = "Its backup entry has no checksum yet"
+    const val NO_CHECKSUM = "Its backup copy cannot be checked yet"
 
     /** Kept with this word: a deletion from the backup (format 2). This version pauses instead, so it is not seen yet. */
     const val DELETED = "Deleted from backup"
@@ -176,7 +176,7 @@ object BucketText {
         "They stay in your backup. $RECOVERY_CODE",
         listOfNotNull(
             readBackLine(verified, spot, locale),
-            "Your bucket is looked at again just before and after each batch.",
+            "Your bucket is looked at again just before and after each request.",
             FreeUpText.includes(checkedWith),
         ).joinToString(" "),
     ).joinToString("\n\n")
@@ -192,8 +192,8 @@ object BucketText {
         }
         val spotLine = when {
             spot <= 0 -> null
-            spot == 1 -> "1 item over ${wholeUpTo(locale)} was spot-checked: its first and last parts were read back and matched this phone's file there, and the checksum your backup recorded matched the whole file. Its middle was not read."
-            else -> "${n(spot, locale)} items over ${wholeUpTo(locale)} were spot-checked: their first and last parts were read back and matched this phone's file there, and the checksum your backup recorded matched each whole file. Their middle was not read."
+            spot == 1 -> "1 item over ${wholeUpTo(locale)} was spot-checked: its start and end were read back and matched this phone's file there, and the fingerprint your backup recorded matched the whole file. Its middle was not read."
+            else -> "${n(spot, locale)} items over ${wholeUpTo(locale)} were spot-checked: their start and end were read back and matched this phone's file there, and the fingerprint your backup recorded matched each whole file. Their middle was not read."
         }
         return listOfNotNull(wholeLine, spotLine).joinToString(" ")
     }
@@ -304,7 +304,7 @@ object BucketText {
         // Photos in Trash whose copy was gone after their move, or not looked at since: never "Delete those photos in Trash".
         copyGone > 0 || notLookedAfter > 0 -> trashCardLine(copyGone, notLookedAfter, locale, goneElsewhere, notLookedElsewhere)
         checkedBytes <= 0 && inTrashBytes <= 0 && offerBytes > 0 -> "About ${SizeFormat.bytes(offerBytes, locale)} is in your bucket. Check it to free the space."
-        else -> FreeUpText.cardStatus(null, checkedBytes, inTrashBytes, 0L, "", locale)
+        else -> FreeUpText.cardStatus(null, checkedBytes, inTrashBytes, 0L, locale)
     }
 
     /**
@@ -423,7 +423,7 @@ object BucketText {
     const val LIST_DAMAGED = "Free up space is paused: part of your backup's list cannot be read."
     const val REPOSITORY_DAMAGED = "Free up space is paused: your backup's own files in the bucket are missing or damaged. Back up once to repair them, then try again."
     const val UNREACHABLE = "Could not reach your bucket. Try again in a moment."
-    const val CANNOT_USE = "Your bucket cannot be used now. Open Back up to see why."
+    const val CANNOT_USE = "Your bucket cannot be used now. Open Backup to see why."
 
     /** The refusal's words for a bucket, or null when a drive's say it (photo access, photo locations, the Vault). */
     fun refusal(r: FreeUpRefusal): String? = when (r) {
