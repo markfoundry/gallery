@@ -4,7 +4,7 @@ import com.markfoundry.gallery.AppInfo
 import com.markfoundry.gallery.domain.CloudConfig
 import com.markfoundry.gallery.domain.CloudProvider
 
-/** The words of the cloud setup and the cloud rows of Back up photos. Pure, so the wording is tested (it makes promises about what is sent). */
+/** The words of the cloud setup and the cloud rows of Backup. Pure, so the wording is tested (it makes promises about what is sent). */
 object CloudText {
     const val OPEN_TITLE = "Back up to the cloud"
     const val OPEN_BUTTON = "Back up to the cloud"
@@ -169,7 +169,7 @@ object CloudText {
     const val AUTO_ON_OK = "OK"
 
     /** On the last step of the setup, when the switch is on (a bucket set up again keeps the user's off): a new backup starts without a press. */
-    const val STARTS_BY_ITSELF = "When this is done, the backup starts by itself whenever the phone is charging on Wi-Fi, the first one too. A switch in Back up photos turns that off."
+    const val STARTS_BY_ITSELF = "When this is done, the backup starts by itself whenever the phone is charging on Wi-Fi, the first one too. A switch in Backup turns that off."
     private const val AUTO_OFF = "Off. A backup starts only when you tap Back up now."
 
     fun autoSummary(on: Boolean): String = if (on) AUTO_ON else AUTO_OFF

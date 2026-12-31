@@ -48,11 +48,11 @@ object ShareWords {
     const val TIER_ONE = "Made without your share service, this link cannot be cancelled early, and whoever opens it can see your cloud's address and name, " +
         "its folder and your key ID (never the application key)."
 
-    const val TIER_TWO = "Made through your share service: you can cancel it at any time in Back up photos > Share links."
+    const val TIER_TWO = "Made through your share service: you can cancel it at any time in Backup > Share links."
 
     const val NO_SITE_TITLE = "Set up your share site first"
-    const val NO_SITE_BODY = "A link opens on a site of your own. Add its address in Back up photos > Share links."
-    const val OPEN_BACKUP = "Open Back up photos"
+    const val NO_SITE_BODY = "A link opens on a site of your own. Add its address in Backup > Share links."
+    const val OPEN_BACKUP = "Open Backup"
     const val NONE_IN_BUCKET = "None of these items are in the cloud, so there is nothing to share."
     const val NOT_LISTED = "The link was made, but it could not be added to Your links on this phone. Copy it now."
     const val NO_SESSION = "The cloud cannot be read just now, so no link was made. Try again."

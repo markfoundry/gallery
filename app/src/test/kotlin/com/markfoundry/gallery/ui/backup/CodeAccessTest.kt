@@ -11,7 +11,7 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** Who may see the recovery code on Back up photos, and the guard that closes it when the app is left. */
+/** Who may see the recovery code on Backup, and the guard that closes it when the app is left. */
 class CodeAccessTest {
     @Test
     fun aPhoneWithAScreenLockAsksForItBeforeAnythingOpens() {

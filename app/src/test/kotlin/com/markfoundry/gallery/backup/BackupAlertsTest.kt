@@ -56,7 +56,7 @@ class BackupAlertsTest {
         val failed = BackupAlerts.ending(result(BackupEnd.Complete, copied = 5, failed = 3), cloud = true)!!
         assertEquals(BackupAlert.Kind.FAILED, failed.kind)
         assertEquals("3 files could not be copied", failed.title)
-        assertEquals("Open Back up photos to see what to do.", failed.text)
+        assertEquals("Open Backup to see what to do.", failed.text)
         assertEquals("Your cloud refused the key", BackupAlerts.ending(result(BackupEnd.Cloud(CloudWhy.WRONG_KEY)), cloud = true)!!.title)
         assertEquals("Could not reach the cloud", BackupAlerts.ending(result(BackupEnd.Cloud(CloudWhy.NO_CONNECTION)), cloud = true)!!.title)
         assertEquals("Not enough room on this phone", BackupAlerts.ending(result(BackupEnd.PhoneFull), cloud = true)!!.title)
@@ -93,10 +93,10 @@ class BackupAlertsTest {
         val one = BackupAlerts.stale(1, Locale.UK)
         assertEquals(BackupAlert.Kind.STALE, one.kind)
         assertEquals("1 file has waited more than a day for backup", one.title)
-        assertEquals("Open Back up photos to see why.", one.text)
+        assertEquals("Open Backup to see why.", one.text)
         val many = BackupAlerts.stale(1234, Locale.UK)
         assertEquals("1,234 files have waited more than a day for backup", many.title)
-        assertEquals("Open Back up photos to see why.", many.text)
+        assertEquals("Open Backup to see why.", many.text)
     }
 
     @Test
@@ -104,7 +104,7 @@ class BackupAlertsTest {
         val a = BackupAlerts.autoOn()
         assertEquals(BackupAlert.Kind.AUTO_ON, a.kind)
         assertEquals("Automatic backup is on", a.title)
-        assertTrue(a.text, a.text.contains("by itself while the phone charges on Wi-Fi") && a.text.contains("turn this off in Back up photos"))
+        assertTrue(a.text, a.text.contains("by itself while the phone charges on Wi-Fi") && a.text.contains("turn this off in Backup"))
         assertTrue(BackupAlerts.tellsAutoOn(BackupWatchState(), appVisible = false))
         assertFalse("with the page up, its switch says it", BackupAlerts.tellsAutoOn(BackupWatchState(), appVisible = true))
         assertFalse("once", BackupAlerts.tellsAutoOn(BackupWatchState(autoToldAtMs = 5), appVisible = false))
@@ -121,7 +121,7 @@ class BackupAlertsTest {
         val one = BackupAlerts.largeWaiting(1, Locale.UK)
         assertEquals(BackupAlert.Kind.LARGE_WAITING, one.kind)
         assertEquals("1 large file is waiting for Back up now", one.title)
-        assertEquals("They are too big for a backup in the background. Open Back up photos and tap Back up now.", one.text)
+        assertEquals("They are too big for a backup in the background. Open Backup and tap Back up now.", one.text)
         assertEquals("1,234 large files are waiting for Back up now", BackupAlerts.largeWaiting(1234, Locale.UK).title)
         // Every status notice shares one id; "Automatic backup is on" must not take the place of a failure nobody has seen.
         for (kind in BackupAlert.Kind.entries) {
@@ -171,7 +171,7 @@ class BackupAlertsTest {
         val gaveUp = BackupAlerts.error(gaveUp = true)
         assertEquals(BackupAlert.Kind.ERROR, gaveUp.kind)
         assertEquals("Backup stopped by an error", gaveUp.title)
-        assertEquals("three in a row: it does not say it tries again", "Open Back up photos to see what to do.", gaveUp.text)
+        assertEquals("three in a row: it does not say it tries again", "Open Backup to see what to do.", gaveUp.text)
     }
 
     @Test
