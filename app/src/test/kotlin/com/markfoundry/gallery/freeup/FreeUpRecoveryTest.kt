@@ -407,10 +407,15 @@ class FreeUpRecoveryTest {
         // Its copy has had no look since it got there: the next session looks, and the screens say so until then.
         assertEquals(listOf(1L, 2L), AfterMoveLook.pending(all).map { it.mediaId }.sorted())
         assertEquals(2, FreeUpCounts.summary(all, bucket, clock.t).inTrash)
-        // Put them back takes them out of Trash, by their move.
+        // Trash emptied for one: it is in Freed up, said as not looked at since.
+        lib.delete(2)
+        recovery().recover(bucket)
+        assertEquals(listOf(2L), FreeUpCounts.freed(store.all()).map { it.mediaId })
+        assertFalse(store.get(bucket.target, 2)!!.lookedAfter)
+        // Put them back takes the other out of Trash, by their move.
         val back = runBlocking { FreeUpMover(store, lib, NoCopies(bucket), running, clock::now, pause = { clock.t += it }).putBack(requests, "m1") }
-        assertEquals(2, back.back)
-        assertEquals(listOf(false, false), listOf(lib.trashed(1), lib.trashed(2)))
+        assertEquals(1, back.back)
+        assertEquals(false, lib.trashed(1))
     }
 
     @Test

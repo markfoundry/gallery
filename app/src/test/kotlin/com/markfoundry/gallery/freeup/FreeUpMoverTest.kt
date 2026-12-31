@@ -616,6 +616,9 @@ class FreeUpMoverTest {
         assertEquals(1, r.landedEarlier)
         for (id in listOf(2L, 3L)) assertEquals(FreeUpState.LEFT to FreeUpWhy.ALREADY_IN_TRASH, store.get(dest.target, id)!!.let { it.state to it.why })
         assertEquals(2, r.alreadyInTrash)
+        // Put them back takes it out of Trash by the move that asked for it.
+        assertEquals(1, runBlocking { mover().putBack(requests, "m0") }.back)
+        assertEquals(false, lib.trashed(1))
     }
 
     @Test
