@@ -44,6 +44,13 @@ class IndexRead(
     val names: Set<String> = emptySet(),
     /** The bytes of the segments this read fetched. */
     val bytes: Long = 0,
+    /** Every line of every id as this read merged them: what a writer and the purge decide from. Null only for a read made by hand in a test. */
+    val view: IndexView? = null,
+    /**
+     * Each segment that was read, with the provider's last-modified time of its object (one with no time that can be read is given the earliest time there is:
+     * everything of its ids then counts as written after it, and nothing of them is erased).
+     */
+    val segmentsAt: List<SegmentAt> = emptyList(),
 )
 
 /**
@@ -65,6 +72,9 @@ class CloudIndex(
 ) {
     private val ad = "gcb1/journal/$stamp".toByteArray()
     private val pending = ArrayList<CloudEntry>()
+
+    /** Tombstones that wait in the journal ([bury]): stored only by [flushRemoval], never by a backup's [flush]. */
+    private val graves = ArrayList<Tombstone>()
     private var loaded = false
     private var known: MutableSet<String>? = null
     private var numbersChecked = false
@@ -95,7 +105,10 @@ class CloudIndex(
         } finally {
             key.fill(0)
             // A reading that did not get to its end is done again from the start at the next question: nothing of it is kept twice.
-            if (!loaded) pending.clear()
+            if (!loaded) {
+                pending.clear()
+                graves.clear()
+            }
         }
     }
 
@@ -108,7 +121,9 @@ class CloudIndex(
         } catch (_: GeneralSecurityException) {
             return -1
         }
-        CloudEntry.fromJson(String(plain, Charsets.UTF_8))?.let(pending::add)
+        val line = String(plain, Charsets.UTF_8)
+        // A record is an entry or a tombstone; anything else (a line of a later build) is passed over.
+        CloudEntry.fromJson(line)?.let(pending::add) ?: Tombstone.fromJson(line)?.let(graves::add)
         return at + 4 + n
     }
 
@@ -118,29 +133,48 @@ class CloudIndex(
         return pending.size
     }
 
+    /** The tombstones that wait in the journal. */
+    @Synchronized
+    fun graves(): List<Tombstone> {
+        load()
+        return graves.toList()
+    }
+
+    /**
+     * Puts a tombstone in the journal (and makes it durable): its id is deleted from the backup once its segment is stored ([flushRemoval]). **Called by
+     * the removal writer alone** (a source scan holds that), after the request was saved in its own queue and the marker read back as 2.
+     */
+    @Synchronized
+    fun bury(t: Tombstone) {
+        load()
+        require(Purge.isId(t.id) && t.atMs >= 0 && t.purgeAfterMs >= t.atMs && t.atMs < Long.MAX_VALUE - 1) { "not a tombstone a writer may write" }
+        append(t.toJson())
+        graves += t
+    }
+
     /** Puts [entry] in the journal (and makes it durable). */
     @Synchronized
     fun add(entry: CloudEntry) {
         load()
-        append(entry)
+        append(entry.toJson())
         pending += entry
         // An entry made again from an object's own block (a cut name, no hash) does not make the file "indexed": the full entry of a file found again is still wanted.
         if (!entry.rebuilt) known?.add(entry.id)
     }
 
-    /** One record: its length, then the entry's JSON sealed with the journal key. */
-    private fun record(entry: CloudEntry, key: ByteArray): ByteArray {
-        val blob = Gcm.seal(key, entry.toJson().toByteArray(Charsets.UTF_8), ad)
+    /** One record: its length, then the line's JSON sealed with the journal key. */
+    private fun record(line: String, key: ByteArray): ByteArray {
+        val blob = Gcm.seal(key, line.toByteArray(Charsets.UTF_8), ad)
         return java.nio.ByteBuffer.allocate(4).putInt(blob.size).array() + blob
     }
 
-    private fun append(entry: CloudEntry) {
+    private fun append(line: String) {
         val file = journal ?: return
         file.parentFile?.mkdirs()
         val key = keys.journal()
         try {
             FileOutputStream(file, true).use { out ->
-                out.write(record(entry, key))
+                out.write(record(line, key))
                 out.fd.sync()
             }
         } finally {
@@ -159,7 +193,8 @@ class CloudIndex(
         val key = keys.journal()
         try {
             FileOutputStream(next).use { out ->
-                for (e in pending) out.write(record(e, key))
+                for (e in pending) out.write(record(e.toJson(), key))
+                for (t in graves) out.write(record(t.toJson(), key))
                 out.fd.sync()
             }
         } finally {
@@ -171,11 +206,47 @@ class CloudIndex(
     /**
      * Uploads what the journal holds as numbered segments (256 entries at most each) and empties the journal as each is stored. A
      * failure leaves the rest in the journal for the next time, and throws.
+     *
+     * **No tombstone is stored here**: a line of format 2 is never written under a marker that may say 1 (spec/CLOUD_DELETE.md section 3.7), so a
+     * backup run stores its entries and leaves a tombstone that waits in the journal for the removal that put it there ([flushRemoval]).
      */
     @Synchronized
     fun flush() {
         load()
         if (pending.isEmpty()) return
+        numbers()
+        while (pending.isNotEmpty()) {
+            val batch = pending.take(SEGMENT)
+            store(batch, emptyList())
+            repeat(batch.size) { pending.removeAt(0) }
+            rewrite()
+        }
+    }
+
+    /**
+     * The removal writer's own flush, **at once** and not at the next 200 files: [putBacks] (entries written again, later than their tombstones) and
+     * every tombstone the journal holds, as numbered segments. The caller read the marker back as 2 in this run. The backup's own waiting entries
+     * are not stored here: they wait for the backup's flush, which first looks for ids deleted since ([newTombstones]). A failure throws; the
+     * tombstones not yet stored stay in the journal.
+     */
+    @Synchronized
+    fun flushRemoval(putBacks: List<CloudEntry>) {
+        load()
+        if (putBacks.isEmpty() && graves.isEmpty()) return
+        numbers()
+        val entries = ArrayList(putBacks)
+        while (entries.isNotEmpty() || graves.isNotEmpty()) {
+            val batch = entries.take(SEGMENT)
+            val dead = graves.take(SEGMENT - batch.size)
+            store(batch, dead)
+            repeat(batch.size) { entries.removeAt(0) }
+            repeat(dead.size) { graves.removeAt(0) }
+            rewrite()
+        }
+    }
+
+    /** The number the next segment gets is known, and is this bucket's. */
+    private fun numbers() {
         // A folder whose segments were deleted while its key object was kept (only o/ and x/ wiped) has no segment to number from: this phone's old numbers would leave every
         // number below the first one it writes as a gap, for good. Looked at once per index (one request), only when this phone has numbers to forget.
         if (!numbersChecked) {
@@ -184,24 +255,27 @@ class CloudIndex(
         }
         // A phone that never looked at the bucket's own segments (a new phone, or a lost state file) must not number from 1.
         if (!state.seqKnown()) state.setNextSeq(read().maxSeq + 1)
-        while (pending.isNotEmpty()) {
-            val batch = pending.take(SEGMENT)
-            val seq = state.nextSeq()
-            // The segment's own name goes into its key and its authentication: a segment moved to another name, or two swapped, does not open.
-            val name = random()
-            val master = keys.master()
-            val sealed = try {
-                CloudSeal.seal(master, CloudFormat.KIND_INDEX, segmentId(name), CloudEntry.segment(seq, batch))
-            } finally {
-                master.fill(0)
-            }
-            s3.put("x/" + CloudKeys.hex(name), sealed)
-            // The number is spent only once the segment is stored: a failed upload leaves no gap.
-            state.setNextSeq(seq + 1)
-            repeat(batch.size) { pending.removeAt(0) }
-            rewrite()
-        }
     }
+
+    /** One segment of [batch] and [dead], sealed under a new name and stored; its number is spent only once it is. */
+    private fun store(batch: List<CloudEntry>, dead: List<Tombstone>) {
+        val seq = state.nextSeq()
+        // The segment's own name goes into its key and its authentication: a segment moved to another name, or two swapped, does not open.
+        val name = random()
+        val master = keys.master()
+        val sealed = try {
+            CloudSeal.seal(master, CloudFormat.KIND_INDEX, segmentId(name), segmentOf(seq, batch, dead))
+        } finally {
+            master.fill(0)
+        }
+        s3.put("x/" + CloudKeys.hex(name), sealed)
+        // The number is spent only once the segment is stored: a failed upload leaves no gap.
+        state.setNextSeq(seq + 1)
+    }
+
+    /** A segment's plaintext: the first line, the entries, then the tombstones, one line each. */
+    private fun segmentOf(seq: Int, entries: List<CloudEntry>, dead: List<Tombstone>): ByteArray =
+        if (dead.isEmpty()) CloudEntry.segment(seq, entries) else (String(CloudEntry.segment(seq, emptyList()), Charsets.UTF_8).trimEnd('\n') + "\n" + (entries.map { it.toJson() } + dead.map { it.toJson() }).joinToString("\n")).toByteArray(Charsets.UTF_8)
 
     /**
      * Every segment of the bucket, read by the format 2 rules ([IndexView]): the merged entries and what is wrong. Nothing is skipped without being counted. **A segment whose number another
@@ -209,6 +283,7 @@ class CloudIndex(
      */
     fun read(): IndexRead {
         val segments = ArrayList<Segment2>()
+        val at = ArrayList<SegmentAt>()
         var unreadable = 0
         var strays = 0
         var fetched = 0L
@@ -237,6 +312,7 @@ class CloudIndex(
                         continue
                     }
                     segments += seg
+                    at += SegmentAt(seg, o.modifiedMs ?: Long.MIN_VALUE)
                 } catch (_: CloudCryptoException) {
                     unreadable++
                 }
@@ -250,12 +326,13 @@ class CloudIndex(
         val gaps = (1..max).filter { it !in seqs && it !in replaced }
         // The format 2 view: an id a tombstone decides is not an entry. A damaged line (a damaged tombstone is one) is counted by its lines; a line this
         // reader skips is counted apart; a segment another one replaces is not read, so its lines are not counted.
-        val view = IndexView.of(segments)
+        // The segments that did not open are part of the view (as nothing read): what a purge decides from must know of them.
+        val view = IndexView.of(segments + List<Segment2?>(unreadable) { null })
         return IndexRead(
             view.live, listed.size, unreadable, gaps, max, duplicateSeqs = seqs.size - seqs.toSet().size, strays = strays, badLines = view.badLines,
             deleted = view.deleted, newer = view.newer, damagedTombstones = view.damagedTombstones, raisesMarker = view.raisesMarker,
             names = listed.mapNotNullTo(HashSet()) { o -> o.key.removePrefix("x/").takeIf { segmentId(it) != null } },
-            bytes = fetched,
+            bytes = fetched, view = view, segmentsAt = at,
         )
     }
 

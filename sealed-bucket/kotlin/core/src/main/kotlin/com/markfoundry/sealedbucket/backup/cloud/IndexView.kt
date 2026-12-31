@@ -7,7 +7,16 @@ import com.markfoundry.sealedbucket.backup.cloud.rust.RustReaders
  * purger's clock reaches [purgeAfterMs]. It carries no name, folder, size or hash.
  */
 @SealedBucketInternal
-data class Tombstone(val id: String, val atMs: Long, val purgeAfterMs: Long)
+data class Tombstone(val id: String, val atMs: Long, val purgeAfterMs: Long) {
+    /** The line as a writer writes it: these five fields and no other (section 3.7). */
+    fun toJson(): String = """{"v":2,"k":"del","id":"$id","at":$atMs,"pa":$purgeAfterMs}"""
+
+    companion object {
+        /** A `del` line read by the format's own rules, or null when [line] is not one. */
+        fun fromJson(line: String): Tombstone? =
+            IndexView.parseSegment(("{\"seg\":1,\"seq\":1,\"replaces\":[]}\n" + line).toByteArray(Charsets.UTF_8))?.takeIf { it.malformed == 0 && it.entries.isEmpty() }?.tombstones?.singleOrNull()
+    }
+}
 
 /** An id a tombstone decides: the winning [tombstone], and the [entry] shown when any entry names the id (null when none does). */
 @SealedBucketInternal
