@@ -86,6 +86,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.lifecycle.compose.LifecycleStartEffect
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem as PlayerItem
 import androidx.media3.common.PlaybackException
@@ -94,6 +95,7 @@ import androidx.media3.common.Player
 import androidx.media3.common.Tracks
 import androidx.media3.common.VideoSize
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.SeekParameters
 import coil3.compose.AsyncImage
@@ -122,6 +124,19 @@ internal val VIDEO_SPEEDS = listOf(0.5f, 1f, 1.5f, 2f)
 /** Seek step of a double tap on the left or right third, and of the accessibility slider. */
 internal const val SEEK_STEP_MS = 10_000L
 internal const val SLIDER_STEP_MS = 5_000L
+
+/**
+ * How far the viewer's player reads ahead of a file on this phone. ExoPlayer's own target for one is about 33 MB (19.7 MB
+ * of video and 13.1 MB of sound, up to 50 seconds), held for as long as the video is loaded; a file on the phone needs no
+ * such lead. The start values are ExoPlayer's own, so a video starts as quickly as before.
+ */
+internal object ViewerVideoBuffer {
+    const val MIN_MS = 1_000
+    const val MAX_MS = 5_000
+    const val START_MS = 1_000
+    const val RESTART_MS = 1_000
+    const val TARGET_BYTES = 16 * 1024 * 1024
+}
 
 /**
  * One video player for the whole viewer. Only the settled page's video (or a Motion Photo's clip) is loaded; every
@@ -199,8 +214,15 @@ internal class ViewerVideo(private val context: Context, muted: Boolean, loop: B
         }
     }
 
+    @androidx.annotation.OptIn(UnstableApi::class) // DefaultLoadControl is media3's UnstableApi
     private fun ensurePlayer(): ExoPlayer = player ?: ExoPlayer.Builder(context)
         .setMediaSourceFactory(LocalOnlyPlayback.mediaSourceFactory(context))
+        .setLoadControl(
+            DefaultLoadControl.Builder()
+                .setBufferDurationsMs(ViewerVideoBuffer.MIN_MS, ViewerVideoBuffer.MAX_MS, ViewerVideoBuffer.START_MS, ViewerVideoBuffer.RESTART_MS)
+                .setTargetBufferBytes(ViewerVideoBuffer.TARGET_BYTES)
+                .build(),
+        )
         .setAudioAttributes(VIDEO_AUDIO, AutoplayPolicy.takesAudioFocus(muted))
         .setHandleAudioBecomingNoisy(true)
         .build()
@@ -363,6 +385,20 @@ internal class ViewerVideo(private val context: Context, muted: Boolean, loop: B
         }
     }
 
+    /**
+     * The app left the screen with a video loaded: the player lets go of its buffer and its decoders (they are the largest
+     * thing the viewer holds, and a stopped app that keeps them is the first one the system ends). The video and its
+     * place stay; [wake] makes it ready again. Leaving is already paused (VideoAutoplay.kt), so nothing was playing.
+     */
+    fun sleep() {
+        player?.stop()
+    }
+
+    /** The app is back: the loaded video is prepared again where it stood, paused; the frame on the surface stays until its own is drawn. */
+    fun wake() {
+        if (loadedId != null && !failed) player?.prepare()
+    }
+
     fun release() {
         player?.run {
             removeListener(listener)
@@ -378,6 +414,11 @@ internal fun rememberViewerVideo(muted: Boolean, loop: Boolean): ViewerVideo {
     val context = LocalContext.current
     val video = remember { ViewerVideo(context.applicationContext, muted, loop) }
     DisposableEffect(video) { onDispose { video.release() } }
+    // Stopped, not just paused: a pause (a dialog of another app, the shade) keeps the player ready.
+    LifecycleStartEffect(video) {
+        video.wake()
+        onStopOrDispose { video.sleep() }
+    }
     LaunchedEffect(video.isPlaying) {
         while (video.isPlaying) {
             video.syncPosition()
