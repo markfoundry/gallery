@@ -172,6 +172,22 @@ class BucketPagesTest {
     }
 
     @Test
+    fun photosMaybeMovedAfterTheyChangedAreSaidOnTheBucketsPagesOnceAndNoDeleteIsInvited() {
+        val line = "1 photo may have been moved to Trash by Free up space after it changed. Check Trash; it stays there for 30 days."
+        // Ready, with its own way to Trash (nothing else of Free up space's is there).
+        val ready = page(ui(summary = aSummary(verified = 5, verifiedBytes = 5).copy(destination = bucket, changedThenTrashed = 1)))
+        val note = ready.blocks.filterIsInstance<FreeUpBlock.Note>().single { it.text == line }
+        assertEquals(com.markfoundry.gallery.ui.freeup.NoteTone.WARNING, note.tone)
+        assertEquals(listOf(FreeUpAction.OPEN_TRASH), note.actions.map { it.action })
+        // Under a move's result: once, and no word of deleting in Trash.
+        val moved = MoveResult(MoveEnd.DONE, moved = 3, movedBytes = 3, trashEndsSec = 1_800_000_000L, batch = "m1", changedThenTrashed = 1)
+        val s = aSummary(inTrash = 3, inTrashBytes = 3, trashEndsSec = 1_800_000_000L).copy(destination = bucket, changedThenTrashed = 1)
+        val done = page(ui(summary = s).copy(result = moved, resultInTrash = 3))
+        assertEquals(1, done.everyText().count { it == line })
+        assertTrue(done.everyText().none { it.contains("delete them in Trash") })
+    }
+
+    @Test
     fun aLookAfterTheMoveThatCouldNotBeMadeIsSaidOnTheDonePageWithNoInvitationToDelete() {
         val moved = MoveResult(MoveEnd.DONE, moved = 3, movedBytes = 3, trashEndsSec = 1_800_000_000L, batch = "m1", notLookedAfter = 3)
         val s = aSummary(inTrash = 3, inTrashBytes = 3, trashEndsSec = 1_800_000_000L).copy(destination = bucket, notLookedAfter = 3)

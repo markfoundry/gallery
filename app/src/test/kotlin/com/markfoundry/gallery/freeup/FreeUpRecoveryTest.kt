@@ -645,6 +645,25 @@ class FreeUpRecoveryTest {
     }
 
     @Test
+    fun aPhotoSaidAsMaybeChangedKeepsItsReasonAndItsTrashAcrossACompactAndARestart() {
+        lib.add(1)
+        val sent = clock.t - 5 * 60_000
+        store.put(recordOf(1, FreeUpState.VERIFIED).copy(batch = "m1/0", sentAt = sent, firstSentAt = sent))
+        lib.edit(1, sameSecond = false)
+        lib.trash(1)
+        assertEquals(1, recovery(otherTrashAt = { clock.t - 3 * 60_000 }).recover(dest).changedThenTrashed)
+        assertTrue(store.compact()) // as the start does right after its settle
+        val reopened = storeIn(tmp.root)
+        val r = reopened.get(dest.target, 1)!!
+        assertEquals(FreeUpWhy.CHANGED_THEN_TRASHED to lib.entries.getValue(1).row.expiresSec, r.why to r.expiresSec)
+        assertEquals(1, FreeUpCounts.summary(reopened.all(), dest, clock.t, inFull = false).changedThenTrashed)
+        assertEquals(1, FreeUpCounts.trashNote(reopened.all(), listOf(1L), dest, rows = lib.rows(listOf(r.ref)))!!.changedThenTrashed)
+        // Settled again after the restart: still the same, not lost nor taken as ours.
+        FreeUpRecovery(reopened, lib, running, clock.t, clock::now).recover(dest)
+        assertEquals(FreeUpWhy.CHANGED_THEN_TRASHED, reopened.get(dest.target, 1)!!.why)
+    }
+
+    @Test
     fun aTimeOfTheAppsOtherTrashNeverKeptDamagedOrHalfWrittenClaimsNothingButAChangedPhotoIsStillSaid() {
         val kept = File(tmp.root, "kept")
         val setups = mapOf<String, () -> Unit>(
