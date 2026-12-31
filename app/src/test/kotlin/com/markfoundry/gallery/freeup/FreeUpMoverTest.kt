@@ -688,6 +688,20 @@ class FreeUpMoverTest {
     }
 
     @Test
+    fun aLateAllowOfAPhotoThatChangedIsNotTakenAsOursAtTheGateThoughNoOtherTrashOfTheAppWentOutSince() {
+        checked(1L..2L)
+        val sent = clock.t - FreeUpLimits.LATE_ALLOW_MS - 60_000
+        store.put(store.get(dest.target, 1)!!.copy(batch = "m0/0", sentAt = sent, firstSentAt = sent)) // its dialog stayed up past the wait
+        lib.edit(1, sameSecond = false)
+        lib.trash(1) // Allow, eleven minutes after, of the edited photo
+        val r = move(otherTrashAt = { sent - 60_000 })
+        assertEquals(listOf(listOf(2L)), requests.trashCalls)
+        assertEquals(FreeUpState.LEFT to FreeUpWhy.CHANGED_THEN_TRASHED, store.get(dest.target, 1)!!.let { it.state to it.why })
+        assertEquals(0 to 1, r.landedEarlier to r.changedThenTrashed)
+        assertTrue(requests.restoreCalls.isEmpty())
+    }
+
+    @Test
     fun aSpotCheckedItemSettledBackToCheckedAfterTheConfirmWasBuiltIsNotSent() {
         checked(1L..3L)
         // The confirm is built while item 3, a spot-checked video, still waits on an earlier request's answer.

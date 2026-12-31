@@ -645,6 +645,46 @@ class FreeUpRecoveryTest {
     }
 
     @Test
+    fun aLateAllowOfAPhotoThatChangedIsNeverClaimedThoughNoOtherTrashOfTheAppWentOutSince() {
+        lib.add(1)
+        val sent = clock.t - FreeUpLimits.LATE_ALLOW_MS - 60_000
+        // Its dialog stayed up past the wait, the photo was edited, then Allow was tapped eleven minutes after the request.
+        store.put(recordOf(1, FreeUpState.VERIFIED).copy(batch = "m1/0", sentAt = sent, firstSentAt = sent))
+        lib.edit(1, sameSecond = false)
+        lib.trash(1)
+        val out = recovery(otherTrashAt = { sent - 60_000 }).recover(dest)
+        assertEquals(0 to 1, out.inTrash to out.changedThenTrashed)
+        assertEquals(FreeUpState.LEFT to FreeUpWhy.CHANGED_THEN_TRASHED, store.get(dest.target, 1)!!.let { it.state to it.why })
+    }
+
+    @Test
+    fun aChangedPhotoWhoseBytesTrashWillNotLetBeReadIsToldByItsRow() {
+        lib.add(1)
+        val sent = clock.t - 5 * 60_000
+        store.put(recordOf(1, FreeUpState.VERIFIED).copy(batch = "m1/0", sentAt = sent, firstSentAt = sent))
+        lib.edit(1, sameSecond = false) // a new modified time
+        lib.trash(1)
+        lib.unreadable = setOf(1L)
+        val out = recovery(otherTrashAt = { clock.t - 3 * 60_000 }).recover(dest)
+        assertEquals(1, out.changedThenTrashed)
+        assertEquals(FreeUpWhy.CHANGED_THEN_TRASHED, store.get(dest.target, 1)!!.why)
+    }
+
+    @Test
+    fun aPhotoGoneFromTrashWhileItIsReadIsLeftAsItIs() {
+        lib.add(1)
+        val sent = clock.t - 5 * 60_000
+        val asked = recordOf(1, FreeUpState.VERIFIED).copy(batch = "m1/0", sentAt = sent, firstSentAt = sent)
+        store.put(asked)
+        lib.trash(1)
+        // Deleted from Trash between the rows query and the read: nothing is known of its bytes now.
+        lib.onNextRead = { lib.onNextRead = { lib.delete(1) } }
+        val out = recovery(otherTrashAt = { clock.t - 3 * 60_000 }).recover(dest)
+        assertEquals(1 to 0, out.unread to out.changedThenTrashed)
+        assertEquals(asked, store.get(dest.target, 1))
+    }
+
+    @Test
     fun aPhotoSaidAsMaybeChangedKeepsItsReasonAndItsTrashAcrossACompactAndARestart() {
         lib.add(1)
         val sent = clock.t - 5 * 60_000
