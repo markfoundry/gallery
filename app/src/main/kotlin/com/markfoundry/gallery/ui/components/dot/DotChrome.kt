@@ -19,9 +19,8 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.em
 import com.markfoundry.gallery.domain.HeaderText
-import com.markfoundry.gallery.ui.theme.DOT_TRACKING
+import com.markfoundry.gallery.ui.theme.dotTracking
 import com.markfoundry.gallery.ui.theme.DotSizes
 import com.markfoundry.gallery.ui.theme.LocalMotion
 import com.markfoundry.gallery.ui.theme.LocalUiStyle
@@ -31,7 +30,7 @@ import com.markfoundry.gallery.ui.theme.isDot
 internal val DotGap = DotSizes.gap
 
 /** [style] in system monospace, tracked 0.08 em: the Dot label voice, whatever the current typography. */
-fun TextStyle.mono(): TextStyle = copy(fontFamily = FontFamily.Monospace, letterSpacing = DOT_TRACKING.em)
+fun TextStyle.mono(): TextStyle = copy(fontFamily = FontFamily.Monospace, letterSpacing = dotTracking(fontSize))
 
 /** [text] as the Dot style writes labels (upper case), or unchanged in Standard. */
 @Composable

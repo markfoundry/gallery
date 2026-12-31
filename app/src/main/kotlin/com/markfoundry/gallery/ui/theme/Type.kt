@@ -47,11 +47,18 @@ private fun mono(size: Int, line: Int, weight: Int) = TextStyle(
     fontSize = size.sp,
     lineHeight = line.sp,
     fontWeight = FontWeight(weight),
-    letterSpacing = DOT_TRACKING.em,
+    letterSpacing = dotTracking(size.sp),
 )
 
 /** Mono label tracking of the Dot style, in em. */
 const val DOT_TRACKING = 0.08f
+
+/**
+ * [DOT_TRACKING] of [size], written in sp. Never in em: Material animates between two text styles (a text field's label),
+ * and em tracking on one side with sp on the other throws in composition ("Cannot perform operation for Em and Sp").
+ * Only a size that is not in sp keeps em, as nothing else can express it.
+ */
+fun dotTracking(size: TextUnit): TextUnit = if (size.isSp) (size.value * DOT_TRACKING).sp else DOT_TRACKING.em
 
 /**
  * The Dot style's type (DESIGN-DOT 3.2): body and titles stay the system sans of [galleryTypography]; labels, album
