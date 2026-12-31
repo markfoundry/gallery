@@ -15,6 +15,17 @@ class FreeUpRulesTest {
     private val clock = FakeClock()
 
     @Test
+    fun longReadsRunOnlyInTheForegroundAndAreTriedAFewTimesInAllThenSaid() {
+        val tries = FreeUpLimits.LONG_READ_TRIES
+        assertEquals(listOf(true, true, true, false), (0..tries).map { FreeUpRules.longReadsNow(foreground = true, attempts = it) })
+        assertFalse(FreeUpRules.longReadsNow(foreground = false, attempts = 0))
+        // In the background with some left: run again while a later run could still read them, then end and say so.
+        assertEquals(listOf(true, true, false), (0 until tries).map { FreeUpRules.retryForLongReads(waiting = 2, foreground = false, attempts = it) })
+        assertFalse(FreeUpRules.retryForLongReads(waiting = 2, foreground = true, attempts = 0)) // a foreground run that left some cannot do better
+        assertFalse(FreeUpRules.retryForLongReads(waiting = 0, foreground = false, attempts = 0))
+    }
+
+    @Test
     fun aRecordThatDoesNotSayHowFarItsCopyWasReadIsNeverValid() {
         val dest = FakeCopies.DEST
         // Built with no level, as a caller that leaves it out would: never trusted, whatever the choices.

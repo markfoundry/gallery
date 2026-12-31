@@ -107,9 +107,9 @@ class FreeUpWorker(context: Context, params: WorkerParameters) : CoroutineWorker
             }
         }
         // A video read in full from the bucket can take longer than plain background work may run: only in the foreground, after the
-        // others, and not again once the work was restarted LONG_TRIES times (each restart reads it from its first byte).
+        // others, and not again once the work was restarted FreeUpLimits.LONG_READ_TRIES times (each restart reads it from its first byte).
         val longOver = if (dest.isBucket && options.checkVideosInFull) BucketCopies.readBack(inFull = false).wholeUpTo else Long.MAX_VALUE
-        val longReads = foreground && runAttemptCount < LONG_TRIES
+        val longReads = FreeUpRules.longReadsNow(foreground, runAttemptCount)
         val checker = FreeUpChecker(service.store, service.local, copies, FreeUpRunning.global, inFull = options.checkVideosInFull, longOver = longOver)
         val result = try {
             check(checker, choice, job, stop, hold, updates, notifier, foreground, longReads).also { lookAfterMoves(service.store, copies) }
@@ -124,7 +124,7 @@ class FreeUpWorker(context: Context, params: WorkerParameters) : CoroutineWorker
         val systemStop = isStopped && !cancelledByUser()
         when {
             // Long reads left for the foreground: tried again (Android may allow it next time), a few times only, then said.
-            result.end == CheckEnd.DONE && result.waitingLong > 0 && !foreground && runAttemptCount < LONG_TRIES - 1 -> Result.retry()
+            result.end == CheckEnd.DONE && FreeUpRules.retryForLongReads(result.waitingLong, foreground, runAttemptCount) -> Result.retry()
             result.end == CheckEnd.DONE && result.waitingLong > 0 -> Result.success(FreeUpScheduler.ended(CheckEnd.DONE, null, result.waitingLong))
             result.end == CheckEnd.DONE -> {
                 val summary = FreeUpCounts.summary(service.store.all(), dest, System.currentTimeMillis(), inFull = options.checkVideosInFull)
@@ -213,9 +213,6 @@ class FreeUpWorker(context: Context, params: WorkerParameters) : CoroutineWorker
         private const val TAG = "FreeUpCheck"
         private const val UPDATE_EVERY_MS = 1_000L
         private const val BACKUP_LOOK_MS = 3_000L
-
-        /** Runs of one check after which a long read is not started again (each restart reads it from its first byte). */
-        const val LONG_TRIES = 3
     }
 }
 

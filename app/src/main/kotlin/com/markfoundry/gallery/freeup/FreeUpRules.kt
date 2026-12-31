@@ -275,6 +275,20 @@ object FreeUpRules {
     }
 
     /**
+     * A check run may start a long read (a bucket's video read whole, [FreeUpChecker]'s `longOver`) only in the foreground (its
+     * notification up, so Android lets it run to the end) and only while the work has run fewer than [FreeUpLimits.LONG_READ_TRIES]
+     * times. [attempts] is WorkManager's `runAttemptCount`, which also counts a retry for a busy engine or the pacer: those use up tries too.
+     */
+    fun longReadsNow(foreground: Boolean, attempts: Int): Boolean = foreground && attempts < FreeUpLimits.LONG_READ_TRIES
+
+    /**
+     * A check that ended done with [waiting] long reads left runs again later (Android may let it run in the foreground then) when it
+     * ran in the background and has tries left for a run that can still read them ([longReadsNow]); else it ends and says so.
+     */
+    fun retryForLongReads(waiting: Int, foreground: Boolean, attempts: Int): Boolean =
+        waiting > 0 && !foreground && attempts < FreeUpLimits.LONG_READ_TRIES - 1
+
+    /**
      * The move's [MovePlan] ([FreeUpEngine.move]): [candidates] (what the rules offer now under the kept [options]) with their group's
      * size in the library, read as far as [options] ask ([FreeUpOptions.checkVideosInFull]).
      */

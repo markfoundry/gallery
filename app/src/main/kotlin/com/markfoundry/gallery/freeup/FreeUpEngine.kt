@@ -42,6 +42,9 @@ object FreeUpLimits {
      */
     const val LATE_ALLOW_MS = 10L * 60 * 1000
 
+    /** How many times a check's work may run before its long reads are no longer tried ([FreeUpRules.longReadsNow]). */
+    const val LONG_READ_TRIES = 3
+
     /** The longest a dialog of ours is taken to have stayed up: a trash later than this after the request is never ours. */
     const val LATE_CLAIM_MS = 24L * 60 * 60 * 1000
 
