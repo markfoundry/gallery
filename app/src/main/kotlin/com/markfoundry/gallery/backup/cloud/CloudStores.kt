@@ -19,6 +19,8 @@ import com.markfoundry.sealedbucket.backup.KeyedTarget
 import com.markfoundry.sealedbucket.backup.LedgerFull
 import com.markfoundry.gallery.backup.MediaStoreReader
 import com.markfoundry.gallery.backup.cloud.library.DeviceLink
+import com.markfoundry.gallery.backup.cloud.removal.CloudDeleteStatus
+import com.markfoundry.gallery.backup.cloud.removal.DeleteNotes
 import com.markfoundry.gallery.backup.cloud.restore.AndroidRestorePhone
 import com.markfoundry.gallery.backup.cloud.restore.RestoreScheduler
 import com.markfoundry.gallery.backup.selected.SelectedBackups
@@ -125,6 +127,9 @@ object CloudStores {
         CloudSession.phoneRepository(app).forgetLocal(AndroidRestorePhone(app))
         // What was removed from Photos names objects of that destination only (docs/CLOUD_GRID.md): none is kept for the next one.
         CloudHiddenStore.of(app).update { CloudHidden() }
+        // The notes of this phone's own deletes (sizes, the last result) are that destination's too.
+        File(app.noBackupFilesDir, DeleteNotes.FILE_NAME).delete()
+        CloudDeleteStatus.refreshSoon(app)
         RestoreScheduler.refresh(app)
     }
 

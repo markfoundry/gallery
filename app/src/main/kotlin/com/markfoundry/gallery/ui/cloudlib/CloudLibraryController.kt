@@ -1,5 +1,6 @@
 package com.markfoundry.gallery.ui.cloudlib
 
+import com.markfoundry.gallery.backup.cloud.removal.DeleteItem
 import com.markfoundry.gallery.data.DateSource
 import com.markfoundry.gallery.data.MediaItem
 import com.markfoundry.gallery.ui.components.BannerTone
@@ -266,6 +267,11 @@ class CloudTiles(val rows: LibraryRows, val items: List<MediaItem>, private val 
         }
 
         /** The chosen tiles [selected] that [rows] still has: a list read again keeps the choice. None when there is no list. */
+        /** The rows of [ids] as the delete sheet is handed them: each id once, with the size, kind and "on this phone" mark its tile showed. An id the rows do not name is left out. */
+        fun deleteItems(rows: LibraryRows, ids: List<String>): List<DeleteItem> = ids.distinct().mapNotNull { id ->
+            rows.indexOf(id).takeIf { it >= 0 }?.let { DeleteItem(id, rows.sizeBytes(it), rows.isVideo(it), rows.onPhone(it)) }
+        }
+
         fun stillThere(selected: Set<Long>, rows: LibraryRows): Set<Long> {
             if (selected.isEmpty()) return selected
             val live = HashSet<Long>(rows.size * 2)

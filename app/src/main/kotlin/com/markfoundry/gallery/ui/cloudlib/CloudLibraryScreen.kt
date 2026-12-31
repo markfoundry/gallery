@@ -24,6 +24,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.CloudDownload
 import androidx.compose.material.icons.outlined.CloudOff
+import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.Link
 import androidx.compose.material.icons.outlined.MoreVert
@@ -73,8 +74,11 @@ import coil3.ImageLoader
 import coil3.request.CachePolicy
 import com.markfoundry.sealedbucket.backup.cloud.library.CloudLibrary
 import com.markfoundry.sealedbucket.backup.cloud.library.LibraryRows
+import com.markfoundry.sealedbucket.backup.cloud.library.MarksPending
 import com.markfoundry.sealedbucket.backup.cloud.library.RestoreQueue
 import com.markfoundry.sealedbucket.backup.cloud.library.RestoreStatus
+import com.markfoundry.gallery.backup.cloud.removal.CloudDeletes
+import com.markfoundry.gallery.backup.cloud.removal.DeleteItem
 import com.markfoundry.gallery.settings.AppSettings
 import com.markfoundry.gallery.settings.SortKey
 import com.markfoundry.gallery.ui.albums.BarOrSelection
@@ -144,6 +148,8 @@ fun CloudLibraryScreen(
     sharing: ShareSheetParts? = null,
     // What was removed from Photos, and how to show it there again: the "Hidden from Photos" chip and its one action. Null: no such chip.
     hidden: HiddenFromPhotos? = null,
+    // Delete from cloud (docs/CLOUD_BACKUP.md section 14) over the selection, its card and the list of deleted items; null where nothing can be deleted.
+    deletes: CloudDeletes? = null,
 ) {
     val scope = rememberCoroutineScope()
     val hostNow = rememberUpdatedState(host)
@@ -183,6 +189,10 @@ fun CloudLibraryScreen(
     var sharingIds by remember { mutableStateOf<List<String>?>(null) }
     // What Send was asked for (docs/CLOUD_SEND.md): the chosen tiles when it was tapped.
     var sending by remember { mutableStateOf<SendChoice?>(null) }
+    // The items a delete is being confirmed for (the confirm sheet reads them), as their rows showed them when Delete was tapped.
+    var deleting by remember { mutableStateOf<List<DeleteItem>?>(null) }
+    // "Deleted from cloud": the list of what waits out its hold.
+    var heldSheet by remember { mutableStateOf(false) }
     val restoreState by restore.state.collectAsStateWithLifecycle()
     val cardShown = restoreState.status != RestoreStatus.IDLE
     val locale = LocalConfiguration.current.locales[0]
@@ -248,6 +258,11 @@ fun CloudLibraryScreen(
                 // The files themselves to another app: every chosen tile is asked of the list, which leaves out the private and the missing ones.
                 ToolbarAction(CloudSendText.SEND, Icons.Outlined.Share, { sending = SendChoice.ofRows(tiles.rows, selection.ids.mapNotNull(tiles::idOf)) }, enabled = page.selectEnabled && count > 0),
                 sharing?.let { ToolbarAction(ShareWords.TITLE, Icons.Outlined.Link, { sharingIds = tiles.restorable(selection.ids) }, enabled = page.selectEnabled && count > 0) },
+                // Opens the confirm sheet only: nothing is deleted by this tap. Off until the list of this visit is complete and the phone was
+                // looked at (the sheet says which of them stay on this phone).
+                deletes?.let {
+                    ToolbarAction(DeleteText.ACTION, Icons.Outlined.Delete, { deleting = CloudTiles.deleteItems(tiles.rows, tiles.idsOf(selection.ids)) }, enabled = page.selectEnabled && selection.ids.isNotEmpty() && tiles.rows !is MarksPending, destructive = true)
+                },
             ),
         )
     }
@@ -282,6 +297,15 @@ fun CloudLibraryScreen(
                                     },
                                 )
                             }
+                            if (deletes != null) {
+                                DropdownMenuItem(
+                                    text = { Text(DeleteText.HELD_TITLE) },
+                                    onClick = {
+                                        menu = false
+                                        heldSheet = true
+                                    },
+                                )
+                            }
                             DropdownMenuItem(
                                 text = { Text(SavedCopiesText.TITLE) },
                                 onClick = {
@@ -300,6 +324,8 @@ fun CloudLibraryScreen(
         }
         // The card stays at the top, over every page: a restore goes on while the list is scrolled, and a message does not hide it.
         if (cardShown) Box(Modifier.padding(horizontal = Spacing.screenMargin, vertical = Spacing.s)) { card() }
+        // What waits to be deleted, or what the last run did: said here until it is done or read.
+        if (deletes != null) DeleteCard(deletes, onShow = { heldSheet = true }, modifier = Modifier.padding(horizontal = Spacing.screenMargin, vertical = Spacing.s))
         if (page.showChips) {
             Row(
                 Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = Spacing.screenMargin, vertical = Spacing.xs),
@@ -428,6 +454,29 @@ fun CloudLibraryScreen(
                 selectMode = false
             },
         )
+    }
+    if (deletes != null) {
+        // A run applied a delete or a put back: the list is read again, so what was deleted leaves the tiles and what was put back returns.
+        val deleteState by deletes.state.collectAsStateWithLifecycle()
+        var resultSeen by remember { mutableStateOf(deleteState.result) }
+        LaunchedEffect(deleteState.result) {
+            if (deleteState.result != resultSeen) {
+                resultSeen = deleteState.result
+                if (deleteState.result != null) controller.tryAgain()
+            }
+        }
+        deleting?.let { items ->
+            DeleteSheet(
+                deletes, items, librarySize = page.rows.size,
+                onDismiss = { deleting = null },
+                onAsked = {
+                    deleting = null
+                    selection.clear()
+                    selectMode = false
+                },
+            )
+        }
+        if (heldSheet) HeldSheet(deletes, onDismiss = { heldSheet = false })
     }
     sharingIds?.let { ids ->
         if (sharing != null) {
