@@ -28,7 +28,18 @@ class S3Object(val key: String, val size: Long)
 
 /** What a HEAD said: the length, the keyed tag when the provider kept our metadata, and the provider's `ETag` as it came (null: none). */
 @SealedBucketInternal
-class S3Head(val length: Long, val tag: String?, val etag: String? = null)
+class S3Head(
+    val length: Long,
+    val tag: String?,
+    val etag: String? = null,
+    /** `x-amz-storage-class` as it came: a provider leaves it out for its standard class (and one that has no classes sends none). */
+    val storageClass: String? = null,
+    /** `x-amz-archive-status` or `x-amz-restore` as it came: the object is, or was, in an archive tier that a read cannot reach at once. */
+    val archive: String? = null,
+) {
+    /** In the standard class, or of a provider that names none: a read of it is answered now. Any class named otherwise, or an archive state, is not. */
+    val standard: Boolean get() = (storageClass == null || storageClass.trim().equals("STANDARD", ignoreCase = true)) && archive == null
+}
 
 @SealedBucketInternal
 class S3Upload(val key: String, val uploadId: String, val initiatedMs: Long)
@@ -307,7 +318,10 @@ class S3Client(
     fun head(name: String): S3Head? {
         exec(BucketCall("HEAD", key(name)), accept404 = true).use { r ->
             if (r.code == 404) return null
-            return S3Head(r.header("Content-Length")?.toLongOrNull() ?: -1L, r.header(TAG_HEADER), r.header("ETag"))
+            return S3Head(
+                r.header("Content-Length")?.toLongOrNull() ?: -1L, r.header(TAG_HEADER), r.header("ETag"),
+                r.header("x-amz-storage-class"), r.header("x-amz-archive-status") ?: r.header("x-amz-restore"),
+            )
         }
     }
 
