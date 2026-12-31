@@ -53,6 +53,7 @@ object AfterMoveLook {
     /**
      * One look of "Look again" for [paths] of [dest]: never on a metered network ([unmetered] false: `BUCKET_OFFLINE`), never while another
      * job of Free up space holds [running] (busy), and over the session [open] gives: its refusal as it is, or [run] over it.
+     * [leaving]: [BucketCopies.leaving] of [dest], asked at the look.
      */
     fun lookOnce(
         store: FreeUpStore,
@@ -60,6 +61,7 @@ object AfterMoveLook {
         paths: Set<String>,
         unmetered: Boolean,
         running: FreeUpRunning,
+        leaving: () -> Set<String>?,
         open: (FreeUpDestination, Set<String>) -> BucketCopies.Opened,
     ): LookAgain = when {
         !unmetered -> LookAgain(refusal = FreeUpRefusal.BUCKET_OFFLINE)
@@ -67,7 +69,7 @@ object AfterMoveLook {
         else -> try {
             when (val opened = open(dest, paths)) {
                 is BucketCopies.Opened.Refused -> LookAgain(refusal = opened.refusal)
-                is BucketCopies.Opened.Ready -> LookAgain(BucketCopyReader(dest, opened.session).use { run(store, it) })
+                is BucketCopies.Opened.Ready -> LookAgain(BucketCopyReader(dest, opened.session, leaving).use { run(store, it) })
             }
         } finally {
             running.exit()

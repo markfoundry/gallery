@@ -581,6 +581,17 @@ class FreeUpCountsTest {
         assertFalse(DeleteNote.looks(DeleteNote(FreeUpTrashNote(0, "Stick", changed = 1))))
         assertFalse(DeleteNote.looks(DeleteNote(null, unknown = true)))
     }
+
+    @Test
+    fun aCheckedPhotoWhoseCopyIsBeingDeletedFromTheCloudIsNotCountedAsChecked() {
+        val bucket = FakeBucketSession.DEST
+        fun of(id: Long) = rec(id, FreeUpState.VERIFIED, target = bucket.target).copy(stamp = bucket.stamp, destPath = FakeBucketSession.pathOf(id))
+        val records = listOf(of(1), of(2), of(3))
+        fun ids(leaving: Set<String>?) = FreeUpCounts.summary(records, bucket, now, inFull = false, leaving = leaving).verifiedIds
+        assertEquals(setOf(1L, 2L, 3L), ids(emptySet()))
+        assertEquals("a delete of 2 waits to be sent", setOf(1L, 3L), ids(setOf(FakeBucketSession.pathOf(2).substringAfterLast('/'))))
+        assertEquals("the saved requests cannot be read: nothing is counted", emptySet<Long>(), ids(null))
+    }
 }
 
 /** Every [FreeUpEngine] call throws: a fake overrides only what its test uses. */

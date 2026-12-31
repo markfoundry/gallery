@@ -25,13 +25,16 @@ class BucketMoverTest {
     private val dest = FakeBucketSession.DEST
     private val requests = FakeRequests(lib)
     private val store by lazy { storeIn(tmp.root) }
+
+    /** The object ids being deleted from the cloud, as the reader is told at each read and look (null: not known now). */
+    private var leaving: Set<String>? = emptySet()
     private var current: Pair<FreeUpDestination?, FreeUpRefusal?> = dest to null
 
     /** No other Trash request of the app since any request of these tests: a late Allow can be told from another feature's trash. */
     private val noneSince: () -> Long = { 0L }
 
     private fun mover(batchSize: Int = FreeUpLimits.BATCH_SIZE, otherTrashAt: () -> Long = { Long.MAX_VALUE }) = FreeUpMover(
-        store, lib, BucketCopyReader(dest, session), FreeUpRunning(), clock::now, pause = { clock.t += it; yield() }, batchSize = batchSize, current = { current },
+        store, lib, BucketCopyReader(dest, session) { leaving }, FreeUpRunning(), clock::now, pause = { clock.t += it; yield() }, batchSize = batchSize, current = { current },
         inFull = false, otherTrashAt = otherTrashAt,
     )
 
@@ -161,7 +164,7 @@ class BucketMoverTest {
         // The next session (a check's, or a move's) looks: one gone meanwhile is filed under its own move's gone batch.
         session.metered = false
         session.copies.remove(path(1))
-        assertEquals(AfterLookCount(gone = 1, there = 1, pending = 0), AfterMoveLook.run(store, BucketCopyReader(dest, session)))
+        assertEquals(AfterLookCount(gone = 1, there = 1, pending = 0), AfterMoveLook.run(store, BucketCopyReader(dest, session) { leaving }))
         assertEquals(FreeUpMover.goneBatchOf(r.batch), store.get(dest.target, 1)!!.batch)
         assertTrue(store.get(dest.target, 2)!!.lookedAfter)
         val after = FreeUpCounts.summary(store.all(), dest, clock.t, inFull = false)
@@ -187,7 +190,7 @@ class BucketMoverTest {
         assertEquals(LookAgain(noRoom = true), runBlocking { AfterMoveLook.again(store, dest) { _, paths -> asked += paths; throw FreeUpStoreFull() } })
         assertEquals(3, FreeUpCounts.summary(store.all(), dest, clock.t, inFull = false).notLookedAfter)
         asked.clear()
-        val r = runBlocking { AfterMoveLook.again(store, dest) { _, paths -> asked += paths; LookAgain(AfterMoveLook.run(store, BucketCopyReader(dest, session))) } }
+        val r = runBlocking { AfterMoveLook.again(store, dest) { _, paths -> asked += paths; LookAgain(AfterMoveLook.run(store, BucketCopyReader(dest, session) { leaving })) } }
         assertEquals(LookAgain(AfterLookCount(gone = 1, there = 1, pending = 0, elsewhere = 1)), r)
         assertEquals(listOf(setOf(path(1), path(2))), asked)
         assertTrue(FreeUpMover.isGoneBatch(store.get(dest.target, 1)!!.batch))
@@ -351,5 +354,49 @@ class BucketMoverTest {
         assertEquals(200, FreeUpLimits.BATCH_SIZE)
         // What the engine can ask of Android: Trash and Restore, nothing that deletes or empties Trash.
         assertEquals(setOf("trash", "restore"), TrashRequests::class.java.declaredMethods.filterNot { it.isSynthetic || it.name.startsWith("get") }.map { it.name }.toSet())
+    }
+
+    // ------------------------------------------------------------------------ a delete from the cloud that waits
+
+    private fun idOf(n: Long) = path(n).substringAfterLast('/')
+
+    @Test
+    fun aDeleteSavedAfterTheCheckKeepsThePhotoAtTheLastLookBeforeTheMove() {
+        checked(1L..3L)
+        // Checked and offered; then the user deleted 2 from the cloud, and the request has not been sent (the cloud still lists it).
+        leaving = setOf(idOf(2))
+        val r = move()
+        assertEquals(listOf(listOf(1L, 3L)), requests.trashCalls)
+        assertEquals(2, r.moved)
+        assertEquals(FreeUpState.NO_MATCH, store.get(dest.target, 2)!!.state)
+        assertEquals(FreeUpWhy.COPY_MISSING, store.get(dest.target, 2)!!.why)
+    }
+
+    @Test
+    fun aDeleteSavedWhileTheCloudIsBeingLookedAtStillKeepsThePhoto() {
+        checked(1L..2L)
+        session.onLook = { leaving = setOf(idOf(1)) }
+        move()
+        assertEquals(listOf(listOf(2L)), requests.trashCalls)
+    }
+
+    @Test
+    fun withTheSavedRequestsUnreadableNothingMoves() {
+        checked(1L..2L)
+        leaving = null
+        val r = move()
+        assertTrue(requests.trashCalls.isEmpty())
+        assertEquals(0, r.moved)
+    }
+
+    @Test
+    fun aDeleteSavedAfterTheMoveFilesThePhotoAsCopyGoneSoItCanBePutBack() {
+        checked(1L..2L)
+        requests.onAsk = { leaving = setOf(idOf(1)) }
+        move()
+        val one = store.get(dest.target, 1)!!
+        assertEquals(FreeUpState.IN_TRASH, one.state)
+        assertTrue("filed under its move's gone batch", FreeUpMover.isGoneBatch(one.batch))
+        assertFalse(FreeUpMover.isGoneBatch(store.get(dest.target, 2)!!.batch))
     }
 }

@@ -194,7 +194,8 @@ internal class FreeUpService(private val app: Context) : FreeUpEngine {
         // The cache a copy can be read back from goes with a restart of the phone, or with the drive unplugged.
         val settled = FreeUpRules.settledBefore(t, SystemClock.elapsedRealtime(), boot(), store.awayAt(dest.volumeId))
         val facts = FreeUpFactsReader.read(app, items, t).copy(copiesSettledBeforeMs = settled)
-        return FreeUpRules.offer(items, BackupStores.config(app).flow.value, dest, ledger, records, facts, options, t)
+        // A copy with a delete from the cloud that waits, or deleted there already, is not a backup: its photo is offered as little as one never backed up.
+        return FreeUpRules.offer(items, BackupStores.config(app).flow.value, dest, FreeUpRules.stillBackedUp(ledger, BucketCopies.leaving(app, dest)), records, facts, options, t)
     }
 
     override suspend fun refusal(): FreeUpRefusal? = withContext(Dispatchers.IO) { refusalNow() }
@@ -256,7 +257,7 @@ internal class FreeUpService(private val app: Context) : FreeUpEngine {
 
     override suspend fun summary(): FreeUpSummary = withContext(Dispatchers.IO) {
         val (dest, refused) = placeNow()
-        FreeUpCounts.summaryOf(store, dest, now, refused)
+        FreeUpCounts.summaryOf(store, dest, now, refused, leaving = if (dest == null) emptySet() else BucketCopies.leaving(app, dest))
     }
 
     /** The reader of [dest]'s copies when none is read: a drive's (it reads only when asked), or none for a bucket (its session is opened by [move]). */
@@ -293,7 +294,7 @@ internal class FreeUpService(private val app: Context) : FreeUpEngine {
                     Log.i(TAG, "move: the bucket cannot be checked now, ${opened.refusal}")
                     return@withContext MoveResult(endOf(opened.refusal))
                 }
-                is BucketCopies.Opened.Ready -> BucketCopyReader(dest, opened.session)
+                is BucketCopies.Opened.Ready -> BucketCopyReader(dest, opened.session) { BucketCopies.leaving(app, dest) }
             }
         } else {
             null
@@ -333,7 +334,7 @@ internal class FreeUpService(private val app: Context) : FreeUpEngine {
         val (where, refused) = placeNow()
         AfterMoveLook.again(store, where, refused) { dest, paths ->
             // Looks only (a HEAD each): nothing is read back, so how far a read-back goes does not matter.
-            AfterMoveLook.lookOnce(store, dest, paths, BucketCopies.unmetered(app), FreeUpRunning.global) { d, p -> BucketCopies.open(app, d, p, inFull = false) }
+            AfterMoveLook.lookOnce(store, dest, paths, BucketCopies.unmetered(app), FreeUpRunning.global, { BucketCopies.leaving(app, dest) }) { d, p -> BucketCopies.open(app, d, p, inFull = false) }
         }.also { Log.i(TAG, "lookAfterMoves: $it") }
     }
 

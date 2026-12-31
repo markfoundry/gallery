@@ -110,7 +110,7 @@ class FreeUpWorker(context: Context, params: WorkerParameters) : CoroutineWorker
                     Log.i(TAG, "doWork: the bucket cannot be checked, ${opened.refusal}")
                     return@withContext Result.success(FreeUpScheduler.ended(CheckEnd.REFUSED, opened.refusal))
                 }
-                is BucketCopies.Opened.Ready -> BucketCopyReader(dest, opened.session)
+                is BucketCopies.Opened.Ready -> BucketCopyReader(dest, opened.session) { BucketCopies.leaving(app, dest) }
             }
         }
         // A video read in full from the bucket can take longer than plain background work may run: only in the foreground, after the
@@ -147,7 +147,7 @@ class FreeUpWorker(context: Context, params: WorkerParameters) : CoroutineWorker
             result.end == CheckEnd.DONE -> {
                 val summary = FreeUpCounts.summary(
                     service.store.all(), dest, System.currentTimeMillis(), inFull = options.checkVideosInFull,
-                    quick = options.method == CheckMethod.QUICK && !quickDropped,
+                    quick = options.method == CheckMethod.QUICK && !quickDropped, leaving = BucketCopies.leaving(app, dest),
                 )
                 if (FreeUpNotices.doneWanted(summary.verified, Perf.appVisible)) notifier.done(FreeUpNotices.done(summary.verifiedBytes))
                 Result.success(FreeUpScheduler.ended(CheckEnd.DONE, null, quickDropped = quickDropped))

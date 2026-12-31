@@ -4,9 +4,19 @@ package com.markfoundry.gallery.freeup
 object FreeUpCounts {
     /**
      * The Ready, Result and card numbers for [destination] at [nowMs]: only what can really move counts as checked. [refused]: the
-     * backup's bucket when it cannot be used now (then there is no [destination]).
+     * backup's bucket when it cannot be used now (then there is no [destination]). [leaving]: the object ids being deleted from the cloud
+     * ([BucketCopies.leaving]; none for a drive): a checked photo whose copy is one of them is not counted as checked, and with null (it
+     * cannot be read now) none is, so the Move button never counts a copy that is about to go.
      */
-    fun summary(records: List<FreeUpRecord>, destination: FreeUpDestination?, nowMs: Long, refused: RefusedBucket? = null, inFull: Boolean, quick: Boolean = false): FreeUpSummary {
+    fun summary(
+        records: List<FreeUpRecord>,
+        destination: FreeUpDestination?,
+        nowMs: Long,
+        refused: RefusedBucket? = null,
+        inFull: Boolean,
+        quick: Boolean = false,
+        leaving: Set<String>? = emptySet(),
+    ): FreeUpSummary {
         // Said whatever the backup goes to now (none, another bucket, a drive): photos in Trash whose bucket copy was gone after their
         // move, with the batches that put exactly those back, and those whose copy has not been looked at since.
         val gone = records.filter { it.state == FreeUpState.IN_TRASH && FreeUpMover.isGoneBatch(it.batch) }
@@ -30,7 +40,8 @@ object FreeUpCounts {
         val here = records.filter { it.target == destination.target }
         // What the move takes: read as far as the choices ask now ([inFull]), so the Move button never promises more. A Quick-checked
         // record counts only while the kept choices ask for the Quick check ([quick]).
-        val movable = FreeUpRules.batches(here, destination, nowMs, inFull = inFull, quick = quick).flatten()
+        val staying = if (leaving == null) emptyList() else here.filterNot { FreeUpRules.isLeaving(it.destPath, leaving) }
+        val movable = FreeUpRules.batches(staying, destination, nowMs, inFull = inFull, quick = quick).flatten()
         val noMatch = here.filter { it.state == FreeUpState.NO_MATCH && it.stamp == destination.stamp }
         val inTrash = here.filter { it.state == FreeUpState.IN_TRASH }
         val freed = here.filter { it.state == FreeUpState.FREED }
@@ -66,8 +77,8 @@ object FreeUpCounts {
      * [summary] of [store]'s records, read as far as the kept choices ask ([FreeUpStore.options]; none kept or unreadable: not in
      * full, and the move then moves nothing).
      */
-    fun summaryOf(store: FreeUpStore, destination: FreeUpDestination?, nowMs: Long, refused: RefusedBucket?): FreeUpSummary =
-        store.options().let { o -> summary(store.all(), destination, nowMs, refused, inFull = o?.checkVideosInFull == true, quick = o?.method == CheckMethod.QUICK) }
+    fun summaryOf(store: FreeUpStore, destination: FreeUpDestination?, nowMs: Long, refused: RefusedBucket?, leaving: Set<String>? = emptySet()): FreeUpSummary =
+        store.options().let { o -> summary(store.all(), destination, nowMs, refused, inFull = o?.checkVideosInFull == true, quick = o?.method == CheckMethod.QUICK, leaving = leaving) }
 
     /**
      * The records of [ids] a permanent delete's note is made of: [FreeUpState.IN_TRASH], changed while moved and left in Trash, maybe

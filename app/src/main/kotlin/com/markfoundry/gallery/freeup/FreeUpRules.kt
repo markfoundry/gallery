@@ -453,6 +453,19 @@ object FreeUpRules {
         return "$folder|${item.name.substringBeforeLast('.').lowercase(Locale.ROOT)}"
     }
 
+    /** The copy at [destPath] (`o/<id>` in a cloud) is one of [leaving], the object ids being deleted from the cloud ([BucketCopies.leaving]). */
+    fun isLeaving(destPath: String, leaving: Set<String>): Boolean = leaving.isNotEmpty() && destPath.substringAfterLast('/') in leaving
+
+    /**
+     * The rows of the backup's list Free up space may count as backed up: none whose copy is [leaving] the cloud, and none at all when
+     * that cannot be read now (null). Such an item is then offered as little as one that was never backed up.
+     */
+    fun stillBackedUp(ledger: Map<String, BackupRecord>, leaving: Set<String>?): Map<String, BackupRecord> = when {
+        leaving == null -> emptyMap()
+        leaving.isEmpty() -> ledger
+        else -> ledger.filterValues { !isLeaving(it.destPath, leaving) }
+    }
+
     /**
      * What can leave the phone (design 2.1): of [items] (the library as it is now), those in the backup's folders that the ledger
      * ([ledger], the destination's rows) has as they are now, older than the age chosen, not changed today, and with none of the

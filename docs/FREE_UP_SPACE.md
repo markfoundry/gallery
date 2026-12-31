@@ -2700,3 +2700,29 @@ of 200 `HEAD`s per look. No phone and no emulator: the new row on Choose (its lo
 worker's wiring (held as text only), and the ledger's upgrade from schema 2 on a real database (`SqliteBackupLedger`'s Kotlin
 runs on Android only; its SQL is tested with sqlite3). The Rust engine, when it replaces the Kotlin upload, must record the same
 two fields or every row falls back to the full read-back.
+
+## 17. A delete from the cloud that waits (1 Jan, branch `fix/delete-consistency-words`)
+
+Found by review: Free up space never looked at the queue of deletes that wait. A delete saved on Wi-Fi while its worker could not run (a low
+battery, or five busy tries beside a restore) left the cloud's list calling the item live; the check and the last look vouched for the copy, the
+phone's original went to Trash, the worker then applied the delete, and after the hold both copies were gone. "They stay in your backup" was false.
+
+The rule now (sealed-bucket/spec/CLOUD_DELETE.md 12.1, guard 8): **a copy with a delete or an erase that waits on this phone, or one the
+backup's list on this phone holds as deleted, is not a backup.**
+
+- `BucketCopies.leaving(app, dest)`: the ids of every waiting delete and erase (the package's read-only `Repository.waiting`) and of every row of
+  the ledger's `removed` table. Null when either cannot be read. Nothing is written and no request is made.
+- `BucketCopyReader` takes it as a question, asked again at every call: `read` (the check) answers `Missing` without reading the copy;
+  `lookHashed` (the last look before a move), `lookQuick` (the Quick check and the last look of a Quick-checked record) and `lookHashedAfter`
+  (the look after a move) answer `MISSING` whatever the cloud said, asked after the cloud answered so a delete saved during the look counts.
+  Null answers "not checked" for every copy: nothing moves. There is no reader without the question (`FreeUpGuardsTest`).
+- The offer (`FreeUpRules.stillBackedUp`) drops such rows from the backup's list before the rules run, so the item is offered as little as one
+  never backed up; the counts (`FreeUpCounts.summary`, `leaving`) do not count a checked record whose copy is leaving, so the Move button
+  never counts it.
+- A photo already in Trash whose copy got a delete afterwards is filed as "copy gone" by the look after the move, so Put them back takes it.
+
+Not covered: a delete asked in the Cloud library after the photo's own 30 days in Trash have begun and after the last look after the move is
+only found by the next look (a check, a move, Look again). Whether the delete sheet counts a photo that is in Trash as "on this phone" was not checked in this round.
+
+Tests: `RepositoryWaitingTest` (package), `BucketCopyReaderTest`, `BucketMoverTest`, `QuickCheckTest`, `FreeUpRulesTest`, `FreeUpCountsTest`,
+`FreeUpGuardsTest` (the wiring, as text).

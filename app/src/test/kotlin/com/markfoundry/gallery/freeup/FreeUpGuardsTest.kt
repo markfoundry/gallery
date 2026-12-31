@@ -169,7 +169,7 @@ class FreeUpGuardsTest {
         // Look again, the summary (the card, the pages, Freed up) and the Trash confirm each take both, and pass the bucket on.
         for ((fn, call) in listOf(
             "override suspend fun lookAfterMoves()" to "AfterMoveLook.again(store, where, refused)",
-            "override suspend fun summary()" to "FreeUpCounts.summaryOf(store, dest, now, refused)",
+            "override suspend fun summary()" to "FreeUpCounts.summaryOf(store, dest, now, refused, leaving = if (dest == null) emptySet() else BucketCopies.leaving(app, dest))",
             "private fun note(" to "FreeUpCounts.trashNote(records, ids, named, looks, rows, refused)",
         )) {
             val at = service.indexOf(fn)
@@ -370,11 +370,35 @@ class FreeUpGuardsTest {
         assertTrue(move.contains("BucketCopies.open(app, dest, store.of(dest.target).map { it.destPath }.toSet(), plan.inFull)"))
         // With the plan's upload records: a Quick-checked record moves only against them (none unless the kept choices ask for the Quick check).
         assertTrue(move.contains("mover(dest, plan.offered, counted, bucket ?: readerOf(dest), plan.inFull, plan.proofs).move(requests, stop, progress)"))
-        assertTrue(service.contains("FreeUpCounts.summaryOf(store, dest, now, refused)"))
+        assertTrue(service.contains("FreeUpCounts.summaryOf(store, dest, now, refused, leaving = if (dest == null) emptySet() else BucketCopies.leaving(app, dest))"))
         assertTrue(service.substring(service.indexOf("override fun startCheck(")).let { it.substring(0, it.indexOf("\n    }")) }.contains("if (!store.saveOptions(options)) Log.w("))
         // A store that holds less than its file did names nothing for sure: every photo stays.
         val reader = source("freeup/FreeUpFactsReader.kt")
         assertTrue(reader.contains("if (!readWhole(healthy, File(app.filesDir, name))) idUnknown = true"))
+    }
+
+    @Test
+    fun everyReaderOfTheCloudAndEveryCountAsksWhatIsBeingDeletedFromIt() {
+        // What a waiting delete does to a read, a look, the offer and the counts is behaviour (BucketCopyReaderTest, BucketMoverTest, QuickCheckTest,
+        // FreeUpRulesTest, FreeUpCountsTest); the service and the worker need Android, so that they ask is held as text.
+        val service = source("freeup/FreeUp.kt")
+        val worker = source("freeup/FreeUpWorker.kt")
+        val asks = "BucketCopyReader(dest, opened.session) { BucketCopies.leaving(app, dest) }"
+        assertTrue("the move's last look", service.contains(asks))
+        assertTrue("the check and the Quick check", worker.contains(asks))
+        assertTrue("the look after a move", service.contains("FreeUpRunning.global, { BucketCopies.leaving(app, dest) })"))
+        assertTrue(source("freeup/AfterMoveLook.kt").contains("BucketCopyReader(dest, opened.session, leaving)"))
+        assertTrue("the offer", service.contains("FreeUpRules.stillBackedUp(ledger, BucketCopies.leaving(app, dest))"))
+        assertTrue("the check's own count", worker.contains("leaving = BucketCopies.leaving(app, dest),"))
+        // No reader of a cloud is made anywhere else, and none without the question.
+        val made = File("src/main/kotlin").walkTopDown().filter { it.isFile && it.extension == "kt" }
+            .flatMap { f -> Regex("""(?<!class )BucketCopyReader\(""").findAll(f.readText()).map { f.name } }.toList().sorted()
+        assertEquals(listOf("AfterMoveLook.kt", "FreeUp.kt", "FreeUpWorker.kt"), made)
+        // Read only: the package's view of what waits, and the backup's list. The writer of deletions is not named (DeleteFromCloudEntryPointsTest).
+        val copies = source("freeup/BucketCopies.kt")
+        val leaving = copies.substring(copies.indexOf("fun leaving("), copies.indexOf("private const val TAG"))
+        assertTrue(leaving.contains("repository(app).waiting() ?: return null"))
+        assertTrue(leaving.contains("BackupStores.ledgerOnUse(app).removed(dest.target)"))
     }
 
     @Test

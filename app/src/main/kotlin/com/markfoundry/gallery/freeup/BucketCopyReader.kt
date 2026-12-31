@@ -64,8 +64,17 @@ interface BucketSession {
  * decides, as it does for a drive's copy read in full (and for a spot check, its parts against the file's bytes there).
  * Every other answer keeps the photo: [BucketRead.NoHash] is [CopyRead.NoChecksum], [BucketRead.NotSame] is a copy of another size
  * (-1: no length is known of it), the rest as named. Leaving an unmetered network ends the check ([TargetUnavailable]). It reads only.
+ *
+ * [leaving]: the object ids this phone is about to take out of the cloud or has taken out ([BucketCopies.leaving]: a delete or an erase that
+ * waits to be sent, and what the backup's list on this phone holds as deleted), asked **again at every read and every look**, the last one
+ * before a move included. The cloud still lists such a copy as there until the delete is sent, and it is erased later: it is never vouched
+ * for ([CopyRead.Missing], [CopyLook.MISSING]). Null (it cannot be read now): nothing is vouched for.
  */
-class BucketCopyReader(override val destination: FreeUpDestination, private val session: BucketSession) : CopyReader, HashedLook, AutoCloseable {
+class BucketCopyReader(
+    override val destination: FreeUpDestination,
+    private val session: BucketSession,
+    private val leaving: () -> Set<String>?,
+) : CopyReader, HashedLook, AutoCloseable {
     override fun prepare() {
         if (!session.unmetered()) throw TargetUnavailable("not on an unmetered network")
     }
@@ -73,6 +82,8 @@ class BucketCopyReader(override val destination: FreeUpDestination, private val 
     override fun read(destPath: String, expectedSize: Long, stop: () -> Boolean): CopyRead {
         if (stop()) return CopyRead.Stopped
         if (!session.unmetered()) throw TargetUnavailable("not on an unmetered network")
+        val away = leaving() ?: return CopyRead.NotChecked
+        if (FreeUpRules.isLeaving(destPath, away)) return CopyRead.Missing
         val r = session.verify(destPath, expectedSize, stop)
         if (r == BucketRead.NotChecked) {
             // A read-back cut short by Stop, or by leaving the unmetered network, ends the check as it would before one.
@@ -95,20 +106,26 @@ class BucketCopyReader(override val destination: FreeUpDestination, private val 
 
     override fun lookHashed(copies: Map<String, Fingerprint>, tags: Map<String, String>): Map<String, CopyLook> {
         if (!session.unmetered()) throw TargetUnavailable("not on an unmetered network")
-        val looks = session.look(copies, tags)
-        return copies.keys.associateWith { looks[it] ?: CopyLook.NOT_CHECKED }
+        return staying(copies.keys, session.look(copies, tags))
     }
 
     override fun lookQuick(copies: Map<String, Fingerprint>, tags: Map<String, String>): Map<String, CopyLook> {
         if (!session.unmetered()) throw TargetUnavailable("not on an unmetered network")
-        val looks = session.lookStrict(copies, tags)
-        return copies.keys.associateWith { looks[it] ?: CopyLook.NOT_CHECKED }
+        return staying(copies.keys, session.lookStrict(copies, tags))
     }
 
     override fun lookHashedAfter(copies: Map<String, Fingerprint>, tags: Map<String, String>): Map<String, CopyLook> {
         if (!session.unmetered()) return copies.mapValues { CopyLook.NOT_CHECKED }
-        val looks = session.lookAfter(copies, tags)
-        return copies.keys.associateWith { looks[it] ?: CopyLook.NOT_CHECKED }
+        return staying(copies.keys, session.lookAfter(copies, tags))
+    }
+
+    /**
+     * [looks] for [paths], with the queue asked after the cloud answered (a delete saved during the look counts): a copy that is leaving is
+     * [CopyLook.MISSING] whatever the cloud said, and with the queue unreadable no copy is "there".
+     */
+    private fun staying(paths: Set<String>, looks: Map<String, CopyLook>): Map<String, CopyLook> {
+        val away = leaving() ?: return paths.associateWith { CopyLook.NOT_CHECKED }
+        return paths.associateWith { if (FreeUpRules.isLeaving(it, away)) CopyLook.MISSING else looks[it] ?: CopyLook.NOT_CHECKED }
     }
 
     override fun close() = session.close()

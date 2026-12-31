@@ -20,7 +20,10 @@ class BucketCopyReaderTest {
     private val dest = FakeBucketSession.DEST
     private val store by lazy { storeIn(tmp.root) }
 
-    private fun checker() = FreeUpChecker(store, lib, BucketCopyReader(dest, session), FreeUpRunning(), clock::now, inFull = false)
+    /** The object ids being deleted from the cloud, as the reader is told at each read and look (null: not known now). */
+    private var leaving: Set<String>? = emptySet()
+
+    private fun checker() = FreeUpChecker(store, lib, BucketCopyReader(dest, session) { leaving }, FreeUpRunning(), clock::now, inFull = false)
 
     /** A photo whose copy is in the bucket, its entry made of the same bytes. */
     private fun photo(id: Long, bytes: ByteArray = FakeLibrary.bytesOf(id)): FreeUpCandidate {
@@ -50,7 +53,7 @@ class BucketCopyReaderTest {
         val small = photo(1, FakeLibrary.bytesOf(1, 64))
         val big = photo(2, FakeLibrary.bytesOf(2, 4_000))
         val other = photo(3, FakeLibrary.bytesOf(3, 64))
-        val long = FreeUpChecker(store, lib, BucketCopyReader(dest, session), FreeUpRunning(), clock::now, inFull = true, longOver = 1_000)
+        val long = FreeUpChecker(store, lib, BucketCopyReader(dest, session) { leaving }, FreeUpRunning(), clock::now, inFull = true, longOver = 1_000)
         // Not in the foreground: the long read does not start, its record is not touched, and the check still ends for the others.
         val r = long.check(listOf(big, small, other), CheckControl(longReads = { false }))
         assertEquals(CheckEnd.DONE, r.end)
@@ -138,7 +141,7 @@ class BucketCopyReaderTest {
                 lib.entries.getValue(1).row = before.copy(generation = before.generation + 1)
                 return session.verify(objectPath, size, stop)
             }
-        }), FreeUpRunning(), clock::now, inFull = false)
+        }) { leaving }, FreeUpRunning(), clock::now, inFull = false)
         checkerWithEdit.check(listOf(c), CheckControl())
         assertEquals(FreeUpWhy.PHOTO_CHANGED, whyOf(1))
     }
@@ -176,7 +179,7 @@ class BucketCopyReaderTest {
                     return BucketRead.NotChecked
                 }
             }
-            val r = FreeUpChecker(store, lib, BucketCopyReader(dest, cut), FreeUpRunning(), clock::now, inFull = false).check(listOf(c), CheckControl(stop = { stopNow }))
+            val r = FreeUpChecker(store, lib, BucketCopyReader(dest, cut) { leaving }, FreeUpRunning(), clock::now, inFull = false).check(listOf(c), CheckControl(stop = { stopNow }))
             assertEquals("$lost", if (lost) CheckEnd.DESTINATION_GONE else CheckEnd.STOPPED, r.end)
             assertTrue("$lost", whyOf(c.item.id) != FreeUpWhy.COPY_NOT_CHECKED)
             session.metered = false
@@ -195,6 +198,57 @@ class BucketCopyReaderTest {
     @Test
     fun aLookWithoutTheHashesProvesNothing() {
         val c = photo(1)
-        assertEquals(mapOf(c.record.destPath to CopyLook.NOT_CHECKED), BucketCopyReader(dest, session).look(mapOf(c.record.destPath to 3000L)))
+        assertEquals(mapOf(c.record.destPath to CopyLook.NOT_CHECKED), BucketCopyReader(dest, session) { leaving }.look(mapOf(c.record.destPath to 3000L)))
+    }
+
+    // ------------------------------------------------------------------------ a delete from the cloud that waits
+
+    private fun idOf(n: Long) = FakeBucketSession.pathOf(n).substringAfterLast('/')
+
+    @Test
+    fun aCopyWithADeleteFromTheCloudThatWaitsIsNotBackedUpAtTheCheck() {
+        val going = photo(1)
+        val staying = photo(2)
+        // The cloud still holds and lists both: the delete of 1 is saved on this phone and not sent yet.
+        leaving = setOf(idOf(1))
+        checker().check(listOf(going, staying), CheckControl())
+        assertEquals(FreeUpState.NO_MATCH, stateOf(1))
+        assertEquals(FreeUpWhy.COPY_MISSING, whyOf(1))
+        assertEquals(FreeUpState.VERIFIED, stateOf(2))
+        assertEquals("the copy that is leaving is not even read", listOf(FakeBucketSession.pathOf(2)), session.verifies)
+    }
+
+    @Test
+    fun withTheSavedRequestsUnreadableNoCopyIsVouchedFor() {
+        val c = photo(1)
+        leaving = null
+        checker().check(listOf(c), CheckControl())
+        assertTrue("not verified", stateOf(1) != FreeUpState.VERIFIED)
+        assertTrue(session.verifies.isEmpty())
+        val print = mapOf(c.record.destPath to com.markfoundry.gallery.actions.Fingerprint.of(FakeLibrary.bytesOf(1).inputStream()))
+        val reader = BucketCopyReader(dest, session) { leaving }
+        for (look in listOf(reader.lookHashed(print), reader.lookQuick(print, emptyMap()), reader.lookHashedAfter(print))) {
+            assertEquals(mapOf(c.record.destPath to CopyLook.NOT_CHECKED), look)
+        }
+    }
+
+    @Test
+    fun everyLookAsksTheSavedRequestsAgainAndCallsALeavingCopyMissing() {
+        val a = photo(1)
+        val b = photo(2)
+        val prints = listOf(a, b).associate { it.record.destPath to com.markfoundry.gallery.actions.Fingerprint.of(FakeLibrary.bytesOf(it.item.id).inputStream()) }
+        val tags = prints.keys.associateWith { "%032x".format(7) }
+        for (p in prints.keys) session.etags[p] = tags.getValue(p)
+        val reader = BucketCopyReader(dest, session) { leaving }
+        val there = prints.keys.associateWith { CopyLook.THERE }
+        assertEquals(there, reader.lookHashed(prints, tags))
+        assertEquals(there, reader.lookQuick(prints, tags))
+        assertEquals(there, reader.lookHashedAfter(prints, tags))
+        // The same reader, a delete saved since: asked again, not remembered from when it was made.
+        leaving = setOf(idOf(1))
+        val now = mapOf(a.record.destPath to CopyLook.MISSING, b.record.destPath to CopyLook.THERE)
+        assertEquals("the look before a move", now, reader.lookHashed(prints, tags))
+        assertEquals("the Quick check's look", now, reader.lookQuick(prints, tags))
+        assertEquals("the look after a move", now, reader.lookHashedAfter(prints, tags))
     }
 }

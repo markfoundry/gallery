@@ -26,7 +26,9 @@ class QuickCheckTest {
     private val lib = FakeLibrary(clock)
     private val session = FakeBucketSession()
     private val dest = FakeBucketSession.DEST
-    private val reader = BucketCopyReader(dest, session)
+    /** The object ids being deleted from the cloud, as the reader is told at each read and look (null: not known now). */
+    private var leaving: Set<String>? = emptySet()
+    private val reader = BucketCopyReader(dest, session) { leaving }
     private val store by lazy { storeIn(tmp.root) }
     private val requests = FakeRequests(lib)
     private var dropped = 0
@@ -749,5 +751,33 @@ class QuickCheckTest {
         FreeUpRecovery(store, lib, FreeUpRunning(), clock.t - 10 * 60_000, clock::now).recover(dest)
         assertEquals(ReadLevel.QUICK, level(2))
         assertEquals(FreeUpState.VERIFIED, record(2)!!.state)
+    }
+
+    // ------------------------------------------------------------------------ a delete from the cloud that waits
+
+    private fun idOf(n: Long) = path(n).substringAfterLast('/')
+
+    @Test
+    fun theQuickCheckTakesNoCopyWithADeleteFromTheCloudThatWaits() {
+        val all = (1L..3L).map { photo(it) }
+        leaving = setOf(idOf(2))
+        checker(pick = { 0 }).check(all, CheckControl())
+        assertEquals(FreeUpState.NO_MATCH, record(2)?.state)
+        assertEquals(FreeUpWhy.COPY_MISSING, record(2)?.why)
+        assertEquals(FreeUpState.VERIFIED, record(1)?.state)
+        assertEquals(FreeUpState.VERIFIED, record(3)?.state)
+    }
+
+    @Test
+    fun aQuickCheckedRecordDoesNotOutliveADeleteSavedSince() {
+        val all = (1L..3L).map { photo(it) }
+        checker(pick = { 0 }).check(all, CheckControl())
+        assertEquals("Quick-checked, never read back", ReadLevel.QUICK, level(2))
+        // The Quick stamp is valid and its upload record unchanged; the delete was saved after the check.
+        leaving = setOf(idOf(2))
+        val r = move(mover(proofsOf(all)))
+        assertEquals(listOf(listOf(1L, 3L)), requests.trashCalls)
+        assertEquals(2, r.moved)
+        assertEquals(FreeUpState.NO_MATCH, record(2)?.state)
     }
 }

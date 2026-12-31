@@ -23,6 +23,7 @@ import com.markfoundry.sealedbucket.backup.cloud.library.CopyCheckWhy
 import com.markfoundry.sealedbucket.backup.cloud.library.CopyReadBack
 import com.markfoundry.sealedbucket.backup.cloud.library.Link
 import java.io.File
+import java.io.IOException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -37,6 +38,27 @@ import kotlinx.coroutines.SupervisorJob
  */
 object BucketCopies {
     @Volatile var repository: (Context) -> Repository = { CloudSession.phoneRepository(it) }
+
+    /**
+     * The object ids of [dest]'s cloud that Free up space must not count as backed up, read from this phone alone (no request, nothing
+     * written): every id of a delete or an erase that waits to be sent (the package's read-only `waiting`), and every copy the backup's
+     * list on this phone holds as deleted. Null when either cannot be read now: nothing is then vouched for. A drive has none. Blocking.
+     */
+    fun leaving(app: Context, dest: FreeUpDestination): Set<String>? {
+        if (!dest.isBucket) return emptySet()
+        return try {
+            val waiting = repository(app).waiting() ?: return null
+            waiting.leaving + BackupStores.ledgerOnUse(app).removed(dest.target).values.map { it.destPath.substringAfterLast('/') }
+        } catch (e: IOException) {
+            AppLog.w(TAG, "leaving: the saved requests could not be read, ${e.javaClass.simpleName}")
+            null
+        } catch (e: RuntimeException) {
+            AppLog.w(TAG, "leaving: the saved requests could not be read, ${e.javaClass.simpleName}")
+            null
+        }
+    }
+
+    private const val TAG = "FreeUp"
 
     /** The phone's network now: a bucket is checked on an unmetered one only (D12). */
     fun unmetered(app: Context): Boolean = DeviceLink.now(app) == Link.UNMETERED

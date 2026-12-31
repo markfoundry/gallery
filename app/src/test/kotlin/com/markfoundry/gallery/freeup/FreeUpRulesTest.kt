@@ -584,4 +584,21 @@ class FreeUpRulesTest {
         assertTrue(FreeUpRules.replacesCheck(FreeUpOptions(), asked))
         assertFalse(FreeUpRules.replacesCheck(asked.copy(), asked))
     }
+
+    @Test
+    fun aPhotoWhoseCopyIsBeingDeletedFromTheCloudIsOfferedAsLittleAsOneNeverBackedUp() {
+        val a = lib.add(1)
+        val b = lib.add(2)
+        val whole = listOf(a, b).associate { item -> backedUp(item).second.let { r -> r.key to r.copy(destPath = FakeBucketSession.pathOf(item.id)) } }
+        assertEquals(listOf(1L, 2L), offer(ledger = FreeUpRules.stillBackedUp(whole, emptySet())).candidates.map { it.item.id })
+        val o = offer(ledger = FreeUpRules.stillBackedUp(whole, setOf(FakeBucketSession.pathOf(2).substringAfterLast('/'))))
+        assertEquals(listOf(1L), o.candidates.map { it.item.id })
+        assertEquals("not counted as backed up", 1, o.backedUp)
+        // The saved requests cannot be read: nothing is offered.
+        val none = offer(ledger = FreeUpRules.stillBackedUp(whole, null))
+        assertTrue(none.candidates.isEmpty())
+        assertEquals(0, none.backedUp)
+        // A drive's copy is a path, never an id: none of it is leaving.
+        assertFalse(FreeUpRules.isLeaving("2026/12/IMG_1.jpg", setOf(FakeBucketSession.pathOf(1).substringAfterLast('/'))))
+    }
 }

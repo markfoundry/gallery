@@ -59,6 +59,9 @@ class BucketEndToEndTest {
     private val requests = FakeRequests(lib)
     private val store by lazy { storeIn(tmp.newFolder("store")) }
 
+    /** The object ids being deleted from the cloud, as the reader is told (none in these tests: the list in the cloud is what they are about). */
+    private val leaving: Set<String>? = emptySet()
+
     private val repo by lazy {
         val access = rig.server.credentials
         CloudSecrets(File(keep, "cloud-secrets.bin"), wrap).save(access.keyId, access.secret, rig.code, rig.master, place.targetId)
@@ -100,7 +103,7 @@ class BucketEndToEndTest {
 
     private fun session(wanted: Collection<String>, inFull: Boolean = false, wholeUpTo: Long = CopyReadBack.WHOLE_UP_TO): BucketCopyReader =
         when (val o = BucketCopies.open(repo, { link }, dest, wanted, inFull, wholeUpTo)) {
-            is BucketCopies.Opened.Ready -> BucketCopyReader(dest, o.session)
+            is BucketCopies.Opened.Ready -> BucketCopyReader(dest, o.session) { leaving }
             is BucketCopies.Opened.Refused -> throw AssertionError("refused: ${o.refusal}")
         }
 
@@ -554,19 +557,19 @@ class BucketEndToEndTest {
         assertEquals(listOf(1L), AfterMoveLook.pending(store.all()).map { it.mediaId })
         val paths = setOf(a.record.destPath)
         val open = { d: FreeUpDestination, p: Set<String> -> BucketCopies.open(repo, { link }, d, p, inFull = false) }
-        assertEquals(LookAgain(refusal = FreeUpRefusal.BUCKET_OFFLINE), AfterMoveLook.lookOnce(store, dest, paths, unmetered = false, FreeUpRunning(), open))
+        assertEquals(LookAgain(refusal = FreeUpRefusal.BUCKET_OFFLINE), AfterMoveLook.lookOnce(store, dest, paths, unmetered = false, FreeUpRunning(), { leaving }, open))
         val held = FreeUpRunning().also { assertTrue(it.tryEnter()) }
-        assertEquals(LookAgain(busy = true), AfterMoveLook.lookOnce(store, dest, paths, unmetered = true, held, open))
+        assertEquals(LookAgain(busy = true), AfterMoveLook.lookOnce(store, dest, paths, unmetered = true, held, { leaving }, open))
         // A line of a newer format in the list (another device's deletion): the session refuses, and that refusal is what is said.
         segmentOf(2, listOf("""{"v":3,"k":"del","id":"${id(9)}","at":1,"pa":2}"""))
         val running = FreeUpRunning()
-        assertEquals(LookAgain(refusal = FreeUpRefusal.BUCKET_LIST_DAMAGED), AfterMoveLook.lookOnce(store, dest, paths, unmetered = true, running, open))
+        assertEquals(LookAgain(refusal = FreeUpRefusal.BUCKET_LIST_DAMAGED), AfterMoveLook.lookOnce(store, dest, paths, unmetered = true, running, { leaving }, open))
         assertTrue("let go after a refusal", running.tryEnter())
         running.exit()
         assertFalse(store.get(dest.target, 1)!!.lookedAfter)
         // The list whole again: the look is made, and its copy is there.
         rig.server.objects.remove("x/" + "%032x".format(2))
-        assertEquals(LookAgain(AfterLookCount(there = 1)), AfterMoveLook.lookOnce(store, dest, paths, unmetered = true, running, open))
+        assertEquals(LookAgain(AfterLookCount(there = 1)), AfterMoveLook.lookOnce(store, dest, paths, unmetered = true, running, { leaving }, open))
         assertTrue(store.get(dest.target, 1)!!.lookedAfter)
         assertTrue(rig.server.requests.all { it.method == "GET" || it.method == "HEAD" })
     }

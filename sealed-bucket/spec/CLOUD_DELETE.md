@@ -543,6 +543,11 @@ F1 reuses the drive's Free up space engine (store, states, Trash, Put them back,
    the same `ETag` on a ranged `GET` and a `HEAD` of the same object; one that does not fails closed: every copy reads as changed since its check, every
    photo stays, and the words say its copy is "gone or changed since it was checked" (true of a rewrite too, which is the case the compare is for).
 7. The removal is the system Trash, in batches the user confirms.
+8. **No delete or erase of the id waits on this device, and the device's own list does not hold its copy as deleted.** A request is saved first and
+   sent later (section 5.1), so until a run has written its line the index read in guard 4 still calls the item live. The host asks the queue of
+   this key and place (`Repository.waiting`, read only: it writes nothing and opens no door) and its ledger's `removed` table at every read and
+   every look, the last one before the move and the one after it included. An id found there is "not backed up" (missing), and a queue that
+   cannot be read vouches for nothing.
 
 What this does not prove: for an item over 32 MiB that is spot-checked, that its middle chunks are intact at the provider. Each part was sent with
 its signed SHA-256 at upload, but no provider is confirmed to check it (B2 is not, spec/FORMAT.md, "Verified, honestly"), so nothing here leans on
