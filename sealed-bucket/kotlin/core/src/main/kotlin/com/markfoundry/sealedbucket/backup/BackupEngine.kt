@@ -372,15 +372,20 @@ class BackupEngine(
             val live = d.liveAt[row.destPath] ?: continue
             if (row.destPath !in d.removedAt && live > row.atMs && ledger.unremove(target.id, row.destPath) > 0) changed = true
         }
+        val again = LinkedHashSet<String>()
         for (s in pending) {
             val place = keyed.pathFor(s)
-            val at = d.removedAt[place] ?: continue
             val row = removed[s.key]
-            // "Back up again" of exactly this file is the one way past.
-            if (row != null && row.again && row.sizeBytes == s.sizeBytes && row.modifiedMs == s.modifiedMs) continue
+            // "Back up again" of exactly this file is the one way past: it is sent as a new copy even when its old object is still there.
+            if (row != null && row.again && row.sizeBytes == s.sizeBytes && row.modifiedMs == s.modifiedMs) {
+                again += place
+                continue
+            }
+            val at = d.removedAt[place] ?: continue
             ledger.recordRemoved(target.id, BackupRemoved(s.key, s.sizeBytes, s.modifiedMs, place, at))
             changed = true
         }
+        if (again.isNotEmpty()) keyed.backUpAgain(again)
         return changed
     }
 

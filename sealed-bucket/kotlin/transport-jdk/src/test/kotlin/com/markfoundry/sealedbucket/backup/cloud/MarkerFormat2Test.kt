@@ -98,6 +98,10 @@ class MarkerFormat2Test {
         marker(null)
         rig.server.objects.remove(segment)
         assertEquals(BackupEnd.Complete, run().end)
+        assertEquals("this phone saw 2 here: it never writes less", 2, version())
+        rig.stateFile.delete()
+        marker(null)
+        assertEquals(BackupEnd.Complete, run().end)
         assertEquals(1, version())
         rig.putSegment("""{"v":3,"k":"later"}""")
         marker("garbage")
@@ -106,9 +110,25 @@ class MarkerFormat2Test {
     }
 
     @Test
-    fun aGoodMarkerOfVersionOneIsNotRaisedByARunEvenOverADeletion() {
-        rig.putSegment(rig.tombstone("ab".repeat(32), later, later + 1))
+    fun aGoodMarkerOfVersionOneOverADeletionIsRaisedByARunAfterTheIndexWasRead() {
+        val segment = rig.putSegment(rig.tombstone("ab".repeat(32), later, later + 1))
+        val from = rig.server.requests.size
+        assertEquals(BackupEnd.Complete, run().end)
+        assertEquals(1, markerPuts())
+        assertEquals(2, version())
+        val mine = rig.server.requests.drop(from)
+        val put = mine.indexOfFirst { it.method == "PUT" && it.key == "repo.json" }
+        assertTrue("the segment was read before it", mine.take(put).any { it.method == "GET" && it.key == segment })
+        assertTrue("with the time of the raise", String(rig.objectBytes("repo.json")).contains("\"r\":"))
+        // Raised once: the next run finds 2 and leaves it.
+        assertEquals(BackupEnd.Complete, run().end)
+        assertEquals(1, markerPuts())
+    }
+
+    @Test
+    fun aGoodMarkerOfVersionOneOverPlainEntriesIsLeftAsItIs() {
         val before = rig.objectBytes("repo.json")
+        assertEquals(BackupEnd.Complete, run().end)
         assertEquals(BackupEnd.Complete, run().end)
         assertEquals(0, markerPuts())
         assertArrayEquals(before, rig.objectBytes("repo.json"))

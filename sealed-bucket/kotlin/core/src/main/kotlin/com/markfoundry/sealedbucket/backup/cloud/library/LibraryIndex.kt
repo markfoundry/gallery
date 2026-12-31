@@ -629,6 +629,9 @@ class LibraryIndex(
      */
     fun readWhole(): Boolean? = listed?.let { !it.cut && it.built.stats.unreadable == 0 }
 
+    /** The list read last counted a line of a later format or a deletion that could not be read. */
+    fun format2Lines(): Boolean = listed?.built?.stats?.let { it.newer > 0 || it.damagedTombstones > 0 } == true
+
     /** The bytes the last visit asked the bucket for (the sizes of the segments it had no saved copy of): what a visit on mobile data cost at most. */
     fun fetchedBytes(): Long = fetched
 

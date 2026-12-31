@@ -167,6 +167,12 @@ interface KeyedTarget : BackupTarget {
     fun finishRun() {}
 
     /**
+     * These places are to be backed up again though their ids were deleted ("Back up again": the ledger's removed row is marked): the destination sends
+     * each as a new copy whatever it holds of the id, and writes its entry later than the deletion.
+     */
+    fun backUpAgain(places: Set<String>) {}
+
+    /**
      * Places whose id was deleted from the backup **while this run went on** (found when the list was looked at again before a segment was stored),
      * with the tombstone's time: asked after [finishRun], so the ledger's row of a file this run sent and another device deleted is settled at once.
      */

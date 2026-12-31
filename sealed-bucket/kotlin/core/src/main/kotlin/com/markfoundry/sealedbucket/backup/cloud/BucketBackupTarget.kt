@@ -156,6 +156,29 @@ class BucketBackupTarget(
 
     override fun deletedMeanwhile(): Map<String, Long> = HashMap(late)
 
+    /** The time of the tombstone that decides each deleted id, as this run's read of the list said: an entry written for such an id is later than it. */
+    private val deletedAt = java.util.concurrent.ConcurrentHashMap<String, Long>()
+
+    /** Ids to send as a new copy whatever the bucket holds of them ("Back up again"). */
+    private val again: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
+
+    override fun backUpAgain(places: Set<String>) {
+        for (p in places) p.removePrefix("o/").takeIf { p.startsWith("o/") && isObjectName(it) }?.let(again::add)
+    }
+
+    /**
+     * When the entry of an upload is dated (spec/CLOUD_DELETE.md section 3.7): the phone's time, as ever, for an id no tombstone names; **later than the
+     * tombstone, by the bucket's own clock**, for one that has one, so the new copy is live whatever this phone's clock says. With no time from the bucket
+     * such an entry is not written: the file fails and is tried again.
+     */
+    private fun entryTime(hex: String): Long {
+        val t = deletedAt[hex] ?: return now()
+        val clock = s3.clock.nowMs() ?: throw IOException("the bucket gave no time")
+        val at = maxOf(clock, if (t == Long.MAX_VALUE) t else t + 1)
+        if (at == Long.MAX_VALUE) throw IOException("no time is left after the deletion")
+        return at
+    }
+
     /** Stores the journal, without the entries of ids deleted since the list was read. A look that fails stores nothing: the entries wait in the journal. */
     private fun flushLive() = synchronized(index) {
         if (index.pendingCount() > 0) {
@@ -179,11 +202,15 @@ class BucketBackupTarget(
         val saved = listSource?.deleted(ids)
         val through = listSource?.fetchedBytes() ?: 0
         if (saved != null) {
+            raiseOverLines(saved.raises)
             seenSegments = HashSet(saved.segments)
+            deletedAt.putAll(saved.deleted)
             Deletions(saved.deleted.mapKeys { "o/" + it.key }, saved.liveAt.mapKeys { "o/" + it.key }, through)
         } else {
             val read = index.read()
+            raiseOverLines(read.raisesMarker)
             seenSegments = HashSet(read.names)
+            for (d in read.deleted) deletedAt[d.tombstone.id] = d.tombstone.atMs
             Deletions(read.deleted.associate { "o/" + it.tombstone.id to it.tombstone.atMs }, read.entries.filter { it.id in ids }.associate { "o/" + it.id to it.atMs }, through + read.bytes)
         }
     }
@@ -219,9 +246,12 @@ class BucketBackupTarget(
             // look at the folder tells a repository from files of someone else's by it), and read back.
             // The version written is never lower than the bucket said (its marker's text, or a line of format 2 in its index), so the index is read first.
             if (repo?.isFor(code) != true) {
-                val version = CloudRepo.repairVersion(marker, index.read().raisesMarker)
+                val version = CloudRepo.repairVersion(marker, index.read().raisesMarker, state.format())
                 // The read took a while: a marker another device wrote meanwhile is not written over. This run goes on (the key object opened), and the next one looks again.
                 if (java.util.Arrays.equals(marker, s3.getMarker())) writeMarker(version) else log.w("BucketBackupTarget", "verify: the marker changed while the list was read, left as it is")
+            } else {
+                state.sawFormat(repo.version)
+                goodMarker = marker.takeIf { repo.version < CloudFormat.MARKER_MAX }
             }
         } catch (e: CloudUnavailable) {
             if (e.why == CloudWhy.NEWER_FORMAT || e.why == CloudWhy.WRONG_CODE) repositoryRefused = true
@@ -230,13 +260,36 @@ class BucketBackupTarget(
         verified = true
     }
 
+    /** The marker this run read when it was a good one that says 1: what [raiseOverLines] writes over, and only while it still reads the same. */
+    private var goodMarker: ByteArray? = null
+
+    /**
+     * A good marker that says 1 over a list that holds a line of format 2 or later (a version 1 app wrote it over a bucket that holds deletions, or this
+     * device saw it say 2 before) is raised again, so older apps refuse the bucket and do not bring deleted items back (spec/CLOUD_DELETE.md sections 4 and
+     * 16). Made right after a read of the list in this run, with the same informational read-back as any repair; a marker that changed since is left.
+     */
+    private fun raiseOverLines(raises: Boolean) {
+        val was = goodMarker ?: return
+        if (!raises && state.format() < CloudFormat.MARKER_MAX) return
+        goodMarker = null
+        try {
+            if (java.util.Arrays.equals(was, s3.getMarker())) writeMarker(CloudFormat.MARKER_MAX)
+        } catch (e: IOException) {
+            endsTheRun(e)
+            log.w("BucketBackupTarget", "raise: the marker could not be raised now, the run goes on")
+        }
+    }
+
     /**
      * The marker is informational ([CloudRepo.parseRepo]): it is written again and read back, and a read-back that is not what was written (a caching proxy or a provider
      * that serves the old text for a while) is **logged and no more**: opening the key object is the test of the repository, never this. A read-back that cannot be made
      * is the same, unless it ends the run for a reason of its own (a stop, a withdrawn consent).
      */
     private fun writeMarker(version: Int) {
-        s3.put("repo.json", CloudRepo.repoJson(code, version))
+        // A 2 carries when it was raised, by the bucket's own clock (every request so far gave it); none when the bucket gave no time.
+        s3.put("repo.json", CloudRepo.repoJson(code, version, s3.clock.nowMs()))
+        state.sawFormat(version)
+        goodMarker = null
         try {
             if (s3.getMarker()?.let(CloudRepo::parseRepo)?.isFor(code) != true) log.w("BucketBackupTarget", "writeMarker: the marker read back is not the one written, the run goes on")
         } catch (e: IOException) {
@@ -361,6 +414,7 @@ class BucketBackupTarget(
         val named = read.entries.mapTo(HashSet()) { it.id }.also { ids -> read.deleted.mapTo(ids) { it.tombstone.id } }
         seenSegments = HashSet(read.names)
         deletedAtCheck = read.deleted.associate { "o/" + it.tombstone.id to it.tombstone.atMs }
+        raiseOverLines(read.raisesMarker)
         val missing = read.entries.filter { objects[it.id] != CloudFormat.objectLength(CloudFormat.KIND_ORIGINAL, it.size) }.mapTo(LinkedHashSet()) { it.id }
         // Only a full entry counts as "indexed" for a file this run finds again: one made from an object's own block (a cut name, no hash) is written over by it.
         index.seed(read.entries.filterNot { it.rebuilt }.map { it.id })
@@ -457,6 +511,8 @@ class BucketBackupTarget(
         val id = keys.id(source.key, source.sizeBytes, source.modifiedMs)
         val hex = CloudKeys.hex(id)
         val expected = CloudFormat.objectLength(CloudFormat.KIND_ORIGINAL, source.sizeBytes)
+        // "Back up again": whatever the bucket holds of this id belongs to the deletion. A new copy is written, and it is what keeps the id from the purge.
+        if (hex in again) return false
         try {
             return guarded {
                 val known = listing
@@ -700,7 +756,10 @@ class BucketBackupTarget(
             guarded {
                 // The order is the point: thumbnail, then the object, then its length, and only then the entry. A kill in between leaves an
                 // object no entry names (found again from the object list and its metadata block), never an entry whose object is not there.
-                thumbSealed?.let { s3.put("t/$hex", it) }
+                // An id that was deleted gets its thumbnail written whatever the file gives (an empty one when it gives none), as a put back does: the purge
+                // then sees something of the id newer than the tombstone's segment before the original is there.
+                val anew = hex in again || deletedAt.containsKey(hex)
+                (thumbSealed ?: if (anew) sealThumb(ByteArray(0)) else null)?.let { s3.put("t/$hex", it) }
                 val upload = uploadId
                 // The tag a bucket gives the sealed bytes when its tag is their MD5 (one write), or the MD5 of the parts' MD5s and their count.
                 val sealedTag = if (upload == null) CloudKeys.hex(md5(buf, filled)) else CloudKeys.hex(md5(partMd5s.toByteArray())) + "-" + etags.size
@@ -715,11 +774,13 @@ class BucketBackupTarget(
                 val head = s3.head(objectName)
                 if (head == null || head.length != total) throw IOException("the stored object is not the length it should be")
                 val sent = CloudKeys.hex(sha.digest())
-                index.add(entry.copy(sha256 = sent, atMs = now()))
+                index.add(entry.copy(sha256 = sent, atMs = entryTime(hex)))
                 stored.remove(hex)
                 if (byContent != null) uploaded.putIfAbsent(sent, hex to source.sizeBytes)
                 lostIds.remove(hex)
-                if (index.pendingCount() >= flushEvery) flushQuietly()
+                // An entry for an id with a tombstone goes at once, as a removal's segment does; any other at the next two hundred files.
+                if (anew || index.pendingCount() >= flushEvery) flushQuietly()
+                again.remove(hex)
                 // Last, once nothing of the commit can fail any more, so a commit that ends part way leaves no record for a later row of
                 // this id. Only a bucket whose own tag of the stored object is the checksum of the bytes sent vouches for them (any other
                 // form keeps none), and the tag is kept as the bucket wrote it, so a later HEAD's answer is compared with the same text.
