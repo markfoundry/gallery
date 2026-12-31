@@ -11,7 +11,7 @@ designed from facts. It is not that design.
   override is listed where it is the package's). A constructor row is one a host can call; a property row of a class with a
   constructor list is one of its `val`/`var` parameters, and a property row shows its type only. A string in a signature reads `"..."`.
 
-1301 declarations a host may call (1274 in `kotlin/core`, 27 in `kotlin/transport-jdk`); 396 held back.
+1310 declarations a host may call (1283 in `kotlin/core`, 27 in `kotlin/transport-jdk`); 396 held back.
 
 ## What a host may call
 
@@ -716,6 +716,14 @@ designed from facts. It is not that design.
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/library/CopyCheck.kt` | `CopyReadBack.spotChecks` | fun | `fun spotChecks(size: Long): Boolean` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/library/CopyCheck.kt` | `CopyReadBack.bytesFor` | fun | `fun bytesFor(size: Long): Long` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/library/CopyCheck.kt` | `CopyReadBack.WHOLE_UP_TO` | const val | `Long` |
+| `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/library/CopyCheck.kt` | `ReadBackSeen` | class | `class ReadBackSeen internal constructor(...)` |
+| `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/library/CopyCheck.kt` | `ReadBackSeen.whole` | val | `Boolean` |
+| `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/library/CopyCheck.kt` | `ReadBackSeen.tag` | val | `String?` |
+| `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/library/CopyCheck.kt` | `ReadBackSeen.parts` | val | `List<ReadPart>` |
+| `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/library/CopyCheck.kt` | `ReadPart` | class | `class ReadPart internal constructor(...)` |
+| `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/library/CopyCheck.kt` | `ReadPart.offset` | val | `Long` |
+| `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/library/CopyCheck.kt` | `ReadPart.length` | val | `Int` |
+| `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/library/CopyCheck.kt` | `ReadPart.sha256` | val | `String` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/library/CopyCheck.kt` | `CopyCheckWhy` | enum class | `class CopyCheckWhy` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/library/CopyCheck.kt` | `CopyCheck` | class | `class CopyCheck internal constructor(...)` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/library/CopyCheck.kt` | `CopyCheck.Open` | sealed interface | `interface Open` |
@@ -730,6 +738,7 @@ designed from facts. It is not that design.
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/library/CopyCheck.kt` | `CopyCheck.stamp` | val | `String` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/library/CopyCheck.kt` | `CopyCheck.verify` | fun | `fun verify(objectPath: String, size: Long, stop: () -> Boolean = { false }): BucketCopy` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/library/CopyCheck.kt` | `CopyCheck.tagOf` | fun | `fun tagOf(objectPath: String): String?` |
+| `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/library/CopyCheck.kt` | `CopyCheck.readBackOf` | fun | `fun readBackOf(objectPath: String): ReadBackSeen?` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/library/CopyCheck.kt` | `CopyCheck.look` | fun | `fun look(expected: Map<String, BucketCopy.Whole>, tags: Map<String, String> = emptyMap()): Map<String, BucketLook>` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/library/CopyCheck.kt` | `CopyCheck.lookAfter` | fun | `fun lookAfter(expected: Map<String, BucketCopy.Whole>, tags: Map<String, String> = emptyMap()): Map<String, BucketLook>` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/library/CopyCheck.kt` | `CopyCheck.close` | fun | `fun close()` |

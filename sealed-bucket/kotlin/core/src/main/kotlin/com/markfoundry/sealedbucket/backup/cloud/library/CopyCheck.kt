@@ -20,7 +20,11 @@ import kotlinx.coroutines.CoroutineScope
 
 /** What [CopyCheck.verify] found for one object. Only [Whole] can let a photo leave the phone, and only when its size and hash are the original's. */
 sealed interface BucketCopy {
-    /** A live entry of the object with this size and hash, not rebuilt, and the object's head read now: 206, the exact length, a block of this key and this id. */
+    /**
+     * A live entry of the object with this size and hash, not rebuilt; the object's head read now (206, the exact length, a block of this key and
+     * this id) and its content read back now ([CopyCheck.readBackOf]: whole, or its first and last chunk). [sha256] is the hash of the bytes read
+     * back (lower-case) when it was read whole, else the entry's.
+     */
     data class Whole(val size: Long, val sha256: String) : BucketCopy
 
     /** No live entry names the object, the object is not there (404), or the last backup check found it missing. */
@@ -29,7 +33,10 @@ sealed interface BucketCopy {
     /** The entry says another size than the phone's file. */
     data class OtherSize(val size: Long) : BucketCopy
 
-    /** The object's head is not this file's: another length than the size makes, a block that does not open under this key, or one of another id or size. */
+    /**
+     * The object is not this file's: another length than the size makes, a block that does not open under this key, one of another id or size,
+     * or content read back that does not open or whose bytes are not the entry's.
+     */
     data object NotSame : BucketCopy
 
     /** The entry has no checksum: made again from the object's own block after a lost ledger, or written without one. */
@@ -44,7 +51,8 @@ enum class BucketLook { THERE, MISSING, OTHER_SIZE, NOT_CHECKED }
 
 /**
  * How much of an object [CopyCheck.verify] reads back (docs/CLOUD_DELETE.md 12.1, guard 5): an object of up to [wholeUpTo] content bytes is read
- * whole, every chunk opened, and its bytes' SHA-256 must be the entry's; a bigger one (a video) is spot-checked, its first and last chunk opened
+ * whole, every chunk opened, and its bytes' SHA-256 must be the entry's; a bigger one (a video, mostly: the rule is by content size, so a big RAW
+ * or panorama too) is spot-checked, its first and last chunk opened
  * (the last carries the last counter and the last flag: the object is whole, of one write, under this key), unless [inFull].
  */
 data class CopyReadBack(val wholeUpTo: Long = WHOLE_UP_TO, val inFull: Boolean = false) {
@@ -65,6 +73,16 @@ data class CopyReadBack(val wholeUpTo: Long = WHOLE_UP_TO, val inFull: Boolean =
         const val WHOLE_UP_TO: Long = 32L shl 20
     }
 }
+
+/**
+ * What [CopyCheck.verify] read back of an object it answered [BucketCopy.Whole] for ([CopyCheck.readBackOf]). [whole]: every chunk read and
+ * the SHA-256 of all its plain bytes is the entry's; false: spot-checked, only [parts] were read (their plain bytes compared with nothing
+ * here: the caller compares them with its own file at the same offsets). [tag]: the provider's `ETag` every answer gave, unquoted, or null.
+ */
+class ReadBackSeen internal constructor(val whole: Boolean, val tag: String?, val parts: List<ReadPart>)
+
+/** [length] content bytes from [offset] (a chunk), read back and opened, and the SHA-256 of their plain bytes (lower-case hex). */
+class ReadPart internal constructor(val offset: Long, val length: Int, val sha256: String)
 
 /** Why a [CopyCheck] could not be made. */
 enum class CopyCheckWhy {
@@ -102,7 +120,8 @@ internal class CopyCheckStats(val segments: Int, val unreadable: Int, val gaps: 
  *
  * Made by [CopyCheck.of]: the marker accepted (version 1, strict), the key object there and opening to this phone's key, then **the index read
  * whole from the bucket** (every segment fetched now, never the saved list) with no unreadable segment, gap, bad line or newer line. [verify] answers
- * [BucketCopy.Whole] only for a live entry with a hash and the file's size whose object's first 2,088 bytes were read now. [look] is the last look
+ * [BucketCopy.Whole] only for a live entry with a hash and the file's size whose object was read back now (its first 2,088 bytes, then its
+ * content: whole up to [CopyReadBack.wholeUpTo], else its first and last chunk, [readBackOf]). [look] is the last look
  * before a move and the look after it: the segments new since the last read, and a `HEAD` of every object with its exact length and, when the
  * provider gives one, the `ETag` the read-back was answered with ([tagOf]).
  *
@@ -141,8 +160,8 @@ class CopyCheck internal constructor(
     /** The entries of the wanted ids, by id, in listing order, from every segment read so far. */
     private val lines = HashMap<String, MutableList<CloudEntry>>()
 
-    /** Object path to the provider's `ETag` of the bytes [verify] read back (unquoted), when every answer of that read gave the same one. */
-    private val readTags = ConcurrentHashMap<String, String>()
+    /** Object path to what [verify] read back of it, for each it answered [BucketCopy.Whole] for. */
+    private val readBacks = ConcurrentHashMap<String, ReadBackSeen>()
 
     /** A damage seen by a later read, or a read of the list that failed: every answer after it is "not checked". */
     @Volatile private var spoiled = false
@@ -326,7 +345,7 @@ class CopyCheck internal constructor(
      * That `ETag` is [tagOf] after a [BucketCopy.Whole]. Blocking.
      */
     fun verify(objectPath: String, size: Long, stop: () -> Boolean = { false }): BucketCopy {
-        readTags.remove(objectPath)
+        readBacks.remove(objectPath)
         val id = idOf(objectPath) ?: return BucketCopy.Missing
         if (spoiled || reader.closed) return BucketCopy.NotChecked
         if (wanted != null && objectPath !in wanted) return BucketCopy.NotChecked
@@ -342,13 +361,14 @@ class CopyCheck internal constructor(
             // Read now, never the phone's kept head: the store is not given.
             val obj = CloudChunks.head(reader, id, size, fetch, store = null)
             // The bytes read must be the entry's: the caller compares that hash with the file's own, read fresh on the phone.
-            val read = contentHash(obj, fetch, stop)
+            val parts = ArrayList<ReadPart>()
+            val read = contentHash(obj, fetch, stop, parts)
             when {
                 // Another ETag partway: what was read is not known to be one object.
                 answered.size > 1 -> BucketCopy.NotChecked
                 read != null && !read.equals(hash, ignoreCase = true) -> BucketCopy.NotSame
                 else -> {
-                    answered.singleOrNull()?.let { readTags[objectPath] = it }
+                    readBacks[objectPath] = ReadBackSeen(whole = read != null, tag = answered.singleOrNull(), parts = if (read != null) emptyList() else parts)
                     BucketCopy.Whole(entry.size, read ?: hash)
                 }
             }
@@ -364,10 +384,11 @@ class CopyCheck internal constructor(
     /**
      * Guard 5's read-back of [obj], every byte from the bucket now (no store): read whole up to [CopyReadBack.wholeUpTo] (or [CopyReadBack.inFull]),
      * every chunk opened with its own counter and tag, and the SHA-256 of the plain bytes is returned (lower-case hex); a bigger object is
-     * spot-checked, its first and last chunk opened, and null is returned (nothing of the whole was hashed). Off an unmetered network, a chunk that
-     * does not open, or an answer that cannot be used throws [ChunkRefused]; a failed request throws as it failed.
+     * spot-checked, its first and last chunk opened and their plain bytes' hashes added to [parts], and null is returned (nothing of the whole
+     * was hashed). Off an unmetered network, a chunk that does not open, or an answer that cannot be used throws [ChunkRefused]; a failed
+     * request throws as it failed.
      */
-    private fun contentHash(obj: ChunkedObject, fetch: RangeFetch, stop: () -> Boolean): String? {
+    private fun contentHash(obj: ChunkedObject, fetch: RangeFetch, stop: () -> Boolean, parts: MutableList<ReadPart>): String? {
         val n = obj.chunkCount
         if (!readBack.spotChecks(obj.size)) {
             val digest = MessageDigest.getInstance("SHA-256")
@@ -377,20 +398,28 @@ class CopyCheck internal constructor(
                 CloudChunks.window(reader, obj, first, CloudChunks.PHOTO_WINDOW, fetch) { _, plain, length -> digest.update(plain, 0, length) }
                 first += CloudChunks.PHOTO_WINDOW
             }
-            return digest.digest().joinToString("") { "%02x".format(it.toInt() and 0xFF) }
+            return hex(digest.digest())
         }
         for (i in listOf(0L, n - 1)) {
             goOn(stop)
-            CloudChunks.window(reader, obj, i, 1, fetch) { _, _, _ -> }
+            CloudChunks.window(reader, obj, i, 1, fetch) { index, plain, length ->
+                val one = MessageDigest.getInstance("SHA-256").apply { update(plain, 0, length) }.digest()
+                parts += ReadPart(index * CloudChunks.CHUNK, length, hex(one))
+            }
         }
         return null
     }
+
+    private fun hex(b: ByteArray): String = b.joinToString("") { "%02x".format(it.toInt() and 0xFF) }
 
     /**
      * The provider's `ETag` of the bytes the last [verify] of [objectPath] read back, when it said [BucketCopy.Whole] and every answer gave the
      * same one; null when the provider gave none. A caller that keeps it passes it to a later check's [look] and [lookAfter].
      */
-    fun tagOf(objectPath: String): String? = readTags[objectPath]
+    fun tagOf(objectPath: String): String? = readBacks[objectPath]?.tag
+
+    /** What the last [verify] of [objectPath] read back, when it answered [BucketCopy.Whole]: read whole or spot-checked, and the parts. */
+    fun readBackOf(objectPath: String): ReadBackSeen? = readBacks[objectPath]
 
     /** Before each window of a read-back: not stopped, and still on an unmetered network. */
     private fun goOn(stop: () -> Boolean) {
@@ -454,7 +483,7 @@ class CopyCheck internal constructor(
      * [BucketLook.NOT_CHECKED] when one was kept and the `HEAD` gave none.
      */
     private fun sameWrite(path: String, head: S3Head, tags: Map<String, String>): BucketLook {
-        val kept = etagOf(tags[path]) ?: readTags[path] ?: return BucketLook.THERE
+        val kept = etagOf(tags[path]) ?: readBacks[path]?.tag ?: return BucketLook.THERE
         val now = etagOf(head.etag) ?: return BucketLook.NOT_CHECKED
         return if (now == kept) BucketLook.THERE else BucketLook.OTHER_SIZE
     }

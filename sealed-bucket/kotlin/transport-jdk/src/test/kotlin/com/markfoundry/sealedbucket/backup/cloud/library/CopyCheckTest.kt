@@ -180,6 +180,19 @@ class CopyCheckTest {
     }
 
     @Test
+    fun aWholeObjectAnsweredForAWindowAfterAGoodHeadIsNotChecked() {
+        val (plain, e) = original(1, size = 2 * chunk + 7)
+        segment(1, e)
+        val check = ready()
+        // The head's range is honoured; the first window is answered 200 with the whole object (a stale cache, say).
+        val window = "bytes=${at(0)}-"
+        rig.server.onRequest = { seen -> if (seen.method == "GET" && seen.key == path(1) && seen.headers["range"]?.startsWith(window) == true) rig.server.ignoresRange = true }
+        assertEquals(BucketCopy.NotChecked, check.verify(path(1), plain.size.toLong()))
+        assertNull(check.readBackOf(path(1)))
+        assertTrue(rig.server.requests.count { it.method == "GET" && it.key == path(1) } >= 2)
+    }
+
+    @Test
     fun leavingTheUnmeteredNetworkDuringTheReadBackVouchesForNothing() {
         val (plain, e) = original(1, size = chunk + 7)
         segment(1, e)
@@ -573,6 +586,27 @@ class CopyCheckTest {
         assertNull(check.tagOf(path(1)))
         flipIn(1, 0)
         assertEquals(mapOf(path(1) to BucketLook.THERE), check.look(mapOf(path(1) to whole(a))))
+    }
+
+    @Test
+    fun whatTheReadBackReadIsKeptWholeOrTheSpotChecksPartsWithTheirPlainHashes() {
+        val (plain, e) = original(1, size = 3 * chunk + 100)
+        segment(1, e)
+        val spot = backed(CopyReadBack(wholeUpTo = chunk.toLong()))
+        assertEquals(whole(plain), spot.verify(path(1), plain.size.toLong()))
+        val seen = spot.readBackOf(path(1))!!
+        assertFalse(seen.whole)
+        // The first chunk and the last (a short one), by content offset, each with the hash of its plain bytes: for the caller's own file.
+        assertEquals(listOf(0L to chunk, 3L * chunk to 100), seen.parts.map { it.offset to it.length })
+        assertEquals(listOf(sha(plain.copyOfRange(0, chunk)), sha(plain.copyOfRange(3 * chunk, plain.size))), seen.parts.map { it.sha256 })
+        val full = backed(CopyReadBack(wholeUpTo = chunk.toLong(), inFull = true))
+        full.verify(path(1), plain.size.toLong())
+        assertTrue(full.readBackOf(path(1))!!.whole)
+        assertTrue(full.readBackOf(path(1))!!.parts.isEmpty())
+        // A copy not vouched for leaves nothing behind, not even an earlier read's.
+        flipIn(1, 1)
+        assertEquals(BucketCopy.NotSame, full.verify(path(1), plain.size.toLong()))
+        assertNull(full.readBackOf(path(1)))
     }
 
     @Test
