@@ -87,12 +87,12 @@ class CloudDeleteEndToEndTest {
 
     private fun sawFormat() = CloudState(File(keep, "cloud-state.json"), repository().stamp()).format()
 
-    /** One piece of the worker's work, as `CloudDeleteWorker.run` does it once its network check passed. */
-    private fun work(stop: () -> Boolean = { gate.closing }): RemovalEnd? = gate.within({ RemovalEnd.BUSY }) {
+    /** One piece of the worker's work, as `CloudDeleteWorker.run` does it once its network check passed. [atEnd]: told its end before it leaves the gate. */
+    private fun work(stop: () -> Boolean = { gate.closing }, atEnd: (RemovalEnd) -> Unit = {}): RemovalEnd? = gate.within({ RemovalEnd.BUSY }) {
         val repository = repository()
         val notes = notes() ?: return@within null
         val settled = DeleteSettled(endRestores = { ended += it }, forgetSaved = { forgot += it })
-        CloudDeleteRun.once(repository, ledger, notes, settled, ::sawFormat, System.currentTimeMillis(), stop)
+        CloudDeleteRun.once(repository, ledger, notes, settled, ::sawFormat, System.currentTimeMillis(), stop).also(atEnd)
     }
 
     private fun card() = CloudDeleteRun.state(repository(), ledger, notes())
@@ -244,7 +244,7 @@ class CloudDeleteEndToEndTest {
             }
         }
         val end = AtomicReference<RemovalEnd?>()
-        val run = thread { end.set(work()) }
+        val run = thread { work(atEnd = end::set) }
         assertTrue(atMarker.await(20, TimeUnit.SECONDS))
 
         // Stop using, in the order of CloudStores.forgetNow: the gate is held (the work is cancelled, the run waited for), then everything goes.
@@ -252,7 +252,7 @@ class CloudDeleteEndToEndTest {
         val stopped = gate.hold(20_000) { thread { Thread.sleep(400); go.countDown() } }
         try {
             assertTrue("the run left before anything was cleared", stopped)
-            assertFalse("it is not inside any more", run.isAlive)
+            assertEquals("it had ended by then, as stopped", RemovalEnd.UNREACHABLE, end.get())
             assertEquals("nothing starts while the destination is being forgotten", RemovalEnd.BUSY, work())
             assertEquals("and no request is saved for it", DeleteAsked.Refused(), requests().saveDelete(listOf(item(ids[0]))))
             assertTrue(repository().forgetKeys())
@@ -262,7 +262,7 @@ class CloudDeleteEndToEndTest {
             gate.release()
         }
         run.join(30_000)
-        assertEquals("it ended as stopped", RemovalEnd.UNREACHABLE, end.get())
+        assertFalse(run.isAlive)
         assertEquals("nothing of this cloud is left on the phone, and nothing was made again", emptyList<String>(), keep.list()!!.filter { it.startsWith("cloud-") }.sorted())
         assertFalse("the delete never reached the cloud's list", deleted(ids[0]))
         assertEquals(emptySet<String>(), removedPlaces())
