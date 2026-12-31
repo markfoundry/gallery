@@ -131,7 +131,8 @@ internal object MobileData {
 /**
  * Counts what a mobile run sent, from the run's own progress ([seen]: the bytes done so far). Written ([add]) at most once every [everyMs]
  * or [everyBytes], so a run that is killed loses little of its count. Bytes that went while the phone was on Wi-Fi ([onWifi], asked when
- * they are written) are not counted: the limit is for mobile data.
+ * they are written) are not counted: the limit is for mobile data. Every rise of the count is added up: it falls back when a file is tried
+ * again or fails, and what is sent after that went over the link too.
  */
 internal class MobileMeter(
     private val onWifi: () -> Boolean,
@@ -140,13 +141,15 @@ internal class MobileMeter(
     private val everyMs: Long = 1_000,
     private val everyBytes: Long = 1_000_000,
 ) {
+    private var last = 0L
     private var seen = 0L
     private var counted = 0L
     private var at = clock()
 
     @Synchronized
     fun seen(bytesDone: Long) {
-        if (bytesDone > seen) seen = bytesDone
+        if (bytesDone > last) seen += bytesDone - last
+        last = bytesDone
         val waiting = seen - counted
         if (waiting >= everyBytes || (waiting > 0 && clock() - at >= everyMs)) write()
     }
