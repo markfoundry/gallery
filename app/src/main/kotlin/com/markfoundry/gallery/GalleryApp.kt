@@ -7,6 +7,7 @@ import coil3.ImageLoader
 import coil3.PlatformContext
 import coil3.SingletonImageLoader
 import coil3.memory.MemoryCache
+import com.markfoundry.gallery.actions.TempSweep
 import com.markfoundry.gallery.backup.CloudAuto
 import com.markfoundry.gallery.backup.cloud.library.CloudCaches
 import com.markfoundry.gallery.domain.DatePatterns
@@ -48,6 +49,8 @@ class GalleryApp : Application(), SingletonImageLoader.Factory {
         CloudAuto.ensure(this)
         // A send from the Cloud library that the process ended under: its half-made copies go, off the main thread (docs/CLOUD_SEND.md).
         ForegroundSweep.run { CloudSendFiles.sweepLeft(File(cacheDir, CloudSendFiles.WORK_DIR), File(cacheDir, CloudSendFiles.SHARE_DIR), System.currentTimeMillis()) }
+        // The working files of a save the process ended under go, a day old, a little after the start and off the main thread (actions/TempSweep).
+        TempSweep.afterStart(::getCacheDir)
     }
 
     /**
