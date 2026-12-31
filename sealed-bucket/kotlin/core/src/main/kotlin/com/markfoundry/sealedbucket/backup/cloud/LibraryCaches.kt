@@ -52,6 +52,16 @@ internal class LibraryCaches(private val host: Host) {
         SealedStore.sweepAll(media, cap, free)
     }
 
+    /** The saved thumbnail and the saved copy of each id of [stamp]'s destination go (deleted from the backup, their hold over). */
+    fun forgetIds(stamp: String, ids: Set<String>, cap: () -> Long) {
+        val copies = SealedStore.of(media, stamp, cap, free, log = host.log)
+        for (id in ids) {
+            if (CloudKeys.fromHex(id)?.size != CloudFormat.ID_BYTES || id.length != 2 * CloudFormat.ID_BYTES) continue
+            File(File(thumbs, stamp), id).delete()
+            copies.forget(id)
+        }
+    }
+
     fun clearSaved() = SealedStore.clearAll(media)
 
     /** A visit's Clear: the saved list ([RepoFiles.LIBRARY]) and the saved thumbnails go; the kept originals are [clearSaved]'s. */

@@ -74,6 +74,12 @@ class RestoreJob internal constructor(
     fun pause(status: RestoreStatus, refused: CloudWhy? = null): RestoreState? = keyless().pause(status, refused)?.state()
 
     /**
+     * A removal settled ([ids] were deleted from the backup): the items of them that are not on the phone yet end as deleted and are never fetched. A
+     * restore finds the same out by itself from a list read whole; this does not wait for one. Null: no queue. Call with no run going.
+     */
+    fun endDeleted(ids: Set<String>): RestoreState? = keyless().endDeleted(ids)?.state()
+
+    /**
      * Forgets the queue: first every hidden row it names ([phone] deletes only a hidden row of this app, so a published file stays), then the file. A
      * row that will not go is left to the phone (Android removes forgotten hidden rows after about a week). Throws [IOException] when the file stays.
      * Call with no run going.

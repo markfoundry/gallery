@@ -26,4 +26,22 @@ class LibraryCachesTest {
         assertTrue("a real value (a folder that does not exist would say 0)", free > 0)
         assertEquals(cache.usableSpace.toDouble(), free.toDouble(), (64L shl 20).toDouble())
     }
+
+    @Test
+    fun theSavedThumbnailAndCopyOfAGoneIdGoAndNoOtherFileDoes() {
+        val cache = tmp.newFolder("cache")
+        val caches = LibraryCaches(Host(tmp.newFolder("keep"), cache, FakeDeviceWrap(), { _, _ -> null }, { _, _ -> true }))
+        val stamp = "a".repeat(32)
+        val gone = "1".repeat(64)
+        val stays = "2".repeat(64)
+        val dir = File(caches.thumbs, stamp).apply { mkdirs() }
+        File(dir, gone).writeBytes(ByteArray(8))
+        File(dir, stays).writeBytes(ByteArray(8))
+        File(dir, "recent").writeText("")
+        // A name that is not an id is never joined to the folder.
+        caches.forgetIds(stamp, setOf(gone, "../$stays", "recent"), cap = { 1L shl 30 })
+        assertFalse(File(dir, gone).exists())
+        assertTrue(File(dir, stays).exists())
+        assertTrue(File(dir, "recent").exists())
+    }
 }

@@ -373,6 +373,14 @@ class Repository internal constructor(
      */
     fun sweepOpen(cap: () -> Long) = caches.sweepOpen(cap)
 
+    /**
+     * A removal settled and the purge time of [ids] has come: their saved thumbnails and copies go from this device now. The next read of the list would
+     * sweep them too; this does not wait for one. Nothing when nothing could start from what is saved. Blocking.
+     */
+    fun forgetGone(ids: Set<String>, cap: () -> Long) {
+        stamp()?.let { caches.forgetIds(it, ids, cap) }
+    }
+
     /** "Clear saved copies": every kept original goes (what is open now reads from the bucket); they are kept again from the next open. Blocking. */
     fun clearSavedCopies() = caches.clearSaved()
 

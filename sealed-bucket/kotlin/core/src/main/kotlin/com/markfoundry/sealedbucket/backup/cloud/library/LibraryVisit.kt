@@ -345,6 +345,18 @@ class LibraryVisit @SealedBucketInternal constructor(
         synchronized(m) { m.place(entry, byContent = true) }
     }
 
+    /**
+     * What the list says was deleted from the backup, each id with the line that decides it: for the screen that lists them (put back, erase now), which
+     * hands the line it showed back with its request. Null when no list was read whole in this visit (a part that was not read may hold a later line), so
+     * a screen never offers a put back from a guess. Reads nothing from the bucket.
+     */
+    @SealedBucketInternal
+    suspend fun deleted(): Map<String, com.markfoundry.sealedbucket.backup.cloud.Tombstone>? = withContext(Dispatchers.IO) {
+        val s = session() ?: return@withContext null
+        prime(s)
+        if (s.index.readWhole() == true) s.index.deleted() else null
+    }
+
     /** The entry of [id] from the session's index; a session that read no list yet (a screen that came back after the process ended) reads the saved one first. */
     private suspend fun entryOf(s: Session, id: String): CloudEntry? {
         prime(s)
