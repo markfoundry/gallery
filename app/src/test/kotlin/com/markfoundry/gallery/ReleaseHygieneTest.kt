@@ -113,8 +113,6 @@ class ReleaseHygieneTest {
                 "INTERNET", "ACCESS_NETWORK_STATE",
                 // Vault fingerprint unlock.
                 "USE_BIOMETRIC",
-                // Utilities > Audio, asked for only when it opens (formats).
-                "READ_MEDIA_AUDIO",
             ),
             declared,
         )
@@ -131,12 +129,12 @@ class ReleaseHygieneTest {
             .map { Regex("""android:name="([^"]+)"""").find(it.value)!!.groupValues[1] }.toSortedSet()
         // The two launcher entries are exported aliases of MainActivity (icon/AppIconSwitcher); `<activity-alias` matches the pattern above.
         assertEquals(sortedSetOf(".LauncherDark", ".LauncherLight", ".MainActivity", ".ui.open.OpenWithActivity", ".ui.open.PickActivity"), exported)
-        // The viewer takes photos, videos and audio, only from content: and file: Uris; share-in and the picker photos and videos.
+        // The viewer takes photos and videos, only from content: and file: Uris; share-in and the picker photos and videos.
         val schemes = Regex("""android:scheme="([^"]+)"""").findAll(manifest).map { it.groupValues[1] }.toSortedSet()
         assertEquals(sortedSetOf("content", "file"), schemes)
         val types = Regex("""android:mimeType="([^"]+)"""").findAll(manifest).map { it.groupValues[1] }.toSortedSet()
         assertEquals(
-            sortedSetOf("application/ogg", "audio/*", "image/*", "video/*", "vnd.android.cursor.dir/image", "vnd.android.cursor.dir/video"),
+            sortedSetOf("image/*", "video/*", "vnd.android.cursor.dir/image", "vnd.android.cursor.dir/video"),
             types,
         )
     }

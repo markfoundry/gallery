@@ -31,7 +31,6 @@ class PrivacyReportTest {
         "android.permission.RUN_USER_INITIATED_JOBS",
         "android.permission.POST_NOTIFICATIONS",
         "android.permission.WAKE_LOCK",
-        "android.permission.READ_MEDIA_AUDIO",
         // Model downloads (owner decision 12-25).
         "android.permission.INTERNET",
         "android.permission.ACCESS_NETWORK_STATE",
@@ -77,14 +76,13 @@ class PrivacyReportTest {
     fun photoPermissionsShareOneRowAndLibraryOnesGoUnderOther() {
         val rows = PrivacyReport.rows(merged)
         assertEquals(
-            listOf("Internet", "Photos and videos", "Music and audio", "Photo locations", "Media management", "Fingerprint or face", "Notifications", "Work in the background", "Internal messages"),
+            listOf("Internet", "Photos and videos", "Photo locations", "Media management", "Fingerprint or face", "Notifications", "Work in the background", "Internal messages"),
             rows.map { it.title },
         )
         assertEquals(4, rows[1].permissions.size)
         assertEquals("To show your library", rows[1].why)
-        assertEquals("Only for Utilities > Audio, asked for when you open it", rows[2].why)
-        assertEquals("To show where a photo was taken and to group trips; places stay in a local index on this phone", rows[3].why)
-        assertEquals("To move and delete without a prompt each time", rows[4].why)
+        assertEquals("To show where a photo was taken and to group trips; places stay in a local index on this phone", rows[2].why)
+        assertEquals("To move and delete without a prompt each time", rows[3].why)
         assertTrue(rows.last().other)
         assertEquals(merged.toSet(), rows.flatMap { it.permissions }.toSet())
     }
@@ -240,17 +238,6 @@ class PrivacyReportTest {
         assertEquals("Off", PrivacyReport.state(rows.getValue(PrivacyReport.Kind.LOCATION), partial))
         assertEquals("On", PrivacyReport.state(rows.getValue(PrivacyReport.Kind.MEDIA_MANAGEMENT), partial))
         assertEquals("Needs Android 12", PrivacyReport.state(rows.getValue(PrivacyReport.Kind.MEDIA_MANAGEMENT), partial.copy(canManageMedia = null)))
-    }
-
-    @Test
-    fun audioIsAllowedByItsOwnPermissionOrByStorageBeforeAndroid13() {
-        // formats: READ_MEDIA_AUDIO exists from Android 13; before it READ_EXTERNAL_STORAGE is what lets the app list audio.
-        val audio = PrivacyReport.rows(merged).single { it.kind == PrivacyReport.Kind.AUDIO }
-        assertEquals(listOf("android.permission.READ_MEDIA_AUDIO"), audio.permissions)
-        assertFalse(audio.other)
-        assertEquals("Off", PrivacyReport.state(audio, PrivacyReport.Facts("FULL", setOf("android.permission.READ_MEDIA_IMAGES"), canManageMedia = true)))
-        assertEquals("Allowed", PrivacyReport.state(audio, PrivacyReport.Facts("NONE", setOf("android.permission.READ_MEDIA_AUDIO"), canManageMedia = true)))
-        assertEquals("Allowed", PrivacyReport.state(audio, PrivacyReport.Facts("FULL", setOf("android.permission.READ_EXTERNAL_STORAGE"), canManageMedia = null)))
     }
 
     @Test

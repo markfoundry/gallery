@@ -61,8 +61,6 @@ import com.markfoundry.gallery.ui.privacy.PrivateRevealRow
 import com.markfoundry.gallery.ui.privacy.rememberRevealGate
 import com.markfoundry.gallery.ui.tour.TourTarget
 import com.markfoundry.gallery.ui.tour.tourTarget
-import com.markfoundry.gallery.ui.audio.AudioLibraryRow // formats
-import com.markfoundry.gallery.ui.audio.rememberAudioSummary // formats
 import com.markfoundry.gallery.ui.map.MapLibraryCard // worldmap
 import com.markfoundry.gallery.ui.map.rememberMapData // worldmap
 import com.markfoundry.gallery.ui.drives.rememberDrivesSummary // usbbackup
@@ -76,7 +74,7 @@ data class UtilityToolStatus(val people: String? = null, val cleanup: String? = 
 /**
  * The Utilities tab (layout A; the Library tab of design 5.16 without its albums, which moved under the photos): the
  * tool cards (People, Vault, Cleanup, Trash, Tags, Stats, Drives, Back up), the row for blurred folders while there are
- * some, the Map row and the Audio row. Content scrolls under the floating bar. [onOpenRoute] opens another area's
+ * some and the Map row. Content scrolls under the floating bar. [onOpenRoute] opens another area's
  * screen by its [Route]; [onOpenCollection] opens the Trash.
  */
 @OptIn(ExperimentalMaterial3Api::class)
@@ -91,7 +89,6 @@ fun UtilitiesTab(
     val trashed by vm.trashed.collectAsStateWithLifecycle()
     val peopleOn = rememberPeopleOn()
     val vaultSetUp = rememberVaultSetUp()
-    val audio = rememberAudioSummary() // formats
     val mapData = rememberMapData(vm, read = false) // worldmap: the Map row's line and preview; the scan starts on the Map screen
     val tagCount = rememberTagLibrary().tags.size // tags
     val drives = rememberDrivesSummary(all) // usbbackup
@@ -171,8 +168,6 @@ fun UtilitiesTab(
                 )
             }
             line("map") { MapLibraryCard(mapData, onOpen = { onOpenRoute(Route.MAP) }, Modifier.padding(top = Spacing.s)) } // worldmap
-            // formats: Utilities > Audio, a list rather than tiles; gone when the phone has no audio.
-            if (audio.visible) line("audio") { AudioLibraryRow(audio, onOpen = { onOpenRoute(Route.AUDIO) }, Modifier.padding(top = Spacing.s)) }
         }
     }
 }

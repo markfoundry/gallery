@@ -15,7 +15,6 @@ Code state read: main aa92dc7 (manifest; the model catalogue in `ml/ModelCatalog
 | `READ_MEDIA_IMAGES`, `READ_MEDIA_VIDEO` | Reads the whole photo and video library for the timeline, albums, search, editing, cleanup | `ui/onboarding/PermissionGate.kt`, at first start after the welcome screen | **Yes**: Photo and video permissions declaration (section 2) | Runtime, Android 13+ |
 | `READ_MEDIA_VISUAL_USER_SELECTED` | Lets the user on Android 14+ allow only some photos. The app shows "Showing N selected photos" with Select more and Allow all | Same request as above; `PartialAccessBanner.kt` | Part of the same declaration. No page names it separately (UNVERIFIED) | Part of the same dialog |
 | `READ_EXTERNAL_STORAGE` (`maxSdkVersion` 32) | The same library access on Android 11 and 12 | Same gate | No page names it (UNVERIFIED) | Runtime, Android 11 to 12 |
-| `READ_MEDIA_AUDIO` | Utilities > Audio lists and plays the phone's music and recordings | `ui/audio/AudioSource.kt`, asked only when the user opens Audio | No page names it (UNVERIFIED), see section 3 | Runtime, Android 13+, lazily |
 | `ACCESS_MEDIA_LOCATION` | Without it Android hides the GPS tag in photos. Used for the Map, Trips, and to keep or remove location when saving | `ui/map/MapEntry.kt`, `ui/viewer/InfoSheet.kt`, `ui/cleanup/HeicConvertScreen.kt` | No page names it (UNVERIFIED), see section 3 | Runtime, when the user taps Allow |
 | `MANAGE_MEDIA` | Optional "media management": trash, restore, move and edit without a system dialog each time | `ui/onboarding/ManageMediaSheet.kt` (offered once), `Settings > Privacy` | No Play page names it (section 4). **UNVERIFIED** whether the Console flags it | Special access in Android settings, never a dialog |
 | `USE_BIOMETRIC` | Fingerprint or face unlock for the Vault, through Android's BiometricPrompt | `vault/android`, `ui/vault/VaultEntry.kt`, `VaultUnlock.kt` | No. A normal permission | None |
@@ -44,7 +43,7 @@ No location permission (`ACCESS_FINE_LOCATION`, `ACCESS_COARSE_LOCATION`), no co
 - Not required to use the system photo picker if the app is not core. CONFIRMED (14115180 FAQ).
 - Dates. CONFIRMED (https://support.google.com/googleplay/android-developer/answer/15800983): policy effective 22 Jan 2025, extensions to 28 May 2025. Both are past, so a new app is held to the policy from its first submission.
 - The form fields and any demo video limits for this declaration. **UNVERIFIED.** No readable page lists them, and the form is behind the Console login. The generic permissions declaration page (https://support.google.com/googleplay/android-developer/answer/9214102) says CONFIRMED "You must specify your app's core functionality from the list of supported use cases." and "You must provide a video demonstration" with a YouTube link preferred and a cloud-storage link accepted. It gives no length or language limit. Plan for the video (section 6, script A) in case the form asks.
-- Other permissions. READ_MEDIA_VISUAL_USER_SELECTED, READ_MEDIA_AUDIO, ACCESS_MEDIA_LOCATION, READ_EXTERNAL_STORAGE and MANAGE_MEDIA are not named on any of the five policy pages read for this. The photo and video policy names only the first two.
+- Other permissions. READ_MEDIA_VISUAL_USER_SELECTED, ACCESS_MEDIA_LOCATION, READ_EXTERNAL_STORAGE and MANAGE_MEDIA are not named on any of the five policy pages read for this. The photo and video policy names only the first two.
 
 ### Text to paste
 
@@ -63,10 +62,6 @@ When asked how the permission is requested:
 ## 3. Permissions no Play page names: say why, in case a reviewer asks
 
 None of these has a Console declaration that I could find. Keep the text ready for the review notes.
-
-`READ_MEDIA_AUDIO` (Utilities > Audio):
-
-> Utilities > Audio lists the music, recordings and voice notes stored on the phone and plays them with pause, seek, speed and loop. The permission is requested only when the user opens Audio, never at first start. Audio never appears in the photo grid. Declining it only hides the Audio list.
 
 `ACCESS_MEDIA_LOCATION`:
 

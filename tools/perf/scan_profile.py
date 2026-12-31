@@ -90,7 +90,7 @@ def cmd_install(apk):
     print(adb("install", "-r", apk).strip())
     sh(f"am force-stop {PKG}")
     print(sh(f"cmd package compile -m speed -f {PKG}").strip())
-    for p in ("READ_MEDIA_IMAGES", "READ_MEDIA_VIDEO", "READ_MEDIA_AUDIO", "ACCESS_MEDIA_LOCATION", "POST_NOTIFICATIONS"):
+    for p in ("READ_MEDIA_IMAGES", "READ_MEDIA_VIDEO", "ACCESS_MEDIA_LOCATION", "POST_NOTIFICATIONS"):
         sh(f"pm grant {PKG} android.permission.{p}")
     sh(f"appops set {PKG} MANAGE_MEDIA allow")
     check_release()

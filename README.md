@@ -168,11 +168,10 @@ Honest limits:
 
 Find what takes up space: **Duplicates**, **Similar shots**, **Screenshots**, **Large files** and **Blurry** photos. Each list suggests what to remove and you decide. Anything you remove goes to Trash.
 
-### Open with, share and audio
+### Open with and share
 
-- Other apps can open photos, videos and audio files in Photos, and share photos and videos into it. Photos reads only what the other app allowed.
+- Other apps can open photos and videos in Photos, and share photos and videos into it. Photos reads only what the other app allowed.
 - Photos can be the picker when another app asks you to choose a photo or video.
-- **Utilities > Audio** lists music, recordings and voice notes and plays them: pause, seek, skip 10 seconds, speed from 0.5x to 2x, and loop. It asks for audio access the first time you open it. Audio never shows up in the Photos grid.
 
 ### Drives and back up
 
@@ -215,8 +214,6 @@ Photos uses Android's own decoders and adds none. What a phone can show depends 
 | FLV, MPEG-PS | Depends on the phone |
 | WMV / ASF | Not supported |
 
-**Audio** (Utilities > Audio): MP3, M4A, AAC, FLAC, WAV, Ogg, Opus and AMR play. MIDI and WMA do not.
-
 Most of this comes from Android's documentation and tests on the Android emulator. Camera HEIC and AVIF, RAW, JPEG XL, VP9 and 10-bit HEVC still need checks on real phones. The full table is in [docs/FORMATS.md](docs/FORMATS.md).
 
 ## Accessibility
@@ -255,7 +252,6 @@ Some parts need a newer Android: media management and AVIF need Android 12, choo
 |---|---|---|
 | Photos and videos | To show your library | At first start. On Android 14 and newer you can allow only some photos |
 | Photo locations | To show where a photo was taken and to group trips. Places stay in a local index | With photo access |
-| Music and audio | Only for Utilities > Audio | The first time you open Audio |
 | Media management (optional) | To move, delete and edit without a prompt each time | Offered once. You allow it in Android's settings |
 | Fingerprint or face | To open the Vault | No prompt |
 | Notifications | To show the progress of a scan, a conversion or a compress, a backup, a restore from a cloud backup, a Free up space check, a copy from a drive or a model download | On Android 13 and newer, when you tap Scan now in People, Smart search or Live Text (or Resume in the last two), Convert in Cleanup > Save space, or Back up now. Each of those runs the same if you say no; only its notification is hidden. Convert to HEIC and Compress on photos you chose, an automatic backup, Back up again, a retry, a restore from a cloud backup, a Free up space check, a copy from a drive and a model download never ask for it; their notification shows only if notifications are allowed |

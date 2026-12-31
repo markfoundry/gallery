@@ -53,8 +53,6 @@ import com.markfoundry.gallery.domain.FormatKind
 import com.markfoundry.gallery.domain.FormatSniffer
 import com.markfoundry.gallery.domain.FormatSupport
 import com.markfoundry.gallery.settings.ViewerBackground
-import com.markfoundry.gallery.ui.audio.AudioPlayerScreen
-import com.markfoundry.gallery.ui.audio.AudioTrack
 import com.markfoundry.gallery.AppLaunch
 import com.markfoundry.gallery.ui.components.EmptyState
 import com.markfoundry.gallery.ui.components.ScreenToolbar
@@ -107,15 +105,13 @@ internal data class Opened(
         sizeBytes = sizeBytes, width = 0, height = 0, durationMs = 0, bucket = bucket, relativePath = folder, favorite = false, source = uri,
     )
 
-    fun track(): AudioTrack = AudioTrack(idAt(index), FormatSupport.extension(name).let { name.removeSuffix(".$it") }.ifEmpty { name }, name, 0, sizeBytes, mime, 0, source = uri)
-
     companion object {
         /** The id [item] gives the file at [index] (negative: it is not the library's). */
         fun idAt(index: Int): Long = -(index + 1L)
     }
 }
 
-/** What another app handed over: one audio file plays in the audio player; photos and videos open in a pager. */
+/** What another app handed over: photos and videos, in a pager. Anything else gets the "can't be shown on this phone" page. */
 @Composable
 internal fun OpenWithScreen(incoming: List<Incoming>, onClose: () -> Unit, blurInViewer: Boolean = false) {
     val context = LocalContext.current
@@ -137,15 +133,6 @@ internal fun OpenWithScreen(incoming: List<Incoming>, onClose: () -> Unit, blurI
                 body = "The app that shared it may have moved it or taken back access.",
                 actionLabel = "Close",
                 onAction = onClose,
-            )
-        }
-        list.size == 1 && list[0].kind == FormatKind.AUDIO -> {
-            val track = list[0].track()
-            AudioPlayerScreen(
-                track,
-                onBack = onClose,
-                onOpenWith = { HandOff.openWith(context, track.uri, track.mime) },
-                onShare = { HandOff.share(context, listOf(track.uri), track.mime) },
             )
         }
         else -> {

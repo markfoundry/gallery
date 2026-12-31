@@ -89,7 +89,7 @@ class MediaThumbBlurTest {
     /**
      * A picture decoded by hand skips the Coil fetcher, so it skips the blur too. Outside the editor and the Vault only
      * these files do it: the fetcher and the face crops draw blurred pictures for blurred folders (their sources say so),
-     * the viewer's print and zoom detail run for a photo the user opened, and the audio screen reads covers of audio files.
+     * and the viewer's print and zoom detail run for a photo the user opened.
      */
     @Test
     fun everyScreenFileThatDecodesAPictureByHandIsOnTheListWithItsReason() {
@@ -100,7 +100,6 @@ class MediaThumbBlurTest {
             "ui/drives/DriveThumb.kt" to "pictures of files on a card or drive: blurred for a blurred folder (DriveBlurGuardTest)",
             "ui/viewer/ViewerPrint.kt" to "prints the photo the user opened",
             "ui/viewer/DetailLayer.kt" to "sharp zoom detail of the photo the user opened (a covered page is never a photo page)",
-            "ui/audio/AudioDetails.kt" to "an audio file's own cover art, not a library photo",
             "ui/components/AppMark.kt" to "the app's own launcher icon layers (resources inside the app), not a library photo",
             "ui/cloudlib/CloudThumbFetcher.kt" to "the Cloud library's fetcher: an entry of a private folder is decoded straight to the blurred tile, the sharp picture never reaches a cache or the screen",
             "ui/cloudlib/CloudViewer.kt" to "the Cloud viewer's photo, decoded in memory only for a page the veil (CloudVeil) does not cover: the item opened by a tap, or a page shown by a tap and the Vault's lock; a covered page decodes nothing, and a private entry holds the secure window (VaultSecureWindow) and shows only the blurred poster until its photo opens",

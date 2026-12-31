@@ -19,7 +19,7 @@ object PrivacyReport {
     private const val P = "android.permission."
 
     /** What a row is about. Its state on the page comes from [state]. */
-    enum class Kind { INTERNET, PHOTOS, AUDIO, LOCATION, MEDIA_MANAGEMENT, BIOMETRIC, NOTIFICATIONS, BACKGROUND, LIBRARY, OTHER }
+    enum class Kind { INTERNET, PHOTOS, LOCATION, MEDIA_MANAGEMENT, BIOMETRIC, NOTIFICATIONS, BACKGROUND, LIBRARY, OTHER }
 
     /** One row: [permissions] are the requested ones it stands for. */
     data class Row(val kind: Kind, val title: String, val why: String, val permissions: List<String>) {
@@ -35,7 +35,6 @@ object PrivacyReport {
 
     private val known: Map<String, Known> = buildMap {
         for (p in photos) put(p, Known(Kind.PHOTOS, "Photos and videos", "To show your library"))
-        put(P + "READ_MEDIA_AUDIO", Known(Kind.AUDIO, "Music and audio", "Only for Utilities > Audio, asked for when you open it"))
         put(P + "ACCESS_MEDIA_LOCATION", Known(Kind.LOCATION, "Photo locations", "To show where a photo was taken and to group trips; places stay in a local index on this phone"))
         put(P + "MANAGE_MEDIA", Known(Kind.MEDIA_MANAGEMENT, "Media management", "To move and delete without a prompt each time"))
         for (p in listOf("USE_BIOMETRIC", "USE_FINGERPRINT")) put(P + p, Known(Kind.BIOMETRIC, "Fingerprint or face", "To open the Vault"))
@@ -161,8 +160,6 @@ object PrivacyReport {
             true -> "On"
             false -> "Off"
         }
-        // Before Android 13 the storage permission is what lets the app list audio.
-        Kind.AUDIO -> if (row.permissions.any { it in facts.granted } || P + "READ_EXTERNAL_STORAGE" in facts.granted) "Allowed" else "Off"
         // The permission is always granted when it is requested; what the user can change is the consent for downloads.
         Kind.INTERNET -> if (row.permissions.any { it in facts.granted }) downloadsState(facts.downloads) else "Off"
         Kind.LOCATION, Kind.BIOMETRIC, Kind.NOTIFICATIONS -> if (row.permissions.any { it in facts.granted }) "Allowed" else "Off"

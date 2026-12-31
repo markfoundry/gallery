@@ -34,7 +34,6 @@ The app asks Android for these. You can see and change each one in Android Setti
 |---|---|---|
 | Photos and videos | To show your library. On Android 14 and newer you can allow only some photos | At first start |
 | Photo locations | To read where a photo was taken, for the Map and Trips. Places stay in an index on your phone | With photo access |
-| Music and audio | Only for Utilities > Audio | The first time you open Audio |
 | Media management (optional) | To move, delete and edit photos without Android asking each time. Deleted items still go to Trash first | Offered once. You allow it in Android settings, or not |
 | Fingerprint or face unlock | To open the Vault. The app never sees your fingerprint or face. Android does the check and tells the app yes or no | When you set up the Vault |
 | Notifications | To show the progress of a scan, a conversion or a compress, a backup, a restore from a cloud backup, a Free up space check, a copy from a drive or a model download | On Android 13 and newer, when you tap Scan now in People, Smart search or Live Text (or Resume in the last two), Convert in Cleanup > Save space, or Back up now. Each of those runs the same if you say no; only its notification is hidden. Convert to HEIC and Compress on photos you chose, an automatic backup, Back up again, a retry, a restore from a cloud backup, a Free up space check, a copy from a drive and a model download never ask for it; their notification shows only if notifications are allowed |

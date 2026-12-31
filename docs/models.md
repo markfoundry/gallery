@@ -570,7 +570,7 @@ An independent security review found no blocker. What it asked for, and where it
 - **Downloader:** `.dl` instead of `.part` (10.4), `NOT_ROAMING` (10.5), an unreadable `Content-Range` or an unsendable validator is
   a clean final failure, no HTTP cache (`useCaches = false`).
 - **Players and readers take local files only:** `LocalOnlyPlayback` (a media source that knows `file` and `content` and nothing else)
-  for the video and audio players, and `LocalUris.isLocal` before every platform reader that is handed an outside address.
+  for the video players, and `LocalUris.isLocal` before every platform reader that is handed an outside address.
 - **Guards:** `NetworkOnlyInNetTest` strips comments (not strings), forbids the whole `java.net` package, `openStream`, `URL(`, `URI(`,
   `MediaPlayer`, ExoPlayer's default sources, finds test-only hooks by their `@TestOnlyNetworkHook` marker, and compares the release
   classpath, library by library (`:app:shippedArtifacts` against `src/test/resources/shipped-artifacts.txt`), failing on any difference and
