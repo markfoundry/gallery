@@ -224,7 +224,7 @@ object SettingsIndex {
         }
         Page.DELETE_SHARE -> "Trash first, location " + if (s.stripLocationOnShare) "removed when sharing" else "kept when sharing"
         Page.PRIVACY -> privacy
-        Page.BACKUP -> "Save or restore a settings file"
+        Page.BACKUP -> "Save, restore or reset settings"
         Page.SMART_SEARCH -> if (!s.smartSearchEnabled) "Off" else withModel(smart, "On, finds photos by what is in them")
         Page.LIVE_TEXT -> if (!s.liveTextEnabled) "Off" else withModel(liveText, if (s.liveTextIndex) "On, copy text and search it" else "On, copy text from a photo")
         Page.HOME, Page.PEOPLE, Page.VAULT, Page.ABOUT, Page.LICENCES -> ""
