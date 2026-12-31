@@ -92,6 +92,11 @@ class CloudSetupFlow(
     /** Ends a backup run that is going on (blocks until it has): it must not write the old destination's state on after the new one is kept. */
     private val stopRun: () -> Unit = {},
     /**
+     * Forgets the selections ("Back up" on chosen items) that wait for a destination: called whenever its ledger rows or this phone's records of
+     * the bucket are cleared, since a file of theirs that was sent and not yet listed would otherwise read as listed (the journal is gone).
+     */
+    private val forgetSelections: (targetId: String) -> Unit = {},
+    /**
      * The ledger id ([com.markfoundry.sealedbucket.backup.BackupTargetIds.cloud]) of the bucket that is the backup's destination now, or null when none is. A setup for another place
      * is refused (see [replacesAnotherBucket]); one for the same place is not.
      */
@@ -263,7 +268,7 @@ class CloudSetupFlow(
         try {
             return leftIfCancelled(a) { when (val made = a.setup.create(keys, live = { a.live })) {
                 // A repository made now holds none of the files a ledger of the same place remembers.
-                CloudSetup.Created.Done -> keep(a, keys, clearLedger = true, clearLocal = true)
+                CloudSetup.Created.Done -> keep(a, keys, clearLedger = true, clearLocal = true, codeTyped = false)
                 CloudSetup.Created.Cancelled -> Finished.Cancelled
                 CloudSetup.Created.EmptyKey -> EMPTY_KEY
                 CloudSetup.Created.Occupied -> Finished.Problem("This folder is not empty any more", "Something was added to it while you set up. Choose a folder name for the backup and test again.")
@@ -328,7 +333,8 @@ class CloudSetupFlow(
         // it is refused above, and a master that is not usable is not the same key.)
         val held = a.setup.heldBefore(keys)
         val sameKey = held == SetupAttempt.Held.SAME_KEY_OTHER_PLACE || held == SetupAttempt.Held.SAME_KEY_SAME_PLACE
-        return keep(a, keys, clearLedger = !sameKey, clearLocal = held != SetupAttempt.Held.SAME_KEY_SAME_PLACE)
+        // The whole code was typed from the user's own copy a moment ago: that is the check the Back up page asks for after a new repository.
+        return keep(a, keys, clearLedger = !sameKey, clearLocal = held != SetupAttempt.Held.SAME_KEY_SAME_PLACE, codeTyped = true)
     }
 
     private fun targetIdOf(a: Attempt) = BackupTargetIds.cloud(a.config.host, a.config.bucket, a.config.prefix)
@@ -350,9 +356,10 @@ class CloudSetupFlow(
      * Keeps what the setup made: the ledger's rows of this place when they are no longer true ([clearLedger]), then the secrets, then the old index journal and
      * state when they belong to another key or place ([clearLocal]). **In that order, so that a step that fails loses nothing the next one needed:** a phone
      * with no room for the ledger or a Keystore that fails ends in words with the old secrets, journal and state where they were (the journal holds the entries
-     * of files that are already in a bucket and in no segment).
+     * of files that are already in a bucket and in no segment). [codeTyped]: the whole code was typed (an existing backup), so the code check is done; a new repository
+     * shows the code and takes only its last four, which is not a check against the user's own copy.
      */
-    private fun keep(a: Attempt, keys: SetupKeys, clearLedger: Boolean, clearLocal: Boolean): Finished {
+    private fun keep(a: Attempt, keys: SetupKeys, clearLedger: Boolean, clearLocal: Boolean, codeTyped: Boolean): Finished {
         // A key of 32 zero bytes is what a wiped one looks like: it is never kept (a destination that opens nothing).
         if (!keys.usable) {
             keys.discard()
@@ -365,6 +372,7 @@ class CloudSetupFlow(
         }
         // Whether the run's stop got past the restore, which stops first: past it, the backup was stopped too.
         var runStopped = false
+        val done = a.config.withConsent(true).copy(codeConfirmed = codeTyped)
         try {
             if (!a.live) return Finished.Cancelled
             // Done only while the attempt is alive: a page that is gone keeps nothing. This is the point of no return (Back is refused from here), and **the backup that is
@@ -373,22 +381,23 @@ class CloudSetupFlow(
             a.commitIfLive {
                 stopRun()
                 runStopped = true
+                if (clearLedger || clearLocal) forgetSelections(targetIdOf(a))
                 if (clearLedger) forgetLedger(targetIdOf(a))
                 a.setup.keep(keys)
                 if (clearLocal) forgetLocal()
-                keepChoices(a.config.withConsent(true))
+                keepChoices(done)
             } ?: return Finished.Cancelled
         } catch (e: RestoreDidNotStop) {
             // Refused by the run's stop: nothing was stopped. Refused by the ledger's own stop after it: the backup was.
             return if (runStopped) RESTORE_DID_NOT_STOP_BACKUP_STOPPED else RESTORE_DID_NOT_STOP
         } catch (e: IOException) {
-            return COULD_NOT_KEEP
+            return couldNotKeep(e)
         } catch (e: LedgerFull) {
             return COULD_NOT_KEEP
         } finally {
             keys.discard()
         }
-        return Finished.Done(a.config.withConsent(true))
+        return Finished.Done(done)
     }
 
     internal companion object {
@@ -400,6 +409,25 @@ class CloudSetupFlow(
             "Could not keep the key on this phone",
             "Free up some space and set up again. The recovery code you wrote down opens this backup. The backup that was running was stopped: Back up now starts it again.",
         )
+
+        /**
+         * The phone's key store did not seal the keys (a key that is there and cannot be read, a store that is locked or broken): room on the
+         * phone has no part in it, and a new key is never made in the old one's place (DeviceKeyChoice).
+         */
+        val KEY_STORE_FAILED = Finished.Problem(
+            "Could not keep the key on this phone",
+            "This phone's key store did not answer, so the key was not kept. Restarting the phone may help. If it does not, this phone cannot keep a backup key for now. The recovery code you wrote down opens this backup, here later or on another phone. The backup that was running was stopped: Back up now starts it again.",
+        )
+
+        /** The words for a keep that failed with [e]: the key store's own failure is told from a file that could not be written. */
+        fun couldNotKeep(e: IOException): Finished.Problem {
+            var cause: Throwable? = e.cause
+            repeat(4) {
+                if (cause is java.security.GeneralSecurityException || cause is java.security.ProviderException) return KEY_STORE_FAILED
+                cause = cause?.cause
+            }
+            return COULD_NOT_KEEP
+        }
 
         /**
          * A restore from a bucket was still ending its step after the wait, at the run's stop, which asks the restore first: nothing was kept, cleared or

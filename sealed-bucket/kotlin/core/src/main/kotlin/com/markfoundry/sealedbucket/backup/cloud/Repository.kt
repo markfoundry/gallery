@@ -160,6 +160,7 @@ class Repository internal constructor(
                 uploads = options.uploads,
                 contents = contents,
                 log = host.log,
+                unlistedAt = { SegmentCache(File(host.keep, RepoFiles.LIBRARY), stamp, host.log) { host.keep.usableSpace }.manifest()?.unlistedAtMs ?: 0L },
             )
             return Target.Ready(target)
         } catch (t: Throwable) {

@@ -50,6 +50,9 @@ class CloudSetupFlowTest {
     private var forgotten = 0
     private val events = ArrayList<String>()
     private val ledgerCleared = ArrayList<String>()
+
+    /** Each call of forgetSelections: the destination, whether the run was stopped by then, and whether nothing else was cleared yet. */
+    private val selectionsForgotten = ArrayList<Triple<String, Boolean, Boolean>>()
     private var currentBucketId: String? = null
     private val kept = ArrayList<CloudConfig>()
     private val secretsWhenKept = ArrayList<String?>()
@@ -75,6 +78,7 @@ class CloudSetupFlowTest {
                 ledgerCleared += it
                 events += "ledger"
             },
+            forgetSelections = { selectionsForgotten += Triple(it, backupStopped, ledgerCleared.isEmpty() && forgotten == 0) },
             stopRun = {
                 events += "stop"
                 if (stopStuck) throw RestoreDidNotStop()
@@ -145,6 +149,14 @@ class CloudSetupFlowTest {
         assertEquals(rig.server.credentials.keyId, saved.keyId)
         assertEquals(pending.code.text, saved.code.text)
         assertArrayEquals(saved.master, CloudRepo.unwrapMaster(saved.code, rig.objectBytes("k")))
+    }
+
+    @Test
+    fun aNewRepositoryIsKeptWithTheCodeCheckStillToDo() {
+        val pending = flow.newCode(flow.look(form(), consent = true) as CloudSetupFlow.Look.NewRepository)
+        val done = flow.finishNew(pending, pending.code.lastFour) as CloudSetupFlow.Finished.Done
+        assertFalse("typing the last four from the screen is not the check: the page asks again from the user's own copy", done.config.codeConfirmed)
+        assertFalse(kept.single().codeConfirmed)
     }
 
     @Test
@@ -234,6 +246,31 @@ class CloudSetupFlowTest {
         flow.finishNew(pending, pending.code.lastFour)
         assertEquals(listOf(targetId), ledgerCleared)
         assertEquals("the run ends first, then the ledger, then the old records go (after the key was kept)", listOf("stop", "ledger", "forget"), events)
+        assertEquals("the selections that waited for the place go after the run stopped and before anything is cleared", listOf(Triple(targetId, true, true)), selectionsForgotten)
+    }
+
+    @Test
+    fun theSelectionsOfAPlaceAreForgottenWheneverItsLedgerOrItsRecordsAreClearedAndOnlyThen() {
+        rig.writeRepo()
+        // The phone holds this very key: the selections go exactly when something of the place was cleared.
+        secrets.save(rig.server.credentials.keyId, rig.server.credentials.secret, rig.code, rig.master, targetId)
+        assertTrue(flow.finishExisting(flow.look(form(), consent = true) as CloudSetupFlow.Look.ExistingRepository, rig.code.text) is CloudSetupFlow.Finished.Done)
+        assertEquals("cleared: ledger ${ledgerCleared.size}, records $forgotten", ledgerCleared.size + forgotten > 0, selectionsForgotten.isNotEmpty())
+        // The phone holds another key: the ledger and the records of the place are cleared, and a file sent under the old key must not read as listed.
+        selectionsForgotten.clear()
+        secrets.save(rig.server.credentials.keyId, rig.server.credentials.secret, rig.code, CloudRepo.newMaster(), targetId)
+        flow.finishExisting(flow.look(form(), consent = true) as CloudSetupFlow.Look.ExistingRepository, rig.code.text)
+        assertEquals(listOf(Triple(targetId, true, true)), selectionsForgotten)
+        // The phone holds this key for another place: the ledger's rows stay, the records of the bucket on this phone (its journal) go,
+        // and with them the selections, or a file that was sent and not listed would read as listed from the empty journal.
+        selectionsForgotten.clear()
+        ledgerCleared.clear()
+        val before = forgotten
+        secrets.save(rig.server.credentials.keyId, rig.server.credentials.secret, rig.code, rig.master, "cloud:elsewhere/bucket/")
+        assertTrue(flow.finishExisting(flow.look(form(), consent = true) as CloudSetupFlow.Look.ExistingRepository, rig.code.text) is CloudSetupFlow.Finished.Done)
+        assertEquals("the ledger is kept", emptyList<String>(), ledgerCleared)
+        assertEquals("the records go", before + 1, forgotten)
+        assertEquals("after the run was stopped", listOf(targetId to true), selectionsForgotten.map { it.first to it.second })
     }
 
     @Test
@@ -483,6 +520,21 @@ class CloudSetupFlowTest {
     }
 
     @Test
+    fun aKeyStoreThatFailsIsNeverBlamedOnSpaceAndAFullDiskIsNeverBlamedOnTheKeyStore() {
+        val look = flow.look(form(), consent = true) as CloudSetupFlow.Look.NewRepository
+        val pending = flow.newCode(look)
+        keystoreBroken = true
+        val r = flow.finishNew(pending, pending.code.lastFour) as CloudSetupFlow.Finished.Problem
+        assertEquals(CloudSetupFlow.KEY_STORE_FAILED, r)
+        assertFalse("freeing space does not mend a key store", "space" in r.body)
+        assertTrue(r.body, "Restarting the phone may help" in r.body)
+        assertFalse("a key that stays unreadable fails every setup: the words never promise that setting up again works", "set up again" in r.body)
+        assertTrue("the words for a disk that is full stay about space", "Free up some space" in CloudSetupFlow.COULD_NOT_KEEP.body)
+        assertEquals(CloudSetupFlow.COULD_NOT_KEEP, CloudSetupFlow.couldNotKeep(java.io.IOException("could not save the secrets")))
+        assertEquals(CloudSetupFlow.KEY_STORE_FAILED, CloudSetupFlow.couldNotKeep(java.io.IOException("could not seal", java.security.KeyStoreException("unreadable"))))
+    }
+
+    @Test
     fun aSetupThatIsLeftBeforeItKeepsAnythingNeverEndsTheUsersBackup() {
         val look = flow.look(form(), consent = true) as CloudSetupFlow.Look.NewRepository
         val pending = flow.newCode(look)
@@ -624,6 +676,14 @@ class CloudSetupFlowTest {
         assertTrue(done.config.allowed)
         assertArrayEquals(rig.master, secrets.load()!!.master)
         assertTrue("an existing backup is not written to", writes().isEmpty())
+    }
+
+    @Test
+    fun anExistingBackupOpenedByItsWholeCodeIsKeptWithTheCodeCheckDone() {
+        rig.writeRepo()
+        val done = flow.finishExisting(flow.look(form(), consent = true) as CloudSetupFlow.Look.ExistingRepository, rig.code.text) as CloudSetupFlow.Finished.Done
+        assertTrue("the user just typed all of the code", done.config.codeConfirmed)
+        assertTrue(kept.single().codeConfirmed)
     }
 
     @Test

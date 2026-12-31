@@ -244,11 +244,29 @@ class CloudResilienceTest {
         assertEquals(4, read.maxSeq)
         val r = engine().run(sources)
         assertEquals("no file is missing, only the list has a hole", 0, r.lost)
-        assertEquals(2, r.damaged)
-        // A run that ends before it looks still says so.
-        assertEquals(2, engine().run(sources, com.markfoundry.sealedbucket.backup.BackupControl(stop = { true })).damaged)
         assertEquals("every file is in the list again", 4, rig.indexEntries().size)
         assertEquals(0, r.copied)
+        // The holes stay in the numbers for good, and nothing is missing with them: every object the bucket holds has an entry, so no run calls the list damaged.
+        assertEquals(listOf(2, 3), rig.index().read().gaps)
+        assertEquals(0, r.damaged)
+        assertEquals("a run that ends before it looks says the same", 0, engine().run(sources, com.markfoundry.sealedbucket.backup.BackupControl(stop = { true })).damaged)
+    }
+
+    @Test
+    fun aHoleInTheListIsDamageWhileAnObjectNoEntryNamesIsLeft() {
+        val sources = (1L..3L).map { phone.add(it, size = 300) }
+        engine(rig.target(flushEvery = 1, uploads = 1)).run(sources)
+        val numbers = rig.segments().associateBy { seqOf(it) }
+        rig.server.objects.remove(numbers.getValue(2))
+        // The object the lost segment named no longer opens (its block is damaged): it cannot be given an entry, so a file may be missing from the list.
+        val orphan = rig.objectKeys().single { key -> rig.index().readAll().none { key.endsWith(it.id) } }
+        val bytes = rig.server.objects.getValue(orphan).bytes.copyOf()
+        bytes[CloudFormat.HEADER + 5] = (bytes[CloudFormat.HEADER + 5] + 1).toByte()
+        rig.server.objects[orphan] = FakeS3Server.Stored(bytes, emptyMap())
+        rig.nowMs += 8 * day
+        val r = engine().run(sources)
+        assertEquals("the gap is said while that object has no entry", 1, r.damaged)
+        assertEquals(2, rig.indexEntries().size)
     }
 
     @Test

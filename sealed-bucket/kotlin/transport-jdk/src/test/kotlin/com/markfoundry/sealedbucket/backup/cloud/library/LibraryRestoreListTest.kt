@@ -59,17 +59,34 @@ class LibraryRestoreListTest {
         val list = LibraryRestoreList(index(), allowMetered = false)
         assertEquals("IMG_4.jpg", list.entry(LibraryKit.id(4))!!.name)
         assertNull("not in a whole list: missing", list.entry(LibraryKit.id(99)))
-        assertEquals("the bucket's list is read once a run", 1, LibraryBucket.lists(rig).size)
+        assertEquals("the bucket's list is read once a run", 1, LibraryBucket.lists(rig).count { it.param("prefix") == "x%2F" })
+        assertEquals("and its objects are listed once, to compare", 1, LibraryBucket.lists(rig).count { it.param("prefix") == "o%2F" })
         assertTrue(LibraryBucket.writes(rig).isEmpty())
     }
 
     @Test
-    fun aListWithAPartThatDoesNotOpenNeverSaysMissing() {
+    fun aFileOfAPartThatDoesNotOpenIsNamedFromItsOwnRecordAndNeverSaidMissing() {
+        fill()
+        // Part 2 (files 4 to 6) does not open; their objects are in the bucket.
+        rig.server.objects["x/" + LibraryKit.name(2)] = Stored(ByteArray(64) { 7 }, emptyMap())
+        for (n in 4..6) rig.putObject(LibraryKit.entry(n))
+        val list = LibraryRestoreList(index(), allowMetered = false)
+        assertEquals("IMG_1.jpg", list.entry(LibraryKit.id(1))!!.name)
+        assertEquals("from the object's own block", "IMG_4.jpg", list.entry(LibraryKit.id(4))!!.name)
+        assertNull("every object was compared and none has this id: it is missing, whatever the damaged part named", list.entry(LibraryKit.id(99)))
+    }
+
+    @Test
+    fun whileTheBucketsObjectsCannotBeComparedNothingIsSaidMissing() {
         fill()
         rig.server.objects["x/" + LibraryKit.name(2)] = Stored(ByteArray(64) { 7 }, emptyMap())
+        for (n in 4..6) rig.putObject(LibraryKit.entry(n))
+        // The listing of o/ does not come: what the damaged part named cannot be told from what is gone.
+        rig.server.inject(100, Fault.Status(503)) { it.method == "GET" && it.key.isEmpty() && it.param("prefix") == "o%2F" }
         val list = LibraryRestoreList(index(), allowMetered = false)
         assertEquals("IMG_1.jpg", list.entry(LibraryKit.id(1))!!.name)
         missingIsNotDecided(list, LibraryKit.id(4))
+        missingIsNotDecided(list, LibraryKit.id(99))
     }
 
     @Test

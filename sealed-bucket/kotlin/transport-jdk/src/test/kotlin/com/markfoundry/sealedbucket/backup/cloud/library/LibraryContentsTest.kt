@@ -57,6 +57,16 @@ class LibraryContentsTest {
     }
 
     @Test
+    fun aRebuiltEntryThatCarriesAHashIsNeverAHolderAFileIsSkippedAgainst() {
+        // An entry made again from a block and given a hash by a read-back (a writer that has it on): no full entry of that id.
+        LibraryBucket.put(rig, LibraryKit.name(1), 1, listOf(e(1), e(2, rebuilt = true)))
+        val map = rig.contents().read()!!
+        assertEquals(listOf(LibraryKit.id(1) to 1001L), map.holders(LibraryKit.sha("h1")))
+        assertTrue("a file skipped against it could never be vouched for", map.holders(LibraryKit.sha("h2")).isEmpty())
+        assertEquals(1, map.size)
+    }
+
+    @Test
     fun aSecondRunFetchesOnlyTheSegmentsThatAreNewAndEachReadClosesItsSession() {
         for (k in 1..5) LibraryBucket.put(rig, LibraryKit.name(k), k, listOf(e(k)))
         assertEquals(5, rig.contents().read()!!.size)

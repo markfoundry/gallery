@@ -177,10 +177,11 @@ object PrivacyReport {
     }
 
     /**
-     * The app's own storage folders: `filesDir`, `noBackupFilesDir`, the SQLite `databases` folder and `cacheDir`, and
+     * The app's own storage folders: `filesDir`, `noBackupFilesDir`, the SQLite `databases` folder, `cacheDir` and
+     * [SHARED_PREFS] (`shared_prefs`, where `getSharedPreferences` keeps its `.xml` files), and
      * [EXTERNAL_FILES], the app's own folder on shared storage (`Android/data/<package>/files`), where only the log file is.
      */
-    enum class Folder { FILES, NO_BACKUP, DATABASES, CACHE, EXTERNAL_FILES }
+    enum class Folder { FILES, NO_BACKUP, DATABASES, CACHE, SHARED_PREFS, EXTERNAL_FILES }
 
     /** The rows of "On this phone only" (design 5.44). */
     enum class StoreGroup { PEOPLE, VAULT, INDEXES, CHOICES, TEMPORARY, SMART_SEARCH, MODELS, LIVE_TEXT, LOG }
@@ -208,6 +209,8 @@ object PrivacyReport {
         Stored(StoreGroup.CHOICES, Folder.FILES, "search_prefs.json", "Notes you closed in Search"),
         Stored(StoreGroup.CHOICES, Folder.FILES, "memories.json", "Memories you hid and their covers"),
         Stored(StoreGroup.CHOICES, Folder.FILES, "onboarding.json", "Whether photo access was refused before"),
+        Stored(StoreGroup.CHOICES, Folder.SHARED_PREFS, "grid_hints.xml", "Two one-time hints: whether the scroller's tip was shown, and whether you said no to Lift subject. Nothing about a photo"),
+        Stored(StoreGroup.INDEXES, Folder.FILES, "profileInstalled", "A note from Android's profile installer that this app's start-up profile was installed, so it starts faster. Nothing about a photo"),
         Stored(StoreGroup.TEMPORARY, Folder.CACHE, "share", "Copies made to share without location, or a cut-out PNG, or the log file, or what Send from the cloud backup got ready, decrypted; any over a day old is removed the next time you open the app, and Clear log removes the log's"),
         Stored(StoreGroup.TEMPORARY, Folder.CACHE, "motion", "Motion Photo clips while they play, only the latest few"),
         Stored(StoreGroup.TEMPORARY, Folder.CACHE, "edit-save-*", "An edit while it is saved, as a copy or over the original"),
@@ -267,11 +270,11 @@ object PrivacyReport {
         Stored(StoreGroup.CHOICES, Folder.FILES, "drives.json", "Drives and folders you added to browse or back up to"),
         Stored(StoreGroup.CHOICES, Folder.FILES, "backup.json", "Where Back up photos puts copies, which folders it takes and how it arranges them"),
         // Cloud backup (27 Dec 2026, docs/CLOUD_BACKUP.md): the choices, and in no_backup the sealed key, the sealed index journal and the bookkeeping.
-        Stored(StoreGroup.CHOICES, Folder.FILES, "cloud.json", "Where the cloud backup goes (endpoint, region, bucket, folder), which bucket you allowed, the charging rule and how much room the cloud library's saved copies may take. No key and no code"),
+        Stored(StoreGroup.CHOICES, Folder.FILES, "cloud.json", "Where the cloud backup goes (endpoint, region, bucket, folder), which bucket you allowed, the charging rule, how much room the cloud library's saved copies may take and whether you checked your copy of the recovery code. No key and no code"),
         Stored(StoreGroup.VAULT, Folder.NO_BACKUP, "cloud-secrets.bin", "The cloud backup's key ID, application key, recovery code and the master key that opens the backed-up files, sealed with a key that never leaves this phone's secure hardware"),
         Stored(StoreGroup.INDEXES, Folder.NO_BACKUP, "cloud-index.journal", "Entries of files just sent to the cloud backup that are not in its encrypted list yet, each one encrypted"),
         Stored(StoreGroup.TEMPORARY, Folder.NO_BACKUP, "cloud-state.json", "The cloud backup's bookkeeping: unfinished uploads, when its list was last checked against the bucket, files found missing, the next list number. Nothing secret"),
-        Stored(StoreGroup.INDEXES, Folder.NO_BACKUP, "cloud-library", "The cloud backup's list as last read from the bucket, each part still encrypted as it came, so the cloud library opens without reading it all again. Gone with Clear saved copies and Stop using"),
+        Stored(StoreGroup.INDEXES, Folder.NO_BACKUP, "cloud-library", "The cloud backup's list as last read from the bucket, each part still encrypted as it came, so the cloud library opens without reading it all again. With it, still encrypted too, the short records of files the bucket holds that its list does not name yet. Gone with Clear saved copies and Stop using"),
         Stored(StoreGroup.TEMPORARY, Folder.CACHE, "cloud-thumbs", "Thumbnails seen in the cloud library, still encrypted as they came from the bucket, at most 256 MB, the ones not seen for longest going first and those of the last week's photos last (a note beside them says which those are and when they were taken). Gone with Clear saved copies and Stop using"),
         // Saved copies (docs/CLOUD_BACKUP.md 13.9): what was opened, kept as the bucket's own encrypted bytes, so it opens again with no download.
         Stored(
@@ -303,6 +306,11 @@ object PrivacyReport {
             "Free up space: which photos and videos were checked against their copy, moved to Trash or freed, and where their copy is (with the drive's name): names, folders, sizes, dates and fingerprints, no photos",
         ),
         Stored(StoreGroup.TEMPORARY, Folder.NO_BACKUP, "drive-copy-request.json", "The names of the photos and videos a Copy to phone is copying, until it is done"),
+        Stored(
+            StoreGroup.TEMPORARY, Folder.NO_BACKUP, "backup-selected.log",
+            "The photos and videos you chose with Back up on a selection: names, folders, sizes, dates and Android's ids, the backup destination they were for and where each copy is. " +
+                "Kept after they are backed up until eight newer selections have finished and the list is next written again, or until Remove from list, Stop using or another destination. No photos",
+        ),
         // Model downloads (owner decision 12-25): the other models, and which downloads you allowed.
         Stored(
             StoreGroup.MODELS, Folder.NO_BACKUP, "models",
@@ -331,6 +339,8 @@ object PrivacyReport {
         // The list of links and the share site are sealed whole and put in place through a temporary file; neither is ever moved aside.
         path == ShareList.FILE || path == ShareSiteStore.FILE -> listOf(".tmp")
         path.endsWith(".json") -> listOf(".tmp", ".bak")
+        // A preferences file is copied to .bak while it is rewritten, and the copy goes once the write is done.
+        path.endsWith(".xml") -> listOf(".bak")
         // The tags database is moved aside (as .bak, then .bak2, .bak3, with its journal files) if it is ever found damaged, never deleted.
         path == "tags.db" -> TagsSql.companionSuffixes
         path.endsWith(".db") || path.endsWith(".workdb") -> listOf("-journal", "-wal", "-shm")
