@@ -38,7 +38,9 @@ class DecodeLimitTest {
     fun aCropCancelledWhileItWaitedDecodesNothingAndGivesItsTurnOn() = runBlocking {
         val limit = DecodeLimit(1)
         val hold = CompletableDeferred<Unit>()
-        val first = launch(Dispatchers.IO) { limit.limited { hold.await() } }
+        val holding = CompletableDeferred<Unit>()
+        val first = launch(Dispatchers.IO) { limit.limited { holding.complete(Unit); hold.await() } }
+        holding.await()
         var ran = false
         val waiting = launch(Dispatchers.IO) { limit.limited { ran = true } }
         delay(50)
