@@ -26,6 +26,7 @@ import com.markfoundry.gallery.settings.AppSettings
 import com.markfoundry.gallery.ui.Route
 import com.markfoundry.gallery.ui.components.ToolbarAction
 import androidx.lifecycle.viewModelScope
+import coil3.ImageLoader
 import com.markfoundry.sealedbucket.backup.cloud.library.LibraryVisit
 import com.markfoundry.sealedbucket.backup.cloud.library.RestoreQueue
 import kotlinx.coroutines.Dispatchers
@@ -51,7 +52,11 @@ class CloudVisitModel(app: Application) : AndroidViewModel(app) {
     /** The tiles and the chip the library showed last, so it comes back from the viewer as it was left. */
     val lastTiles = LastTiles()
 
+    /** The loader of the library's tiles, with the pictures it holds: the screen is made again after the viewer, this is not. */
+    val tileLoader = KeptLoader<Any, ImageLoader> { it.shutdown() }
+
     override fun onCleared() {
+        tileLoader.end()
         library.end()
     }
 }
@@ -125,6 +130,7 @@ fun CloudLibraryEntry(entry: NavBackStackEntry, nav: NavController, settings: Ap
                 onStartFilterUsed = { entry.savedStateHandle.remove<String>(CLOUD_START_FILTER) },
                 meteredAllowed = visit.library.meteredAllowed,
                 lastTiles = visit.lastTiles,
+                tileLoader = visit.tileLoader,
                 sharing = sharing,
                 hidden = hidden,
             )
