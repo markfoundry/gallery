@@ -151,6 +151,20 @@ class ActionEngineTest {
     }
 
     @Test
+    fun aTrashsMarkRunsOffTheCallingThreadBeforeAnyWriteOrDialog() = runBlocking {
+        val caller = Thread.currentThread().name
+        val library = FakeLibrary(refuse = setOf(2L))
+        val screen = FakeScreen()
+        var seen: Pair<Int, Int>? = null
+        var on: String? = null
+        engine(library, screen, scope).run(BulkKind.TRASH, items(3), marking = { seen = library.trashed.size to screen.requests.size; on = Thread.currentThread().name })!!.join()
+        assertEquals(0 to 0, seen)
+        assertFalse(on == caller)
+        assertEquals(listOf(1L, 3L), library.trashed.sorted())
+        assertEquals(listOf(BulkKind.TRASH to listOf(2L)), screen.requests)
+    }
+
+    @Test
     fun fewItemsShowNoProgressAndStillSayChangedOnce() = runBlocking {
         val screen = FakeScreen()
         engine(FakeLibrary(), screen, scope).run(BulkKind.TRASH, items(3))!!.join()

@@ -113,19 +113,22 @@ class ActionEngine(
      * deleted when the user allows it. Some left out and some for the dialog: it asks in turns, so the end can say how many were
      * deleted. [onStopped] runs (on
      * the main thread) when the end is the engine's own (left out, declined, a Trash that could not be read, Cancel), so a screen
-     * does not also say its own count.
+     * does not also say its own count. [marking] runs on [io] first, before any write or dialog of this action (a Trash request's
+     * time, [com.markfoundry.gallery.freeup.InAppTrash]).
      */
     fun run(
         kind: BulkKind,
         items: List<MediaItem>,
         stripLocation: Boolean = false,
         onlyStillTrashed: Boolean = false,
+        marking: (() -> Unit)? = null,
         onStopped: () -> Unit = {},
         onFiltered: (List<MediaItem>) -> Unit = {},
     ): Job? {
         if (items.isEmpty()) return null
         return scope.launch {
             LOCK.withLock {
+                marking?.let { withContext(io) { it() } }
                 if (kind == BulkKind.SHARE) share(items, stripLocation) else write(kind, items, onlyStillTrashed && kind == BulkKind.DELETE, onFiltered, onStopped)
             }
         }

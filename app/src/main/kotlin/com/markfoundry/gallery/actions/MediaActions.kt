@@ -38,6 +38,7 @@ import com.markfoundry.gallery.edit.DecodeBudget
 import com.markfoundry.gallery.edit.Saver
 import com.markfoundry.gallery.freeup.FreeUp
 import com.markfoundry.gallery.freeup.FreeUpTrashText
+import com.markfoundry.gallery.freeup.InAppTrash
 import com.markfoundry.gallery.freeup.freeUpRequests
 import com.markfoundry.gallery.vault.ImportCandidate
 import com.markfoundry.gallery.vault.VaultInbox
@@ -101,7 +102,13 @@ class MediaActions internal constructor(
      * Moves [items] to Trash. The Job (null for no items) ends once the direct writes are done and any system request was sent, before the
      * user answers it: what moved is read from MediaStore afterwards, never from the Job.
      */
-    fun trash(items: List<MediaItem>): Job? = engine.run(BulkKind.TRASH, items)
+    fun trash(items: List<MediaItem>): Job? = engine.run(BulkKind.TRASH, items, marking = { InAppTrash.sent(app) })
+
+    /**
+     * [trash] for Free up space's own requests: their time is not kept as another feature's ([InAppTrash]), so a late Allow of one
+     * is still its own. Every other trash goes through [trash].
+     */
+    internal fun trashForFreeUp(items: List<MediaItem>): Job? = engine.run(BulkKind.TRASH, items)
 
     /**
      * "Move to Vault" (design 5.32): hands [items] to the Vault and opens it. After the PIN the Vault copies,
