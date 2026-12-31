@@ -287,6 +287,30 @@ class FreeUpCountsTest {
     }
 
     @Test
+    fun aTrashConfirmMixingTheBackupsOwnBucketWithAnOldOnesPhotosSaysEachGroupAsItIs() {
+        val bucket = FakeBucketSession.DEST
+        val records = listOf(
+            rec(1, FreeUpState.IN_TRASH, target = bucket.target).copy(stamp = bucket.stamp, lookedAfter = true),
+            rec(2, FreeUpState.IN_TRASH, target = bucket.target).copy(stamp = bucket.stamp, lookedAfter = true),
+            // Moved against the same bucket under a key the backup has since replaced.
+            rec(3, FreeUpState.IN_TRASH, target = bucket.target).copy(stamp = "repo:" + "cd".repeat(32), lookedAfter = true),
+        )
+        val rows: Map<Long, LocalRow?> = records.associate { it.mediaId to trashedRow(it) }
+        val utc = TimeZone.getTimeZone("UTC")
+        val note = FreeUpCounts.trashNote(records, listOf(1L, 2L, 3L), bucket, rows = rows)!!
+        assertTrue(note.elsewhere)
+        assertEquals(1, note.elsewhereCount)
+        assertEquals(
+            "3 of these were freed up. 2 were verified against their copies in your bucket on 27 Dec 2026. " +
+                "1 was verified in a bucket, or under a key, that your backup no longer uses, so it is not looked at. ${FreeUpTrashText.BUCKET_NOT_LOOKED}",
+            FreeUpTrashText.confirmLine(note, Locale.UK, utc),
+        )
+        // All of the old one: as before.
+        val old = FreeUpCounts.trashNote(records.drop(2), listOf(3L), bucket, rows = rows)!!
+        assertTrue(FreeUpTrashText.confirmLine(old, Locale.UK, utc).endsWith(FreeUpTrashText.BUCKET_ELSEWHERE))
+    }
+
+    @Test
     fun aBucketsTrashNoteSaysWhenItsCopiesWereVerifiedAndNeverThatItWasLookedAtOrNotConnected() {
         val bucket = FakeBucketSession.DEST
         // Looked at after their move, and there (the look that could not be made is aTrashNoteNeverVouches...'s).

@@ -461,6 +461,8 @@ data class FreeUpTrashNote(
     val notLookedAfter: Int = 0,
     val elsewhere: Boolean = false,
     val refusedNow: FreeUpRefusal? = null,
+    /** How many of [count] are of a bucket or key the backup does not use now ([elsewhere] when any); the rest are the backup's own bucket's. */
+    val elsewhereCount: Int = 0,
     val goneElsewhere: Boolean = false,
     val notLookedElsewhere: Boolean = false,
 )

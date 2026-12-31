@@ -108,6 +108,17 @@ object FreeUpTrashText {
         }
         // A bucket is never looked at for a confirm: when they were verified there, and that it is not looked at now (never "not connected").
         if (note.bucket) {
+            // Some of the backup's own bucket and some of one it no longer uses: each group is said as it is.
+            val own = note.count - note.elsewhereCount
+            if (note.elsewhere && note.elsewhereCount > 0 && own > 0) {
+                val ours = if (own == 1) "1 was verified against its copy in your bucket$`when`." else "${nf.format(own)} were verified against their copies in your bucket$`when`."
+                val old = if (note.elsewhereCount == 1) {
+                    "1 was verified in a bucket, or under a key, that your backup no longer uses, so it is not looked at."
+                } else {
+                    "${nf.format(note.elsewhereCount)} were verified in a bucket, or under a key, that your backup no longer uses, so they are not looked at."
+                }
+                return listOfNotNull(freed, ours, old, notLooked, note.refusedNow?.let(::bucketCannotBeUsed) ?: BUCKET_NOT_LOOKED)
+            }
             if (note.elsewhere) {
                 val verified = if (one) "It was verified against its copy in the bucket it was backed up to$`when`." else "They were verified against their copies in the bucket they were backed up to$`when`."
                 return listOfNotNull(freed, verified, notLooked, BUCKET_ELSEWHERE)

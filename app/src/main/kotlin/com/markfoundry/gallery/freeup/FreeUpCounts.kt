@@ -97,7 +97,8 @@ object FreeUpCounts {
         val found = seen?.let { l -> ours.map { l[it.destPath] ?: CopyLook.NOT_CHECKED } }.orEmpty()
         val checked = ours.map { it.verifiedAt }.filter { it > 0 }
         // The same bucket under another key is another one too: its target alone does not say.
-        val elsewhere = bucket && ours.any { elsewhere(it, destination, refused) }
+        val elsewhereCount = if (bucket) ours.count { elsewhere(it, destination, refused) } else 0
+        val elsewhere = elsewhereCount > 0
         return FreeUpTrashNote(
             count = ours.size,
             destination = name,
@@ -112,6 +113,7 @@ object FreeUpCounts {
             gone = gone.size,
             notLookedAfter = AfterMoveLook.pending(ours).size,
             elsewhere = elsewhere,
+            elsewhereCount = elsewhereCount,
             refusedNow = refused?.refusal?.takeIf { bucket && destination == null && !elsewhere },
             goneElsewhere = gone.any { elsewhere(it, destination, refused) },
             notLookedElsewhere = AfterMoveLook.pending(ours).any { elsewhere(it, destination, refused) },
