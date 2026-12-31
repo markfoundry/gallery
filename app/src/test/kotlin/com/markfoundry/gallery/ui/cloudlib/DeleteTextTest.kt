@@ -9,6 +9,7 @@ import com.markfoundry.gallery.backup.cloud.removal.DeletesState
 import com.markfoundry.gallery.backup.cloud.removal.HeldItem
 import com.markfoundry.gallery.backup.cloud.removal.HeldKind
 import com.markfoundry.gallery.backup.cloud.removal.HeldList
+import com.markfoundry.gallery.ui.backup.CloudText
 import com.markfoundry.gallery.ui.components.BannerTone
 import com.markfoundry.sealedbucket.backup.BackupEnd
 import com.markfoundry.sealedbucket.backup.BackupResult
@@ -189,9 +190,9 @@ class DeleteTextTest {
             ),
             p.rows.map { it.kind },
         )
-        assertEquals("2.1 MB, On this phone", p.rows[0].facts)
+        assertEquals("2.1 MB, on this phone", p.rows[0].facts)
         assertNull("nothing is said of a phone copy this phone does not know of", p.rows[1].facts)
-        assertEquals("Photo, 2.1 MB, On this phone, Erased in about 12 days", p.rows[0].label)
+        assertEquals("Photo, 2.1 MB, on this phone, Erased in about 12 days", p.rows[0].label)
         assertEquals("Video, Being erased. It can still be put back.", p.rows[2].label)
         assertEquals("Item, Being erased", p.rows[3].label)
         // put back, erase now, back up again
@@ -265,5 +266,12 @@ class DeleteTextTest {
         assertEquals("1 file was not backed up because it was deleted from the cloud.", BackupMessages.removed(clean.copy(removed = 1), uk))
         val both = BackupMessages.finish(clean.copy(removed = 1, duplicates = 1, duplicateBytes = 4_200_000), "cloud", uk, cloud = true)!!
         assertTrue(both.body.endsWith("was skipped (4.2 MB). 1 file was not backed up because it was deleted from the cloud."))
+    }
+
+    @Test
+    fun theConsentSheetSaysDeleteRequestsAreSentAndNothingIsErasedUnasked() {
+        val body = CloudText.consentBody("s3.example.invalid", "photos")
+        assertTrue(body, "requests to delete the items you chose are sent, and nothing is erased unless you ask." in body)
+        assertTrue(body.indexOf(CloudText.WHAT_DELETING_SENDS) < body.indexOf("Nothing is sent or read until you allow this"))
     }
 }

@@ -61,7 +61,7 @@ internal object CloudDeleteGate {
         /** No cloud is the backup's destination, or its key is not on this phone: there is nothing to apply and nothing to erase. */
         NOT_SET_UP,
 
-        /** Not on an unmetered network: a delete never uses mobile data (owner decision D12). */
+        /** Not on an unmetered network: a delete waits for one (owner decision D12). */
         NOT_UNMETERED,
     }
 
@@ -198,7 +198,7 @@ object CloudDeleteStatus {
 /**
  * Applies the saved deletes and erases what is due: the one place in the app that runs the package's writer. As WorkManager work on an unmetered
  * network with a battery that is not low, asked for after a request, after a backup run ended and at app start ([CloudDeleteScheduler]). It never
- * runs beside a backup or a restore (the writer ends as busy, and the work is asked for again after its back-off), never on mobile data, and it
+ * runs beside a backup or a restore (the writer ends as busy, and the work is asked for again after its back-off), only while the phone says its network is unmetered, and it
  * asks the mobile backup's consent and limit nothing: it is not a backup run. Logs counts and enum names only.
  */
 class CloudDeleteWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {

@@ -145,7 +145,8 @@ object DeleteText {
 
     /** The size, when this phone knows it, and whether a file of it is known to be here. Nothing is said of a phone copy that is not known. */
     fun facts(item: HeldItem, locale: Locale = Locale.getDefault()): String? =
-        listOfNotNull(item.sizeBytes?.let { SizeFormat.bytes(it, locale) }, "On this phone".takeIf { item.onPhone && item.kind != HeldKind.ERASED_ON_PHONE }).joinToString(", ").ifEmpty { null }
+        listOfNotNull(item.sizeBytes?.let { SizeFormat.bytes(it, locale) }, "on this phone".takeIf { item.onPhone && item.kind != HeldKind.ERASED_ON_PHONE })
+            .joinToString(", ").replaceFirstChar { it.uppercase() }.ifEmpty { null }
 
     /** What TalkBack reads for a row: what it is, its facts, where it is. */
     fun rowLabel(item: HeldItem, nowMs: Long, locale: Locale = Locale.getDefault()): String =
