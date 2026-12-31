@@ -211,6 +211,29 @@ class RestoreQueueLogTest {
     }
 
     @Test
+    fun aLastLineThatHasItsEndAndIsNoJsonDidNotHappenAndTheNextRunGoesOnFromBeforeIt() {
+        val data = twoSteps()
+        val lines = log.readLines()
+        // A sector torn at power loss: the last step's line is there with its end, and is not what was written.
+        for (torn in listOf("{\"n\":2,\"i\":0,\"item\":{\"id\":\"", "\u0000".repeat(40), "}}}}", "x")) {
+            log.writeText((lines.dropLast(1) + torn).joinToString("\n", postfix = "\n"))
+            val before = queue().load()
+            assertEquals("the queue of before that save", data.with(0) { it.copy(done = 0) }, before)
+            assertEquals(before, RestoreQueueFile(file, null).load())
+        }
+        // Only the first line, torn: no step is read.
+        log.writeText("{\"jv\":1,\"g\n")
+        assertEquals(data.with(0) { QueuedItem(it.id, it.size) }, queue().load())
+        // The next run saves whole first, so nothing is ever added after the torn line.
+        log.writeText((lines.dropLast(1) + "}}}}").joinToString("\n", postfix = "\n"))
+        val q = queue()
+        val next = q.load()!!.with(1) { it.copy(step = Step.HERE) }
+        q.save(next)
+        assertFalse(log.exists())
+        assertEquals(next, queue().load())
+    }
+
+    @Test
     fun aLogThatIsNotExactlyThisQueuesStepsIsNoQueueNeverAGuess() {
         val data = twoSteps()
         val lines = log.readLines()
@@ -228,7 +251,9 @@ class RestoreQueueLogTest {
             "another item at that place" to lines + """{"n":3,"i":0,"item":$item}""",
             "another size" to lines + """{"n":3,"i":1,"item":${item.replace("\"s\":200", "\"s\":201")}}""",
             "a row that is not a MediaStore row" to lines + """{"n":3,"i":1,"item":${item.replace("HERE", "WRITING").dropLast(1)},"uri":"file:///sdcard/a.jpg"}}""",
-            "a whole line that does not parse" to lines + "{\"n\":3,",
+            "a line before the last that does not parse" to listOf(lines[0], lines[1], "{\"n\":2,\u0000\u0000", """{"n":3,"i":1,"item":$item}"""),
+            "a first line that does not parse, with steps after it" to listOf(lines[0].dropLast(4)) + lines.drop(1),
+            "a last line that parses and is not this queue's step" to lines + """{"n":3,"i":1}""",
             "an empty line between steps" to listOf(lines[0], lines[1], "", lines[2]),
         )
         for ((what, text) in bad) {
