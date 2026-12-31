@@ -257,7 +257,7 @@ internal class KeyedUploads(
                 // finish is on, too: memory that runs short then still ends them. Already paused, only an end counts (another "let them finish" is no new pause).
                 if (slots.hasWaiting()) control.urgentPause()?.let { why -> if (!paused || why == PauseKind.END_UPLOADS) return pausedByPhone(why) }
                 if (paused) return
-                val index = slots.take(allowedNow()) ?: return
+                val index = slots.take(allowedNow(), control.bigUploadsAllowed()) ?: return
                 val slot = free.removeFirst()
                 val s = sources[index]
                 startedAt[index] = clock()

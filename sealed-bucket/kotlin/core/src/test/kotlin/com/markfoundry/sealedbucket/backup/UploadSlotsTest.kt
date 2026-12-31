@@ -173,4 +173,17 @@ class UploadSlotsTest {
             }
         }
     }
+    @Test
+    fun aLimitOnBigFilesHoldsThemToThatManyWhateverIsFreeAndSmallOnesAreNotCounted() {
+        val s = slots(4, video, video, photo, photo, photo, video)
+        assertEquals("one video, and the photos fill the rest", listOf(0, 2, 3, 4), generateSequence { s.take(4, bigLimit = 1) }.toList())
+        s.ended(2); s.ended(3); s.ended(4)
+        assertEquals("three slots are free and no photo waits: still no second video", null, s.take(4, bigLimit = 1))
+        s.ended(0)
+        assertEquals(listOf(1), generateSequence { s.take(4, bigLimit = 1) }.toList())
+        assertEquals("without the limit the next one starts beside it", 5, s.take(4))
+        // Under one is one, and a file always starts when nothing runs.
+        val t = slots(2, video, video)
+        assertEquals(listOf(0), generateSequence { t.take(2, bigLimit = 0) }.toList())
+    }
 }
