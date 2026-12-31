@@ -201,7 +201,7 @@ object FreeUpPages {
         // Photos Free up space may have moved to Trash after they changed: as loud, with the way to Trash unless a note below has it.
         if (s.changedThenTrashed > 0) {
             val trash = if (s.inTrash == 0 && s.moving == 0) listOf(act(FreeUpAction.OPEN_TRASH, locale = locale)) else emptyList()
-            add(FreeUpBlock.Note(FreeUpTrashText.changedThenTrashed(s.changedThenTrashed, locale), NoteTone.WARNING, trash))
+            add(FreeUpBlock.Note(FreeUpTrashText.changedThenTrashed(s.changedThenTrashed, s.changedThenTrashedEndsSec, ui.nowMs, locale, zone), NoteTone.WARNING, trash))
         }
         // The way to Trash is this note's button unless the Trash note below has it (photos in Trash too).
         if (s.moving > 0) add(FreeUpBlock.Note(FreeUpText.stillMoving(s.moving, locale), NoteTone.WARNING, if (s.inTrash == 0) listOf(act(FreeUpAction.OPEN_TRASH, locale = locale)) else emptyList()))
@@ -556,7 +556,7 @@ object FreeUpPages {
         // And photos Free up space may have moved to Trash after they changed (an earlier request's Allow it could not take as its own),
         // said once: the journal's count when a read after the move has it, else the one before the move and this move's own.
         val changedThenTrashed = s.changedThenTrashed + if (ui.resultInTrash >= 0) 0 else r.changedThenTrashed
-        if (changedThenTrashed > 0) add(FreeUpBlock.Note(FreeUpTrashText.changedThenTrashed(changedThenTrashed, locale), NoteTone.WARNING))
+        if (changedThenTrashed > 0) add(FreeUpBlock.Note(FreeUpTrashText.changedThenTrashed(changedThenTrashed, s.changedThenTrashedEndsSec, ui.nowMs, locale, zone), NoteTone.WARNING))
         // What "Put them back" said when some are still in Trash (the result stays, with its button, for the rest).
         val inTrashNow = !ui.moveFailed && r.moved + r.landedEarlier > 0
         // A changed photo that was moved before its change was seen, and whose Restore was declined, is in Trash with no checked copy.

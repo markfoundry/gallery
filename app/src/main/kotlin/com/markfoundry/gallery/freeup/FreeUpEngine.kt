@@ -339,6 +339,8 @@ data class FreeUpSummary(
      * ([FreeUpWhy.CHANGED_THEN_TRASHED]), until they leave that trash. The pages say them and do not invite emptying Trash.
      */
     val changedThenTrashed: Int = 0,
+    /** The earliest day Android deletes one of [changedThenTrashed] (the DATE_EXPIRES their records kept); 0 when not known. */
+    val changedThenTrashedEndsSec: Long = 0,
 )
 
 /**

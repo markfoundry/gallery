@@ -661,16 +661,19 @@ fun rememberMediaActions(onChanged: () -> Unit, onOpenVault: (() -> Unit)? = nul
             // Photos the settle filed as maybe moved to Trash after they changed: said, in the put back's line when there is one (a
             // second line would take its place), and never put back.
             var changedThenTrashed = 0
-            val offered = freeUp.recoverAtStart(filed = { changedThenTrashed = it }) { n ->
+            var endsSec = 0L
+            val offered = freeUp.recoverAtStart(filed = { n, ends -> changedThenTrashed = n; endsSec = ends }) { n ->
                 val status = ActionStatus.shared ?: return@recoverAtStart false
                 // The settle can outlast this shell (Back, or a screen recreated): a shell that is gone shows nothing, and the next offers.
                 if (!startScope.isActive) return@recoverAtStart false
-                status.message(FreeUpTrashText.atStart(n, changedThenTrashed))
+                status.message(FreeUpTrashText.atStart(n, changedThenTrashed, endsSec, System.currentTimeMillis()))
                 // A moment later, so the line is read first; if the screen closes before, or the put back cannot run, the next start offers again.
                 freeUp.putBackAtStart(startScope, actions.freeUpRequests())
                 true
             }
-            if (offered == 0 && changedThenTrashed > 0 && startScope.isActive) ActionStatus.shared?.message(FreeUpTrashText.atStart(0, changedThenTrashed))
+            if (offered == 0 && changedThenTrashed > 0 && startScope.isActive) {
+                ActionStatus.shared?.message(FreeUpTrashText.atStart(0, changedThenTrashed, endsSec, System.currentTimeMillis()))
+            }
         }
         // A process that stays alive for days still drops each kept original an hour after it was made (it holds the photo's location).
         val sweeper = rememberCoroutineScope()

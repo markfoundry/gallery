@@ -535,24 +535,26 @@ class FreeUpPagesTest {
 
     @Test
     fun photosMaybeMovedAfterTheyChangedAreSaidOnceWithTheWayToTrashAndNoWordOfDeleting() {
-        val line = FreeUpTrashText.changedThenTrashed(2, US)
-        assertEquals("2 photos may have been moved to Trash by Free up space after they changed. Check Trash; they stay there for 30 days.", line)
+        // Ten days before Android deletes the first of them (found long after their trash, so never "30 days").
+        val ends = 1_700_000_000L + 10 * 24 * 3600
+        val line = FreeUpTrashText.changedThenTrashed(2, ends, 1_700_000_000_000L, US, UTC)
+        assertEquals("2 photos may have been moved to Trash by Free up space or another app after they changed. Check Trash: Android deletes them by itself from 24 Nov.", line)
         fun trashButtons(p: FreeUpPage) = p.actions().count { it == FreeUpAction.OPEN_TRASH }
         // Nothing else in Trash: its own note leads there.
-        val alone = page(loaded(summary = aSummary().copy(changedThenTrashed = 2)))
+        val alone = page(loaded(summary = aSummary().copy(changedThenTrashed = 2, changedThenTrashedEndsSec = ends)))
         val note = alone.notes().single { it.text == line }
         assertEquals(NoteTone.WARNING, note.tone)
         assertEquals(listOf(FreeUpAction.OPEN_TRASH), note.actions.map { it.action })
         // Photos of a move in Trash too: the Trash note keeps the one button, and says nothing of deleting there.
-        val both = page(loaded(summary = inTrashSummary.copy(changedThenTrashed = 2)))
+        val both = page(loaded(summary = inTrashSummary.copy(changedThenTrashed = 2, changedThenTrashedEndsSec = ends)))
         assertEquals(1, both.notes().count { it.text == line })
         assertEquals(1, trashButtons(both))
         assertTrue(both.everyText().none { Regex("""(?i)\bdelete\b""").containsMatchIn(it) })
         // The result: said once, from the journal read after the move, or before it with this move's own; no invitation to empty Trash.
-        val read = page(loaded(summary = inTrashSummary.copy(changedThenTrashed = 2)).copy(result = moved.copy(changedThenTrashed = 1), resultInTrash = 9_790))
+        val read = page(loaded(summary = inTrashSummary.copy(changedThenTrashed = 2, changedThenTrashedEndsSec = ends)).copy(result = moved.copy(changedThenTrashed = 1), resultInTrash = 9_790))
         assertEquals(1, read.notes().count { it.text == line })
         assertFalse(read.texts().contains(FreeUpText.emptyTrashNow()))
-        val unread = page(loaded(summary = inTrashSummary.copy(changedThenTrashed = 1)).copy(result = moved.copy(changedThenTrashed = 1)))
+        val unread = page(loaded(summary = inTrashSummary.copy(changedThenTrashed = 1, changedThenTrashedEndsSec = ends)).copy(result = moved.copy(changedThenTrashed = 1)))
         assertEquals(1, unread.notes().count { it.text == line })
         assertFalse(read.everyText().any { it.startsWith("Left alone") })
     }

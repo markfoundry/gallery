@@ -4,6 +4,9 @@ import com.markfoundry.gallery.AppInfo
 import com.markfoundry.gallery.domain.SizeFormat
 import java.text.DateFormat
 import java.text.NumberFormat
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
 import java.util.Date
 import java.util.Locale
 import java.util.TimeZone
@@ -76,8 +79,8 @@ object FreeUpTrashText {
         val maybe = note.changedThenTrashed
         if (maybe > 0) {
             parts += when {
-                ofOne -> "It may have been moved here by Free up space after it changed: it has no checked copy."
-                else -> "${nf.format(maybe)} of these may have been moved here by Free up space after ${if (maybe == 1) "it" else "they"} changed: ${if (maybe == 1) "it has" else "they have"} no checked copy."
+                ofOne -> "It may have been moved here by Free up space or another app after it changed: it has no checked copy."
+                else -> "${nf.format(maybe)} of these may have been moved here by Free up space or another app after ${if (maybe == 1) "it" else "they"} changed: ${if (maybe == 1) "it has" else "they have"} no checked copy."
             }
         }
         return parts.joinToString(" ")
@@ -191,22 +194,38 @@ object FreeUpTrashText {
         if (n == 1) "A photo changed while Free up space moved it to Trash. It has no checked copy, so it is being put back."
         else "${NumberFormat.getIntegerInstance(locale).format(n)} photos changed while Free up space moved them to Trash. They have no checked copy, so they are being put back."
 
+    /** Within this of Android's deleting them, [changedThenTrashed] says so as now. */
+    const val SOON_MS = 3L * 24 * 60 * 60 * 1000
+
     /**
-     * Photos Free up space may have moved to Trash after they changed ([FreeUpWhy.CHANGED_THEN_TRASHED]): never put back by itself (the
-     * trash may be the Vault's), so the owner is told where they are and for how long. The shell at start and the Free up pages.
+     * Photos Free up space, or another app, may have moved to Trash after they changed ([FreeUpWhy.CHANGED_THEN_TRASHED]): never put
+     * back by itself (the trash may be the Vault's), so the owner is told where they are and until when. [endsSec]: the earliest day
+     * Android deletes one of them ([FreeUpSummary.changedThenTrashedEndsSec]; they may have been in Trash for weeks before this was seen),
+     * said as now within [SOON_MS] of [nowMs]; 0 when not known ("for up to 30 days"). The shell at start and the Free up pages.
      */
-    fun changedThenTrashed(n: Int, locale: Locale = Locale.getDefault()): String =
-        if (n == 1) "1 photo may have been moved to Trash by Free up space after it changed. Check Trash; it stays there for 30 days."
-        else "${NumberFormat.getIntegerInstance(locale).format(n)} photos may have been moved to Trash by Free up space after they changed. Check Trash; they stay there for 30 days."
+    fun changedThenTrashed(n: Int, endsSec: Long, nowMs: Long, locale: Locale = Locale.getDefault(), zone: ZoneId = ZoneId.systemDefault()): String {
+        val one = n == 1
+        val head = if (one) "1 photo may have been moved to Trash by Free up space or another app after it changed."
+        else "${NumberFormat.getIntegerInstance(locale).format(n)} photos may have been moved to Trash by Free up space or another app after they changed."
+        val day = DateTimeFormatter.ofPattern("d MMM", locale).format(Instant.ofEpochSecond(endsSec).atZone(zone))
+        val them = if (one) "it" else "them"
+        return head + when {
+            endsSec <= 0 -> if (one) " Check Trash; it stays there for up to 30 days." else " Check Trash; they stay there for up to 30 days."
+            endsSec * 1000 - nowMs <= SOON_MS ->
+                " Android deletes $them for good from $day. Check Trash now, and restore ${if (one) "it to keep it" else "those you want to keep"}."
+            else -> " Check Trash: Android deletes $them by itself from $day."
+        }
+    }
 
     /**
      * The shell's one line at start (a second one would take the first's place): [changed] being put back ([changedAtStart]), then
-     * [changedThenTrashed]'s; each only when it is not 0.
+     * [changedThenTrashed]'s with [endsSec]; each only when it is not 0. It is said by the start whose settle filed them, once: a shell
+     * that could not show it then does not say it again (the Free up pages and a delete's confirm still do).
      */
-    fun atStart(changed: Int, changedThenTrashed: Int, locale: Locale = Locale.getDefault()): String =
+    fun atStart(changed: Int, changedThenTrashed: Int, endsSec: Long, nowMs: Long, locale: Locale = Locale.getDefault(), zone: ZoneId = ZoneId.systemDefault()): String =
         listOfNotNull(
             changedAtStart(changed, locale).takeIf { changed > 0 },
-            changedThenTrashed(changedThenTrashed, locale).takeIf { changedThenTrashed > 0 },
+            changedThenTrashed(changedThenTrashed, endsSec, nowMs, locale, zone).takeIf { changedThenTrashed > 0 },
         ).joinToString(" ")
 }
 

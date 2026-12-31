@@ -404,14 +404,14 @@ class FreeUpCountsTest {
         assertEquals(0 to 1, alone.count to alone.changedThenTrashed)
         assertTrue(DeleteNote.ask(DeleteNote(alone), setting = false))
         assertEquals(
-            "1 of these may have been moved here by Free up space after it changed: it has no checked copy.",
+            "1 of these may have been moved here by Free up space or another app after it changed: it has no checked copy.",
             FreeUpTrashText.confirmLine(alone, Locale.UK, utc),
         )
-        assertEquals("It may have been moved here by Free up space after it changed: it has no checked copy.", FreeUpTrashText.confirmLine(alone, Locale.UK, utc, ofOne = true))
+        assertEquals("It may have been moved here by Free up space or another app after it changed: it has no checked copy.", FreeUpTrashText.confirmLine(alone, Locale.UK, utc, ofOne = true))
         assertNull(FreeUpCounts.trashNote(records, listOf(3L), dest, rows = rows))
         val both = FreeUpCounts.trashNote(records, listOf(1L, 2L), dest, rows = rows)!!
         assertEquals(1 to 1, both.count to both.changedThenTrashed)
-        assertTrue(FreeUpTrashText.confirmLine(both, Locale.UK, utc).endsWith(" 1 of these may have been moved here by Free up space after it changed: it has no checked copy."))
+        assertTrue(FreeUpTrashText.confirmLine(both, Locale.UK, utc).endsWith(" 1 of these may have been moved here by Free up space or another app after it changed: it has no checked copy."))
     }
 
     @Test

@@ -87,8 +87,9 @@ enum class FreeUpWhy {
 
     /**
      * In Trash, not the checked bytes, from within a day of our request, but not taken as its Allow (another Trash request of this app
-     * went out since, or that time could not be read): Free up space may have moved it there after it changed. Never put back (the trash
-     * may be the Vault's), but said, and in a permanent delete's note: it has no checked copy.
+     * went out since, or that time could not be read): Free up space may have moved it there after it changed, or another app did (a
+     * Deny, an edit, then any trash within the day looks the same). Never put back (the trash may be the Vault's), but said, with the
+     * day Android deletes it, and in a permanent delete's note: it has no checked copy.
      */
     CHANGED_THEN_TRASHED,
     ;
