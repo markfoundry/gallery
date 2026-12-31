@@ -3,6 +3,7 @@ package com.markfoundry.gallery.ui.theme
 import android.app.Activity
 import android.content.Context
 import android.content.res.Configuration
+import android.graphics.drawable.ColorDrawable
 import android.os.Build
 import android.provider.Settings
 import androidx.annotation.ChecksSdkIntAtLeast
@@ -24,6 +25,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -98,6 +100,14 @@ fun GalleryTheme(settings: AppSettings, content: @Composable () -> Unit) {
                     isAppearanceLightNavigationBars = !dark
                 }
             }
+            onDispose {}
+        }
+        // The window behind the screens is the app's background, not the PHONE's theme's (`window_bg` in the resources): it
+        // shows through while the window is turned or resized, white behind a dark app on a light phone. Set before the
+        // first frame is drawn. The system's own launch screen is drawn before the app runs and still follows the phone.
+        val behind = target.background.toArgb()
+        DisposableEffect(view, behind) {
+            (view.context as? Activity)?.window?.setBackgroundDrawable(ColorDrawable(behind))
             onDispose {}
         }
     }
