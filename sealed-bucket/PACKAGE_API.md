@@ -11,7 +11,7 @@ designed from facts. It is not that design.
   override is listed where it is the package's). A constructor row is one a host can call; a property row of a class with a
   constructor list is one of its `val`/`var` parameters, and a property row shows its type only. A string in a signature reads `"..."`.
 
-1358 declarations a host may call (1331 in `kotlin/core`, 27 in `kotlin/transport-jdk`); 479 held back.
+1358 declarations a host may call (1331 in `kotlin/core`, 27 in `kotlin/transport-jdk`); 548 held back.
 
 ## What a host may call
 
@@ -1523,6 +1523,14 @@ designed from facts. It is not that design.
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/IndexView.kt` | `Deleted.tombstone` | val | `Tombstone` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/IndexView.kt` | `Deleted.entry` | val | `CloudEntry?` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/IndexView.kt` | `Deleted.heldAt` | fun | `fun heldAt(nowMs: Long): Boolean` |
+| `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/IndexView.kt` | `IdView` | class | `class IdView(...)` |
+| `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/IndexView.kt` | `IdView()` | constructor | `IdView(val entry: CloudEntry?, val tombstone: Tombstone?, val latestEntryAt: Long?, val tombstones: List<Tombstone>)` |
+| `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/IndexView.kt` | `IdView.entry` | val | `CloudEntry?` |
+| `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/IndexView.kt` | `IdView.tombstone` | val | `Tombstone?` |
+| `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/IndexView.kt` | `IdView.latestEntryAt` | val | `Long?` |
+| `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/IndexView.kt` | `IdView.tombstones` | val | `List<Tombstone>` |
+| `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/IndexView.kt` | `IdView.deleted` | val | `Boolean` |
+| `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/IndexView.kt` | `IdView.NONE` | val | `(inferred)` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/IndexView.kt` | `Segment2` | class | `class Segment2(...)` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/IndexView.kt` | `Segment2()` | constructor | `Segment2(val seq: Int, val replaces: List<Int>, val entries: List<CloudEntry>, val tombstones: List<Tombstone>, val malformed: Int, val damagedTombstones: In...` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/IndexView.kt` | `Segment2.seq` | val | `Int` |
@@ -1543,6 +1551,7 @@ designed from facts. It is not that design.
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/IndexView.kt` | `IndexView.damagedTombstones` | val | `Int` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/IndexView.kt` | `IndexView.newer` | val | `Int` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/IndexView.kt` | `IndexView.raisesMarker` | val | `Boolean` |
+| `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/IndexView.kt` | `IndexView.of` | fun | `fun of(id: String): IdView` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/IndexView.kt` | `IndexView.paused` | val | `Boolean` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/IndexView.kt` | `IndexView.held` | fun | `fun held(nowMs: Long): List<Deleted>` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/IndexView.kt` | `IndexView.due` | fun | `fun due(nowMs: Long): List<Deleted>` |
@@ -1551,6 +1560,56 @@ designed from facts. It is not that design.
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/IndexView.kt` | `IndexView.DAY_MS` | const val | `(inferred)` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/IndexView.kt` | `IndexView.parseSegment` | fun | `fun parseSegment(plain: ByteArray): Segment2?` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/IndexView.kt` | `IndexView.of` | fun | `fun of(segments: List<Segment2?>): IndexView` |
+| `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/Purge.kt` | `ObjectVersion` | class | `class ObjectVersion(...)` |
+| `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/Purge.kt` | `ObjectVersion()` | constructor | `ObjectVersion(id: String?, val modifiedMs: Long, val marker: Boolean, val latest: Boolean = false)` |
+| `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/Purge.kt` | `ObjectVersion.modifiedMs` | val | `Long` |
+| `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/Purge.kt` | `ObjectVersion.marker` | val | `Boolean` |
+| `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/Purge.kt` | `ObjectVersion.latest` | val | `Boolean` |
+| `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/Purge.kt` | `ObjectVersion.id` | val | `String?` |
+| `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/Purge.kt` | `SegmentAt` | class | `class SegmentAt(...)` |
+| `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/Purge.kt` | `SegmentAt()` | constructor | `SegmentAt(val segment: Segment2, val modifiedMs: Long)` |
+| `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/Purge.kt` | `SegmentAt.segment` | val | `Segment2` |
+| `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/Purge.kt` | `SegmentAt.modifiedMs` | val | `Long` |
+| `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/Purge.kt` | `ErasableKind` | enum class | `class ErasableKind(...)` |
+| `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/Purge.kt` | `ErasableKind.folder` | val | `String` |
+| `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/Purge.kt` | `Erased` | enum class | `class Erased` |
+| `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/Purge.kt` | `PurgeBucket` | interface | `interface PurgeBucket` |
+| `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/Purge.kt` | `PurgeBucket.listed` | fun | `fun listed(kind: ErasableKind, id: String): List<ObjectVersion>` |
+| `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/Purge.kt` | `PurgeBucket.now` | fun | `fun now(kind: ErasableKind, id: String): List<ObjectVersion>` |
+| `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/Purge.kt` | `PurgeBucket.erase` | fun | `fun erase(kind: ErasableKind, id: String, version: String?): Erased` |
+| `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/Purge.kt` | `PurgeBucket.hide` | fun | `fun hide(kind: ErasableKind, id: String): Erased` |
+| `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/Purge.kt` | `PurgePause` | enum class | `class PurgePause` |
+| `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/Purge.kt` | `PurgeResult` | class | `class PurgeResult(...)` |
+| `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/Purge.kt` | `PurgeResult()` | constructor | `PurgeResult(val erased: List<String> = emptyList(), val kept: Map<String, Tombstone> = emptyMap(), val paused: PurgePause? = null, val hidden: Int = 0, val c...` |
+| `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/Purge.kt` | `PurgeResult.erased` | val | `List<String>` |
+| `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/Purge.kt` | `PurgeResult.kept` | val | `Map<String` |
+| `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/Purge.kt` | `PurgeResult.paused` | val | `PurgePause?` |
+| `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/Purge.kt` | `PurgeResult.hidden` | val | `Int` |
+| `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/Purge.kt` | `PurgeResult.cannotErase` | val | `Boolean` |
+| `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/Purge.kt` | `PurgeResult.requests` | val | `Int` |
+| `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/Purge.kt` | `Purge` | object | `object Purge` |
+| `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/Purge.kt` | `Purge.run` | fun | `fun run(clockMs: Long?, marker: RustReaders.Marker?, view: IndexView, segments: List<SegmentAt>, bucket: PurgeBucket, already: Set<String> = emptySet(), cann...` |
+| `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/Purge.kt` | `Purge.isId` | fun | `fun isId(id: String): Boolean` |
+| `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/Purge.kt` | `Purge.name` | fun | `fun name(kind: ErasableKind, id: String): String` |
+| `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/RemovalRules.kt` | `SkipWhy` | enum class | `class SkipWhy` |
+| `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/RemovalRules.kt` | `Written` | sealed interface | `interface Written` |
+| `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/RemovalRules.kt` | `Written.Del` | data class | `class Del(...) : Written` |
+| `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/RemovalRules.kt` | `Written.Del()` | constructor | `Del(val tombstone: Tombstone)` |
+| `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/RemovalRules.kt` | `Written.Del.tombstone` | val | `Tombstone` |
+| `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/RemovalRules.kt` | `Written.Entry` | data class | `class Entry(...) : Written` |
+| `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/RemovalRules.kt` | `Written.Entry()` | constructor | `Entry(val entry: CloudEntry)` |
+| `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/RemovalRules.kt` | `Written.Entry.entry` | val | `CloudEntry` |
+| `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/RemovalRules.kt` | `Written.Skip` | data class | `class Skip(...) : Written` |
+| `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/RemovalRules.kt` | `Written.Skip()` | constructor | `Skip(val why: SkipWhy)` |
+| `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/RemovalRules.kt` | `Written.Skip.why` | val | `SkipWhy` |
+| `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/RemovalRules.kt` | `RemovalRules` | object | `object RemovalRules` |
+| `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/RemovalRules.kt` | `RemovalRules.DAY_MS` | const val | `(inferred)` |
+| `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/RemovalRules.kt` | `RemovalRules.delete` | fun | `fun delete(x: IdView, id: String, clockMs: Long, holdDays: Int, wrote: Tombstone? = null): Written` |
+| `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/RemovalRules.kt` | `RemovalRules.eraseNow` | fun | `fun eraseNow(x: IdView, id: String, clockMs: Long, seen: Tombstone?, kept: Boolean): Written` |
+| `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/RemovalRules.kt` | `RemovalRules.putBack` | fun | `fun putBack(x: IdView, clockMs: Long, seen: Tombstone?, kept: Boolean): Written` |
+| `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/RemovalRules.kt` | `RemovalRules.uploadAt` | fun | `fun uploadAt(x: IdView, phoneMs: Long, clockMs: Long?): Long?` |
+| `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/RemovalRules.kt` | `RemovalRules.Check` | enum class | `class Check` |
+| `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/RemovalRules.kt` | `RemovalRules.check` | fun | `fun check(before: Boolean, original: Int, thumb: Int, versionLeft: Boolean): Check` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/Repository.kt` | `Repository.Reader` | sealed interface | `interface Reader` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/Repository.kt` | `Repository.Reader.Ready` | class | `class Ready(...) : Reader` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/Repository.kt` | `Repository.Reader.Ready()` | constructor | `Ready(val reader: CloudReader, val share: ShareTools)` |
@@ -1569,16 +1628,23 @@ designed from facts. It is not that design.
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/S3Client.kt` | `S3Error.serverDateMs` | val | `Long?` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/S3Client.kt` | `S3Error.retryable` | val | `Boolean` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/S3Client.kt` | `S3Object` | class | `class S3Object(...)` |
-| `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/S3Client.kt` | `S3Object()` | constructor | `S3Object(val key: String, val size: Long)` |
+| `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/S3Client.kt` | `S3Object()` | constructor | `S3Object(val key: String, val size: Long, val modifiedMs: Long? = null)` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/S3Client.kt` | `S3Object.key` | val | `String` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/S3Client.kt` | `S3Object.size` | val | `Long` |
+| `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/S3Client.kt` | `S3Object.modifiedMs` | val | `Long?` |
+| `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/S3Client.kt` | `BucketClock` | class | `class BucketClock(...)` |
+| `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/S3Client.kt` | `BucketClock()` | constructor | `BucketClock(private val elapsedMs: () -> Long = { System.nanoTime() / 1_000_000 })` |
+| `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/S3Client.kt` | `BucketClock.saw` | fun | `fun saw(dateMs: Long)` |
+| `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/S3Client.kt` | `BucketClock.nowMs` | fun | `fun nowMs(): Long?` |
+| `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/S3Client.kt` | `BucketClock.httpDate` | fun | `fun httpDate(text: String): Long?` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/S3Client.kt` | `S3Head` | class | `class S3Head(...)` |
-| `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/S3Client.kt` | `S3Head()` | constructor | `S3Head(val length: Long, val tag: String?, val etag: String? = null, val storageClass: String? = null, val archive: String? = null)` |
+| `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/S3Client.kt` | `S3Head()` | constructor | `S3Head(val length: Long, val tag: String?, val etag: String? = null, val storageClass: String? = null, val archive: String? = null, val modifiedMs: Long? = n...` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/S3Client.kt` | `S3Head.length` | val | `Long` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/S3Client.kt` | `S3Head.tag` | val | `String?` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/S3Client.kt` | `S3Head.etag` | val | `String?` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/S3Client.kt` | `S3Head.storageClass` | val | `String?` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/S3Client.kt` | `S3Head.archive` | val | `String?` |
+| `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/S3Client.kt` | `S3Head.modifiedMs` | val | `Long?` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/S3Client.kt` | `S3Head.standard` | val | `Boolean` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/S3Client.kt` | `S3Upload` | class | `class S3Upload(...)` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/S3Client.kt` | `S3Upload()` | constructor | `S3Upload(val key: String, val uploadId: String, val initiatedMs: Long)` |
@@ -1588,6 +1654,7 @@ designed from facts. It is not that design.
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/S3Client.kt` | `S3Client` | class | `class S3Client(...)` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/S3Client.kt` | `S3Client()` | constructor | `S3Client(private val gateway: BucketDoor, val prefix: String, private val stop: () -> Boolean = { false }, private val sleep: (Long) -> Unit = { Thread.sleep...` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/S3Client.kt` | `S3Client.prefix` | val | `String` |
+| `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/S3Client.kt` | `S3Client.clock` | val | `BucketClock` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/S3Client.kt` | `S3Client.halt` | fun | `fun halt(on: Boolean)` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/S3Client.kt` | `S3Client.cancel` | fun | `fun cancel()` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/S3Client.kt` | `S3Client.failedInARow` | val | `Int` |
@@ -1607,7 +1674,9 @@ designed from facts. It is not that design.
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/S3Client.kt` | `S3Client.etagsComparable` | var | `(inferred)` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/S3Client.kt` | `S3Client.firstBytes` | fun | `fun firstBytes(name: String, count: Int, total: Long? = null): ByteArray?` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/S3Client.kt` | `S3Client.getRanged` | fun | `fun getRanged(name: String, from: Long, toInclusive: Long): RangedAnswer` |
-| `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/S3Client.kt` | `S3Client.delete` | fun | `fun delete(name: String)` |
+| `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/S3Client.kt` | `S3Client.versions` | fun | `fun versions(name: String): Map<String, List<ObjectVersion>>?` |
+| `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/S3Client.kt` | `S3Client.erase` | fun | `fun erase(kind: ErasableKind, id: String, versionId: String?): Boolean` |
+| `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/S3Client.kt` | `S3Client.copyBack` | fun | `fun copyBack(id: String, versionId: String)` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/S3Client.kt` | `S3Client.createUpload` | fun | `fun createUpload(name: String, meta: Map<String, String>): String` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/S3Client.kt` | `S3Client.uploadPart` | fun | `fun uploadPart(name: String, uploadId: String, number: Int, bytes: ByteArray, len: Int, sha256: String): String` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/S3Client.kt` | `S3Client.complete` | fun | `fun complete(name: String, uploadId: String, parts: List<Pair<Int, String>>)` |

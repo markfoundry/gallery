@@ -45,7 +45,7 @@ class BucketGateway(
     @Throws(NetError::class)
     override fun send(call: BucketCall): HttpResponse {
         if (!consent.allows(policy.host, policy.bucket)) throw NetError.ConsentRequired(CONSENT_ID)
-        for (name in call.headers.keys) if (!allowed(name)) throw NetError.BadRequestHeader(name)
+        for ((name, value) in call.headers) if (!allowed(name) && !copiesInside(name, value)) throw NetError.BadRequestHeader(name)
         val path = "/" + policy.bucket + (call.key?.let { "/$it" } ?: "")
         val query = SigV4.canonicalQuery(call.query)
         val url = "${policy.scheme}://${policy.hostHeader}${SigV4.encodePath(path)}" + if (query.isEmpty()) "" else "?$query"
@@ -66,6 +66,12 @@ class BucketGateway(
         }
         return response
     }
+
+    /**
+     * A copy of an object is allowed only **from this very bucket** (a put back of an item whose name was only hidden copies its own older version back):
+     * the source is `/<bucket>/<key>`, so nothing of another bucket can be asked for with this key.
+     */
+    private fun copiesInside(name: String, value: String): Boolean = name.lowercase() == "x-amz-copy-source" && value.startsWith("/" + policy.bucket + "/")
 
     companion object {
         const val USER_AGENT = "Photos-cloud-backup"

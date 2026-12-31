@@ -22,9 +22,59 @@ class S3Error(val status: Int, val code: String?, val detail: String = "", val s
     val retryable: Boolean get() = status == 408 || status == 429 || status in 500..599 && status != 501 && status != 505
 }
 
-/** One object in a listing. */
+/** One object in a listing. [modifiedMs]: the provider's last-modified time, null when the listing gave none that can be read. */
 @SealedBucketInternal
-class S3Object(val key: String, val size: Long)
+class S3Object(val key: String, val size: Long, val modifiedMs: Long? = null)
+
+/**
+ * The bucket's own time (spec/CLOUD_DELETE.md section 2.1): the `Date` of the latest answer from it, plus the time since on [elapsedMs], a clock that
+ * must keep counting while the device sleeps (on Android `SystemClock.elapsedRealtime`). Null until an answer gave a `Date` that can be read: what needs
+ * this clock (a tombstone, a put back, a marker's raise time, the purge) waits, and never takes the phone's in its place.
+ */
+@SealedBucketInternal
+class BucketClock(private val elapsedMs: () -> Long = { System.nanoTime() / 1_000_000 }) {
+    private class Seen(val dateMs: Long, val atElapsed: Long)
+
+    @Volatile private var seen: Seen? = null
+
+    fun saw(dateMs: Long) {
+        seen = Seen(dateMs, elapsedMs())
+    }
+
+    fun nowMs(): Long? = seen?.let { it.dateMs + (elapsedMs() - it.atElapsed).coerceAtLeast(0) }
+
+    companion object {
+        private val MONTHS = listOf("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
+        private val FIXDATE = Regex("""[A-Za-z]{3}, (\d{2}) ([A-Za-z]{3}) (\d{4}) (\d{2}):(\d{2}):(\d{2}) GMT""")
+        private val RFC850 = Regex("""[A-Za-z]{6,9}, (\d{2})-([A-Za-z]{3})-(\d{2}) (\d{2}):(\d{2}):(\d{2}) GMT""")
+        private val ASCTIME = Regex("""[A-Za-z]{3} ([A-Za-z]{3}) ([ \d]\d) (\d{2}):(\d{2}):(\d{2}) (\d{4})""")
+
+        private fun at(year: Int, month: String, day: Int, h: Int, m: Int, s: Int): Long? {
+            val mon = MONTHS.indexOf(month) + 1
+            if (mon == 0) return null
+            return try {
+                java.time.LocalDateTime.of(year, mon, day, h, m, s).toInstant(java.time.ZoneOffset.UTC).toEpochMilli()
+            } catch (_: java.time.DateTimeException) {
+                null
+            }
+        }
+
+        /** An HTTP-date (RFC 9110 section 5.6.7: the IMF-fixdate form, and the obsolete RFC 850 and asctime forms) in milliseconds, or null. */
+        fun httpDate(text: String): Long? {
+            val t = text.trim()
+            FIXDATE.matchEntire(t)?.destructured?.let { (d, mon, y, h, m, s) -> return at(y.toInt(), mon, d.toInt(), h.toInt(), m.toInt(), s.toInt()) }
+            RFC850.matchEntire(t)?.destructured?.let { (d, mon, yy, h, m, s) ->
+                // Two digits: the year of the last hundred that is not more than fifty ahead of now (RFC 9110).
+                val now = java.time.Year.now(java.time.ZoneOffset.UTC).value
+                var year = now - now % 100 + yy.toInt()
+                if (year > now + 50) year -= 100
+                return at(year, mon, d.toInt(), h.toInt(), m.toInt(), s.toInt())
+            }
+            ASCTIME.matchEntire(t)?.destructured?.let { (mon, d, h, m, s, y) -> return at(y.toInt(), mon, d.trim().toInt(), h.toInt(), m.toInt(), s.toInt()) }
+            return null
+        }
+    }
+}
 
 /** What a HEAD said: the length, the keyed tag when the provider kept our metadata, and the provider's `ETag` as it came (null: none). */
 @SealedBucketInternal
@@ -36,6 +86,8 @@ class S3Head(
     val storageClass: String? = null,
     /** `x-amz-archive-status` or `x-amz-restore` as it came: the object is, or was, in an archive tier that a read cannot reach at once. */
     val archive: String? = null,
+    /** `Last-Modified` as the provider gave it (whole seconds), null when it gave none that can be read. */
+    val modifiedMs: Long? = null,
 ) {
     /** In the standard class, or of a provider that names none: a read of it is answered now. Any class named otherwise, or an archive state, is not. */
     val standard: Boolean get() = (storageClass == null || storageClass.trim().equals("STANDARD", ignoreCase = true)) && archive == null
@@ -61,6 +113,8 @@ class S3Client(
     private val maxTries: Int = 5,
     private val now: () -> Long = System::currentTimeMillis,
     private val log: CoreLog = CoreLog.None,
+    /** Told the `Date` of every answer, an error's too. */
+    val clock: BucketClock = BucketClock(),
 ) {
     /** When each name was last written by a plain PUT (a few are kept: a thumbnail's PUT sits between two PUTs of one object). Guarded by itself. */
     private val putAt = LinkedHashMap<String, Long>()
@@ -112,6 +166,7 @@ class S3Client(
             if (plainPut && !urgent) synchronized(putAt) { putAt[call.key ?: ""] }?.let { pause(it + MIN_REPUT_MS - now()) }
             try {
                 val r = gateway.send(call)
+                r.header("Date")?.let(BucketClock::httpDate)?.let(clock::saw)
                 if (plainPut) {
                     val at = now()
                     synchronized(putAt) {
@@ -193,11 +248,7 @@ class S3Client(
         return S3Error(r.code, tag(text, "Code") ?: tag(text, "code"), tag(text, "Message").orEmpty(), r.header("Date")?.let(::dateMs))
     }
 
-    private fun dateMs(text: String): Long? = try {
-        java.time.ZonedDateTime.parse(text.trim(), java.time.format.DateTimeFormatter.RFC_1123_DATE_TIME).toInstant().toEpochMilli()
-    } catch (_: DateTimeParseException) {
-        null
-    }
+    private fun dateMs(text: String): Long? = BucketClock.httpDate(text)
 
     /**
      * `error=Unreachable cause=SocketTimeoutException`: what broke and the class of what caused it, never its text (that can name the host). The first is
@@ -263,7 +314,7 @@ class S3Client(
         exec(BucketCall("GET", null, query), verify = { r -> xml = r.body?.let { text(it) } ?: "" }).use {
             val objects = Regex("<Contents>(.*?)</Contents>", RegexOption.DOT_MATCHES_ALL).findAll(xml).mapNotNull { m ->
                 val k = tag(m.groupValues[1], "Key") ?: return@mapNotNull null
-                S3Object(unescape(k).removePrefix(prefix), tag(m.groupValues[1], "Size")?.toLongOrNull() ?: 0L)
+                S3Object(unescape(k).removePrefix(prefix), tag(m.groupValues[1], "Size")?.toLongOrNull() ?: 0L, instantMs(tag(m.groupValues[1], "LastModified")))
             }.toList()
             val truncated = tag(xml, "IsTruncated") == "true"
             val next = if (truncated) tag(xml, "NextContinuationToken")?.let(::unescape) else null
@@ -321,6 +372,7 @@ class S3Client(
             return S3Head(
                 r.header("Content-Length")?.toLongOrNull() ?: -1L, r.header(TAG_HEADER), r.header("ETag"),
                 r.header("x-amz-storage-class"), r.header("x-amz-archive-status") ?: r.header("x-amz-restore"),
+                r.header("Last-Modified")?.let(BucketClock::httpDate),
             )
         }
     }
@@ -467,8 +519,73 @@ class S3Client(
         }
     }
 
-    fun delete(name: String) {
-        exec(BucketCall("DELETE", key(name)), accept404 = true).close()
+    // ---------------------------------------------------------------------------------------- versions, and the one erase
+
+    /**
+     * Every version (data versions and delete markers) of the objects whose name begins with [name], by name, each list in the order the provider gave it;
+     * **null when the provider keeps no versions** (it answers that the listing is not implemented). `ListObjectVersions`, page by page.
+     */
+    fun versions(name: String): Map<String, List<ObjectVersion>>? {
+        val out = LinkedHashMap<String, MutableList<ObjectVersion>>()
+        var keyMarker: String? = null
+        var idMarker: String? = null
+        var pages = 0
+        do {
+            val query = arrayListOf("versions" to "", "prefix" to key(name))
+            keyMarker?.let { query += "key-marker" to it }
+            idMarker?.let { query += "version-id-marker" to it }
+            var xml = ""
+            try {
+                exec(BucketCall("GET", null, query), verify = { r -> xml = r.body?.let { text(it) } ?: "" }).close()
+            } catch (e: S3Error) {
+                if (e.status == 501 || e.code == "NotImplemented") return null
+                throw e
+            }
+            for (m in Regex("<(Version|DeleteMarker)>(.*?)</\\1>", RegexOption.DOT_MATCHES_ALL).findAll(xml)) {
+                val body = m.groupValues[2]
+                val k = tag(body, "Key") ?: continue
+                // A version whose time cannot be read is taken as written now: nothing of its id is erased.
+                val at = instantMs(tag(body, "LastModified")) ?: Long.MAX_VALUE
+                out.getOrPut(unescape(k).removePrefix(prefix)) { ArrayList() } += ObjectVersion(tag(body, "VersionId")?.let(::unescape), at, m.groupValues[1] == "DeleteMarker", tag(body, "IsLatest") == "true")
+            }
+            val truncated = tag(xml, "IsTruncated") == "true"
+            keyMarker = if (truncated) tag(xml, "NextKeyMarker")?.let(::unescape) else null
+            idMarker = if (truncated) tag(xml, "NextVersionIdMarker")?.let(::unescape) else null
+            // A listing that says more follows and names no place to go on from was not read to its end: nothing can be decided from it.
+            if (truncated && keyMarker == null) throw IOException("the version listing ended before its end")
+            if (++pages > MAX_VERSION_PAGES) throw IOException("the version listing does not end")
+        } while (keyMarker != null)
+        return out
+    }
+
+    /**
+     * **The only request that takes an object out of a bucket**, and the only caller of it is the purge ([BucketPurge]). The name is made here from a kind and
+     * an id ([Purge.name]): `o/<64 hex>` or `t/<64 hex>` under the prefix, so the key object, `repo.json`, the index and the share files cannot be named.
+     * [versionId]: that version alone; null: the name (final on a bucket without versions, a hide on one that keeps them). A `404` is done. False: the key
+     * may not (`403`): nothing changed.
+     */
+    fun erase(kind: ErasableKind, id: String, versionId: String?): Boolean {
+        val query = if (versionId == null) emptyList() else listOf("versionId" to versionId)
+        return try {
+            exec(BucketCall("DELETE", key(Purge.name(kind, id)), query), accept404 = true).close()
+            true
+        } catch (e: S3Error) {
+            if (e.status == 403) false else throw e
+        }
+    }
+
+    /** Copies the data version [versionId] of an original back to its name (a put back of an item a purge had only hidden): `CopyObject` inside the bucket. */
+    fun copyBack(id: String, versionId: String) {
+        val name = key(Purge.name(ErasableKind.ORIGINAL, id))
+        val source = SigV4.encodePath("/" + gateway.bucket + "/" + name) + "?versionId=" + SigV4.encodeQueryPart(versionId)
+        exec(BucketCall("PUT", name, headers = mapOf("x-amz-copy-source" to source))).close()
+    }
+
+    /** An ISO instant of a listing (`2026-01-02T03:04:05.000Z`) in milliseconds, or null. */
+    private fun instantMs(text: String?): Long? = try {
+        text?.trim()?.let { Instant.parse(it).toEpochMilli() }
+    } catch (_: DateTimeParseException) {
+        null
     }
 
     // ---------------------------------------------------------------------------------------------------------- multipart
@@ -546,6 +663,7 @@ class S3Client(
         private const val MIN_REPUT_MS = 1000L
         private const val SLICE_BYTES = 64 * 1024
         private const val MAX_XML = 8 * 1024 * 1024
+        private const val MAX_VERSION_PAGES = 100_000
         private const val MAX_OBJECT = 64 * 1024 * 1024
 
         /** Disputed writes remembered at once: more than the uploads that run at once. */
