@@ -58,8 +58,9 @@ class FreeUpWorker(context: Context, params: WorkerParameters) : CoroutineWorker
         // A Quick check that read a copy back and found it wrong dropped to the full read-back and kept the choices so: this work
         // going on after a pause stays full, and its end says so.
         val kept = service.store.options()
-        val options = FreeUpRules.checkOptions(kept, asked)
-        var quickDropped = FreeUpRules.dropped(kept, asked)
+        val stopped = service.store.quickStopped()
+        val options = FreeUpRules.checkOptions(kept, asked, stopped)
+        var quickDropped = FreeUpRules.dropped(kept, asked, stopped)
         when (val refusal = service.refusalNow()) {
             null -> Unit
             // The check starts after the backup.
@@ -122,8 +123,7 @@ class FreeUpWorker(context: Context, params: WorkerParameters) : CoroutineWorker
         val quick = if (options.method == CheckMethod.QUICK && copies is HashedLook) {
             QuickCheck(copies, dropped = {
                 quickDropped = true
-                // Only while the kept choices are still this check's: a later start's choices are never written over.
-                if (service.store.options() == options && !service.store.saveOptions(options.copy(method = CheckMethod.FULL))) Log.w(TAG, "doWork: the choices could not be kept after the Quick check stopped")
+                if (!FreeUpRules.keepFull(service.store)) Log.w(TAG, "doWork: the choices could not be kept after the Quick check stopped, so none are believed")
             })
         } else {
             null

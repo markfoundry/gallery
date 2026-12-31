@@ -127,10 +127,11 @@ class FreeUpStore(val dir: File) {
      * starts no check whose choices are not the ones kept ([FreeUpRules.choicesEnd]), so the old choices only meet old records.
      */
     @Synchronized
-    fun saveOptions(options: FreeUpOptions): Boolean {
+    fun saveOptions(options: FreeUpOptions, quickStopped: Boolean = false): Boolean {
         val saving = File(dir, OPTIONS_SAVING)
+        val json = encodeOptions(options).apply { if (quickStopped) put(QUICK_STOPPED, true) }
         val ok = (dir.mkdirs() || dir.isDirectory) && (saving.exists() || runCatching { saving.createNewFile() }.getOrDefault(false)) &&
-            DurableJson.write(File(dir, OPTIONS), encodeOptions(options).toString()) && saving.delete()
+            DurableJson.write(File(dir, OPTIONS), json.toString()) && saving.delete()
         // Not saved: none are believed in this process either (the marker may not have been made).
         optionsLost = !ok
         return ok
@@ -144,6 +145,16 @@ class FreeUpStore(val dir: File) {
      * the defaults: they can offer more than the last check chose (every folder, an age under the one chosen), and the move must offer
      * no more than that.
      */
+    /**
+     * The kept choices were written by a Quick check that stopped itself (its read-back of a copy failed), not by a start: the next
+     * start's save takes the mark away. False when no choices can be read.
+     */
+    @Synchronized
+    fun quickStopped(): Boolean {
+        if (optionsLost || File(dir, OPTIONS_SAVING).exists()) return false
+        return DurableJson.load(File(dir, OPTIONS), DurableJson::isObject).text?.let { runCatching { JSONObject(it).optBoolean(QUICK_STOPPED, false) }.getOrDefault(false) } ?: false
+    }
+
     @Synchronized
     fun options(): FreeUpOptions? {
         if (optionsLost || File(dir, OPTIONS_SAVING).exists()) return null
@@ -207,6 +218,9 @@ class FreeUpStore(val dir: File) {
         /** There while new choices are being saved, and left after a save that failed: no choices are believed then. */
         const val OPTIONS_SAVING = "options.saving"
         const val AWAY = "away.json"
+
+        /** In `options.json`, beside the choices: they were put back to the full read-back by a Quick check that stopped itself. */
+        const val QUICK_STOPPED = "quickStopped"
         const val VERSION = 1
 
         fun encodeOptions(o: FreeUpOptions): JSONObject = JSONObject().put("age", o.ageDays).put("kinds", o.kinds.name)

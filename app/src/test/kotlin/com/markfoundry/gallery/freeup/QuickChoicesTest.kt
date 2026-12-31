@@ -86,20 +86,58 @@ class QuickChoicesTest {
     @Test
     fun aQuickCheckThatDroppedToFullStaysFullForTheWorkThatGoesOn() {
         val full = quick.copy(method = CheckMethod.FULL)
-        // The kept choices are the work's own with the full read-back: it dropped, and goes on full.
-        assertTrue(FreeUpRules.dropped(full, quick))
-        assertEquals(full, FreeUpRules.checkOptions(full, quick))
-        assertNull(FreeUpRules.choicesEnd(full, FreeUpRules.checkOptions(full, quick)))
+        // The kept choices are the work's own with the full read-back, marked as a stop: it dropped, and goes on full.
+        assertTrue(FreeUpRules.dropped(full, quick, stopped = true))
+        assertEquals(full, FreeUpRules.checkOptions(full, quick, stopped = true))
+        assertNull(FreeUpRules.choicesEnd(full, FreeUpRules.checkOptions(full, quick, stopped = true)))
+        // The same pair with no mark is a save of the Quick choices that failed: not a stop, never said as one, and the check ends at its start.
+        assertFalse(FreeUpRules.dropped(full, quick, stopped = false))
+        assertEquals(CheckEnd.STOPPED, FreeUpRules.choicesEnd(full, FreeUpRules.checkOptions(full, quick, stopped = false)))
         // Its own choices kept: as asked. Other choices, or none: not a drop (the check then ends at its start, as before).
-        assertFalse(FreeUpRules.dropped(quick, quick))
-        assertEquals(quick, FreeUpRules.checkOptions(quick, quick))
-        assertFalse(FreeUpRules.dropped(full.copy(ageDays = 30), quick))
-        assertEquals(CheckEnd.STOPPED, FreeUpRules.choicesEnd(full.copy(ageDays = 30), FreeUpRules.checkOptions(full.copy(ageDays = 30), quick)))
-        assertFalse(FreeUpRules.dropped(null, quick))
-        assertEquals(CheckEnd.NO_ROOM, FreeUpRules.choicesEnd(null, FreeUpRules.checkOptions(null, quick)))
+        assertFalse(FreeUpRules.dropped(quick, quick, stopped = true))
+        assertEquals(quick, FreeUpRules.checkOptions(quick, quick, stopped = true))
+        assertFalse(FreeUpRules.dropped(full.copy(ageDays = 30), quick, stopped = true))
+        assertEquals(CheckEnd.STOPPED, FreeUpRules.choicesEnd(full.copy(ageDays = 30), FreeUpRules.checkOptions(full.copy(ageDays = 30), quick, stopped = true)))
+        assertFalse(FreeUpRules.dropped(null, quick, stopped = true))
+        assertEquals(CheckEnd.NO_ROOM, FreeUpRules.choicesEnd(null, FreeUpRules.checkOptions(null, quick, stopped = true)))
         // A full check never turns into a Quick one.
-        assertFalse(FreeUpRules.dropped(quick, full))
-        assertEquals(full, FreeUpRules.checkOptions(quick, full))
+        assertFalse(FreeUpRules.dropped(quick, full, stopped = true))
+        assertEquals(full, FreeUpRules.checkOptions(quick, full, stopped = true))
+    }
+
+    @Test
+    fun aStopKeepsTheFullChoicesWithItsMarkAndTheNextStartsSaveTakesTheMarkAway() {
+        val store = storeIn(tmp.root)
+        assertFalse(store.quickStopped())
+        assertTrue(store.saveOptions(quick))
+        assertFalse(store.quickStopped())
+        assertTrue(FreeUpRules.keepFull(store))
+        // After a restart too: Full, marked, and every other choice as it was.
+        val again = storeIn(tmp.root)
+        assertEquals(quick.copy(method = CheckMethod.FULL), again.options())
+        assertTrue(again.quickStopped())
+        assertTrue(again.saveOptions(quick))
+        assertFalse(storeIn(tmp.root).quickStopped())
+        // A later start's choices are made Full too, whatever they are; none kept stays none.
+        assertTrue(again.saveOptions(quick.copy(ageDays = 7)))
+        assertTrue(FreeUpRules.keepFull(again))
+        assertEquals(quick.copy(ageDays = 7, method = CheckMethod.FULL), again.options())
+        assertTrue(FreeUpRules.keepFull(storeIn(tmp.newFolder())))
+    }
+
+    @Test
+    fun choicesThatCannotBeKeptAtAStopAreNotBelievedAtAll() {
+        val store = storeIn(tmp.root)
+        assertTrue(store.saveOptions(quick))
+        // The folder can no longer be written: the save fails, and from then on this process believes no choices (nothing moves).
+        assertTrue(store.dir.setWritable(false))
+        try {
+            assertFalse(FreeUpRules.keepFull(store))
+            assertNull(store.options())
+            assertFalse(store.quickStopped())
+        } finally {
+            store.dir.setWritable(true)
+        }
     }
 
     @Test

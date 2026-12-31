@@ -97,7 +97,7 @@ class FreeUpChecker(
     private class End(val end: CheckEnd) : Exception(null, null, false, false)
 
     /** One item's file as read on the phone now: its row before and after the read, and the hash and length of its bytes. */
-    private class Local(val c: FreeUpCandidate, val checking: FreeUpRecord, val seen: FreeUpRecord, val row: LocalRow, val print: Fingerprint)
+    private class Local(val c: FreeUpCandidate, val checking: FreeUpRecord, val seen: FreeUpRecord, val row: LocalRow, val print: Fingerprint, val refused: Boolean = false)
 
     /** An item settled by the phone's side alone ([record] null: it left the library). */
     private class Settled(val record: FreeUpRecord?)
@@ -176,12 +176,18 @@ class FreeUpChecker(
                         continue
                     }
                     val checking = recordOf(c, dest)
-                    put(checking)
-                    current = checking
-                    val paced = when (val l = localOf(c, checking, dest)) {
-                        is Settled -> settle(checking, l.record, c.item.sizeBytes)
+                    // A copy a read-back found wrong or could not vouch for is never taken on the cloud's word: its record stays as
+                    // it is (not written over by this step, so a kill here keeps it) until a full read-back settles it.
+                    val refused = dest.isBucket && FreeUpRules.copyRefused(store.get(dest.target, c.item.id))
+                    if (!refused) {
+                        put(checking)
+                        current = checking
+                    }
+                    val paced = when (val l = localOf(c, checking, dest, refused)) {
+                        // The phone's side alone settled it: a refused copy's record is not written over by that (it left the library: gone).
+                        is Settled -> settle(checking, if (refused && l.record != null) store.get(dest.target, c.item.id) else l.record, c.item.sizeBytes)
                         is Local -> {
-                            val proof = if (quickNow) proofOf(l) else null
+                            val proof = if (quickNow && !refused) proofOf(l) else null
                             if (proof == null) {
                                 readBack(l)
                             } else {
@@ -247,12 +253,15 @@ class FreeUpChecker(
                 leave(l)
                 return false
             }
-            return settle(l.checking, full(l, dest, stopNow), l.c.item.sizeBytes)
+            val back = full(l, dest, stopNow)
+            // A refused copy stays refused until a read-back matches: a reason of the phone's side (the photo changed meanwhile) does not clear it.
+            val kept = if (l.refused && back.state == FreeUpState.NO_MATCH && !FreeUpRules.copyRefused(back)) store.get(dest.target, l.c.item.id) ?: back else back
+            return settle(l.checking, kept, l.c.item.sizeBytes)
         }
 
         private fun leave(l: Local) {
             try {
-                store.remove(listOf(l.checking.storeKey))
+                if (!l.refused) store.remove(listOf(l.checking.storeKey))
             } catch (e: FreeUpStoreFull) {
                 throw End(CheckEnd.NO_ROOM)
             }
@@ -296,8 +305,7 @@ class FreeUpChecker(
                     quickDone += l.c
                 }
             } else {
-                drop()
-                settleWaiting(canary) { if (back == null) leave(canary) else settle(canary.checking, back, canary.c.item.sizeBytes) }
+                drop(canary, back)
                 for (l in passed) if (l !== canary) settleWaiting(l) { readBack(l) }
             }
         }
@@ -315,18 +323,20 @@ class FreeUpChecker(
         }
 
         /**
-         * The Quick check stops for this run and for the choices: a copy read back was not the phone's file, or could not be read,
-         * so the cloud's word is not taken for any item. Every Quick-checked record of this destination that no Trash request went
-         * out for is dropped (a candidate again), and those this run filed are read back by it.
+         * The Quick check stops for this run and for the choices: the copy of [canary] read back was not the phone's file, or could
+         * not be read ([back] null: no read could start), so the cloud's word is not taken for any item. In an order that fails
+         * safe when a write fails part way (a full phone): first the kept choices go back to the full read-back
+         * ([QuickCheck.dropped]: choices that cannot be kept are unreadable, and then nothing moves); then the read-back's own
+         * answer is filed; then every Quick-checked record of this destination that is not in Trash yet loses its level
+         * ([ReadLevel.NONE], never a check: one whose Trash request went out too, its request times kept for a late Allow), so
+         * none of them moves again without a new check. Those this run filed are read back by it.
          */
-        private fun drop() {
+        private fun drop(canary: Local, back: FreeUpRecord?) {
             quickNow = false
             quickDropped = true
-            try {
-                store.remove(store.of(dest.target).filter { it.state == FreeUpState.VERIFIED && it.readLevel == ReadLevel.QUICK && !it.askedOnce }.map { it.storeKey })
-            } catch (e: FreeUpStoreFull) {
-                throw End(CheckEnd.NO_ROOM)
-            }
+            quick!!.dropped()
+            settleWaiting(canary) { if (back == null) leave(canary) else settle(canary.checking, back, canary.c.item.sizeBytes) }
+            put(store.of(dest.target).filter { it.readLevel == ReadLevel.QUICK && it.state in unsettled }.map { it.copy(readLevel = ReadLevel.NONE) })
             for (c in quickDone) {
                 verified--
                 looked--
@@ -335,9 +345,17 @@ class FreeUpChecker(
             quickVerified = 0
             queue.addAll(quickDone)
             quickDone.clear()
-            quick!!.dropped()
+        }
+
+        private fun put(records: List<FreeUpRecord>) = try {
+            store.put(records)
+        } catch (e: FreeUpStoreFull) {
+            throw End(CheckEnd.NO_ROOM)
         }
     }
+
+    /** A Quick-checked record in these states can still go to Trash on its stamp: a stop of the Quick check takes the stamp away. */
+    private val unsettled = setOf(FreeUpState.VERIFIED, FreeUpState.MOVING)
 
     private fun recordOf(c: FreeUpCandidate, dest: FreeUpDestination) = FreeUpRecord(
         target = dest.target, stamp = dest.stamp, mediaId = c.item.id, key = c.source.key, name = c.item.name, folder = c.item.relativePath,
@@ -349,7 +367,7 @@ class FreeUpChecker(
     private fun noMatch(r: FreeUpRecord, why: FreeUpWhy) = r.copy(state = FreeUpState.NO_MATCH, why = why, sha256 = "", verifiedAt = 0, copyTag = "")
 
     /** The phone's side of one item: its file read whole and bracketed, and the rules that need no copy. [Settled] when they decide; throws [End] to end the check. */
-    private fun localOf(c: FreeUpCandidate, checking: FreeUpRecord, dest: FreeUpDestination): Any {
+    private fun localOf(c: FreeUpCandidate, checking: FreeUpRecord, dest: FreeUpDestination, refused: Boolean = false): Any {
         val read = try {
             BracketedRead.read(local, checking.ref, trashed = false)
         } catch (e: LocationAccessLost) {
@@ -366,7 +384,7 @@ class FreeUpChecker(
         if (!dest.isBucket && FreeUpRules.sameVolume(row.volume, dest.volumeId)) return Settled(noMatch(seen, FreeUpWhy.SAME_VOLUME))
         // The ledger row describes the photo as it is now, or the copy is of something else.
         if (row.sizeBytes != c.record.sizeBytes || row.modifiedSec * 1000 != c.record.modifiedMs) return Settled(noMatch(seen, FreeUpWhy.NOT_BACKED_UP_AS_NOW))
-        return Local(c, checking, seen, row, print)
+        return Local(c, checking, seen, row, print, refused)
     }
 
     /** The full read-back of one item whose file was read ([l]): its settled record; throws [End] to end the check. */
