@@ -63,6 +63,23 @@ class CloudIndexTest {
     }
 
     @Test
+    fun aJournalWhoseReadingDidNotGetToItsEndIsReadAgainAtEveryQuestion() {
+        rig.index().apply { for (n in 1..3) add(entry(n)) }
+        // The file is read, and the key to open its records cannot be made (keys that were wiped): the reading ends before any record.
+        val keys = CloudKeys(rig.keys.master())
+        val index = CloudIndex(rig.s3(), keys, rig.journal, CloudState(null))
+        keys.wipe()
+        for (ask in 1..3) {
+            try {
+                val n = index.pendingCount()
+                fail("ask $ask: a journal that was not gone through answered $n entries waiting")
+            } catch (_: IllegalStateException) {
+            }
+        }
+        assertEquals("and nothing of it was lost", 3, rig.index().pendingCount())
+    }
+
+    @Test
     fun aRecordCutShortByAKillIsIgnoredAndTheRestAreKept() {
         val index = rig.index()
         for (n in 1..3) index.add(entry(n))
