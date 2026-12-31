@@ -148,7 +148,11 @@ object SelectedBackups {
     /** Where the request [requestId] stands, at every change; null once it is not known (forgotten, or long finished). */
     fun progress(context: Context, requestId: String): Flow<SelectedProgress?> = store(context).set.map { it.progress(requestId) }
 
-    /** Returns when no file of [requestId] waits to be copied: each is done, failed, or uploaded and not listed (null: the request is not known). It waits as long as the run does. */
+    /**
+     * Returns when no file of [requestId] waits to be copied and the run that sent its files has asked the index: each is done, failed, or
+     * uploaded and not confirmed as listed (null: the request is not known). It has no time limit: it waits as long as the run does, and for
+     * ever for a request that was stopped or whose work does not run. The caller bounds its own wait.
+     */
     suspend fun await(context: Context, requestId: String): SelectedProgress? = progress(context, requestId).first { it == null || it.finished }
 
     /** Retry: the failed files of the destination chosen now wait again, and their work is queued. Blocking. */

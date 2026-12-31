@@ -95,7 +95,8 @@ class SelectedRun private constructor(private val store: SelectedStore, private 
         if (store.set.value.rowsOf(target).none { it.uploaded }) return
         val waiting = if (vouchedFor()) store.set.value.rowsOf(target).count { it.uploaded } else -1
         if (waiting == 0) return
-        // Until here the sent files counted as waiting: the answer of the index is what makes them done or "not listed".
+        // Until here the sent files counted as waiting: the answer of the index is what makes them done or "not listed". When the ledger cannot
+        // vouch for them (it could not be read), the index is not asked and they are "not listed" too: never done, and never left waiting for ever.
         if (waiting > 0 && listed()) {
             store.listed(target)
         } else {

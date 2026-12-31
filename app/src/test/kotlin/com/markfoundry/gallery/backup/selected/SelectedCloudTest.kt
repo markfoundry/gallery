@@ -13,12 +13,14 @@ import com.markfoundry.sealedbucket.backup.BackupEngine
 import com.markfoundry.sealedbucket.backup.BackupLedger
 import com.markfoundry.sealedbucket.backup.BackupProgress
 import com.markfoundry.sealedbucket.backup.BackupResult
+import com.markfoundry.sealedbucket.backup.LedgerFull
 import com.markfoundry.sealedbucket.backup.MemoryLedger
 import com.markfoundry.sealedbucket.backup.MemoryPhone
 import com.markfoundry.sealedbucket.backup.SourceReader
 import com.markfoundry.sealedbucket.backup.cloud.CloudRig
 import com.markfoundry.sealedbucket.backup.cloud.library.Link
 import com.markfoundry.sealedbucket.domain.BackupArrangement
+import com.markfoundry.sealedbucket.domain.BackupRecord
 import com.markfoundry.sealedbucket.domain.BackupSource
 import com.markfoundry.sealedbucket.net.FakeS3Server.Fault
 import java.io.File
@@ -287,6 +289,66 @@ class SelectedCloudTest {
         assertTrue(p.finished)
         assertFalse(p.flushFailed)
         for (id in 1L..2L) assertTrue(p.outcomeOf(id) is SelectedOutcome.Done)
+    }
+
+    @Test
+    fun whenTheBackupsListCannotBeReadAtTheEndTheSentFilesAreNotListedAndTheIndexIsNotAsked() {
+        accept("r1", ask(listOf(1L, 2L)) as AskPlan.Go)
+        var full = false
+        val failing = object : BackupLedger by ledger {
+            override fun records(target: String) = if (full) throw LedgerFull() else ledger.records(target)
+        }
+        val picked = SelectedRun.of(store, rig.targetId, mobileDataOnly = false, bucket = true)
+        val target = rig.target()
+        val r = BackupEngine(target, picked.ledger(failing), reader, BackupArrangement.BY_DATE, ZoneId.of("UTC")) { clock++ }.run(picked.sources(library, null, ledger), BackupControl())
+        assertEquals(2, r.copied)
+        full = true
+        var asks = 0
+        picked.ended(r, target::isThere, listed = { asks++; true })
+        assertEquals("a copy that cannot be vouched for is not put to the index", 0, asks)
+        val p = store.set.value.progress("r1")!!
+        assertTrue("the request is not left waiting for ever", p.finished)
+        assertTrue(p.flushFailed)
+        for (id in 1L..2L) assertEquals(SelectedOutcome.NotListed, p.outcomeOf(id))
+        // The next run, with the list readable again, sends nothing and makes them done.
+        full = false
+        assertEquals(0, run()!!.copied)
+        for (id in 1L..2L) assertTrue(store.set.value.progress("r1")!!.outcomeOf(id) is SelectedOutcome.Done)
+    }
+
+    /** Two files sent and not listed; then the ledger's row for file 1 is of another version (the same object name, recorded again since). */
+    private fun theRowOfFileOneChanged(change: (BackupRecord) -> BackupRecord) {
+        twoSentAndNotListed()
+        ledger.record(rig.targetId, change(ledger.records(rig.targetId).getValue(sourceOf(1).key)))
+        stoppedRun()
+        val p = store.set.value.progress("r1")!!
+        assertEquals(SelectedOutcome.Pending, p.outcomeOf(1))
+        assertTrue(p.outcomeOf(2) is SelectedOutcome.Done)
+    }
+
+    @Test
+    fun aFileMarkedAsSentWhoseLedgerRowNowHasAnotherSizeIsNotListedOnTheOldCopy() = theRowOfFileOneChanged { it.copy(sizeBytes = it.sizeBytes + 1) }
+
+    @Test
+    fun aFileMarkedAsSentWhoseLedgerRowNowHasAnotherModifiedTimeIsNotListedOnTheOldCopy() = theRowOfFileOneChanged { it.copy(modifiedMs = it.modifiedMs + 1_000) }
+
+    @Test
+    fun aFileWhoseKeyChangedBecauseItsTwinWentAwayIsDoneAfterOneRun() {
+        // At the tap two files share the folder and the name, so each has the key with its id.
+        val twin = library.first { it.id == 2L }.copy(id = 77, sizeBytes = 900)
+        phone.put(77, ByteArray(900) { (it * 3).toByte() })
+        library = library + twin
+        val keyAtTheTap = sourceOf(2).key
+        assertTrue(keyAtTheTap.endsWith("#2"))
+        accept("r1", ask(listOf(1L, 2L)) as AskPlan.Go)
+        // The twin is deleted before the run: the file has its plain key again.
+        library = library.filter { it.id != 77L }
+        assertFalse(keyAtTheTap == sourceOf(2).key)
+        assertEquals(2, run()!!.copied)
+        val p = store.set.value.progress("r1")!!
+        assertTrue(p.finished)
+        assertEquals(SelectedOutcome.Done(ledger.records(rig.targetId).getValue(sourceOf(2).key)), p.outcomeOf(2))
+        assertNull(run())
     }
 
     @Test

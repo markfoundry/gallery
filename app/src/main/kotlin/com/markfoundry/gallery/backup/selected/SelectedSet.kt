@@ -73,7 +73,7 @@ sealed interface SelectedOutcome {
      */
     data object NotInRequest : SelectedOutcome
 
-    /** In the bucket, the run that sent it has ended, and the bucket's index, asked then, does not list it: not listed, so not to be relied on (nothing of the phone's copy may be removed for it). */
+    /** In the bucket, the run that sent it has ended and could not confirm that the bucket's index lists it (the index said no, or the backup's list could not be read): not listed, so not to be relied on (nothing of the phone's copy may be removed for it). */
     data object NotListed : SelectedOutcome
     data class Failed(val why: SelectedFailure) : SelectedOutcome
 }
@@ -81,14 +81,17 @@ sealed interface SelectedOutcome {
 /**
  * Where one request stands. [finished]: no file of it waits to be copied or for the index to be asked; each is backed up, has failed, or is in
  * the bucket and the index, asked after the run, does not list it ([notListed]). A file that was sent to a bucket stays among [pendingIds] until
- * the run that sent it has ended and asked the index, so [finished] is never true in between. Only [SelectedOutcome.Done] means backed up: [flushFailed] says the run ended with files the bucket's index does not list.
+ * the run that sent it has ended and asked the index, so [finished] is never true in between. Only [SelectedOutcome.Done] means backed up: [flushFailed] says the run ended with files it could not confirm as listed.
  */
 data class SelectedProgress(val request: SelectedRequest, val pendingIds: Set<Long>, val failed: Map<Long, SelectedFailure>, val notListed: Set<Long> = emptySet()) {
     val pending: Int get() = pendingIds.size
     val done: Int get() = (request.total - pending - failed.size - notListed.size).coerceAtLeast(0)
     val finished: Boolean get() = pendingIds.isEmpty()
 
-    /** The bucket's index was not updated for some files of this request: they are uploaded and not done. */
+    /**
+     * Some files of this request are uploaded and the run that ended could not confirm that the bucket's index lists them (the index said no, or
+     * the backup's list could not be read to vouch for the copies): not done.
+     */
     val flushFailed: Boolean get() = notListed.isNotEmpty()
 
     /**
@@ -218,7 +221,7 @@ data class SelectedSet(
         return copy(rows = rows.map { if (it.item.mediaId in up && targetOf(it) == target) it.copy(uploaded = true, failure = null) else it }, unasked = unasked + target)
     }
 
-    /** The run that sent files to [target] has asked its index and the answer was "not all listed": the sent files are known to be not listed. */
+    /** The run that sent files to [target] has ended without a yes from its index (it said no, or it could not be asked): the sent files are not confirmed as listed. */
     fun asked(target: String): SelectedSet = if (target in unasked) copy(unasked = unasked - target) else this
 
     /** The bucket's index of [target] holds every file it was sent: the uploaded files are done. */
