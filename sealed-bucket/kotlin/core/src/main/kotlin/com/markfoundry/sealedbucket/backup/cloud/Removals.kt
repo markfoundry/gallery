@@ -422,8 +422,16 @@ class Removals(
         found.done += ref
     }
 
+    /**
+     * What the bucket says of [name]: 200, 404, or 0 for an answer that decides nothing. **One "not found" decides nothing by itself**: an erase and an
+     * empty thumbnail both follow from it, so it is believed only when a listing of the name does not show the object either.
+     */
     private fun status(name: String): Int = try {
-        if (s3.head(name) != null) 200 else 404
+        when {
+            s3.head(name) != null -> 200
+            s3.list(name).objects.any { it.key == name } -> 0
+            else -> 404
+        }
     } catch (e: InterruptedIOException) {
         throw e
     } catch (e: IOException) {

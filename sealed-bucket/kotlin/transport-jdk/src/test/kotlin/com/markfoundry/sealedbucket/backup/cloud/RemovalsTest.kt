@@ -662,6 +662,45 @@ class RemovalsTest {
         },
     )
 
+    @Test
+    fun oneWrongNotFoundNeverHidesAnItemOrEmptiesItsThumbnail() {
+        val w = World()
+        val ids = w.backup(1)
+        val (o, t) = listOf("o/${ids[0]}", "t/${ids[0]}")
+        val thumb = w.rig.objectBytes(t)
+        w.pass(HOUR)
+        w.delete(ids)
+        w.removals().request(ids, RemovalMode.PutBack, mapOf(ids[0] to w.winner(ids[0])))
+        fun notFoundOnce(name: String) = w.server.inject(1, FakeS3Server.Fault.Status(404, "NoSuchKey")) { it.method == "HEAD" && it.key == name }
+        // Before the put back: the original, then the thumbnail, each answered "not found" once while the listing still shows it.
+        for (name in listOf(o, t)) {
+            notFoundOnce(name)
+            val from = w.server.requests.size
+            val run = w.removals().run(purge = false)
+            assertEquals("$name: not taken for erased", 0, run.erasedBefore)
+            assertEquals("$name: it waits for a run that gets an answer", 1, run.waiting)
+            assertEquals("$name: nothing was written", emptyList<String>(), w.writes(from))
+        }
+        assertEquals(1, w.removals().run().putBack)
+        assertTrue(thumb.contentEquals(w.rig.objectBytes(t)))
+        assertTrue(w.view().of(ids[0]).entry!!.thumbnail)
+        // After it, at the second look: the same wrong answer hides nothing, and the look is made again by the next run.
+        for (name in listOf(o, t)) {
+            w.pass(HOUR)
+            notFoundOnce(name)
+            val from = w.server.requests.size
+            val run = w.removals().run()
+            assertEquals(name, 0, run.erasedBefore)
+            assertEquals("$name: no tombstone, no empty thumbnail", emptyList<String>(), w.writes(from))
+            assertFalse(name, w.view().of(ids[0]).deleted)
+        }
+        assertTrue(thumb.contentEquals(w.rig.objectBytes(t)))
+        assertEquals(setOf<String>(), w.removedPlaces())
+        w.pass(100 * DAY)
+        w.removals().run()
+        assertTrue(w.both(ids[0]))
+    }
+
     // ------------------------------------------------------------------------------------------------ erase now
 
     @Test
