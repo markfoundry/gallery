@@ -277,4 +277,23 @@ class MobileDataTest {
         assertTrue("no day at all changes nothing", MobileData.settled(s, 0) === s)
         assertEquals(98L, MobileData.settled(s, 98).mobileDay)
     }
+
+    @Test
+    fun theCloudsListReadOnMobileDataComesOutOfTheDaysLimitAndOnWifiDoesNot() {
+        val counted = ArrayList<Long>()
+        var wifi = false
+        val meter = MobileMeter(onWifi = { wifi }, add = { counted += it }, clock = { 0L }, everyMs = 1_000, everyBytes = 1_000_000)
+        meter.read(70_000_000)
+        assertEquals("written at once, before a file is sent", listOf(70_000_000L), counted)
+        meter.seen(500)
+        meter.close()
+        assertEquals("and what is sent after it counts beside it", 70_000_500L, counted.sum())
+        meter.read(0)
+        wifi = true
+        meter.read(9_000)
+        assertEquals(70_000_500L, counted.sum())
+        // What is left of the day is less by it: a later run takes fewer files.
+        val state = MobileData.add(BackupWatchState(), 5, counted.sum())
+        assertEquals(MobileData.left(100_000_000, BackupWatchState(), 5) - 70_000_500L, MobileData.left(100_000_000, state, 5))
+    }
 }

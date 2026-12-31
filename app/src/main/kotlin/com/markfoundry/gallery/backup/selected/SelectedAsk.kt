@@ -3,9 +3,10 @@ package com.markfoundry.gallery.backup.selected
 import com.markfoundry.gallery.data.MediaItem
 import com.markfoundry.gallery.domain.BackupConfig
 import com.markfoundry.gallery.domain.BackupSelection
+import com.markfoundry.sealedbucket.backup.LedgerFacts
 import com.markfoundry.sealedbucket.backup.cloud.library.Link
-import com.markfoundry.sealedbucket.domain.BackupPlanner
 import com.markfoundry.sealedbucket.domain.BackupRecord
+import com.markfoundry.sealedbucket.domain.BackupRemoved
 import com.markfoundry.sealedbucket.domain.BackupSkip
 
 /**
@@ -23,6 +24,8 @@ class AskFacts(
     val restoring: Boolean,
     val vaultImport: Boolean,
     val runGoing: Boolean,
+    /** Files whose copy was deleted from the backup on purpose: a selection does not send them again. */
+    val removed: Map<String, BackupRemoved> = emptyMap(),
 )
 
 /** The chosen items, sorted: what goes into the set ([items], with its counts), and what does not and why, by library id. */
@@ -86,7 +89,7 @@ object SelectedAsk {
         }
         // The same sources, with the same keys, as the run will make of them.
         val sources = BackupSelection.explicit(facts.library, taken, own)
-        val plan = BackupPlanner.plan(sources, facts.records, facts.skipped, facts.isThere)
+        val plan = LedgerFacts(facts.records, facts.skipped, facts.removed).plan(sources, facts.isThere)
         val pending = plan.pending.mapTo(HashSet()) { it.mediaId }
         val already = ArrayList<Long>()
         val tooBig = ArrayList<Long>()
@@ -100,6 +103,8 @@ object SelectedAsk {
                     if (s.mime.startsWith("video/")) videos++
                     bytes += s.sizeBytes
                 }
+                // Asked before the ledger's copied row, as the planner does.
+                facts.removed[s.key]?.let { it.sizeBytes == s.sizeBytes && it.modifiedMs == s.modifiedMs && !it.again } == true -> refused[s.mediaId] = SelectedRefusal.DELETED_FROM_CLOUD
                 facts.records[s.key]?.let { it.sizeBytes == s.sizeBytes && it.modifiedMs == s.modifiedMs } == true -> already += s.mediaId
                 else -> tooBig += s.mediaId
             }

@@ -8,6 +8,7 @@ import com.markfoundry.gallery.domain.BackupConfig
 import com.markfoundry.gallery.log.Log
 import com.markfoundry.gallery.ui.models.Connection
 import com.markfoundry.gallery.ui.models.DeviceConditions
+import com.markfoundry.sealedbucket.backup.LedgerFacts
 import com.markfoundry.sealedbucket.backup.LedgerFull
 import com.markfoundry.sealedbucket.domain.BackupSource
 import java.util.Locale
@@ -43,7 +44,7 @@ internal object MobileRun {
         val app = context.applicationContext
         val plan = try {
             val ledger = BackupStores.ledger(app)
-            MobileData.plan(covered, ledger.records(target), ledger.skipped(target), items, CloudStores.config(app).flow.value, BackupWatch.store(app).flow.value, MobileData.dayOf(nowMs))
+            MobileData.plan(covered, LedgerFacts.of(ledger, target), items, CloudStores.config(app).flow.value, BackupWatch.store(app).flow.value, MobileData.dayOf(nowMs))
         } catch (e: LedgerFull) {
             Log.w(TAG, "mobile: the backup's list could not be read, nothing is sent")
             return null

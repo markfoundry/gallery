@@ -31,8 +31,8 @@ import com.markfoundry.gallery.ui.models.Connection
 import com.markfoundry.gallery.ui.models.DeviceConditions
 import com.markfoundry.sealedbucket.backup.BackupFinish
 import com.markfoundry.sealedbucket.backup.BackupLedger
+import com.markfoundry.sealedbucket.backup.LedgerFacts
 import com.markfoundry.sealedbucket.backup.LedgerFull
-import com.markfoundry.sealedbucket.domain.BackupPlanner
 import com.markfoundry.sealedbucket.domain.BackupSource
 import java.util.Locale
 import java.util.concurrent.TimeUnit
@@ -108,7 +108,7 @@ internal class CloudAutoLook(private val env: CloudAutoEnv) {
             val items = env.items() ?: return CloudNo.NO_PHOTO_ACCESS
             val sources = env.sources(config, items)
             val ledger = env.ledger()
-            val waiting = if (sources == null) emptyList() else BackupPlanner.plan(sources, ledger.records(target), ledger.skipped(target)).pending
+            val waiting = if (sources == null) emptyList() else LedgerFacts.of(ledger, target).plan(sources).pending
             // Files that only a run with the foreground can finish do not start a run in the background: it would have nothing it could do.
             val big = if (env.foreground()) 0 else BigFiles.count(waiting, watch, nowMs)
             env.sawPending(waiting.size, big, nowMs)
@@ -145,7 +145,7 @@ internal class CloudWatchLook(private val env: CloudAutoEnv) {
             val items = env.items() ?: return false
             val sources = env.sources(config, items) ?: return false
             val ledger = env.ledger()
-            val waiting = BackupPlanner.plan(sources, ledger.records(target), ledger.skipped(target)).pending
+            val waiting = LedgerFacts.of(ledger, target).plan(sources).pending
             val pending = waiting.size
             // Large files wait for a press only while the app starts runs by itself and those get no foreground.
             val big = if (!env.cloud().autoBackup || env.foreground()) 0 else BigFiles.count(waiting, env.watch(), nowMs)

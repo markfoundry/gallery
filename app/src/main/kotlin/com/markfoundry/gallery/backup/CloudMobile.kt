@@ -4,8 +4,8 @@ import android.database.sqlite.SQLiteException
 import com.markfoundry.gallery.backup.MobileData.No
 import com.markfoundry.gallery.log.Log
 import com.markfoundry.sealedbucket.backup.BackupFinish
+import com.markfoundry.sealedbucket.backup.LedgerFacts
 import com.markfoundry.sealedbucket.backup.LedgerFull
-import com.markfoundry.sealedbucket.domain.BackupPlanner
 import java.time.ZoneId
 import java.util.Locale
 
@@ -50,7 +50,7 @@ internal class CloudMobileLook(private val env: MobileEnv, private val zone: Zon
             // Null while a Vault import is unfinished.
             val sources = env.sources(config, items) ?: return No.HELD
             val ledger = env.ledger()
-            val pending = BackupPlanner.plan(sources, ledger.records(target), ledger.skipped(target)).pending
+            val pending = LedgerFacts.of(ledger, target).plan(sources).pending
             // The run starts in the background: what such a run leaves out is not a reason to start one.
             // Nor is a file that a mobile slice was cut in: sent again it would only use up the day's limit ([MobileCuts]).
             val today = MobileData.dayOf(nowMs, zone)

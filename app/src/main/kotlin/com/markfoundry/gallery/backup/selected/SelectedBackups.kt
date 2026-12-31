@@ -15,6 +15,7 @@ import com.markfoundry.gallery.backup.cloud.restore.RestoreScheduler
 import com.markfoundry.gallery.data.MediaItem
 import com.markfoundry.gallery.domain.BackupConfig
 import com.markfoundry.gallery.log.Log
+import com.markfoundry.sealedbucket.backup.LedgerFacts
 import com.markfoundry.sealedbucket.backup.LedgerFull
 import com.markfoundry.sealedbucket.backup.cloud.library.RestoreStatus
 import java.io.File
@@ -80,12 +81,14 @@ object SelectedBackups {
         val ledger = BackupStores.ledger(app)
         // A bucket's copy counts unless its last check found the object missing, as on the Back up page; a drive is not woken for a tap.
         val there = if (config.isCloud) BackupStatus.cloudPresence(CloudStores.state(app).lostIds()) else null
+        val word = LedgerFacts.of(ledger, target)
         return AskFacts(
             config = config,
             library = library,
             covered = covered,
-            records = ledger.records(target),
-            skipped = ledger.skipped(target),
+            records = word.records,
+            skipped = word.skipped,
+            removed = word.removed,
             isThere = there ?: { true },
             link = DeviceLink.now(app),
             restoring = RestoreScheduler.state.value.status == RestoreStatus.GOING,

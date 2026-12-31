@@ -15,6 +15,9 @@ class DeletedRead(val deleted: Map<String, Long>, val liveAt: Map<String, Long>,
 interface ContentSource : AutoCloseable {
     fun read(): ContentIds?
 
+    /** The bytes this source has asked the bucket for so far to read the list (a run on mobile data counts them against the day's limit). */
+    fun fetchedBytes(): Long = 0
+
     /**
      * What the list, read now, says was deleted from the backup (spec/CLOUD_DELETE.md section 5.3), asked before [read] in a run that has files to
      * write. [asked] are ids whose entry time is wanted when they are live. Null when the list cannot be read through this source now: the run then

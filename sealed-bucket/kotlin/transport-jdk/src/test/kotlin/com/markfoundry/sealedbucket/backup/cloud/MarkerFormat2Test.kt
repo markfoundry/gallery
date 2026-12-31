@@ -134,4 +134,37 @@ class MarkerFormat2Test {
         assertThrows(IllegalArgumentException::class.java) { CloudRepo.repoJson(rig.code, 3) }
         assertThrows(IllegalArgumentException::class.java) { CloudRepo.repoJson(rig.code, 0) }
     }
+
+    /** Another device writes [text] as the marker while this one reads the index (as its segment is fetched). */
+    private fun writtenMeanwhile(text: String) {
+        rig.putSegment(rig.tombstone("ab".repeat(32), later, later + 1))
+        marker(null)
+        var done = false
+        rig.server.onRequest = {
+            if (!done && it.method == "GET" && it.key.startsWith("x/")) {
+                done = true
+                marker(text)
+            }
+        }
+    }
+
+    @Test
+    fun aMarkerAnotherDeviceWroteWhileTheIndexWasReadIsNotWrittenOverByARun() {
+        writtenMeanwhile("""{"gcb":3,"check":"theirs"}""")
+        assertEquals("this run goes on: its key object opened", BackupEnd.Complete, run().end)
+        assertEquals(0, markerPuts())
+        assertEquals("""{"gcb":3,"check":"theirs"}""", String(rig.objectBytes("repo.json")))
+    }
+
+    @Test
+    fun aMarkerAnotherDeviceWroteWhileTheIndexWasReadIsNotWrittenOverByASetup() {
+        writtenMeanwhile(two())
+        assertEquals("it is this repository's by now", CloudSetup.Created.Done, CloudSetup.writeMarker(rig.s3(), rig.code, rig.master))
+        writtenMeanwhile("""{"gcb":3}""")
+        assertEquals(CloudWhy.NEWER_FORMAT, (CloudSetup.writeMarker(rig.s3(), rig.code, rig.master) as CloudSetup.Created.Failed).why)
+        writtenMeanwhile("""{"gcb":2,"check":"another"}""")
+        assertTrue(CloudSetup.writeMarker(rig.s3(), rig.code, rig.master) is CloudSetup.Created.Failed)
+        assertEquals("""{"gcb":2,"check":"another"}""", String(rig.objectBytes("repo.json")))
+        assertEquals(0, markerPuts())
+    }
 }

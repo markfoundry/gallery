@@ -7,9 +7,7 @@ import com.markfoundry.gallery.data.MediaItem
 import com.markfoundry.gallery.domain.BackupConfig
 import com.markfoundry.gallery.domain.CloudConfig
 import com.markfoundry.gallery.ui.models.Connection
-import com.markfoundry.sealedbucket.domain.BackupPlanner
-import com.markfoundry.sealedbucket.domain.BackupRecord
-import com.markfoundry.sealedbucket.domain.BackupSkip
+import com.markfoundry.sealedbucket.backup.LedgerFacts
 import com.markfoundry.sealedbucket.domain.BackupSource
 import java.time.Instant
 import java.time.ZoneId
@@ -99,16 +97,15 @@ internal object MobileData {
         return Plan(taken, fresh.size)
     }
 
-    /** [take] for a run or a count: [covered] is what the backup covers, [records] and [skipped] the ledger's word on it, [items] the library that says when each was added. */
+    /** [take] for a run or a count: [covered] is what the backup covers, [facts] the ledger's whole word on it, [items] the library that says when each was added. */
     fun plan(
         covered: List<BackupSource>,
-        records: Map<String, BackupRecord>,
-        skipped: Map<String, BackupSkip>,
+        facts: LedgerFacts,
         items: List<MediaItem>,
         cloud: CloudConfig,
         watch: BackupWatchState,
         today: Long,
-    ): Plan = take(MobileCuts.left(BackupPlanner.plan(covered, records, skipped).pending, watch, today), addedOf(items), cloud.mobileConsentAtMs, left(limitOrDefault(cloud.mobileLimitBytes), watch, today))
+    ): Plan = take(MobileCuts.left(facts.plan(covered).pending, watch, today), addedOf(items), cloud.mobileConsentAtMs, left(limitOrDefault(cloud.mobileLimitBytes), watch, today))
 
     /**
      * By library id, the second an item counts as added ([countsFromSec]: MediaStore's date added, held back to the item's own date for a
@@ -179,6 +176,17 @@ internal class MobileMeter(
         last = bytesDone
         val waiting = seen - counted
         if (waiting >= everyBytes || (waiting > 0 && clock() - at >= everyMs)) write()
+    }
+
+    /**
+     * Bytes the run downloaded that its progress does not show (the cloud's list, read before a file is sent): counted like the bytes it sent, and
+     * written at once (a run that sends nothing after it has still used them).
+     */
+    @Synchronized
+    fun read(bytes: Long) {
+        if (bytes <= 0) return
+        seen += bytes
+        write()
     }
 
     /** The run ended: what was not written yet is. */

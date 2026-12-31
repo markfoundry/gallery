@@ -196,6 +196,7 @@ class LibraryIndex(
         val todo = distinct.filter { (name, size) ->
             size <= SegmentCache.MAX_SEGMENT && CloudFormat.plainLength(CloudFormat.KIND_INDEX, size) >= 0 && tooBigBefore[name] != size && !cache.has(name, size)
         }
+        fetched = todo.sumOf { it.second }
         val total = distinct.size
         val done = AtomicInteger(total - todo.size)
         progress(done.get(), total)
@@ -621,6 +622,17 @@ class LibraryIndex(
 
     /** The ids the list read last says were deleted from the backup, each with the tombstone that decides it; null before a whole read. */
     fun deleted(): Map<String, Tombstone>? = listed?.built?.deleted
+
+    /**
+     * Whether the list read last is **all of the bucket's list**: the listing was read to its end and every segment it names was opened. A listing cut
+     * short, or a segment that was not kept, not there or does not open, may hide a deletion; null before a visit finished.
+     */
+    fun readWhole(): Boolean? = listed?.let { !it.cut && it.built.stats.unreadable == 0 }
+
+    /** The bytes the last visit asked the bucket for (the sizes of the segments it had no saved copy of): what a visit on mobile data cost at most. */
+    fun fetchedBytes(): Long = fetched
+
+    @Volatile private var fetched = 0L
 
     /** The names of the segments the list read last was merged from; null before a whole read. */
     fun segmentNames(): Set<String>? = listed?.names?.toSet()

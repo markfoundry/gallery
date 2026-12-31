@@ -68,6 +68,11 @@ class SelectedTextTest {
         )
         assertEquals("Not backed up. It was not saved to your library.", SelectedText.nothing(sorted(0, refused = mapOf(-1L to SelectedRefusal.NOT_IN_LIBRARY)), uk))
         assertEquals("Not backed up. It is a copy in the backup's own folder.", SelectedText.nothing(sorted(0, refused = mapOf(1L to SelectedRefusal.BACKUP_FOLDER)), uk))
+        assertEquals("Not backed up. It was deleted from the cloud.", SelectedText.nothing(sorted(0, refused = mapOf(1L to SelectedRefusal.DELETED_FROM_CLOUD)), uk))
+        assertEquals(
+            "Nothing to back up. 2 were deleted from the cloud and were left out.",
+            SelectedText.nothing(sorted(0, refused = (1L..2L).associateWith { SelectedRefusal.DELETED_FROM_CLOUD }), uk),
+        )
     }
 
     @Test

@@ -436,6 +436,8 @@ internal class BackupRun(private val app: Context, private val host: BackupHost)
                     // the line to itself. That is its best chance to get through, and a cut then measures the file, not the files it shared
                     // the line with ([BigFiles]).
                     bigUploadsAllowed = { if (background) BIG_ALONE else UploadSlots.MAX },
+                    // The cloud's list, read before the first file: on mobile data it comes out of the day's limit like what is sent.
+                    listRead = { meter?.read(it) },
                     urgentPause = { if (Perf.isReady && PacerPause.memoryShort(Perf.deviceState(), job) && !pacing.mayStart()) pacing.deferredFor?.let(PacerPause::kind) else null },
                 ),
             )

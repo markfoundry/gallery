@@ -3,7 +3,6 @@ package com.markfoundry.gallery.backup
 import android.content.Context
 import android.database.sqlite.SQLiteException
 import android.net.Uri
-import com.markfoundry.gallery.log.Log
 import com.markfoundry.gallery.data.Access
 import com.markfoundry.gallery.data.LibraryViewModel
 import com.markfoundry.gallery.data.MediaAccess
@@ -11,12 +10,13 @@ import com.markfoundry.gallery.data.MediaItem
 import com.markfoundry.gallery.data.drive.DriveSource
 import com.markfoundry.gallery.data.drive.SafGrants
 import com.markfoundry.gallery.domain.BackupConfig
-import com.markfoundry.sealedbucket.domain.BackupPlanner
-import com.markfoundry.sealedbucket.domain.BackupSource
+import com.markfoundry.gallery.log.Log
 import com.markfoundry.sealedbucket.backup.BackupEnd
 import com.markfoundry.sealedbucket.backup.BackupLedger
 import com.markfoundry.sealedbucket.backup.BackupTargetIds
+import com.markfoundry.sealedbucket.backup.LedgerFacts
 import com.markfoundry.sealedbucket.backup.LedgerFull
+import com.markfoundry.sealedbucket.domain.BackupSource
 import java.io.IOException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -74,7 +74,7 @@ internal class BackupAutoLook(private val env: AutoEnv, private val libraryWaitM
             val ledger = env.ledger()
             val id = BackupTargetIds.saf(tree)
             val sources = env.sources(config, items)
-            val pending = if (sources == null) 0 else BackupPlanner.plan(sources, ledger.records(id), ledger.skipped(id)).pending.size
+            val pending = if (sources == null) 0 else LedgerFacts.of(ledger, id).plan(sources).pending.size
             val last = ledger.lastFinish(id)
             val free = if (last != null) env.freeBytes(tree) else null
             // Asked only when it decides: after a run that ended write-protected.
