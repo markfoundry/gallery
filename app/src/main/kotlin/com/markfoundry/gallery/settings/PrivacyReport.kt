@@ -266,6 +266,7 @@ object PrivacyReport {
         Stored(StoreGroup.INDEXES, Folder.NO_BACKUP, "stats-index.db", "Camera make, model and lens read from each photo, for Stats"),
         Stored(StoreGroup.INDEXES, Folder.NO_BACKUP, "stats-cache.json", "The last Stats numbers: counts by year and day, folders, formats and cameras"),
         Stored(StoreGroup.CHOICES, Folder.FILES, "private_folders.json", "Folders whose thumbnails are blurred"),
+        Stored(StoreGroup.CHOICES, Folder.FILES, "cloud-hidden.json", "The photos in your bucket that you removed from Photos, by their ids in the bucket. No name and no picture. Emptied when you stop using that bucket"),
         // Drives and Back up photos (usbbackup): the folders you pointed the app at, and what it copied there.
         Stored(StoreGroup.CHOICES, Folder.FILES, "drives.json", "Drives and folders you added to browse or back up to"),
         Stored(StoreGroup.CHOICES, Folder.FILES, "backup.json", "Where Back up photos puts copies, which folders it takes and how it arranges them"),
@@ -276,7 +277,7 @@ object PrivacyReport {
         Stored(StoreGroup.INDEXES, Folder.NO_BACKUP, "cloud-index.journal", "Entries of files just sent to the cloud backup that are not in its encrypted list yet, each one encrypted"),
         Stored(StoreGroup.TEMPORARY, Folder.NO_BACKUP, "cloud-state.json", "The cloud backup's bookkeeping: unfinished uploads, when its list was last checked against the bucket, files found missing, the next list number. Nothing secret"),
         Stored(StoreGroup.INDEXES, Folder.NO_BACKUP, "cloud-library", "The cloud backup's list as last read from the bucket, each part still encrypted as it came, so the cloud library opens without reading it all again. With it, still encrypted too, the short records of files the bucket holds that its list does not name yet. Gone with Clear saved copies and Stop using"),
-        Stored(StoreGroup.TEMPORARY, Folder.CACHE, "cloud-thumbs", "Thumbnails seen in the cloud library, still encrypted as they came from the bucket, at most 256 MB, the ones not seen for longest going first and those of the last week's photos last (a note beside them says which those are and when they were taken). Gone with Clear saved copies and Stop using"),
+        Stored(StoreGroup.TEMPORARY, Folder.CACHE, "cloud-thumbs", "Thumbnails seen in the cloud library and the previews of photos you moved to your bucket, still encrypted as they came from the bucket, at most 256 MB, the ones not seen for longest going first and those of the last week's photos last (a note beside them says which those are and when they were taken). Gone with Clear saved copies and Stop using"),
         // Saved copies (docs/CLOUD_BACKUP.md 13.9): what was opened, kept as the bucket's own encrypted bytes, so it opens again with no download.
         Stored(
             StoreGroup.TEMPORARY, Folder.CACHE, "cloud-media",

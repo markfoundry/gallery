@@ -29,8 +29,11 @@ import com.markfoundry.gallery.backup.BackupThrottle
 import com.markfoundry.gallery.backup.MediaStoreReader
 import com.markfoundry.gallery.backup.cloud.CloudSession
 import com.markfoundry.gallery.backup.cloud.library.DeviceLink
+import com.markfoundry.gallery.cloudgrid.RestoreLedger
+import com.markfoundry.gallery.freeup.FreeUp
 import com.markfoundry.gallery.log.Log
 import com.markfoundry.gallery.perf.Perf
+import com.markfoundry.sealedbucket.backup.BackupLedger
 import com.markfoundry.sealedbucket.backup.BackupRunning
 import com.markfoundry.sealedbucket.backup.cloud.CloudWhy
 import com.markfoundry.sealedbucket.backup.cloud.LibraryHost
@@ -278,8 +281,17 @@ object RestoreWiring {
      */
     fun job(context: Context, link: () -> Link = { DeviceLink.now(context.applicationContext) }): RestoreJob {
         val app = context.applicationContext
-        val parts = LibraryHost(link, { AndroidRestorePhone(app) }, BackupStores.ledgerOnUse(app), { source -> MediaStoreReader.uriOf(source).toString() })
+        val parts = LibraryHost(link, { AndroidRestorePhone(app) }, ledger(app), { source -> MediaStoreReader.uriOf(source).toString() })
         return CloudSession.phoneRepository(app).restore(parts)
+    }
+
+    /**
+     * The ledger a restore writes with: the backup's, and with each file's row the move record of a photo this phone had moved to the bucket
+     * ends as restored ([RestoreLedger]), so Photos stops showing it as only in the bucket.
+     */
+    fun ledger(context: Context): BackupLedger {
+        val app = context.applicationContext
+        return RestoreLedger(BackupStores.ledgerOnUse(app), { FreeUp.service(app).store }) { Log.w("RestoreLedger", it) }
     }
 
     /** The real one: the job's read-only session (closed and its keys wiped when [scope] ends), its list the library's index. Reads the saved files. */

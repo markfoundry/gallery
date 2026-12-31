@@ -150,6 +150,70 @@ class LibraryViewModel(private val app: Application) : AndroidViewModel(app) {
     private val _items = MutableStateFlow(preloaded?.items)
     val items: StateFlow<List<MediaItem>?> = _items.asStateFlow()
 
+    /**
+     * The Photos grid's list (docs/CLOUD_GRID.md): [items] and, with them, the photos this phone moved to the cloud. [items] itself stays the
+     * phone's files only; backup, Free up space, Cleanup and the scans read that.
+     */
+    private val grid by lazy {
+        val freeUp = com.markfoundry.gallery.freeup.FreeUp.service(app)
+        val hidden = com.markfoundry.gallery.cloudgrid.CloudHiddenStore.of(app)
+        val copies = com.markfoundry.gallery.cloudgrid.MovedCopies({ target -> com.markfoundry.gallery.backup.BackupStores.ledger(app).records(target) })
+        com.markfoundry.gallery.cloudgrid.GridTimelineSource(
+            viewModelScope, items, freeUp.store.version, com.markfoundry.gallery.backup.BackupStores.config(app).flow, hidden.flow.map { it.ids },
+            records = {
+                // The destination and the ledger are asked only when a record could be a tile: a phone that never moved a photo reads one small folder.
+                val all = freeUp.store.all().filter(com.markfoundry.gallery.cloudgrid.MovedRecords::isMoved)
+                val place = if (all.isEmpty()) null else freeUp.destination().first
+                val moved = com.markfoundry.gallery.cloudgrid.MovedRecords.of(all, place, System.currentTimeMillis() / 1000)
+                if (place == null || moved.isEmpty()) {
+                    com.markfoundry.gallery.cloudgrid.MovedRead.NONE
+                } else {
+                    com.markfoundry.gallery.cloudgrid.MovedRead(moved, copies.of(place.target, moved, com.markfoundry.gallery.cloudgrid.RestoreLedger.epoch.get()))
+                }
+            },
+            warn = { Log.w(TAG, it) },
+            onFirstTiles = { Log.i(TAG, "grid: first moved tiles, $it, ${android.os.SystemClock.elapsedRealtime() - android.os.Process.getStartElapsedRealtime()} ms after the process started") },
+        )
+    }
+
+    /**
+     * Photos came on with moved photos in it: what Android did meanwhile is settled first (a photo put back, or deleted after its days in
+     * Trash: Free up space's own look, which sends no request and shows no dialog), at most once a minute unless [now], then the records are
+     * read again.
+     */
+    fun lookAtMoved(now: Boolean = false, settle: Boolean = true) {
+        val t = android.os.SystemClock.elapsedRealtime()
+        if (!settle || (!now && movedLookedAt != 0L && t - movedLookedAt < MOVED_LOOK_EVERY_MS)) return grid.look()
+        movedLookedAt = t
+        viewModelScope.launch(Dispatchers.IO) {
+            try {
+                val freeUp = com.markfoundry.gallery.freeup.FreeUp.service(app)
+                if (freeUp.store.all().any { it.ofBucket && it.state == com.markfoundry.gallery.freeup.FreeUpState.IN_TRASH }) freeUp.recover(null)
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w(TAG, "lookAtMoved: the moved photos could not be settled, ${e.javaClass.simpleName}")
+            }
+            grid.look()
+        }
+    }
+
+    private var movedLookedAt = 0L
+
+    /**
+     * Photos is on and shows moved photos: the previews that are not kept on this phone yet are asked for
+     * ([com.markfoundry.gallery.cloudgrid.PreviewKeeper]: on Wi-Fi only, one pass at a time, never on a timer).
+     */
+    fun keepPreviews() {
+        viewModelScope.launch(Dispatchers.IO) { com.markfoundry.gallery.cloudgrid.PreviewKeeper.phone(app).kick() }
+    }
+
+    /** [com.markfoundry.gallery.cloudgrid.GridTimeline]: what Photos draws. */
+    val timeline: StateFlow<com.markfoundry.gallery.cloudgrid.GridTimeline> get() = grid.timeline
+
+    /** The Photos filter: all, on this phone, cloud only. */
+    val gridFilter: MutableStateFlow<com.markfoundry.gallery.cloudgrid.GridFilter> get() = grid.filter
+
     private val _confirmed = MutableStateFlow<List<MediaItem>?>(null)
 
     /**
@@ -488,5 +552,6 @@ class LibraryViewModel(private val app: Application) : AndroidViewModel(app) {
         const val EXIF_PUBLISH_MS = 2_000L
         const val EXIF_PAUSE_MS = 5_000L
         const val VERIFY_EVERY_MS = 60_000L
+        const val MOVED_LOOK_EVERY_MS = 60_000L
     }
 }

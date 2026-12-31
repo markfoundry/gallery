@@ -1,5 +1,9 @@
 package com.markfoundry.gallery.ui.components
 
+import androidx.compose.ui.graphics.toArgb
+import coil3.request.CachePolicy
+import com.markfoundry.gallery.ui.cloudgrid.CloudGridSession
+import com.markfoundry.gallery.ui.cloudgrid.CloudGridText
 import androidx.compose.animation.BoundsTransform
 import androidx.compose.animation.core.AnimationSpec
 import androidx.compose.animation.core.VisibilityThreshold
@@ -303,11 +307,20 @@ private fun Thumb(item: MediaItem, row: Int, sizePx: Int, shared: TileShared, mo
     // A new blur state starts from no placeholder: the previous picture may be the sharp (or the blurred) one. So does a new source: the
     // Cloud library hands the grid a new one whenever its list changes, and an entry that turned private must not show its sharp tile meanwhile.
     val last = remember(blurred, source) { arrayOfNulls<MemoryCache.Key>(1) }
-    val request = remember(item.id, item.isVideo, sizePx, source, blurred) {
+    // A photo this phone moved to the cloud (docs/CLOUD_GRID.md): its tile is the kept thumbnail, opened in memory by the cloud fetcher.
+    val moved = item.isCloudOnly && source == null
+    val paper = if (moved) MaterialTheme.colorScheme.surfaceContainerHigh.toArgb() else 0
+    val ink = if (moved) MaterialTheme.colorScheme.onSurfaceVariant.toArgb() else 0
+    val wake = if (moved) CloudGridSession.epoch.intValue else 0
+    val request = remember(item.id, item.isVideo, sizePx, source, blurred, moved, paper, ink, wake) {
         ImageRequest.Builder(context)
             .let { b ->
                 if (source != null) {
                     source.image(b, item, sizePx)
+                } else if (moved) {
+                    val thumb = CloudGridSession.thumbOf(item, sizePx, blurred, paper, ink, wake)
+                    // Never a disk cache for a decrypted picture.
+                    b.data(thumb).memoryCacheKey(thumb.cacheKey).diskCachePolicy(CachePolicy.DISABLED)
                 } else {
                     val thumb = MediaThumb.of(item, sizePx, blurred)
                     // No .size(sizePx): with it Coil starts the request in onRemembered, which moved the work into
@@ -343,10 +356,12 @@ private fun inMemory(context: coil3.PlatformContext, request: ImageRequest): Boo
 
 /** "Photo, 24 Dec 2026", "Video, 42 seconds, 24 Dec 2026, favorite" (design 5.4). */
 internal fun tileDescription(item: MediaItem, zone: ZoneId = ZoneId.systemDefault(), locale: Locale = Locale.getDefault()): String {
-    val kind = if (item.isVideo) "Video, ${spokenDuration(item.durationMs)}" else "Photo"
+    // A moved video's record has no length: it is said as a video, not as one of no seconds.
+    val kind = if (!item.isVideo) "Photo" else if (item.isCloudOnly && item.durationMs <= 0) "Video" else "Video, ${spokenDuration(item.durationMs)}"
     val date = if (item.takenMs > 0) Instant.ofEpochMilli(item.takenMs).atZone(zone).format(DatePatterns.formatter(DateSkeleton.DAY_MONTH_YEAR, locale)) else null
     val fav = if (item.favorite) ", favourite" else ""
-    return if (date != null) "$kind, $date$fav" else "$kind$fav"
+    val cloud = item.cloud?.let { ", " + CloudGridText.spoken(it.inTrashUntilSec, it.lost, zone, locale) }.orEmpty()
+    return if (date != null) "$kind, $date$fav$cloud" else "$kind$fav$cloud"
 }
 
 /** "42 seconds", "1 minute 5 seconds", "1 hour 2 minutes". */

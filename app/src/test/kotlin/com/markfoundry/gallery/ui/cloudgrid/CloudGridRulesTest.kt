@@ -1,0 +1,216 @@
+package com.markfoundry.gallery.ui.cloudgrid
+
+import com.markfoundry.gallery.cloudgrid.CloudHidden
+import com.markfoundry.gallery.cloudgrid.GridFilter
+import com.markfoundry.gallery.cloudgrid.MovedTiles
+import com.markfoundry.gallery.cloudgrid.gridId
+import com.markfoundry.gallery.cloudgrid.moved
+import com.markfoundry.gallery.cloudgrid.phoneFile
+import com.markfoundry.gallery.ui.components.SelectionState
+import com.markfoundry.gallery.ui.components.TileActions
+import com.markfoundry.gallery.ui.components.showsLength
+import com.markfoundry.gallery.ui.components.tileAccessibilityActions
+import com.markfoundry.gallery.ui.components.tileDescription
+import com.markfoundry.sealedbucket.backup.BackupLedger
+import com.markfoundry.sealedbucket.backup.cloud.library.Link
+import java.io.File
+import java.time.ZoneOffset
+import java.util.Locale
+import org.json.JSONObject
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/** What a tap opens, what the selection bar offers, the words, the removed set, and the loader's promise of no disk cache. */
+class CloudGridRulesTest {
+    private val local = listOf(phoneFile(1, id = 11), phoneFile(3, id = 13), phoneFile(5, id = 15))
+    private val tiles = MovedTiles.of(listOf(moved(2), moved(4)), local)
+
+    /** Newest first: phone 1, cloud 2, phone 3, cloud 4, phone 5. */
+    private val list = MovedTiles.merged(local, tiles, GridFilter.ALL).sortedByDescending { it.takenMs }
+
+    @Test
+    fun aPhoneFileOpensTheMainViewerAmongThePhoneFilesOnly() {
+        val open = CloudGridRules.open(list, 2, tiles) as GridOpen.Phone
+        assertEquals(local, open.items)
+        assertEquals(1, open.index)
+        assertTrue("the main viewer never gets a photo that is not on the phone", open.items.none { it.isCloudOnly })
+        val plain = CloudGridRules.open(local, 2, MovedTiles.EMPTY) as GridOpen.Phone
+        assertTrue("with nothing moved the very list is opened", plain.items === local && plain.index == 2)
+    }
+
+    @Test
+    fun aMovedPhotoOpensTheCloudViewerAmongTheMovedOnes() {
+        val open = CloudGridRules.open(list, 3, tiles) as GridOpen.Cloud
+        assertEquals(listOf(gridId(2), gridId(4)), open.ids)
+        assertEquals(1, open.index)
+        assertNull("a tile the tiles do not know opens nothing", CloudGridRules.open(list, 3, MovedTiles.EMPTY))
+        assertNull(CloudGridRules.open(list, 99, tiles))
+    }
+
+    @Test
+    fun removeFromPhotosIsOnOnlyWhenEveryChosenItemIsAMovedPhoto() {
+        assertTrue(CloudGridRules.canRemove(tiles.items))
+        assertFalse(CloudGridRules.canRemove(tiles.items + local[0]))
+        assertFalse(CloudGridRules.canRemove(emptyList()))
+        assertTrue(CloudGridRules.anyCloud(local + tiles.items[0]))
+        assertFalse(CloudGridRules.anyCloud(local))
+    }
+
+    @Test
+    fun aMovedPhotoOffersPutBackOnlyWhileInTrashThenRemoveFromPhotosAndNoActionOnAFileThatIsNotThere() {
+        val trashed = MovedTiles.of(listOf(moved(1, media = 41, trashUntil = 99)), emptyList()).inTrash(gridId(1))!!
+        var back = 0L
+        var removed = 0
+        assertEquals(listOf("Remove from Photos"), CloudGridRules.first(null, { back = it.id }) { removed++ }.map { it.label })
+        val first = CloudGridRules.first(trashed, { back = it.id }) { removed++ }
+        assertEquals(listOf("Put back on this phone", "Remove from Photos"), first.map { it.label })
+        first[0].onClick()
+        assertEquals(41L, back)
+        first[1].onClick()
+        assertEquals(1, removed)
+        // The original is not on this phone: the viewer opened from Photos offers nothing that would need the file.
+        val labels = first.map { it.label.lowercase() }
+        for (word in listOf("edit", "rotate", "delete", "vault", "trash")) assertTrue(word, labels.none { word in it })
+    }
+
+    @Test
+    fun infoSaysWhereTheOriginalIs() {
+        assertEquals("The original is in your cloud backup, not on this phone.", CloudGridRules.infoNote(lost = false, inTrash = false))
+        assertEquals("The original is in your cloud backup. This phone still has it in Trash.", CloudGridRules.infoNote(lost = false, inTrash = true))
+        assertEquals("a lost copy is never said to be in the backup", "The original is no longer in your cloud backup.", CloudGridRules.infoNote(lost = true, inTrash = true))
+        assertEquals("Remove from Photos?", CloudGridText.REMOVE_TITLE)
+        assertEquals("It stays in your bucket and in the Cloud library, where you can show it in the Photos tab again. No file is deleted.", CloudGridText.REMOVE_BODY)
+        assertEquals("Its copy is no longer in your bucket. This only takes it out of the Photos tab.", CloudGridText.REMOVE_BODY_LOST)
+    }
+
+    /** A tile drawn before its preview was kept asks again when it is: the grid's wake number goes up. */
+    @Test
+    fun keptPreviewsWakeTheTilesOnScreen() {
+        val before = CloudGridSession.epoch.intValue
+        CloudGridSession.previewsKept()
+        assertEquals(before + 1, CloudGridSession.epoch.intValue)
+        // Text only: the phone's pass is wired to it, and a bucket that is left ends the passes before its caches go.
+        val main = generateSequence(java.io.File("").absoluteFile) { it.parentFile }.map { java.io.File(it, "app/src/main/kotlin/com/markfoundry/gallery") }.first { it.isDirectory }
+        assertTrue("onKept = CloudGridSession::previewsKept" in java.io.File(main, "cloudgrid/MovePreviews.kt").readText())
+        val stores = java.io.File(main, "backup/cloud/CloudStores.kt").readText()
+        val clear = stores.substringAfter("private fun clearLocal(app: Context) {")
+        assertTrue("before the package forgets the caches", clear.indexOf("PreviewPasses.phone.stop()") in 0 until clear.indexOf("forgetLocal("))
+        val keep = stores.substringAfter("fun keepNewDestination(context: Context, done: CloudConfig) {").substringBefore("\n    }\n")
+        assertTrue("PreviewPasses.phone.stop()" in keep)
+    }
+
+    @Test
+    fun talkBackOffersNoShareTrashOrFavouriteOnAMovedPhoto() {
+        val tile = MovedTiles.of(listOf(moved(2)), emptyList()).items.single()
+        val file = phoneFile(1, id = 11)
+        val actions = TileActions(share = {}, trash = {}, setFavorite = { _, _ -> })
+        fun labels(item: com.markfoundry.gallery.data.MediaItem) = tileAccessibilityActions(item, 0, listOf(file, tile), SelectionState(), actions).map { it.label }
+        assertEquals(listOf("Select"), labels(tile))
+        assertEquals(listOf("Select", "Share", "Move to Trash", "Add to Favourites"), labels(file))
+    }
+
+    @Test
+    fun theWordsAreTheOnesSignedOff() {
+        assertEquals(listOf("All", "On this phone", "Cloud only"), GridFilter.entries.map(CloudGridText::label))
+        assertEquals("No photo you moved to your bucket is shown here.", CloudGridText.EMPTY_CLOUD)
+        // No sentence of this screen uses the word that is another maker's brand name, and none has a long dash.
+        val all = listOf(
+            CloudGridText.CHIP_ALL, CloudGridText.CHIP_ON_PHONE, CloudGridText.CHIP_CLOUD_ONLY, CloudGridText.EMPTY_CLOUD, CloudGridText.EMPTY_PHONE,
+            CloudGridText.REMOVE, CloudGridText.UNDO, CloudGridText.REMOVE_MIXED, CloudGridText.RESTORE_FIRST, CloudGridText.RESTORE_SOME_FIRST,
+            CloudGridText.PUT_BACK, CloudGridText.ONLY_IN_BUCKET, CloudGridText.NOT_IN_BUCKET, CloudGridText.removed(1), CloudGridText.removed(3),
+            CloudGridText.removed(2, anyLost = true), CloudGridText.spoken(0), CloudGridText.spoken(0, lost = true),
+            CloudGridText.INFO_CLOUD, CloudGridText.INFO_IN_TRASH, CloudGridText.INFO_LOST, CloudGridText.REMOVE_TITLE, CloudGridText.REMOVE_BODY,
+            CloudGridText.REMOVE_BODY_LOST, CloudGridText.CANCEL, CloudGridText.REMOVE_CONFIRM,
+        )
+        for (words in all) {
+            assertFalse(words, Regex("\\bnothing\\b", RegexOption.IGNORE_CASE).containsMatchIn(words))
+            assertFalse(words, '\u2014' in words)
+        }
+        assertEquals("No photo here is on this phone.", CloudGridText.EMPTY_PHONE)
+        assertEquals("Remove from Photos", CloudGridText.REMOVE)
+        assertEquals("Restore these to the phone first.", CloudGridText.restoreFirst(allCloud = true))
+        assertEquals("with phone files among the chosen, \"these\" would name them too", "Some of these are only in your bucket. Restore them to the phone first.", CloudGridText.restoreFirst(allCloud = false))
+        assertEquals("Choose only photos that are in your bucket to remove them from Photos.", CloudGridText.REMOVE_MIXED)
+        assertEquals("1 removed from Photos. It stays in your bucket.", CloudGridText.removed(1))
+        assertEquals("3 removed from Photos. They stay in your bucket.", CloudGridText.removed(3))
+        assertEquals("one whose copy was found missing does not stay anywhere: only what was done is said", "2 removed from Photos.", CloudGridText.removed(2, anyLost = true))
+        assertEquals("only in your bucket", CloudGridText.spoken(0))
+        // 30 January 2027, 12:00 UTC.
+        assertEquals("only in your bucket, in Trash on this phone until 30 January", CloudGridText.spoken(1_801_310_400L, zone = ZoneOffset.UTC, locale = Locale.UK))
+        assertEquals("the month in the device's language", "only in your bucket, in Trash on this phone until 30 janvier", CloudGridText.spoken(1_801_310_400L, zone = ZoneOffset.UTC, locale = Locale.FRANCE))
+        assertEquals("no longer in your bucket", CloudGridText.spoken(0, lost = true))
+        assertEquals("no longer in your bucket, in Trash on this phone until 30 January", CloudGridText.spoken(1_801_310_400L, lost = true, zone = ZoneOffset.UTC, locale = Locale.UK))
+    }
+
+    @Test
+    fun moveToTrashIsNotOfferedWhenEveryChosenItemIsAMovedPhoto() {
+        assertEquals(listOf("Share", "Add to album"), CloudGridRules.offActions(allCloud = true).map { it.first })
+        assertEquals(listOf("Share", "Add to album", "Move to Trash"), CloudGridRules.offActions(allCloud = false).map { it.first })
+    }
+
+    @Test
+    fun aMovedVideoShowsNoLengthItDoesNotKnowAndALibraryVideoAlwaysShowsIts() {
+        val video = MovedTiles.of(listOf(moved(6).copy(isVideo = true, mime = "video/mp4")), emptyList()).items.single()
+        assertEquals(0L, video.durationMs)
+        assertFalse("no \"0:00\" on a video whose record has no length", showsLength(video, fromSource = false))
+        assertTrue(showsLength(video.copy(durationMs = 4_000), fromSource = false))
+        val own = phoneFile(7, id = 17, video = true)
+        assertTrue("a library video's row has its length, a short one too", showsLength(own, fromSource = false))
+        assertFalse(showsLength(own, fromSource = true))
+        assertFalse(showsLength(local[0], fromSource = false))
+        val said = tileDescription(video, ZoneOffset.UTC, Locale.UK)
+        assertTrue(said, said.startsWith("Video, ") && "second" !in said && said.endsWith(", only in your bucket"))
+        val ownSaid = tileDescription(own, ZoneOffset.UTC, Locale.UK)
+        assertTrue(ownSaid, ownSaid.startsWith("Video, 0 seconds, "))
+    }
+
+    @Test
+    fun talkBackSaysAPhotoWhoseCopyWasFoundMissingIsNoLongerInTheBucket() {
+        val lost = MovedTiles.of(listOf(moved(2).copy(lost = true)), emptyList()).items.single()
+        val said = tileDescription(lost, ZoneOffset.UTC, Locale.UK)
+        assertTrue(said, said.endsWith(", no longer in your bucket") && "only in your bucket" !in said)
+    }
+
+    @Test
+    fun talkBackSaysAMovedPhotoIsOnlyInTheBucketAndAPhoneFileAsBefore() {
+        val zone = ZoneOffset.UTC
+        val phone = tileDescription(local[0], zone, Locale.UK)
+        assertFalse(phone, "bucket" in phone)
+        val cloud = tileDescription(tiles.items[0], zone, Locale.UK)
+        assertTrue(cloud, cloud.startsWith("Photo, ") && cloud.endsWith(", only in your bucket"))
+    }
+
+    @Test
+    fun theRemovedSetKeepsOnlyObjectIdsAndReadsBackTheSame() {
+        val set = CloudHidden().with(listOf(gridId(1), "IMG_1.jpg", gridId(2)))
+        assertEquals(setOf(gridId(1), gridId(2)), set.ids)
+        assertEquals(set, CloudHidden.fromJsonObject(JSONObject(set.toJson())))
+        assertEquals(setOf(gridId(2)), set.without(listOf(gridId(1))).ids)
+        assertEquals("a broken file hides nothing", CloudHidden(), CloudHidden.fromJsonObject(JSONObject("{\"hidden\":7}")))
+        assertEquals(CloudHidden(setOf(gridId(3))), CloudHidden.fromJsonObject(JSONObject("{\"hidden\":[\"x\",5,\"${gridId(3)}\"]}")))
+        assertTrue("no name in the file", "IMG" !in set.toJson())
+    }
+
+    /** A cloud tile is a decrypted picture: the app's loader has no disk cache, the tile's request turns the disk off, and the grid's session never asks the bucket. */
+    @Test
+    fun aCloudTileNeverReachesADiskCacheAndPhotosNeverAsksTheBucketForOne() {
+        val main = File("src/main/kotlin/com/markfoundry/gallery")
+        val app = File(main, "GalleryApp.kt").readText()
+        assertTrue("the cloud fetcher is in the app's loader", "CloudGridSession.fetcher(" in app && "CloudThumbKeyer()" in app)
+        val caches = Regex("""diskCache\(([^)]*)\)""").findAll(app).map { it.groupValues[1].trim() }.toList()
+        assertEquals("the loader that holds the cloud fetcher sets its disk cache to none, once, and never to anything else", listOf("null"), caches)
+        val tile = File(main, "ui/components/MediaTile.kt").readText()
+        val request = tile.substringAfter("CloudGridSession.thumbOf(").substringBefore("} else {")
+        assertTrue("the tile's request turns the disk cache off", "diskCachePolicy(CachePolicy.DISABLED)" in request)
+        val fetcher = File(main, "ui/cloudlib/CloudThumbFetcher.kt").readText()
+        assertFalse("the fetcher hands Coil a decoded picture, never bytes it could write", "SourceFetchResult" in fetcher || "ImageSource" in fetcher)
+        val ledger = java.lang.reflect.Proxy.newProxyInstance(BackupLedger::class.java.classLoader, arrayOf(BackupLedger::class.java)) { _, _, _ -> throw UnsupportedOperationException() } as BackupLedger
+        val host = com.markfoundry.sealedbucket.backup.cloud.LibraryHost(
+            link = { Link.UNMETERED }, phone = { throw UnsupportedOperationException() }, ledger = ledger, uriOf = { "" },
+        )
+        assertEquals("the grid's session is told the phone is offline: a kept thumbnail opens, nothing is fetched", Link.NONE, CloudGridSession.offline(host).link())
+    }
+}

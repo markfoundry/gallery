@@ -523,7 +523,7 @@ fun MediaGrid(
                         val tilePx = geometry.height(index)
                         val thumbPx = GridMath.thumbBucket(maxOf(cellPx, tilePx))
                         // A source that does not know a video's length (the Cloud library's list has none) shows the badge without "0:00".
-                        val duration = if (item.isVideo && (tileSource == null || item.durationMs > 0)) {
+                        val duration = if (showsLength(item, fromSource = tileSource != null)) {
                             remember(item.durationMs, badges, tilePx >= roomyPx) { badges.durationLayout(item.durationMs, tilePx >= roomyPx) }
                         } else {
                             null
@@ -620,6 +620,12 @@ private fun countVideos(items: List<MediaItem>, range: IntRange): Int {
     return n
 }
 
+/**
+ * Whether a tile's badge shows the video's length: a library video always (its row has one), a source's tile and a photo moved to the cloud
+ * only when a length is known (their lists have none, and "0:00" would be a wrong one).
+ */
+internal fun showsLength(item: MediaItem, fromSource: Boolean): Boolean = item.isVideo && (item.durationMs > 0 || !fromSource && !item.isCloudOnly)
+
 /** The custom actions TalkBack lists on a tile (design 5.6 and 8). */
 internal fun tileAccessibilityActions(
     item: MediaItem,
@@ -640,7 +646,8 @@ internal fun tileAccessibilityActions(
             },
         )
     }
-    if (actions != null) {
+    // A photo that is only in the bucket has no file here to share, trash or mark: it is opened, or chosen for "Remove from Photos".
+    if (actions != null && !item.isCloudOnly) {
         add(CustomAccessibilityAction("Share") { actions.share(item); true })
         add(CustomAccessibilityAction("Move to Trash") { actions.trash(item); true })
         add(

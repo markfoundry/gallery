@@ -32,7 +32,7 @@ private const val SHUTTER_FADE_MS = 100
 fun shutterApplies(from: String?, to: String?): Boolean =
     from != null && to != null && from != to && from !in viewers && to !in viewers && !(Route.isTab(from) && Route.isTab(to))
 
-private val viewers = setOf(Route.VIEWER, Route.CLOUD_VIEWER)
+private val viewers = setOf(Route.VIEWER, Route.CLOUD_VIEWER, Route.CLOUD_GRID_VIEWER)
 
 /**
  * Which route changes play the shutter: [shutterApplies], except the one a predictive back gesture made (review 1225b,

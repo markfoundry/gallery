@@ -29,6 +29,9 @@ object CloudLibraryText {
     const val CHIP_NOT_ON_PHONE = "Not on this phone"
     const val CHIP_VIDEOS = "Videos"
     const val CHIP_NOT_RESTORED = "Not restored"
+    const val CHIP_HIDDEN = "Hidden from Photos"
+    // "the Photos tab": the tab, whatever the app is called.
+    const val SHOW_IN_PHOTOS = "Show in the Photos tab"
 
     const val CHECKING_NEW = "Checking for new items"
 

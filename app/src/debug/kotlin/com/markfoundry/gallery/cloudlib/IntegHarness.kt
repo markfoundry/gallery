@@ -24,6 +24,7 @@ import com.markfoundry.gallery.domain.CloudConfig
 import com.markfoundry.gallery.domain.CloudProvider
 import com.markfoundry.gallery.freeup.BucketCopies
 import com.markfoundry.gallery.log.Log
+import com.markfoundry.gallery.ui.cloudgrid.CloudGridSession
 import com.markfoundry.gallery.ui.cloudlib.CloudLibraryWiring
 import com.markfoundry.gallery.ui.cloudlib.phoneLibraryHost
 import com.markfoundry.gallery.ui.privacy.PrivateBlur
@@ -82,6 +83,9 @@ object IntegHarness {
         CloudLibraryWiring.visit = { c -> repository(c.applicationContext).library(phoneLibraryHost(c)) }
         RestoreWiring.open = { c, scope, link -> if (on(c)) restore(c.applicationContext, link).open(scope) else RestoreWiring.openBucket(c, scope, link) }
         BucketCopies.repository = { c -> repository(c.applicationContext) }
+        // The Photos grid's own session (docs/CLOUD_GRID.md): the same offline host, over the harness bucket while its mark is there.
+        CloudGridSession.visitOf = { c -> repository(c.applicationContext).library(CloudGridSession.offline(phoneLibraryHost(c))) }
+        CloudGridSession.previewVisitOf = { c -> repository(c.applicationContext).library(CloudGridSession.online(phoneLibraryHost(c))) }
     }
 
     /**
@@ -101,7 +105,7 @@ object IntegHarness {
 
     /** `RestoreWiring.job` over [repository]. */
     private fun restore(app: Context, link: () -> Link): RestoreJob =
-        repository(app).restore(LibraryHost(link, { AndroidRestorePhone(app) }, BackupStores.ledgerOnUse(app), { source -> MediaStoreReader.uriOf(source).toString() }))
+        repository(app).restore(LibraryHost(link, { AndroidRestorePhone(app) }, RestoreWiring.ledger(app), { source -> MediaStoreReader.uriOf(source).toString() }))
 
     // ------------------------------------------------------------------------------------------------------------- seed
 
@@ -111,7 +115,7 @@ object IntegHarness {
      * from a folder the backup recorded as blurred, with a private video and a normal photo beside them. Then the destination as setup keeps it,
      * allowed, and the mark.
      */
-    fun seed(c: Context, photos: Int, freeUp: Boolean = false) {
+    fun seed(c: Context, photos: Int, freeUp: Boolean = false): List<CloudEntry> {
         clean(c)
         val app = c.applicationContext
         val code: CloudCode = HarnessKit.newCode()
@@ -200,6 +204,7 @@ object IntegHarness {
         code.wipe()
         mark(app).createNewFile()
         Log.i(TAG, "seed: ${entries.size} entries in ${(entries.size + PER_SEGMENT - 1) / PER_SEGMENT} segments, ${root.walkTopDown().count { it.isFile }} objects")
+        return entries
     }
 
     /** Marks [folder] blurred on this phone ([on]) or not, as Album options would: the cloud viewer covers what it backed up from there. */

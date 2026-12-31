@@ -294,6 +294,6 @@ class CloudLibraryPageTest {
     @Test
     fun theButtonsOfEveryPageHaveTheirWords() {
         assertEquals(listOf("Try again", "Use mobile data this time", "Open Back up", "Show all"), PageAction.entries.map { it.label })
-        assertEquals(listOf("All", "Not on this phone", "Videos", "Not restored"), LibraryFilter.entries.map { it.label })
+        assertEquals(listOf("All", "Not on this phone", "Videos", "Not restored", "Hidden from Photos"), LibraryFilter.entries.map { it.label })
     }
 }

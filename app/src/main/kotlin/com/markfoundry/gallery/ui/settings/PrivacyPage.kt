@@ -256,7 +256,7 @@ internal fun storedSummary(group: PrivacyReport.StoreGroup): String = when (grou
         "Lists made on this phone so ${AppInfo.NAME} starts fast, finds duplicates and remembers its work, including what was backed up or freed up. " +
             "They hold, for example, names, sizes, dates, fingerprints, the places photos were taken, camera details and drive names, never the photos"
     PrivacyReport.StoreGroup.CHOICES ->
-        "Your settings and what you set up, such as albums, tags and ratings, dates you set, recent searches, hidden memories, blurred folders, drives and " +
+        "Your settings and what you set up, such as albums, tags and ratings, dates you set, recent searches, hidden memories, blurred folders, the photos you removed from Photos, drives and " +
             "backup folders, and where the cloud backup goes (never its keys)"
     PrivacyReport.StoreGroup.TEMPORARY ->
         "Copies and notes kept while a share, an edit, a conversion or a backup is under way, or so Undo can put a change back. " +

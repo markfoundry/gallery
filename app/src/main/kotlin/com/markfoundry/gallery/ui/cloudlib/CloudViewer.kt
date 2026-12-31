@@ -184,6 +184,12 @@ fun CloudViewerScreen(
     onShown: (String) -> Unit = {},
     // Share link (sealed-bucket/spec/WEB_SHARING.md section 7) for the page shown; null where links cannot be made.
     sharing: ShareSheetParts? = null,
+    // The actions the opener puts first for the page shown (Photos: "Put back on this phone" while the file is in Trash).
+    first: (id: String) -> List<ToolbarAction> = { emptyList() },
+    // What the opener knows to be gone from the bucket though the list does not say so (Photos: the look after a move found the copy missing).
+    lostToo: (id: String) -> Boolean = { false },
+    // A line the opener puts at the top of Info for the page shown (Photos: the original is only in the bucket).
+    infoNote: (id: String) -> String? = { null },
     // "Remove location when sharing" (Settings > Privacy), for Send.
     stripLocationOnShare: Boolean = false,
 ) {
@@ -220,7 +226,7 @@ fun CloudViewerScreen(
     val veil = rememberCloudVeil(blurInViewer, openedId)
     val revealGate = rememberRevealGate(nav.openVault) { Toast.makeText(context, it, Toast.LENGTH_SHORT).show() }
     val currentId = ids.getOrNull(pager.currentPage)
-    val currentFacts = rememberFacts(library, rows, currentId)
+    val currentFacts = rememberFacts(library, rows, currentId, lostToo)
     val currentLost = currentFacts?.lost != false
     val currentCovered = currentId != null && veil.covers(currentId, currentFacts?.isPrivate != false)
     // A covered page shows no name or folder: Info closes with it (the app was left, so a page shown by a tap is covered again).
@@ -306,7 +312,7 @@ fun CloudViewerScreen(
                 },
         ) { page ->
             val id = ids.getOrNull(page) ?: return@HorizontalPager
-            val facts = rememberFacts(library, rows, id) ?: return@HorizontalPager
+            val facts = rememberFacts(library, rows, id, lostToo) ?: return@HorizontalPager
             // An entry of a private folder holds the secure window (no screenshot, a blank Recents card) while its page is on screen, as the Photos viewer does.
             if (facts.isPrivate) VaultSecureWindow()
             if (veil.covers(id, facts.isPrivate)) {
@@ -354,7 +360,7 @@ fun CloudViewerScreen(
     BarToolbar(toolbarKey, visible = chrome && currentId != null && drag == 0f) {
         val id = currentId ?: return@BarToolbar
         ViewerToolbar(
-            actions = listOf(
+            actions = first(id) + listOf(
                 // A covered page restores nothing: the copy would land sharp where its folder is not marked (Pictures/Restored, another phone),
                 // without the lock, as Copy to folder would (docs/PRIVATE-BLUR.md).
                 ToolbarAction(CloudViewerText.RESTORE, Icons.Outlined.Download, { asking = listOf(id) }, enabled = !currentLost && !currentCovered),
@@ -372,7 +378,7 @@ fun CloudViewerScreen(
     // Not for a frame over a page that was just covered (the effect above clears it a frame later).
     info?.takeUnless { currentCovered }?.let { id ->
         ModalBottomSheet(onDismissRequest = { info = null }) {
-            CloudInfoSheet(library, id, onRestore = {
+            CloudInfoSheet(library, id, note = infoNote(id), onRestore = {
                 info = null
                 asking = listOf(it)
             })
@@ -388,7 +394,12 @@ fun CloudViewerScreen(
  * since lost); null while that is read, so nothing is opened for an item that is not known to be a photo or a video.
  */
 @Composable
-private fun rememberFacts(library: CloudLibrary, rows: LibraryRows?, id: String?): ViewerFacts? {
+private fun rememberFacts(library: CloudLibrary, rows: LibraryRows?, id: String?, lostToo: (String) -> Boolean): ViewerFacts? =
+    rememberListed(library, rows, id)?.lostIf(id != null && lostToo(id))
+
+/** [rememberFacts] as the list and the entry say it, before what the opener knows. */
+@Composable
+private fun rememberListed(library: CloudLibrary, rows: LibraryRows?, id: String?): ViewerFacts? {
     val known = remember(rows, id) { if (id == null) ViewerFacts.GONE else ViewerFacts.of(rows, id) }
     if (known != null) return known
     val read by produceState<EntryRead?>(null, id) { value = EntryRead(id, id?.let { library.details(it) }) }
@@ -826,7 +837,7 @@ private fun VideoTexture(player: CloudPlayer, modifier: Modifier) {
  * ([onRestore] null: Restore is off now, so the copies are listed without it). The viewer's, and the library tile's Info action.
  */
 @Composable
-internal fun CloudInfoSheet(library: CloudLibrary, id: String, onRestore: ((String) -> Unit)?) {
+internal fun CloudInfoSheet(library: CloudLibrary, id: String, onRestore: ((String) -> Unit)?, note: String? = null) {
     val entry by produceState<CloudEntry?>(null, id) { value = library.details(id) }
     val place by produceState<PhonePlace>(PhonePlace.NotChecked, id) { value = library.phonePlace(id) }
     val older by produceState(emptyList<CloudEntry>(), id) { value = library.olderCopies(id) }
@@ -840,6 +851,7 @@ internal fun CloudInfoSheet(library: CloudLibrary, id: String, onRestore: ((Stri
         verticalArrangement = Arrangement.spacedBy(Spacing.m),
     ) {
         if (dot) DotHeading(CloudViewerText.DETAILS) else Text(CloudViewerText.DETAILS, style = MaterialTheme.typography.titleLarge)
+        if (note != null) Text(note, style = MaterialTheme.typography.bodyLarge)
         val e = entry
         if (e != null) {
             val rows = CloudInfo.rows(e, place)

@@ -50,6 +50,9 @@ data class ViewerFacts(
     /** The list says the file is on this phone, or does not know yet (null): the poster is asked of the phone first ([CloudThumbs.answer]). */
     val onPhone: Boolean? = false,
 ) {
+    /** These facts, and lost when the opener knows the copy is gone ([lost]) though the list does not say so. */
+    fun lostIf(lost: Boolean): ViewerFacts = if (lost && !this.lost) copy(lost = true) else this
+
     companion object {
         /** An item neither the list nor the entries name: shown as missing, and nothing is asked of the bucket for it. */
         val GONE = ViewerFacts(isVideo = false, sizeBytes = 0, width = 0, height = 0, takenMs = 0, isPrivate = false, hasThumb = false, lost = true)

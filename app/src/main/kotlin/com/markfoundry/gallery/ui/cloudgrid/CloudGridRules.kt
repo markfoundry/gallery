@@ -1,0 +1,134 @@
+package com.markfoundry.gallery.ui.cloudgrid
+
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.material.icons.outlined.LibraryAdd
+import androidx.compose.material.icons.outlined.RestoreFromTrash
+import androidx.compose.material.icons.outlined.VisibilityOff
+import androidx.compose.material.icons.outlined.Share
+import androidx.compose.ui.graphics.vector.ImageVector
+import com.markfoundry.gallery.cloudgrid.GridFilter
+import com.markfoundry.gallery.cloudgrid.MovedTiles
+import com.markfoundry.gallery.data.MediaItem
+import com.markfoundry.gallery.ui.components.ToolbarAction
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.util.Locale
+
+/** The words of the moved photos in Photos (docs/CLOUD_GRID.md, "Words for owner sign-off"). UK spelling. */
+object CloudGridText {
+    const val CHIP_ALL = "All"
+    const val CHIP_ON_PHONE = "On this phone"
+    const val CHIP_CLOUD_ONLY = "Cloud only"
+    // What the filter holds, not what the bucket holds: the bucket may have photos this phone did not move, or that were removed from Photos.
+    const val EMPTY_CLOUD = "No photo you moved to your bucket is shown here."
+    const val EMPTY_PHONE = "No photo here is on this phone."
+    const val REMOVE = "Remove from Photos"
+    const val UNDO = "Undo"
+    const val REMOVE_MIXED = "Choose only photos that are in your bucket to remove them from Photos."
+    const val RESTORE_FIRST = "Restore these to the phone first."
+    const val RESTORE_SOME_FIRST = "Some of these are only in your bucket. Restore them to the phone first."
+    const val PUT_BACK = "Put back on this phone"
+    const val INFO_CLOUD = "The original is in your cloud backup, not on this phone."
+    const val INFO_IN_TRASH = "The original is in your cloud backup. This phone still has it in Trash."
+    const val INFO_LOST = "The original is no longer in your cloud backup."
+    const val REMOVE_TITLE = "Remove from Photos?"
+    const val REMOVE_BODY = "It stays in your bucket and in the Cloud library, where you can show it in the Photos tab again. No file is deleted."
+    const val REMOVE_BODY_LOST = "Its copy is no longer in your bucket. This only takes it out of the Photos tab."
+    const val CANCEL = "Cancel"
+    const val REMOVE_CONFIRM = "Remove"
+    const val ONLY_IN_BUCKET = "only in your bucket"
+    const val NOT_IN_BUCKET = "no longer in your bucket"
+
+    fun label(filter: GridFilter): String = when (filter) {
+        GridFilter.ALL -> CHIP_ALL
+        GridFilter.ON_PHONE -> CHIP_ON_PHONE
+        GridFilter.CLOUD_ONLY -> CHIP_CLOUD_ONLY
+    }
+
+    /**
+     * "3 removed from Photos. They stay in your bucket." With one among them whose copy was found missing ([anyLost]) it says only what was
+     * done: that one is not in the bucket to stay.
+     */
+    fun removed(count: Int, anyLost: Boolean = false): String = when {
+        anyLost -> "$count removed from Photos."
+        count == 1 -> "1 removed from Photos. It stays in your bucket."
+        else -> "$count removed from Photos. They stay in your bucket."
+    }
+
+    /** The sentence for an action that needs the file on the phone: [allCloud] when every chosen item is a moved photo. */
+    fun restoreFirst(allCloud: Boolean): String = if (allCloud) RESTORE_FIRST else RESTORE_SOME_FIRST
+
+    /**
+     * What TalkBack adds for a cloud tile: "only in your bucket" ("no longer in your bucket" when its copy was found missing: [lost]), and
+     * while this phone still has it in Trash, until when, the month in the device's language.
+     */
+    fun spoken(inTrashUntilSec: Long, lost: Boolean = false, zone: ZoneId = ZoneId.systemDefault(), locale: Locale = Locale.getDefault()): String {
+        val where = if (lost) NOT_IN_BUCKET else ONLY_IN_BUCKET
+        if (inTrashUntilSec <= 0) return where
+        val day = Instant.ofEpochSecond(inTrashUntilSec).atZone(zone).format(DateTimeFormatter.ofPattern("d MMMM", locale))
+        return "$where, in Trash on this phone until $day"
+    }
+}
+
+/** What a tap on a tile of the Photos grid opens. */
+sealed interface GridOpen {
+    /** The main viewer, over the phone's files of the list only (it cannot show a photo that is not on the phone). */
+    data class Phone(val items: List<MediaItem>, val index: Int) : GridOpen
+
+    /** The Cloud viewer, over the moved photos of the list only, by their object ids. */
+    data class Cloud(val ids: List<String>, val index: Int) : GridOpen
+}
+
+object CloudGridRules {
+    /**
+     * What opens for the item at [index] of [list] (the viewer's order): a phone file opens the main viewer among the phone files, a moved photo
+     * the Cloud viewer among the moved ones. Two viewers, each paging over its own kind. Null when the tile is a moved photo these [tiles] do not
+     * know (the list is a moment older than they are): nothing opens.
+     */
+    fun open(list: List<MediaItem>, index: Int, tiles: MovedTiles): GridOpen? {
+        val item = list.getOrNull(index) ?: return null
+        if (!item.isCloudOnly) {
+            if (list.none { it.isCloudOnly }) return GridOpen.Phone(list, index)
+            val phone = list.filter { !it.isCloudOnly }
+            return GridOpen.Phone(phone, phone.indexOfFirst { it.id == item.id })
+        }
+        val id = tiles.objectOf(item.id) ?: return null
+        val ids = tiles.idsIn(list)
+        return GridOpen.Cloud(ids, ids.indexOf(id))
+    }
+
+    /**
+     * What the Cloud viewer shows first for a moved photo: "Put back on this phone" while this phone has it in Trash ([inTrash]), also for
+     * one the bucket lost; then "Remove from Photos", which hides the tile and deletes nothing. The viewer's own Restore, Info, Share link
+     * and Send follow. There is no Edit, Rotate, Delete or Move to Vault: the original is not on this phone.
+     */
+    fun first(inTrash: MediaItem?, onPutBack: (MediaItem) -> Unit, onRemove: () -> Unit): List<ToolbarAction> = listOfNotNull(
+        inTrash?.let { ToolbarAction(CloudGridText.PUT_BACK, Icons.Outlined.RestoreFromTrash, { onPutBack(it) }) },
+        ToolbarAction(CloudGridText.REMOVE, Icons.Outlined.VisibilityOff, onRemove),
+    )
+
+    /** Info's first line for a moved photo: where the original is. */
+    fun infoNote(lost: Boolean, inTrash: Boolean): String = when {
+        lost -> CloudGridText.INFO_LOST
+        inTrash -> CloudGridText.INFO_IN_TRASH
+        else -> CloudGridText.INFO_CLOUD
+    }
+
+    /**
+     * The usual actions the cloud selection bar still shows, each answering with one sentence: Share and Add to album always, "Move to Trash"
+     * only when a phone file is among the chosen ([allCloud] false).
+     */
+    fun offActions(allCloud: Boolean): List<Pair<String, ImageVector>> = listOfNotNull(
+        "Share" to Icons.Outlined.Share,
+        "Add to album" to Icons.Outlined.LibraryAdd,
+        if (allCloud) null else "Move to Trash" to Icons.Outlined.DeleteOutline,
+    )
+
+    /** Whether a selection holds a moved photo: the usual actions need the file on the phone, so the bar changes. */
+    fun anyCloud(selected: List<MediaItem>): Boolean = selected.any { it.isCloudOnly }
+
+    /** "Remove from Photos" is for moved photos only: on when every chosen item is one. */
+    fun canRemove(selected: List<MediaItem>): Boolean = selected.isNotEmpty() && selected.all { it.isCloudOnly }
+}

@@ -9,6 +9,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.runBlocking
@@ -267,7 +268,7 @@ class CloudLibraryControllerTest {
         val c = controller(library, queue)
         assertEquals(listOf(LibraryFilter.ALL, LibraryFilter.NOT_ON_PHONE, LibraryFilter.VIDEOS), c.chips.value)
         queue.flow.value = RestoreState(RestoreStatus.DONE, failedIds = listOf(testId(2)))
-        assertEquals(LibraryFilter.entries.toList(), await { c.chips.first { LibraryFilter.NOT_RESTORED in it } })
+        assertEquals(LibraryFilter.entries - LibraryFilter.HIDDEN, await { c.chips.first { LibraryFilter.NOT_RESTORED in it } })
         c.choose(LibraryFilter.NOT_RESTORED)
         assertEquals(listOf(testId(2)), await { c.tiles.first { it.items.size == 1 } }.ids)
         // The chip stays while it is the one on, so the screen never shows a filter that has no chip.
@@ -275,5 +276,24 @@ class CloudLibraryControllerTest {
         assertTrue(LibraryFilter.NOT_RESTORED in await { c.chips.first { true } })
         c.choose(LibraryFilter.ALL)
         assertFalse(LibraryFilter.NOT_RESTORED in await { c.chips.first { LibraryFilter.NOT_RESTORED !in it } })
+    }
+
+    @Test
+    fun theHiddenChipShowsOnlyWhileSomethingWasRemovedFromPhotosAndListsThoseItems() {
+        val hidden = MutableStateFlow<Set<String>>(emptySet())
+        val c = CloudLibraryController(FakeLibrary(ready), FakeQueue(), screen, readContext = Dispatchers.Unconfined, hidden = hidden)
+        assertFalse(LibraryFilter.HIDDEN in c.chips.value)
+        hidden.value = setOf(testId(1), testId(2))
+        assertTrue(LibraryFilter.HIDDEN in await { c.chips.first { LibraryFilter.HIDDEN in it } })
+        c.choose(LibraryFilter.HIDDEN)
+        assertEquals(setOf(testId(1), testId(2)), await { c.tiles.first { it.items.size == 2 } }.ids.toSet())
+        // Shown in Photos again: it leaves the list, and the chip stays while it is the one on.
+        hidden.value = setOf(testId(2))
+        assertEquals(listOf(testId(2)), await { c.tiles.first { it.items.size == 1 } }.ids)
+        hidden.value = emptySet()
+        assertTrue(await { c.tiles.first { it.items.isEmpty() } }.nothingHere)
+        assertTrue(LibraryFilter.HIDDEN in c.chips.value)
+        c.choose(LibraryFilter.ALL)
+        assertFalse(LibraryFilter.HIDDEN in await { c.chips.first { LibraryFilter.HIDDEN !in it } })
     }
 }

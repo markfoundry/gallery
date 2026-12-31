@@ -18,6 +18,7 @@ import androidx.compose.material.icons.outlined.Link
 import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material.icons.outlined.SignalCellularAlt
+import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material.icons.outlined.WifiOff
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -36,6 +37,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import androidx.compose.ui.Modifier
@@ -116,10 +118,17 @@ fun CloudLibraryScreen(
     lastTiles: LastTiles? = null,
     // Share link (sealed-bucket/spec/WEB_SHARING.md section 7) over the selection; null where links cannot be made.
     sharing: ShareSheetParts? = null,
+    // What was removed from Photos, and how to show it there again: the "Hidden from Photos" chip and its one action. Null: no such chip.
+    hidden: HiddenFromPhotos? = null,
 ) {
     val scope = rememberCoroutineScope()
     val hostNow = rememberUpdatedState(host)
-    val controller = remember(library, restore) { CloudLibraryController(library, restore, scope, host = { hostNow.value }, allowedBefore = meteredAllowed, last = lastTiles ?: LastTiles()) }
+    val controller = remember(library, restore) {
+        CloudLibraryController(
+            library, restore, scope, host = { hostNow.value }, allowedBefore = meteredAllowed, last = lastTiles ?: LastTiles(),
+            hidden = hidden?.ids ?: MutableStateFlow(emptySet()),
+        )
+    }
     LaunchedEffect(controller, startFilter) {
         if (startFilter != null) {
             controller.choose(startFilter)
@@ -190,6 +199,17 @@ fun CloudLibraryScreen(
     BarToolbar(restoreKey, visible = selecting) {
         val chosen = selection.ids
         val count = tiles.restorable(chosen).size
+        if (filter == LibraryFilter.HIDDEN && hidden != null) {
+            // Under this chip the one thing to do is to bring them back to Photos; Restore is under every other chip.
+            SelectionToolbar(
+                primary = ToolbarAction(CloudLibraryText.SHOW_IN_PHOTOS, Icons.Outlined.Visibility, {
+                    hidden.show(tiles.idsOf(selection.ids))
+                    selection.clear()
+                }),
+                actions = emptyList(),
+            )
+            return@BarToolbar
+        }
         SelectionToolbar(
             primary = ToolbarAction(
                 CloudLibraryText.restoreButton(count, tiles.restorableBytes(chosen)), Icons.Outlined.Download,

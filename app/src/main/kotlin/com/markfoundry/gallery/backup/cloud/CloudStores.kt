@@ -10,6 +10,10 @@ import com.markfoundry.gallery.backup.BackupStores
 import com.markfoundry.gallery.backup.BackupWatch
 import com.markfoundry.gallery.backup.BigFiles
 import com.markfoundry.gallery.backup.CloudAuto
+import com.markfoundry.gallery.cloudgrid.CloudHidden
+import com.markfoundry.gallery.cloudgrid.CloudHiddenStore
+import com.markfoundry.gallery.cloudgrid.PreviewKeeper
+import com.markfoundry.gallery.cloudgrid.PreviewPasses
 import com.markfoundry.sealedbucket.backup.BackupTargetIds
 import com.markfoundry.sealedbucket.backup.KeyedTarget
 import com.markfoundry.sealedbucket.backup.LedgerFull
@@ -75,6 +79,9 @@ object CloudStores {
      */
     fun keepNewDestination(context: Context, done: CloudConfig) {
         val app = context.applicationContext
+        // The previews of photos moved to the bucket that is being left are fetched no more.
+        PreviewPasses.phone.stop()
+        PreviewKeeper.phoneIfAny()?.forget()
         val backup = BackupStores.config(app)
         val old = backup.flow.value.treeUri
         config(app).update { done.withRulesOf(it) }
@@ -111,7 +118,13 @@ object CloudStores {
      * deletes a hidden row only when it is this app's own and still hidden; then the restore's card shows the queue gone.
      */
     private fun clearLocal(app: Context) {
+        // First: a pass that keeps the previews of a move is ended and waited for, so it asks that bucket for no more and writes no
+        // thumbnail back after the caches are gone.
+        PreviewPasses.phone.stop()
+        PreviewKeeper.phoneIfAny()?.forget()
         CloudSession.phoneRepository(app).forgetLocal(AndroidRestorePhone(app))
+        // What was removed from Photos names objects of that destination only (docs/CLOUD_GRID.md): none is kept for the next one.
+        CloudHiddenStore.of(app).update { CloudHidden() }
         RestoreScheduler.refresh(app)
     }
 

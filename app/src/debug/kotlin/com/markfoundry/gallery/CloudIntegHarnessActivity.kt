@@ -2,6 +2,7 @@ package com.markfoundry.gallery
 
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import com.markfoundry.gallery.cloudgrid.CloudGridPerf
 import com.markfoundry.gallery.cloudlib.IntegHarness
 import com.markfoundry.gallery.log.Log
 import kotlin.concurrent.thread
@@ -22,11 +23,16 @@ class CloudIntegHarnessActivity : ComponentActivity() {
                 Log.i(TAG, "probe $probe: start, pid ${android.os.Process.myPid()}")
                 when (probe) {
                     "seed" -> IntegHarness.seed(app, intent.getIntExtra("photos", 60), freeUp = intent.getBooleanExtra("freeup", false))
+                    // docs/CLOUD_GRID.md, "Speed": the harness bucket's photos as photos this phone moved, with their previews kept.
+                    "moved" -> CloudGridPerf.seed(app, intent.getIntExtra("photos", 60), intent.getLongExtra("first", 0L), intent.getLongExtra("last", 0L), intent.getBooleanExtra("previews", true))
                     "slow" -> IntegHarness.slow(app, intent.getLongExtra("ms", 0L))
                     "down" -> IntegHarness.down(app, intent.getBooleanExtra("on", true))
                     "blur" -> IntegHarness.blur(app, IntegHarness.FOLDER, intent.getBooleanExtra("on", true))
                     "report" -> IntegHarness.report(app)
-                    "clean" -> IntegHarness.clean(app)
+                    "clean" -> {
+                        CloudGridPerf.clean(app)
+                        IntegHarness.clean(app)
+                    }
                     else -> Log.w(TAG, "probe $probe: unknown")
                 }
                 Log.i(TAG, "probe $probe: end")

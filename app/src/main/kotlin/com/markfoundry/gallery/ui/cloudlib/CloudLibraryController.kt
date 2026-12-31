@@ -36,7 +36,13 @@ enum class LibraryFilter(val label: String) {
     NOT_ON_PHONE(CloudLibraryText.CHIP_NOT_ON_PHONE),
     VIDEOS(CloudLibraryText.CHIP_VIDEOS),
     NOT_RESTORED(CloudLibraryText.CHIP_NOT_RESTORED),
+
+    /** What the user removed from Photos (docs/CLOUD_GRID.md): listed here, to show them in Photos again. */
+    HIDDEN(CloudLibraryText.CHIP_HIDDEN),
 }
+
+/** What the user removed from Photos ([ids], object ids), and how the library shows some of them there again. */
+class HiddenFromPhotos(val ids: StateFlow<Set<String>>, val show: (List<String>) -> Unit)
 
 /** The one button a banner or a message offers. */
 enum class PageAction(val label: String) {
@@ -206,6 +212,9 @@ class CloudTiles(val rows: LibraryRows, val items: List<MediaItem>, private val 
     /** The object id of a tile. */
     fun idOf(tileId: Long): String? = rowOf(tileId).takeIf { it >= 0 }?.let(rows::id)
 
+    /** The object ids of [selected]. */
+    fun idsOf(selected: Collection<Long>): List<String> = selected.mapNotNull(::idOf)
+
     /** The object ids of [selected] that can be restored: an item the bucket lost is not selectable, so it is left out here. */
     fun restorable(selected: Collection<Long>): List<String> = selected.mapNotNull { t ->
         val row = rowOf(t)
@@ -243,7 +252,7 @@ class CloudTiles(val rows: LibraryRows, val items: List<MediaItem>, private val 
             return selected.filterTo(HashSet()) { it in live }
         }
 
-        fun of(rows: LibraryRows, filter: LibraryFilter, notRestored: Set<String> = emptySet()): CloudTiles {
+        fun of(rows: LibraryRows, filter: LibraryFilter, notRestored: Set<String> = emptySet(), hidden: Set<String> = emptySet()): CloudTiles {
             val keep = ArrayList<Int>(rows.size)
             for (i in 0 until rows.size) {
                 val shown = when (filter) {
@@ -251,6 +260,7 @@ class CloudTiles(val rows: LibraryRows, val items: List<MediaItem>, private val 
                     LibraryFilter.NOT_ON_PHONE -> CloudThumbs.phoneOf(rows, i) == false
                     LibraryFilter.VIDEOS -> rows.isVideo(i)
                     LibraryFilter.NOT_RESTORED -> rows.id(i) in notRestored
+                    LibraryFilter.HIDDEN -> rows.id(i) in hidden
                 }
                 if (shown) keep += i
             }
@@ -309,11 +319,16 @@ class LastTiles {
     }
 }
 
-/** What a set of tiles is made of: the list (the very same one, not an equal one), the chip, and the items that failed to restore. */
-class TilesOf(val rows: LibraryRows, val filter: LibraryFilter, val failed: List<String>) {
-    override fun equals(other: Any?): Boolean = other is TilesOf && other.rows === rows && other.filter == filter && other.failed == failed
+/**
+ * What a set of tiles is made of: the list (the very same one, not an equal one), the chip, the items that failed to restore, and under the
+ * "Hidden from Photos" chip what was removed from Photos (under another chip a change of those makes no new tiles).
+ */
+class TilesOf(val rows: LibraryRows, val filter: LibraryFilter, val failed: List<String>, hidden: Set<String> = emptySet()) {
+    val hidden: Set<String> = if (filter == LibraryFilter.HIDDEN) hidden else emptySet()
 
-    override fun hashCode(): Int = (System.identityHashCode(rows) * 31 + filter.hashCode()) * 31 + failed.hashCode()
+    override fun equals(other: Any?): Boolean = other is TilesOf && other.rows === rows && other.filter == filter && other.failed == failed && other.hidden == hidden
+
+    override fun hashCode(): Int = ((System.identityHashCode(rows) * 31 + filter.hashCode()) * 31 + failed.hashCode()) * 31 + hidden.hashCode()
 }
 
 /**
@@ -332,6 +347,8 @@ class CloudLibraryController(
     // "Use mobile data this time" was tapped earlier in this visit (on the library before a trip to the viewer): the thumbnails keep its rule.
     allowedBefore: Boolean = false,
     private val last: LastTiles = LastTiles(),
+    // The object ids removed from Photos: the "Hidden from Photos" chip lists them.
+    private val hidden: StateFlow<Set<String>> = MutableStateFlow(emptySet()),
 ) {
     private var reads: CoroutineScope? = null
 
@@ -353,13 +370,13 @@ class CloudLibraryController(
      * only when the list, the chip or the failed items change: a restore's progress (every file) or a read's count must not make a new grid source,
      * which would start every tile's picture again. The first ones are those this visit drew last ([LastTiles]) when made of the same.
      */
-    val tiles: StateFlow<CloudTiles> = combine(page, chosen, restore.state) { p, f, r -> TilesOf(p.rows, f, r.failedIds) }
+    val tiles: StateFlow<CloudTiles> = combine(page, chosen, restore.state, hidden) { p, f, r, h -> TilesOf(p.rows, f, r.failedIds, h) }
         .distinctUntilChanged()
-        .mapLatest { of -> of to (last.of(of) ?: CloudTiles.of(of.rows, of.filter, of.failed.toSet())) }
+        .mapLatest { of -> of to (last.of(of) ?: CloudTiles.of(of.rows, of.filter, of.failed.toSet(), of.hidden)) }
         .flowOn(Dispatchers.Default)
         .onEach { (of, made) -> last.keep(of, made) }
         .map { it.second }
-        .stateIn(scope, SharingStarted.Eagerly, last.of(TilesOf(page.value.rows, chosen.value, restore.state.value.failedIds)) ?: CloudTiles.EMPTY)
+        .stateIn(scope, SharingStarted.Eagerly, last.of(TilesOf(page.value.rows, chosen.value, restore.state.value.failedIds, hidden.value)) ?: CloudTiles.EMPTY)
 
     /**
      * Changes each time the list goes between "the bucket cannot be asked now" (offline, mobile data not allowed, refused) and a state that asks it: a tile
@@ -368,9 +385,18 @@ class CloudLibraryController(
     val epoch: StateFlow<Int> = library.state.map { CloudLibraryPage.asks(it) }.distinctUntilChanged().runningFold(0) { n, _ -> n + 1 }
         .stateIn(scope, SharingStarted.Eagerly, 0)
 
-    /** The chips offered: "Not restored" only while some item failed to restore (or while it is the chip on). */
-    val chips: StateFlow<List<LibraryFilter>> = combine(restore.state, chosen) { r, f ->
-        LibraryFilter.entries.filter { it != LibraryFilter.NOT_RESTORED || r.failedIds.isNotEmpty() || f == LibraryFilter.NOT_RESTORED }
+    /**
+     * The chips offered: "Not restored" only while some item failed to restore, "Hidden from Photos" only while something was removed from
+     * Photos (or while it is the chip on).
+     */
+    val chips: StateFlow<List<LibraryFilter>> = combine(restore.state, chosen, hidden) { r, f, h ->
+        LibraryFilter.entries.filter {
+            when (it) {
+                LibraryFilter.NOT_RESTORED -> r.failedIds.isNotEmpty() || f == it
+                LibraryFilter.HIDDEN -> h.isNotEmpty() || f == it
+                else -> true
+            }
+        }
     }.stateIn(scope, SharingStarted.Eagerly, listOf(LibraryFilter.ALL, LibraryFilter.NOT_ON_PHONE, LibraryFilter.VIDEOS))
 
     /** The screen came on: read the list (the saved one shows at once). */

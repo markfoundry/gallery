@@ -16,6 +16,8 @@ import com.markfoundry.gallery.log.LogFile
 import com.markfoundry.gallery.perf.MemoryPolicy
 import com.markfoundry.gallery.perf.Perf
 import com.markfoundry.gallery.settings.SettingsStore
+import com.markfoundry.gallery.ui.cloudgrid.CloudGridSession
+import com.markfoundry.gallery.ui.cloudlib.CloudThumbKeyer
 import com.markfoundry.gallery.ui.cloudlib.CloudSendFiles
 import com.markfoundry.gallery.ui.cloudlib.ForegroundSweep
 import com.markfoundry.gallery.ui.privacy.PrivateBlur
@@ -64,7 +66,12 @@ class GalleryApp : Application(), SingletonImageLoader.Factory {
             .components {
                 add(MediaThumbKeyer())
                 add(MediaThumbFetcher.Factory())
+                // The moved photos' tiles in Photos (docs/CLOUD_GRID.md): opened from the sealed thumbnails kept on this phone, in memory only.
+                add(CloudThumbKeyer())
+                add(CloudGridSession.fetcher(this@GalleryApp))
             }
+            // No disk cache, ever: a cloud tile is a decrypted picture, and nothing decrypted is written to the disk (CloudGridRulesTest).
+            .diskCache(null)
             // About 18% of the app's memory class (it was 25%): the thumbnails of a few screens, with room for the grid to come
             // back to after the viewer. The viewer's screen-sized photos are kept out of this cache (ZoomableImage). A larger
             // cache only keeps bitmaps the grid has scrolled past, and each is also a texture the GPU holds (docs/EFFICIENCY.md).
