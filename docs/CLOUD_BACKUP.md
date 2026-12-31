@@ -1801,7 +1801,8 @@ code; every name is in `sealed-bucket/kotlin/core`, `backup/cloud`.
   not stop a tombstone, it stops the purge); (4) the marker: raised to 2 with `r` only when `repo.json` still reads as it did before the
   list was read, then read back, and no tombstone is written unless the read-back is an accepted 2 of this code
   (`WAITING_FOR_MARKER`); (5) per id, the row records the tombstone it writes (`queue.claim`) before the tombstone goes into the sealed
-  index journal (`CloudIndex.bury`), then one segment is stored at once (`flushRemoval`); (6) the list is read again and the ledger is
+  index journal (`CloudIndex.bury`), then one segment is stored at once (`flushRemoval`); (6) the list is read again, **always when this run stored a line, whether or not it goes on to the purge** (a host's run mostly does not:
+  `run(purge = false)`), and the ledger is
   settled by what it says (`markRemoved`, `unremove`), then the row goes; (7) the purge. At step 1, with every other writer shut out, the
   writer reads its journal, state and records again (`reopen`): a writer kept across a backup never saves what it read before over what
   the backup saved since.
@@ -1856,13 +1857,24 @@ only for the Cloud library's visit, and both red buttons are off until the count
   this cloud. The red button works only once the count is typed (`CloudDeleteRules.mayConfirm`; asked for every delete and every erase, which is
   stricter than decision D6). The tap saves the request on this phone and asks for the worker; nothing is sent from the tap.
 - **The card** in the Cloud library: what waits and for what (Wi-Fi, a backup or restore going, the cloud's time, its confirmation, a refusal),
-  with Cancel while no run has started on it; then what the last run did, from `RemovalRun`'s counts ("Deleted 12 items from the cloud. They stay
+  with Cancel while a delete or an erase waits that no run has started on (`CloudDeleteGate.state`: an item a run has taken is not counted).
+  **Cancel takes back deletes and erases only, never a put back** (`DeleteRequests.cancel`): a put back asked for in time and then dropped
+  could not be asked for again in the last hour, and its item would be erased when its hold ends. With both waiting the card says so
+  ("Cancel takes back the delete only. A put back is not cancelled."); a put back alone has no Cancel. A Cancel that comes after a run took
+  the items says "It already started, so it cannot be taken back. You can put it back after." (nothing is promised of an erase), never
+  "try again"; "Could not cancel now ... Try again in a moment." is said only when the saved requests could not be opened. Then what the last run did, from `RemovalRun`'s counts ("Deleted 12 items from the cloud. They stay
   held for 30 days, then 340 MB is freed in your cloud."). "Erased" is said only of what the purge says is gone, never with a key that cannot erase.
 - **Deleted from cloud** (the library's menu, and Show on the card): the lines of the list read whole in this visit (`LibraryVisit.deleted`), each
   with Put back, Erase now (a second step with the typed count) or Back up again (only once it can no longer be put back and its file is on this
   phone), and Erase all now. A put back and an erase hand back exactly the line that was shown (`seenOf`). No thumbnail is drawn: the list of a
   deleted item no longer says whether its folder was private. Any answer of the writer but "queued" is said as "could not be done now".
-- **The worker** (`CloudDeleteWorker`, unique work `cloud-delete`): asked for after a request, after a cloud backup run ended and at app start;
+- **The delete sheet cannot be left between the tap and its answer**: while the request is being saved Back, a swipe and Cancel wait, and
+  the save and its answer are one piece a closed sheet does not cut (`askedInOnePiece`), so no request is saved with nobody told.
+- **Stop using and a new destination** cancel the work, wait for a run that is inside (30 s) and keep everything that opens the saved
+  requests out until the destination's files are gone (`CloudDeleteScheduler.stopAndHold`, `DeleteRunGate`): a run in flight would go on
+  writing to the old cloud and make its journal, state and records again. A run that did not stop forgets nothing
+  ("A delete from your cloud is still being applied and did not stop. Nothing was changed. Try again in a moment.").
+- **The worker** (`CloudDeleteWorker`, unique work `cloud-delete`): asked for after a request, after a cloud backup run or a restore ended and at app start;
   constraints an unmetered network and a battery that is not low, linear back-off, at most 5 tries. It checks the network again itself, stops
   between items when it is gone, and looks for items to erase only in a cloud this phone saw hold deletes and at most once a day. It never asks
   the mobile backup's consent or limit anything.
@@ -1875,8 +1887,10 @@ only for the Cloud library's visit, and both red buttons are off until the count
 
 **Not built in the screens round.** The phone gallery's tick box "Also delete from the cloud" (D3), "From the cloud and this phone", the viewer's
 menu entry, the choice of 7 or 90 days, the warning and tick box for items in share links (D10; the sheet's details say links work until the items
-are erased), "N other files share this copy", the row on the Trash screen and the count in the menu, thumbnails in the list, a run through the
-real writer against the fake cloud from the app's tests, and the check of one real Backblaze cloud by hand (`tools/b2-check`).
+are erased), "N other files share this copy", the row on the Trash screen and the count in the menu, thumbnails in the list, a cancel of a waiting
+put back, the words for requests that wait when a destination is changed or forgotten, and the check of one real Backblaze cloud by hand
+(`tools/b2-check`). The app's tests run the real writer against the fake cloud through its two entry points (`CloudDeleteEndToEndTest`:
+the first delete with no look for items to erase, an undo before the run, a put back, a Cancel after a run started, Stop using during a run).
 
 **What the engine fixes ask of the screens (the engine's own list, kept as it was written; the items above say which are built).**
 
