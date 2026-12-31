@@ -9,6 +9,18 @@ spec = importlib.util.spec_from_file_location("package_api", os.path.join(HERE, 
 api = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(api)
 
+# The host app's two entry points to "Delete from cloud" (spec/CLOUD_DELETE.md section 12.2, rule 1): the only app files that opt in to the
+# package's own API, so the only ones that may import a held-back name. The app's DeleteFromCloudEntryPointsTest and OptInGuardTest keep the
+# same two; every other app file is still held to the host list.
+ENTRY_POINT_FILES = (
+    "app/src/main/kotlin/com/markfoundry/gallery/backup/cloud/removal/CloudDeleteWorker.kt",
+    "app/src/main/kotlin/com/markfoundry/gallery/backup/cloud/removal/PhoneCloudDeletes.kt",
+)
+# What those two may import of the held-back names: the removal writer's and the purge's own declarations (by the file that declares them),
+# and the deleted line a put back or an erase hands back. A key, a client or a seal imported there fails as it does anywhere else.
+ENTRY_POINT_AREA = ("Purge.kt", "RemovalFiles.kt", "RemovalRules.kt", "Removals.kt")
+ENTRY_POINT_ALSO = ("com.markfoundry.sealedbucket.backup.cloud.Tombstone",)
+
 
 def listed(src):
     """path to (kind, marked) for one synthetic file."""
@@ -155,10 +167,12 @@ class TreeTest(unittest.TestCase):
         self.assertEqual({"kotlin/core", "kotlin/transport-jdk"}, {d.module for d in self.decls})
 
     def test_every_package_name_the_app_imports_is_on_the_host_list(self):
-        # The app compiles against the package and names no marker, so each import of a package declaration is something a host may
-        # call: one missing from the list, or held back, is a reading of the sources this script gets wrong. Which imports are the
-        # package's is found by a plain text search for top-level declarations, not by the parser under test.
+        # The app compiles against the package and names no marker outside ENTRY_POINT_FILES, so each import of a package declaration
+        # is something a host may call: one missing from the list, or held back, is a reading of the sources this script gets wrong
+        # (or an app file reaching the package's internals). Which imports are the package's is found by a plain text search for
+        # top-level declarations, not by the parser under test.
         listed = {d.file.rsplit("/", 1)[0].replace("/", ".") + "." + d.path: d.marked for d in self.decls if not d.path.endswith("()")}
+        declared_in = {d.file.rsplit("/", 1)[0].replace("/", ".") + "." + d.path: d.file.rsplit("/", 1)[1] for d in self.decls}
         # A top-level extension is listed under its receiver (`BackupFinish.shownIfWrittenAt`) and imported by its own name.
         for d in self.decls:
             if d.kind in ("fun", "val", "var") and "." in d.path and f" {d.path}" in d.signature:
@@ -174,7 +188,7 @@ class TreeTest(unittest.TestCase):
         host = api.ROOT.parent
         if not (host / "app/src/main").is_dir():
             self.skipTest("no host app around the package")
-        seen, bad = 0, []
+        seen, bad, entry = 0, [], []
         for src in ("app/src/main", "app/src/debug"):
             for f in sorted((host / src).rglob("*.kt")):
                 for imp in re.findall(r"(?m)^import\s+(com\.markfoundry\.sealedbucket\.[\w.]+)", f.read_text(encoding="utf-8")):
@@ -184,9 +198,19 @@ class TreeTest(unittest.TestCase):
                         continue
                     seen += 1
                     known = [p for p in (".".join(segs[: k + 1]) for k in range(at, len(segs))) if p in listed]
-                    if ".".join(segs[: at + 1]) not in listed or listed[known[-1]]:
-                        bad.append(f"{f.relative_to(host)}: {imp}")
+                    rel = f.relative_to(host).as_posix()
+                    if ".".join(segs[: at + 1]) not in listed:
+                        bad.append(f"{rel}: {imp}")
+                    elif listed[known[-1]]:
+                        (entry if rel in ENTRY_POINT_FILES else bad).append(f"{rel}: {known[-1]}")
         self.assertEqual([], bad)
+        # The exception is for two files that are there and use it: a rename or a move fails here instead of leaving a dead name on the list.
+        for rel in ENTRY_POINT_FILES:
+            self.assertTrue((host / rel).is_file(), rel)
+        self.assertEqual(set(ENTRY_POINT_FILES), {e.split(": ")[0] for e in entry})
+        # And it is no wider than the deletion's own declarations.
+        outside = [e for e in entry if declared_in[e.split(": ")[1]] not in ENTRY_POINT_AREA and e.split(": ")[1] not in ENTRY_POINT_ALSO]
+        self.assertEqual([], outside)
         self.assertGreater(seen, 100)
 
     def test_the_page_is_current(self):
