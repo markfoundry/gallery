@@ -2,6 +2,7 @@ package com.markfoundry.gallery.ui.freeup
 
 import com.markfoundry.gallery.data.ManageStatus
 import com.markfoundry.gallery.freeup.CheckEnd
+import com.markfoundry.gallery.freeup.CheckMethod
 import com.markfoundry.gallery.freeup.FreeUpCheckState
 import com.markfoundry.gallery.freeup.FreeUpEngine
 import com.markfoundry.gallery.freeup.FreeUpKinds
@@ -290,6 +291,8 @@ class FreeUpController(
     fun setIncludePrivate(include: Boolean) = options { it.copy(includePrivate = include) }
 
     fun setCheckVideosInFull(inFull: Boolean) = options { it.copy(checkVideosInFull = inFull) }
+
+    fun setCheckMethod(method: CheckMethod) = options { it.copy(method = method) }
 
     fun setFolderList(folders: List<FolderChoice>) {
         if (state.value.folders != folders) change { it.copy(folders = folders) }

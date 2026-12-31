@@ -32,6 +32,7 @@ import com.markfoundry.gallery.data.LibraryViewModel
 import com.markfoundry.gallery.domain.BackupConfig
 import com.markfoundry.gallery.domain.BackupSelection
 import com.markfoundry.gallery.domain.SizeFormat
+import com.markfoundry.gallery.freeup.CheckMethod
 import com.markfoundry.gallery.freeup.FreeUpKinds
 import com.markfoundry.gallery.freeup.FreeUpLimits
 import com.markfoundry.gallery.freeup.FreeUpRecord
@@ -77,8 +78,8 @@ private const val CHOICE_ROWS = 5
 internal fun ChoicesGroup(ui: FreeUpUi, controller: FreeUpController, onFolders: () -> Unit, modifier: Modifier = Modifier) {
     val o = ui.options
     val ages = FreeUpLimits.AGE_CHOICES
-    // A bucket has one more: whether a video is read back in full.
-    val rows = if (ui.bucket) CHOICE_ROWS + 1 else CHOICE_ROWS
+    // A bucket has two more: whether a video is read back in full, and how the check proves a copy.
+    val rows = if (ui.bucket) CHOICE_ROWS + 2 else CHOICE_ROWS
     Column(modifier) {
         GroupLabel(FreeUpText.CHOICES_HEADING)
         Column(verticalArrangement = Arrangement.spacedBy(Spacing.groupItemGap)) {
@@ -124,6 +125,19 @@ internal fun ChoicesGroup(ui: FreeUpUi, controller: FreeUpController, onFolders:
                 }
                 KeepRow(BucketText.CHECK_VIDEOS_IN_FULL, BucketText.CHECK_VIDEOS_IN_FULL_BODY, o.checkVideosInFull, segmentShape(5, rows), "freeup-check-videos-in-full-switch") {
                     controller.setCheckVideosInFull(it)
+                }
+                RowSurface(segmentShape(6, rows), Modifier.testTag("freeup-check-method-pick")) {
+                    Column(Modifier.padding(horizontal = Spacing.listItemHorizontal, vertical = Spacing.listItemVertical)) {
+                        Text(BucketText.CHECK_METHOD, style = MaterialTheme.typography.bodyLarge)
+                        Text(BucketText.checkMethodBody(o.method), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        SegmentedChoice(
+                            labels = CheckMethod.entries.map(BucketText::checkMethodLabel),
+                            selected = o.method.ordinal,
+                            onSelect = { controller.setCheckMethod(CheckMethod.entries[it]) },
+                            description = BucketText.CHECK_METHOD,
+                            modifier = Modifier.padding(top = Spacing.s),
+                        )
+                    }
                 }
             } else {
                 KeepRow(FreeUpText.KEEP_FAVORITES, FreeUpText.KEEP_FAVORITES_BODY, !o.includeFavourites, segmentShape(3, rows), "freeup-keep-favorites-switch") {
