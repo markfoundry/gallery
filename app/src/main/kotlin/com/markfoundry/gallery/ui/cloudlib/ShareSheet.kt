@@ -154,13 +154,15 @@ fun ShareSheet(parts: ShareSheetParts, ids: List<String>, onDismiss: () -> Unit,
                     Text(ShareWords.FORWARD, style = MaterialTheme.typography.bodyMedium)
                     Text(if (s.tier == ShareTier.PRESIGNED) ShareWords.TIER_ONE else ShareWords.TIER_TWO, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     if (!s.listed) Text(ShareWords.NOT_LISTED, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error)
-                    Buttons(ShareWords.COPY to { ShareClip.copy(context, s.link) }, ShareWords.SHARE to { ShareClip.send(context, s.link) })
+                    // Copying the link is the job here, so Copy is the filled one.
+                    Buttons(ShareWords.SHARE to { ShareClip.send(context, s.link) }, ShareWords.COPY to { ShareClip.copy(context, s.link) })
                     TextButton(onClick = close, modifier = Modifier.heightIn(min = Spacing.touchTarget)) { Text(dotCase(ShareWords.CLOSE)) }
                 }
                 is SheetStep.Failed -> {
                     Text(s.message, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
                     if (s.metered) Button(onClick = model::useMobileData, modifier = Modifier.fillMaxWidth().heightIn(min = Spacing.touchTarget)) { Text(dotCase(ShareWords.USE_MOBILE_DATA)) }
-                    Buttons(ShareWords.CLOSE to close, ShareWords.TRY_AGAIN to model::again)
+                    // One filled button: beside "Use mobile data", Try again is outlined.
+                    Buttons(ShareWords.CLOSE to close, ShareWords.TRY_AGAIN to model::again, mainFilled = !s.metered)
                 }
                 is SheetStep.Offer -> {
                     Text(ShareWords.fallBackOffer(s.why, s.endMs, System.currentTimeMillis(), locale = locale), style = MaterialTheme.typography.bodyLarge, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
@@ -229,11 +231,19 @@ private fun Said(text: String, onClose: () -> Unit) {
     TextButton(onClick = onClose, modifier = Modifier.heightIn(min = Spacing.touchTarget)) { Text(dotCase(ShareWords.CLOSE)) }
 }
 
-/** A quiet button and the main one, side by side, each at least 48 dp tall; at a large font they share the row and wrap their words. */
+/**
+ * A quiet button and the main one, side by side, each at least 48 dp tall; at a large font they share the row and wrap their words.
+ * [mainFilled] false: another filled button is on the step already, so both are outlined.
+ */
 @Composable
-private fun Buttons(quiet: Pair<String, () -> Unit>, main: Pair<String, () -> Unit>) {
+private fun Buttons(quiet: Pair<String, () -> Unit>, main: Pair<String, () -> Unit>, mainFilled: Boolean = true) {
     Row(horizontalArrangement = Arrangement.spacedBy(Spacing.s), modifier = Modifier.fillMaxWidth()) {
-        OutlinedButton(onClick = quiet.second, modifier = Modifier.weight(1f).heightIn(min = Spacing.touchTarget)) { Text(dotCase(quiet.first)) }
-        Button(onClick = main.second, modifier = Modifier.weight(1f).heightIn(min = Spacing.touchTarget)) { Text(dotCase(main.first)) }
+        val size = Modifier.weight(1f).heightIn(min = Spacing.touchTarget)
+        OutlinedButton(onClick = quiet.second, modifier = size) { Text(dotCase(quiet.first)) }
+        if (mainFilled) {
+            Button(onClick = main.second, modifier = size) { Text(dotCase(main.first)) }
+        } else {
+            OutlinedButton(onClick = main.second, modifier = size) { Text(dotCase(main.first)) }
+        }
     }
 }
