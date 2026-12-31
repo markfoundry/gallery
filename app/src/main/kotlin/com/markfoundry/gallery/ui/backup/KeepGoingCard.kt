@@ -13,6 +13,9 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.ui.Modifier
 import androidx.core.app.NotificationManagerCompat
+import com.markfoundry.gallery.backup.BackupStores
+import com.markfoundry.gallery.backup.MobileData
+import com.markfoundry.gallery.backup.cloud.CloudStores
 import com.markfoundry.gallery.ui.components.Banner
 import com.markfoundry.gallery.ui.components.BannerTone
 import com.markfoundry.gallery.ui.components.segmentShape
@@ -35,6 +38,7 @@ internal object KeepGoingPhone {
             notifications = NotificationManagerCompat.from(app).areNotificationsEnabled(),
             mobileDataOnly = DeviceConditions.connection(app) == Connection.MOBILE,
             samsung = KeepGoing.isSamsung(Build.MANUFACTURER),
+            mobileAllowed = MobileData.wanted(BackupStores.config(app).flow.value, CloudStores.config(app).flow.value),
         )
     }
 
@@ -52,7 +56,7 @@ internal object KeepGoingPhone {
         val details = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", context.packageName, null))
         val intent = when (blocker) {
             KeepGoing.Blocker.BATTERY_SAVER -> Intent(Settings.ACTION_BATTERY_SAVER_SETTINGS)
-            KeepGoing.Blocker.MOBILE_DATA -> Intent(Settings.ACTION_WIFI_SETTINGS)
+            KeepGoing.Blocker.MOBILE_DATA, KeepGoing.Blocker.MOBILE_DATA_NEW_ONLY -> Intent(Settings.ACTION_WIFI_SETTINGS)
             KeepGoing.Blocker.NOT_UNRESTRICTED -> details
             KeepGoing.Blocker.NOTIFICATIONS_OFF -> Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
         }
