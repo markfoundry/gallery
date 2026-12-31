@@ -11,7 +11,7 @@ designed from facts. It is not that design.
   override is listed where it is the package's). A constructor row is one a host can call; a property row of a class with a
   constructor list is one of its `val`/`var` parameters, and a property row shows its type only. A string in a signature reads `"..."`.
 
-1268 declarations a host may call (1241 in `kotlin/core`, 27 in `kotlin/transport-jdk`); 408 held back.
+1269 declarations a host may call (1242 in `kotlin/core`, 27 in `kotlin/transport-jdk`); 408 held back.
 
 ## What a host may call
 
@@ -154,6 +154,7 @@ designed from facts. It is not that design.
 | `kotlin/core/com/markfoundry/sealedbucket/backup/BackupTarget.kt` | `KeyedTarget.lostCount` | fun | `fun lostCount(): Int` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/BackupTarget.kt` | `KeyedTarget.damagedCount` | fun | `fun damagedCount(): Int` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/BackupTarget.kt` | `KeyedTarget.finishRun` | fun | `fun finishRun()` |
+| `kotlin/core/com/markfoundry/sealedbucket/backup/BackupTarget.kt` | `KeyedTarget.listed` | fun | `fun listed(): Boolean` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/BackupTarget.kt` | `KeyedTarget.noteEnd` | fun | `fun noteEnd(result: BackupResult): Int` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/BackupTarget.kt` | `KeyedTarget.release` | fun | `fun release()` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/BackupTarget.kt` | `KeyedTarget.uploadsAtOnce` | val | `Int` |

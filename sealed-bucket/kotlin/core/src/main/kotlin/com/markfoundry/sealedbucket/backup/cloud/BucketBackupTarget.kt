@@ -702,6 +702,16 @@ class BucketBackupTarget(
         }
     }
 
+    override fun listed(): Boolean = try {
+        // The preflight looks at the repository first, then stores the journal: nothing is written into a bucket that was refused.
+        if (index.pendingCount() > 0 && !repositoryRefused) preflight()
+        index.pendingCount() == 0
+    } catch (_: IOException) {
+        false
+    } catch (_: RuntimeException) {
+        false
+    }
+
     /**
      * The first requests of a run (and the look at the bucket's records): whatever stops them for any reason other than a stop ends the run
      * as "cannot be used", since nothing else of the run can go on either. A stop is passed on.

@@ -92,6 +92,11 @@ class CloudSetupFlow(
     /** Ends a backup run that is going on (blocks until it has): it must not write the old destination's state on after the new one is kept. */
     private val stopRun: () -> Unit = {},
     /**
+     * Forgets the selections ("Back up" on chosen items) that wait for a destination: called whenever its ledger rows or this phone's records of
+     * the bucket are cleared, since a file of theirs that was sent and not yet listed would otherwise read as listed (the journal is gone).
+     */
+    private val forgetSelections: (targetId: String) -> Unit = {},
+    /**
      * The ledger id ([com.markfoundry.sealedbucket.backup.BackupTargetIds.cloud]) of the bucket that is the backup's destination now, or null when none is. A setup for another place
      * is refused (see [replacesAnotherBucket]); one for the same place is not.
      */
@@ -376,6 +381,7 @@ class CloudSetupFlow(
             a.commitIfLive {
                 stopRun()
                 runStopped = true
+                if (clearLedger || clearLocal) forgetSelections(targetIdOf(a))
                 if (clearLedger) forgetLedger(targetIdOf(a))
                 a.setup.keep(keys)
                 if (clearLocal) forgetLocal()

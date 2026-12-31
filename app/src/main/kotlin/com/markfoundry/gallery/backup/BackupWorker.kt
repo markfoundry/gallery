@@ -29,6 +29,8 @@ import com.markfoundry.gallery.data.MediaRead
 import com.markfoundry.gallery.data.MediaSource
 import com.markfoundry.gallery.backup.cloud.CloudSession
 import com.markfoundry.gallery.backup.cloud.CloudStores
+import com.markfoundry.gallery.backup.selected.SelectedBackups
+import com.markfoundry.gallery.backup.selected.SelectedWork
 import com.markfoundry.sealedbucket.backup.cloud.CloudWhy
 import com.markfoundry.gallery.data.drive.SafGrants
 import com.markfoundry.gallery.domain.BackupConfig
@@ -44,6 +46,7 @@ import com.markfoundry.sealedbucket.backup.BackupResult
 import com.markfoundry.sealedbucket.backup.BackupRunning
 import com.markfoundry.sealedbucket.backup.BackupTarget
 import com.markfoundry.sealedbucket.backup.BackupTargetIds
+import com.markfoundry.sealedbucket.backup.DrivePresence
 import com.markfoundry.sealedbucket.backup.KeyedTarget
 import com.markfoundry.sealedbucket.backup.LedgerFull
 import com.markfoundry.sealedbucket.backup.UploadSlots
@@ -85,8 +88,9 @@ class BackupWorker(context: Context, params: WorkerParameters) : CoroutineWorker
         // One run at a time. "Back up now" and an automatic start are two pieces of work, and neither replaces the other: one
         // that finds a run going ends at once, so a press can never cancel a run that has just begun.
         if (!BackupRunning.global.tryEnter()) {
-            Log.i(TAG, "doWork: a run is going already, this one has nothing to do")
-            return@withContext Result.success()
+            // A selection waits its turn behind the run that is going (docs/BACKUP_SELECTED.md): its work is tried again after the back-off, never dropped.
+            Log.i(TAG, "doWork: a run is going already, " + if (SelectedWork.isSelected(inputData)) "the selection waits behind it" else "this one has nothing to do")
+            return@withContext SelectedWork.whenARunIsGoing(inputData)
         }
         try {
             runBackup()
@@ -107,6 +111,9 @@ class BackupWorker(context: Context, params: WorkerParameters) : CoroutineWorker
             Log.i(TAG, "doWork: the destination changed since this start was asked for, nothing to do")
             return Result.success()
         }
+        // Work for a selection ("Back up" on chosen items) runs over its set and not over the chosen folders; with nothing waiting it leaves no trace.
+        val picked = SelectedWork.runFor(app, inputData, cloud ?: BackupTargetIds.saf(tree!!), bucket = cloud != null)
+        if (picked != null && picked.isEmpty()) return Result.success()
         val auto = inputData.getBoolean(KEY_AUTO, false)
         // How many times all work was cancelled (Stop, forgetting, a new destination) before this run began: a retry this run asks for is refused if one happened since.
         val cancelsAtStart = BackupScheduler.cancelsSeen()
@@ -127,7 +134,8 @@ class BackupWorker(context: Context, params: WorkerParameters) : CoroutineWorker
         fun ended(result: BackupResult, freeAtEnd: Long? = null) {
             BackupOutcomes.finished(app, targetId, result, freeAtEnd)
             // A retry still waiting out its delay was for a run that has ended for good now: it would say "could not reach the bucket" over this ending.
-            BackupScheduler.dropWaitingRetry(app)
+            if (picked == null) BackupScheduler.dropWaitingRetry(app)
+            // Not at the end of a selection's run: the retry that waits is the folders' run's, and this ending says nothing of it.
         }
         fun nothing(end: BackupEnd) = ended(BackupResult(end, 0, 0, 0, 0, 0))
 
@@ -143,7 +151,9 @@ class BackupWorker(context: Context, params: WorkerParameters) : CoroutineWorker
         }
         val items = (MediaSource.read(app) as? MediaRead.Items)?.items
         if (items == null) {
-            if (runAttemptCount < MAX_LIBRARY_TRIES) {
+            // A selection's work counts its own failed reads: its attempt count also grows with every wait behind a run.
+            val again = if (picked != null) SelectedWork.libraryMisses.tryAgain(MAX_LIBRARY_TRIES) else runAttemptCount < MAX_LIBRARY_TRIES
+            if (again) {
                 Log.w(TAG, "doWork: the library could not be read, retrying later, attempt=$runAttemptCount")
                 return Result.retry()
             }
@@ -151,12 +161,15 @@ class BackupWorker(context: Context, params: WorkerParameters) : CoroutineWorker
             nothing(BackupEnd.NoLibraryAccess)
             return Result.success()
         }
+        if (picked != null) SelectedWork.libraryMisses.read()
         val vaultDir = VaultImportHold.dir(app)
-        val sources = BackupPreflight.sources(config, items, vaultDir) ?: run {
+        val sources = (if (picked != null) SelectedWork.sources(picked, config, items, vaultDir, BackupStores.ledger(app)) else BackupPreflight.sources(config, items, vaultDir)) ?: run {
             Log.i(TAG, "doWork: an import into the Vault is not finished, nothing is copied")
             nothing(BackupEnd.Held)
             return Result.success()
         }
+        // Every file of the selection was settled without a copy (in the ledger already, or gone from the library): the set says so, no run is shown.
+        if (picked != null && sources.isEmpty()) return Result.success()
         val target: BackupTarget = if (cloud != null) {
             when (val made = CloudSession.target(app, stop)) {
                 is CloudSession.Made.Ready -> made.target.also { keyed = it }
@@ -178,7 +191,8 @@ class BackupWorker(context: Context, params: WorkerParameters) : CoroutineWorker
 
         val notifier = BackupNotifier(app)
         val foreground = goForeground(notifier)
-        val engine = BackupEngine(target, BackupStores.ledger(app), MediaStoreReader(app), config.arrangement)
+        // The same engine, target and ledger for a selection: its ledger only tells the set of each row as it is written.
+        val engine = BackupEngine(target, picked?.ledger(BackupStores.ledger(app)) ?: BackupStores.ledger(app), MediaStoreReader(app), config.arrangement)
         val vaultOpen = VaultImportHold.watcher(vaultDir)
         val updates = BackupThrottle(UPDATE_EVERY_MS)
         // What the run says in the log (docs/CLOUD_BACKUP.md 13.15): the plan with the network and the charger, a line a minute, the pauses.
@@ -217,6 +231,9 @@ class BackupWorker(context: Context, params: WorkerParameters) : CoroutineWorker
                 ),
             )
         }
+        // The set is told how its files ended, by the destination's own word on a copy the ledger had (a bucket's check, a drive's folders) and on
+        // whether the bucket's index lists what was sent: a file that is not listed is not done.
+        picked?.ended(result, keyed?.let { it::isThere } ?: DrivePresence(target)::isThere, listed = { keyed?.listed() ?: true })
         val changed = BackupStores.config(app).flow.value.let { it.treeUri != tree || it.cloudTarget != cloud }
         // Why it ended, in the log's words (BackupWhy): the pacer's pause, else what WorkManager says stopped it, else a Stop or a change of destination.
         val stoppedBy = if (isStopped && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) stopReason else null
@@ -237,7 +254,8 @@ class BackupWorker(context: Context, params: WorkerParameters) : CoroutineWorker
         val after = BackupEndings.afterRun(result, retryIn, changed, isStopped) { minutes ->
             Log.i(TAG, "doWork: the bucket could not be reached, trying again in $minutes minutes, runs in a row=$unreachable")
             // Bound to this destination, and refused when a Stop or a change of destination came while the run was ending (its journal flush can wait a minute offline).
-            BackupScheduler.retryIn(app, auto, minutes, forTarget = targetId, cancelsSeen = cancelsAtStart)
+            if (picked != null) BackupScheduler.retrySelectedIn(app, inputData, minutes, targetId, cancelsAtStart) else
+                BackupScheduler.retryIn(app, auto, minutes, forTarget = targetId, cancelsSeen = cancelsAtStart)
         }
         return when (after) {
             BackupEndings.RunAfter.STOPPED -> {
@@ -402,6 +420,8 @@ data class BackupWorkState(
      * pause for heat or memory, or any retry WorkManager itself queued with a wait. A time in the past is no wait.
      */
     val startsAtMs: Long = 0,
+    /** The run that is going is over the set of selected files ("Back up" on a selection), not over the chosen folders. */
+    val selectedRunning: Boolean = false,
 ) {
     val active: Boolean get() = running || queued
 }
@@ -413,8 +433,12 @@ object BackupScheduler {
     /** Only on a retry that waits out its own delay ([retryIn]): the page tells it apart from work that waits for the network or the charger. */
     const val TAG_RETRY = "photo-backup-retry"
     private const val UNIQUE_RETRY = "photo-backup-retry"
+
+    /** Also on work for a selection ([startSelected] and its retry): the page tells a run over the set from a run over the folders. */
+    const val TAG_SELECTED = "photo-backup-selected"
     private const val UNIQUE_NOW = "photo-backup-now"
     private const val UNIQUE_AUTO = "photo-backup-auto"
+    private const val UNIQUE_SELECTED = "photo-backup-selected"
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
@@ -442,22 +466,40 @@ object BackupScheduler {
         }
     }
 
+    /**
+     * "Back up" on a selection (docs/BACKUP_SELECTED.md): work that runs over the set of selected files, under the rules of "Back up now". Appended
+     * under a name of its own, so it never replaces a run and a second selection goes after the first; the worker lets only one run be inside its
+     * work, and a selection that finds one going is tried again after the back-off. [mobileData]: for the requests that were allowed mobile data,
+     * under a second name and with any network; the others wait for an unmetered one.
+     */
+    fun startSelected(context: Context, forTarget: String, mobileData: Boolean) {
+        val app = context.applicationContext
+        BackupOutcomes.consumed(app)
+        scope.launch {
+            val kind = SelectedWork.kindOf(mobileData)
+            WorkManager.getInstance(app).enqueueUniqueWork(uniqueSelected(kind), ExistingWorkPolicy.APPEND_OR_REPLACE, request(app, auto = false, forTarget = forTarget, selected = kind))
+        }
+    }
+
+    internal fun uniqueSelected(kind: String): String = "$UNIQUE_SELECTED-$kind"
+
     /** The ledger id of the destination [config] has (the bucket's, else the drive's), or null when it has none. */
     internal fun destinationOf(config: BackupConfig): String? = config.cloudTarget ?: config.treeUri?.let(BackupTargetIds::saf)
 
     /** Whether a start that was asked for [asked] (null: for no destination in particular) may run with [current] chosen. */
     internal fun isAskedFor(asked: String?, current: String?): Boolean = asked == null || asked == current
 
-    private fun request(app: Context, auto: Boolean, delayMinutes: Long = 0, retry: Boolean = false, forTarget: String? = null): OneTimeWorkRequest {
+    private fun request(app: Context, auto: Boolean, delayMinutes: Long = 0, retry: Boolean = false, forTarget: String? = null, selected: String? = null): OneTimeWorkRequest {
         val cloud = BackupStores.config(app).flow.value.isCloud
         return OneTimeWorkRequestBuilder<BackupWorker>()
-            .setConstraints(constraints(auto, cloud = cloud, chargingOnly = CloudStores.config(app).flow.value.chargingOnly))
-            .setInputData(workDataOf(BackupWorker.KEY_AUTO to auto, BackupWorker.KEY_FOR_TARGET to forTarget))
+            .setConstraints(constraints(auto, cloud = cloud, chargingOnly = CloudStores.config(app).flow.value.chargingOnly, anyNetwork = selected == SelectedWork.MOBILE))
+            .setInputData(workDataOf(BackupWorker.KEY_AUTO to auto, BackupWorker.KEY_FOR_TARGET to forTarget, SelectedWork.KEY to selected))
             // A run that stopped early (the phone said pause, the library did not answer, the system ended a slice) is tried again after this
             // long, then 2x, 3x (linear), not after WorkManager's default of 30 s doubling toward hours. Fine here: the request does not need an idle phone.
             .setBackoffCriteria(BackoffPolicy.LINEAR, backoffSeconds(cloud), TimeUnit.SECONDS)
             .addTag(TAG)
             .also {
+                if (selected != null) it.addTag(TAG_SELECTED)
                 if (retry) it.addTag(TAG_RETRY)
                 if (delayMinutes > 0) it.setInitialDelay(delayMinutes, TimeUnit.MINUTES)
             }
@@ -486,6 +528,21 @@ object BackupScheduler {
     }
 
     /**
+     * [retryIn] for work over a selection ([input] is that work's): the retry is work for the selection again, never a run over the folders that nobody
+     * asked for, through the same gate, and under a name of its own so it does not replace the wait of a run over the folders, nor that one its own.
+     */
+    internal fun retrySelectedIn(context: Context, input: androidx.work.Data, minutes: Long, forTarget: String, cancelsSeen: Long): Boolean {
+        val app = context.applicationContext
+        val kind = input.getString(SelectedWork.KEY) ?: return false
+        return retryGate.enqueue(cancelsSeen, forTarget, { destinationOf(BackupStores.config(app).flow.value) }) {
+            WorkManager.getInstance(app).enqueueUniqueWork(selectedRetry(kind), ExistingWorkPolicy.REPLACE, request(app, auto = false, minutes, retry = true, forTarget = forTarget, selected = kind))
+        }
+    }
+
+    /** The name a selection's retry waits under, one for each kind of its work. */
+    internal fun selectedRetry(kind: String): String = "$UNIQUE_RETRY-selected-$kind"
+
+    /**
      * What makes a retry unable to beat a Stop: every cancel of the work goes through this gate and is counted, and a retry is queued through it only if no
      * cancel happened since the run that asks for it began and the destination is still the one it was asked for. Both are decided under one lock, so a Stop
      * (or a change of destination) that comes at any moment of a run's ending either cancels the retry or finds it refused.
@@ -502,14 +559,18 @@ object BackupScheduler {
     fun cancelRetries(context: Context) {
         val wm = WorkManager.getInstance(context.applicationContext)
         retryGate.cancelling { wm.cancelUniqueWork(UNIQUE_RETRY) }.result.get()
+        for (kind in listOf(SelectedWork.WIFI, SelectedWork.MOBILE)) wm.cancelUniqueWork(selectedRetry(kind)).result.get()
+        // The selections of a destination that is no longer chosen go with it, now: their list names files and that place.
+        SelectedBackups.destinationChanged(context)
     }
 
     /** What a run waits for before it starts: a drive's run only a battery that is not low (automatic); the cloud's also an unmetered network, and the charger when asked. */
-    internal fun constraints(auto: Boolean, cloud: Boolean, chargingOnly: Boolean): Constraints = Constraints.Builder()
+    internal fun constraints(auto: Boolean, cloud: Boolean, chargingOnly: Boolean, anyNetwork: Boolean = false): Constraints = Constraints.Builder()
         .setRequiresBatteryNotLow(auto)
         .also {
             if (cloud) {
-                it.setRequiredNetworkType(NetworkType.UNMETERED)
+                // [anyNetwork]: only for a selection the user allowed mobile data for, asked once with its size (docs/BACKUP_SELECTED.md).
+                it.setRequiredNetworkType(if (anyNetwork) NetworkType.CONNECTED else NetworkType.UNMETERED)
                 it.setRequiresCharging(chargingOnly)
             }
         }
@@ -552,14 +613,27 @@ object BackupScheduler {
             val wm = WorkManager.getInstance(app)
             val infos = wm.getWorkInfosByTag(TAG).get()
             val target = BackupStores.config(app).flow.value.cloudTarget ?: return@launch
-            when (reapplyPlan(infos.map { it.state }, stricter)) {
+            val plan = reapplyPlan(infos.map { it.state }, stricter)
+            // What is about to be cancelled, by kind: only a kind that was active is started again, so a selection's work never becomes a run over the folders.
+            val again = reapplyStarts(plan, infos.filterNot { TAG_SELECTED in it.tags }.map { it.state }, infos.filter { TAG_SELECTED in it.tags }.map { it.state })
+            when (plan) {
                 ReapplyPlan.NOTHING -> return@launch
                 ReapplyPlan.STOP_ALL -> stopAndWait(app)
                 ReapplyPlan.CANCEL_WAITING -> infos.filter { waiting(listOf(it.state)) }.forEach { wm.cancelWorkById(it.id).result.get() }
             }
             if (!startsAfterReapply(stopsSeen, stops.get(), target, BackupStores.config(app).flow.value.cloudTarget)) return@launch
-            start(app, forTarget = target)
+            if (again.folders) start(app, forTarget = target)
+            SelectedBackups.afterRulesChanged(app, target, again.selection)
         }
+    }
+
+    /** Which kinds of work are started again after the rules were re-applied: each only if its own work was cancelled by [plan]. */
+    internal class ReapplyStarts(val folders: Boolean, val selection: Boolean)
+
+    internal fun reapplyStarts(plan: ReapplyPlan, folders: List<WorkInfo.State>, selection: List<WorkInfo.State>): ReapplyStarts = when (plan) {
+        ReapplyPlan.NOTHING -> ReapplyStarts(folders = false, selection = false)
+        ReapplyPlan.STOP_ALL -> ReapplyStarts(anyActive(folders), anyActive(selection))
+        ReapplyPlan.CANCEL_WAITING -> ReapplyStarts(waiting(folders), waiting(selection))
     }
 
     /** What re-applying the rules does to the work in [states]. */
@@ -591,6 +665,13 @@ object BackupScheduler {
     /** "Stop": what was copied stays, and the next run goes on from there. */
     fun stop(context: Context) {
         stopCounted { WorkManager.getInstance(context).cancelAllWorkByTag(TAG) }
+        // A selection that was waiting or running stays in its set, stopped: only "Back up" on its card starts it again (docs/BACKUP_SELECTED.md).
+        // Written down before this returns (one short line): a process that dies right after Stop must not find the set free to start at the next open.
+        try {
+            SelectedBackups.stopped(context.applicationContext)
+        } catch (e: RuntimeException) {
+            Log.w("PhotoBackup", "stop: the selection could not be marked stopped, ${e.javaClass.simpleName}")
+        }
         // A "Paused: ..." line left by a deferred start says nothing once nothing will run.
         Perf.status.clear(BackupPass.JOB)
     }
@@ -634,6 +715,7 @@ object BackupScheduler {
             bytesTotal = p?.getLong(BackupWorker.KEY_BYTES_TOTAL, 0) ?: 0,
             retryAtMs = retryAt,
             startsAtMs = startsAt,
+            selectedRunning = running != null && TAG_SELECTED in running.tags,
         )
     }
 

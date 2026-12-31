@@ -152,6 +152,13 @@ interface KeyedTarget : BackupTarget {
     fun finishRun() {}
 
     /**
+     * Asked after [finishRun]: whether every file this destination was sent is in the list a restore reads. A bucket whose index entries are still only in
+     * this device's journal looks at the bucket and tries once more to store them, and answers false while any is left: such a file is in the bucket and
+     * no other device can find it. A target with no list of its own answers true. Must not throw.
+     */
+    fun listed(): Boolean = true
+
+    /**
      * A run ended as [result]: the destination counts how many runs in a row have ended without reaching it ([BackupEndings.unreachableAfter]),
      * keeps the count for the next run, and answers it (this run included, and zero once the series of retries is over: [BackupEndings.unreachableToKeep]). A target that keeps no such count answers zero.
      */

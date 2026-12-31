@@ -50,6 +50,9 @@ class CloudSetupFlowTest {
     private var forgotten = 0
     private val events = ArrayList<String>()
     private val ledgerCleared = ArrayList<String>()
+
+    /** Each call of forgetSelections: the destination, whether the run was stopped by then, and whether nothing else was cleared yet. */
+    private val selectionsForgotten = ArrayList<Triple<String, Boolean, Boolean>>()
     private var currentBucketId: String? = null
     private val kept = ArrayList<CloudConfig>()
     private val secretsWhenKept = ArrayList<String?>()
@@ -75,6 +78,7 @@ class CloudSetupFlowTest {
                 ledgerCleared += it
                 events += "ledger"
             },
+            forgetSelections = { selectionsForgotten += Triple(it, backupStopped, ledgerCleared.isEmpty() && forgotten == 0) },
             stopRun = {
                 events += "stop"
                 if (stopStuck) throw RestoreDidNotStop()
@@ -242,6 +246,31 @@ class CloudSetupFlowTest {
         flow.finishNew(pending, pending.code.lastFour)
         assertEquals(listOf(targetId), ledgerCleared)
         assertEquals("the run ends first, then the ledger, then the old records go (after the key was kept)", listOf("stop", "ledger", "forget"), events)
+        assertEquals("the selections that waited for the place go after the run stopped and before anything is cleared", listOf(Triple(targetId, true, true)), selectionsForgotten)
+    }
+
+    @Test
+    fun theSelectionsOfAPlaceAreForgottenWheneverItsLedgerOrItsRecordsAreClearedAndOnlyThen() {
+        rig.writeRepo()
+        // The phone holds this very key: the selections go exactly when something of the place was cleared.
+        secrets.save(rig.server.credentials.keyId, rig.server.credentials.secret, rig.code, rig.master, targetId)
+        assertTrue(flow.finishExisting(flow.look(form(), consent = true) as CloudSetupFlow.Look.ExistingRepository, rig.code.text) is CloudSetupFlow.Finished.Done)
+        assertEquals("cleared: ledger ${ledgerCleared.size}, records $forgotten", ledgerCleared.size + forgotten > 0, selectionsForgotten.isNotEmpty())
+        // The phone holds another key: the ledger and the records of the place are cleared, and a file sent under the old key must not read as listed.
+        selectionsForgotten.clear()
+        secrets.save(rig.server.credentials.keyId, rig.server.credentials.secret, rig.code, CloudRepo.newMaster(), targetId)
+        flow.finishExisting(flow.look(form(), consent = true) as CloudSetupFlow.Look.ExistingRepository, rig.code.text)
+        assertEquals(listOf(Triple(targetId, true, true)), selectionsForgotten)
+        // The phone holds this key for another place: the ledger's rows stay, the records of the bucket on this phone (its journal) go,
+        // and with them the selections, or a file that was sent and not listed would read as listed from the empty journal.
+        selectionsForgotten.clear()
+        ledgerCleared.clear()
+        val before = forgotten
+        secrets.save(rig.server.credentials.keyId, rig.server.credentials.secret, rig.code, rig.master, "cloud:elsewhere/bucket/")
+        assertTrue(flow.finishExisting(flow.look(form(), consent = true) as CloudSetupFlow.Look.ExistingRepository, rig.code.text) is CloudSetupFlow.Finished.Done)
+        assertEquals("the ledger is kept", emptyList<String>(), ledgerCleared)
+        assertEquals("the records go", before + 1, forgotten)
+        assertEquals("after the run was stopped", listOf(targetId to true), selectionsForgotten.map { it.first to it.second })
     }
 
     @Test
