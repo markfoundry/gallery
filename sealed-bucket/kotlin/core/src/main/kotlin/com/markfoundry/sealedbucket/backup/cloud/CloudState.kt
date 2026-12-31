@@ -49,6 +49,24 @@ class CloudState(private val file: File?, private val stamp: String? = null) {
         }
     }
 
+    /**
+     * What was read is given up: the next question reads the file again. For a holder that outlives other work on the same file (the removal writer,
+     * kept across a backup), called with that work shut out, so that it never saves what it read before over what was saved since.
+     */
+    @Synchronized
+    fun reopen() {
+        uploads.clear()
+        reconciled = 0L
+        seq = 1
+        seqKnown = false
+        lost = LinkedHashSet()
+        damaged = 0
+        unreachable = 0
+        format = 0
+        adoptFrom = ""
+        loaded = false
+    }
+
     private fun save() {
         val f = file ?: return
         f.parentFile?.mkdirs()

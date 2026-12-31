@@ -24,13 +24,14 @@ writer writes, what a marker says, what a put back does with its checks, and wha
   Erase now of a due id needs `kept`.
 - `markers.json` (26 + 7): `cases`, each `{name, text, verdict, ...}`: `accepted` (with `version`, and `r`, the raise time, null when it is missing or not an integer of 0 or
   more), `newer` (refused, never written over) or `damaged` (with `says`: 1, 2 or null). `repairs`, each `{name, says, saved, raises, write}`: the version a repair writes.
-- `purge.json` (32): `cases`, each `{name, phone, bucket, marker, segments, versions, expect}` and sometimes `recheck` or `relist`. The purge clock is the earlier of `phone` and
+- `purge.json` (36): `cases`, each `{name, phone, bucket, marker, segments, versions, expect}` and sometimes `recheck`, `relist` or `refuses`. The purge clock is the earlier of `phone` and
   `bucket`. `segments` are `{modified, lines}` (the provider's last-modified time of the `x/` object) or null; `versions` maps `o/<id>` and `t/<id>` to their listed versions
-  `{id, modified, marker}` (`id` null on a bucket without versions, and the text `"null"` is read the same; `marker` true for a delete marker); `recheck` is `t/<id>` listed again (a `HEAD` on a bucket without versions) just before its erase: condition 4 is applied to it too, and when it is given
+  `{id, modified, marker}` (`id` null where the provider lists no versions; the text `"null"` is the id S3 and MinIO give to what was written while none were kept: it is sent with the erase as it is, and listed again it cannot say "the version that was there before"; `marker` true for a delete marker); `recheck` is `t/<id>` listed again (a `HEAD` on a bucket without versions) just before its erase: condition 4 is applied to it too, and when it is given
   its versions are the ones erased; `relist` is `t/<id>` listed again after its versions were erased (data versions only count). Times are compared in whole
   seconds, equal kept.
   `expect` is `erase` (`{name, version}` in the order sent), `kept` (ids kept by condition 4, by the check before the erase or by the listing after it), `gone` (ids with no data version of the original
-  left) and `paused` (`marker`, `index` or null). Section 6.1.
+  left) and `paused` (`marker`, `index` or null). Section 6.1. `refuses` (`found` or `known`, section 6.2): the key may not erase a version, found in this purge or known
+  before it; an erase of a version is then one hide of the name (`{name, hide: true}` in `erase`) and `expect` has `hidden`, the count of ids whose names are hidden and still stored.
 - `putback.json` (15): `cases`, each `{name, when, o, t, left, expect}`: what a put back does with its `HEAD` of `o/<id>` and `t/<id>`, `when` `before` it writes
   or `after` its entry is written (and at the next run). `o` and `t` are `"200"`, `"404"`, another status or `"timeout"`; `left` says a data version of `o/<id>` is left.
   `expect.check` is `go`, `done`, `emptyThumb`, `copyBack`, `erased`, `hide` or `retry` (section 5.2, step 4).

@@ -247,18 +247,27 @@ class Lines2VectorsTest {
             return if (n == 1) versions(c.optJSONObject("recheck"), name) ?: listed(kind, id) else versions(c.optJSONObject("relist"), name).orEmpty()
         }
 
+        /** The case's key may not erase a version: as the phone's bucket does, the name is hidden in its place. */
+        private val refuses = c.has("refuses")
+
         override fun erase(kind: ErasableKind, id: String, version: String?): Erased {
+            if (refuses && version != null) return hide(kind, id)
             erased += Purge.name(kind, id) + " " + version
             return Erased.GONE
         }
 
-        override fun hide(kind: ErasableKind, id: String): Erased = throw AssertionError("no case hides")
+        override fun hide(kind: ErasableKind, id: String): Erased {
+            if (!refuses) throw AssertionError("this case hides nothing")
+            erased += Purge.name(kind, id) + " hide"
+            return Erased.HIDDEN
+        }
     }
 
     @Test
     fun everyPurgeCaseErasesExactlyWhatTheRulesSay() {
         val cases = cases("purge.json")
-        assertEquals("a short file proves nothing", 32, cases.size)
+        assertEquals("a short file proves nothing", 36, cases.size)
+        assertEquals("the cases of a key that cannot erase", 3, cases.count { it.has("refuses") })
         val failed = ArrayList<String>()
         for (c in cases) {
             val clock = minOf(c.getString("phone").toLong(), c.getString("bucket").toLong())
@@ -266,14 +275,16 @@ class Lines2VectorsTest {
             val parsed = raw.map { s -> segment(s.getJSONArray("lines").let { a -> List(a.length()) { a.getString(it) } }) }
             val at = raw.zip(parsed).mapNotNull { (s, p) -> p?.let { SegmentAt(it, s.getString("modified").toLong()) } }
             val bucket = ListedBucket(c)
-            val r = Purge.run(clock, RustReaders.readMarker(c.getString("marker").toByteArray()), IndexView.of(parsed), at, bucket)
+            val r = Purge.run(clock, RustReaders.readMarker(c.getString("marker").toByteArray()), IndexView.of(parsed), at, bucket, cannotErase = c.optString("refuses") == "known")
             val e = c.getJSONObject("expect")
             fun list(k: String) = e.getJSONArray(k).let { a -> List(a.length()) { a.getString(it) } }
             val want = listOf(
-                e.getJSONArray("erase").objects().map { it.getString("name") + " " + (if (it.isNull("version")) null else it.getString("version")) },
+                e.getJSONArray("erase").objects().map { it.getString("name") + " " + (if (it.optBoolean("hide")) "hide" else if (it.isNull("version")) null else it.getString("version")) },
                 list("kept"), list("gone"), if (e.isNull("paused")) null else e.getString("paused"),
+                // What a key that cannot erase leaves: hidden, still stored, and said so.
+                if (c.has("refuses")) listOf(e.getInt("hidden"), true) else listOf(0, false),
             ).toString()
-            val got = listOf(bucket.erased, r.kept.keys.toList(), r.erased, r.paused?.name?.lowercase()).toString()
+            val got = listOf(bucket.erased, r.kept.keys.toList(), r.erased, r.paused?.name?.lowercase(), listOf(r.hidden, r.cannotErase)).toString()
             if (want != got) failed += "${c.getString("name")}:\n  expected $want\n  got      $got"
         }
         assertEquals("${failed.size} of ${cases.size} purge cases differ", "", failed.joinToString("\n"))

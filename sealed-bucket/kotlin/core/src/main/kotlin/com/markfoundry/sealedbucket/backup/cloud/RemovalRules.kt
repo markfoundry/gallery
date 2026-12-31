@@ -89,15 +89,28 @@ object RemovalRules {
     }
 
     /**
-     * A put back over the tombstone the user [seen]: of a held id, of one due for less than a day (the day the purge waits, so no purge can have started on
-     * it), or of a due one this phone's purge [kept].
+     * The phone's writer begins no put back in the last hour of the day the purge waits: a purge on another device may start when that day ends, and a
+     * put back's thumbnail that lands between that purge's last look and its erase of the original would not save it.
      */
-    fun putBack(x: IdView, clockMs: Long, seen: Tombstone?, kept: Boolean): Written {
+    const val PUT_BACK_MARGIN_MS = 3_600_000L
+
+    /**
+     * A put back of an id under [t] can still be begun at [clockMs]: the id is held, or due for less than a day less [marginMs] (the day the purge
+     * waits, so no purge can have started on it).
+     */
+    fun inTime(t: Tombstone, clockMs: Long, marginMs: Long = 0): Boolean =
+        // `clock - pa` only after `clock >= pa`: it cannot pass a Long.
+        t.purgeAfterMs > clockMs || clockMs - t.purgeAfterMs < DAY_MS - marginMs
+
+    /**
+     * A put back over the tombstone the user [seen]: of a held id, of one due for less than a day ([inTime]; [marginMs] is what a writer stops short
+     * of that day by), or of a due one this phone [kept] (its purge left it alone, or it has held it back for this very put back).
+     */
+    fun putBack(x: IdView, clockMs: Long, seen: Tombstone?, kept: Boolean, marginMs: Long = 0): Written {
         val t = x.tombstone
         if (!x.deleted || t == null) return Written.Skip(SkipWhy.ALREADY_LIVE)
         if (!same(t, seen)) return Written.Skip(SkipWhy.CHANGED)
-        // `clock - pa` only after `clock >= pa`: it cannot pass a Long.
-        if (t.purgeAfterMs <= clockMs && clockMs - t.purgeAfterMs >= DAY_MS && !kept) return Written.Skip(SkipWhy.NOT_HELD)
+        if (!inTime(t, clockMs, marginMs) && !kept) return Written.Skip(SkipWhy.NOT_HELD)
         val entry = x.entry ?: return Written.Skip(SkipWhy.NO_ENTRY)
         val at = entryAt(maxOf(clockMs, after(t.atMs))) ?: return Written.Skip(SkipWhy.AT_MAX)
         return Written.Entry(entry.copy(atMs = at))

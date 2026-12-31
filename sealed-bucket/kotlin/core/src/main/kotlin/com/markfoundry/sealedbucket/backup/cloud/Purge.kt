@@ -3,12 +3,15 @@ package com.markfoundry.sealedbucket.backup.cloud
 import com.markfoundry.sealedbucket.backup.cloud.rust.RustReaders
 
 /**
- * One version of an object as the provider lists it. [id]: its version id, null on a bucket that keeps none (a provider's `"null"` is read as none).
+ * One version of an object as the provider lists it. [id]: its version id **as listed**, null where the provider lists no versions at all. The id
+ * `"null"` (S3 and MinIO give it to what was written while no versions were kept) is kept as it is and sent with the erase: on a bucket whose versioning
+ * was turned on later, an erase of the name alone would only put a delete marker over that version.
  * [modifiedMs]: the provider's own last-modified time. [marker]: a delete marker (a hide), which is no write of the object. [latest]: the one a plain read answers.
  */
 @SealedBucketInternal
-class ObjectVersion(id: String?, val modifiedMs: Long, val marker: Boolean, val latest: Boolean = false) {
-    val id: String? = id?.takeIf { it != "null" }
+class ObjectVersion(val id: String?, val modifiedMs: Long, val marker: Boolean, val latest: Boolean = false) {
+    /** No id of its own: written again, the object is listed exactly as before (no id, or `"null"`), so "the same id as before" proves nothing. */
+    val unversioned: Boolean get() = id == null || id == "null"
 }
 
 /** A segment of the index as a purge needs it: what it holds, and when the provider says it was written. */
@@ -41,7 +44,7 @@ interface PurgeBucket {
     /** The same, asked now. */
     fun now(kind: ErasableKind, id: String): List<ObjectVersion>
 
-    /** Erases one version ([version] null: the name itself, on a bucket that keeps no versions). The only way anything leaves a bucket. */
+    /** Erases one version ([version] null: the name itself, where the provider lists no versions; `"null"`: the version of that name). The only way anything leaves a bucket. */
     fun erase(kind: ErasableKind, id: String, version: String?): Erased
 
     /** Hides the name (a delete by name on a bucket that keeps versions): for a key already known to be unable to erase. */
@@ -153,7 +156,7 @@ object Purge {
             }
             // Listed again: a data version that was not there before is a put back writing now, and the original stays.
             val again = bucket.now(ErasableKind.THUMB, id)
-            if (again.any { x -> !x.marker && (x.id == null || th.none { it.id == x.id }) }) {
+            if (again.any { x -> !x.marker && (x.unversioned || th.none { it.id == x.id }) }) {
                 kept[id] = t
                 continue
             }

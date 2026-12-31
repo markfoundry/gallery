@@ -1727,38 +1727,62 @@ code; every name is in `sealed-bucket/kotlin/core`, `backup/cloud`.
   With no `Date` nothing that needs a time is written or erased (`RemovalEnd.WAITING_FOR_TIME`); a backup of files with no tombstone goes on.
 - **The rules** (`RemovalRules`, `Purge.run`) are pure functions held to `vectors/lines2/writes.json`, `putback.json` and `purge.json`.
 - **The request** (`Removals.request(ids, mode, seen)`, modes `Delete(7|30|90, or 0)`, `EraseNow`, `PutBack`): a sealed row in
-  `cloud-removals.json`, stamped for this key and place, durable before it returns. It reaches no bucket. Erase now and a put back are
-  taken only with the winning tombstone the user saw, and do nothing when another tombstone has won since. `cancel(rowId)` takes out
-  what no run has started on.
+  `cloud-removals-<place>.json`, stamped for this key and place, durable before it returns. It reaches no bucket. Erase now and a put back
+  are taken only with the winning tombstone the user saw, and do nothing when another tombstone has won since. **A request that names an
+  id an earlier request still waits for is refused whole** (`Asked.Refused(null, alreadyAsked)`): two requests for one id in one run would be
+  judged against the same reading of the list and the second lost with the wrong words. `cancel(rowId)` takes out what no run has started on.
+- **The queue is its file** (`RemovalQueue`): a screen and a worker hold two writers over it, so nothing of it is kept in memory between
+  calls and every change is one step under a lock of the file (read, changed, put back whole). A run works on a copy and changes an id only
+  by naming it: `claim` records the tombstone it is about to write (or that a put back has begun) **only while the id is still queued**, so
+  an Undo that came first is never applied and one that came after takes nothing out and returns 0. A request made during a run is kept for
+  the next. A row number is never given twice, also after the file was cleared. `request` and `cancel` are safe beside a run.
+- **One pair of files for each place** (the queue, and the records below as `cloud-removed-<place>.json`; `<place>` is 16 hex characters
+  of the SHA-256 of the target id): what waits for one place is never written over while another is in use. `Repository.forgetLocal`
+  takes the pair of the place being forgotten (every place's when no destination is set), so the same place set up again with the same
+  key finds no old request.
 - **The run** (`Removals.run`), in this order, each step decided again from a list read fresh, so a kill anywhere is repaired by the next
   run: (1) `BackupRunning.tryEnter`, else `BUSY` with no request made; (2) `repo.json` and the key object: a newer format or another
   backup's key ends it with nothing written; (3) the whole index from the bucket (a list that cannot be fetched writes nothing; damage does
   not stop a tombstone, it stops the purge); (4) the marker: raised to 2 with `r` only when `repo.json` still reads as it did before the
   list was read, then read back, and no tombstone is written unless the read-back is an accepted 2 of this code
-  (`WAITING_FOR_MARKER`); (5) per id, the row records the tombstone it writes (`queue.save`) before the tombstone goes into the sealed
+  (`WAITING_FOR_MARKER`); (5) per id, the row records the tombstone it writes (`queue.claim`) before the tombstone goes into the sealed
   index journal (`CloudIndex.bury`), then one segment is stored at once (`flushRemoval`); (6) the list is read again and the ledger is
-  settled by what it says (`markRemoved`, `unremove`), then the row goes; (7) the purge.
+  settled by what it says (`markRemoved`, `unremove`), then the row goes; (7) the purge. At step 1, with every other writer shut out, the
+  writer reads its journal, state and records again (`reopen`): a writer kept across a backup never saves what it read before over what
+  the backup saved since.
 - **A backup never stores a tombstone**: `CloudIndex.flush` stores entries only, and a tombstone a killed removal left in the journal
   waits for the writer's next run, which raises the marker first.
 - **A put back** looks at both objects first (`HEAD`), copies a hidden original back from its newest version, writes the thumbnail again
   (an empty one when it is gone) and only then an entry later than the tombstone. A gone original writes nothing. The run after looks
-  once more and hides the item again (due at once) when its original is gone.
+  once more and hides the item again (due at once) when its original is gone. **A "not found" is believed only when a listing of the name
+  does not show the object either**: one wrong `404` would otherwise hide an item for good or empty its thumbnail. The put back is put on
+  record before its entry is stored, so a kill right after the segment still leaves the second look to the next run.
+- **When a put back may begin.** Held, or due for less than a day **less one hour** (`RemovalRules.PUT_BACK_MARGIN_MS`): any device's
+  purge may start when that day ends, and a thumbnail landing between that purge's last look and its erase of the original would not
+  save it. Later than that it is "could no longer be put back" (`tooLate`), unless this phone's purge kept the id, **or the put back was
+  asked for in time and has waited in the queue since** (`RemovalItem.holds`, decided at the request by the clock a screen goes by): such a
+  request holds the id on this phone until it is written or cancelled. This phone's purge skips every id with a put back in the queue;
+  a held one is written however late it reaches the cloud when its two objects are still there, and "erased before they could be put
+  back" when another device got there first. `Removals.pendingPutBacks()` names the ids that wait.
 - **An item still on the phone** is a row of the ledger's `removed` table and no phone uploads it again. `Removals.backUpAgain(key)` marks
   the row; the next run sends a new copy: thumbnail, original, and an entry later than the tombstone by the bucket clock, stored at once.
 - **The purge** (`Purge.run` over `BucketPurge`, the one caller of `S3Client.erase`, which can name only `o/<64 hex>` and `t/<64 hex>`):
   only ids due for a whole day, in a whole index with no damage and no newer line, under a marker whose `r` is a day old, whose every data
   version was written before the tombstone's segment (whole seconds). Per id: the thumbnail is listed again, its versions erased, listed
   once more (a new version keeps the original), then the original. Three kinds of bucket: versions kept (`ListObjectVersions`, each
-  version erased by id), not kept, and not implemented (erase by name). A key that may not erase a version hides the name, the result
+  version erased by id), not kept, and not implemented (erase by name). The version id `null` (S3 and MinIO, for what was written
+  while no versions were kept) is sent as it is, so a bucket whose versioning was turned on later is erased and not only hidden. A key that may not erase a version hides the name, the result
   says so and never "erased", and the key is remembered so the next run does not try again. `S3Client.delete(name)` no longer exists.
-- **Records** (`cloud-removed.json`, plain, stamped): ids kept, ids gone, the key that cannot erase, put backs to look at again. Nothing in
+- **Records** (`cloud-removed-<place>.json`, plain, stamped): ids kept, ids gone, the key that cannot erase, put backs to look at again. Nothing in
   it can cause an erase.
 - **A backup run raises a good `gcb` 1 marker** when the list holds a line of format 2 or this phone saw 2 before (saved in
   `cloud-state.json`, never lowered), after the list was read and only while the marker still reads the same.
 
-**Held by tests.** `Lines2VectorsTest` (40 writes, 15 put back checks, 32 purges), `BucketVersionsTest` (clock, versions in three modes,
+**Held by tests.** `Lines2VectorsTest` (40 writes, 15 put back checks, 36 purges, three of them a key that cannot erase), `BucketVersionsTest` (clock, versions in three modes,
 the erase's name guard, copy inside the bucket only), `RemovalsTest` (order of writes, every refusal above, a kill at every request of a
-delete, a put back and a purge followed by a run that must end the same, the purge in three modes), `MarkerFormat2Test`,
+delete, a put back and a purge followed by a run that must end the same, the purge in three modes and on a bucket that began to keep
+versions later, an Undo and a request from a second writer in the middle of a run, a writer kept across a backup, a wrong `404`, the last
+hour, a put back that waited), `RepositoryRemovalsTest` and `RepositoryForgetTest` (a pair of files for each place), `MarkerFormat2Test`,
 `OneWriterOfDeletionsTest` (only the purge erases, only `Removals` buries, flushes a removal, copies back or runs the purge; only
 `Repository.removals` makes it; the only `DELETE` requests to a bucket are the erase and the end of an unfinished upload) and the app's
 `NoDeleteFromCloudYetTest` (no shipped source or build file of the app names the writer or opts in to the package's own API).
@@ -1799,10 +1823,43 @@ menu entry, the choice of 7 or 90 days, the warning and tick box for items in sh
 are erased), "N other files share this copy", the row on the Trash screen and the count in the menu, thumbnails in the list, a run through the
 real writer against the fake cloud from the app's tests, and the check of one real Backblaze cloud by hand (`tools/b2-check`).
 
+**What the engine fixes ask of the screens (the engine's own list, kept as it was written; the items above say which are built).**
+
+- The screens of the spec's section 13.1 with "cloud" in place of "bucket": the sheets, "Deleted from cloud", the cards, the typed count
+  for Erase now (D6), the closing words from `RemovalRun`'s counts, "Back up again" in the info sheet.
+- Call `request` from the sheets (passing the tombstone shown for Erase now and a put back), and run `Removals.run` from a worker: after a
+  backup run and at app start, on an unmetered network, never from the tap. Take the names it uses out of `NoDeleteFromCloudYetTest`.
+- **Undo:** `cancel(rowId)` returns how many ids it took out. Fewer than the row had (0 while or after a run took them) means the rest
+  were applied or are being applied: for those the Undo is a put back (of a delete) or a new delete (of a put back), never a second cancel.
+- **`Asked.Refused` with `alreadyAsked` not empty:** say that those items still wait for an earlier request, and offer its cancel.
+- **A queued put back is "waiting to be put back", not back** (`pendingPutBacks()`): until a run has written it any other device may
+  still erase the item when its time comes. Offer its cancel; after a run read `tooLate` and `erasedBefore` for the words.
+- **Before a destination is changed or forgotten**, look at `pending()`: `forgetLocal` drops the requests that wait for that place, a put
+  back included, and the words must say so.
+- **The iPhone and every Android build without the reading half refuse the cloud once a marker says 2.** Must ship before the first
+  raise: the Swift package already reads format 2 when asked (`CloudRepo.isNewer(_:than:)` and `isFor(_:upTo:)` with
+  `CloudFormat.markerMax`, `MarkerTwoTests`), but the iPhone app still calls both with the version 1 default
+  (`ios/App/Sources/Models/SetupFlow.swift`, in `look` and `beforeRun`) and writes its marker as `repoJson(code)`, a 1. Raising the
+  default alone would let `beforeRun` write a 1 over a 2 it does not call its own: the app must pass `markerMax` at those calls, write its
+  marker through `Marker.toWrite` (never lower), and its `SetupFlowTests` and `BackupServiceTests` change with it.
+- Give `RemovalSettled`: `deleted(ids)` to end waiting restore rows and `gone(ids)` to drop saved thumbnails and copies at once. Both are
+  conveniences today: restore ends such an item itself and the library's read sweeps the caches.
+- Show a damaged tombstone in the health line and `BackupResult.removed` in the run's words.
+- Check one real Backblaze bucket by hand (`tools/b2-check`): the shape of its version listing, a key without `deleteFiles`, the copy back.
+
 **Limits, said plainly.**
 
-- In a bucket that keeps no versions, a thumbnail a put back writes in the instant before this purge's erase by name goes with it; the
-  put back's own second look then hides the item again and says so. A bucket with versions does not have this gap.
+- A put back and a purge of the same id on two devices at the same moment: a thumbnail the put back writes after the purge's last
+  listing of `t/` and before its erase of `o/` (two or three requests) does not save the original, **on a bucket with versions too**; in
+  one that keeps none the gap is wider, from the look before the thumbnail's erase by name, which takes the new thumbnail with it. The
+  put back's own second look then hides the item again and says so ("erased before they could be put back"). The last hour of the
+  purge's day is closed to new put backs for this reason; a put back that waited in the queue past that day and is written late (above)
+  still runs this risk against another device's purge, which is why the screens show it as waiting until a run has written it.
+- A queue file of this place that does not open (another key at the same place, or a damaged file) holds no request and is replaced by
+  the next one; nothing is logged.
+- The lock of the queue file is one process's: two processes of the app over one queue are not guarded.
+- A key allowed to delete objects but not versions, on a bucket that lists the version `null`: the first purge says "cannot erase" though
+  its hide by name did erase; the next purge finds nothing left and records the ids as gone.
 - The records are in `cloud-removed.json`, not in `cloud-state.json` as the spec's section 6 words it.
 - A put back's entry is not journalled: a kill before its segment is stored leaves the request queued, and the next run writes it again.
 - The restore queue is not edited by a removal (the port above is for that).

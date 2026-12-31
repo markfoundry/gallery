@@ -662,6 +662,144 @@ class RemovalsTest {
         },
     )
 
+    @Test
+    fun oneWrongNotFoundNeverHidesAnItemOrEmptiesItsThumbnail() {
+        val w = World()
+        val ids = w.backup(1)
+        val (o, t) = listOf("o/${ids[0]}", "t/${ids[0]}")
+        val thumb = w.rig.objectBytes(t)
+        w.pass(HOUR)
+        w.delete(ids)
+        w.removals().request(ids, RemovalMode.PutBack, mapOf(ids[0] to w.winner(ids[0])))
+        fun notFoundOnce(name: String) = w.server.inject(1, FakeS3Server.Fault.Status(404, "NoSuchKey")) { it.method == "HEAD" && it.key == name }
+        // Before the put back: the original, then the thumbnail, each answered "not found" once while the listing still shows it.
+        for (name in listOf(o, t)) {
+            notFoundOnce(name)
+            val from = w.server.requests.size
+            val run = w.removals().run(purge = false)
+            assertEquals("$name: not taken for erased", 0, run.erasedBefore)
+            assertEquals("$name: it waits for a run that gets an answer", 1, run.waiting)
+            assertEquals("$name: nothing was written", emptyList<String>(), w.writes(from))
+        }
+        assertEquals(1, w.removals().run().putBack)
+        assertTrue(thumb.contentEquals(w.rig.objectBytes(t)))
+        assertTrue(w.view().of(ids[0]).entry!!.thumbnail)
+        // After it, at the second look: the same wrong answer hides nothing, and the look is made again by the next run.
+        for (name in listOf(o, t)) {
+            w.pass(HOUR)
+            notFoundOnce(name)
+            val from = w.server.requests.size
+            val run = w.removals().run()
+            assertEquals(name, 0, run.erasedBefore)
+            assertEquals("$name: no tombstone, no empty thumbnail", emptyList<String>(), w.writes(from))
+            assertFalse(name, w.view().of(ids[0]).deleted)
+        }
+        assertTrue(thumb.contentEquals(w.rig.objectBytes(t)))
+        assertEquals(setOf<String>(), w.removedPlaces())
+        w.pass(100 * DAY)
+        w.removals().run()
+        assertTrue(w.both(ids[0]))
+    }
+
+    @Test
+    fun aPutBackInTheLastHourOfItsDayIsTooLate() {
+        // The purge of any device may start a whole day after the purge time: a put back is not begun so close to it that its thumbnail could land
+        // between that purge's last look and its erase of the original.
+        for ((past, allowed) in listOf(DAY - HOUR - MINUTE to true, DAY - HOUR + MINUTE to false)) {
+            val w = World()
+            val ids = w.backup(1)
+            w.pass(HOUR)
+            w.delete(ids, hold = 7)
+            val seen = w.winner(ids[0])
+            w.pass(seen.purgeAfterMs - w.bucketNow + past)
+            val from = w.server.requests.size
+            w.removals().request(ids, RemovalMode.PutBack, mapOf(ids[0] to seen))
+            val run = w.removals().run(purge = false)
+            assertEquals("$past", if (allowed) 1 else 0, run.putBack)
+            assertEquals("$past", if (allowed) 0 else 1, run.tooLate)
+            assertEquals("$past", !allowed, w.view().of(ids[0]).deleted)
+            if (!allowed) assertEquals(emptyList<String>(), w.writes(from))
+        }
+    }
+
+    @Test
+    fun aPutBackAskedInTimeHoldsTheItemOnThisPhoneUntilItIsWritten() {
+        val w = World()
+        val ids = w.backup(2)
+        w.pass(HOUR)
+        w.delete(ids, hold = 7)
+        val seen = w.winner(ids[0])
+        // Asked for on the last held day, with no network: it waits in the queue.
+        w.pass(6 * DAY)
+        val asked = w.removals().request(ids.take(1), RemovalMode.PutBack, mapOf(ids[0] to seen))
+        assertTrue(asked is Asked.Queued)
+        assertEquals("a screen shows it as waiting, not as back", setOf(ids[0]), w.removals().pendingPutBacks())
+        // Three days on the phone is online again, and the bucket does not answer for the original at first.
+        w.pass(3 * DAY)
+        w.server.inject(Int.MAX_VALUE, FakeS3Server.Fault.Status(500, "InternalError")) { it.method == "HEAD" && it.key == "o/${ids[0]}" }
+        val first = w.removals().run()
+        assertEquals(RemovalEnd.DONE, first.end)
+        assertEquals("the other one, due for a day, is erased", listOf(ids[1]), first.purge!!.erased)
+        assertTrue("the one the user asked to keep is not: its put back still waits", w.both(ids[0]))
+        assertEquals(1, first.waiting)
+        assertEquals(0, first.tooLate)
+        w.server.clearFaults()
+        val second = w.removals().run()
+        assertEquals("written late, because it was asked for in time and its objects are still there", 1, second.putBack)
+        assertEquals(setOf<String>(), w.removals().pendingPutBacks())
+        assertFalse(w.view().of(ids[0]).deleted)
+        assertTrue(w.both(ids[0]))
+        assertEquals(setOf("o/${ids[1]}"), w.removedPlaces())
+        w.pass(100 * DAY)
+        w.removals().run()
+        assertTrue(w.both(ids[0]))
+    }
+
+    @Test
+    fun aPutBackAskedInTimeWhoseObjectsAnotherPhoneErasedSaysSo() {
+        val w = World()
+        val ids = w.backup(1)
+        w.pass(HOUR)
+        w.delete(ids, hold = 7)
+        val seen = w.winner(ids[0])
+        w.pass(6 * DAY)
+        w.removals().request(ids, RemovalMode.PutBack, mapOf(ids[0] to seen))
+        w.pass(3 * DAY)
+        // Another phone's purge got there first.
+        w.server.objects.remove("o/${ids[0]}")
+        w.server.objects.remove("t/${ids[0]}")
+        val from = w.server.requests.size
+        val run = w.removals().run()
+        assertEquals(1, run.erasedBefore)
+        assertEquals(0, run.putBack)
+        assertEquals(emptyList<String>(), w.writes(from))
+        assertTrue(w.view().of(ids[0]).deleted)
+        assertTrue(w.removals().pending().isEmpty())
+    }
+
+    @Test
+    fun aSecondRequestForAnIdThatStillWaitsIsRefused() {
+        val w = World()
+        val ids = w.backup(2)
+        w.pass(HOUR)
+        w.delete(ids.take(1))
+        val seen = w.winner(ids[0])
+        val back = w.removals().request(ids.take(1), RemovalMode.PutBack, mapOf(ids[0] to seen)) as Asked.Queued
+        // A delete of the same id before the put back was applied: both would be judged against one reading of the list.
+        assertEquals("the screen is told which ids wait", Asked.Refused(null, setOf(ids[0])), w.removals().request(ids, RemovalMode.Delete(30)))
+        assertTrue(w.removals().request(ids.take(1), RemovalMode.EraseNow, mapOf(ids[0] to seen)) is Asked.Refused)
+        assertEquals("nothing of the refused requests was saved", listOf(ids[0]), w.removals().pending().flatMap { row -> row.items.map { it.id } })
+        // The way to change one's mind is the cancel, and then the new request.
+        assertEquals(1, w.removals().cancel(back.rowId))
+        assertTrue(w.removals().request(ids, RemovalMode.Delete(30)) is Asked.Queued)
+        assertTrue("the same again is refused too", w.removals().request(ids.drop(1), RemovalMode.Delete(7)) is Asked.Refused)
+        val run = w.removals().run()
+        assertEquals("the one deleted now, and the one deleted before whose put back was cancelled", 2, run.marked)
+        assertTrue(w.view().of(ids[0]).deleted && w.view().of(ids[1]).deleted)
+        // Once a run has settled an id it can be asked about again.
+        assertTrue(w.removals().request(ids.drop(1), RemovalMode.PutBack, mapOf(ids[1] to w.winner(ids[1]))) is Asked.Queued)
+    }
+
     // ------------------------------------------------------------------------------------------------ erase now
 
     @Test
@@ -921,6 +1059,39 @@ class RemovalsTest {
     }
 
     @Test
+    fun aBucketThatBeganToKeepVersionsLaterIsErasedByItsNullVersions() {
+        val w = World(Versioning.OFF)
+        val ids = w.backup(3)
+        val (both, onlyOriginal, live) = ids
+        // Versioning is turned on after the first backups: what is there is listed as the version "null" from now on.
+        w.server.versioning = Versioning.ON
+        w.pass(HOUR)
+        // One of them had its thumbnail written again since (a version with an id of its own over the null one), then both are deleted.
+        w.rig.s3().put("t/$onlyOriginal", w.rig.objectBytes("t/$onlyOriginal"))
+        w.pass(HOUR)
+        w.delete(listOf(both, onlyOriginal), hold = 0)
+        w.pass(3 * DAY)
+        val purge = w.purged()
+        assertEquals(listOf(both, onlyOriginal).sorted(), purge.erased.sorted())
+        assertEquals(0, purge.hidden)
+        assertFalse(purge.cannotErase)
+        for (id in listOf(both, onlyOriginal)) {
+            assertTrue("$id: not readable", w.neither(id))
+            assertEquals("$id: no version of the original is stored, and no delete marker was left over it", emptyList<String>(), w.server.versionsOf("o/$id").map { it.id })
+            assertEquals("$id: nor of the thumbnail", emptyList<String>(), w.server.versionsOf("t/$id").map { it.id })
+        }
+        val erases = w.server.requests("DELETE")
+        assertTrue("every erase names a version, the null one by its name", erases.all { it.has("versionId") })
+        assertEquals(setOf("o/$both", "t/$both", "o/$onlyOriginal", "t/$onlyOriginal"), erases.filter { it.param("versionId") == "null" }.map { it.key }.toSet())
+        assertTrue(w.both(live))
+        // Run after run: nothing more is asked of what is gone, and no marker is added.
+        val from = w.server.requests.size
+        repeat(2) { assertEquals(emptyList<String>(), w.purged().erased) }
+        assertTrue(w.server.requests.drop(from).none { it.method == "DELETE" })
+        assertTrue(w.removals().pending().isEmpty())
+    }
+
+    @Test
     fun aKeyThatMayNotEraseAVersionHidesTheNameAndSaysSoOnce() {
         val w = World(Versioning.ON)
         val ids = w.backup(1)
@@ -1049,6 +1220,174 @@ class RemovalsTest {
         w.server.objects.keys.filter { it.startsWith("x/") }.forEach { w.server.objects.remove(it) }
         w.backup(1)
         assertEquals(2, w.marker().version)
+    }
+
+    // ------------------------------------------------------------------------------------------------ a screen and a run at once
+
+    @Test
+    fun anUndoWhileARunIsGoingIsNeverAppliedByThatRun() {
+        val w = World()
+        val ids = w.backup(2)
+        w.pass(HOUR)
+        val asked = w.removals().request(ids, RemovalMode.Delete(0)) as Asked.Queued
+        // The screen's writer and the worker's are two objects over the same files; the Undo lands after the run read its queue.
+        val screen = w.removals()
+        var undone = -1
+        w.server.onRequest = { r -> if (undone < 0 && r.method == "PUT" && r.key == "repo.json") undone = screen.cancel(asked.rowId) }
+        val run = w.removals().run()
+        w.server.onRequest = null
+        assertEquals("the Undo was told it took both out", 2, undone)
+        assertEquals(RemovalEnd.DONE, run.end)
+        assertEquals(0, run.marked)
+        assertTrue("no tombstone was written", ids.none { w.view().of(it).deleted })
+        assertTrue(w.rig.index().graves().isEmpty())
+        assertEquals(setOf<String>(), w.removedPlaces())
+        assertTrue("and the run did not put the row back", w.removals().pending().isEmpty())
+        // However long after: nothing of them is erased.
+        w.pass(40 * DAY)
+        w.removals().run()
+        assertTrue(ids.all(w::both))
+        assertTrue(w.server.requests("DELETE").isEmpty())
+    }
+
+    @Test
+    fun aRequestMadeWhileARunIsGoingIsKeptForTheNextRun() {
+        val w = World()
+        val ids = w.backup(2)
+        w.pass(HOUR)
+        w.removals().request(ids.take(1), RemovalMode.Delete(30))
+        val screen = w.removals()
+        var asked: Asked? = null
+        w.server.onRequest = { r -> if (asked == null && r.method == "PUT" && r.key == "repo.json") asked = screen.request(ids.drop(1), RemovalMode.Delete(30)) }
+        assertEquals(1, w.removals().run().marked)
+        w.server.onRequest = null
+        assertTrue(asked is Asked.Queued)
+        assertEquals("the second request is still there", listOf(ids[1]), w.removals().pending().flatMap { row -> row.items.map { it.id } })
+        assertFalse(w.view().of(ids[1]).deleted)
+        assertEquals(1, w.removals().run().marked)
+        assertTrue(w.view().of(ids[1]).deleted)
+    }
+
+    @Test
+    fun anUndoAfterTheLineWasRecordedTakesNothingOutAndSaysSo() {
+        val w = World()
+        val ids = w.backup(1)
+        w.pass(HOUR)
+        val asked = w.removals().request(ids, RemovalMode.Delete(30)) as Asked.Queued
+        val screen = w.removals()
+        var undone = -1
+        w.server.onRequest = { r -> if (undone < 0 && r.method == "PUT" && r.key.startsWith("x/")) undone = screen.cancel(asked.rowId) }
+        assertEquals(1, w.removals().run().marked)
+        w.server.onRequest = null
+        assertEquals("too late for a cancel: the screen asks for a put back", 0, undone)
+        assertTrue(w.view().of(ids[0]).deleted)
+        assertEquals(setOf("o/${ids[0]}"), w.removedPlaces())
+    }
+
+    @Test
+    fun anUndoOfAPutBackThatHasStartedTakesNothingOut() {
+        val w = World()
+        val ids = w.backup(1)
+        w.pass(HOUR)
+        w.delete(ids)
+        val asked = w.removals().request(ids, RemovalMode.PutBack, mapOf(ids[0] to w.winner(ids[0]))) as Asked.Queued
+        val screen = w.removals()
+        var undone = -1
+        w.server.onRequest = { r -> if (undone < 0 && r.method == "PUT" && r.key.startsWith("t/")) undone = screen.cancel(asked.rowId) }
+        assertEquals(1, w.removals().run().putBack)
+        w.server.onRequest = null
+        assertEquals("its thumbnail was being written: it is put back, and the cancel says it took nothing out", 0, undone)
+        assertFalse(w.view().of(ids[0]).deleted)
+        assertTrue(w.removals().pending().isEmpty())
+    }
+
+    @Test
+    fun anUndoKeptOnAScreenNeverNamesALaterRequest() {
+        val w = World()
+        val ids = w.backup(2)
+        w.pass(HOUR)
+        val first = w.removals().request(ids.take(1), RemovalMode.Delete(30)) as Asked.Queued
+        assertEquals(1, w.removals().cancel(first.rowId))
+        assertFalse("the queue is empty, and its file gone", w.rig.removalsFile.exists())
+        val second = w.removals().request(ids.drop(1), RemovalMode.Delete(30)) as Asked.Queued
+        assertTrue(second.rowId != first.rowId)
+        assertEquals("the old Undo takes nothing of the new request", 0, w.removals().cancel(first.rowId))
+        assertEquals(1, w.removals().pending().size)
+    }
+
+    // ------------------------------------------------------------------------------------------------ a writer kept across other work
+
+    @Test
+    fun aWriterKeptAcrossABackupReadsItsFilesAgainAtEachRun() {
+        val w = World()
+        val ids = w.backup(2)
+        w.pass(HOUR)
+        val kept = w.removals()
+        // Its first run reads the journal, the state and the records as they are now.
+        assertEquals(RemovalEnd.DONE, kept.run().end)
+        // A backup since: one more segment (the next number is spent), and an entry that waits in the journal for its flush.
+        w.backup(1)
+        val waiting = w.view().of(ids[1]).entry!!.copy(atMs = w.phoneNow + 1)
+        w.rig.index().add(waiting)
+        assertTrue(kept.request(ids.take(1), RemovalMode.Delete(30)) is Asked.Queued)
+        assertEquals(1, kept.run().marked)
+        assertEquals("the backup's waiting entry is still in the journal", 1, w.rig.index().pendingCount())
+        val read = w.rig.index().read()
+        assertEquals("and no segment number was used twice", 0, read.duplicateSeqs)
+        assertEquals(emptyList<Int>(), read.gaps)
+    }
+
+    @Test
+    fun aWriterKeptAcrossAnotherWritersPutBackStillLooksAtItAgain() {
+        val w = World()
+        val ids = w.backup(1)
+        w.pass(HOUR)
+        val kept = w.removals()
+        assertEquals(RemovalEnd.DONE, kept.run().end)
+        w.delete(ids)
+        w.removals().request(ids, RemovalMode.PutBack, mapOf(ids[0] to w.winner(ids[0])))
+        assertEquals(1, w.removals().run().putBack)
+        // A purge elsewhere was at its erase while the entry was written.
+        w.server.objects.remove("o/${ids[0]}")
+        w.pass(HOUR)
+        assertEquals("the record of the put back is read at this run, not when the writer was made", 1, kept.run().erasedBefore)
+        assertTrue(w.view().of(ids[0]).deleted)
+    }
+
+    @Test
+    fun aPutBackKilledRightAfterItsSegmentWasStoredIsStillLookedAtAgain() {
+        fun given(w: World): List<String> {
+            val ids = w.backup(1)
+            w.pass(HOUR)
+            w.delete(ids)
+            w.pass(HOUR)
+            assertTrue(w.removals().request(ids, RemovalMode.PutBack, mapOf(ids[0] to w.winner(ids[0]))) is Asked.Queued)
+            return ids
+        }
+        // Which request of the run stores the segment.
+        val rehearsal = World()
+        given(rehearsal)
+        var count = 0
+        var segmentAt = 0
+        rehearsal.server.onRequest = { r ->
+            count++
+            if (r.method == "PUT" && r.key.startsWith("x/")) segmentAt = count
+        }
+        rehearsal.removals().run()
+        rehearsal.server.onRequest = null
+        assertTrue(segmentAt > 0)
+
+        val w = World()
+        val ids = given(w)
+        assertTrue(w.killedAt(segmentAt, landed = true) { w.removals().run() })
+        assertFalse("the entry reached the bucket", w.view().of(ids[0]).deleted)
+        // The purge it raced took the original.
+        w.server.objects.remove("o/${ids[0]}")
+        val run = w.removals().run()
+        assertEquals(RemovalEnd.DONE, run.end)
+        assertEquals("an entry with no object does not stay live", 1, run.erasedBefore)
+        assertTrue(w.view().of(ids[0]).deleted)
+        assertEquals(setOf("o/${ids[0]}"), w.removedPlaces())
     }
 
     private class Marker(val version: Int, val raisedMs: Long?)

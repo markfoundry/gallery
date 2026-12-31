@@ -185,6 +185,7 @@ export function writeOf(c) {
 /**
  * Section 6.1: what a purge erases, by the purge clock (the earlier of the phone's and the bucket's). Per id: condition 4 over the data versions
  * (a delete marker is no write of the object), then every listed `t/` version, then `t/<id>` listed again, then every listed `o/` version.
+ * `refuses` (section 6.2): the key may not erase a version, `known` before this purge or `found` in it; an erase is then one hide of the name.
  */
 export function purgeOf(c) {
   const none = { erase: [], kept: [], gone: [] };
@@ -195,31 +196,66 @@ export function purgeOf(c) {
   if (Object.values(v.damage).some((n) => n > 0)) return { ...none, paused: 'index' };
   const read = c.segments.map((x) => x && { ...segmentOf(x.lines.join('\n')), modified: BigInt(x.modified) }).filter((x) => x && x.lines);
   const replaced = new Set(read.flatMap((x) => x.replaces.filter((n) => n !== x.seq)));
-  const out = { erase: [], kept: [], gone: [], paused: null };
+  const out = { erase: [], kept: [], gone: [], paused: null, hidden: 0 };
+  let refused = c.refuses === 'known';
+  // A version with an id is hidden by its name when the key may not erase it; what has no id of its own is erased by name as ever.
+  const eraseOne = (name, x) => {
+    if (c.refuses !== undefined && x.id !== null) {
+      out.erase.push({ name, hide: true });
+      refused = true;
+      return 'hidden';
+    }
+    out.erase.push({ name, version: x.id });
+    return 'gone';
+  };
+  const hiddenAlready = (xs) => xs.length > 0 && xs.reduce((a, b) => (BigInt(b.modified) > BigInt(a.modified) ? b : a)).marker;
   for (const id of [...v.purgeable].sort()) {
     const t = v.of.get(id).tombstone;
     const holds = (l) => l.verdict === 'tombstone' && l.id === id && l.at === t.at && l.pa === t.pa;
     const since = min(...read.filter((x) => !replaced.has(x.seq) && x.lines.some(holds)).map((x) => x.modified));
-    // A version id "null" (S3 or MinIO without versions) is no version id.
-    const plain = (xs) => (xs ?? []).map((x) => (x.id === 'null' ? { ...x, id: null } : x));
-    const listed = (name) => plain(c.versions[name]);
+    // A version id "null" (S3 or MinIO, for what was written while no versions were kept) is an id like any other for the erase; listed again
+    // it is the same text, so it cannot say "this is the version that was there before".
+    const unversioned = (x) => x.id === null || x.id === 'null';
+    const listed = (name) => c.versions[name] ?? [];
     // Times in whole seconds (a HEAD's Last-Modified has no milliseconds); equal is kept.
     const late = (x) => !x.marker && BigInt(x.modified) / 1000n >= since / 1000n;
     const o = listed(`o/${id}`);
-    const th = c.recheck?.[`t/${id}`] ? plain(c.recheck[`t/${id}`]) : listed(`t/${id}`);
-    if ([...o, ...listed(`t/${id}`), ...th].some(late)) {
+    const first = listed(`t/${id}`);
+    const th = c.recheck?.[`t/${id}`] ?? first;
+    if ([...o, ...first].some(late)) {
       out.kept.push(id);
       continue;
     }
-    for (const x of th) out.erase.push({ name: `t/${id}`, version: x.id });
-    const again = plain(c.relist?.[`t/${id}`]);
-    if (again.some((x) => !x.marker && (x.id === null || !th.some((y) => y.id === x.id)))) {
+    // A key known to be unable to erase: a name hidden already is left alone.
+    if (refused && hiddenAlready(o) && (first.length === 0 || hiddenAlready(first))) {
+      out.hidden += 1;
+      continue;
+    }
+    if (th.some(late)) {
       out.kept.push(id);
       continue;
     }
-    for (const x of o) out.erase.push({ name: `o/${id}`, version: x.id });
-    out.gone.push(id);
+    let hid = false;
+    for (const x of th) {
+      if (hid) break;
+      hid = eraseOne(`t/${id}`, x) === 'hidden';
+    }
+    const again = c.relist?.[`t/${id}`] ?? [];
+    if (again.some((x) => !x.marker && (unversioned(x) || !th.some((y) => y.id === x.id)))) {
+      out.kept.push(id);
+      continue;
+    }
+    for (const x of o) {
+      if (hid && refused && x.marker) continue;
+      if (eraseOne(`o/${id}`, x) === 'hidden') {
+        hid = true;
+        break;
+      }
+    }
+    if (hid) out.hidden += 1;
+    else out.gone.push(id);
   }
+  if (c.refuses === undefined) delete out.hidden;
   return out;
 }
 
@@ -339,9 +375,10 @@ function checkMarkers(file) {
 }
 
 function checkPurge(cases) {
-  const keys = ['name', 'phone', 'bucket', 'marker', 'segments', 'versions', 'recheck', 'relist', 'expect'];
+  const keys = ['name', 'phone', 'bucket', 'marker', 'segments', 'versions', 'recheck', 'relist', 'refuses', 'expect'];
   each('purge.json', cases, (c) => {
-    if (!keysOk('purge.json', c, keys, keys.filter((k) => k !== 'recheck' && k !== 'relist'))) return;
+    if (!keysOk('purge.json', c, keys, keys.filter((k) => k !== 'recheck' && k !== 'relist' && k !== 'refuses'))) return;
+    if (c.refuses !== undefined && !['found', 'known'].includes(c.refuses)) fail('purge.json', c, 'refuses is found or known');
     if (![c.phone, c.bucket].every((x) => WHOLE.test(x))) fail('purge.json', c, 'phone and bucket must be decimal strings');
     compare('purge.json', c, c.expect, purgeOf(c));
   });

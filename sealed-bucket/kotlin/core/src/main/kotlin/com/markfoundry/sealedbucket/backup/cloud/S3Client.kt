@@ -561,7 +561,8 @@ class S3Client(
     /**
      * **The only request that takes an object out of a bucket**, and the only caller of it is the purge ([BucketPurge]). The name is made here from a kind and
      * an id ([Purge.name]): `o/<64 hex>` or `t/<64 hex>` under the prefix, so the key object, `repo.json`, the index and the share files cannot be named.
-     * [versionId]: that version alone; null: the name (final on a bucket without versions, a hide on one that keeps them). A `404` is done. False: the key
+     * [versionId]: that version alone, `"null"` included (the version written while the bucket kept none, which only `versionId=null` takes out once
+     * it keeps them); null: the name (final on a bucket without versions, a hide on one that keeps them). A `404` is done. False: the key
      * may not (`403`): nothing changed.
      */
     fun erase(kind: ErasableKind, id: String, versionId: String?): Boolean {

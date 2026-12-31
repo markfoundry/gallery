@@ -81,6 +81,26 @@ class RepositoryForgetTest {
     }
 
     @Test
+    fun forgetLocalTakesTheRemovalFilesOfItsPlaceAndWithNoPlaceThoseOfEveryPlace() {
+        val other = Destination("s3.example.com", "b", "tablet/", "r1")
+        fun names(to: Destination) = listOf(RepoFiles.removalQueue(to.targetId), RepoFiles.removalRecords(to.targetId)).flatMap { listOf(it, "$it.tmp") }
+        assertEquals("a place has files of its own", emptySet<String>(), names(place).toSet() intersect names(other).toSet())
+        for (n in names(place) + names(other)) put(keep, n)
+        loads.clear()
+        repository().forgetLocal(Phone(keep))
+        assertEquals("this place's queue and records go", emptyList<String>(), names(place).filter { File(keep, it).exists() })
+        assertEquals("another place's stay", names(other), names(other).filter { File(keep, it).exists() })
+        assertTrue("no key is read", loads.isEmpty())
+        // No place in use (the choices were reset first): nothing that could be applied later is left, whatever place it was for.
+        for (n in names(place) + listOf("cloud-removals.json", "cloud-removed.json")) put(keep, n)
+        val mine = put(keep, "cloud-removals-notes.txt")
+        CoreKit.watchedRepository(Host(keep, cache, wrap, { _, _ -> null }, { _, _ -> true }, log), { null }, loads).forgetLocal(Phone(keep))
+        assertEquals(emptyList<String>(), keep.list()!!.filter { it.startsWith("cloud-remov") && it != mine.name })
+        assertTrue("a file that is not the writer's is left alone", mine.isFile)
+        assertTrue(log.lines.toString(), log.lines.isEmpty())
+    }
+
+    @Test
     fun aQueueFileThatStaysIsLoggedAndTheRestGoesAllTheSame() {
         put(keep, "cloud-restore.json/stuck")
         for (n in listOf("cloud-library/seg-1", "cloud-shares.json", "cloud-index.journal", "cloud-state.json")) put(keep, n)

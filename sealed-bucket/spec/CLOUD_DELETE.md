@@ -189,7 +189,11 @@ never be undone. `vectors/lines2/writes.json` holds these rules.
   clock is never later than the bucket clock, so no purge can have started on it); or of a due id that this phone's purge **kept** (section 6.1; it records those ids
   in `cloud-state.json` with the tombstone they were kept under, and a later tombstone of the id makes the record void): written **only when the fresh view's
   winning tombstone is the one the user saw** (the row records it). When another tombstone wins (an "Erase now" on another device), nothing is written and the words say
-  "N items were erased on another device and were not put back". A due id past that day and not kept is not put back: nothing is written and the words say "N items could no longer be put back". Before anything is written the objects are looked at
+  "N items were erased on another device and were not put back". A due id past that day and not kept is not put back: nothing is written and the words say "N items could no longer be put back".
+  **The phone's writer stops an hour short of that day** (it begins no put back in the last hour): a purge on another device may start when the day ends, and a thumbnail
+  that lands between that purge's last listing and its erase of the original does not save it. **A put back asked for in time that then waited in this phone's queue**
+  (no network) counts as kept by this phone: from the request on this phone's purge leaves the id alone, and the put back is written however late it reaches the
+  bucket, when the look at its two objects finds them (otherwise "N items were erased before they could be put back"). Before anything is written the objects are looked at
   (section 5.2, step 4). Then **`t/<id>` is written again**: a `GET` of it and a `PUT` of the same bytes, or a sealed empty thumbnail (kind 2) when the entry's `th` is false,
   or when `t/<id>` is gone while `o/<id>` is there (a purge cut short: the entry is then written with `th` false). So the purge sees an object newer than the tombstone's
   segment even if the index line is lost (section 6.1, condition 4). Then **the entry shown** (section 3.3, with its merged `h256`) is written again as a plain version 1 line,
@@ -280,15 +284,22 @@ FORMAT.md is the version 1 spec and is not edited by this branch (D13: short poi
 
 ### 5.1 The queue on the phone
 
-A removal is first a row in a local queue file, `cloud-removals.json` in `Host.keep`, sealed and stamped like the index journal (a queue of another destination or key is
-forgotten). A row carries its action (delete, Erase now, put back), the ids, the hold, for each id **the winning tombstone the user saw** (Erase now, put back) and **the
+A removal is first a row in a local queue file in `Host.keep`, **one file for each place** (`cloud-removals-<place>.json`, `<place>` made from the target id; the
+purge's records are kept the same way), sealed and stamped like the index journal (a queue of another key does not open). What waits for one place is never written over
+while another is in use; a Forget of a place takes that place's two files, so the same place set up again with the same key applies no old request. A row carries its action (delete, Erase now, put back), the ids, the hold, for each id **the winning tombstone the user saw** (Erase now, put back) and **the
 tombstone it writes** (a delete, recorded before the upload), and a state:
 
-- `QUEUED`: saved; the items leave (or, for a put back, come back to) the Cloud library's grid at once, before the bucket is reached. `cancel` removes rows in this state.
+- `QUEUED`: saved; the items of a delete leave the Cloud library's grid at once, before the bucket is reached. **The items of a put back are shown as waiting to be
+  put back, not as back**: until a run has written the put back, another device may still erase them when their time comes. `cancel` removes the ids of a row in this
+  state **that no run has taken** (a run takes an id, in one step with "it is still queued", before it writes anything of it: the tombstone it is about to write is
+  recorded, or that its put back has begun) and says how many it removed; for the others the undo is a put back, or a new delete.
 - `MARKED`: the segment is uploaded.
 - gone: the ledger, the caches and the restore queue are settled.
 
-The two durable facts that drive everything are this file and the index.
+The two durable facts that drive everything are this file and the index. **The file is the queue**: a screen and a worker both hold it, so nothing of it is kept in
+memory between two calls and every change is made in one step under a lock of the file; a run changes an id only by naming it, so what a screen cancelled is never
+written back and what it asked for during a run is not lost. A request that names an id an earlier request still waits for is refused whole (two requests for one id
+in one run would be judged against the same reading of the list): the earlier one is cancelled, or applied, first.
 
 ### 5.2 The steps, in order
 
@@ -305,8 +316,9 @@ A removal is applied by one function, run by a worker on an unmetered network (D
    there it goes on; when `t/<id>` is gone and `o/<id>` is there (a purge cut short) it goes on with an empty thumbnail (section 3.7); when `o/<id>` is gone but the bucket
    keeps versions, its latest data version is copied back to the current one (`CopyObject` with that `versionId`) and it goes on; otherwise nothing is written and the words
    say "N items were erased before they could be put back". A `404` on the `GET` of `t/<id>` takes the same paths. Any other answer (a `5xx`, a timeout) leaves the
-   row queued for the next run. After a put back's entry is written, a `HEAD` of both
-   objects again, and the id is recorded in `cloud-state.json` so that the next run sends the same two `HEAD`s once more before it drops the record. **Only a `404` on
+   row queued for the next run. **A `404` on a `HEAD` decides nothing by itself**: the name is listed, and only when the listing does not show it either is the object
+   taken as gone (a listing that still shows it is "any other answer"). The id is put on record **before** the put back's entry is stored; after it is, a `HEAD` of both
+   objects again, and the next run sends the same two `HEAD`s once more before it drops the record. **Only a `404` on
    `o/<id>` hides the item**: a data version left is copied back, otherwise a tombstone with `pa = at` hides it again and the same words are shown. With `o/<id>` there and
    `t/<id>` gone (a purge's erase of `t/` that it then left), the empty thumbnail is written again and the original is not hidden. Any other answer (a `5xx`, a timeout)
    decides nothing: the record stays for the next run. `vectors/lines2/putback.json` holds both checks.
@@ -352,7 +364,8 @@ Each step is safe to repeat (section 3.7: a row knows what it wrote).
 
 ### 5.5 Concurrency and idempotency
 
-- Applying the queue and purging both run inside `BackupRunning.global`; never beside a backup or a restore.
+- Applying the queue and purging both run inside `BackupRunning.global`; never beside a backup or a restore. A writer reads its journal, its state and its records
+  again at the start of each run, inside it. A request and a cancel need not wait for a run: they change the queue file in one locked step (section 5.1).
 - A second tombstone for an id is merged away; a put back twice writes two equal entries; a marker of 2 over 2 is a no-op; erasing a version that is gone is a `404`
   taken as done. Two devices purging at once is harmless.
 
@@ -383,14 +396,17 @@ The purge is a function of a fresh index and a fresh listing, run by the purge c
 2. Erase every version that answer shows (data versions and delete markers).
 3. **List `t/<id>` again**: any **data** version that was not in that answer (on a bucket without versions, `t/<id>` there again) means a put back is writing, so
    `o/<id>` is kept and the id is recorded as kept. A delete marker does not count: on a key that cannot erase, step 2's own hide makes one (section 6.2).
-   A version id `"null"` (S3 and MinIO, unversioned or suspended, answer it) is read as no version id: the bucket has no versions for that name.
+   A version id `"null"` (S3 and MinIO give it to what was written while the bucket kept no versions) **is kept as listed and sent with the erase**
+   (`versionId=null`): on a bucket whose versioning was turned on after the first backups, a delete of the name alone only puts a delete marker over that
+   version, so the bytes would stay (and a `t/<id>` left that way would be found again by every later purge). Listed again, that id is the same text whether
+   the version is the old one or a new write, so in this step a data version with the id `"null"`, like one with no id, always counts as "there again".
 4. Otherwise erase every listed version of `o/<id>` and record the id as erased.
 
 That leaves a put back only the two or three requests between step 3 and the erase of `o/`, and the put back closes that from its own side (section 5.2, step 4).
 
 One function builds the names from a kind and an id (`Purge.erase(kind, id)`, kind `o` or `t`) and it is the only caller of the bucket's erase request;
 `S3Client.delete(name)` is removed. A source scan fails if any other file names `erase(` or sends a `DELETE` other than the multipart abort.
-`vectors/lines2/purge.json` holds conditions 1 to 4, the whole seconds, the `"null"` id and this order (`recheck` is step 1, `relist` step 3); `merge.json`'s `purgeable` holds conditions 2 and 3.
+`vectors/lines2/purge.json` holds conditions 1 to 4, the whole seconds, the `"null"` id (erased by that id, and never taken for the version that was there before), a key that cannot erase (section 6.2) and this order (`recheck` is step 1, `relist` step 3); `merge.json`'s `purgeable` holds conditions 2 and 3.
 
 A compaction (stage 10) that copied a tombstone into a new segment would move its time later and void condition 4 for a put back whose line was lost: stage 10 must keep it.
 
@@ -407,7 +423,9 @@ A compaction (stage 10) that copied a tombstone into a new segment would move it
   delete marker is left alone; once the key changes, the next purge finds the hidden versions in the version listing and erases them (their delete markers do not keep the
   id, condition 4). A hide that is also refused keeps the id as it is and shows the banner. The library never shows the items again either way. The words never say
   "erased" on this path.
-- **S3 without versioning, and R2:** one version, or versions not implemented; the delete by name is final. **S3 with versioning:** the same path as B2.
+- **S3 without versioning, and R2:** one version, or versions not implemented; the delete by name is final (S3 lists that one version with the id `"null"`, and the
+  erase names it: `versionId=null`). **S3 with versioning:** the same path as B2. **S3 whose versioning was turned on later:** what was written before is the version
+  `"null"` of its name, erased by that id like any other version; a key allowed to delete objects but not versions is then "a key that cannot erase", as above.
 - A B2 lifecycle rule "keep only the last version" erases hidden files after a day, and is the advice for keys without `deleteFiles`.
 - The request shapes for B2 (`ListObjectVersions`, a `DELETE` with `versionId`, `CopyObject` from a `versionId`) are taken from its documentation; `tools/b2-check` must
   confirm them on a real bucket before release (stage 8).
@@ -642,7 +660,7 @@ a tombstone.
 
 **Vectors** (plaintext, written by hand; `tools/vectors/lines2.mjs` is a reference of sections 3, 3.7, 4, 5.2 and 6.1 that checks every case):
 - `vectors/lines2/lines.json`: 81 line verdicts. `merge.json`: 50 views at a clock. `writes.json`: 40 writes. `markers.json`: 26 marker texts and 7 repairs.
-  `purge.json`: 32 purges (the purge clock, the marker day, the index's damage, condition 4 with delete markers, whole seconds and the earliest segment, and the per-id
+  `purge.json`: 36 purges (the purge clock, the marker day, the index's damage, condition 4 with delete markers, whole seconds and the earliest segment, and the per-id
   order). `putback.json`: 15 answers to a put back's checks before and after it writes.
 - `vectors/lines2/repo-format2.json`: `vectors/repo` read by format 2 rules. That bucket stays byte for byte as version 1 made it; one of its lines,
   `{"v":2,"id":"later","n":"FUTURE.jpg","s":"any"}`, is newer to version 1 and damage to format 2 (no `k`), so a format 2 reader takes `stats.badLines` 4 from this file and every
