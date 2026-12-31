@@ -284,10 +284,11 @@ private fun EditorContent(
                 onClose()
                 ReplaceMessages.say(context.applicationContext, if (r.all) EditorCopy.ORIGINAL_BACK_ALL else EditorCopy.ORIGINAL_BACK)
             }
-            SaveResult.Declined, is SaveResult.ReplaceFailed -> {
+            SaveResult.Declined, SaveResult.Unfinished, is SaveResult.ReplaceFailed -> {
                 haptics.perform(HapticFeedbackType.Reject)
                 session.consumeResult()
                 val message = when {
+                    r == SaveResult.Unfinished -> EditorCopy.CHANGE_UNFINISHED
                     r !is SaveResult.ReplaceFailed -> EditorCopy.REPLACE_DECLINED
                     r.restoring && r.problem == ReplaceProblem.GONE -> EditorCopy.UNDO_GONE
                     else -> EditorCopy.replaceFailed(r.problem)
