@@ -266,6 +266,7 @@ internal class BackupRun(private val app: Context, private val host: BackupHost)
         val auto = host.auto
         // How many times all work was cancelled (Stop, forgetting, a new destination) before this run began: a retry this run asks for is refused if one happened since.
         val cancelsAtStart = BackupScheduler.cancelsSeen()
+        val mobileCancelsAtStart = BackupScheduler.mobileCancelsSeen()
         // An automatic start that waited (for a retry, the battery, the charger) after the user turned its switch off: a drive's "When I open the app",
         // a bucket's "Back up automatically".
         if (auto && !BackupScheduler.autoStillOn(config.isCloud, config.autoOnOpen) { CloudStores.config(app).flow.value.autoBackup }) {
@@ -474,7 +475,7 @@ internal class BackupRun(private val app: Context, private val host: BackupHost)
             // Bound to this destination, and refused when a Stop or a change of destination came while the run was ending (its journal flush can wait a minute offline).
             val kind = host.selected
             // A mobile run's retry is a mobile run again, never a run over the library that waits for other things.
-            if (mobile) BackupScheduler.retryMobileIn(app, minutes, targetId, cancelsAtStart) else
+            if (mobile) BackupScheduler.retryMobileIn(app, minutes, targetId, cancelsAtStart, mobileCancelsAtStart) else
             if (kind != null) BackupScheduler.retrySelectedIn(app, kind, minutes, targetId, cancelsAtStart) else
                 BackupScheduler.retryIn(app, auto, minutes, forTarget = targetId, cancelsSeen = cancelsAtStart)
         }
@@ -901,21 +902,29 @@ object BackupScheduler {
     }
 
     /** [retryIn] for a mobile run: under a name of its own, and a mobile run again. */
-    internal fun retryMobileIn(context: Context, minutes: Long, forTarget: String, cancelsSeen: Long): Boolean {
+    internal fun retryMobileIn(context: Context, minutes: Long, forTarget: String, cancelsSeen: Long, mobileCancelsSeen: Long): Boolean {
         val app = context.applicationContext
-        return retryGate.enqueue(cancelsSeen, forTarget, { destinationOf(BackupStores.config(app).flow.value) }) {
+        // Through both gates: a Stop or a change of destination refuses it as it does every retry, and so does its own switch turned off.
+        return retryGate.enqueueWith(cancelsSeen, mobileGate, mobileCancelsSeen, forTarget, { destinationOf(BackupStores.config(app).flow.value) }) {
             WorkManager.getInstance(app).enqueueUniqueWork("$UNIQUE_RETRY-mobile", ExistingWorkPolicy.REPLACE, request(app, auto = true, minutes, retry = true, forTarget = forTarget, mobile = true))
         }
     }
 
     /**
      * "Back up new items on mobile data" was turned off: its run is cancelled, the one that is going too (it stops at its next file; the ledger
-     * has every file so far), under the gate so that a retry it was about to queue is refused. The Wi-Fi backup's work is left alone. Off the main thread.
+     * has every file so far), under a gate of its own ([mobileGate]) so that a retry it was about to queue is refused. The Wi-Fi backup's work is
+     * left alone, and so is the retry of a Wi-Fi run that is going: that one asks the other gate, which this cancel does not count in. Off the main thread.
      */
     fun cancelMobile(context: Context) {
         val app = context.applicationContext
-        scope.launch { retryGate.cancelling { WorkManager.getInstance(app).cancelAllWorkByTag(TAG_MOBILE) }.result.get() }
+        scope.launch { mobileGate.cancelling { WorkManager.getInstance(app).cancelAllWorkByTag(TAG_MOBILE) }.result.get() }
     }
+
+    /** The gate of the mobile run alone ([cancelMobile], [retryMobileIn]): its switch turned off is no Stop of the backup. */
+    internal val mobileGate = RetryGate()
+
+    /** How many times the mobile run was cancelled by its own switch: a mobile run notes it when it begins. */
+    internal fun mobileCancelsSeen(): Long = mobileGate.cancels()
 
     /**
      * What makes a retry unable to beat a Stop: every cancel of the work goes through this gate and is counted, and a retry is queued through it only if no
@@ -1279,5 +1288,14 @@ internal class RetryGate {
         if (cancels != seen || current() != forTarget) return false
         queue()
         true
+    }
+
+    /**
+     * [enqueue] through this gate and [other] at once: [queue] runs only when neither counted a cancel since ([seen], [otherSeen]). This
+     * gate's lock is always the outer one, and a cancel takes one lock only, so the two cannot wait for each other.
+     */
+    fun enqueueWith(seen: Long, other: RetryGate, otherSeen: Long, forTarget: String, current: () -> String?, queue: () -> Unit): Boolean = synchronized(lock) {
+        if (cancels != seen) return false
+        other.enqueue(otherSeen, forTarget, current, queue)
     }
 }

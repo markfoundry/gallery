@@ -107,10 +107,11 @@ class MobileWiringTest {
         assertTrue("every other host is not a mobile run", worker.contains("val mobile: Boolean get() = false"))
         // Turning the automatic backup off cancels it with the rest (it carries the automatic tag); its own switch cancels it alone.
         val cancel = worker.substringAfter("fun cancelMobile(context: Context) {").substringBefore("internal val retryGate = RetryGate()")
-        assertTrue(cancel.contains("retryGate.cancelling { WorkManager.getInstance(app).cancelAllWorkByTag(TAG_MOBILE) }.result.get()"))
+        assertTrue("under its own gate: the switch is no Stop of the backup", cancel.contains("mobileGate.cancelling { WorkManager.getInstance(app).cancelAllWorkByTag(TAG_MOBILE) }.result.get()"))
+        assertFalse("a Wi-Fi run's retry asks the other gate, which this must not count in", cancel.substringBefore("internal val mobileGate").contains("retryGate"))
         assertFalse(cancel.contains("TAG_AUTO") || cancel.contains("cancelAllWorkByTag(TAG)"))
         val retry = worker.substringAfter("internal fun retryMobileIn(").substringBefore("fun cancelMobile(")
-        assertTrue(retry.contains("retryGate.enqueue(cancelsSeen, forTarget,") && retry.contains("request(app, auto = true, minutes, retry = true, forTarget = forTarget, mobile = true)"))
+        assertTrue(retry.contains("retryGate.enqueueWith(cancelsSeen, mobileGate, mobileCancelsSeen, forTarget,") && retry.contains("request(app, auto = true, minutes, retry = true, forTarget = forTarget, mobile = true)"))
     }
 
     @Test
@@ -146,7 +147,7 @@ class MobileWiringTest {
         assertTrue("it says nothing of the library", run.contains("val wholePlan = picked == null && !mobile"))
         assertTrue(run.contains("BigFiles.remember(watch, runLog.cut, runLog.copiedIds, background && !mobile,"))
         assertTrue("no hold of the automatic backup from a mobile slice", run.contains("if (mobile) Unit else\n                        if (picked != null && SelectedPark.afterStop(next)) park(result.remaining) else watch.update { it.copy(noProgressAtMs = System.currentTimeMillis()) }"))
-        assertTrue(run.contains("if (mobile) BackupScheduler.retryMobileIn(app, minutes, targetId, cancelsAtStart) else\n            if (kind != null) BackupScheduler.retrySelectedIn(app, kind, minutes, targetId, cancelsAtStart) else"))
+        assertTrue(run.contains("if (mobile) BackupScheduler.retryMobileIn(app, minutes, targetId, cancelsAtStart, mobileCancelsAtStart) else\n            if (kind != null) BackupScheduler.retrySelectedIn(app, kind, minutes, targetId, cancelsAtStart) else"))
         assertTrue("a lost network is not told as 'no Wi-Fi' for it", run.contains("if (result.remaining > 0 && !mobile) BackupTell.paused(app, runLog.lastPause, stoppedBy)"))
         assertTrue("a mobile run that must wait ends, it does not sit in the queue", run.contains("if (mobile) return RunNext.DONE\n            if (!stop()) BackupTell.paused(app, deferral.reason, null)"))
         val glue = src("backup/MobileRun.kt")

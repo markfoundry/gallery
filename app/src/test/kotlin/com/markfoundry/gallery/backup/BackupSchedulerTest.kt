@@ -172,7 +172,7 @@ class BackupSchedulerTest {
         assertTrue("Stop cancels through the counted stop", scheduler.substringAfter("fun stop(context: Context) {").substringBefore("\n    }\n").contains("cancelWork = { WorkManager.getInstance(context).cancelAllWorkByTag(TAG) }") && scheduler.substringAfter("internal fun stopWith(").substringBefore("\n    }\n").contains("stopCounted(cancelWork)"))
         assertTrue("the retry is queued through the gate with the count the run noted and the destination it was asked for", scheduler.substringAfter("internal fun retryIn(").substringBefore("\n    }\n").contains("retryGate.enqueue(cancelsSeen, forTarget"))
         assertTrue("the count is noted before the run begins", worker.indexOf("val cancelsAtStart = BackupScheduler.cancelsSeen()") in 1 until worker.indexOf("BackupPass.run("))
-        assertFalse("no other cancel of the work", scheduler.replace("retryGate.cancelling { WorkManager.getInstance(context).cancelAllWorkByTag(TAG) }", "").replace("cancelWork = { WorkManager.getInstance(context).cancelAllWorkByTag(TAG) }", "").replace("retryGate.cancelling { wm.cancelAllWorkByTag(TAG_AUTO) }", "").replace("retryGate.cancelling { WorkManager.getInstance(app).cancelAllWorkByTag(TAG_MOBILE) }", "").contains("cancelAllWorkByTag"))
+        assertFalse("no other cancel of the work", scheduler.replace("retryGate.cancelling { WorkManager.getInstance(context).cancelAllWorkByTag(TAG) }", "").replace("cancelWork = { WorkManager.getInstance(context).cancelAllWorkByTag(TAG) }", "").replace("retryGate.cancelling { wm.cancelAllWorkByTag(TAG_AUTO) }", "").replace("mobileGate.cancelling { WorkManager.getInstance(app).cancelAllWorkByTag(TAG_MOBILE) }", "").contains("cancelAllWorkByTag"))
     }
 
     /**
