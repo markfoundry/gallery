@@ -205,7 +205,9 @@ class CloudCachesTest {
         assertEquals(1, count("SealedStore.of(media, reader.stamp, library.savedCap, free, log = host.log)"))
         assertEquals("the cache folder's own free space", 1, count("val free: () -> Long = host.cache.let { dir -> { dir.usableSpace } }"))
         assertEquals("the folders are the host's cache", 3, count("File(host.cache, RepoFiles."))
-        assertEquals("the log goes to the index, the thumbnails, the saved copies and the look at the phone", 4, count("log = host.log"))
+        // The fifth is Delete from cloud's forgetIds: it opens the saved copies of one destination to drop those of the ids that are gone.
+        assertEquals("the log goes to the index, the thumbnails, the saved copies, the look at the phone and the saved copies a delete drops (forgetIds)", 5, count("log = host.log"))
+        assertEquals("forgetIds opens the saved copies as the visit does, with the same log", 1, count("val copies = SealedStore.of(media, stamp, cap, free, log = host.log)"))
         // The phone gives the cap it reads again at every write and sweep, the one Settings writes.
         val phone = SourceScan.code(SourceScan.files().first { it.first == "ui/cloudlib/PhoneLibrary.kt" }.second)
         assertEquals(1, Regex(Regex.escape("savedCap = CloudCaches.cap(app),")).findAll(phone).count())
