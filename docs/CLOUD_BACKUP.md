@@ -1572,9 +1572,9 @@ metered, validated and roaming.
 - **Which items.** Only photos and videos the library got at or after that moment: MediaStore's date added (`MediaItem.addedSec`), compared
   by the second (`MobileData.isNew`). The library as it was never goes over mobile data, and an item with no date added does not either.
 - **How much.** A limit a day, 100 MB, 300 MB (the default) or 1 GB, counted over what a mobile run sent while the phone was not on Wi-Fi
-  (`MobileMeter`, from the run's own progress; written at most once a second or a megabyte). The count is kept in `backup-watch.json` with
-  the local calendar day it belongs to, and the largest day seen wins: a restart keeps it and a clock set back gives nothing back
-  (`MobileData.spent`, `add`).
+  (`MobileMeter`, from the run's own progress; written at most once a second or a megabyte; what a second try of a file sends again is
+  counted too). The count is kept in `backup-watch.json` with the local calendar day it belongs to, and the largest day seen wins: a
+  restart keeps it and a clock set back gives nothing back (`MobileData.spent`, `add`).
 - **Whole files only.** Before a mobile run starts, the new items that fit what is left of the day are chosen, smallest first
   (`MobileData.take`). A file that does not fit waits whole, for Wi-Fi or the next day; nothing is cut mid file because of the limit, and a
   run with nothing that fits does not start.

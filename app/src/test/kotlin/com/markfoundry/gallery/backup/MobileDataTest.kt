@@ -186,8 +186,21 @@ class MobileDataTest {
         meter.seen(390)
         meter.seen(420)
         meter.close()
-        assertEquals("and never counted later either; a count that goes back adds nothing", listOf(120L, 31L, 20L), counted)
+        assertEquals("and never counted later either; a count that fell back to 390 and rose to 420 sent 30 more", listOf(120L, 31L, 30L), counted)
         meter.close()
-        assertEquals(171, counted.sum())
+        assertEquals(181, counted.sum())
+    }
+
+    @Test
+    fun theMeterCountsWhatASecondTryOfAFileSendsAgain() {
+        val counted = ArrayList<Long>()
+        val meter = MobileMeter(onWifi = { false }, add = { counted += it }, clock = { 0L }, everyMs = 1_000, everyBytes = 1_000)
+        // A 90 MB video: the first try drops at 85, the engine's count goes back to 0, the second try sends all of it.
+        meter.seen(85)
+        meter.seen(0)
+        meter.seen(40)
+        meter.seen(90)
+        meter.close()
+        assertEquals("85 and then 90 went over mobile data, not the 90 the run ends on", 175, counted.sum())
     }
 }
