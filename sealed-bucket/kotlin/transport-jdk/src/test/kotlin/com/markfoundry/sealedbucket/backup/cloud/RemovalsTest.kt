@@ -1059,6 +1059,39 @@ class RemovalsTest {
     }
 
     @Test
+    fun aBucketThatBeganToKeepVersionsLaterIsErasedByItsNullVersions() {
+        val w = World(Versioning.OFF)
+        val ids = w.backup(3)
+        val (both, onlyOriginal, live) = ids
+        // Versioning is turned on after the first backups: what is there is listed as the version "null" from now on.
+        w.server.versioning = Versioning.ON
+        w.pass(HOUR)
+        // One of them had its thumbnail written again since (a version with an id of its own over the null one), then both are deleted.
+        w.rig.s3().put("t/$onlyOriginal", w.rig.objectBytes("t/$onlyOriginal"))
+        w.pass(HOUR)
+        w.delete(listOf(both, onlyOriginal), hold = 0)
+        w.pass(3 * DAY)
+        val purge = w.purged()
+        assertEquals(listOf(both, onlyOriginal).sorted(), purge.erased.sorted())
+        assertEquals(0, purge.hidden)
+        assertFalse(purge.cannotErase)
+        for (id in listOf(both, onlyOriginal)) {
+            assertTrue("$id: not readable", w.neither(id))
+            assertEquals("$id: no version of the original is stored, and no delete marker was left over it", emptyList<String>(), w.server.versionsOf("o/$id").map { it.id })
+            assertEquals("$id: nor of the thumbnail", emptyList<String>(), w.server.versionsOf("t/$id").map { it.id })
+        }
+        val erases = w.server.requests("DELETE")
+        assertTrue("every erase names a version, the null one by its name", erases.all { it.has("versionId") })
+        assertEquals(setOf("o/$both", "t/$both", "o/$onlyOriginal", "t/$onlyOriginal"), erases.filter { it.param("versionId") == "null" }.map { it.key }.toSet())
+        assertTrue(w.both(live))
+        // Run after run: nothing more is asked of what is gone, and no marker is added.
+        val from = w.server.requests.size
+        repeat(2) { assertEquals(emptyList<String>(), w.purged().erased) }
+        assertTrue(w.server.requests.drop(from).none { it.method == "DELETE" })
+        assertTrue(w.removals().pending().isEmpty())
+    }
+
+    @Test
     fun aKeyThatMayNotEraseAVersionHidesTheNameAndSaysSoOnce() {
         val w = World(Versioning.ON)
         val ids = w.backup(1)

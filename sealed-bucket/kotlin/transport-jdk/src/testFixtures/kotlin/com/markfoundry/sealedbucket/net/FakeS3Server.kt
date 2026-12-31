@@ -102,6 +102,13 @@ class FakeS3Server(
 
     private val nextVersion = java.util.concurrent.atomic.AtomicInteger(1)
 
+    /**
+     * Names a request wrote while no versions were kept. When versions are kept later (a bucket whose versioning was turned on after its first
+     * backups), what was written before is listed as the version `null`, as S3 lists it, and only a `DELETE` with `versionId=null` takes it out:
+     * a `DELETE` of the name only puts a delete marker over it.
+     */
+    private val writtenUnversioned = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+
     /** The versions of [key] as they are now, brought in line with what a test did to [objects] directly. */
     @Synchronized
     fun versionsOf(key: String): MutableList<Ver> {
@@ -109,7 +116,7 @@ class FakeS3Server(
         val now = objects[key]
         val latest = list.lastOrNull()
         if (now == null && latest?.stored != null) list.clear()
-        if (now != null && latest?.stored !== now) list += Ver("v" + nextVersion.getAndIncrement(), now, modified[key] ?: modifiedDefaultMs)
+        if (now != null && latest?.stored !== now) list += Ver(if (writtenUnversioned.remove(key)) "null" else "v" + nextVersion.getAndIncrement(), now, modified[key] ?: modifiedDefaultMs)
         return list
     }
 
@@ -117,6 +124,8 @@ class FakeS3Server(
     @Synchronized
     private fun store(key: String, stored: Stored) {
         if (versioning == Versioning.ON) versionsOf(key)
+        // What is written now is a version of its own; what is written with no versions kept is the name's one `null` version.
+        if (versioning == Versioning.ON) writtenUnversioned.remove(key) else writtenUnversioned.add(key)
         modified[key] = clockMs()
         objects[key] = stored
         if (versioning == Versioning.ON) versionsOf(key)
@@ -578,6 +587,8 @@ class FakeS3Server(
         if (versioning == Versioning.ON) {
             val list = versionsOf(key)
             list += Ver("v" + nextVersion.getAndIncrement(), null, clockMs())
+        } else {
+            writtenUnversioned.remove(key)
         }
         objects.remove(key)
         return Reply(204)

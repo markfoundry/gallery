@@ -11,7 +11,7 @@ designed from facts. It is not that design.
   override is listed where it is the package's). A constructor row is one a host can call; a property row of a class with a
   constructor list is one of its `val`/`var` parameters, and a property row shows its type only. A string in a signature reads `"..."`.
 
-1363 declarations a host may call (1336 in `kotlin/core`, 27 in `kotlin/transport-jdk`); 646 held back.
+1363 declarations a host may call (1336 in `kotlin/core`, 27 in `kotlin/transport-jdk`); 647 held back.
 
 ## What a host may call
 
@@ -1575,11 +1575,12 @@ designed from facts. It is not that design.
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/IndexView.kt` | `IndexView.parseSegment` | fun | `fun parseSegment(plain: ByteArray): Segment2?` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/IndexView.kt` | `IndexView.of` | fun | `fun of(segments: List<Segment2?>): IndexView` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/Purge.kt` | `ObjectVersion` | class | `class ObjectVersion(...)` |
-| `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/Purge.kt` | `ObjectVersion()` | constructor | `ObjectVersion(id: String?, val modifiedMs: Long, val marker: Boolean, val latest: Boolean = false)` |
+| `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/Purge.kt` | `ObjectVersion()` | constructor | `ObjectVersion(val id: String?, val modifiedMs: Long, val marker: Boolean, val latest: Boolean = false)` |
+| `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/Purge.kt` | `ObjectVersion.id` | val | `String?` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/Purge.kt` | `ObjectVersion.modifiedMs` | val | `Long` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/Purge.kt` | `ObjectVersion.marker` | val | `Boolean` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/Purge.kt` | `ObjectVersion.latest` | val | `Boolean` |
-| `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/Purge.kt` | `ObjectVersion.id` | val | `String?` |
+| `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/Purge.kt` | `ObjectVersion.unversioned` | val | `Boolean` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/Purge.kt` | `SegmentAt` | class | `class SegmentAt(...)` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/Purge.kt` | `SegmentAt()` | constructor | `SegmentAt(val segment: Segment2, val modifiedMs: Long)` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/Purge.kt` | `SegmentAt.segment` | val | `Segment2` |

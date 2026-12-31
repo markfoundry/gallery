@@ -383,14 +383,17 @@ The purge is a function of a fresh index and a fresh listing, run by the purge c
 2. Erase every version that answer shows (data versions and delete markers).
 3. **List `t/<id>` again**: any **data** version that was not in that answer (on a bucket without versions, `t/<id>` there again) means a put back is writing, so
    `o/<id>` is kept and the id is recorded as kept. A delete marker does not count: on a key that cannot erase, step 2's own hide makes one (section 6.2).
-   A version id `"null"` (S3 and MinIO, unversioned or suspended, answer it) is read as no version id: the bucket has no versions for that name.
+   A version id `"null"` (S3 and MinIO give it to what was written while the bucket kept no versions) **is kept as listed and sent with the erase**
+   (`versionId=null`): on a bucket whose versioning was turned on after the first backups, a delete of the name alone only puts a delete marker over that
+   version, so the bytes would stay (and a `t/<id>` left that way would be found again by every later purge). Listed again, that id is the same text whether
+   the version is the old one or a new write, so in this step a data version with the id `"null"`, like one with no id, always counts as "there again".
 4. Otherwise erase every listed version of `o/<id>` and record the id as erased.
 
 That leaves a put back only the two or three requests between step 3 and the erase of `o/`, and the put back closes that from its own side (section 5.2, step 4).
 
 One function builds the names from a kind and an id (`Purge.erase(kind, id)`, kind `o` or `t`) and it is the only caller of the bucket's erase request;
 `S3Client.delete(name)` is removed. A source scan fails if any other file names `erase(` or sends a `DELETE` other than the multipart abort.
-`vectors/lines2/purge.json` holds conditions 1 to 4, the whole seconds, the `"null"` id and this order (`recheck` is step 1, `relist` step 3); `merge.json`'s `purgeable` holds conditions 2 and 3.
+`vectors/lines2/purge.json` holds conditions 1 to 4, the whole seconds, the `"null"` id (erased by that id, and never taken for the version that was there before), a key that cannot erase (section 6.2) and this order (`recheck` is step 1, `relist` step 3); `merge.json`'s `purgeable` holds conditions 2 and 3.
 
 A compaction (stage 10) that copied a tombstone into a new segment would move its time later and void condition 4 for a put back whose line was lost: stage 10 must keep it.
 
@@ -407,7 +410,9 @@ A compaction (stage 10) that copied a tombstone into a new segment would move it
   delete marker is left alone; once the key changes, the next purge finds the hidden versions in the version listing and erases them (their delete markers do not keep the
   id, condition 4). A hide that is also refused keeps the id as it is and shows the banner. The library never shows the items again either way. The words never say
   "erased" on this path.
-- **S3 without versioning, and R2:** one version, or versions not implemented; the delete by name is final. **S3 with versioning:** the same path as B2.
+- **S3 without versioning, and R2:** one version, or versions not implemented; the delete by name is final (S3 lists that one version with the id `"null"`, and the
+  erase names it: `versionId=null`). **S3 with versioning:** the same path as B2. **S3 whose versioning was turned on later:** what was written before is the version
+  `"null"` of its name, erased by that id like any other version; a key allowed to delete objects but not versions is then "a key that cannot erase", as above.
 - A B2 lifecycle rule "keep only the last version" erases hidden files after a day, and is the advice for keys without `deleteFiles`.
 - The request shapes for B2 (`ListObjectVersions`, a `DELETE` with `versionId`, `CopyObject` from a `versionId`) are taken from its documentation; `tools/b2-check` must
   confirm them on a real bucket before release (stage 8).
@@ -642,7 +647,7 @@ a tombstone.
 
 **Vectors** (plaintext, written by hand; `tools/vectors/lines2.mjs` is a reference of sections 3, 3.7, 4, 5.2 and 6.1 that checks every case):
 - `vectors/lines2/lines.json`: 81 line verdicts. `merge.json`: 50 views at a clock. `writes.json`: 40 writes. `markers.json`: 26 marker texts and 7 repairs.
-  `purge.json`: 32 purges (the purge clock, the marker day, the index's damage, condition 4 with delete markers, whole seconds and the earliest segment, and the per-id
+  `purge.json`: 36 purges (the purge clock, the marker day, the index's damage, condition 4 with delete markers, whole seconds and the earliest segment, and the per-id
   order). `putback.json`: 15 answers to a put back's checks before and after it writes.
 - `vectors/lines2/repo-format2.json`: `vectors/repo` read by format 2 rules. That bucket stays byte for byte as version 1 made it; one of its lines,
   `{"v":2,"id":"later","n":"FUTURE.jpg","s":"any"}`, is newer to version 1 and damage to format 2 (no `k`), so a format 2 reader takes `stats.badLines` 4 from this file and every

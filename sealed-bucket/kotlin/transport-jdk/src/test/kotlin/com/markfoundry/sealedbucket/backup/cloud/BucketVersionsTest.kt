@@ -71,8 +71,10 @@ class BucketVersionsTest {
         assertNull(rig.s3().versions("o/$id"))
         rig.server.versioning = Versioning.OFF
         val one = rig.s3().versions("o/$id")!!.getValue("o/$id").single()
-        assertEquals(listOf(null, false, true), listOf(one.id, one.marker, one.latest))
-        assertTrue(rig.s3().erase(ErasableKind.ORIGINAL, id, null))
+        // The id is kept as listed: it is what an erase must name once the bucket keeps versions, and it says the object has no id of its own.
+        assertEquals(listOf("null", true, false, true), listOf(one.id, one.unversioned, one.marker, one.latest))
+        assertTrue(rig.s3().erase(ErasableKind.ORIGINAL, id, one.id))
+        assertEquals("null", rig.server.requests("DELETE").last().param("versionId"))
         assertFalse(rig.server.objects.containsKey("o/$id"))
         assertTrue("gone already is done", rig.s3().erase(ErasableKind.ORIGINAL, id, null))
     }
