@@ -431,7 +431,7 @@ class BucketPagesTest {
         val limit = BucketText.wholeUpTo(US)
         assertTrue(
             p.everyText().toString(),
-            p.everyText().contains("2 items over $limit were not read in full yet: that needs the check to run with its notification, which Android did not allow this time. Check again with this screen open."),
+            p.everyText().contains("2 items over $limit were not read in full yet: a read that long runs only while the check shows its notification, until it ends. Check again with this screen open."),
         )
         assertTrue(page(ui().copy(check = com.markfoundry.gallery.freeup.FreeUpCheckState(lastEnd = CheckEnd.DONE))).everyText().none { it.contains("not read in full yet") })
     }

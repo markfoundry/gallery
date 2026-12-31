@@ -54,12 +54,15 @@ object BucketText {
 
     const val CHECK_VIDEOS_IN_FULL = "Check videos in full"
 
-    /** Items the last check could not read in full: it needs the foreground (its notification), which Android did not allow, or it was cut too often. */
+    /**
+     * Items the last check did not read in full: such a read runs only while the check shows its notification, to its end (Android did not
+     * allow that, or the check was restarted too often). Said the same either way.
+     */
     fun waitingLong(count: Int, locale: Locale = Locale.getDefault()): String =
         if (count == 1) {
-            "1 item over ${wholeUpTo(locale)} was not read in full yet: that needs the check to run with its notification, which Android did not allow this time. Check again with this screen open."
+            "1 item over ${wholeUpTo(locale)} was not read in full yet: a read that long runs only while the check shows its notification, until it ends. Check again with this screen open."
         } else {
-            "${n(count, locale)} items over ${wholeUpTo(locale)} were not read in full yet: that needs the check to run with its notification, which Android did not allow this time. Check again with this screen open."
+            "${n(count, locale)} items over ${wholeUpTo(locale)} were not read in full yet: a read that long runs only while the check shows its notification, until it ends. Check again with this screen open."
         }
 
     /** The switch's line: the size is the spot-check's. */
