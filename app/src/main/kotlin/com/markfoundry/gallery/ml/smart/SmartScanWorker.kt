@@ -8,6 +8,7 @@ import androidx.work.CoroutineWorker
 import androidx.work.ExistingPeriodicWorkPolicy
 import androidx.work.ExistingWorkPolicy
 import androidx.work.ForegroundInfo
+import androidx.work.OneTimeWorkRequest
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkInfo
@@ -16,10 +17,15 @@ import androidx.work.WorkQuery
 import androidx.work.WorkerParameters
 import androidx.work.workDataOf
 import com.markfoundry.gallery.R
+import com.markfoundry.gallery.ml.ExistingWork
 import com.markfoundry.gallery.ml.NoticeChannel
 import com.markfoundry.gallery.ml.ScanNotifications
+import com.markfoundry.gallery.ml.ScanNowPolicy
 import com.markfoundry.gallery.ml.WorkerPass
 import com.markfoundry.gallery.ml.WorkerVerdict
+import com.markfoundry.gallery.ml.asScanNow
+import com.markfoundry.gallery.ml.logStop
+import com.markfoundry.gallery.perf.ForegroundStart
 import com.markfoundry.gallery.perf.Perf
 import com.markfoundry.gallery.perf.ScanRunner
 import com.markfoundry.gallery.settings.AppSettings
@@ -32,11 +38,18 @@ import kotlinx.coroutines.flow.map
  * Runs one Smart search pass through [SmartRuntime.runScan]. The same machinery as People's scan: WorkManager, its
  * one foreground service with its type already in the manifest, and the shared progress notification
  * ([ScanNotifications.progress]) on Smart search's own quiet channel. "Scan now" runs in the foreground with the
- * notification; automatic passes never show one. Every pass is resumable: each group of photos is a checkpoint.
+ * notification; automatic passes never show one. Every pass is resumable: each group of photos is a checkpoint. A "Scan now"
+ * that is run again, or that starts with no screen showing, is an automatic pass ([WorkerPass.manual]).
  */
 class SmartScanWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
-    override suspend fun doWork(): Result {
-        val manual = inputData.getBoolean(KEY_MANUAL, false)
+    override suspend fun doWork(): Result = try {
+        pass()
+    } finally {
+        logStop(TAG)
+    }
+
+    private suspend fun pass(): Result {
+        val manual = WorkerPass.manual(inputData.getBoolean(KEY_MANUAL, false), runAttemptCount, Perf.appVisible)
         val runtime = SmartRuntime.get(applicationContext)
         // "Scan now" waits a little for the gate before it shows a notification: a scan that only waits for another says so
         // in Settings and is tried again soon, instead of a "Indexing photos" notice with nothing happening.
@@ -73,16 +86,8 @@ class SmartScanWorker(context: Context, params: WorkerParameters) : CoroutineWor
     private fun info(p: SmartProgress) = ScanNotifications.progress(applicationContext, id, CHANNEL, SmartNotices.notice(p))
 
     /** Android may refuse (the work began in the background, or today's foreground time is used up): it then runs as plain work. */
-    private suspend fun goForeground(): Boolean = try {
-        setForeground(info(SmartProgress(SmartPhase.RUNNING, manual = true)))
-        true
-    } catch (e: IllegalStateException) {
-        Log.w(TAG, "goForeground: not allowed now, indexing in the background", e)
-        false
-    } catch (e: SecurityException) {
-        Log.w(TAG, "goForeground: refused, indexing in the background", e)
-        false
-    }
+    private suspend fun goForeground(): Boolean =
+        ForegroundStart.shared.attempt(TAG, "indexing in the background") { setForeground(info(SmartProgress(SmartPhase.RUNNING, manual = true))) }
 
     companion object {
         const val KEY_MANUAL = "manual"
@@ -120,19 +125,36 @@ object SmartScheduler {
         .setRequiresDeviceIdle(idle)
         .build()
 
-    /** "Scan now" (and Resume): replaces a queued one so a changed charging choice applies. */
+    /**
+     * The "Scan now" request. A stop by the system counts as a try and gets the back-off too: WorkManager otherwise starts the
+     * work again at once, for as long as the system keeps stopping it.
+     */
+    internal fun nowRequest(onlyWhileCharging: Boolean): OneTimeWorkRequest = OneTimeWorkRequestBuilder<SmartScanWorker>()
+        .setConstraints(constraints(onlyWhileCharging))
+        .setInputData(workDataOf(SmartScanWorker.KEY_MANUAL to true))
+        .setBackoffCriteria(BackoffPolicy.LINEAR, RETRY_MINUTES, TimeUnit.MINUTES)
+        .setBackoffForSystemInterruptions()
+        .addTag(NOW)
+        .build()
+
+    /** "Scan now" (and Resume). One that is queued or running already stays as it is, its wait included ([ScanNowPolicy]). */
     fun scanNow(context: Context, onlyWhileCharging: Boolean) {
         SmartRuntime.get(context).setPaused(false)
-        val request = OneTimeWorkRequestBuilder<SmartScanWorker>()
-            .setConstraints(constraints(onlyWhileCharging))
-            .setInputData(workDataOf(SmartScanWorker.KEY_MANUAL to true))
-            .setBackoffCriteria(BackoffPolicy.LINEAR, RETRY_MINUTES, TimeUnit.MINUTES)
-            .addTag(NOW)
-            .build()
         val wm = WorkManager.getInstance(context)
-        val running = wm.getWorkInfosForUniqueWork(NOW).get().any { it.state == WorkInfo.State.RUNNING }
-        wm.enqueueUniqueWork(NOW, if (running) ExistingWorkPolicy.KEEP else ExistingWorkPolicy.REPLACE, request)
+        val policy = when (ScanNowPolicy.existing(queuedNow(wm), onlyWhileCharging)) {
+            ExistingWork.KEEP -> ExistingWorkPolicy.KEEP
+            ExistingWork.REPLACE -> ExistingWorkPolicy.REPLACE
+        }
+        wm.enqueueUniqueWork(NOW, policy, nowRequest(onlyWhileCharging))
     }
+
+    /** A "Scan now" that waits follows a changed charging choice. Nothing else is queued or restarted: the pages call this each time they are shown. */
+    fun followCharging(context: Context, onlyWhileCharging: Boolean) {
+        val wm = WorkManager.getInstance(context)
+        if (ScanNowPolicy.chargingChanged(queuedNow(wm), onlyWhileCharging)) wm.enqueueUniqueWork(NOW, ExistingWorkPolicy.REPLACE, nowRequest(onlyWhileCharging))
+    }
+
+    private fun queuedNow(wm: WorkManager): List<ScanNowPolicy.Work> = wm.getWorkInfosForUniqueWork(NOW).get().map { it.asScanNow() }
 
     /**
      * What should be scheduled for [s]: with Smart search on, the models ready, "Keep up automatically" on and not
@@ -165,6 +187,7 @@ object SmartScheduler {
         val request = OneTimeWorkRequestBuilder<SmartScanWorker>()
             .setConstraints(constraints(s.smartSearchCharging))
             .setBackoffCriteria(BackoffPolicy.LINEAR, RETRY_MINUTES, TimeUnit.MINUTES)
+            .setBackoffForSystemInterruptions()
             .addTag(CATCH_UP)
             .build()
         WorkManager.getInstance(context).enqueueUniqueWork(CATCH_UP, ExistingWorkPolicy.KEEP, request)

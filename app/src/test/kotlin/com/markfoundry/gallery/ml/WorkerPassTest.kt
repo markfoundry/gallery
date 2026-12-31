@@ -20,6 +20,7 @@ import com.markfoundry.gallery.perf.Thermal
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -36,6 +37,25 @@ class WorkerPassTest {
     }
 
     private fun run(block: suspend kotlinx.coroutines.CoroutineScope.() -> Unit) = runBlocking { withTimeout(10_000) { block() } }
+
+    @Test
+    fun aScanNowIsManualOnlyOnItsFirstTryWithAScreenShowing() {
+        assertTrue(WorkerPass.manual(asked = true, attempt = 0, appVisible = true))
+        // It waited for the charger and starts with nobody there: no notification can be shown, so it is an automatic pass.
+        assertFalse(WorkerPass.manual(asked = true, attempt = 0, appVisible = false))
+        // Run again by WorkManager (a busy gate, a stop by the system): the same.
+        assertFalse(WorkerPass.manual(asked = true, attempt = 1, appVisible = true))
+        assertFalse(WorkerPass.manual(asked = false, attempt = 0, appVisible = true))
+    }
+
+    @Test
+    fun theScanWorkersAskTheRuleAndSayWhyTheyWereStopped() {
+        for (rel in listOf("ml/ScanWorker.kt", "ml/smart/SmartScanWorker.kt", "ml/ocr/LiveTextWorker.kt")) {
+            val src = java.io.File("src/main/kotlin/com/markfoundry/gallery/$rel").readText()
+            assertTrue(rel, "val manual = WorkerPass.manual(inputData.getBoolean(KEY_MANUAL, false), runAttemptCount, Perf.appVisible)" in src)
+            assertTrue(rel, Regex("""override suspend fun doWork\(\): Result = try \{\s+pass\(\)\s+\} finally \{\s+logStop\(TAG\)\s+\}""").containsMatchIn(src))
+        }
+    }
 
     @Test
     fun aScanNowGoesForegroundOnlyAfterItHoldsTheGate() = run {

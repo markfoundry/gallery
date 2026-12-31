@@ -27,6 +27,7 @@ import com.markfoundry.gallery.backup.BackupStores
 import com.markfoundry.gallery.backup.BackupThrottle
 import com.markfoundry.gallery.backup.VaultImportHold
 import com.markfoundry.gallery.log.Log
+import com.markfoundry.gallery.perf.ForegroundStart
 import com.markfoundry.gallery.perf.JobPriority
 import com.markfoundry.gallery.perf.Perf
 import com.markfoundry.gallery.perf.ScanJob
@@ -192,16 +193,8 @@ class FreeUpWorker(context: Context, params: WorkerParameters) : CoroutineWorker
     override suspend fun getForegroundInfo(): ForegroundInfo = FreeUpNotifier(applicationContext, id).info(FreeUpNotices.progress(null))
 
     /** Android may refuse (started from the background, or the day's dataSync time is used up): the check then runs as plain work. */
-    private suspend fun goForeground(notifier: FreeUpNotifier): Boolean = try {
-        setForeground(notifier.info(FreeUpNotices.progress(null)))
-        true
-    } catch (e: IllegalStateException) {
-        Log.w(TAG, "goForeground: not allowed now, checking in the background, ${e.javaClass.simpleName}")
-        false
-    } catch (e: SecurityException) {
-        Log.w(TAG, "goForeground: refused, checking in the background, ${e.javaClass.simpleName}")
-        false
-    }
+    private suspend fun goForeground(notifier: FreeUpNotifier): Boolean =
+        ForegroundStart.shared.attempt(TAG, "checking in the background") { setForeground(notifier.info(FreeUpNotices.progress(null))) }
 
     companion object {
         /** The scan's name for the status line and its saved pause. Unique among the scans. */

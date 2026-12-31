@@ -6,7 +6,6 @@ import android.content.Context
 import android.content.pm.PackageManager
 import android.os.Build
 import com.markfoundry.gallery.ForegroundTypes
-import com.markfoundry.gallery.log.Log
 import androidx.core.app.NotificationChannelCompat
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
@@ -19,6 +18,7 @@ import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import com.markfoundry.gallery.AppLaunch
 import com.markfoundry.gallery.R
+import com.markfoundry.gallery.perf.ForegroundStart
 import java.util.UUID
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.takeWhile
@@ -48,16 +48,8 @@ class SingleRunWorker(context: Context, params: WorkerParameters) : CoroutineWor
     override suspend fun getForegroundInfo(): ForegroundInfo = SingleNotifications.progress(applicationContext, id, null)
 
     /** Refused when the process is in the background by now: the run goes on without the notification. */
-    private suspend fun goForeground(state: SingleEngine.State?): Boolean = try {
-        setForeground(SingleNotifications.progress(applicationContext, id, state))
-        true
-    } catch (e: IllegalStateException) {
-        Log.w(TAG, "goForeground: not allowed now, the run goes on in the background", e)
-        false
-    } catch (e: SecurityException) {
-        Log.w(TAG, "goForeground: refused, the run goes on in the background", e)
-        false
-    }
+    private suspend fun goForeground(state: SingleEngine.State?): Boolean =
+        ForegroundStart.shared.attempt(TAG, "the run goes on in the background") { setForeground(SingleNotifications.progress(applicationContext, id, state)) }
 
     companion object {
         private const val TAG = "SingleRunWorker"
