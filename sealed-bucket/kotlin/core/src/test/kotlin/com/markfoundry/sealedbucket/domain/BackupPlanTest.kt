@@ -137,4 +137,17 @@ class BackupPlanTest {
         val grown = big.copy(sizeBytes = big.sizeBytes + 1)
         assertEquals(1, BackupPlanner.plan(listOf(grown), emptyMap(), skipped = mapOf(big.key to skip)).pending.size)
     }
+
+    @Test
+    fun theLedgersWholeWordIsReadTogetherAndAPlanMadeFromItLeavesADeletedFileOut() {
+        val ledger = com.markfoundry.sealedbucket.backup.MemoryLedger()
+        ledger.record("t", BackupRecord("a/1.jpg", 1_000, 100_000, "o/1", 1))
+        ledger.recordRemoved("t", gone("a/2.jpg"))
+        ledger.recordRemoved("other", gone("a/3.jpg"))
+        val facts = com.markfoundry.sealedbucket.backup.LedgerFacts.of(ledger, "t")
+        assertEquals(listOf(setOf("a/1.jpg"), setOf("a/2.jpg")), listOf(facts.records.keys, facts.removed.keys))
+        val plan = facts.plan(listOf(src("a/1.jpg"), src("a/2.jpg"), src("a/3.jpg")))
+        assertEquals(listOf("a/3.jpg"), plan.pending.map { it.key })
+        assertEquals(1, plan.removed)
+    }
 }

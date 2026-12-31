@@ -28,6 +28,9 @@ enum class SelectedRefusal {
 
     /** A copy in the backup's own folder on this phone. */
     BACKUP_FOLDER,
+
+    /** Its copy was deleted from the backup on purpose (here or on another device) and the file has not changed since: it is not sent again. */
+    DELETED_FROM_CLOUD,
 }
 
 /**

@@ -48,6 +48,7 @@ object SelectedText {
         SelectedRefusal.IN_TRASH -> "It is in the Trash."
         SelectedRefusal.NOT_IN_LIBRARY -> "It was not saved to your library."
         SelectedRefusal.BACKUP_FOLDER -> "It is a copy in the backup's own folder."
+        SelectedRefusal.DELETED_FROM_CLOUD -> "It was deleted from the cloud."
     }
 
     private fun count(n: Int, locale: Locale) = NumberFormat.getIntegerInstance(locale).format(n)
@@ -69,6 +70,7 @@ object SelectedText {
                     SelectedRefusal.IN_TRASH -> "$c ${isAre(n)} in the Trash and ${wasWere(n)} left out."
                     SelectedRefusal.NOT_IN_LIBRARY -> "$c ${wasWere(n)} not saved to your library and ${wasWere(n)} left out."
                     SelectedRefusal.BACKUP_FOLDER -> "$c ${isAre(n)} already ${if (n == 1) "a copy" else "copies"} in the backup's own folder."
+                    SelectedRefusal.DELETED_FROM_CLOUD -> "$c ${wasWere(n)} deleted from the cloud and ${wasWere(n)} left out."
                 },
             )
         }

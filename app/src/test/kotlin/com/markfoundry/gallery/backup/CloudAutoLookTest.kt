@@ -1,5 +1,6 @@
 package com.markfoundry.gallery.backup
 
+import com.markfoundry.gallery.SourceScan
 import com.markfoundry.gallery.backup.BackupAutoRule.CloudNo
 import com.markfoundry.gallery.backup.BackupAutoRule.CloudPhone
 import com.markfoundry.gallery.data.MediaItem
@@ -7,21 +8,21 @@ import com.markfoundry.gallery.domain.BackupConfig
 import com.markfoundry.gallery.domain.BackupSelection
 import com.markfoundry.gallery.domain.CloudConfig
 import com.markfoundry.gallery.testItem
+import com.markfoundry.sealedbucket.backup.BackupEnd
+import com.markfoundry.sealedbucket.backup.BackupFinish
 import com.markfoundry.sealedbucket.backup.BackupLedger
+import com.markfoundry.sealedbucket.backup.BackupResult
 import com.markfoundry.sealedbucket.backup.MemoryLedger
 import com.markfoundry.sealedbucket.domain.BackupRecord
+import com.markfoundry.sealedbucket.domain.BackupRemoved
 import com.markfoundry.sealedbucket.domain.BackupSource
+import java.util.concurrent.Executor
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
-import java.util.concurrent.Executor
-import com.markfoundry.gallery.SourceScan
-import com.markfoundry.sealedbucket.backup.BackupEnd
-import com.markfoundry.sealedbucket.backup.BackupFinish
-import com.markfoundry.sealedbucket.backup.BackupResult
 
 /** The look the automatic cloud backup takes (every six hours, and soon after new photos), run through its real code with the phone replaced by a fake. */
 class CloudAutoLookTest {
@@ -109,6 +110,18 @@ class CloudAutoLookTest {
         for (s in BackupSelection.sources(camera, env.config.albums)) env.ledger.record(target, BackupRecord(s.key, s.sizeBytes, s.modifiedMs, "o/x${s.key.hashCode()}", now))
         assertEquals(CloudNo.NOTHING_NEW, CloudAutoLook(env).look(now))
         assertTrue(env.started.isEmpty())
+    }
+
+    @Test
+    fun filesDeletedFromTheCloudAreNotNewAndNeverMakeTheBackupStale() {
+        // Another device deleted every one of them from the backup: the ledger holds them as removed, and they wait for nothing.
+        val env = Env().apply { watch = BackupWatchState(pendingSinceMs = now - 3 * day) }
+        for (s in BackupSelection.sources(camera, env.config.albums)) env.ledger.recordRemoved(target, BackupRemoved(s.key, s.sizeBytes, s.modifiedMs, "o/x${s.key.hashCode()}", now))
+        assertEquals(CloudNo.NOTHING_NEW, CloudAutoLook(env).look(now))
+        assertTrue(env.started.isEmpty())
+        assertEquals(false, CloudWatchLook(env).look(now))
+        assertEquals("nothing waits", 0L, env.watch.pendingSinceMs)
+        assertTrue(env.told.isEmpty())
     }
 
     @Test

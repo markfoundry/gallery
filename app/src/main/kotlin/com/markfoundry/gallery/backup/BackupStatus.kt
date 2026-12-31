@@ -8,11 +8,6 @@ import com.markfoundry.gallery.data.Access
 import com.markfoundry.gallery.data.MediaAccess
 import com.markfoundry.gallery.data.MediaItem
 import com.markfoundry.gallery.domain.BackupConfig
-import com.markfoundry.sealedbucket.domain.BackupPlanner
-import com.markfoundry.sealedbucket.domain.BackupRecord
-import com.markfoundry.sealedbucket.domain.BackupRun
-import com.markfoundry.sealedbucket.domain.BackupSkip
-import com.markfoundry.sealedbucket.domain.BackupSource
 import com.markfoundry.gallery.domain.BackupSelection
 import com.markfoundry.gallery.domain.BackupText
 import com.markfoundry.gallery.domain.SizeFormat
@@ -21,9 +16,15 @@ import com.markfoundry.sealedbucket.backup.BackupLedger
 import com.markfoundry.sealedbucket.backup.BackupResult
 import com.markfoundry.sealedbucket.backup.BackupTargetIds
 import com.markfoundry.sealedbucket.backup.DrivePresence
+import com.markfoundry.sealedbucket.backup.LedgerFacts
 import com.markfoundry.sealedbucket.backup.LedgerFull
 import com.markfoundry.sealedbucket.backup.TargetFull
 import com.markfoundry.sealedbucket.backup.TargetUnavailable
+import com.markfoundry.sealedbucket.domain.BackupRecord
+import com.markfoundry.sealedbucket.domain.BackupRemoved
+import com.markfoundry.sealedbucket.domain.BackupRun
+import com.markfoundry.sealedbucket.domain.BackupSkip
+import com.markfoundry.sealedbucket.domain.BackupSource
 import java.time.ZoneId
 import java.util.Locale
 
@@ -62,10 +63,12 @@ object BackupStatus {
         big: (List<BackupSource>) -> Int = { 0 },
         /** For the files that wait: how many are new items that may go on mobile data, and how many of those do not fit what is left of today; null while that is not allowed. */
         mobile: (List<BackupSource>) -> Pair<Int, Int>? = { null },
+        /** Files whose copy was deleted from the backup on purpose: they do not wait. */
+        removed: Map<String, BackupRemoved> = emptyMap(),
     ): BackupOverview {
         if (!config.hasDestination) return BackupOverview(configured = false)
         if (held) return BackupOverview(true, config.destName, lastRun = lastRun, heldByVault = true)
-        val plan = BackupPlanner.plan(BackupSelection.sources(items, config.albums, insideFolder = config.folderOnThisPhone), records, skipped, isOnDrive)
+        val plan = LedgerFacts(records, skipped, removed).plan(BackupSelection.sources(items, config.albums, insideFolder = config.folderOnThisPhone), isOnDrive)
         val onMobile = mobile(plan.pending)
         return BackupOverview(true, config.destName, plan.pending.size, plan.pendingBytes, lastRun, plan.skipped, bigWaiting = big(plan.pending), mobileNew = onMobile?.first ?: 0, mobileWaiting = onMobile?.second ?: 0)
     }
@@ -104,14 +107,15 @@ object BackupStatus {
     ): BackupOverview? {
         val id = BackupTargetIds.of(config) ?: return BackupOverview(configured = false)
         return try {
-            val records = ledger.records(id)
+            val facts = LedgerFacts.of(ledger, id)
+            val records = facts.records
             val lastRun = ledger.lastRun(id)
-            val skipped = ledger.skipped(id)
+            val skipped = facts.skipped
             if (isOnDrive == null) {
-                overview(config, items, records, lastRun, skipped, held, big = big, mobile = mobile)
+                overview(config, items, records, lastRun, skipped, held, big = big, mobile = mobile, removed = facts.removed)
             } else {
                 try {
-                    overview(config, items, records, lastRun, skipped, held, isOnDrive, big, mobile)
+                    overview(config, items, records, lastRun, skipped, held, isOnDrive, big, mobile, facts.removed)
                 } catch (e: TargetUnavailable) {
                     // The drive went away while it was looked at: the ledger's own count is what there is.
                     overview(config, items, records, lastRun, skipped, held, big = big, mobile = mobile)

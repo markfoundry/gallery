@@ -6,6 +6,7 @@ import com.markfoundry.gallery.domain.BackupSelection
 import com.markfoundry.gallery.testItem
 import com.markfoundry.sealedbucket.backup.cloud.library.Link
 import com.markfoundry.sealedbucket.domain.BackupRecord
+import com.markfoundry.sealedbucket.domain.BackupRemoved
 import com.markfoundry.sealedbucket.domain.BackupSkip
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -91,6 +92,16 @@ class SelectedAskTest {
         val plan = go(SelectedAsk.plan(chosen(1, 2, 3), facts(covered = setOf(2L)), mobileData = null))
         assertEquals(listOf(1L, 3L), plan.sorted.items.map { it.mediaId })
         assertEquals(mapOf(2L to SelectedRefusal.COVERED), plan.sorted.refused)
+    }
+
+    @Test
+    fun anItemDeletedFromTheCloudIsLeftOutAndSaidUnlessItChangedOrIsToBeBackedUpAgain() {
+        fun gone(id: Long, again: Boolean = false, size: Long? = null) = rowOf(library.first { it.id == id }).let { BackupRemoved(it.key, size ?: it.sizeBytes, it.modifiedMs, "o/x", 1, again) }
+        val f = facts().let { AskFacts(it.config, it.library, it.covered, it.records, it.skipped, it.isThere, it.link, it.restoring, it.vaultImport, it.runGoing, listOf(gone(1), gone(2, again = true), gone(3, size = 1)).associateBy { r -> r.key }) }
+        val plan = go(SelectedAsk.plan(chosen(1, 2, 3), f, mobileData = null))
+        assertEquals("2 is to be backed up again, 3 was edited since", listOf(2L, 3L), plan.sorted.items.map { it.mediaId }.sorted())
+        assertEquals(mapOf(1L to SelectedRefusal.DELETED_FROM_CLOUD), plan.sorted.refused)
+        assertTrue("not called too big", plan.sorted.tooBig.isEmpty() && plan.sorted.already.isEmpty())
     }
 
     @Test

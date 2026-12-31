@@ -150,7 +150,7 @@ class MobileWiringTest {
         assertTrue("a lost network is not told as 'no Wi-Fi' for it", run.contains("if (result.remaining > 0 && !mobile) BackupTell.paused(app, runLog.lastPause, stoppedBy)"))
         assertTrue("a mobile run that must wait ends, it does not sit in the queue", run.contains("if (mobile) return RunNext.DONE\n            if (!stop()) BackupTell.paused(app, deferral.reason, null)"))
         val glue = src("backup/MobileRun.kt")
-        assertTrue(glue.contains("MobileData.plan(covered, ledger.records(target), ledger.skipped(target), items, CloudStores.config(app).flow.value, BackupWatch.store(app).flow.value, MobileData.dayOf(nowMs))"))
+        assertTrue(glue.contains("MobileData.plan(covered, LedgerFacts.of(ledger, target), items, CloudStores.config(app).flow.value, BackupWatch.store(app).flow.value, MobileData.dayOf(nowMs))"))
         assertTrue(glue.contains("onWifi = { DeviceConditions.connection(app) == Connection.WIFI }"))
         assertTrue(glue.contains("add = { sent -> store.update { MobileData.add(it, MobileData.dayOf(System.currentTimeMillis()), sent) } }"))
         assertTrue(glue.contains("if (plan.taken.isEmpty() && waiting > 0) BackupTell.tell(app, BackupAlerts.mobileLimit(waiting), nowMs)"))

@@ -12,6 +12,7 @@ import com.markfoundry.gallery.ui.models.Connection
 import com.markfoundry.sealedbucket.backup.BackupLedger
 import com.markfoundry.sealedbucket.backup.MemoryLedger
 import com.markfoundry.sealedbucket.domain.BackupRecord
+import com.markfoundry.sealedbucket.domain.BackupRemoved
 import com.markfoundry.sealedbucket.domain.BackupSource
 import java.time.ZoneId
 import java.util.concurrent.Executor
@@ -144,6 +145,14 @@ class CloudMobileLookTest {
         val done = Env()
         for (s in BackupSelection.sources(fresh, done.config.albums)) done.ledger.record(target, BackupRecord(s.key, s.sizeBytes, s.modifiedMs, "o/x${s.mediaId}", now))
         assertEquals(No.NOTHING_NEW, done.look())
+    }
+
+    @Test
+    fun newItemsDeletedFromTheCloudStartNoMobileRun() {
+        val env = Env()
+        for (s in BackupSelection.sources(env.items!!, env.config.albums)) env.ledger.recordRemoved(target, BackupRemoved(s.key, s.sizeBytes, s.modifiedMs, "o/x${s.mediaId}", now))
+        assertEquals(No.NOTHING_NEW, env.look())
+        assertTrue(env.started.isEmpty() && env.alerts.isEmpty())
     }
 
     @Test

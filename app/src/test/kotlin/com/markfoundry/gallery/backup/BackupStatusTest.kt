@@ -11,6 +11,7 @@ import com.markfoundry.sealedbucket.backup.TargetFull
 import com.markfoundry.sealedbucket.backup.TargetUnavailable
 import com.markfoundry.sealedbucket.domain.BackupArrangement
 import com.markfoundry.sealedbucket.domain.BackupRecord
+import com.markfoundry.sealedbucket.domain.BackupRemoved
 import com.markfoundry.sealedbucket.domain.BackupRun
 import java.util.Locale
 import org.junit.Assert.assertEquals
@@ -98,6 +99,23 @@ class BackupStatusTest {
         assertNull(BackupStatus.lastRunFrom(object : BackupLedger by MemoryLedger() {
             override fun lastRun(target: String) = throw LedgerFull()
         }, configured))
+    }
+
+    @Test
+    fun aFileDeletedFromTheCloudDoesNotWaitInTheOverviewReadFromTheLedger() {
+        val ledger = MemoryLedger()
+        val id = BackupTargetIds.saf(configured.treeUri!!)
+        for (i in camera.take(2)) record(i).let { ledger.recordRemoved(id, BackupRemoved(it.key, it.sizeBytes, it.modifiedMs, it.destPath, 1)) }
+        assertEquals(camera.size - 2, BackupStatus.readFrom(ledger, configured, camera, held = false)!!.pending)
+        assertEquals("and with a look at the drive", camera.size - 2, BackupStatus.readFrom(ledger, configured, camera, held = false, isOnDrive = { true })!!.pending)
+    }
+
+    /** One helper reads the ledger's whole word: no plan in the app is made from the copied and refused rows alone. */
+    @Test
+    fun noPlanInTheAppIsMadeWithoutTheRemovedRows() {
+        val root = generateSequence(java.io.File("").absoluteFile) { it.parentFile }.first { java.io.File(it, "app/src/main/kotlin").isDirectory }
+        val direct = java.io.File(root, "app/src/main/kotlin").walkTopDown().filter { it.extension == "kt" && "BackupPlanner.plan(" in it.readText() }.map { it.name }.toList()
+        assertEquals("these plan past LedgerFacts", emptyList<String>(), direct)
     }
 
     @Test

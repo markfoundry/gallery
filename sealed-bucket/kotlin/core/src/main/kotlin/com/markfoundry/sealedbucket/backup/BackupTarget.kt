@@ -308,3 +308,16 @@ object BackupTargetIds {
     /** A bucket destination: its host, bucket and folder prefix (never a key). The same for the same destination, on every run. */
     fun cloud(host: String, bucket: String, prefix: String): String = "cloud:$host/$bucket/$prefix"
 }
+
+/**
+ * Everything the ledger says of one destination's files, **read together**: what was copied, what the destination refused, and what was deleted from the
+ * backup on purpose. A count of the files that wait made without the last ([BackupPlanner.plan] with two maps) shows a deleted file as waiting for ever, so a
+ * host makes its plans through this and never from part of it.
+ */
+class LedgerFacts(val records: Map<String, BackupRecord>, val skipped: Map<String, BackupSkip>, val removed: Map<String, BackupRemoved>) {
+    fun plan(sources: List<BackupSource>, isOnDrive: (BackupRecord) -> Boolean = { true }): com.markfoundry.sealedbucket.domain.BackupPlan = com.markfoundry.sealedbucket.domain.BackupPlanner.plan(sources, records, skipped, isOnDrive, removed)
+
+    companion object {
+        fun of(ledger: BackupLedger, target: String): LedgerFacts = LedgerFacts(ledger.records(target), ledger.skipped(target), ledger.removed(target))
+    }
+}

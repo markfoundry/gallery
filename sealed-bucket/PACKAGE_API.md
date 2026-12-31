@@ -11,7 +11,7 @@ designed from facts. It is not that design.
   override is listed where it is the package's). A constructor row is one a host can call; a property row of a class with a
   constructor list is one of its `val`/`var` parameters, and a property row shows its type only. A string in a signature reads `"..."`.
 
-1347 declarations a host may call (1320 in `kotlin/core`, 27 in `kotlin/transport-jdk`); 472 held back.
+1354 declarations a host may call (1327 in `kotlin/core`, 27 in `kotlin/transport-jdk`); 472 held back.
 
 ## What a host may call
 
@@ -203,6 +203,13 @@ designed from facts. It is not that design.
 | `kotlin/core/com/markfoundry/sealedbucket/backup/BackupTarget.kt` | `BackupTargetIds` | object | `object BackupTargetIds` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/BackupTarget.kt` | `BackupTargetIds.saf` | fun | `fun saf(tree: String): String` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/BackupTarget.kt` | `BackupTargetIds.cloud` | fun | `fun cloud(host: String, bucket: String, prefix: String): String` |
+| `kotlin/core/com/markfoundry/sealedbucket/backup/BackupTarget.kt` | `LedgerFacts` | class | `class LedgerFacts(...)` |
+| `kotlin/core/com/markfoundry/sealedbucket/backup/BackupTarget.kt` | `LedgerFacts()` | constructor | `LedgerFacts(val records: Map<String, BackupRecord>, val skipped: Map<String, BackupSkip>, val removed: Map<String, BackupRemoved>)` |
+| `kotlin/core/com/markfoundry/sealedbucket/backup/BackupTarget.kt` | `LedgerFacts.records` | val | `Map<String` |
+| `kotlin/core/com/markfoundry/sealedbucket/backup/BackupTarget.kt` | `LedgerFacts.skipped` | val | `Map<String` |
+| `kotlin/core/com/markfoundry/sealedbucket/backup/BackupTarget.kt` | `LedgerFacts.removed` | val | `Map<String` |
+| `kotlin/core/com/markfoundry/sealedbucket/backup/BackupTarget.kt` | `LedgerFacts.plan` | fun | `fun plan(sources: List<BackupSource>, isOnDrive: (BackupRecord) -> Boolean = { true }): com.markfoundry.sealedbucket.domain.BackupPlan` |
+| `kotlin/core/com/markfoundry/sealedbucket/backup/BackupTarget.kt` | `LedgerFacts.of` | fun | `fun of(ledger: BackupLedger, target: String): LedgerFacts` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/DrivePresence.kt` | `DrivePresence` | class | `class DrivePresence(...)` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/DrivePresence.kt` | `DrivePresence()` | constructor | `DrivePresence(private val target: BackupTarget)` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/DrivePresence.kt` | `DrivePresence.isThere` | fun | `fun isThere(r: BackupRecord): Boolean` |

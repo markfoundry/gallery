@@ -6,9 +6,7 @@ import com.markfoundry.gallery.data.MediaItem
 import com.markfoundry.gallery.domain.BackupConfig
 import com.markfoundry.gallery.domain.CloudConfig
 import com.markfoundry.gallery.ui.models.Connection
-import com.markfoundry.sealedbucket.domain.BackupPlanner
-import com.markfoundry.sealedbucket.domain.BackupRecord
-import com.markfoundry.sealedbucket.domain.BackupSkip
+import com.markfoundry.sealedbucket.backup.LedgerFacts
 import com.markfoundry.sealedbucket.domain.BackupSource
 import java.time.Instant
 import java.time.ZoneId
@@ -75,16 +73,15 @@ internal object MobileData {
         return Plan(taken, fresh.size)
     }
 
-    /** [take] for a run or a count: [covered] is what the backup covers, [records] and [skipped] the ledger's word on it, [items] the library that says when each was added. */
+    /** [take] for a run or a count: [covered] is what the backup covers, [facts] the ledger's whole word on it, [items] the library that says when each was added. */
     fun plan(
         covered: List<BackupSource>,
-        records: Map<String, BackupRecord>,
-        skipped: Map<String, BackupSkip>,
+        facts: LedgerFacts,
         items: List<MediaItem>,
         cloud: CloudConfig,
         watch: BackupWatchState,
         today: Long,
-    ): Plan = take(BackupPlanner.plan(covered, records, skipped).pending, addedOf(items), cloud.mobileConsentAtMs, left(limitOrDefault(cloud.mobileLimitBytes), watch, today))
+    ): Plan = take(facts.plan(covered).pending, addedOf(items), cloud.mobileConsentAtMs, left(limitOrDefault(cloud.mobileLimitBytes), watch, today))
 
     /** MediaStore's date added (seconds) by library id; 0 for an id the library does not have. */
     fun addedOf(items: List<MediaItem>): (Long) -> Long {
