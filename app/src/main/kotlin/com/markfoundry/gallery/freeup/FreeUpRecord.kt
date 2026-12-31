@@ -121,7 +121,18 @@ data class FreeUpDestination(val target: String, val stamp: String, val treeUri:
  * "Check videos in full"). [SPOT]: a bucket's copy over that, by its first and last parts, compared with the phone's file there, and the
  * checksum the backup recorded compared with the whole file. [NONE]: not known (a record from before this was kept): not a check.
  */
-enum class ReadLevel { NONE, SPOT, WHOLE }
+enum class ReadLevel {
+    NONE,
+    SPOT,
+    WHOLE,
+
+    /**
+     * Not read back: the Quick check ([CheckMethod.QUICK]). The ledger row's upload hash was this file's hash at the check, and the
+     * cloud reported the object with the size and the tag the upload recorded ([FreeUpRecord.copyTag], never empty for it). Weaker
+     * than [SPOT]: valid only where the kept choices ask for the Quick check ([FreeUpRules.isValid]), never taken as a read-back.
+     */
+    QUICK,
+}
 
 /**
  * One item as the free-up store keeps it (design 3.1): names, folders, sizes, dates and a hash, no photo content, in `no_backup/`.

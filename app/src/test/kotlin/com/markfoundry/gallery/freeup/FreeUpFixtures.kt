@@ -332,6 +332,9 @@ class FakeBucketSession : BucketSession {
     val lookTags = mutableListOf<Map<String, String>>()
     val afterLookTags = mutableListOf<Map<String, String>>()
 
+    /** Object paths the last backup check found missing (the package's lost list): never there, whatever else is known of them. */
+    val lost = HashSet<String>()
+
     /** Another tag given for [p] than the object's now. */
     private fun rewritten(p: String, tags: Map<String, String>) = tags[p]?.let { it != etags[p] } == true
 
@@ -342,6 +345,7 @@ class FakeBucketSession : BucketSession {
         verifies += objectPath
         meteredAfterVerifies?.let { if (verifies.size >= it) metered = true }
         answers[objectPath]?.let { return it }
+        if (objectPath in lost) return BucketRead.Missing
         val b = copies[objectPath] ?: return BucketRead.Missing
         if (b.size.toLong() != size) return BucketRead.OtherSize(b.size.toLong())
         return BucketRead.Whole(Fingerprint.of(ByteArrayInputStream(b)), etags[objectPath].orEmpty(), ReadLevel.WHOLE)
@@ -356,7 +360,7 @@ class FakeBucketSession : BucketSession {
         lookTags += tags
         return expected.mapValues { (p, want) ->
             lookAnswers[p] ?: when {
-                copies[p] == null -> CopyLook.MISSING
+                p in lost || copies[p] == null -> CopyLook.MISSING
                 Fingerprint.of(ByteArrayInputStream(copies.getValue(p))) != want || rewritten(p, tags) -> CopyLook.OTHER_SIZE
                 else -> CopyLook.THERE
             }

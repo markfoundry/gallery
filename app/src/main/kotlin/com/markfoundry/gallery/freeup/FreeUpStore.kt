@@ -211,6 +211,7 @@ class FreeUpStore(val dir: File) {
 
         fun encodeOptions(o: FreeUpOptions): JSONObject = JSONObject().put("age", o.ageDays).put("kinds", o.kinds.name)
             .put("favourites", o.includeFavourites).put("private", o.includePrivate).put("videosInFull", o.checkVideosInFull)
+            .put("method", methodName(o.method))
             .apply { o.folders?.let { put("folders", JSONArray(it.sorted())) } }
 
         /** Null when anything is missing or unknown: no choice is guessed. A missing "folders" is every folder, as written. */
@@ -223,9 +224,23 @@ class FreeUpStore(val dir: File) {
                 includePrivate = o.getBoolean("private"),
                 // Written since round 5 only: missing is off, as it was before.
                 checkVideosInFull = o.optBoolean("videosInFull", false),
+                // Written since the Quick check only: missing is the full read-back, as it was before. A value this version does
+                // not know makes the whole file unreadable (nothing moves): a method is never guessed.
+                method = if (o.has("method")) methodOf(o.getString("method")) else CheckMethod.FULL,
             )
         } catch (e: Exception) {
             null
+        }
+
+        private fun methodName(m: CheckMethod): String = when (m) {
+            CheckMethod.FULL -> "full"
+            CheckMethod.QUICK -> "quick"
+        }
+
+        private fun methodOf(name: String): CheckMethod = when (name) {
+            "full" -> CheckMethod.FULL
+            "quick" -> CheckMethod.QUICK
+            else -> throw IllegalArgumentException("an unknown check method")
         }
 
         fun encode(r: FreeUpRecord): JSONObject = JSONObject()

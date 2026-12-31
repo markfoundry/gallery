@@ -49,10 +49,17 @@ data class StorageVolumeInfo(val uuid: String?, val primary: Boolean, val mounte
 data class FreeUpCandidate(val item: MediaItem, val source: BackupSource, val record: BackupRecord, val group: String, val groupSize: Int = 1)
 
 /**
- * What a move takes from the kept choices ([FreeUpRules.movePlan]): [offered], the ids the rules offer with their group's size in the
- * library, and [inFull], how far a copy must have been read for it to go.
+ * What a ledger row says of the upload that made its copy ([FreeUpRules.uploadProof]): the SHA-256 of the bytes that upload sealed and
+ * sent, and the cloud's tag of the object it stored. The Quick check's only source of either.
  */
-class MovePlan(val offered: Map<Long, Int>, val inFull: Boolean)
+data class UploadProof(val sha256: String, val tag: String)
+
+/**
+ * What a move takes from the kept choices ([FreeUpRules.movePlan]): [offered], the ids the rules offer with their group's size in the
+ * library, [inFull], how far a copy must have been read for it to go, and [proofs]: null unless the choices ask for the Quick check,
+ * then what each offered item's ledger row says of its upload now. A Quick-checked record moves only against the same proof.
+ */
+class MovePlan(val offered: Map<Long, Int>, val inFull: Boolean, val proofs: Map<Long, UploadProof>? = null)
 
 /**
  * What the phone says now of the bucket that is the backup's destination: the repository's [stamp] for this key and place, or why it
@@ -315,8 +322,33 @@ object FreeUpRules {
      * The move's [MovePlan] ([FreeUpEngine.move]): [candidates] (what the rules offer now under the kept [options]) with their group's
      * size in the library, read as far as [options] ask ([FreeUpOptions.checkVideosInFull]).
      */
-    fun movePlan(options: FreeUpOptions, candidates: List<FreeUpCandidate>): MovePlan =
-        MovePlan(candidates.associate { it.item.id to it.groupSize }, options.checkVideosInFull)
+    fun movePlan(options: FreeUpOptions, candidates: List<FreeUpCandidate>): MovePlan = MovePlan(
+        candidates.associate { it.item.id to it.groupSize },
+        options.checkVideosInFull,
+        if (options.method != CheckMethod.QUICK) null else candidates.mapNotNull { c -> uploadProof(c.record)?.let { c.item.id to it } }.toMap(),
+    )
+
+    /**
+     * What [row] says of its upload, only when it keeps both a SHA-256 (64 lower-case hex characters) and a tag: a row from before
+     * they were kept, a file found already there, a duplicate, or a cloud whose tag is of another form has none, and the Quick check
+     * then reads the copy back as a full check does.
+     */
+    fun uploadProof(row: BackupRecord): UploadProof? {
+        val sha = row.sha256 ?: return null
+        val tag = row.copyTag ?: return null
+        if (sha.length != 64 || !sha.all { it in '0'..'9' || it in 'a'..'f' } || tag.isBlank()) return null
+        return UploadProof(sha, tag)
+    }
+
+    /**
+     * The choices a check's work runs under: [asked], the ones it was started with, unless they ask for the Quick check and the
+     * kept ones ([saved]) are the same with the full read-back. That is a Quick check that dropped to full ([QuickCheck.dropped]):
+     * its work going on after a pause stays full, and says so ([dropped]).
+     */
+    fun checkOptions(saved: FreeUpOptions?, asked: FreeUpOptions): FreeUpOptions = if (saved != null && dropped(saved, asked)) saved else asked
+
+    fun dropped(saved: FreeUpOptions?, asked: FreeUpOptions): Boolean =
+        saved != null && asked.method == CheckMethod.QUICK && saved == asked.copy(method = CheckMethod.FULL)
 
     /** The provider's tags of [records]' copies as their checks read them back ([FreeUpRecord.copyTag]), by copy path: none for those it gave none. */
     fun copyTags(records: Collection<FreeUpRecord>): Map<String, String> = records.filter { it.copyTag.isNotEmpty() }.associate { it.destPath to it.copyTag }
@@ -349,12 +381,26 @@ object FreeUpRules {
     /**
      * A check of [r] still counts at [destination] at [nowMs] (design 1.6): verified there, under its stamp, less than a day ago, and its copy
      * read as far as the choices ask now: whole, or spot-checked while [inFull] ("Check videos in full") is off. A record that does not say
-     * how far ([ReadLevel.NONE]: kept by a build before this was) never counts: it is checked again.
+     * how far ([ReadLevel.NONE]: kept by a build before this was) never counts: it is checked again. A Quick-checked record
+     * ([ReadLevel.QUICK]) counts only when [quick] says the choices ask for the Quick check (never by default), at a bucket, with the
+     * tag its upload recorded: nowhere else is it taken as a read-back.
      */
-    fun isValid(r: FreeUpRecord, destination: FreeUpDestination, nowMs: Long, inFull: Boolean): Boolean =
+    fun isValid(r: FreeUpRecord, destination: FreeUpDestination, nowMs: Long, inFull: Boolean, quick: Boolean = false): Boolean =
         r.state == FreeUpState.VERIFIED && r.target == destination.target && r.stamp == destination.stamp && r.sha256.isNotEmpty() &&
             r.verifiedAt in 1..nowMs && nowMs - r.verifiedAt < FreeUpLimits.VALID_MS &&
-            (r.readLevel == ReadLevel.WHOLE || (r.readLevel == ReadLevel.SPOT && !inFull))
+            (
+                r.readLevel == ReadLevel.WHOLE || (r.readLevel == ReadLevel.SPOT && !inFull) ||
+                    (r.readLevel == ReadLevel.QUICK && quick && destination.isBucket && r.copyTag.isNotEmpty())
+                )
+
+    /**
+     * [r] may go to Trash now: [isValid], and for a Quick-checked record the ledger row must say now what it said at its check
+     * ([proofs], from the rules' offer of this move: the same hash and the same tag). [proofs] null: the kept choices do not ask for
+     * the Quick check, and no Quick-checked record moves.
+     */
+    fun movable(r: FreeUpRecord, destination: FreeUpDestination, nowMs: Long, inFull: Boolean, proofs: Map<Long, UploadProof>?): Boolean =
+        isValid(r, destination, nowMs, inFull, quick = proofs != null) &&
+            (r.readLevel != ReadLevel.QUICK || proofs?.get(r.mediaId) == UploadProof(r.sha256, r.copyTag))
 
     /** States in which the item is in a step of its own: it is not offered again until that settles. */
     private val busy = setOf(FreeUpState.MOVING, FreeUpState.IN_TRASH, FreeUpState.EMPTYING, FreeUpState.FREED, FreeUpState.RESTORED)
@@ -497,11 +543,17 @@ object FreeUpRules {
         size: Int = FreeUpLimits.BATCH_SIZE,
         offered: Map<Long, Int>? = null,
         inFull: Boolean,
+        quick: Boolean = false,
+        proofs: Map<Long, UploadProof>? = null,
     ): List<List<FreeUpRecord>> {
         val limit = size.coerceIn(1, FreeUpLimits.MAX_URIS)
         val here = records.filter { it.target == destination.target }
         val units = here.groupBy { it.group.ifEmpty { "id:${it.mediaId}" } }.values
-            .filter { members -> members.size <= limit && members.all { isValid(it, destination, nowMs, inFull) } && isWhole(members, offered) }
+            // [quick] alone counts what the Quick check proved (the summary); a move gives [proofs] too, and each must still hold.
+            .filter { members ->
+                members.size <= limit && isWhole(members, offered) &&
+                    members.all { if (proofs != null) movable(it, destination, nowMs, inFull, proofs) else isValid(it, destination, nowMs, inFull, quick) }
+            }
             .sortedWith(compareBy({ unit -> unit.minOf { it.takenMs } }, { unit -> unit.minOf { it.mediaId } }))
         return pack(units, limit)
     }

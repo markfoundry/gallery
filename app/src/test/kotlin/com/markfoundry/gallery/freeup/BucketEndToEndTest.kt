@@ -106,6 +106,143 @@ class BucketEndToEndTest {
 
     private fun stateOf(n: Long) = store.get(dest.target, n)?.state
 
+    // ------------------------------------------------------------------------------------------------ the Quick check
+
+    private fun md5(b: ByteArray) = MessageDigest.getInstance("MD5").digest(b).joinToString("") { "%02x".format(it) }
+
+    /** [c] with the record its upload left on the ledger row: the hash of the bytes sealed, and the bucket's tag of the object as it is now. */
+    private fun uploaded(c: FreeUpCandidate): FreeUpCandidate =
+        c.copy(record = c.record.copy(sha256 = sha(lib.bytes(c.item.id)), copyTag = md5(rig.server.objects.getValue(c.record.destPath).bytes)))
+
+    private fun quickCheck(reader: BucketCopyReader, pick: (Int) -> Int = { 0 }, dropped: () -> Unit = {}) =
+        FreeUpChecker(store, lib, reader, FreeUpRunning(), clock::now, inFull = false, quick = QuickCheck(reader, pick = pick, dropped = dropped))
+
+    private fun gets(n: Long) = rig.server.requests("GET", "o/" + id(n)).size
+
+    private fun heads(n: Long) = rig.server.requests("HEAD", "o/" + id(n)).size
+
+    @Test
+    fun theQuickCheckTakesACopyOnTheCloudsWordWithNoBodyReadAndReadsOneBackThenTheMoveLooksAgainTheSameWay() {
+        val made = (1L..3L).map { photo(it) }
+        segment(1, made.map { it.second })
+        val all = made.map { uploaded(it.first) }
+        val check = session(all.map { it.record.destPath })
+        try {
+            val r = quickCheck(check).check(all, CheckControl())
+            assertEquals(CheckEnd.DONE, r.end)
+            assertEquals(3, r.verified)
+            assertEquals(2, r.quick)
+        } finally {
+            check.close()
+        }
+        // Photo 1 was read back whole; of 2 and 3 the bucket was asked with a HEAD only, never for a byte of them.
+        assertEquals(ReadLevel.WHOLE, store.get(dest.target, 1)!!.readLevel)
+        assertTrue(gets(1) > 0)
+        for (n in 2L..3L) {
+            assertEquals(ReadLevel.QUICK, store.get(dest.target, n)!!.readLevel)
+            assertEquals(all[n.toInt() - 1].record.copyTag, store.get(dest.target, n)!!.copyTag)
+            assertEquals(0, gets(n))
+            assertEquals(1, heads(n))
+        }
+        val plan = FreeUpRules.movePlan(FreeUpOptions(method = CheckMethod.QUICK), all)
+        val move = session(store.of(dest.target).map { it.destPath })
+        try {
+            val r = runBlocking {
+                withTimeout(20_000) {
+                    FreeUpMover(store, lib, move, FreeUpRunning(), clock::now, pause = { clock.t += it; yield() }, current = { dest to null }, inFull = false, proofs = plan.proofs)
+                        .move(requests, { false }) {}
+                }
+            }
+            assertEquals(3, r.moved)
+        } finally {
+            move.close()
+        }
+        assertEquals(listOf(listOf(1L, 2L, 3L)), requests.trashCalls)
+        // The move asked again by HEAD (before the request, right before the dialog, after it): still no body of 2 or 3.
+        for (n in 2L..3L) {
+            assertEquals(0, gets(n))
+            assertEquals(4, heads(n))
+        }
+        assertTrue(rig.server.requests.none { it.method in setOf("PUT", "POST", "DELETE") })
+    }
+
+    @Test
+    fun aCopyWrittenAgainGoneOrOnTheLostListIsNeverPassedByTheQuickCheck() {
+        val made = (1L..4L).map { photo(it) }
+        segment(1, made.map { it.second })
+        val all = made.map { uploaded(it.first) }
+        // 1: the object written again with other bytes of the same length (another tag). 2: erased. 3: on the lost list. 4: as uploaded.
+        rig.server.objects["o/" + id(1)] = Stored(OriginalKit.seal(rig.master, id(1), FakeLibrary.bytesOf(91, 3_000)), emptyMap())
+        rig.server.objects.remove("o/" + id(2))
+        com.markfoundry.sealedbucket.backup.cloud.CloudState(File(keep, "cloud-state.json"), rig.keys.stamp(place.targetId)).setReconciled(1, 2, listOf(id(3)), 0)
+        var dropped = 0
+        val check = session(all.map { it.record.destPath })
+        try {
+            val r = quickCheck(check) { dropped++ }.check(all, CheckControl())
+            assertEquals(CheckEnd.DONE, r.end)
+            assertEquals(0, r.quick)
+        } finally {
+            check.close()
+        }
+        assertEquals(FreeUpWhy.COPY_DIFFERENT, store.get(dest.target, 1)!!.why)
+        assertEquals(FreeUpWhy.COPY_MISSING, store.get(dest.target, 2)!!.why)
+        assertEquals(FreeUpWhy.COPY_MISSING, store.get(dest.target, 3)!!.why)
+        // The one that passed was alone, so it was the one read back.
+        assertEquals(ReadLevel.WHOLE, store.get(dest.target, 4)!!.readLevel)
+        assertTrue(store.all().none { it.readLevel == ReadLevel.QUICK })
+        assertEquals(0, dropped)
+    }
+
+    @Test
+    fun withACloudThatGivesNoTagOnReadsTheQuickCheckReadsEveryCopyBack() {
+        val made = (1L..3L).map { photo(it) }
+        segment(1, made.map { it.second })
+        val all = made.map { uploaded(it.first) }
+        rig.server.readsWithoutEtag = true
+        val check = session(all.map { it.record.destPath })
+        try {
+            val r = quickCheck(check).check(all, CheckControl())
+            assertEquals(3, r.verified)
+            assertEquals(0, r.quick)
+        } finally {
+            check.close()
+        }
+        for (n in 1L..3L) {
+            assertEquals(ReadLevel.WHOLE, store.get(dest.target, n)!!.readLevel)
+            assertTrue(gets(n) > 0)
+        }
+    }
+
+    @Test
+    fun aCopyDamagedBehindAnUnchangedTagStopsTheQuickCheckWhenItIsTheOneReadBack() {
+        val made = (1L..4L).map { photo(it) }
+        segment(1, made.map { it.second })
+        val all = made.map { uploaded(it.first) }
+        // Photo 3's stored bytes changed while the bucket still answers the tag and the length of the upload: only a read-back tells.
+        val key = "o/" + id(3)
+        val was = rig.server.objects.getValue(key).bytes
+        val bytes = was.copyOf()
+        val at = CloudFormat.dataStart(CloudFormat.KIND_ORIGINAL) + 100
+        bytes[at] = (bytes[at].toInt() xor 1).toByte()
+        rig.server.objects[key] = Stored(bytes, emptyMap(), "\"" + md5(was) + "\"")
+        var dropped = 0
+        val check = session(all.map { it.record.destPath })
+        try {
+            val r = quickCheck(check, pick = { 2 }) { dropped++ }.check(all, CheckControl())
+            assertEquals(CheckEnd.DONE, r.end)
+            assertTrue(r.quickDropped)
+            assertEquals(0, r.quick)
+        } finally {
+            check.close()
+        }
+        assertEquals(1, dropped)
+        assertEquals(FreeUpWhy.COPY_DIFFERENT, store.get(dest.target, 3)!!.why)
+        for (n in listOf(1L, 2L, 4L)) {
+            assertEquals(ReadLevel.WHOLE, store.get(dest.target, n)!!.readLevel)
+            assertTrue(gets(n) > 0)
+        }
+    }
+
     @Test
     fun aCopyWhoseBytesAreNotTheFilesIsFoundByTheReadBackAndNothingOfItGoesToTrash() {
         val (a, ea) = photo(1)

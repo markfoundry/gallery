@@ -202,9 +202,10 @@ class FreeUpRecovery(
                     out = out.copy(unread = out.unread + 1)
                 } else if (r.askedOnce && rowOf(r).getOrNull()?.trashed == true) {
                     out = trashedAfterAsking(r, rowOf(r).getOrThrow()!!, t, changes, out)
-                } else if (!here || destination == null || !FreeUpRules.isValid(r, destination, t, inFull = false)) {
-                    // A check of another destination, or one whose time ran out, proves nothing now. How far its copy was read is for
-                    // the offer and the move to judge against the choices (inFull), so a spot check is not dropped here.
+                } else if (!here || destination == null || !FreeUpRules.isValid(r, destination, t, inFull = false, quick = true)) {
+                    // A check of another destination, or one whose time ran out, proves nothing now. How far its copy was read, and by
+                    // which method, is for the offer and the move to judge against the choices (inFull, the Quick check), so a spot
+                    // check or a Quick-checked record is not dropped here.
                     removals += r.storeKey
                     out = out.copy(dropped = out.dropped + 1)
                 }
