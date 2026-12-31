@@ -1970,16 +1970,19 @@ destination the refusal page is replaced by the flow; `FreeUpUi.bucket` gives th
   - `FreeUpEngine.move(requests, counted, stop, progress)`: the ids the confirm counted (`FreeUpSummary.verifiedIds`, its new last field);
     fakes of the engine take it. `FreeUpMover` has `counted` (null: no limit) and `otherTrashAt` (by default "just now", so nothing in
     Trash after the late Allow's window is ever claimed); `MoveResult.notCounted` is its new last field; `FreeUpGate.release` takes
-    `otherTrashAt`; `AfterMove.sameBytes` (round 7) is gone since round 8: `AfterMove.inTrash(local, r, row)` reads once and answers
-    `CHECKED_BYTES`, `CHANGED`, `SAME_ROW` or `UNKNOWN` (leave the record).
+    `otherTrashAt`; `AfterMove.sameBytes` answers `Boolean?` (null: unknown, leave the record). Since round 8 it is kept for B and F1 no
+    longer calls it: `AfterMove.inTrash(local, r, row)` reads once and answers `CHECKED_BYTES`, `CHANGED`, `SAME_ROW` or `UNKNOWN`
+    (leave the record).
   - Round 8, all added, nothing B uses changed: `FreeUpWhy.CHANGED_THEN_TRASHED` (a new value, last: **an exhaustive `when` over
     `FreeUpWhy` in B's code needs a branch**; the labels are `FreeUpText.CHANGED_THEN_TRASHED`), `FreeUpRecord.isChangedThenTrashed`,
     and new last fields `MoveResult.changedThenTrashed`, `FreeUpSummary.changedThenTrashed`, `FreeUpTrashNote.changedThenTrashed`,
     `RecoveryOutcome.changedThenTrashed`, `FreeUpGate.Before.changedThenTrashed`; `FreeUpRules.mayBeOurTrash`; overloads
     `StartUp.run(filed, offer)` and `FreeUp.recoverAtStart(filed, offer)` beside the one-lambda forms; `FreeUpTrashText.changedThenTrashed`
-    and `atStart`. A gate given `otherTrashAt` (B's too) now reads an earlier request's item it does not claim and files a changed one
-    `CHANGED_THEN_TRASHED`, not `ALREADY_IN_TRASH`: `SelectedMover.strays` no longer sees those, and B's pages should say them as F1's
-    do (`FreeUpSummary.changedThenTrashed`). `InAppTrash.lastAt` keeps its signature; a damaged or half-written file now gives now
+    and `atStart`. **Every gate (B's mover too, with or without `otherTrashAt`) now reads**, under the photos' locks, an earlier
+    request's item it finds in Trash within a day of that request and does not claim, and files a changed one `CHANGED_THEN_TRASHED`,
+    not `ALREADY_IN_TRASH` (`mayBeOurTrash` does not look at the other-trash time): a B test that asserts such an item is not read fails
+    once B merges this; `SelectedMover.strays` no longer sees the changed ones, and B's pages should say them as F1's do
+    (`FreeUpSummary.changedThenTrashed`). `InAppTrash.lastAt` keeps its signature; a damaged or half-written file now gives now
     (written again) instead of `Long.MAX_VALUE` until the next request.
   - A late Allow outside the 10-minute window is claimed only within a day, with no other Trash request of the app since, by its bytes
     (above). A Move to cloud request that should not rule out F1's late Allow must go through `freeUpRequests` (which calls
@@ -2236,9 +2239,12 @@ Round 8 (31 Dec, from the Opus pass on f61811f4: SAFE, no P1; one P2, five P3s):
 | Qu P2 | an unreadable Trash file is always "changed" | `FreeUpMoverTest.anAllowTappedLongAfterAnEarlierRequest...` |
 | Qv P2 | a record with no hash is read anyway | `FreeUpRecoveryTest.aRowOnlyChangeAfterTheRequestDropsTheHash...` |
 | Qw P2 | these join the start's put back | `FreeUpRecoveryTest.aChangedPhotoAllowedAfterAnotherTrash...` |
+| Qx P3 (3) | JPG to HEIC takes the unmarked request | `FreeUpGuardsTest.everyTrashOfTheAppButFreeUpSpacesOwnKeepsItsTime` |
 
-The JPG to HEIC path (`convert/SingleEngine.kt`) switched to Free up space's requests needs an import, so it was not planted; the same
-text scan holds it.
+That a record filed so survives the start's compaction and a restart, with its reason and its trash's expiry date, is
+`FreeUpRecoveryTest.aPhotoSaidAsMaybeChangedKeepsItsReasonAndItsTrashAcrossACompactAndARestart`; the bucket's pages,
+`BucketPagesTest.photosMaybeMovedAfterTheyChangedAreSaidOnTheBucketsPagesOnceAndNoDeleteIsInvited`. The start's line comes only from the
+settle that files them: when the shell could not show it then, it does not come back (the pages and a delete's note still say them).
 
 **Seen on the emulator** (stax_test, Android 15, debug build, no network): the harness screens (`bucket-*` scenarios) in 13.2's words; and
 the real engine over the integration harness's bucket (`CloudIntegHarnessActivity --es probe seed --ez freeup true`, which puts 11 photos on
