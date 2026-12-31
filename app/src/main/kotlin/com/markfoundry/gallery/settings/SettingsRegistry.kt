@@ -745,7 +745,7 @@ object SettingsRegistry {
         )
         val internetUse = CardEntry(
             "internetUse", "Internet use", "To download model files you choose, and for a cloud backup and share links you set up and allow. Nothing else", Page.PRIVACY,
-            listOf("internet", "network", "offline", "online", "analytics", "tracking", "ads", "cloud", "connect", "permission"),
+            listOf("internet", "network", "offline", "online", "analytics", "tracking", "ads", "cloud", "bucket", "connect", "permission"),
         )
         // Model downloads (owner decision 12-25). Their state is the consent file (ml/ModelConsent), not AppSettings, so a
         // restored settings backup can never turn a download on.
