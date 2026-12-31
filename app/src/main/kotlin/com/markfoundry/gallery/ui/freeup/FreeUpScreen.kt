@@ -8,7 +8,14 @@ import android.os.SystemClock
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.VisibilityThreshold
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.rememberScrollState
@@ -28,6 +35,7 @@ import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Warning
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
@@ -48,6 +56,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -56,6 +65,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.IntOffset
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.LifecycleResumeEffect
@@ -236,16 +246,41 @@ fun FreeUpScreen(controller: FreeUpController, nav: FreeUpNav, onBack: () -> Uni
         contentWindowInsets = WindowInsets(0),
         topBar = { PushedTopBar(FreeUpText.TITLE, back, scroll) },
     ) { padding ->
-        LazyColumn(
+        val motion = LocalMotion.current
+        val rise = with(LocalDensity.current) { Spacing.sm.roundToPx() }
+        // A step takes the place of the one before it: the new one fades in and settles up a little, the old one leaves faster. Within
+        // a step the page only updates (a count, a note). Reduced motion keeps the short fade and nothing moves.
+        AnimatedContent(
+            targetState = page,
+            contentKey = { it.step },
+            transitionSpec = {
+                val settle = if (motion.reduced) EnterTransition.None else slideInVertically(motion.spatial(IntOffset.VisibilityThreshold)) { rise }
+                (fadeIn(motion.effects()) + settle) togetherWith fadeOut(motion.effectsFast())
+            },
+            label = "freeUpStep",
             modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(start = Spacing.screenMargin, end = Spacing.screenMargin, top = padding.calculateTopPadding() + Spacing.s, bottom = Spacing.l),
-            verticalArrangement = Arrangement.spacedBy(Spacing.sm),
-        ) {
-            itemsIndexed(page.blocks, key = { i, b -> "$i:${b::class.simpleName}" }) { _, block ->
-                BlockView(block, ui, controller, onAction = ::act, onFolders = { folderSheet = true }, onKept = { why ->
-                    sheetOnly = why.name
-                    noMatchSheet = true
-                })
+        ) { shown ->
+            val flow = remember(shown) { shown.blocks.filterNot { it is FreeUpBlock.Text && it.detail } }
+            val details = remember(shown) { shown.blocks.filterIsInstance<FreeUpBlock.Text>().filter { it.detail }.map { it.text } }
+            LazyColumn(
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(start = Spacing.screenMargin, end = Spacing.screenMargin, top = padding.calculateTopPadding() + Spacing.s, bottom = Spacing.l),
+                verticalArrangement = Arrangement.spacedBy(Spacing.sm),
+            ) {
+                if (shown.step == FreeUpStep.LOADING) item(key = "loading") { LoadingCard(FreeUpText.LOADING) }
+                itemsIndexed(flow, key = { i, b -> "$i:${b::class.simpleName}" }) { i, block ->
+                    val moves = Modifier.animateItem(fadeInSpec = motion.effects(), placementSpec = motion.spatial(IntOffset.VisibilityThreshold), fadeOutSpec = motion.effectsFast())
+                    // Why it cannot start is the page's top, not one more notice: a title, a sentence and the way on.
+                    if (shown.step == FreeUpStep.BLOCKED && i == 0 && block is FreeUpBlock.Note) {
+                        BlockedHero(FreeUpText.refusalTitle(ui.refusal), block, alone = flow.size == 1, onAction = ::act, modifier = moves)
+                    } else {
+                        BlockView(block, ui, controller, onAction = ::act, onFolders = { folderSheet = true }, onKept = { why ->
+                            sheetOnly = why.name
+                            noMatchSheet = true
+                        }, modifier = moves)
+                    }
+                }
+                if (details.isNotEmpty()) item(key = "details") { DetailsRow(FreeUpText.HOW_IT_WORKS, details) }
             }
         }
     }
@@ -287,17 +322,27 @@ fun FreeUpScreen(controller: FreeUpController, nav: FreeUpNav, onBack: () -> Uni
 private const val TAG = "FreeUpScreen"
 
 @Composable
-private fun BlockView(block: FreeUpBlock, ui: FreeUpUi, controller: FreeUpController, onAction: (FreeUpAction) -> Unit, onFolders: () -> Unit, onKept: (FreeUpWhy) -> Unit) {
+private fun BlockView(
+    block: FreeUpBlock,
+    ui: FreeUpUi,
+    controller: FreeUpController,
+    onAction: (FreeUpAction) -> Unit,
+    onFolders: () -> Unit,
+    onKept: (FreeUpWhy) -> Unit,
+    modifier: Modifier = Modifier,
+) {
     when (block) {
-        is FreeUpBlock.Headline -> HeadlineCard(block)
+        is FreeUpBlock.Headline -> HeadlineCard(block, modifier)
+        // Plain text starts where the text of the cards above and below it starts.
         is FreeUpBlock.Text -> Text(
             block.text,
             style = if (block.quiet) MaterialTheme.typography.bodySmall else MaterialTheme.typography.bodyMedium,
             color = if (block.quiet) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface,
-            modifier = Modifier.padding(horizontal = Spacing.xs),
+            modifier = modifier.padding(horizontal = Spacing.cardPadding),
         )
         is FreeUpBlock.Note -> Banner(
             text = block.text,
+            modifier = modifier,
             icon = if (block.tone == NoteTone.WARNING) Icons.Outlined.Warning else Icons.Outlined.Info,
             tone = when (block.tone) {
                 NoteTone.INFO -> BannerTone.INFO
@@ -306,36 +351,44 @@ private fun BlockView(block: FreeUpBlock, ui: FreeUpUi, controller: FreeUpContro
             },
             actions = block.actions.map { a -> if (a.enabled) BannerAction(a.label) { onAction(a.action) } else BannerAction.disabled(a.label) },
         )
-        FreeUpBlock.Choices -> ChoicesGroup(ui, controller, onFolders)
-        is FreeUpBlock.Stays -> StaysCard(block)
-        is FreeUpBlock.Kept -> KeptCard(block, onKept)
-        is FreeUpBlock.Progress -> ProgressCard(block, showPause = ui.move == null)
-        is FreeUpBlock.Buttons -> ButtonsColumn(block, onAction)
+        FreeUpBlock.Choices -> ChoicesGroup(ui, controller, onFolders, modifier)
+        is FreeUpBlock.Stays -> StaysCard(block, modifier)
+        is FreeUpBlock.Kept -> KeptCard(block, onKept, modifier)
+        is FreeUpBlock.Progress -> ProgressCard(block, showPause = ui.move == null, modifier = modifier)
+        is FreeUpBlock.Buttons -> ButtonsColumn(block, onAction, modifier)
     }
 }
 
-/** The big number and the line under it, read as one thing. */
+/**
+ * The headline and the line under it, read as one thing. Only a number is drawn in the display type ([HeadlineParts]): the words of
+ * a headline that is a sentence are a title, so a long one wraps to two lines and not to five.
+ */
 @Composable
-private fun HeadlineCard(h: FreeUpBlock.Headline) {
+private fun HeadlineCard(h: FreeUpBlock.Headline, modifier: Modifier = Modifier) {
+    val parts = remember(h.big) { HeadlineParts.of(h.big) }
+    val said = listOfNotNull(h.big, h.sub).joinToString(" ")
     Surface(
         color = containerFill(MaterialTheme.colorScheme.surfaceContainer),
         shape = containerShape(GalleryShape.l),
-        modifier = Modifier.fillMaxWidth().dotOutlined().semantics(mergeDescendants = true) {
+        modifier = modifier.fillMaxWidth().dotOutlined().semantics(mergeDescendants = true) {
             heading()
+            // The number and its words are one sentence to a screen reader, as they were written.
+            contentDescription = said
             // How a move ended is said when it shows (polite: it waits for what is being read).
             if (h.live) liveRegion = LiveRegionMode.Polite
         },
     ) {
         Column(Modifier.padding(Spacing.cardPadding), verticalArrangement = Arrangement.spacedBy(Spacing.xs)) {
-            Text(h.big, style = MaterialTheme.typography.displaySmall.tabular)
+            if (parts.figure != null) Text(parts.figure, style = MaterialTheme.typography.displaySmall.tabular)
+            if (parts.words != null) Text(parts.words, style = if (parts.figure != null) MaterialTheme.typography.titleMedium else MaterialTheme.typography.titleLarge)
             if (h.sub != null) Text(h.sub, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
 }
 
 @Composable
-private fun StaysCard(s: FreeUpBlock.Stays) {
-    Column {
+private fun StaysCard(s: FreeUpBlock.Stays, modifier: Modifier = Modifier) {
+    Column(modifier) {
         GroupLabel(FreeUpText.STAYS_HEADING)
         Surface(
             color = containerFill(MaterialTheme.colorScheme.surfaceContainer),
@@ -355,8 +408,8 @@ private fun StaysCard(s: FreeUpBlock.Stays) {
  * animation setting, as every ripple does.
  */
 @Composable
-private fun KeptCard(k: FreeUpBlock.Kept, onOpen: (FreeUpWhy) -> Unit) {
-    Column {
+private fun KeptCard(k: FreeUpBlock.Kept, onOpen: (FreeUpWhy) -> Unit, modifier: Modifier = Modifier) {
+    Column(modifier) {
         GroupLabel(k.title)
         Surface(
             color = containerFill(MaterialTheme.colorScheme.surfaceContainer),
@@ -385,14 +438,14 @@ private fun KeptCard(k: FreeUpBlock.Kept, onOpen: (FreeUpWhy) -> Unit) {
 
 /** How far the check or the move is. The line is a polite live region, so TalkBack says it as it changes. */
 @Composable
-private fun ProgressCard(p: FreeUpBlock.Progress, showPause: Boolean) {
+private fun ProgressCard(p: FreeUpBlock.Progress, showPause: Boolean, modifier: Modifier = Modifier) {
     // The check's pause (a backup, the battery, the network) is the check's: a move is not paused by it, so its page does not say so.
     val pause = rememberScanCondition(FreeUpWorker.JOB)?.let(FreeUpText::pausedLine)?.takeIf { showPause }
     val said = rememberSpokenProgress(p)
     Surface(
         color = containerFill(MaterialTheme.colorScheme.surfaceContainer),
         shape = containerShape(GalleryShape.l),
-        modifier = Modifier.fillMaxWidth().dotOutlined().animateContentSize(LocalMotion.current.spatial()),
+        modifier = modifier.fillMaxWidth().dotOutlined().animateContentSize(LocalMotion.current.spatial()),
     ) {
         Column(Modifier.padding(Spacing.cardPadding), verticalArrangement = Arrangement.spacedBy(Spacing.s)) {
             // Seen at every step; said by a screen reader only at [ProgressSpeech]'s moments.
@@ -429,8 +482,8 @@ private fun rememberSpokenProgress(p: FreeUpBlock.Progress): String {
 
 /** The primary button over the others (under them when [FreeUpBlock.Buttons.primaryLast]), one under another so a large font never squeezes a label. */
 @Composable
-private fun ButtonsColumn(b: FreeUpBlock.Buttons, onAction: (FreeUpAction) -> Unit) {
-    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(Spacing.s)) {
+private fun ButtonsColumn(b: FreeUpBlock.Buttons, onAction: (FreeUpAction) -> Unit, modifier: Modifier = Modifier) {
+    Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(Spacing.s)) {
         if (!b.primaryLast) b.primary?.let { PrimaryButton(it, onAction) }
         for (a in b.secondary) {
             OutlinedButton(onClick = { onAction(a.action) }, enabled = a.enabled, modifier = Modifier.fillMaxWidth().testTag(a.action.tag)) { Text(dotCase(a.label)) }
@@ -441,5 +494,11 @@ private fun ButtonsColumn(b: FreeUpBlock.Buttons, onAction: (FreeUpAction) -> Un
 
 @Composable
 private fun PrimaryButton(a: PageAction, onAction: (FreeUpAction) -> Unit) {
-    Button(onClick = { onAction(a.action) }, enabled = a.enabled, modifier = Modifier.fillMaxWidth().testTag(a.action.tag)) { Text(dotCase(a.label)) }
+    val button = Modifier.fillMaxWidth().testTag(a.action.tag)
+    // Putting photos back under a warning is that warning's own step, on a page that has its filled button already: tonal, so one accent leads.
+    if (a.action == FreeUpAction.PUT_BACK_GONE) {
+        FilledTonalButton(onClick = { onAction(a.action) }, enabled = a.enabled, modifier = button) { Text(dotCase(a.label)) }
+    } else {
+        Button(onClick = { onAction(a.action) }, enabled = a.enabled, modifier = button) { Text(dotCase(a.label)) }
+    }
 }
