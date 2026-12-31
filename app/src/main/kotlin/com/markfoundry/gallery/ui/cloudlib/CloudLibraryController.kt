@@ -98,6 +98,12 @@ object CloudLibraryPage {
         is LibraryState.Refused -> refused(state, host, zone, locale)
     }
 
+    /**
+     * The tone the list's banner is drawn in: its own, unless the restore card over it is a warning already ([cardWarns]). One warning at a
+     * time takes the warning colours and the filled button; the second one is a quiet card with a text button.
+     */
+    fun bannerTone(tone: BannerTone, cardWarns: Boolean): BannerTone = if (cardWarns && tone == BannerTone.WARNING) BannerTone.NEUTRAL else tone
+
     /** Whether the bucket is being asked in [state] (the tiles may be fetched), or cannot be now (offline, mobile data not allowed, refused). */
     fun asks(state: LibraryState): Boolean = state !is LibraryState.Offline && state !is LibraryState.NeedsMeteredOk && state !is LibraryState.Refused
 

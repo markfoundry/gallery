@@ -55,6 +55,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -80,6 +81,7 @@ import com.markfoundry.gallery.ui.albums.PushedTopBar
 import com.markfoundry.gallery.ui.components.BANNER_INLINE_MAX
 import com.markfoundry.gallery.ui.components.Banner
 import com.markfoundry.gallery.ui.components.BannerAction
+import com.markfoundry.gallery.ui.components.BannerTone
 import com.markfoundry.gallery.ui.components.BarToolbar
 import com.markfoundry.gallery.ui.components.EmptyState
 import com.markfoundry.gallery.ui.components.EmptyTone
@@ -180,6 +182,8 @@ fun CloudLibraryScreen(
     var sending by remember { mutableStateOf<SendChoice?>(null) }
     val restoreState by restore.state.collectAsStateWithLifecycle()
     val cardShown = restoreState.status != RestoreStatus.IDLE
+    val locale = LocalConfiguration.current.locales[0]
+    val cardWarns = remember(restoreState.status, restoreState.failedCount) { RestoreCardPage.of(restoreState, locale)?.tone == BannerTone.WARNING }
     val card: @Composable () -> Unit = {
         RestoreCard(restore, onShowFailed = { controller.choose(LibraryFilter.NOT_RESTORED) }, onOpenBackup = nav.openBackup)
     }
@@ -366,7 +370,7 @@ fun CloudLibraryScreen(
                                 Column(Modifier.padding(horizontal = Spacing.screenMargin, vertical = Spacing.s), verticalArrangement = Arrangement.spacedBy(Spacing.s)) {
                                     Banner(
                                         banner.text,
-                                        tone = banner.tone,
+                                        tone = CloudLibraryPage.bannerTone(banner.tone, cardWarns),
                                         actions = listOfNotNull(banner.action?.let { a -> BannerAction(a.label) { controller.act(a, nav.openBackup) } }),
                                     )
                                 }

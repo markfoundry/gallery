@@ -133,6 +133,7 @@ fun SavedCopiesSheet(clearOff: String?, onClear: () -> Unit, onDismiss: () -> Un
                 modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
             )
             Text(SavedCopiesText.KEPT_SHORT, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            DetailsRow(SavedCopiesText.KEPT_DETAILS, listOf(SavedCopiesText.KEPT))
             Text(dotCase(SavedCopiesText.LIMIT), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
             SegmentedChoice(
                 labels = SavedCopiesText.capLabels(locale),
@@ -148,7 +149,6 @@ fun SavedCopiesSheet(clearOff: String?, onClear: () -> Unit, onDismiss: () -> Un
                 enabled = now != null,
                 description = SavedCopiesText.LIMIT,
             )
-            DetailsRow(SavedCopiesText.KEPT_DETAILS, listOf(SavedCopiesText.KEPT))
             // It removes something, so it is outlined in the error colour, not filled; it asks before it does.
             OutlinedButton(
                 onClick = onClear,

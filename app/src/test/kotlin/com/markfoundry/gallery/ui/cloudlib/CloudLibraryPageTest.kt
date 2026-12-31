@@ -301,6 +301,16 @@ class CloudLibraryPageTest {
         assertEquals(listOf("All", "Not on this phone", "Videos", "Not restored", "Hidden from Photos"), LibraryFilter.entries.map { it.label })
     }
 
+    /** Emulator, 31 Dec: a stopped restore's card over a list warning drew two red cards with two filled buttons. */
+    @Test
+    fun onlyTheFirstWarningTakesTheWarningColours() {
+        assertEquals(BannerTone.WARNING, CloudLibraryPage.bannerTone(BannerTone.WARNING, cardWarns = false))
+        assertEquals("the restore card warns already: the banner is quiet", BannerTone.NEUTRAL, CloudLibraryPage.bannerTone(BannerTone.WARNING, cardWarns = true))
+        for (tone in listOf(BannerTone.INFO, BannerTone.NEUTRAL)) for (card in listOf(true, false)) assertEquals(tone, CloudLibraryPage.bannerTone(tone, card))
+        val screen = com.markfoundry.gallery.SourceScan.code(com.markfoundry.gallery.SourceScan.files().first { it.first == "ui/cloudlib/CloudLibraryScreen.kt" }.second)
+        assertTrue("the screen asks it", screen.contains("tone = CloudLibraryPage.bannerTone(banner.tone, cardWarns),"))
+    }
+
     /** One thing to do per page: the state line and the banner never both carry a button, and a page with no tiles has no state line. */
     @Test
     fun everyPageOffersAtMostOneButtonAndSaysItsStateOnce() {
