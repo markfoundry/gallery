@@ -32,8 +32,9 @@ import kotlinx.coroutines.flow.takeWhile
 class SingleRunWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
     override suspend fun doWork(): Result {
         val engine = SingleEngine.get(applicationContext)
-        var foreground = goForeground(null)
         try {
+            // Inside the try: a stop while Android is asked ends the run like any other stop.
+            var foreground = goForeground(null)
             engine.state.takeWhile { it.active }.collect { s ->
                 if (foreground) foreground = runCatching { setForeground(SingleNotifications.progress(applicationContext, id, s)) }.isSuccess
             }

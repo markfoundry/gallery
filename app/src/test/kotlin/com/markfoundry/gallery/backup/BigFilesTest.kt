@@ -358,7 +358,7 @@ class BigFilesTest {
         assertTrue(run.contains("val taken = BigFiles.forRun(sources, watch.flow.value, background, System.currentTimeMillis())"))
         assertTrue("the engine gets what was taken", Regex("""engine\.run\(\s*taken,""").containsMatchIn(run))
         assertTrue(run.contains("BigFiles.remember(watch, runLog.cut, runLog.copiedIds, background && !mobile, BackupWhy.isTimeLimit(stoppedBy), System.currentTimeMillis())"))
-        assertTrue(run.contains("SliceEnd.afterStop(byUser, stoppedBy, background, result.copied, cutCounted)"))
+        assertTrue(run.contains("SliceEnd.afterStop(byUser, stoppedBy, background, result.copied, cutCounted || mobileCut)"))
         val hold = run.substringAfter("SliceEnd.Next.HOLD -> {").substringBefore("SliceEnd.Next.RUN_AGAIN")
         assertTrue("the hold is saved", hold.contains("watch.update { it.copy(noProgressAtMs = System.currentTimeMillis()) }"))
         assertTrue("and the stopped work is taken out, so WorkManager does not run it again", hold.contains("host.retire()") && hold.contains("RunNext.DONE"))

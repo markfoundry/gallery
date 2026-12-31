@@ -100,17 +100,37 @@ class RestoreWorkerTest {
         for (never in listOf("restore(", "RestoreWiring", "RestoreEngine", "job", "goForeground(")) assertFalse(never, gated.contains(never))
         val release = body("releaseStale")
         assertTrue("the same id, a paused notice", release.contains("setForeground(notifier.info(RestoreNotices.paused()))"))
-        assertTrue("a refusal leaves it as it was", release.contains("catch (e: IllegalStateException)") && release.contains("catch (e: SecurityException)"))
+        assertTrue("a refusal leaves it as it was, and a stop is not logged as one", release.contains("ForegroundStart.shared.attempt(TAG, \"the notice a killed run left stays\")"))
         assertEquals("Restore paused", RestoreNotices.paused().title)
     }
 
     @Test
     fun aForegroundAndroidRefusesPausesItNeverRunsAsPlainWork() {
         val work = body("doWork")
-        assertTrue(work.contains("if (!goForeground(notifier)) return ended { RestoreScheduler.pauseIfCurrent(app, generation, RestoreStatus.PAUSED_SYSTEM) }"))
+        assertTrue(work.contains("val shown = RestoreGate.foreground({ goForeground(notifier) }) {"))
+        assertTrue(work.contains("if (!shown) return ended { RestoreScheduler.pauseIfCurrent(app, generation, RestoreStatus.PAUSED_SYSTEM) }"))
         val fg = worker.substring(worker.indexOf("fun goForeground("), worker.indexOf("private companion object"))
-        assertTrue("both refusals are caught as a refusal", fg.contains("catch (e: IllegalStateException)") && fg.contains("catch (e: SecurityException)"))
+        assertTrue("both refusals are a refusal, through the workers' one step", fg.contains("ForegroundStart.shared.attempt(TAG, \"paused\")"))
         assertTrue(fg.contains("setForeground(notifier.info("))
+        assertTrue(runBlocking { RestoreGate.foreground({ true }) { throw AssertionError("no stop came") } })
+        assertFalse("a refusal is the caller's to pause", runBlocking { RestoreGate.foreground({ false }) { throw AssertionError("no stop came") } })
+    }
+
+    @Test
+    fun aStopWhileAndroidIsAskedForTheForegroundIsSavedAndThrownOnNotTakenAsARefusal() {
+        // CancellationException is an IllegalStateException: caught as a refusal, a stopped work logged "not allowed" and went on to its ending.
+        val stop = kotlinx.coroutines.CancellationException("stopped")
+        var saved = 0
+        try {
+            runBlocking { RestoreGate.foreground({ throw stop }) { saved++ } }
+            org.junit.Assert.fail("the stop was swallowed")
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            org.junit.Assert.assertSame(stop, e)
+        }
+        assertEquals("the run's end is saved once before the stop goes on", 1, saved)
+        // The save is the pause every other end of a run that did not go on writes, made where a cancelled work can still write it.
+        val onStop = body("doWork").substringAfter("RestoreGate.foreground({ goForeground(notifier) }) {").substringBefore("if (!shown)")
+        assertTrue(onStop.contains("withContext(NonCancellable) { ended { RestoreScheduler.pauseIfCurrent(app, generation, RestoreStatus.PAUSED_SYSTEM) } }"))
     }
 
     @Test
@@ -299,7 +319,7 @@ class RestoreWorkerTest {
         assertTrue(restore.substring(wait, restore.indexOf("if (!RestoreScheduler.enter(generation))")).contains("return ended { RestoreScheduler.pauseIfCurrent(app, generation, RestoreStatus.PAUSED_SYSTEM) }"))
         // A new run clears the "Restore done" line of the one before, once its foreground is granted.
         val work = body("doWork")
-        assertTrue(work.indexOf("notifier.clearEnd()") > work.indexOf("if (!goForeground(notifier))"))
+        assertTrue(work.indexOf("notifier.clearEnd()") > work.indexOf("if (!shown) return ended"))
         assertTrue(worker.contains("NotificationManagerCompat.from(context).cancel(RestoreNotices.DONE_ID)"))
     }
 

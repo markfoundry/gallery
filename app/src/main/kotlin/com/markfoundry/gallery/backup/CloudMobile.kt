@@ -38,7 +38,7 @@ internal class CloudMobileLook(private val env: MobileEnv, private val zone: Zon
         val restoring = env.restoring()
         val watch = env.watch()
         fun held(pending: Int, last: BackupFinish?): Boolean {
-            val no = BackupAutoRule.cloudStart(true, true, cloud.allowed, canRead, phone, pending, active, restoring, false, last, watch.lastMobileStartMs, nowMs, watch.userStopAtMs, watch.noProgressAtMs) ?: return false
+            val no = BackupAutoRule.cloudStart(true, true, cloud.allowed, canRead, phone, pending, active, restoring, false, last, watch.lastMobileStartMs, nowMs, watch.userStopAtMs, MobileCuts.holdAt(watch)) ?: return false
             val why = no.name.lowercase(Locale.ROOT)
             Log.i(TAG, "mobile: no start, held=$why")
             return true
@@ -52,8 +52,10 @@ internal class CloudMobileLook(private val env: MobileEnv, private val zone: Zon
             val ledger = env.ledger()
             val pending = BackupPlanner.plan(sources, ledger.records(target), ledger.skipped(target)).pending
             // The run starts in the background: what such a run leaves out is not a reason to start one.
-            val can = BigFiles.forRun(pending, watch, background = !env.foreground(), nowMs)
-            val left = MobileData.left(MobileData.limitOrDefault(cloud.mobileLimitBytes), watch, MobileData.dayOf(nowMs, zone))
+            // Nor is a file that a mobile slice was cut in: sent again it would only use up the day's limit ([MobileCuts]).
+            val today = MobileData.dayOf(nowMs, zone)
+            val can = MobileCuts.left(BigFiles.forRun(pending, watch, background = !env.foreground(), nowMs), watch, today)
+            val left = MobileData.left(MobileData.limitOrDefault(cloud.mobileLimitBytes), watch, today)
             val plan = MobileData.take(can, MobileData.addedOf(items), cloud.mobileConsentAtMs, left)
             if (plan.fresh == 0) return No.NOTHING_NEW
             if (plan.taken.isEmpty()) {

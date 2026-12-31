@@ -299,6 +299,7 @@ object CloudAuto {
     internal fun mobileLookNow(app: Context, nowMs: Long = System.currentTimeMillis(), forNew: Boolean = false): MobileData.No? {
         if (!looks(forNew, lastMobileLookMs, nowMs)) return MobileData.No.HELD
         lastMobileLookMs = nowMs
+        MobileRun.settleDay(app, nowMs)
         val no = CloudMobileLook(DeviceCloudAutoEnv(app)).look(nowMs)
         if (no != null) {
             val why = no.name.lowercase(Locale.ROOT)

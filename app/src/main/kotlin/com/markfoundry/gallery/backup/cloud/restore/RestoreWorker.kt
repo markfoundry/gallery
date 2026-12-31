@@ -32,6 +32,7 @@ import com.markfoundry.gallery.backup.cloud.library.DeviceLink
 import com.markfoundry.gallery.cloudgrid.RestoreLedger
 import com.markfoundry.gallery.freeup.FreeUp
 import com.markfoundry.gallery.log.Log
+import com.markfoundry.gallery.perf.ForegroundStart
 import com.markfoundry.gallery.perf.Perf
 import com.markfoundry.sealedbucket.backup.BackupLedger
 import com.markfoundry.sealedbucket.backup.BackupRunning
@@ -50,6 +51,7 @@ import java.io.File
 import java.io.IOException
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicLong
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -93,7 +95,11 @@ class RestoreWorker(context: Context, params: WorkerParameters) : CoroutineWorke
             return ended { RestoreScheduler.pauseIfCurrent(app, generation, status) }
         }
         val notifier = RestoreNotifier(app)
-        if (!goForeground(notifier)) return ended { RestoreScheduler.pauseIfCurrent(app, generation, RestoreStatus.PAUSED_SYSTEM) }
+        val shown = RestoreGate.foreground({ goForeground(notifier) }) {
+            // A stop while Android was asked is no refusal: the run ends here as any stopped one does, saved, and is thrown on.
+            withContext(NonCancellable) { ended { RestoreScheduler.pauseIfCurrent(app, generation, RestoreStatus.PAUSED_SYSTEM) } }
+        }
+        if (!shown) return ended { RestoreScheduler.pauseIfCurrent(app, generation, RestoreStatus.PAUSED_SYSTEM) }
         // A new restore goes: the line an earlier one left ("Restore done") is not this one's.
         notifier.clearEnd()
         return coroutineScope {
@@ -194,26 +200,16 @@ class RestoreWorker(context: Context, params: WorkerParameters) : CoroutineWorke
      */
     private suspend fun releaseStale(notifier: RestoreNotifier) {
         try {
-            setForeground(notifier.info(RestoreNotices.paused()))
-            Log.i(TAG, "releaseStale: the notice a killed run left goes with this work")
-        } catch (e: IllegalStateException) {
-            Log.w(TAG, "releaseStale: not allowed now, ${e.javaClass.simpleName}")
-        } catch (e: SecurityException) {
-            Log.w(TAG, "releaseStale: refused, ${e.javaClass.simpleName}")
+            val taken = ForegroundStart.shared.attempt(TAG, "the notice a killed run left stays") { setForeground(notifier.info(RestoreNotices.paused())) }
+            if (taken) Log.i(TAG, "releaseStale: the notice a killed run left goes with this work")
+        } catch (e: CancellationException) {
+            // A stop here changes nothing: the caller saves the pause and ends the work either way.
         }
     }
 
     /** False when Android refuses: the restore then pauses, it never runs as plain background work. */
-    private suspend fun goForeground(notifier: RestoreNotifier): Boolean = try {
-        setForeground(notifier.info(RestoreNotices.progress(null)))
-        true
-    } catch (e: IllegalStateException) {
-        Log.w(TAG, "goForeground: not allowed now, paused, ${e.javaClass.simpleName}")
-        false
-    } catch (e: SecurityException) {
-        Log.w(TAG, "goForeground: refused, paused, ${e.javaClass.simpleName}")
-        false
-    }
+    private suspend fun goForeground(notifier: RestoreNotifier): Boolean =
+        ForegroundStart.shared.attempt(TAG, "paused") { setForeground(notifier.info(RestoreNotices.progress(null))) }
 
     private companion object {
         const val TAG = "CloudRestore"
@@ -223,6 +219,17 @@ class RestoreWorker(context: Context, params: WorkerParameters) : CoroutineWorke
 
 /** What a run decides before and while it runs. Pure: the gate tests read it directly. */
 internal object RestoreGate {
+    /**
+     * The run's step to the foreground ([start]: true when shown, false when Android refused, which pauses the restore). A stop that comes
+     * while Android is asked is neither: [onStop] saves the run's end, and the stop is thrown on so the work ends as stopped.
+     */
+    suspend fun foreground(start: suspend () -> Boolean, onStop: suspend () -> Unit): Boolean = try {
+        start()
+    } catch (e: CancellationException) {
+        onStop()
+        throw e
+    }
+
     /** Before anything else: work WorkManager runs again by itself (after a kill, Android's stop, a lost network) transfers nothing, and waits for Continue. */
     fun begin(runAttemptCount: Int): RestoreStatus? = if (runAttemptCount > 0) RestoreStatus.PAUSED_SYSTEM else null
 

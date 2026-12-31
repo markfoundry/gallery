@@ -239,4 +239,31 @@ class RetryRaceTest {
         }
         assertNull("the line is gone when the time has come", text)
     }
+
+    @Test
+    fun turningTheMobileSwitchOffRefusesTheMobileRunsRetryAndNoOtherRuns() {
+        val all = RetryGate()
+        val own = RetryGate()
+        val seen = all.cancels()
+        val ownSeen = own.cancels()
+        var queued = 0
+        // The switch is turned off while a Wi-Fi run and a mobile run's ending are both about to ask for a retry.
+        own.cancelling { }
+        assertTrue("the Wi-Fi run keeps its retry: the switch is no Stop", all.enqueue(seen, "t", { "t" }) { queued++ })
+        assertFalse("the mobile run's own is refused", all.enqueueWith(seen, own, ownSeen, "t", { "t" }) { queued++ })
+        assertEquals(1, queued)
+        // A Stop refuses the mobile run's retry as it does every other.
+        val stopped = RetryGate()
+        val quiet = RetryGate()
+        val before = stopped.cancels()
+        stopped.cancelling { }
+        assertFalse(stopped.enqueueWith(before, quiet, quiet.cancels(), "t", { "t" }) { queued++ })
+        // So does a change of destination; and with neither it is queued.
+        assertFalse(RetryGate().enqueueWith(0, RetryGate(), 0, "t", { "other" }) { queued++ })
+        assertTrue(RetryGate().enqueueWith(0, RetryGate(), 0, "t", { "t" }) { queued++ })
+        assertEquals(2, queued)
+        assertTrue("two gates, not one under two names", BackupScheduler.retryGate !== BackupScheduler.mobileGate)
+        val worker = com.markfoundry.gallery.SourceScan.code(com.markfoundry.gallery.SourceScan.files().first { it.first == "backup/BackupWorker.kt" }.second)
+        assertTrue(worker.contains("val mobileCancelsAtStart = BackupScheduler.mobileCancelsSeen()"))
+    }
 }

@@ -203,4 +203,78 @@ class MobileDataTest {
         meter.close()
         assertEquals("85 and then 90 went over mobile data, not the 90 the run ends on", 175, counted.sum())
     }
+
+    // ---- a file that was only dated again is not new
+
+    private fun photo(id: Long, addedMs: Long, takenMs: Long, modifiedMs: Long = takenMs, source: com.markfoundry.gallery.data.DateSource = com.markfoundry.gallery.data.DateSource.TAKEN) =
+        com.markfoundry.gallery.testItem(id, takenMs = takenMs, addedSec = addedMs / 1000, modifiedSec = modifiedMs / 1000).copy(dateSource = source)
+
+    @Test
+    fun anOldFileWithAFreshDateAddedDoesNotGoOverMobileData() {
+        val day = 86_400_000L
+        val year = 365 * day
+        val after = consent + 60_000
+        val items = listOf(
+            photo(1, addedMs = after, takenMs = after),
+            // A copy of an old photo: the copy is of today, the camera's date is not.
+            photo(2, addedMs = after, takenMs = consent - 3 * year, modifiedMs = after),
+            // Android rebuilt its media list: every file is "added" today, and neither of its own dates is.
+            photo(3, addedMs = after, takenMs = consent - year),
+            // A screenshot has no camera date: the file's own time stands in.
+            photo(4, addedMs = after, takenMs = 0, modifiedMs = after, source = com.markfoundry.gallery.data.DateSource.MODIFIED),
+            photo(5, addedMs = after, takenMs = 0, modifiedMs = consent - year, source = com.markfoundry.gallery.data.DateSource.MODIFIED),
+            // A date the user set in Photos is not the file's: the file's last change decides.
+            photo(6, addedMs = after, takenMs = consent - 9 * year, modifiedMs = after, source = com.markfoundry.gallery.data.DateSource.SET),
+            // Taken within the day before: a camera clock or a time zone that is off must not hold a real photo.
+            photo(7, addedMs = after, takenMs = consent - day + 5_000),
+            photo(8, addedMs = after, takenMs = consent - day - 5_000),
+            // No date of its own at all: never guessed to be new.
+            photo(9, addedMs = after, takenMs = 0, modifiedMs = 0, source = com.markfoundry.gallery.data.DateSource.UNKNOWN),
+        )
+        val added = MobileData.addedOf(items)
+        val fresh = items.map { it.id }.filter { MobileData.isNew(added(it), consent) }
+        assertEquals(listOf(1L, 4L, 6L, 7L), fresh)
+        assertEquals("an id the library does not have", 0L, added(77))
+        // The run's own plan reads the same rule.
+        val sources = items.map { source(it.id, 10) }
+        assertEquals(4, MobileData.plan(sources, emptyMap(), emptyMap(), items, allowed, BackupWatchState(), 100).fresh)
+    }
+
+    @Test
+    fun aRealNewPhotoCountsFromItsDateAddedAndAnOldOneFromItsOwn() {
+        assertEquals(500L, MobileData.countsFromSec(addedSec = 500, madeSec = 500))
+        assertEquals("made a little before it was added", 500L, MobileData.countsFromSec(addedSec = 500, madeSec = 400))
+        assertEquals("made long before: its own date, a day on", 100L + MobileData.MADE_SLACK_SEC, MobileData.countsFromSec(addedSec = 9_000_000, madeSec = 100))
+        assertEquals(0L, MobileData.countsFromSec(addedSec = 0, madeSec = 500))
+        assertEquals(0L, MobileData.countsFromSec(addedSec = 500, madeSec = 0))
+    }
+
+    // ---- a clock that was set far forward and back
+
+    @Test
+    fun aTotalCountedOnADayFarAheadIsBroughtBackToTodayAndNotGivenBack() {
+        // The clock stood a year ahead when 250 were sent.
+        val ahead = MobileData.add(BackupWatchState(), 465, 250)
+        assertEquals("today it is still counted: nothing is given back", 250, MobileData.spent(ahead, 100))
+        val settled = MobileData.settled(ahead, 100)
+        assertEquals(100L, settled.mobileDay)
+        assertEquals(250, MobileData.spent(settled, 100))
+        assertEquals("and tomorrow starts at nothing, not in a year", 0, MobileData.spent(settled, 101))
+        assertEquals("left alone it would hold until the calendar got there", 250, MobileData.spent(ahead, 101))
+        // What is sent today is added to it, on today.
+        val more = MobileData.add(ahead, 100, 5)
+        assertEquals(100L, more.mobileDay)
+        assertEquals(255, MobileData.spent(more, 100))
+        assertEquals(0, MobileData.spent(more, 101))
+    }
+
+    @Test
+    fun oneDayBackOrTheSameDayIsLeftAsItWas() {
+        val s = MobileData.add(BackupWatchState(), 100, 90)
+        assertTrue("a clock put right around midnight is still that day", MobileData.settled(s, 99) === s)
+        assertTrue(MobileData.settled(s, 100) === s)
+        assertTrue(MobileData.settled(s, 101) === s)
+        assertTrue("no day at all changes nothing", MobileData.settled(s, 0) === s)
+        assertEquals(98L, MobileData.settled(s, 98).mobileDay)
+    }
 }

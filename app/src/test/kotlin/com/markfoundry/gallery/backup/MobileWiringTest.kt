@@ -107,10 +107,11 @@ class MobileWiringTest {
         assertTrue("every other host is not a mobile run", worker.contains("val mobile: Boolean get() = false"))
         // Turning the automatic backup off cancels it with the rest (it carries the automatic tag); its own switch cancels it alone.
         val cancel = worker.substringAfter("fun cancelMobile(context: Context) {").substringBefore("internal val retryGate = RetryGate()")
-        assertTrue(cancel.contains("retryGate.cancelling { WorkManager.getInstance(app).cancelAllWorkByTag(TAG_MOBILE) }.result.get()"))
+        assertTrue("under its own gate: the switch is no Stop of the backup", cancel.contains("mobileGate.cancelling { WorkManager.getInstance(app).cancelAllWorkByTag(TAG_MOBILE) }.result.get()"))
+        assertFalse("a Wi-Fi run's retry asks the other gate, which this must not count in", cancel.substringBefore("internal val mobileGate").contains("retryGate"))
         assertFalse(cancel.contains("TAG_AUTO") || cancel.contains("cancelAllWorkByTag(TAG)"))
         val retry = worker.substringAfter("internal fun retryMobileIn(").substringBefore("fun cancelMobile(")
-        assertTrue(retry.contains("retryGate.enqueue(cancelsSeen, forTarget,") && retry.contains("request(app, auto = true, minutes, retry = true, forTarget = forTarget, mobile = true)"))
+        assertTrue(retry.contains("retryGate.enqueueWith(cancelsSeen, mobileGate, mobileCancelsSeen, forTarget,") && retry.contains("request(app, auto = true, minutes, retry = true, forTarget = forTarget, mobile = true)"))
     }
 
     @Test
@@ -145,8 +146,8 @@ class MobileWiringTest {
         assertTrue(run.indexOf("meter?.close()") > run.indexOf("engine.run("))
         assertTrue("it says nothing of the library", run.contains("val wholePlan = picked == null && !mobile"))
         assertTrue(run.contains("BigFiles.remember(watch, runLog.cut, runLog.copiedIds, background && !mobile,"))
-        assertTrue("no hold of the automatic backup from a mobile slice", run.contains("if (mobile) Unit else\n                        if (picked != null && SelectedPark.afterStop(next)) park(result.remaining) else watch.update { it.copy(noProgressAtMs = System.currentTimeMillis()) }"))
-        assertTrue(run.contains("if (mobile) BackupScheduler.retryMobileIn(app, minutes, targetId, cancelsAtStart) else\n            if (kind != null) BackupScheduler.retrySelectedIn(app, kind, minutes, targetId, cancelsAtStart) else"))
+        assertTrue("no hold of the automatic backup from a mobile slice, only of the next mobile run", run.contains("if (mobile) watch.update { MobileCuts.held(it, System.currentTimeMillis()) } else\n                        if (picked != null && SelectedPark.afterStop(next)) park(result.remaining) else watch.update { it.copy(noProgressAtMs = System.currentTimeMillis()) }"))
+        assertTrue(run.contains("if (mobile) BackupScheduler.retryMobileIn(app, minutes, targetId, cancelsAtStart, mobileCancelsAtStart) else\n            if (kind != null) BackupScheduler.retrySelectedIn(app, kind, minutes, targetId, cancelsAtStart) else"))
         assertTrue("a lost network is not told as 'no Wi-Fi' for it", run.contains("if (result.remaining > 0 && !mobile) BackupTell.paused(app, runLog.lastPause, stoppedBy)"))
         assertTrue("a mobile run that must wait ends, it does not sit in the queue", run.contains("if (mobile) return RunNext.DONE\n            if (!stop()) BackupTell.paused(app, deferral.reason, null)"))
         val glue = src("backup/MobileRun.kt")
@@ -183,7 +184,7 @@ class MobileWiringTest {
         assertTrue(status.contains("if (cloud == null || watch == null || !MobileData.wanted(config, cloud)) null"))
         assertTrue(status.contains("MobileData.take(pending, MobileData.addedOf(items), cloud.mobileConsentAtMs, MobileData.left(MobileData.limitOrDefault(cloud.mobileLimitBytes), watch, MobileData.dayOf(System.currentTimeMillis()))).let { it.fresh to it.waiting }"))
         val consent = 1_800_000_000_000L
-        val items = listOf(com.markfoundry.gallery.testItem(1, sizeBytes = 60, addedSec = consent / 1000 + 1), com.markfoundry.gallery.testItem(2, sizeBytes = 30, addedSec = consent / 1000 + 2), com.markfoundry.gallery.testItem(3, sizeBytes = 10, addedSec = consent / 1000 - 5))
+        val items = listOf(com.markfoundry.gallery.testItem(1, takenMs = consent + 1_000, sizeBytes = 60, addedSec = consent / 1000 + 1), com.markfoundry.gallery.testItem(2, takenMs = consent + 2_000, sizeBytes = 30, addedSec = consent / 1000 + 2), com.markfoundry.gallery.testItem(3, takenMs = consent - 5_000, sizeBytes = 10, addedSec = consent / 1000 - 5))
             .map { it.copy(relativePath = "DCIM/Camera/", bucket = "Camera") }
         val plain = BackupStatus.overview(bucket, items, emptyMap(), null)
         assertEquals(3, plain.pending)
@@ -244,5 +245,13 @@ class MobileWiringTest {
         assertTrue(manifest.contains("android.permission.ACCESS_NETWORK_STATE") && manifest.contains("android.permission.INTERNET"))
         val all = SourceScan.appFiles().joinToString("\n") { SourceScan.code(it.second) }
         for (banned in listOf("TelephonyManager", "getDataNetworkType", "NETWORK_TYPE_LTE", "NETWORK_TYPE_NR")) assertFalse("no 4G/5G detection: $banned", banned in all)
+    }
+
+    @Test
+    fun everyLookBringsADayFarAheadBackBeforeItReadsWhatIsLeft() {
+        val look = auto.substringAfter("internal fun mobileLookNow(").substringBefore("internal fun armNew(")
+        assertTrue(look.indexOf("MobileRun.settleDay(app, nowMs)") in 0 until look.indexOf("CloudMobileLook(DeviceCloudAutoEnv(app)).look(nowMs)"))
+        val glue = src("backup/MobileRun.kt").substringAfter("fun settleDay(context: Context, nowMs: Long) {").substringBefore("\n    }\n")
+        assertTrue("written only when it changes", glue.contains("if (MobileData.settled(store.flow.value, today) !== store.flow.value) store.update { MobileData.settled(it, today) }"))
     }
 }

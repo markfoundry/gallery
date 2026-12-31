@@ -2,6 +2,7 @@ package com.markfoundry.gallery.backup
 
 import androidx.work.Constraints
 import androidx.work.NetworkType
+import com.markfoundry.gallery.data.DateSource
 import com.markfoundry.gallery.data.MediaItem
 import com.markfoundry.gallery.domain.BackupConfig
 import com.markfoundry.gallery.domain.CloudConfig
@@ -32,10 +33,25 @@ internal object MobileData {
     fun wanted(config: BackupConfig, cloud: CloudConfig): Boolean = CloudAuto.wanted(config, cloud) && cloud.mobileAllowed
 
     /**
-     * Whether an item may go over mobile data at all: the library got it ([addedSec], MediaStore's date added) at or after the moment the
-     * user allowed mobile data, by the second. The library as it was before that never goes, and an item with no such date does not either.
+     * Whether an item may go over mobile data at all: the library got it ([addedSec]: MediaStore's date added, as [countsFromSec] counts it
+     * for a real item) at or after the moment the user allowed mobile data, by the second. The library as it was before that never goes,
+     * and an item with no such date does not either.
      */
     fun isNew(addedSec: Long, consentAtMs: Long): Boolean = consentAtMs > 0 && addedSec > 0 && addedSec >= consentAtMs / 1000
+
+    /** How far before the moment mobile data was allowed an item's own date may lie and the item still be new: a day, for a camera's clock or a time zone that is off. */
+    const val MADE_SLACK_SEC = 24 * 60 * 60L
+
+    /**
+     * The second an item counts as in the library from, for [isNew]: its date added ([addedSec]), but never more than a day after its own
+     * date ([madeSec]: the date taken that a camera wrote, else the file's last change). A copy of an old photo and a media list that Android
+     * rebuilt both give an old file a date added of today, and that alone must not send it over mobile data; a photo taken now has both
+     * dates now and waits for nothing. An item with no date added or no date of its own is never new (0): it goes on Wi-Fi like the rest.
+     */
+    fun countsFromSec(addedSec: Long, madeSec: Long): Long = if (addedSec <= 0 || madeSec <= 0) 0 else minOf(addedSec, madeSec + MADE_SLACK_SEC)
+
+    /** An item's own date in seconds: the date taken only when the file itself says it (never one the user set or the app estimated), else its last change. */
+    fun madeSec(item: MediaItem): Long = if (item.dateSource == DateSource.TAKEN && item.takenMs > 0) item.takenMs / 1000 else item.modifiedSec
 
     /** The local calendar day of [nowMs], as a number that goes up by one a day. */
     fun dayOf(nowMs: Long, zone: ZoneId = ZoneId.systemDefault()): Long = Instant.ofEpochMilli(nowMs).atZone(zone).toLocalDate().toEpochDay()
@@ -43,11 +59,19 @@ internal object MobileData {
     /** What was sent over mobile data on [today]. A day before the one remembered (the clock was set back) is still that day: nothing is given back. */
     fun spent(state: BackupWatchState, today: Long): Long = if (today > state.mobileDay) 0 else state.mobileBytes.coerceAtLeast(0)
 
-    /** [state] after [sent] more bytes went over mobile data on [today]: the largest day seen is the one kept. */
-    fun add(state: BackupWatchState, today: Long, sent: Long): BackupWatchState = when {
-        sent <= 0 -> state
-        today > state.mobileDay -> state.copy(mobileDay = today, mobileBytes = sent)
-        else -> state.copy(mobileBytes = state.mobileBytes.coerceAtLeast(0) + sent)
+    /**
+     * [state] with the day it counts on brought back to [today] when the clock stands more than a day before it (it was set far forward,
+     * something was sent, and it was set back). What was counted stays counted, for today, so nothing is given back; and the next day
+     * starts at nothing as every day does. Left as it was, a total counted on a day far ahead held until the calendar got there. One day
+     * back is not touched: that is a clock put right around midnight, and it is still that day ([spent]). The same object when nothing changes.
+     */
+    fun settled(state: BackupWatchState, today: Long): BackupWatchState = if (today > 0 && today < state.mobileDay - 1) state.copy(mobileDay = today) else state
+
+    /** [state] after [sent] more bytes went over mobile data on [today]: the largest day seen is the one kept, unless it lies far ahead ([settled]). */
+    fun add(state: BackupWatchState, today: Long, sent: Long): BackupWatchState {
+        if (sent <= 0) return state
+        val now = settled(state, today)
+        return if (today > now.mobileDay) now.copy(mobileDay = today, mobileBytes = sent) else now.copy(mobileBytes = now.mobileBytes.coerceAtLeast(0) + sent)
     }
 
     /** What is left of [limit] on [today]. */
@@ -84,12 +108,15 @@ internal object MobileData {
         cloud: CloudConfig,
         watch: BackupWatchState,
         today: Long,
-    ): Plan = take(BackupPlanner.plan(covered, records, skipped).pending, addedOf(items), cloud.mobileConsentAtMs, left(limitOrDefault(cloud.mobileLimitBytes), watch, today))
+    ): Plan = take(MobileCuts.left(BackupPlanner.plan(covered, records, skipped).pending, watch, today), addedOf(items), cloud.mobileConsentAtMs, left(limitOrDefault(cloud.mobileLimitBytes), watch, today))
 
-    /** MediaStore's date added (seconds) by library id; 0 for an id the library does not have. */
+    /**
+     * By library id, the second an item counts as added ([countsFromSec]: MediaStore's date added, held back to the item's own date for a
+     * file that was only dated again); 0 for an id the library does not have.
+     */
     fun addedOf(items: List<MediaItem>): (Long) -> Long {
         val added = HashMap<Long, Long>(items.size * 2)
-        for (item in items) added[item.id] = item.addedSec
+        for (item in items) added[item.id] = countsFromSec(item.addedSec, madeSec(item))
         return { id -> added[id] ?: 0 }
     }
 

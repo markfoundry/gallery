@@ -58,6 +58,7 @@ internal object BigFiles {
     fun forgotten(state: BackupWatchState): BackupWatchState =
         state.copy(
             cuts = emptyMap(), cutAtMs = emptyMap(), bigFromBytes = 0, bigAtMs = 0, bigSinceMs = 0, noProgressAtMs = 0, selectedParked = emptyMap(),
+            mobileCutDay = emptyMap(), mobileNoProgressAtMs = 0,
             // Since when files wait and when one was last copied were the old destination's: the new one starts its day now, not in the past.
             pendingSinceMs = 0, lastCopiedAtMs = 0,
         )

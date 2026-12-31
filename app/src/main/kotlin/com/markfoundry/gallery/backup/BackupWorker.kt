@@ -32,6 +32,7 @@ import com.markfoundry.gallery.backup.selected.SelectedBackups
 import com.markfoundry.gallery.backup.selected.SelectedWork
 import com.markfoundry.gallery.domain.BackupConfig
 import com.markfoundry.gallery.ml.ScanPolicy
+import com.markfoundry.gallery.perf.ForegroundStart
 import com.markfoundry.gallery.perf.Perf
 import com.markfoundry.sealedbucket.backup.BackupEngine
 import com.markfoundry.sealedbucket.backup.BackupFinish
@@ -118,16 +119,8 @@ class BackupWorker(context: Context, params: WorkerParameters) : CoroutineWorker
     override suspend fun getForegroundInfo(): ForegroundInfo = notifier.info(BackupNotices.of(null))
 
     /** Android may refuse (the work began in the background, or today's dataSync time is used up): it then runs as plain work. */
-    override suspend fun show(notice: BackupNotice): Boolean = try {
-        setForeground(notifier.info(notice))
-        true
-    } catch (e: IllegalStateException) {
-        Log.w(TAG, "goForeground: not allowed now, backing up in the background, ${e.javaClass.simpleName}")
-        false
-    } catch (e: SecurityException) {
-        Log.w(TAG, "goForeground: refused, backing up in the background, ${e.javaClass.simpleName}")
-        false
-    }
+    override suspend fun show(notice: BackupNotice): Boolean =
+        ForegroundStart.shared.attempt(TAG, "backing up in the background") { setForeground(notifier.info(notice)) }
 
     override fun retire() {
         WorkManager.getInstance(applicationContext).cancelWorkById(id).result.get()
@@ -213,6 +206,10 @@ internal class BackupRun(private val app: Context, private val host: BackupHost)
         if (!BackupRunning.global.tryEnter()) {
             // A restore holds the same flag. Work that ended here would end the backup's whole chain with no message: it is run again instead.
             Log.i(TAG, "doWork: a run is going already, " + if (host.selected != null) "the selection waits behind it" else "this one waits for a restore or has nothing to do")
+            if (RunGuard.behindMobile(host.mobile) { BackupScheduler.mobileRunning(app) }) {
+                Log.i(TAG, "doWork: the mobile run is going, this one is run again after it")
+                return RunNext.AGAIN
+            }
             // A selection waits its turn behind the run that is going (docs/BACKUP_SELECTED.md): its work is tried again after the back-off, never dropped.
             return RunGuard.whenBusy(restoreActive = RestoreScheduler.active(app), ownFiles = host.keepsAsking || host.selected != null, behindSelection = host.selected == null && BackupScheduler.selectionRunning(app))
         }
@@ -230,6 +227,8 @@ internal class BackupRun(private val app: Context, private val host: BackupHost)
             BackupRunning.global.exit()
             // A selection that waited behind this run over the library goes next, now, and not when its growing back-off is over.
             if (host.selected == null) BackupScheduler.nudgeSelection(app)
+            // The Wi-Fi backup's look that came while this mobile run was going counted it as a run and started nothing: it is asked for once more.
+            if (host.mobile) BackupScheduler.lookAfterMobile(app)
         }
     }
 
@@ -273,6 +272,7 @@ internal class BackupRun(private val app: Context, private val host: BackupHost)
         val auto = host.auto
         // How many times all work was cancelled (Stop, forgetting, a new destination) before this run began: a retry this run asks for is refused if one happened since.
         val cancelsAtStart = BackupScheduler.cancelsSeen()
+        val mobileCancelsAtStart = BackupScheduler.mobileCancelsSeen()
         // An automatic start that waited (for a retry, the battery, the charger) after the user turned its switch off: a drive's "When I open the app",
         // a bucket's "Back up automatically".
         if (auto && !BackupScheduler.autoStillOn(config.isCloud, config.autoOnOpen) { CloudStores.config(app).flow.value.autoBackup }) {
@@ -459,6 +459,8 @@ internal class BackupRun(private val app: Context, private val host: BackupHost)
         // For a selection's run too ([BigFiles.remember]).
         // Not from a mobile run: a cut on mobile data says nothing of the line the Wi-Fi backup uses.
         val cutCounted = BigFiles.remember(watch, runLog.cut, runLog.copiedIds, background && !mobile, BackupWhy.isTimeLimit(stoppedBy), System.currentTimeMillis())
+        // A mobile run has a memory of its own: a file it was cut in is left to Wi-Fi, so the day's limit is not spent on sending it again ([MobileCuts]).
+        val mobileCut = mobile && MobileCuts.remember(watch, runLog.cut, runLog.copiedIds, background, BackupWhy.isTimeLimit(stoppedBy), MobileData.dayOf(System.currentTimeMillis()))
         // Stopped in Android's own list of running apps: the user's Stop, remembered like the page's.
         if (BackupStops.isUsers(stoppedBy)) {
             // A selection's set is marked stopped, as by the page's Stop: only "Back up" on its card starts it again. The library's automatic
@@ -481,7 +483,7 @@ internal class BackupRun(private val app: Context, private val host: BackupHost)
             // Bound to this destination, and refused when a Stop or a change of destination came while the run was ending (its journal flush can wait a minute offline).
             val kind = host.selected
             // A mobile run's retry is a mobile run again, never a run over the library that waits for other things.
-            if (mobile) BackupScheduler.retryMobileIn(app, minutes, targetId, cancelsAtStart) else
+            if (mobile) BackupScheduler.retryMobileIn(app, minutes, targetId, cancelsAtStart, mobileCancelsAtStart) else
             if (kind != null) BackupScheduler.retrySelectedIn(app, kind, minutes, targetId, cancelsAtStart) else
                 BackupScheduler.retryIn(app, auto, minutes, forTarget = targetId, cancelsSeen = cancelsAtStart)
         }
@@ -490,7 +492,7 @@ internal class BackupRun(private val app: Context, private val host: BackupHost)
                 // A cancelled job has the state CANCELLED already; one the system stopped is still running, and WorkManager runs it again.
                 val byUser = changed || host.cancelledByUser()
                 BackupEndings.toShow(result.copy(end = BackupEnd.Stopped), byUser)?.let { ended(it) }
-                when (val next = SliceEnd.afterStop(byUser, stoppedBy, background, result.copied, cutCounted)) {
+                when (val next = SliceEnd.afterStop(byUser, stoppedBy, background, result.copied, cutCounted || mobileCut)) {
                     SliceEnd.Next.DONE -> {
                         // Stopped in Android's list of running apps: the system only stopped the work and would run it again. It is taken out.
                         if (BackupStops.isUsers(stoppedBy)) host.retire()
@@ -500,8 +502,8 @@ internal class BackupRun(private val app: Context, private val host: BackupHost)
                         // Ten minutes in the background and nothing copied: going on would send the same bytes again, slice after slice.
                         // The library's run holds the automatic backup for some hours; a selection's ends its work and says that it needs the app
                         // open (it never holds the automatic backup: that is the library's).
-                        // A mobile run holds nothing: the Wi-Fi backup is not kept back by a slow evening on mobile data, and the day's limit bounds what is sent again.
-                        if (mobile) Unit else
+                        // A mobile run holds only the next mobile run ([MobileCuts.held]): the Wi-Fi backup is not kept back by a slow evening on mobile data.
+                        if (mobile) watch.update { MobileCuts.held(it, System.currentTimeMillis()) } else
                         if (picked != null && SelectedPark.afterStop(next)) park(result.remaining) else watch.update { it.copy(noProgressAtMs = System.currentTimeMillis()) }
                         Log.i(TAG, "doWork: a slice in the background copied nothing, the run does not go on by itself, remaining ${result.remaining}")
                         // WorkManager would run the stopped work again: it is taken out.
@@ -908,21 +910,29 @@ object BackupScheduler {
     }
 
     /** [retryIn] for a mobile run: under a name of its own, and a mobile run again. */
-    internal fun retryMobileIn(context: Context, minutes: Long, forTarget: String, cancelsSeen: Long): Boolean {
+    internal fun retryMobileIn(context: Context, minutes: Long, forTarget: String, cancelsSeen: Long, mobileCancelsSeen: Long): Boolean {
         val app = context.applicationContext
-        return retryGate.enqueue(cancelsSeen, forTarget, { destinationOf(BackupStores.config(app).flow.value) }) {
+        // Through both gates: a Stop or a change of destination refuses it as it does every retry, and so does its own switch turned off.
+        return retryGate.enqueueWith(cancelsSeen, mobileGate, mobileCancelsSeen, forTarget, { destinationOf(BackupStores.config(app).flow.value) }) {
             WorkManager.getInstance(app).enqueueUniqueWork("$UNIQUE_RETRY-mobile", ExistingWorkPolicy.REPLACE, request(app, auto = true, minutes, retry = true, forTarget = forTarget, mobile = true))
         }
     }
 
     /**
      * "Back up new items on mobile data" was turned off: its run is cancelled, the one that is going too (it stops at its next file; the ledger
-     * has every file so far), under the gate so that a retry it was about to queue is refused. The Wi-Fi backup's work is left alone. Off the main thread.
+     * has every file so far), under a gate of its own ([mobileGate]) so that a retry it was about to queue is refused. The Wi-Fi backup's work is
+     * left alone, and so is the retry of a Wi-Fi run that is going: that one asks the other gate, which this cancel does not count in. Off the main thread.
      */
     fun cancelMobile(context: Context) {
         val app = context.applicationContext
-        scope.launch { retryGate.cancelling { WorkManager.getInstance(app).cancelAllWorkByTag(TAG_MOBILE) }.result.get() }
+        scope.launch { mobileGate.cancelling { WorkManager.getInstance(app).cancelAllWorkByTag(TAG_MOBILE) }.result.get() }
     }
+
+    /** The gate of the mobile run alone ([cancelMobile], [retryMobileIn]): its switch turned off is no Stop of the backup. */
+    internal val mobileGate = RetryGate()
+
+    /** How many times the mobile run was cancelled by its own switch: a mobile run notes it when it begins. */
+    internal fun mobileCancelsSeen(): Long = mobileGate.cancels()
 
     /**
      * What makes a retry unable to beat a Stop: every cancel of the work goes through this gate and is counted, and a retry is queued through it only if no
@@ -1188,6 +1198,28 @@ object BackupScheduler {
         false
     }
 
+    /** The run that may use mobile data is going now ([TAG_MOBILE]). [work]: each piece's state and whether it carries that tag. */
+    internal fun mobileRuns(work: List<Pair<WorkInfo.State, Boolean>>): Boolean = work.any { (state, mobile) -> mobile && state == WorkInfo.State.RUNNING }
+
+    /** [mobileRuns] on this phone. Unreadable work is no mobile run: the caller then does what it always did. Blocking: off the main thread. */
+    fun mobileRunning(context: Context): Boolean = try {
+        mobileRuns(WorkManager.getInstance(context.applicationContext).getWorkInfosByTag(TAG).get().map { it.state to (TAG_MOBILE in it.tags) })
+    } catch (e: Exception) {
+        false
+    }
+
+    /**
+     * A mobile run has left its work: the Wi-Fi backup's look is queued ([CloudAuto.lookOnWifi]), as work that waits for the charger, an
+     * unmetered network and a battery that is not low like every look of it. It starts nothing itself. Blocking.
+     */
+    internal fun lookAfterMobile(context: Context) {
+        try {
+            CloudAuto.lookOnWifi(context.applicationContext)
+        } catch (e: Exception) {
+            Log.w("PhotoBackup", "lookAfterMobile: the look could not be queued, ${e.javaClass.simpleName}")
+        }
+    }
+
     /**
      * Whether a selection's work of one name ([work]) is started afresh once a run over the library has left: it was started before, found
      * the run going and now waits out WorkManager's back-off, which grows with every such wait (30 s times the start count, up to five hours).
@@ -1286,5 +1318,14 @@ internal class RetryGate {
         if (cancels != seen || current() != forTarget) return false
         queue()
         true
+    }
+
+    /**
+     * [enqueue] through this gate and [other] at once: [queue] runs only when neither counted a cancel since ([seen], [otherSeen]). This
+     * gate's lock is always the outer one, and a cancel takes one lock only, so the two cannot wait for each other.
+     */
+    fun enqueueWith(seen: Long, other: RetryGate, otherSeen: Long, forTarget: String, current: () -> String?, queue: () -> Unit): Boolean = synchronized(lock) {
+        if (cancels != seen) return false
+        other.enqueue(otherSeen, forTarget, current, queue)
     }
 }

@@ -31,7 +31,7 @@ class CloudMobileLookTest {
     private val consent = now - 60 * 60_000L
     private val utc = ZoneId.of("UTC")
 
-    private fun item(id: Long, size: Long, addedMs: Long) = testItem(id, sizeBytes = size, addedSec = addedMs / 1000).copy(relativePath = "DCIM/Camera/", bucket = "Camera")
+    private fun item(id: Long, size: Long, addedMs: Long) = testItem(id, takenMs = addedMs, sizeBytes = size, addedSec = addedMs / 1000).copy(relativePath = "DCIM/Camera/", bucket = "Camera")
 
     /** Two photos from before the permission, three added after it. */
     private val old = listOf(item(1, 1_000, consent - 86_400_000L), item(2, 1_000, consent - 1_000))
@@ -207,5 +207,31 @@ class CloudMobileLookTest {
         assertEquals(No.NOTHING_NEW, env.look())
         env.foreground = true
         assertNull("with the foreground every file is taken", env.look())
+    }
+
+    @Test
+    fun filesAMobileSliceWasCutInAreNoReasonToStartUntilTheirHoldIsOver() {
+        val env = Env()
+        env.store.update { it.copy(mobileCutDay = fresh.associate { f -> f.id to MobileData.dayOf(now, utc) }) }
+        assertEquals("sent again they would only use up the day's limit", No.NOTHING_NEW, env.look())
+        assertTrue(env.started.isEmpty() && env.alerts.isEmpty())
+        // One of them was not cut: it goes, the others stay for Wi-Fi.
+        env.store.update { it.copy(mobileCutDay = it.mobileCutDay - 12L) }
+        assertNull(env.look())
+        assertEquals(1, env.started.size)
+        val later = Env()
+        later.store.update { it.copy(mobileCutDay = fresh.associate { f -> f.id to MobileData.dayOf(now, utc) }) }
+        assertNull("tried again after the hold", later.look(now + MobileCuts.HOLD_DAYS * 86_400_000L))
+    }
+
+    @Test
+    fun aMobileSliceThatCopiedNothingHoldsTheNextMobileRunForSomeHoursBeforeAnythingIsRead() {
+        val env = Env()
+        env.store.update { MobileCuts.held(it, now - 60_000) }
+        assertEquals(No.HELD, env.look())
+        assertEquals(0, env.libraryReads)
+        assertTrue(env.started.isEmpty())
+        assertNull(env.look(now - 60_000 + BackupAutoRule.NO_PROGRESS_HOLD_MS))
+        assertEquals(1, env.started.size)
     }
 }
