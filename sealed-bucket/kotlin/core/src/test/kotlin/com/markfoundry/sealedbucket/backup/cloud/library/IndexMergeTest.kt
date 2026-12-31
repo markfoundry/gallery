@@ -50,7 +50,7 @@ class IndexMergeTest {
             val entries = 1 to listOf(a1, a2, other).map { it.toJson() }
             val tomb = 2 to listOf(del(2, at = 12))
             val built = (if (first) lines(tomb, entries) else lines(entries, tomb)).merge()
-            assertEquals(setOf(LibraryKit.id(2)), built.deleted)
+            assertEquals(mapOf(LibraryKit.id(2) to 12L), built.deleted)
             assertEquals("the older copy is the row now, the deleted write is neither a row nor a copy", listOf(0, 0), listOf(a1, other).map { built.rows.olderCount(built.rows.indexOf(it.id)) })
             assertEquals(-1, built.rows.indexOf(a2.id))
             assertEquals(setOf(a1.id, other.id), built.rows.everyWhere().map { it.id }.toSet())
@@ -66,7 +66,7 @@ class IndexMergeTest {
         // Equal to the entry's `at`: live. Later than the full entry and earlier than the rebuilt one: live, with the full entry shown.
         assertEquals(1, lines(1 to listOf(full.toJson(), del(1, at = 10))).merge().rows.size)
         val kept = lines(1 to listOf(full.toJson(), rebuilt.toJson(), del(1, at = 15))).merge()
-        assertEquals(emptySet<String>(), kept.deleted)
+        assertEquals(emptySet<String>(), kept.deleted.keys)
         assertEquals(1, kept.rows.size)
         // One past the latest of every entry: deleted.
         assertEquals(0, lines(1 to listOf(full.toJson(), rebuilt.toJson(), del(1, at = 21))).merge().rows.size)
@@ -82,7 +82,7 @@ class IndexMergeTest {
         assertEquals(2, damaged.stats.newer)
         val replaced = lines(1 to listOf(a.toJson()), 2 to listOf(del(1, at = 50)), 3 to listOf(e(2).toJson()), replaces = mapOf(3 to listOf(2))).merge()
         assertEquals("the tombstone's segment is not read", 2, replaced.rows.size)
-        assertEquals(emptySet<String>(), replaced.deleted)
+        assertEquals(emptySet<String>(), replaced.deleted.keys)
     }
 
     @Test

@@ -11,7 +11,7 @@ designed from facts. It is not that design.
   override is listed where it is the package's). A constructor row is one a host can call; a property row of a class with a
   constructor list is one of its `val`/`var` parameters, and a property row shows its type only. A string in a signature reads `"..."`.
 
-1327 declarations a host may call (1300 in `kotlin/core`, 27 in `kotlin/transport-jdk`); 456 held back.
+1346 declarations a host may call (1319 in `kotlin/core`, 27 in `kotlin/transport-jdk`); 467 held back.
 
 ## What a host may call
 
@@ -65,6 +65,7 @@ designed from facts. It is not that design.
 | `kotlin/core/com/markfoundry/sealedbucket/backup/BackupEngine.kt` | `BackupResult.damaged` | val | `Int` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/BackupEngine.kt` | `BackupResult.duplicates` | val | `Int` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/BackupEngine.kt` | `BackupResult.duplicateBytes` | val | `Long` |
+| `kotlin/core/com/markfoundry/sealedbucket/backup/BackupEngine.kt` | `BackupResult.removed` | val | `Int` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/BackupEngine.kt` | `BackupEngine` | class | `class BackupEngine(...)` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/BackupEngine.kt` | `BackupEngine()` | constructor | `BackupEngine(private val target: BackupTarget, private val ledger: BackupLedger, private val reader: SourceReader, private val arrangement: BackupArrangement...` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/BackupEngine.kt` | `BackupEngine.run` | fun | `fun run(sources: List<BackupSource>, control: BackupControl = BackupControl()): BackupResult` |
@@ -168,7 +169,12 @@ designed from facts. It is not that design.
 | `kotlin/core/com/markfoundry/sealedbucket/backup/BackupTarget.kt` | `KeyedTarget.uploadMemoryBudget` | val | `Long` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/BackupTarget.kt` | `KeyedTarget.readContents` | fun | `fun readContents(): Boolean` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/BackupTarget.kt` | `KeyedTarget.holderOf` | fun | `fun holderOf(source: BackupSource, sha256: String): String?` |
+| `kotlin/core/com/markfoundry/sealedbucket/backup/BackupTarget.kt` | `KeyedTarget.deletions` | fun | `fun deletions(asked: Set<String>): Deletions?` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/BackupTarget.kt` | `KeyedTarget.halt` | fun | `fun halt(on: Boolean)` |
+| `kotlin/core/com/markfoundry/sealedbucket/backup/BackupTarget.kt` | `Deletions` | class | `class Deletions(...)` |
+| `kotlin/core/com/markfoundry/sealedbucket/backup/BackupTarget.kt` | `Deletions()` | constructor | `Deletions(val removedAt: Map<String, Long>, val liveAt: Map<String, Long> = emptyMap())` |
+| `kotlin/core/com/markfoundry/sealedbucket/backup/BackupTarget.kt` | `Deletions.removedAt` | val | `Map<String` |
+| `kotlin/core/com/markfoundry/sealedbucket/backup/BackupTarget.kt` | `Deletions.liveAt` | val | `Map<String` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/BackupTarget.kt` | `SourceReader` | fun interface | `interface SourceReader` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/BackupTarget.kt` | `SourceReader.open` | fun | `fun open(source: BackupSource): InputStream?` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/BackupTarget.kt` | `SourceReader.stat` | fun | `fun stat(source: BackupSource): FileStat?` |
@@ -190,6 +196,10 @@ designed from facts. It is not that design.
 | `kotlin/core/com/markfoundry/sealedbucket/backup/BackupTarget.kt` | `BackupLedger.hasRoom` | fun | `fun hasRoom(): Boolean` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/BackupTarget.kt` | `BackupLedger.clear` | fun | `fun clear(target: String)` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/BackupTarget.kt` | `BackupLedger.forget` | fun | `fun forget(target: String, key: String)` |
+| `kotlin/core/com/markfoundry/sealedbucket/backup/BackupTarget.kt` | `BackupLedger.removed` | fun | `fun removed(target: String): Map<String, BackupRemoved>` |
+| `kotlin/core/com/markfoundry/sealedbucket/backup/BackupTarget.kt` | `BackupLedger.markRemoved` | fun | `fun markRemoved(target: String, dest: String, atMs: Long): Int` |
+| `kotlin/core/com/markfoundry/sealedbucket/backup/BackupTarget.kt` | `BackupLedger.recordRemoved` | fun | `fun recordRemoved(target: String, removed: BackupRemoved)` |
+| `kotlin/core/com/markfoundry/sealedbucket/backup/BackupTarget.kt` | `BackupLedger.unremove` | fun | `fun unremove(target: String, dest: String): Int` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/BackupTarget.kt` | `BackupTargetIds` | object | `object BackupTargetIds` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/BackupTarget.kt` | `BackupTargetIds.saf` | fun | `fun saf(tree: String): String` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/BackupTarget.kt` | `BackupTargetIds.cloud` | fun | `fun cloud(host: String, bucket: String, prefix: String): String` |
@@ -1134,6 +1144,14 @@ designed from facts. It is not that design.
 | `kotlin/core/com/markfoundry/sealedbucket/domain/BackupPlan.kt` | `BackupRecord.atMs` | val | `Long` |
 | `kotlin/core/com/markfoundry/sealedbucket/domain/BackupPlan.kt` | `BackupRecord.sha256` | val | `String?` |
 | `kotlin/core/com/markfoundry/sealedbucket/domain/BackupPlan.kt` | `BackupRecord.copyTag` | val | `String?` |
+| `kotlin/core/com/markfoundry/sealedbucket/domain/BackupPlan.kt` | `BackupRemoved` | data class | `class BackupRemoved(...)` |
+| `kotlin/core/com/markfoundry/sealedbucket/domain/BackupPlan.kt` | `BackupRemoved()` | constructor | `BackupRemoved(val key: String, val sizeBytes: Long, val modifiedMs: Long, val destPath: String, val atMs: Long, val again: Boolean = false)` |
+| `kotlin/core/com/markfoundry/sealedbucket/domain/BackupPlan.kt` | `BackupRemoved.key` | val | `String` |
+| `kotlin/core/com/markfoundry/sealedbucket/domain/BackupPlan.kt` | `BackupRemoved.sizeBytes` | val | `Long` |
+| `kotlin/core/com/markfoundry/sealedbucket/domain/BackupPlan.kt` | `BackupRemoved.modifiedMs` | val | `Long` |
+| `kotlin/core/com/markfoundry/sealedbucket/domain/BackupPlan.kt` | `BackupRemoved.destPath` | val | `String` |
+| `kotlin/core/com/markfoundry/sealedbucket/domain/BackupPlan.kt` | `BackupRemoved.atMs` | val | `Long` |
+| `kotlin/core/com/markfoundry/sealedbucket/domain/BackupPlan.kt` | `BackupRemoved.again` | val | `Boolean` |
 | `kotlin/core/com/markfoundry/sealedbucket/domain/BackupPlan.kt` | `BackupSkip` | data class | `class BackupSkip(...)` |
 | `kotlin/core/com/markfoundry/sealedbucket/domain/BackupPlan.kt` | `BackupSkip()` | constructor | `BackupSkip(val key: String, val sizeBytes: Long, val modifiedMs: Long, val reason: String, val atMs: Long)` |
 | `kotlin/core/com/markfoundry/sealedbucket/domain/BackupPlan.kt` | `BackupSkip.key` | val | `String` |
@@ -1150,11 +1168,12 @@ designed from facts. It is not that design.
 | `kotlin/core/com/markfoundry/sealedbucket/domain/BackupPlan.kt` | `BackupRun.failed` | val | `Int` |
 | `kotlin/core/com/markfoundry/sealedbucket/domain/BackupPlan.kt` | `BackupRun.complete` | val | `Boolean` |
 | `kotlin/core/com/markfoundry/sealedbucket/domain/BackupPlan.kt` | `BackupPlan` | data class | `class BackupPlan(...)` |
-| `kotlin/core/com/markfoundry/sealedbucket/domain/BackupPlan.kt` | `BackupPlan()` | constructor | `BackupPlan(val pending: List<BackupSource>, val done: Int, val skipped: Int = 0, val missing: Int = 0)` |
+| `kotlin/core/com/markfoundry/sealedbucket/domain/BackupPlan.kt` | `BackupPlan()` | constructor | `BackupPlan(val pending: List<BackupSource>, val done: Int, val skipped: Int = 0, val missing: Int = 0, val removed: Int = 0)` |
 | `kotlin/core/com/markfoundry/sealedbucket/domain/BackupPlan.kt` | `BackupPlan.pending` | val | `List<BackupSource>` |
 | `kotlin/core/com/markfoundry/sealedbucket/domain/BackupPlan.kt` | `BackupPlan.done` | val | `Int` |
 | `kotlin/core/com/markfoundry/sealedbucket/domain/BackupPlan.kt` | `BackupPlan.skipped` | val | `Int` |
 | `kotlin/core/com/markfoundry/sealedbucket/domain/BackupPlan.kt` | `BackupPlan.missing` | val | `Int` |
+| `kotlin/core/com/markfoundry/sealedbucket/domain/BackupPlan.kt` | `BackupPlan.removed` | val | `Int` |
 | `kotlin/core/com/markfoundry/sealedbucket/domain/BackupPlan.kt` | `BackupPlan.pendingBytes` | val | `Long` |
 | `kotlin/core/com/markfoundry/sealedbucket/domain/BackupPlan.kt` | `BackupPlanner` | object | `object BackupPlanner` |
 | `kotlin/core/com/markfoundry/sealedbucket/domain/BackupPlan.kt` | `BackupPlanner.plan` | fun | `fun plan(sources: List<BackupSource>, ledger: Map<String, BackupRecord>, skipped: Map<String, BackupSkip> = emptyMap(), isOnDrive: (BackupRecord) -> Boolean ...` |
@@ -1441,12 +1460,15 @@ designed from facts. It is not that design.
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/CloudIndex.kt` | `IndexRead.newer` | val | `Int` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/CloudIndex.kt` | `IndexRead.damagedTombstones` | val | `Int` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/CloudIndex.kt` | `IndexRead.raisesMarker` | val | `Boolean` |
+| `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/CloudIndex.kt` | `IndexRead.names` | val | `Set<String>` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/CloudIndex.kt` | `CloudIndex` | class | `class CloudIndex(...)` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/CloudIndex.kt` | `CloudIndex()` | constructor | `CloudIndex(private val s3: S3Client, private val keys: CloudKeys, private val journal: File?, private val state: CloudState = CloudState(null), private val r...` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/CloudIndex.kt` | `CloudIndex.pendingCount` | fun | `fun pendingCount(): Int` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/CloudIndex.kt` | `CloudIndex.add` | fun | `fun add(entry: CloudEntry)` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/CloudIndex.kt` | `CloudIndex.flush` | fun | `fun flush()` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/CloudIndex.kt` | `CloudIndex.read` | fun | `fun read(): IndexRead` |
+| `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/CloudIndex.kt` | `CloudIndex.newTombstones` | fun | `fun newTombstones(seen: MutableSet<String>): Set<String>` |
+| `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/CloudIndex.kt` | `CloudIndex.drop` | fun | `fun drop(ids: Set<String>): Int` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/CloudIndex.kt` | `CloudIndex.readAll` | fun | `fun readAll(): List<CloudEntry>` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/CloudIndex.kt` | `CloudIndex.seed` | fun | `fun seed(ids: Collection<String>)` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/CloudIndex.kt` | `CloudIndex.ensureIndexed` | fun | `fun ensureIndexed(entry: CloudEntry)` |
@@ -1467,8 +1489,14 @@ designed from facts. It is not that design.
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/ContentIds.kt` | `ContentIds.Builder.addUnhashed` | fun | `fun addUnhashed(id: String, size: Long)` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/ContentIds.kt` | `ContentIds.Builder.add` | fun | `fun add(sha256: String, id: String, size: Long)` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/ContentIds.kt` | `ContentIds.Builder.build` | fun | `fun build(): ContentIds` |
+| `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/ContentSource.kt` | `DeletedRead` | class | `class DeletedRead(...)` |
+| `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/ContentSource.kt` | `DeletedRead()` | constructor | `DeletedRead(val deleted: Map<String, Long>, val liveAt: Map<String, Long>, val segments: Set<String>)` |
+| `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/ContentSource.kt` | `DeletedRead.deleted` | val | `Map<String` |
+| `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/ContentSource.kt` | `DeletedRead.liveAt` | val | `Map<String` |
+| `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/ContentSource.kt` | `DeletedRead.segments` | val | `Set<String>` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/ContentSource.kt` | `ContentSource` | interface | `interface ContentSource : AutoCloseable` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/ContentSource.kt` | `ContentSource.read` | fun | `fun read(): ContentIds?` |
+| `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/ContentSource.kt` | `ContentSource.deleted` | fun | `fun deleted(asked: Set<String>): DeletedRead?` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/IndexView.kt` | `Tombstone` | data class | `class Tombstone(...)` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/IndexView.kt` | `Tombstone()` | constructor | `Tombstone(val id: String, val atMs: Long, val purgeAfterMs: Long)` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/IndexView.kt` | `Tombstone.id` | val | `String` |
@@ -1655,6 +1683,8 @@ designed from facts. It is not that design.
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/library/LibraryIndex.kt` | `LibraryIndex.entryOrThrow` | fun | `fun entryOrThrow(id: String): CloudEntry?` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/library/LibraryIndex.kt` | `LibraryIndex.olderCopies` | fun | `fun olderCopies(id: String): List<CloudEntry>` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/library/LibraryIndex.kt` | `LibraryIndex.contents` | fun | `fun contents(): ContentIds?` |
+| `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/library/LibraryIndex.kt` | `LibraryIndex.deleted` | fun | `fun deleted(): Map<String, Long>?` |
+| `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/library/LibraryIndex.kt` | `LibraryIndex.segmentNames` | fun | `fun segmentNames(): Set<String>?` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/library/LibraryIndex.kt` | `LibraryIndex.clear` | fun | `fun clear()` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/library/LibraryIndex.kt` | `LibraryIndex.LANES` | const val | `(inferred)` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/library/LibraryIndex.kt` | `LibraryIndex.MAX_HEADS` | const val | `(inferred)` |

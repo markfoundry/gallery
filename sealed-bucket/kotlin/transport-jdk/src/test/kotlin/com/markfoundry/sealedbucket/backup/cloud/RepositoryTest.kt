@@ -151,7 +151,7 @@ class RepositoryTest {
             assertEquals(row.name, row.run, why(made))
             if (made is Repository.Target.Ready) made.target.release()
             if (row.saved == null) assertTrue(loads.isEmpty()) else assertWiped(row.name)
-            assertEquals("${row.name}: a door is asked for only once nothing saved is in the way", if (row.check == null) 1 else 0, opened.size)
+            assertEquals("${row.name}: doors are asked for (the run's and the list's) only once nothing saved is in the way", if (row.check != null) 0 else if (row.reachable) 2 else 1, opened.size)
         }
     }
 
@@ -209,7 +209,7 @@ class RepositoryTest {
     }
 
     @Test
-    fun skipDuplicatesOnReadsTheListOverADoorOfItsOwnAndOffReadsNoList() {
+    fun skipDuplicatesOnLooksForCopiesInTheListReadOverADoorOfItsOwnAndOffLooksForNone() {
         save()
         val a = phone.add(1, size = 2500)
         val first = ready(repository().backupTarget(parts) { false })
@@ -224,10 +224,10 @@ class RepositoryTest {
         on.release()
         opened.clear()
         val off = ready(repository().backupTarget(parts, BackupOptions(skipDuplicates = false)) { false })
-        assertEquals("no list, so no client for it", 1, opened.size)
+        assertEquals("off: the list is still read for what was deleted from the backup, over its own door", 2, opened.size)
         assertEquals("off: every file is uploaded", 0, engine(off).run(listOf(twin(3, a))).duplicates)
         off.release()
-        assertEquals(1, opened.size)
+        assertEquals(2, opened.size)
     }
 
     @Test
@@ -236,8 +236,9 @@ class RepositoryTest {
         val repository = repository()
         val one = ready(repository.backupTarget(parts, BackupOptions(skipDuplicates = false)) { false })
         val two = ready(repository.backupTarget(parts, BackupOptions(skipDuplicates = false)) { false })
-        assertEquals(2, opened.size)
-        assertNotSame(opened[0], opened[1])
+        // Each run has its own client and its own session for the list (read for what was deleted, whatever the switch says).
+        assertEquals(4, opened.size)
+        assertNotSame(opened[0], opened[2])
         checkNotNull(opened[0]).cancel()
         assertEquals(BackupEnd.Complete, engine(two).run(listOf(phone.add(1))).end)
         assertNotEquals("the cancelled one is done with", BackupEnd.Complete, engine(one).run(listOf(phone.add(2))).end)
@@ -258,7 +259,7 @@ class RepositoryTest {
         val run = made(Link.UNMETERED)
         engine(run).run(listOf(phone.add(1)))
         run.release()
-        // On mobile data the list is not read for a run.
+        // On mobile data the list is not read for copies (it is, for what was deleted from the backup).
         val later = made(Link.METERED)
         engine(later).run(listOf(phone.add(2)))
         later.release()
@@ -292,6 +293,7 @@ class RepositoryTest {
             target.release()
             return log.lines.mapNotNull { Regex("""retry 1 of (\d+),""").find(it)?.groupValues?.get(1) }.toSet()
         }
+        // A first run's own check of the index says what was deleted, so the list's session sends nothing.
         assertEquals("the run's client alone", setOf("5"), triesSaid(BackupOptions(skipDuplicates = false), 1))
         assertEquals("and the list's", setOf("5", "2"), triesSaid(BackupOptions(), 2))
     }

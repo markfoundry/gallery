@@ -543,7 +543,7 @@ class DuplicatesTest {
     // ------------------------------------------------------------------------------------------------------------- as before
 
     @Test
-    fun aListThatCannotBeReadNowUploadsEveryFileAsBeforeAndHashesNone() {
+    fun aListThatCannotBeReadThroughItsSavedCopiesHashesNoFileAndOneThatCannotBeFetchedAtAllSendsNone() {
         for (how in listOf("offline", "segments fail")) {
             CloudRig(tmp.newFolder()).use { rig ->
                 rig.writeRepo()
@@ -558,11 +558,20 @@ class DuplicatesTest {
                 val l = MemoryLedger()
                 val opens = phone.opens.size
                 val r = BackupEngine(rig.target(contents = contents), l, phone, BackupArrangement.BY_DATE, ZoneId.of("UTC")) { clock++ }.run(listOf(b))
-                assertEquals(how, BackupEnd.Complete, r.end)
-                assertEquals(1, r.copied)
                 assertEquals(0, r.duplicates)
-                assertEquals(3, rig.objectKeys().size)
-                assertEquals("read once, for the upload: none hashed", opens + 1, phone.opens.size)
+                if (how == "offline") {
+                    // The library's session has no network; the run's own client reads the list for what was deleted, and uploads as before.
+                    assertEquals(how, BackupEnd.Complete, r.end)
+                    assertEquals(1, r.copied)
+                    assertEquals(3, rig.objectKeys().size)
+                    assertEquals("read once, for the upload: none hashed", opens + 1, phone.opens.size)
+                } else {
+                    // No part of the list can be downloaded: a file deleted on another device could be sent again, so nothing is (spec/CLOUD_DELETE.md 5.3).
+                    assertEquals(how, BackupEnd.Cloud(CloudWhy.NO_CONNECTION), r.end)
+                    assertEquals(0, r.copied)
+                    assertEquals(2, rig.objectKeys().size)
+                    assertEquals("not opened at all", opens, phone.opens.size)
+                }
             }
         }
     }
@@ -587,7 +596,7 @@ class DuplicatesTest {
     }
 
     @Test
-    fun withTheSwitchOffNothingIsReadOrHashedAndEveryFileIsUploaded() {
+    fun withTheSwitchOffNothingIsHashedAndEveryFileIsUploaded() {
         val a = phone.add(1, size = 1300)
         engine(rig.target(contents = null)).run(listOf(a))
         val b = twin(2, a)
@@ -596,7 +605,8 @@ class DuplicatesTest {
         assertEquals(0, r.duplicates)
         assertEquals(2, rig.objectKeys().size)
         assertEquals("each file read once, for its upload", listOf(1L, 2L), phone.opens)
-        assertTrue("the list is not read for it", rig.server.requests("GET").none { it.key.startsWith("x/") && !it.has("list-type") })
+        // The list is read all the same, for what was deleted from the backup: never to look for copies.
+        assertTrue(rig.server.requests("GET").any { it.key.startsWith("x/") && !it.has("list-type") })
     }
 
     @Test

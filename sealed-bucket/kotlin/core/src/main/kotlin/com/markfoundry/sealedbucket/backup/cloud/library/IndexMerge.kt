@@ -48,8 +48,11 @@ internal object IndexMerge {
         val stats: IndexStats,
         /** Entries (any copy) whose id the last backup check found missing in the bucket. */
         val lost: Int,
-        /** The ids deleted from the backup: a tombstone later than every entry of the id. None of them is a row, and an object of one is not "unnamed". */
-        val deleted: Set<String> = emptySet(),
+        /**
+         * The ids deleted from the backup (a tombstone later than every entry of the id), each with that tombstone's time. None of them is a row, and
+         * an object of one is not "unnamed".
+         */
+        val deleted: Map<String, Long> = emptyMap(),
     )
 
     /**
@@ -114,8 +117,8 @@ internal object IndexMerge {
         // of every entry of the id, rebuilt ones included. Only a tombstone strictly later deletes; a tie goes to the entry.
         val winners = HashMap<String, Long>()
         for (si in kept) for (t in tombstonesOf[si].orEmpty()) winners.merge(t.id, t.atMs, ::maxOf)
-        val deleted = winners.filterTo(HashMap()) { (id, at) -> acc.latest(id).let { g -> g == null || at > g } }.keys
-        if (deleted.isNotEmpty()) acc = again(deleted)
+        val deleted = winners.filterTo(HashMap()) { (id, at) -> acc.latest(id).let { g -> g == null || at > g } }
+        if (deleted.isNotEmpty()) acc = again(deleted.keys)
         // An entry made from an object's own record is no index line: it never brings back an id a tombstone decides.
         for (e in extra) if (e.id !in deleted) acc.fold(e, names.size)
         val numbers = HashSet<Int>(seqs).also { it += replaced }
@@ -321,7 +324,7 @@ internal object IndexMerge {
             return PackedRows.compare(ids, a * ID, ids, b * ID)
         }
 
-        fun finish(names: List<String>, stats: IndexStats, lostIds: Set<String>, privateFolder: (String) -> Boolean, privateMarks: (() -> Set<String>)?, deleted: Set<String>): Built {
+        fun finish(names: List<String>, stats: IndexStats, lostIds: Set<String>, privateFolder: (String) -> Boolean, privateMarks: (() -> Set<String>)?, deleted: Map<String, Long>): Built {
             // One copy of each file (the same folder, name, size and bytes) is a row, the others are its older copies.
             val leaderOf = leaders()
             val leaders = (0 until n).filter { leaderOf[it] == it }.sortedWith { a, b -> before(a, b) }

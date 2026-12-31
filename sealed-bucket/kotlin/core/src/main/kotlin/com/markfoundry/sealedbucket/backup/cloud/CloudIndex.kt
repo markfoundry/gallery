@@ -40,6 +40,8 @@ class IndexRead(
     val damagedTombstones: Int = 0,
     /** A line whose `v` is an integer of 2 or more was read. */
     val raisesMarker: Boolean = false,
+    /** The names (32 hex characters) of the segments listed, so a later look reads only the new ones ([CloudIndex.newTombstones]). */
+    val names: Set<String> = emptySet(),
 )
 
 /**
@@ -248,7 +250,44 @@ class CloudIndex(
         return IndexRead(
             view.live, listed.size, unreadable, gaps, max, duplicateSeqs = seqs.size - seqs.toSet().size, strays = strays, badLines = view.badLines,
             deleted = view.deleted, newer = view.newer, damagedTombstones = view.damagedTombstones, raisesMarker = view.raisesMarker,
+            names = listed.mapNotNullTo(HashSet()) { o -> o.key.removePrefix("x/").takeIf { segmentId(it) != null } },
         )
+    }
+
+    /**
+     * The ids that have a tombstone in a segment the bucket lists now and [seen] does not name (spec/CLOUD_DELETE.md section 5.3: read again before
+     * each segment a run uploads). Every name listed is added to [seen]; a new segment that cannot be read now is not, so it is looked at again.
+     */
+    fun newTombstones(seen: MutableSet<String>): Set<String> {
+        val out = HashSet<String>()
+        val master = keys.master()
+        try {
+            for (o in s3.listAll("x/")) {
+                val name = o.key.removePrefix("x/")
+                val id = segmentId(name) ?: continue
+                if (name in seen) continue
+                val bytes = s3.get(o.key) ?: continue
+                val seg = try {
+                    IndexView.parseSegment(CloudSeal.open(master, CloudFormat.KIND_INDEX, id, bytes))
+                } catch (_: CloudCryptoException) {
+                    null
+                }
+                seg?.tombstones?.mapTo(out) { it.id }
+                seen += name
+            }
+        } finally {
+            master.fill(0)
+        }
+        return out
+    }
+
+    /** Takes the entries of [ids] out of the journal before they are stored: an id deleted on another device since this run read the list. Returns how many went. */
+    @Synchronized
+    fun drop(ids: Set<String>): Int {
+        load()
+        val before = pending.size
+        if (pending.removeAll { it.id in ids }) rewrite()
+        return before - pending.size
     }
 
     /** The merged entries of the bucket's index (a reader's view); see [read] for what it could not read. */

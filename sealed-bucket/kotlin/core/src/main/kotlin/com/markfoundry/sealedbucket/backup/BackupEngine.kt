@@ -3,8 +3,10 @@ package com.markfoundry.sealedbucket.backup
 import com.markfoundry.sealedbucket.backup.cloud.CloudFailure
 import com.markfoundry.sealedbucket.domain.BackupArrangement
 import com.markfoundry.sealedbucket.domain.BackupLayout
+import com.markfoundry.sealedbucket.domain.BackupPlan
 import com.markfoundry.sealedbucket.domain.BackupPlanner
 import com.markfoundry.sealedbucket.domain.BackupRecord
+import com.markfoundry.sealedbucket.domain.BackupRemoved
 import com.markfoundry.sealedbucket.domain.BackupRun
 import com.markfoundry.sealedbucket.domain.BackupSkip
 import com.markfoundry.sealedbucket.domain.BackupSource
@@ -110,6 +112,8 @@ data class BackupResult(
     /** Files a bucket held the bytes of already, recorded as held by that object and not uploaded (spec/DEDUP.md), and their size. */
     val duplicates: Int = 0,
     val duplicateBytes: Long = 0,
+    /** Files left out because their copy was deleted from the backup on purpose (spec/CLOUD_DELETE.md section 5.4). */
+    val removed: Int = 0,
 )
 
 /**
@@ -168,6 +172,7 @@ class BackupEngine(
         var jobs: List<Job> = emptyList()
         // A file this size or more failed for its size: the same goes for every bigger one, so none is copied to find out.
         var tooBigFrom = Long.MAX_VALUE
+        var leftOut = 0
 
         fun result(end: BackupEnd): BackupResult {
             val remaining = (jobs.size - t.copied - t.already - t.failed - t.skipped - t.duplicates).coerceAtLeast(0)
@@ -178,20 +183,23 @@ class BackupEngine(
                     // The run's own ending is what counts; the line "Last backup" waits for room.
                 }
             }
-            return BackupResult(end, t.copied, t.already, t.failed, t.bytes, remaining, t.skipped, keyed?.lostCount() ?: 0, keyed?.damagedCount() ?: 0, t.duplicates, t.duplicateBytes)
+            return BackupResult(end, t.copied, t.already, t.failed, t.bytes, remaining, t.skipped, keyed?.lostCount() ?: 0, keyed?.damagedCount() ?: 0, t.duplicates, t.duplicateBytes, leftOut)
         }
 
         try {
             if (control.hold()) return result(BackupEnd.Held)
             if (control.stop()) return result(BackupEnd.Stopped)
             if (!ledger.hasRoom()) return result(BackupEnd.PhoneFull)
-            val records = ledger.records(target.id)
+            var records = ledger.records(target.id)
+            // Without a second look at the destination: what the ledger and the target already know decides.
+            fun plan(): BackupPlan = BackupPlanner.plan(
+                sources, records, ledger.skipped(target.id), if (keyed != null) keyed::isThere else DrivePresence(target)::isThere, ledger.removed(target.id),
+            ).also { leftOut = it.removed }
             // A bucket is believed, not listed (a request per file to look for the copy would cost more than the copy), except for what
             // it found missing when it checked its own index against its objects, a few days apart.
             fun planJobs(): List<Job> {
                 keyed?.prepare(records.size)
-                val isThere: (BackupRecord) -> Boolean = if (keyed != null) keyed::isThere else DrivePresence(target)::isThere
-                val plan = BackupPlanner.plan(sources, records, ledger.skipped(target.id), isThere)
+                val plan = plan()
                 return if (keyed != null) plan.pending.map { Job(it, Dir(emptyList()), it.name, check = false) } else resolve(plan.pending, records)
             }
             jobs = planJobs()
@@ -206,6 +214,13 @@ class BackupEngine(
                 if (keyed?.needsReplan() == true) {
                     jobs = planJobs()
                     toCopy = jobs.filterNot { it.check }
+                }
+                // A bucket's list is read before anything is sent: what was deleted from the backup, here or on another device, is settled in the
+                // ledger and left out of this run (spec/CLOUD_DELETE.md sections 3.6, 5.3 and 5.4).
+                if (keyed != null && toCopy.isNotEmpty() && settleDeletions(keyed, records, toCopy.map { it.source })) {
+                    records = ledger.records(target.id)
+                    jobs = plan().pending.map { Job(it, Dir(emptyList()), it.name, check = false) }
+                    toCopy = jobs
                 }
                 keyed?.planned(toCopy.size, records.size)
             }
@@ -324,6 +339,37 @@ class BackupEngine(
             // However the run ended, a target that holds something back (a bucket's index) puts it down.
             keyed?.finishRun()
         }
+    }
+
+    /**
+     * Sets the ledger beside what [keyed]'s list says was deleted from the backup; true when a row changed, so the plan is made again.
+     * - A copied row whose object is deleted moves to the removed rows, with every file recorded as held by that object.
+     * - A removed row whose object is live again with an entry later than the row's tombstone (put back on another device) is a copied row again.
+     * - A file about to be sent whose own object is deleted (no row: a lost ledger, a new phone with the same file) gets a removed row instead of an
+     *   upload. An edited or moved file has another id, so it is not one of these and is sent.
+     */
+    private fun settleDeletions(keyed: KeyedTarget, records: Map<String, BackupRecord>, pending: List<BackupSource>): Boolean {
+        val removed = ledger.removed(target.id)
+        val d = keyed.deletions(removed.values.mapTo(HashSet()) { it.destPath }) ?: return false
+        var changed = false
+        for (place in records.values.mapTo(LinkedHashSet()) { it.destPath }) {
+            val at = d.removedAt[place] ?: continue
+            if (ledger.markRemoved(target.id, place, at) > 0) changed = true
+        }
+        for (row in removed.values.distinctBy { it.destPath }) {
+            val live = d.liveAt[row.destPath] ?: continue
+            if (row.destPath !in d.removedAt && live > row.atMs && ledger.unremove(target.id, row.destPath) > 0) changed = true
+        }
+        for (s in pending) {
+            val place = keyed.pathFor(s)
+            val at = d.removedAt[place] ?: continue
+            val row = removed[s.key]
+            // "Back up again" of exactly this file is the one way past.
+            if (row != null && row.again && row.sizeBytes == s.sizeBytes && row.modifiedMs == s.modifiedMs) continue
+            ledger.recordRemoved(target.id, BackupRemoved(s.key, s.sizeBytes, s.modifiedMs, place, at))
+            changed = true
+        }
+        return changed
     }
 
     /** Where every pending file goes, reading each destination folder once. Names are claimed so two files never get one. */

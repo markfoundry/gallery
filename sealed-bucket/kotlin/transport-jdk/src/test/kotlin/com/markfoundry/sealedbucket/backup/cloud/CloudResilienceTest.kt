@@ -337,16 +337,16 @@ class CloudResilienceTest {
     }
 
     @Test
-    fun theCheckIsMadeEveryFewDaysAndNotEveryRunAndAnOfflineCheckDoesNotEndTheRun() {
+    fun theCheckIsMadeEveryFewDaysAndNotEveryRunAndAnOfflineCheckIsTriedAgain() {
         // Counts the listings of the run's own session: the list that "Skip files already backed up" reads lists `x/` once more (13.14), so it is off.
         fun engine() = engine(rig.target(contents = null))
         val a = phone.add(1, size = 300)
         engine().run(listOf(a))
         fun lists() = rig.server.requests("GET").count { it.has("list-type") }
-        assertEquals("the first run listed the folder at its start, then the objects, the thumbnails and the segments", 4, lists())
+        assertEquals("the first run listed the folder at its start, then the objects, the thumbnails and the segments, and the segments once more before it stored its own", 5, lists())
         val checked = rig.state().reconciledAtMs()
         engine().run(listOf(a))
-        assertEquals("a second run the same day lists nothing", 4, lists())
+        assertEquals("a second run the same day lists nothing", 5, lists())
         // Offline for the listings after the week is over: the run goes on, and the check is tried again next time.
         rig.nowMs += 8 * day
         var offline = true
@@ -354,11 +354,12 @@ class CloudResilienceTest {
         rig.server.inject(times = 1000, fault = Fault.Drop) { offline && it.method == "GET" && it.has("list-type") && it.param("prefix").orEmpty().isNotEmpty() }
         val b = phone.add(2, size = 300)
         val r = engine().run(listOf(a, b))
-        assertEquals(BackupEnd.Complete, r.end)
-        assertEquals(1, r.copied)
+        // The check is skipped, not fatal; the list itself must be read before a file is sent, and it cannot be: nothing is sent this time.
+        assertEquals(BackupEnd.Cloud(CloudWhy.NO_CONNECTION), r.end)
+        assertEquals(0, r.copied)
         assertEquals("not done, so not marked as done", checked, rig.state().reconciledAtMs())
         offline = false
-        engine().run(listOf(a, b))
+        assertEquals(1, engine().run(listOf(a, b)).copied)
         assertEquals(rig.nowMs, rig.state().reconciledAtMs())
     }
 

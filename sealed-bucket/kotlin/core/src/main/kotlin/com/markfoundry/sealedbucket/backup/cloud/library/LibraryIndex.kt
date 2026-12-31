@@ -618,6 +618,12 @@ class LibraryIndex(
         out.build()
     }
 
+    /** The ids the list read last says were deleted from the backup, each with the time of the tombstone that decides it; null before a whole read. */
+    fun deleted(): Map<String, Long>? = listed?.built?.deleted
+
+    /** The names of the segments the list read last was merged from; null before a whole read. */
+    fun segmentNames(): Set<String>? = listed?.names?.toSet()
+
     /** "Clear saved copies": the saved list goes (the bucket is not touched); the next visit reads it again. */
     fun clear() {
         cache.clear()

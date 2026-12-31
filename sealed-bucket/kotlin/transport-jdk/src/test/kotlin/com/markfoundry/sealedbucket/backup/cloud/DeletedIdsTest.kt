@@ -1,6 +1,8 @@
 package com.markfoundry.sealedbucket.backup.cloud
 
+import com.markfoundry.sealedbucket.backup.BackupEnd
 import com.markfoundry.sealedbucket.backup.BackupEngine
+import com.markfoundry.sealedbucket.backup.BackupLedger
 import com.markfoundry.sealedbucket.backup.MemoryLedger
 import com.markfoundry.sealedbucket.backup.MemoryPhone
 import com.markfoundry.sealedbucket.backup.cloud.library.CloudReader
@@ -8,6 +10,8 @@ import com.markfoundry.sealedbucket.backup.cloud.library.LibraryIndex
 import com.markfoundry.sealedbucket.backup.cloud.library.LibraryRows
 import com.markfoundry.sealedbucket.backup.cloud.library.SegmentCache
 import com.markfoundry.sealedbucket.domain.BackupArrangement
+import com.markfoundry.sealedbucket.net.FakeS3Server
+import com.markfoundry.sealedbucket.net.FakeS3Server.Fault
 import java.io.File
 import java.time.ZoneId
 import kotlinx.coroutines.runBlocking
@@ -41,7 +45,26 @@ class DeletedIdsTest {
         rig.close()
     }
 
-    private fun engine(target: BucketBackupTarget = rig.target()) = BackupEngine(target, ledger, phone, BackupArrangement.BY_DATE, ZoneId.of("UTC")) { clock++ }
+    private fun engine(target: BucketBackupTarget = rig.target(), ledger: BackupLedger = this.ledger) = BackupEngine(target, ledger, phone, BackupArrangement.BY_DATE, ZoneId.of("UTC")) { clock++ }
+
+    private fun puts(prefix: String) = rig.server.requests("PUT", prefix).size
+
+    private fun copied(l: BackupLedger = ledger) = l.records(rig.targetId)
+
+    private fun removed(l: BackupLedger = ledger) = l.removed(rig.targetId)
+
+    /** Both ways a run reads the list: through the library's saved copies (a phone's run), and whole from the bucket (no saved list to read through). */
+    private fun bothReads(body: (target: () -> BucketBackupTarget) -> Unit) {
+        body { rig.target() }
+        // The same bucket, emptied, and a phone that kept nothing.
+        rig.server.clearFaults()
+        ledger.clear(rig.targetId)
+        rig.server.objects.keys.removeAll { it.startsWith("x/") || it.startsWith("o/") || it.startsWith("t/") }
+        rig.journal.delete()
+        rig.stateFile.delete()
+        File(rig.dir, "cloud-library").deleteRecursively()
+        body { rig.target(contents = null) }
+    }
 
     /** The cloud library of a phone that kept nothing. */
     private fun library(): LibraryIndex {
@@ -143,5 +166,162 @@ class DeletedIdsTest {
         assertEquals("the twin is an item of its own: its bytes are sent", 1, r.copied)
         assertEquals("o/" + rig.idOf(twin), ledger.records(rig.targetId).getValue(twin.key).destPath)
         assertTrue(rig.objectKeys().contains("o/" + rig.idOf(twin)))
+    }
+
+    // ------------------------------------------------------------------------------------------------ the run and the ledger
+
+    @Test
+    fun aPhoneWithNoRowsUploadsNoneOfTheDeletedFilesAndKeepsThemAsRemoved() = bothReads { target ->
+        val a = phone.add(1, size = 400)
+        val b = phone.add(2, size = 400)
+        engine(target()).run(listOf(a, b))
+        rig.putSegment(rig.tombstone(rig.idOf(a), later, later + 30 * day))
+        // A new phone with the same two files and one more: no ledger. One of them was deleted from the backup on another device.
+        val fresh = MemoryLedger()
+        val c = phone.add(3, size = 400)
+        val before = puts("o/")
+        val r = engine(target(), fresh).run(listOf(a, b, c))
+        assertEquals("only the new file is sent", before + 1, puts("o/"))
+        assertEquals(listOf(1, 1, 1), listOf(r.copied, r.alreadyThere, r.removed))
+        assertEquals(setOf(b.key, c.key), copied(fresh).keys)
+        val row = removed(fresh).getValue(a.key)
+        assertEquals(listOf("o/" + rig.idOf(a), later), listOf(row.destPath, row.atMs))
+        assertEquals("no entry of it was written again", listOf(rig.idOf(a)), rig.index().read().deleted.map { it.tombstone.id })
+        // The next run does not ask again: the row alone leaves it out.
+        val again = engine(target(), fresh).run(listOf(a, b, c))
+        assertEquals(listOf(0, 1), listOf(again.copied, again.removed))
+    }
+
+    @Test
+    fun anotherDevicesDeleteMovesTheRowAndEveryFileHeldByThatObjectAndNothingOfThemIsSentAgain() {
+        val a = phone.add(1, size = 400)
+        val twin = phone.add(2, name = "copy.jpg", path = "Download/", size = 400).also { phone.put(2, phone.content(a.mediaId)) }
+        engine().run(listOf(a))
+        engine().run(listOf(a, twin))
+        assertEquals("the twin is recorded as held by the first file's object", "o/" + rig.idOf(a), copied().getValue(twin.key).destPath)
+        rig.putSegment(rig.tombstone(rig.idOf(a), later, later))
+        // Erased by that device's purge as well.
+        rig.server.objects.remove("o/" + rig.idOf(a))
+        rig.server.objects.remove("t/" + rig.idOf(a))
+        val c = phone.add(3, size = 400)
+        val before = puts("o/")
+        val r = engine().run(listOf(a, twin, c))
+        assertEquals(before + 1, puts("o/"))
+        assertEquals(listOf(1, 2, 0), listOf(r.copied, r.removed, r.lost))
+        assertEquals(setOf(c.key), copied().keys)
+        assertEquals(setOf(a.key, twin.key), removed().keys)
+        // A week later the check finds the object gone: still no loss, still nothing sent, no row back.
+        rig.nowMs += 8 * day
+        val week = engine().run(listOf(a, twin, c))
+        assertEquals(listOf(0, 2, 0), listOf(week.copied, week.removed, week.lost))
+        assertEquals(before + 1, puts("o/"))
+    }
+
+    @Test
+    fun aRowIsSettledOnlyByARunThatHasSomethingToSend() {
+        val a = phone.add(1, size = 400)
+        engine().run(listOf(a))
+        rig.putSegment(rig.tombstone(rig.idOf(a), later, later + 30 * day))
+        rig.server.requests.clear()
+        engine().run(listOf(a))
+        assertEquals("nothing to send: the list is not read, the row stays", setOf(a.key), copied().keys)
+        assertEquals(emptyList<String>(), rig.server.requests.map { it.key })
+    }
+
+    @Test
+    fun anEditedFileIsANewItemAndIsBackedUp() {
+        val a = phone.add(1, size = 400)
+        engine().run(listOf(a))
+        rig.putSegment(rig.tombstone(rig.idOf(a), later, later + 30 * day))
+        val other = phone.add(2, size = 400)
+        engine().run(listOf(a, other))
+        assertEquals(setOf(a.key), removed().keys)
+        // The same path, other bytes and another time: another id.
+        val edited = phone.add(1, size = 450, modifiedMs = a.modifiedMs + 5_000)
+        val r = engine().run(listOf(edited, other))
+        assertEquals(listOf(1, 0), listOf(r.copied, r.removed))
+        assertEquals("o/" + rig.idOf(edited), copied().getValue(a.key).destPath)
+        assertEquals("the row of the deleted copy goes with the new one", emptySet<String>(), removed().keys)
+    }
+
+    @Test
+    fun aPutBackOnAnotherDeviceBringsTheRowBackToTheCopiedFiles() = bothReads { target ->
+        val a = phone.add(1, size = 400)
+        engine(target()).run(listOf(a))
+        val entry = rig.index().read().entries.single()
+        rig.putSegment(rig.tombstone(rig.idOf(a), later, later + 30 * day))
+        val b = phone.add(2, size = 400)
+        engine(target()).run(listOf(a, b))
+        assertEquals(setOf(a.key), removed().keys)
+        // An entry no later than the tombstone puts nothing back; one later does (the put back's rule, section 3.7).
+        rig.putSegment(entry.copy(atMs = later).toJson())
+        val c = phone.add(3, size = 400)
+        engine(target()).run(listOf(a, b, c))
+        assertEquals("a tie goes to the entry in the view, but the row needs an entry later than its tombstone", setOf(a.key), removed().keys)
+        rig.putSegment(entry.copy(atMs = later + 1).toJson())
+        val d = phone.add(4, size = 400)
+        val before = puts("o/")
+        val r = engine(target()).run(listOf(a, b, c, d))
+        assertEquals(emptySet<String>(), removed().keys)
+        assertEquals("o/" + rig.idOf(a), copied().getValue(a.key).destPath)
+        assertEquals("and it is not sent again", listOf(before + 1, 0), listOf(puts("o/"), r.removed))
+    }
+
+    @Test
+    fun aListThatCannotBeFetchedSendsNothingAndADamagedOneDoesNotStopTheRun() = bothReads { target ->
+        val a = phone.add(1, size = 400)
+        engine(target()).run(listOf(a))
+        val b = phone.add(2, size = 400)
+        // One part of the list no longer opens: damage, which may never repair itself. The run goes on.
+        val damaged = rig.putSegment("{}")
+        rig.server.objects[damaged] = FakeS3Server.Stored(ByteArray(80), emptyMap())
+        assertEquals(1, engine(target()).run(listOf(a, b)).copied)
+        // A part that is listed and cannot be downloaded: a tombstone may be in it.
+        rig.putSegment(rig.tombstone(rig.idOf(a), later, later))
+        rig.server.inject(times = 1000, fault = Fault.Status(503, "SlowDown")) { it.method == "GET" && it.key.startsWith("x/") }
+        val c = phone.add(3, size = 400)
+        val before = puts("o/")
+        val r = engine(target()).run(listOf(a, b, c))
+        assertTrue("the run ends as the cloud not reached: ${r.end}", r.end is BackupEnd.Cloud)
+        assertEquals(listOf(0, before), listOf(r.copied, puts("o/")))
+        assertEquals(setOf(a.key, b.key), copied().keys)
+    }
+
+    @Test
+    fun anEntryWhoseIdGainsATombstoneWhileTheRunGoesOnIsDroppedBeforeItsSegmentIsStored() {
+        val a = phone.add(1, size = 400)
+        val b = phone.add(2, size = 400)
+        // The other device deletes the first file's id after this run read the list and before it stores its segment: as its object arrives.
+        var planted = false
+        val target = rig.target(uploads = 1)
+        rig.server.onStored = { key ->
+            if (!planted && key == "o/" + rig.idOf(a)) {
+                planted = true
+                rig.putSegment(rig.tombstone(rig.idOf(a), later, later + 30 * day))
+            }
+        }
+        engine(target).run(listOf(a, b))
+        rig.server.onStored = null
+        assertTrue(planted)
+        val read = rig.index().read()
+        assertEquals("only the other file's entry was stored", listOf(rig.idOf(b)), read.entries.map { it.id })
+        assertEquals(0, rig.index().pendingCount())
+        assertEquals("its entries are the tombstone alone: this run wrote no line for it", null, read.deleted.single().entry)
+    }
+
+    @Test
+    fun entriesAnEarlierRunLeftInTheJournalAreLookedAtBeforeTheyAreStored() {
+        val a = phone.add(1, size = 400)
+        val b = phone.add(2, size = 400)
+        // The run's segments cannot be stored: both entries wait in the journal.
+        rig.server.inject(times = 1000, fault = Fault.Status(503, "SlowDown")) { it.method == "PUT" && it.key.startsWith("x/") }
+        engine().run(listOf(a, b))
+        assertEquals(2, rig.index().pendingCount())
+        rig.server.clearFaults()
+        rig.putSegment(rig.tombstone(rig.idOf(a), later, later + 30 * day))
+        val c = phone.add(3, size = 400)
+        engine().run(listOf(a, b, c))
+        assertEquals(setOf(rig.idOf(b), rig.idOf(c)), rig.index().read().entries.map { it.id }.toSet())
+        assertEquals(0, rig.index().pendingCount())
     }
 }
