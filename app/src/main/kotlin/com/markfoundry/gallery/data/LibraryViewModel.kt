@@ -12,6 +12,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.markfoundry.gallery.domain.Album
 import com.markfoundry.gallery.domain.Albums
+import com.markfoundry.gallery.perf.Perf
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.CoroutineExceptionHandler
@@ -281,8 +282,10 @@ class LibraryViewModel(private val app: Application) : AndroidViewModel(app) {
     private val handler = Handler(Looper.getMainLooper())
     private val reloadSoon = Runnable { refresh() }
     private val observer = object : ContentObserver(handler) {
-        // Other apps (camera, downloads) change the library while we are open: reload after the burst settles.
+        // Other apps (camera, downloads) change the library while we are open: reload after the burst settles. With no
+        // screen of the app showing nothing loads: coming back does (refreshIfChanged, on resume).
         override fun onChange(selfChange: Boolean) {
+            if (!gate.heard(Perf.appVisible)) return
             handler.removeCallbacks(reloadSoon)
             handler.postDelayed(reloadSoon, 600)
         }
