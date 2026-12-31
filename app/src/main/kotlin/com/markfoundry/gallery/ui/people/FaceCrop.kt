@@ -58,7 +58,8 @@ import kotlinx.coroutines.withContext
  */
 object FaceCrops {
     private const val SIDE_PX = 256
-    private val cache = LruCache<Long, Entry>(48)
+    private const val KEPT = 48
+    private val cache = LruCache<Long, Entry>(KEPT)
 
     // A crop decodes the whole photo scaled so the face comes out SIDE_PX wide: up to the full 12 MP (48 MB) for a small
     // face. A page of faces opening at once would hold twenty or more of those; two at a time fill the page almost as fast.
@@ -85,6 +86,11 @@ object FaceCrops {
 
     fun clear() {
         cache.evictAll()
+    }
+
+    /** Memory is wanted elsewhere (the app left the screen, or worse): keeps [share] of the crops, the last ones drawn. About 260 KB each. */
+    fun trim(share: Double) {
+        cache.trimToSize((KEPT * share).toInt())
     }
 
     /** A crop already in memory that is right for [now] and [folderNow], so a page coming back draws it in its first frame. */

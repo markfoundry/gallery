@@ -48,6 +48,7 @@ object MemoryPolicy {
     private const val SWAP_SQUEEZED = 0.85
     private const val SWAP_FULL = 0.90
     private const val SWAP_MIN_BYTES = 512L * 1024 * 1024
+    private const val HIDDEN_CACHE_SHARE = 0.25
 
     /** The line below which Android starts killing: twice its own low-memory threshold, or a tenth of the RAM. */
     fun criticalLine(sample: MemorySample): Long = maxOf(sample.thresholdBytes * 2, (sample.totalBytes * CRITICAL_RAM_SHARE).toLong())
@@ -140,6 +141,19 @@ object MemoryPolicy {
 
     /** UI hidden, background, moderate and complete: the app left the screen or sits in the cached list. Release caches. */
     fun isLifecycleTrim(level: Int): Boolean = level >= TRIM_UI_HIDDEN
+
+    /**
+     * How much of their full size the picture caches (thumbnails, face crops) keep after a trim [level], 0 to 1. The app
+     * left the screen ([TRIM_UI_HIDDEN]): a quarter, about the screen it will come back to, so a short trip to another
+     * app shows no placeholders on return. In the cached list ([TRIM_BACKGROUND] and beyond), or a real shortage
+     * (RUNNING_LOW and worse): nothing. Android 14 and later send only the first two, and a process a job keeps alive
+     * never gets the second, so a cache that waits for it stays full for hours.
+     */
+    fun cacheShare(level: Int): Double = when {
+        rank(level) >= 2 || level >= TRIM_BACKGROUND -> 0.0
+        level >= TRIM_UI_HIDDEN -> HIDDEN_CACHE_SHARE
+        else -> 1.0
+    }
 }
 
 /**

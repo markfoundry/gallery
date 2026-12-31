@@ -124,6 +124,31 @@ class MemoryPolicyTest {
         assertFalse(MemoryPolicy.isLifecycleTrim(MemoryPolicy.TRIM_RUNNING_LOW))
     }
 
+    /**
+     * Android 14 and later send only UI_HIDDEN and BACKGROUND, and a process a job keeps alive never gets BACKGROUND: the
+     * thumbnail cache (18% of the memory class) and the face crops waited for it and stayed full for hours.
+     */
+    @Test
+    fun thePictureCachesShrinkWhenTheAppLeavesTheScreenAndEmptyBeyondThat() {
+        assertEquals(0.25, MemoryPolicy.cacheShare(MemoryPolicy.TRIM_UI_HIDDEN), 0.0)
+        for (level in listOf(MemoryPolicy.TRIM_BACKGROUND, MemoryPolicy.TRIM_MODERATE, MemoryPolicy.TRIM_COMPLETE, MemoryPolicy.TRIM_RUNNING_LOW, MemoryPolicy.TRIM_RUNNING_CRITICAL)) {
+            assertEquals("level $level", 0.0, MemoryPolicy.cacheShare(level), 0.0)
+        }
+        // No trim, and the mildest signal of older Android: the caches stay as they are.
+        for (level in listOf(0, MemoryPolicy.TRIM_RUNNING_MODERATE)) assertEquals("level $level", 1.0, MemoryPolicy.cacheShare(level), 0.0)
+    }
+
+    @Test
+    fun theAppTrimsBothPictureCachesByThatShare() {
+        val app = java.io.File("src/main/kotlin/com/markfoundry/gallery/GalleryApp.kt").readText()
+        val trim = app.substring(app.indexOf("override fun onTrimMemory(")).substringBefore("\n    }")
+        assertTrue(trim, trim.contains("val share = MemoryPolicy.cacheShare(level)"))
+        assertTrue(trim, trim.contains("FaceCrops.trim(share)"))
+        assertTrue(trim, trim.contains("cache.clear()") && trim.contains("cache.trimToSize((cache.maxSize * share).toLong())"))
+        // A process that never drew does not build an image loader just to empty it.
+        assertTrue(trim, trim.contains("if (!loaderBuilt) return"))
+    }
+
     @Test
     fun theWorstSignalWins() {
         assertEquals(MemoryPressure.CRITICAL, MemoryPolicy.pressure(s24(availMb = 1_700, swapUsedPercent = 95), trimLevel = MemoryPolicy.TRIM_RUNNING_LOW))
