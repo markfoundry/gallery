@@ -147,7 +147,7 @@ class SelectedParkTest {
         assertTrue("told", park.contains("BackupTell.tell(app, BackupAlerts.selectedWaiting(files), now)"))
         assertTrue("and the work ends: nothing is queued again", park.contains("return RunNext.DONE") && !park.contains("startSelected") && !park.contains("continueSoon"))
         val before = run.substringAfter("if (leftOut > 0) picked.notGiven(sources - taken.toSet())").substringBefore("val engine =")
-        assertTrue("with the foreground the mark and its notice go", before.contains("if (!background) SelectedPark.clearOnPhone(app, host.selected)"))
+        assertTrue("with the foreground the mark and its notice go", before.contains("if (!background) SelectedPark.clearOnPhone(app, host.selected, picked::waitsFor)"))
         assertTrue(before.contains("if (SelectedPark.before(taken.size, leftOut)) return park(leftOut)"))
         val hold = run.substringAfter("SliceEnd.Next.HOLD -> {").substringBefore("SliceEnd.Next.RUN_AGAIN")
         assertTrue(
@@ -155,7 +155,7 @@ class SelectedParkTest {
             hold.contains("if (picked != null && SelectedPark.afterStop(next)) park(result.remaining) else watch.update { it.copy(noProgressAtMs = System.currentTimeMillis()) }"),
         )
         assertTrue("the stopped work is taken out", hold.contains("host.retire()") && hold.contains("RunNext.DONE"))
-        assertTrue(run.contains("if (SelectedPark.afterEnd(leftOut)) park(leftOut) else SelectedPark.clearOnPhone(app, host.selected)"))
+        assertTrue(run.contains("if (SelectedPark.afterEnd(leftOut)) park(leftOut) else SelectedPark.clearOnPhone(app, host.selected, picked::waitsFor)"))
         // The notice, with its count, under an id of its own. Its words name no cause: too big, a stalled line, files the bucket had.
         val one = BackupAlerts.selectedWaiting(1, Locale.UK)
         assertEquals(BackupAlert.Kind.SELECTED_WAITING, one.kind)
@@ -231,6 +231,7 @@ class SelectedParkTest {
         val guarded = worker.substringAfter("suspend fun guarded(): RunNext {").substringBefore("private fun crashed(")
         assertTrue("asked when a run over the library leaves", guarded.substringAfter("} finally {").contains("if (host.selected == null) BackupScheduler.nudgeSelection(app)"))
         val nudge = worker.substringAfter("internal fun nudgeSelection(context: Context) {").substringBefore("fun stopOffMain(")
+        assertTrue("both kinds of the selection's work", nudge.contains("for (kind in listOf(SelectedWork.WIFI, SelectedWork.MOBILE)) {"))
         assertTrue(nudge.contains("if (!waitsOutBackOff(pieces(wm.getWorkInfosForUniqueWork(uniqueSelected(kind)).get()))) continue"))
         assertTrue("through the gate a Stop holds, as work for the selection", nudge.contains("retryGate.enqueue(seen, target,") && nudge.contains("ExistingWorkPolicy.REPLACE, request(app, auto = false, forTarget = target, selected = kind)"))
     }
@@ -271,14 +272,48 @@ class SelectedParkTest {
         // Kept across a restart.
         assertEquals(mapOf("wifi" to 5L), BackupWatchState.fromJsonObject(org.json.JSONObject(BackupWatchState(selectedParked = mapOf("wifi" to 5L)).toJson())).selectedParked)
         // Where it is taken away: a set with nothing waiting, one that finished, a Stop, Remove from list.
-        assertTrue(run.contains("if (picked.isEmpty()) SelectedPark.clearOnPhone(app, host.selected)"))
+        assertTrue(run.contains("if (picked.isEmpty()) SelectedPark.clearOnPhone(app, host.selected, picked::waitsFor)"))
+        // Every file of the set was settled without a copy: nothing waits for the app either.
+        assertTrue(Regex("""if \(picked != null && sources\.isEmpty\(\)\) \{\s*SelectedPark\.clearOnPhone\(app, host\.selected, picked::waitsFor\)\s*return RunNext\.DONE""").containsMatchIn(run))
         val facade = SourceScan.code(SourceScan.files().first { it.first == "backup/selected/SelectedBackups.kt" }.second)
         assertTrue(facade.substringAfter("fun stopped(context: Context) {").substringBefore("\n    }\n").contains("SelectedPark.clearOnPhone(app, null)"))
         assertTrue(facade.substringAfter("    fun forget(context: Context) {").substringBefore("\n    }\n").contains("SelectedPark.clearOnPhone(app, null)"))
         val park = SourceScan.code(SourceScan.files().first { it.first == "backup/BigFiles.kt" }.second).substringAfter("fun clearOnPhone(")
-        assertTrue(park.contains("if (clear(BackupWatch.store(app), kind)) BackupAlertPoster.clearSelected(app)"))
+        assertTrue(park.contains("if (clear(BackupWatch.store(app), kind, waits)) BackupAlertPoster.clearSelected(app)"))
         val page = SourceScan.code(SourceScan.files().first { it.first == "ui/backup/BackupEntry.kt" }.second)
         assertTrue(page.contains("parked = watch.selectedParked.isNotEmpty()"))
+    }
+
+    @Test
+    fun aMarkOfOneKindGoesWhenAnotherKindsRunCopiedWhatItWasFor() {
+        // Request A waits for Wi-Fi, request B may use mobile data and holds a big video. The run for the Wi-Fi requests takes every
+        // request's files: it copies A, B's video is cut twice, and the work is parked under its own kind.
+        val set = MemorySelectedStore()
+        assertTrue(set.add(SelectedRequest("a", bucket, 1, 0, false, start), listOf(SelectedItem(1, "DCIM/Camera/F1", 5 * mb, 5))))
+        val onlyA = com.markfoundry.gallery.backup.selected.SelectedRun.of(set, bucket, mobileDataOnly = false, bucket = false)
+        assertTrue("a Wi-Fi request waits for the Wi-Fi kind", onlyA.waitsFor("wifi"))
+        assertFalse("and the mobile-data kind has nothing of it to take", onlyA.waitsFor("mobile"))
+        assertTrue(set.add(SelectedRequest("b", bucket, 1, 0, true, start), listOf(SelectedItem(2, "DCIM/Camera/F2", 2_000 * mb, 6))))
+        val wifiRun = com.markfoundry.gallery.backup.selected.SelectedRun.of(set, bucket, mobileDataOnly = false, bucket = false)
+        val mobileRun = com.markfoundry.gallery.backup.selected.SelectedRun.of(set, bucket, mobileDataOnly = true, bucket = false)
+        assertTrue("the Wi-Fi kind takes both requests' files", wifiRun.waitsFor("wifi") && wifiRun.waitsFor("mobile"))
+        set.done(bucket, listOf(1L))
+        val store = store()
+        store.update { SelectedPark.parked(it, "wifi", start) }
+        // The app is opened: only the mobile kind's work is queued (B is a mobile-data request). It has the foreground: its own mark
+        // goes, and the Wi-Fi kind still has B's video waiting, so its mark stays for now.
+        assertFalse(SelectedPark.clear(store, "mobile", mobileRun::waitsFor))
+        assertEquals(mapOf("wifi" to start), store.flow.value.selectedParked)
+        // It copies the video. Nothing waits for either kind, nothing is queued again: the Wi-Fi mark and the notice go with it.
+        set.done(bucket, listOf(2L))
+        assertFalse(mobileRun.waitsFor("wifi") || mobileRun.waitsFor("mobile"))
+        assertTrue("no kind is marked any more: the notice is taken down", SelectedPark.clear(store, "mobile", mobileRun::waitsFor))
+        assertTrue(store.flow.value.selectedParked.isEmpty())
+        // A kind that still has files waiting keeps its mark when another kind is cleared.
+        val both = BackupWatchState(selectedParked = mapOf("wifi" to 1L, "mobile" to 2L))
+        assertEquals(mapOf("wifi" to 1L), SelectedPark.cleared(both, "mobile") { true }.selectedParked)
+        assertEquals(emptyMap<String, Long>(), SelectedPark.cleared(both, "mobile") { false }.selectedParked)
+        assertTrue(SelectedPark.cleared(BackupWatchState(selectedParked = mapOf("wifi" to 1L)), "mobile") { true }.selectedParked.isNotEmpty())
     }
 
     @Test
@@ -333,10 +368,16 @@ class SelectedParkTest {
     @Test
     fun stopIsTakenOffTheMainThreadByEveryCaller() {
         val receiver = SourceScan.code(SourceScan.files().first { it.first == "backup/BackupStopReceiver.kt" }.second)
-        assertTrue("the broadcast is held open until the Stop is done", receiver.contains("val pending = goAsync()") && receiver.contains("BackupScheduler.stopOffMain(app) { pending.finish() }"))
+        assertTrue(
+            "the broadcast is held open until the Stop is done",
+            Regex("""stopFor\(intent\?\.action\) \{\s*val pending = goAsync\(\)\s*BackupScheduler\.stopOffMain\(app\) \{ pending\.finish\(\) \}\s*\}""").containsMatchIn(receiver),
+        )
         val callers = SourceScan.files().filter { it.first != "backup/BackupWorker.kt" }.map { it.first to SourceScan.code(it.second) }.filter { "BackupScheduler.stop(" in it.second }.map { it.first }
         assertEquals("no caller outside the scheduler calls the blocking Stop", emptyList<String>(), callers)
         val off = worker.substringAfter("fun stopOffMain(context: Context, done: () -> Unit = {}) {").substringBefore("fun stop(context: Context) {")
-        assertTrue(off.contains("scope.launch {") && off.contains("stop(app)") && off.contains("done()"))
+        assertTrue(
+            "the Stop itself, on the scheduler's own thread, and done is said whatever the Stop did",
+            Regex("""scope\.launch \{\s*try \{\s*stop\(app\)\s*\} finally \{\s*done\(\)\s*\}\s*\}""").containsMatchIn(off),
+        )
     }
 }

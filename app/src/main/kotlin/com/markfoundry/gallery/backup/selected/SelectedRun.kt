@@ -30,6 +30,9 @@ class SelectedRun private constructor(private val store: SelectedStore, private 
     private val recorded: MutableSet<Long> = ConcurrentHashMap.newKeySet()
     private val refusedForSize: MutableSet<Long> = ConcurrentHashMap.newKeySet()
 
+    /** Whether the work of [kind] ([SelectedWork.WIFI], [SelectedWork.MOBILE]) still has a file of this destination to take. */
+    fun waitsFor(kind: String): Boolean = store.set.value.pendingIds(target, mobileDataOnly = kind == SelectedWork.MOBILE).isNotEmpty()
+
     /** The user stopped the set of this destination: work that Android runs again does nothing until "Back up" on the card releases it. */
     fun stopped(): Boolean = target in store.set.value.held
 

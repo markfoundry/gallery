@@ -168,26 +168,31 @@ internal object SelectedPark {
     /** [state] with the work of [kind] marked as ended this way at [nowMs]. */
     fun parked(state: BackupWatchState, kind: String, nowMs: Long): BackupWatchState = state.copy(selectedParked = state.selectedParked + (kind to nowMs))
 
-    /** [state] without the mark of [kind] (null: of every kind). The same object when there is nothing to take away. */
-    fun cleared(state: BackupWatchState, kind: String?): BackupWatchState = when {
-        state.selectedParked.isEmpty() -> state
-        kind == null -> state.copy(selectedParked = emptyMap())
-        kind !in state.selectedParked -> state
-        else -> state.copy(selectedParked = state.selectedParked - kind)
+    /**
+     * [state] without the mark of [kind] (null: of every kind), **and without the mark of any kind that has nothing waiting any more**
+     * ([waits]): the work of one kind can copy what another kind was marked for (a run for the Wi-Fi requests takes every request's
+     * files, a run for the mobile-data requests copies one of them later), and that mark would otherwise stay for ever with its notice.
+     * The same object when there is nothing to take away.
+     */
+    fun cleared(state: BackupWatchState, kind: String?, waits: (String) -> Boolean = { true }): BackupWatchState {
+        if (state.selectedParked.isEmpty()) return state
+        if (kind == null) return state.copy(selectedParked = emptyMap())
+        val kept = state.selectedParked.filterKeys { it != kind && waits(it) }
+        return if (kept.size == state.selectedParked.size) state else state.copy(selectedParked = kept)
     }
 
     /**
      * The mark of [kind] (null: every kind) is taken away: that work runs with the foreground, has finished, was stopped, or was taken off
      * the list. True when no kind is marked any more, and the notice is then taken down by the caller.
      */
-    fun clear(store: com.markfoundry.gallery.data.JsonFileState<BackupWatchState>, kind: String?): Boolean {
-        if (cleared(store.flow.value, kind) !== store.flow.value) store.update { cleared(it, kind) }
+    fun clear(store: com.markfoundry.gallery.data.JsonFileState<BackupWatchState>, kind: String?, waits: (String) -> Boolean = { true }): Boolean {
+        if (cleared(store.flow.value, kind, waits) !== store.flow.value) store.update { cleared(it, kind, waits) }
         return store.flow.value.selectedParked.isEmpty()
     }
 
     /** [clear] on the phone, with the notice. Blocking: off the main thread. */
-    fun clearOnPhone(context: android.content.Context, kind: String?) {
+    fun clearOnPhone(context: android.content.Context, kind: String?, waits: (String) -> Boolean = { true }) {
         val app = context.applicationContext
-        if (clear(BackupWatch.store(app), kind)) BackupAlertPoster.clearSelected(app)
+        if (clear(BackupWatch.store(app), kind, waits)) BackupAlertPoster.clearSelected(app)
     }
 }

@@ -509,15 +509,23 @@ fake slice clock):
   bucket is asked anything** (the foreground is asked for first, and without it no cloud session is opened).
 - **The mark is kept per kind of work** (the requests that wait for Wi-Fi, those that may use mobile data) and goes, with the notice
   once no kind is marked, when that kind runs with the foreground, finishes or has nothing waiting, on Stop, and on "Remove from list"
-  (`SelectedPark.clear`). So a later, unrelated selection's card does not say it.
+  (`SelectedPark.clear`). A clear of one kind also drops the mark of any kind that has nothing waiting any more: the work of the
+  Wi-Fi requests takes every request's files, so it can be marked for a file that the mobile-data work copies later. So a later, unrelated selection's card does not say it.
 - It never writes the library's hold (`noProgressAtMs`).
 - **Who goes first.** A selection's work that is queued or blocked keeps the automatic backup of the library from starting
   (`BackupScheduler.activeNow` counts it, as before this branch): between two slices a selection is only queued, and an automatic
   start in that gap would take the one run at a time and leave the user's own request behind the whole library. A parked selection has
   no work, so it holds nothing. The other way round, a selection **yields only to a run over the library that is going**: its work is
   run again while that run goes, and when the run leaves, the selection's work is queued afresh (`BackupScheduler.nudgeSelection`,
-  `waitsOutBackOff`), so it goes next and at once instead of at the end of a back-off that grew with every wait. With battery use
-  Unrestricted a run over the library can go for six hours: the selection then waits that long, once.
+  `waitsOutBackOff`), so it goes next and at once instead of at the end of a back-off that grew with every wait. How long that wait
+  can be: a run over the library with the foreground goes for up to six hours a day as work (battery use Unrestricted), and **on
+  Android 14 and newer a "Back up now" to a bucket is a transfer job** (`BackupJobs.usesJob`), which has no six-hour day: the selection
+  waits for that whole job, hours or days on a first backup. The nudge fires when it ends.
+- **Two races that are left, neither with data at risk.** (a) The nudge reads the selection's work and then replaces it; the two are
+  not one step. In the few milliseconds between, WorkManager can start that work, and the replace then cancels a run that has just
+  begun: it ends as "Stopped" though nobody stopped it, the file in flight starts again, and the fresh work runs. (b) Stop is done off
+  the main thread: "Back up" on the selection's card tapped within milliseconds of Stop can be overtaken by that Stop and lose its
+  start, and needs a second tap.
 - A Stop in Android's list of running apps is not asked for again: the stopped work is taken out (`SliceEnd.afterStop` gives DONE for
   it, for every kind of run), and work that still comes for a set the user stopped does nothing (`SelectedRun.stopped`) until Back up
   on its card.

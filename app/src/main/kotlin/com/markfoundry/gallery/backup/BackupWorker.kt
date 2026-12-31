@@ -254,7 +254,7 @@ internal class BackupRun(private val app: Context, private val host: BackupHost)
         val picked = SelectedWork.runFor(app, host.selected, cloud ?: BackupTargetIds.saf(tree!!), bucket = cloud != null)
         if (picked != null && (picked.isEmpty() || picked.stopped())) {
             // Nothing waits (the set finished, or was taken off the list), or the user stopped it: a mark that it needs the app says nothing now.
-            if (picked.isEmpty()) SelectedPark.clearOnPhone(app, host.selected)
+            if (picked.isEmpty()) SelectedPark.clearOnPhone(app, host.selected, picked::waitsFor)
             return RunNext.DONE
         }
         // Whether this run is for everything the backup covers. A run for a few chosen files tells the watch and the status notice nothing of
@@ -332,7 +332,7 @@ internal class BackupRun(private val app: Context, private val host: BackupHost)
         }
         // Every file of the selection was settled without a copy (in the ledger already, or gone from the library): the set says so, no run is shown.
         if (picked != null && sources.isEmpty()) {
-            SelectedPark.clearOnPhone(app, host.selected)
+            SelectedPark.clearOnPhone(app, host.selected, picked::waitsFor)
             return RunNext.DONE
         }
         // A selection: a file the user chose by hand is never dropped in silence. What a run in the background leaves out stays waiting in the
@@ -376,7 +376,7 @@ internal class BackupRun(private val app: Context, private val host: BackupHost)
         if (picked != null) {
             if (leftOut > 0) picked.notGiven(sources - taken.toSet())
             // With the foreground this kind of the selection's work needs nothing more of the user.
-            if (!background) SelectedPark.clearOnPhone(app, host.selected)
+            if (!background) SelectedPark.clearOnPhone(app, host.selected, picked::waitsFor)
             if (SelectedPark.before(taken.size, leftOut)) return park(leftOut)
         }
         // The same engine, target and ledger for a selection: its ledger only tells the set of each row as it is written.
@@ -514,7 +514,7 @@ internal class BackupRun(private val app: Context, private val host: BackupHost)
                 ended(result, free)
                 // A selection that went through what it took and left large files out: those wait for the app to be open.
                 if (picked != null && result.end == BackupEnd.Complete) {
-                    if (SelectedPark.afterEnd(leftOut)) park(leftOut) else SelectedPark.clearOnPhone(app, host.selected)
+                    if (SelectedPark.afterEnd(leftOut)) park(leftOut) else SelectedPark.clearOnPhone(app, host.selected, picked::waitsFor)
                 }
                 RunNext.DONE
             }
