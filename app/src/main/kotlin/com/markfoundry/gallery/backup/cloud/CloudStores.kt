@@ -19,6 +19,7 @@ import com.markfoundry.sealedbucket.backup.KeyedTarget
 import com.markfoundry.sealedbucket.backup.LedgerFull
 import com.markfoundry.gallery.backup.MediaStoreReader
 import com.markfoundry.gallery.backup.cloud.library.DeviceLink
+import com.markfoundry.gallery.backup.cloud.removal.CloudDeleteScheduler
 import com.markfoundry.gallery.backup.cloud.removal.CloudDeleteStatus
 import com.markfoundry.gallery.backup.cloud.removal.DeleteNotes
 import com.markfoundry.gallery.backup.cloud.restore.AndroidRestorePhone
@@ -107,12 +108,19 @@ object CloudStores {
      * which the phone port deletes only when they are this app's own and still hidden, then the file), both cache folders and the links; then the
      * index journal and the state. A published file is never touched. A new destination calls this after its point of no return, so a restore that did not stop
      * is not waited for again and the files go all the same: that run saves no queue that is gone and writes no ledger row once stopped
-     * ([RestoreQueueFile.save], the engine's write). Blocking: off the main thread.
+     * ([RestoreQueueFile.save], the engine's write). **The work that applies deletes is stopped and waited for too, and kept out until the
+     * files are gone** ([CloudDeleteScheduler.stopAndHold]): a run in flight would go on writing to the old cloud and make its journal, state
+     * and records again. Blocking: off the main thread.
      */
     fun forgetLocal(context: Context) {
         val app = context.applicationContext
         if (!RestoreScheduler.stopAndWait(app)) Log.w("CloudStores", "forgetLocal: the restore did not stop, its files go all the same")
-        clearLocal(app)
+        try {
+            if (!CloudDeleteScheduler.stopAndHold(app)) Log.w("CloudStores", "forgetLocal: a delete run did not stop, its files go all the same")
+            clearLocal(app)
+        } finally {
+            CloudDeleteScheduler.release()
+        }
     }
 
     /**
@@ -134,10 +142,11 @@ object CloudStores {
     }
 
     /**
-     * How Stop using ended: [DONE]; [NO_ROOM], the phone had no room to clear the ledger; [RESTORE_RUNNING], the restore did not stop; [UNAVAILABLE],
-     * the format layer cannot be used, so the saved key would only look lost. Nothing is forgotten but on [DONE].
+     * How Stop using ended: [DONE]; [NO_ROOM], the phone had no room to clear the ledger; [RESTORE_RUNNING], the restore did not stop;
+     * [DELETE_RUNNING], a run that applies deletes did not stop; [UNAVAILABLE], the format layer cannot be used, so the saved key would only
+     * look lost. Nothing is forgotten but on [DONE].
      */
-    enum class ForgetEnd { DONE, NO_ROOM, RESTORE_RUNNING, UNAVAILABLE }
+    enum class ForgetEnd { DONE, NO_ROOM, RESTORE_RUNNING, UNAVAILABLE, DELETE_RUNNING }
 
     /**
      * Everything this phone keeps for a cloud destination except the choices in `files/cloud.json` (the caller resets those): the key, the code
@@ -155,18 +164,25 @@ object CloudStores {
         // A restore writes ledger rows of this destination: it is stopped (counted) and waited for, once, before the rows go. One that did not stop
         // forgets nothing: "try again", never a bucket forgotten under a run.
         if (!RestoreScheduler.stopAndWait(app)) return ForgetEnd.RESTORE_RUNNING
-        // The one step that can fail (a ledger write on a full phone) goes first, so that a failure leaves the key and the code where they were: never a half-forgotten bucket.
+        // A run that applies deletes writes to this cloud, and to its journal, state, records and ledger rows on this phone: its work is
+        // cancelled, it is waited for, and nothing of it starts again until everything below is gone. One that did not stop forgets nothing.
         try {
-            targetId?.let { BackupStores.ledger(app).clear(it) }
-        } catch (e: LedgerFull) {
-            return ForgetEnd.NO_ROOM
+            if (!CloudDeleteScheduler.stopAndHold(app)) return ForgetEnd.DELETE_RUNNING
+            // The one step that can fail (a ledger write on a full phone) goes first, so that a failure leaves the key and the code where they were: never a half-forgotten bucket.
+            try {
+                targetId?.let { BackupStores.ledger(app).clear(it) }
+            } catch (e: LedgerFull) {
+                return ForgetEnd.NO_ROOM
+            }
+            // The selections that waited for this bucket go with its rows, before its journal does (clearLocal): a kill in between must not leave files
+            // marked as sent with no journal, which would read as "listed" if the same place is set up later.
+            targetId?.let { SelectedBackups.forgetDestination(app, it) }
+            CloudSession.phoneRepository(app).forgetKeys()
+            clearLocal(app)
+            return ForgetEnd.DONE
+        } finally {
+            CloudDeleteScheduler.release()
         }
-        // The selections that waited for this bucket go with its rows, before its journal does (clearLocal): a kill in between must not leave files
-        // marked as sent with no journal, which would read as "listed" if the same place is set up later.
-        targetId?.let { SelectedBackups.forgetDestination(app, it) }
-        CloudSession.phoneRepository(app).forgetKeys()
-        clearLocal(app)
-        return ForgetEnd.DONE
     }
 
     /**

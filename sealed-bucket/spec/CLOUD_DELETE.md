@@ -323,7 +323,8 @@ A removal is applied by one function, run by a worker on an unmetered network (D
    `t/<id>` gone (a purge's erase of `t/` that it then left), the empty thumbnail is written again and the original is not hidden. Any other answer (a `5xx`, a timeout)
    decides nothing: the record stays for the next run. `vectors/lines2/putback.json` holds both checks.
    The segment is uploaded at once and the row is `MARKED`.
-5. For each `MARKED` row: settle the ledger for the ids that are **held or due in the view read again after step 4** (`markRemoved` for every row whose `dest` is `o/<id>`;
+5. For each `MARKED` row: settle the ledger for the ids that are **held or due in the view read again after step 4** (read again whenever step 4 stored a line,
+   also in a run that skips step 6: against the view of step 3 a delete of this run would read as put back elsewhere) (`markRemoved` for every row whose `dest` is `o/<id>`;
    `unremove` for a put back), end the restore queue's rows of those ids (section 9), drop the caches of ids that are due, then drop the row.
 6. Read the new segments again and purge what is due (section 6).
 

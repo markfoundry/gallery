@@ -21,6 +21,7 @@ import com.markfoundry.gallery.backup.cloud.restore.RestoreScheduler
 import com.markfoundry.gallery.backup.cloud.restore.RestoreWiring
 import com.markfoundry.gallery.log.Log
 import com.markfoundry.gallery.ml.logStop
+import com.markfoundry.sealedbucket.backup.BackupLedger
 import com.markfoundry.sealedbucket.backup.cloud.CloudWhy
 import com.markfoundry.sealedbucket.backup.cloud.PurgePause
 import com.markfoundry.sealedbucket.backup.cloud.RemovalAction
@@ -116,12 +117,14 @@ internal object CloudDeleteGate {
         )
     }
 
-    /** What waits in [rows], for the card. Cancel takes back exactly the items no run has started on. */
+    /**
+     * What waits in [rows], for the card. Cancel takes back exactly the deletes and erases no run has started on: an item a run has taken (its
+     * line is recorded, or it is marked) is not one, and neither is any put back (the card's Cancel never drops one).
+     */
     fun state(rows: List<RemovalRow>, wait: DeleteWait, refused: CloudWhy?, result: DeleteResult?): DeletesState {
-        val deletes = rows.filter { it.action != RemovalAction.PUT_BACK }.sumOf { it.items.size }
-        val putBacks = rows.filter { it.action == RemovalAction.PUT_BACK }.sumOf { it.items.size }
-        val cancellable = rows.sumOf { r -> r.items.count { it.step == RemovalStep.QUEUED && it.wrote == null } }
-        return DeletesState(deletes, putBacks, cancellable, wait, refused, result)
+        val (putBackRows, deleteRows) = rows.partition { it.action == RemovalAction.PUT_BACK }
+        val cancellable = deleteRows.sumOf { r -> r.items.count { it.step == RemovalStep.QUEUED && it.wrote == null && !it.claimed } }
+        return DeletesState(deleteRows.sumOf { it.items.size }, putBackRows.sumOf { it.items.size }, cancellable, wait, refused, result)
     }
 }
 
@@ -179,16 +182,7 @@ object CloudDeleteStatus {
     internal fun refresh(app: Context) {
         try {
             val repository = CloudSession.phoneRepository(app)
-            val notes = notes(app, repository)
-            val made = repository.removals(BackupStores.ledgerOnUse(app))
-            if (notes == null || made !is Repository.RemovalsOpen.Ready) {
-                _state.value = DeletesState()
-                return
-            }
-            made.use {
-                val (wait, refused) = notes.wait()
-                _state.value = CloudDeleteGate.state(it.removals.pending(), wait, refused, notes.result())
-            }
+            _state.value = CloudDeleteRun.state(repository, BackupStores.ledgerOnUse(app), notes(app, repository))
         } catch (e: IOException) {
             Log.w("CloudDelete", "refresh: the saved requests could not be read, ${e.javaClass.simpleName}")
         }
@@ -197,7 +191,7 @@ object CloudDeleteStatus {
 
 /**
  * Applies the saved deletes and erases what is due: the one place in the app that runs the package's writer. As WorkManager work on an unmetered
- * network with a battery that is not low, asked for after a request, after a backup run ended and at app start ([CloudDeleteScheduler]). It never
+ * network with a battery that is not low, asked for after a request, after a backup run or a restore ended and at app start ([CloudDeleteScheduler]). It never
  * runs beside a backup or a restore (the writer ends as busy, and the work is asked for again after its back-off), only while the phone says its network is unmetered, and it
  * asks the mobile backup's consent and limit nothing: it is not a backup run. Logs counts and enum names only.
  */
@@ -222,40 +216,66 @@ class CloudDeleteWorker(context: Context, params: WorkerParameters) : CoroutineW
             Log.i(TAG, "doWork: nothing done, $skip")
             return null
         }
-        val repository = CloudSession.phoneRepository(app)
-        val notes = CloudDeleteStatus.notes(app, repository) ?: return null
-        val settled = DeleteSettled(
-            endRestores = { ids ->
-                RestoreWiring.job(app).endDeleted(ids)
-                RestoreScheduler.refresh(app)
-            },
-            forgetSaved = { ids -> repository.forgetGone(ids, CloudCaches.cap(app)) },
-        )
-        val stop = { CloudDeleteGate.stops(isStopped, DeviceLink.now(app)) }
-        return when (val made = repository.removals(BackupStores.ledgerOnUse(app), settled, stop)) {
-            is Repository.RemovalsOpen.Cannot -> {
-                Log.i(TAG, "doWork: the destination cannot be used, why=${made.why}")
-                notes.ran(DeleteWait.CANNOT, made.why, null, null)
-                RemovalEnd.CANNOT
-            }
-            is Repository.RemovalsOpen.Ready -> made.use {
-                val now = System.currentTimeMillis()
-                val looks = CloudDeleteGate.looks(CloudStores.state(app, repository.stamp()).format(), notes.lookedAtMs(), now)
-                val ran = it.removals.run(purge = looks, stop = stop)
-                val result = CloudDeleteGate.result(ran, settled.deleted, settled.gone, CloudDeleteRules.HOLD_DAYS) { id -> notes.sizeOf(id)?.first }
-                // The look is counted only when it was taken: a run that could not reach the cloud looks again at the next trigger.
-                // What the look for items to erase found is noted for the list of deleted items; a look that was paused found nothing out.
-                ran.purge?.takeIf { p -> p.paused == null }?.let { p -> notes.purged(p.erased.takeUnless { p.cannotErase }.orEmpty(), p.kept.mapValues { (_, t) -> t.atMs to t.purgeAfterMs }, p.cannotErase) }
-                notes.ran(CloudDeleteGate.waitOf(ran.end), ran.why, result, now.takeIf { looks && ran.end == RemovalEnd.DONE && ran.purge?.paused == null })
-                Log.i(TAG, "doWork: ended ${ran.end}, held ${result.held}, erasing ${result.erasing}, erased ${result.erased}, put back ${result.putBack}, waiting ${ran.waiting}")
-                ran.end
-            }
+        val gate = CloudDeleteScheduler.gate
+        // A destination that is being forgotten is not run against: asked again after the back-off, the work finds no cloud and ends.
+        return gate.within({ RemovalEnd.BUSY.also { Log.i(TAG, "doWork: the destination is being forgotten, nothing done") } }) {
+            val repository = CloudSession.phoneRepository(app)
+            val notes = CloudDeleteStatus.notes(app, repository) ?: return@within null
+            val settled = DeleteSettled(
+                endRestores = { ids ->
+                    RestoreWiring.job(app).endDeleted(ids)
+                    RestoreScheduler.refresh(app)
+                },
+                forgetSaved = { ids -> repository.forgetGone(ids, CloudCaches.cap(app)) },
+            )
+            val stop = { CloudDeleteGate.stops(isStopped || gate.closing, DeviceLink.now(app)) }
+            CloudDeleteRun.once(repository, BackupStores.ledgerOnUse(app), notes, settled, { CloudStores.state(app, repository.stamp()).format() }, System.currentTimeMillis(), stop)
         }
     }
 
     private companion object {
         const val TAG = "CloudDelete"
     }
+}
+
+/**
+ * One run of the package's writer over [repository], and what it did noted for the card: the body of the work, over nothing of Android, so the
+ * app's tests run it against a fake cloud. [sawFormat]: the marker version this phone saw the cloud hold (read when the writer is open);
+ * [stop] is asked between two items and before each request. The caller is inside [CloudDeleteScheduler.gate], so the notes are
+ * written before a forget of the destination clears them, never after.
+ */
+internal object CloudDeleteRun {
+    private const val TAG = "CloudDelete"
+
+    /** What waits and what the last run did, read from the saved requests and [notes]; nothing when the destination cannot be used now. */
+    fun state(repository: Repository, ledger: BackupLedger, notes: DeleteNotes?): DeletesState {
+        val made = repository.removals(ledger)
+        if (notes == null || made !is Repository.RemovalsOpen.Ready) return DeletesState()
+        return made.use {
+            val (wait, refused) = notes.wait()
+            CloudDeleteGate.state(it.removals.pending(), wait, refused, notes.result())
+        }
+    }
+
+    fun once(repository: Repository, ledger: BackupLedger, notes: DeleteNotes, settled: DeleteSettled, sawFormat: () -> Int, nowMs: Long, stop: () -> Boolean): RemovalEnd =
+        when (val made = repository.removals(ledger, settled, stop)) {
+            is Repository.RemovalsOpen.Cannot -> {
+                Log.i(TAG, "run: the destination cannot be used, why=${made.why}")
+                notes.ran(DeleteWait.CANNOT, made.why, null, null)
+                RemovalEnd.CANNOT
+            }
+            is Repository.RemovalsOpen.Ready -> made.use {
+                val looks = CloudDeleteGate.looks(sawFormat(), notes.lookedAtMs(), nowMs)
+                val ran = it.removals.run(purge = looks, stop = stop)
+                val result = CloudDeleteGate.result(ran, settled.deleted, settled.gone, CloudDeleteRules.HOLD_DAYS) { id -> notes.sizeOf(id)?.first }
+                // The look is counted only when it was taken: a run that could not reach the cloud looks again at the next trigger.
+                // What the look for items to erase found is noted for the list of deleted items; a look that was paused found nothing out.
+                ran.purge?.takeIf { p -> p.paused == null }?.let { p -> notes.purged(p.erased.takeUnless { p.cannotErase }.orEmpty(), p.kept.mapValues { (_, t) -> t.atMs to t.purgeAfterMs }, p.cannotErase) }
+                notes.ran(CloudDeleteGate.waitOf(ran.end), ran.why, result, nowMs.takeIf { looks && ran.end == RemovalEnd.DONE && ran.purge?.paused == null })
+                Log.i(TAG, "run: ended ${ran.end}, held ${result.held}, erasing ${result.erasing}, erased ${result.erased}, put back ${result.putBack}, waiting ${ran.waiting}")
+                ran.end
+            }
+        }
 }
 
 /**
@@ -266,6 +286,12 @@ object CloudDeleteScheduler {
     const val UNIQUE = "cloud-delete"
     internal const val BACKOFF_SECONDS = 120L
 
+    /** A run that is told to stop ends at its next request; one that has not left after this is not waited for any more. */
+    internal const val STOP_WAIT_MS = 30_000L
+
+    /** Everything that opens the saved requests goes in through it; a forget of the destination holds it ([stopAndHold]). */
+    internal val gate = DeleteRunGate()
+
     internal fun constraints(): Constraints = Constraints.Builder().setRequiredNetworkType(NetworkType.UNMETERED).setRequiresBatteryNotLow(true).build()
 
     internal fun request(): OneTimeWorkRequest = OneTimeWorkRequestBuilder<CloudDeleteWorker>()
@@ -273,12 +299,27 @@ object CloudDeleteScheduler {
         .setBackoffCriteria(BackoffPolicy.LINEAR, BACKOFF_SECONDS, TimeUnit.SECONDS)
         .build()
 
-    /** After a request, after a backup run ended, at app start. Never runs anything here: the work does, when its constraints hold. */
+    /** After a request, after a backup run or a restore ended, at app start. Never runs anything here: the work does, when its constraints hold. */
     fun ask(context: Context) {
         val app = context.applicationContext
         runCatching { WorkManager.getInstance(app).enqueueUniqueWork(UNIQUE, ExistingWorkPolicy.APPEND_OR_REPLACE, request()) }
             .onFailure { Log.w("CloudDelete", "ask: could not enqueue, ${it.javaClass.simpleName}") }
     }
+
+    /**
+     * Stop using, a new destination: the work is cancelled, **nothing that opens the saved requests starts from here on**, and a run that is
+     * inside is waited for. True once none is; false when it did not leave in [STOP_WAIT_MS]. **Always followed by [release]**, once the
+     * destination's files are gone (or were left). Blocking: off the main thread.
+     */
+    fun stopAndHold(context: Context): Boolean {
+        val app = context.applicationContext
+        return gate.hold(STOP_WAIT_MS) {
+            runCatching { WorkManager.getInstance(app).cancelUniqueWork(UNIQUE).result.get() }
+                .onFailure { Log.w("CloudDelete", "stopAndHold: could not cancel the work, ${it.javaClass.simpleName}") }
+        }.also { if (!it) Log.w("CloudDelete", "stopAndHold: the run is still inside after the wait") }
+    }
+
+    fun release() = gate.release()
 
     /** App start: only with a cloud as the destination. Read off the main thread. */
     fun atStart(context: Context) {

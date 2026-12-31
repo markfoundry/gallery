@@ -22,6 +22,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.SheetValue
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
@@ -62,6 +63,7 @@ import com.markfoundry.gallery.ui.components.dot.dotCase
 import com.markfoundry.gallery.ui.freeup.DetailsRow
 import com.markfoundry.gallery.ui.theme.Spacing
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -73,14 +75,15 @@ fun DeleteCard(deletes: CloudDeletes, onShow: () -> Unit, modifier: Modifier = M
     val scope = rememberCoroutineScope()
     val cannotErase by rememberCannotErase(state)
     val page = DeleteCardPage.of(state, locale, cannotErase) ?: return
-    // A Cancel that took nothing back (a run is inside, or it has started on them): said under the card until the card changes.
-    var notCancelled by remember(state) { mutableStateOf(false) }
+    // What a Cancel could not take back, and why (a run had started on it, or the requests could not be opened): said with the card until
+    // it is the card of a result. Not tied to the counts: the Cancel itself changes them.
+    var said by remember(page.isResult) { mutableStateOf<String?>(null) }
     val actions = when {
         page.isResult -> listOf(BannerAction(DeleteText.SHOW, onShow), BannerAction(DeleteText.OK) { deletes.dismissResult() })
-        page.canCancel -> listOf(BannerAction(DeleteText.CANCEL) { scope.launch { notCancelled = deletes.cancel() == 0 } })
+        page.canCancel -> listOf(BannerAction(DeleteText.CANCEL) { scope.launch { said = DeleteText.cancelSaid(deletes.cancel()) } })
         else -> emptyList()
     }
-    Banner(if (notCancelled) "${page.text} ${DeleteText.NOT_CANCELLED}" else page.text, modifier = modifier, tone = page.tone, actions = actions, live = true)
+    Banner(listOfNotNull(page.text, said).joinToString(" "), modifier = modifier, tone = page.tone, actions = actions, live = true)
 }
 
 /**
@@ -92,6 +95,13 @@ private fun rememberCannotErase(key: Any?): State<Boolean> {
     val app = LocalContext.current.applicationContext
     return produceState(false, key) { value = withContext(Dispatchers.IO) { CloudDeleteFacts.cannotErase(app) } }
 }
+
+/**
+ * The tap of a red button, in one piece: [ask] saves the request and [then] is told its answer **also when the sheet is closed meanwhile** (a
+ * Back press ends the sheet's coroutines, not the save that has begun). Otherwise a request could be saved with nobody told: the selection
+ * would stay as it was and the sheet would never have said what happened.
+ */
+internal suspend fun <T> askedInOnePiece(ask: suspend () -> T, then: (T) -> Unit) = withContext(NonCancellable) { then(ask()) }
 
 /** The count typed before a red button works: digits only, the number keyboard. */
 @Composable
@@ -132,7 +142,7 @@ private fun Said(text: String) {
  * The confirm sheet of "Delete from cloud" for the chosen [items] (the rows as the library showed them): how many and how much, what leaves,
  * what stays on this phone, the hold and what is permanent after it. The red button works only once the count is typed, and then saves the
  * request on this phone ([CloudDeletes.delete] with exactly the items shown); nothing is sent from here. When it cannot be saved the words stay
- * in the sheet. [onAsked]: the request was saved.
+ * in the sheet. [onAsked]: the request was saved. The sheet cannot be left between the tap and its answer.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -144,8 +154,12 @@ fun DeleteSheet(deletes: CloudDeletes, items: List<DeleteItem>, librarySize: Int
     val page = remember(items, librarySize, firstDelete, cannotErase, locale) { DeleteSheetPage.of(items, librarySize, firstDelete, cannotErase, locale = locale) }
     var typed by remember(items) { mutableStateOf("") }
     var refused by remember(items) { mutableStateOf<String?>(null) }
-    var asking by remember(items) { mutableStateOf(false) }
-    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
+    // While the request is being saved the sheet stays: Back, a swipe and Cancel wait for the answer, so the sheet is never gone with a
+    // request saved behind it. Held as a state the sheet's own rule reads, so that rule is one lambda for the life of the sheet.
+    val asking = remember(items) { mutableStateOf(false) }
+    val mayLeave = remember(asking) { { _: SheetValue -> !asking.value } }
+    val leave = { if (!asking.value) onDismiss() }
+    ModalBottomSheet(onDismissRequest = leave, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true, confirmValueChange = mayLeave)) {
         Column(Modifier.fillMaxWidth().padding(horizontal = Spacing.l).padding(bottom = Spacing.l)) {
             DotHeading(page.title, style = MaterialTheme.typography.titleLarge, maxLines = Int.MAX_VALUE)
             Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()).padding(top = Spacing.sm), verticalArrangement = Arrangement.spacedBy(Spacing.sm)) {
@@ -155,15 +169,16 @@ fun DeleteSheet(deletes: CloudDeletes, items: List<DeleteItem>, librarySize: Int
             }
             if (page.count > 0) TypedCount(page.typeLabel, typed) { typed = it }
             refused?.let { Said(it) }
-            RedButton(page.button, enabled = page.mayConfirm(typed) && !asking) {
-                asking = true
+            RedButton(page.button, enabled = page.mayConfirm(typed) && !asking.value) {
+                asking.value = true
                 scope.launch {
-                    val asked = deletes.delete(items)
-                    asking = false
-                    if (asked is DeleteAsked.Refused) refused = DeleteText.refused(asked) else onAsked()
+                    askedInOnePiece({ deletes.delete(items) }) { asked ->
+                        asking.value = false
+                        if (asked is DeleteAsked.Refused) refused = DeleteText.refused(asked) else onAsked()
+                    }
                 }
             }
-            TextButton(onClick = onDismiss, modifier = Modifier.fillMaxWidth().padding(top = Spacing.s).heightIn(min = Spacing.touchTarget)) { Text(dotCase(DeleteText.CANCEL)) }
+            TextButton(onClick = leave, enabled = !asking.value, modifier = Modifier.fillMaxWidth().padding(top = Spacing.s).heightIn(min = Spacing.touchTarget)) { Text(dotCase(DeleteText.CANCEL)) }
         }
     }
 }

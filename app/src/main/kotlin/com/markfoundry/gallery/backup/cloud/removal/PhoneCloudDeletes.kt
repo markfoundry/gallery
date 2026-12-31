@@ -8,6 +8,7 @@ import com.markfoundry.gallery.backup.cloud.CloudSession
 import com.markfoundry.gallery.backup.cloud.CloudStores
 import com.markfoundry.gallery.log.Log
 import com.markfoundry.sealedbucket.backup.cloud.Asked
+import com.markfoundry.sealedbucket.backup.cloud.RemovalAction
 import com.markfoundry.sealedbucket.backup.cloud.RemovalMode
 import com.markfoundry.sealedbucket.backup.cloud.Removals
 import com.markfoundry.sealedbucket.backup.cloud.Repository
@@ -20,25 +21,20 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.withContext
 
 /**
- * The phone's [CloudDeletes]: **the one place in the app that asks the package's writer for a deletion**, and only for what a confirm sheet handed
- * it. A request is saved in the writer's sealed queue and the worker is asked for ([CloudDeleteScheduler]); nothing is sent from here. The list of
- * deleted items is the one [library] read whole in this visit; a put back and an erase hand back exactly the line that was shown.
+ * What a confirm sheet or the card asks of the package's writer, over nothing of Android: the writer is opened for one question and closed (its
+ * keys are wiped), behind [gate], so nothing is saved for a destination that is being forgotten. [notes]: the sizes of what this phone
+ * deleted; [saved]: a request was queued (the card reads it, and the worker is asked for). Nothing here reaches the cloud.
  */
-class PhoneCloudDeletes(context: Context, private val library: LibraryVisit) : CloudDeletes {
-    private val app = context.applicationContext
-
-    override val state: StateFlow<DeletesState> get() = CloudDeleteStatus.state
-
-    init {
-        CloudDeleteStatus.refreshSoon(app)
-    }
-
-    override fun refresh() = CloudDeleteStatus.refreshSoon(app)
-
-    /** Opens the writer for one question and closes it (its keys are wiped); [DeleteAsked.Refused] or null when it cannot be opened. */
-    private suspend fun <T> withWriter(cannot: (DeleteAsked.Refused) -> T, block: (Removals) -> T): T = withContext(Dispatchers.IO) {
+internal class DeleteRequests(
+    private val open: () -> Repository.RemovalsOpen,
+    private val notes: () -> DeleteNotes?,
+    private val gate: DeleteRunGate,
+    private val saved: () -> Unit,
+) {
+    /** Opens the writer for one question; [cannot] when it cannot be opened now (with the destination's reason, when it gave one). */
+    fun <T> withWriter(cannot: (DeleteAsked.Refused) -> T, block: (Removals) -> T): T = gate.within({ cannot(DeleteAsked.Refused()) }) {
         try {
-            when (val made = CloudSession.phoneRepository(app).removals(BackupStores.ledgerOnUse(app))) {
+            when (val made = open()) {
                 is Repository.RemovalsOpen.Cannot -> cannot(DeleteAsked.Refused(made.why))
                 is Repository.RemovalsOpen.Ready -> made.use { block(it.removals) }
             }
@@ -51,70 +47,123 @@ class PhoneCloudDeletes(context: Context, private val library: LibraryVisit) : C
     /** Saved only when the writer says it queued the request; a refusal with its reason, and any other answer, is "not now": nothing is assumed done. */
     private fun answered(asked: Asked, count: Int): DeleteAsked = when (asked) {
         is Asked.Queued -> {
-            CloudDeleteStatus.refresh(app)
-            CloudDeleteScheduler.ask(app)
+            saved()
             DeleteAsked.Saved(count)
         }
         is Asked.Refused -> DeleteAsked.Refused(asked.why)
         else -> DeleteAsked.Refused()
     }
 
-    override suspend fun firstDelete(): Boolean = withContext(Dispatchers.IO) {
-        val stamp = CloudSession.phoneRepository(app).stamp() ?: return@withContext false
-        CloudStores.state(app, stamp).format() < CloudDeleteGate.FORMAT_WITH_DELETES
-    }
-
-    override suspend fun delete(items: List<DeleteItem>): DeleteAsked {
+    fun saveDelete(items: List<DeleteItem>): DeleteAsked {
         val chosen = items.distinctBy { it.id }
         if (chosen.isEmpty()) return DeleteAsked.Refused()
         return withWriter({ it }) { writer ->
             // The sizes are noted first: a request saved without them would say less on its card, never more.
-            CloudDeleteStatus.notes(app)?.remember(chosen)
+            notes()?.remember(chosen)
             answered(writer.request(chosen.map { it.id }, RemovalMode.Delete(CloudDeleteRules.HOLD_DAYS)), chosen.size)
         }
     }
 
-    override suspend fun held(): HeldList {
-        val lines = library.deleted() ?: return HeldList(known = false)
-        val target = CloudStores.currentBucket(app) ?: return HeldList(known = false)
-        return withWriter({ HeldList(known = false) }) { writer ->
-            val ledger = BackupStores.ledgerOnUse(app)
-            val phone = HashMap<String, Pair<String, Boolean>>()
-            for (row in ledger.removed(target).values) if (row.destPath.startsWith(OBJECTS)) phone[row.destPath.removePrefix(OBJECTS)] = row.key to row.again
-            val notes = CloudDeleteStatus.notes(app)
-            val keptUnder = notes?.kept().orEmpty()
-            val known = CloudDeleteRules.Known(
-                erased = notes?.erased().orEmpty(),
-                kept = lines.values.filter { keptUnder[it.id] == (it.atMs to it.purgeAfterMs) }.mapTo(HashSet()) { it.id },
-                phoneKeys = phone,
-                asked = writer.pending().flatMapTo(HashSet()) { row -> row.items.map { it.id } },
-                sizes = notes?.sizes().orEmpty(),
-            )
-            val shown = CloudDeleteRules.held(lines.values.map { CloudDeleteRules.Line(it.id, it.atMs, it.purgeAfterMs) }, known, System.currentTimeMillis())
-            HeldList(known = true, items = shown, cannotErase = notes?.cannotErase() == true)
-        }
-    }
-
-    override suspend fun putBack(items: List<HeldItem>): DeleteAsked {
+    fun savePutBack(items: List<HeldItem>): DeleteAsked {
         val chosen = items.filter { it.canPutBack }.distinctBy { it.id }
         if (chosen.isEmpty()) return DeleteAsked.Refused()
         return withWriter({ it }) { writer -> answered(writer.request(chosen.map { it.id }, RemovalMode.PutBack, seenOf(chosen)), chosen.size) }
     }
 
-    override suspend fun eraseNow(items: List<HeldItem>): DeleteAsked {
+    fun saveErase(items: List<HeldItem>): DeleteAsked {
         val chosen = items.filter { it.canEraseNow }.distinctBy { it.id }
         if (chosen.isEmpty()) return DeleteAsked.Refused()
         return withWriter({ it }) { writer -> answered(writer.request(chosen.map { it.id }, RemovalMode.EraseNow, seenOf(chosen)), chosen.size) }
     }
 
-    override suspend fun backUpAgain(item: HeldItem): Boolean {
-        val key = item.phoneKey?.takeIf { item.canBackUpAgain } ?: return false
-        return withWriter({ false }) { writer -> writer.backUpAgain(key) }
+    /**
+     * The card's Cancel: every delete and erase no run has started on leaves the queue. **A put back that waits is never taken out here**: it
+     * was asked for while its item could still be put back, and dropped it would let the item be erased when its hold ends. What a run has
+     * started on stays and is counted, so the card can say that no cancel takes it back. Null: the requests could not be opened.
+     */
+    fun cancel(): DeleteCancelled? = withWriter({ null }) { writer ->
+        var cancelled = 0
+        var deletes = 0
+        var erases = 0
+        for (row in writer.pending()) {
+            if (row.action == RemovalAction.PUT_BACK) continue
+            val took = writer.cancel(row.rowId)
+            cancelled += took
+            if (row.action == RemovalAction.ERASE_NOW) erases += row.items.size - took else deletes += row.items.size - took
+        }
+        DeleteCancelled(cancelled, deletes, erases)
     }
 
-    override suspend fun cancel(): Int = withWriter({ 0 }) { writer ->
-        writer.pending().toList().sumOf { writer.cancel(it.rowId) }.also { CloudDeleteStatus.refresh(app) }
+    private companion object {
+        const val TAG = "CloudDelete"
     }
+}
+
+/**
+ * The phone's [CloudDeletes]: **the one place in the app that asks the package's writer for a deletion**, and only for what a confirm sheet handed
+ * it. A request is saved in the writer's sealed queue ([DeleteRequests]) and the worker is asked for ([CloudDeleteScheduler]); nothing is sent
+ * from here. The list of deleted items is the one [library] read whole in this visit; a put back and an erase hand back exactly the line that was shown.
+ */
+class PhoneCloudDeletes(context: Context, private val library: LibraryVisit) : CloudDeletes {
+    private val app = context.applicationContext
+    private val requests = DeleteRequests(
+        open = { CloudSession.phoneRepository(app).removals(BackupStores.ledgerOnUse(app)) },
+        notes = { CloudDeleteStatus.notes(app) },
+        gate = CloudDeleteScheduler.gate,
+        saved = {
+            CloudDeleteStatus.refresh(app)
+            CloudDeleteScheduler.ask(app)
+        },
+    )
+
+    override val state: StateFlow<DeletesState> get() = CloudDeleteStatus.state
+
+    init {
+        CloudDeleteStatus.refreshSoon(app)
+    }
+
+    override fun refresh() = CloudDeleteStatus.refreshSoon(app)
+
+    override suspend fun firstDelete(): Boolean = withContext(Dispatchers.IO) {
+        val stamp = CloudSession.phoneRepository(app).stamp() ?: return@withContext false
+        CloudStores.state(app, stamp).format() < CloudDeleteGate.FORMAT_WITH_DELETES
+    }
+
+    override suspend fun delete(items: List<DeleteItem>): DeleteAsked = withContext(Dispatchers.IO) { requests.saveDelete(items) }
+
+    override suspend fun held(): HeldList {
+        val lines = library.deleted() ?: return HeldList(known = false)
+        val target = CloudStores.currentBucket(app) ?: return HeldList(known = false)
+        return withContext(Dispatchers.IO) {
+            requests.withWriter({ HeldList(known = false) }) { writer ->
+                val ledger = BackupStores.ledgerOnUse(app)
+                val phone = HashMap<String, Pair<String, Boolean>>()
+                for (row in ledger.removed(target).values) if (row.destPath.startsWith(OBJECTS)) phone[row.destPath.removePrefix(OBJECTS)] = row.key to row.again
+                val notes = CloudDeleteStatus.notes(app)
+                val keptUnder = notes?.kept().orEmpty()
+                val known = CloudDeleteRules.Known(
+                    erased = notes?.erased().orEmpty(),
+                    kept = lines.values.filter { keptUnder[it.id] == (it.atMs to it.purgeAfterMs) }.mapTo(HashSet()) { it.id },
+                    phoneKeys = phone,
+                    asked = writer.pending().flatMapTo(HashSet()) { row -> row.items.map { it.id } },
+                    sizes = notes?.sizes().orEmpty(),
+                )
+                val shown = CloudDeleteRules.held(lines.values.map { CloudDeleteRules.Line(it.id, it.atMs, it.purgeAfterMs) }, known, System.currentTimeMillis())
+                HeldList(known = true, items = shown, cannotErase = notes?.cannotErase() == true)
+            }
+        }
+    }
+
+    override suspend fun putBack(items: List<HeldItem>): DeleteAsked = withContext(Dispatchers.IO) { requests.savePutBack(items) }
+
+    override suspend fun eraseNow(items: List<HeldItem>): DeleteAsked = withContext(Dispatchers.IO) { requests.saveErase(items) }
+
+    override suspend fun backUpAgain(item: HeldItem): Boolean {
+        val key = item.phoneKey?.takeIf { item.canBackUpAgain } ?: return false
+        return withContext(Dispatchers.IO) { requests.withWriter({ false }) { writer -> writer.backUpAgain(key) } }
+    }
+
+    override suspend fun cancel(): DeleteCancelled? = withContext(Dispatchers.IO) { requests.cancel().also { CloudDeleteStatus.refresh(app) } }
 
     override fun dismissResult() {
         Thread({
@@ -124,7 +173,6 @@ class PhoneCloudDeletes(context: Context, private val library: LibraryVisit) : C
     }
 
     private companion object {
-        const val TAG = "CloudDelete"
         const val OBJECTS = "o/"
     }
 }

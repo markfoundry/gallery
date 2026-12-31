@@ -124,11 +124,17 @@ class CloudDeleteGateTest {
         val rows = listOf(
             RemovalRow(1, RemovalAction.DELETE, 30, 0, mutableListOf(RemovalItem(id(1), null), RemovalItem(id(2), null, wrote = t), RemovalItem(id(3), null, step = RemovalStep.MARKED))),
             RemovalRow(2, RemovalAction.ERASE_NOW, 0, 0, mutableListOf(RemovalItem(id(4), t))),
-            RemovalRow(3, RemovalAction.PUT_BACK, 0, 0, mutableListOf(RemovalItem(id(5), t), RemovalItem(id(6), t))),
+            // Put backs: one that waits, one a run has begun (taken), one whose entry is stored.
+            RemovalRow(3, RemovalAction.PUT_BACK, 0, 0, mutableListOf(RemovalItem(id(5), t), RemovalItem(id(6), t, claimed = true), RemovalItem(id(7), t, step = RemovalStep.MARKED))),
         )
         val s = CloudDeleteGate.state(rows, DeleteWait.BUSY, CloudWhy.NEWER_FORMAT, DeleteResult(held = 1))
-        assertEquals(DeletesState(waitingDeletes = 4, waitingPutBacks = 2, cancellable = 4, wait = DeleteWait.BUSY, refused = CloudWhy.NEWER_FORMAT, result = DeleteResult(held = 1)), s)
+        // Of the four deletes and erases, the two no run has touched. No put back is Cancel's, taken or not.
+        assertEquals(DeletesState(waitingDeletes = 4, waitingPutBacks = 3, cancellable = 2, wait = DeleteWait.BUSY, refused = CloudWhy.NEWER_FORMAT, result = DeleteResult(held = 1)), s)
         assertEquals(DeletesState(), CloudDeleteGate.state(emptyList(), DeleteWait.NETWORK, null, null))
+        // Every item taken by a run: nothing to cancel, so the card offers no Cancel.
+        val taken = listOf(RemovalRow(1, RemovalAction.DELETE, 30, 0, mutableListOf(RemovalItem(id(1), null, wrote = t))), RemovalRow(2, RemovalAction.PUT_BACK, 0, 0, mutableListOf(RemovalItem(id(2), t, claimed = true))))
+        assertEquals(0, CloudDeleteGate.state(taken, DeleteWait.NETWORK, null, null).cancellable)
+        assertEquals("a put back that only waits is not counted either", 0, CloudDeleteGate.state(listOf(RemovalRow(1, RemovalAction.PUT_BACK, 0, 0, mutableListOf(RemovalItem(id(1), t)))), DeleteWait.NETWORK, null, null).cancellable)
     }
 
     @Test
@@ -175,12 +181,14 @@ class CloudDeleteGateTest {
         // ...and the entry point asks the writer for the ids of the rows it was handed, each with the line that was shown, and for nothing else:
         // only the rows the list offered the action for, once each.
         val entry = java.io.File("src/main/kotlin/com/markfoundry/gallery/backup/cloud/removal/PhoneCloudDeletes.kt").readText()
-        for ((action, offered, mode) in listOf(Triple("putBack", "canPutBack", "PutBack"), Triple("eraseNow", "canEraseNow", "EraseNow"))) {
-            val body = entry.substringAfter("override suspend fun $action(items: List<HeldItem>): DeleteAsked {").substringBefore("\n    }")
+        // The entry point hands the rows to DeleteRequests (the same file), whose save functions are the only place the request is made.
+        for ((action, offered, mode) in listOf(Triple("savePutBack", "canPutBack", "PutBack"), Triple("saveErase", "canEraseNow", "EraseNow"))) {
+            val body = entry.substringAfter("    fun $action(items: List<HeldItem>): DeleteAsked {").substringBefore("\n    }")
             assertTrue(action, body.contains("val chosen = items.filter { it.$offered }.distinctBy { it.id }"))
             assertTrue(action, body.contains("writer.request(chosen.map { it.id }, RemovalMode.$mode, seenOf(chosen))"))
             assertEquals("$action: one request, of the rows chosen", 1, Regex("""\.request\(""").findAll(body).count())
         }
+        assertTrue("the entry point's put back and erase go through those two", entry.contains("requests.savePutBack(items)") && entry.contains("requests.saveErase(items)"))
         // What that request is made of, for rows as the list offers them: a row with no such action is left out, a row handed twice is asked once.
         val handed = listOf(shown[0], shown[1], due, shown[0])
         val putBack = handed.filter { it.canPutBack }.distinctBy { it.id }

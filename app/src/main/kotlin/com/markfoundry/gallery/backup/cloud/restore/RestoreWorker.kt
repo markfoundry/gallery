@@ -29,6 +29,7 @@ import com.markfoundry.gallery.backup.BackupThrottle
 import com.markfoundry.gallery.backup.MediaStoreReader
 import com.markfoundry.gallery.backup.cloud.CloudSession
 import com.markfoundry.gallery.backup.cloud.library.DeviceLink
+import com.markfoundry.gallery.backup.cloud.removal.CloudDeleteScheduler
 import com.markfoundry.gallery.cloudgrid.RestoreLedger
 import com.markfoundry.gallery.freeup.FreeUp
 import com.markfoundry.gallery.log.Log
@@ -165,6 +166,9 @@ class RestoreWorker(context: Context, params: WorkerParameters) : CoroutineWorke
                 },
             )
         } finally {
+            // The restore has left the engine, however it ended: the deletes that waited for it are asked for now, as work of their own (it
+            // waits for Wi-Fi). Before the flag below is given up, so a Stop using that waits for this run cancels that work too.
+            CloudDeleteScheduler.ask(app)
             RestoreScheduler.inside.exit()
         }
         // A run that a newer tap, Clear or Stop using took the queue from says nothing more: the card shows what that one made.

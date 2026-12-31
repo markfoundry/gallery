@@ -333,8 +333,10 @@ class Removals(
         index.flushRemoval(putBacks.map { it.second })
         queue.settle(marked = buried + putBacks.map { it.first })
 
-        // Step 5: the list read again, and every marked id settled by what it says now.
-        if (rows.any { r -> r.items.any { it.step == RemovalStep.MARKED } } || records.putBacks().isNotEmpty() || purge) {
+        // Step 5: the list read again, and every marked id settled by what it says now. Always after this run stored a line (the list read in step 3 does
+        // not hold it: a delete would read as put back elsewhere, an Erase now as still held), whether or not this run goes on to the purge.
+        val storedNow = buried.isNotEmpty() || putBacks.isNotEmpty() || found.marked.isNotEmpty()
+        if (storedNow || rows.any { r -> r.items.any { it.step == RemovalStep.MARKED } } || records.putBacks().isNotEmpty() || purge) {
             read = index.read()
             view = checkNotNull(read.view)
         }
