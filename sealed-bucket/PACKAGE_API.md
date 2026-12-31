@@ -11,7 +11,7 @@ designed from facts. It is not that design.
   override is listed where it is the package's). A constructor row is one a host can call; a property row of a class with a
   constructor list is one of its `val`/`var` parameters, and a property row shows its type only. A string in a signature reads `"..."`.
 
-1319 declarations a host may call (1292 in `kotlin/core`, 27 in `kotlin/transport-jdk`); 412 held back.
+1320 declarations a host may call (1293 in `kotlin/core`, 27 in `kotlin/transport-jdk`); 412 held back.
 
 ## What a host may call
 
@@ -382,6 +382,7 @@ designed from facts. It is not that design.
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/CloudState.kt` | `CloudState.setNextSeq` | fun | `fun setNextSeq(n: Int)` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/CloudState.kt` | `CloudState.unreachableRuns` | fun | `fun unreachableRuns(): Int` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/CloudState.kt` | `CloudState.setUnreachableRuns` | fun | `fun setUnreachableRuns(runs: Int): Int` |
+| `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/CloudState.kt` | `CloudState.lossChanges` | val | `StateFlow<Long>` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/CoreLog.kt` | `CoreLog` | interface | `interface CoreLog` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/CoreLog.kt` | `CoreLog.d` | fun | `fun d(tag: String, message: String)` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/CoreLog.kt` | `CoreLog.i` | fun | `fun i(tag: String, message: String)` |
