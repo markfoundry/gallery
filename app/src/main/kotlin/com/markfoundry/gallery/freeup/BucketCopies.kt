@@ -159,6 +159,8 @@ object BucketCopies {
 
         override fun look(expected: Map<String, Fingerprint>, tags: Map<String, String>): Map<String, CopyLook> = copyLooks(check.look(wholes(expected), tags))
 
+        override fun lookStrict(expected: Map<String, Fingerprint>, tags: Map<String, String>): Map<String, CopyLook> = copyLooks(check.look(wholes(expected), tags, strict = true))
+
         override fun lookAfter(expected: Map<String, Fingerprint>, tags: Map<String, String>): Map<String, CopyLook> = copyLooks(check.lookAfter(wholes(expected), tags))
 
         private fun wholes(expected: Map<String, Fingerprint>) = expected.mapValues { (_, f) -> BucketCopy.Whole(f.size, f.sha256) }

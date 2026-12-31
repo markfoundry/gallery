@@ -23,6 +23,9 @@ object FreeUpLimits {
      * Trash request of [BATCH_SIZE]): the items wait together until that one is read, so none is checked without it.
      */
     const val QUICK_WINDOW = 20
+
+    /** A cloud copy over this many bytes (32 MiB) is spot-checked unless "Check videos in full" is on: the cloud package's own limit (`BucketCopies.readBack`). */
+    const val SPOT_OVER = 32L shl 20
     const val DEFAULT_AGE_DAYS = 30
 
     /** Never under a week, whatever is asked. */

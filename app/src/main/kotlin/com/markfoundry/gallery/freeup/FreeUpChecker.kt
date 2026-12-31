@@ -57,9 +57,14 @@ data class CheckResult(
 class QuickCheck(
     val looks: HashedLook,
     val window: Int = FreeUpLimits.QUICK_WINDOW,
-    val pick: (Int) -> Int = { kotlin.random.Random.nextInt(it) },
+    val pick: (Int) -> Int = RANDOM,
     val dropped: () -> Unit = {},
-)
+) {
+    companion object {
+        /** Any of them, each as likely: which copy is read back cannot be told beforehand. */
+        val RANDOM: (Int) -> Int = { kotlin.random.Random.nextInt(it) }
+    }
+}
 
 /**
  * The check (design 1.4): each candidate's original bytes read whole and bracketed ([BracketedRead]), then its copy listed afresh
@@ -245,7 +250,7 @@ class FreeUpChecker(
 
         /** (a) and (c): the ledger row's upload record, when the file read now has that hash and length. */
         private fun proofOf(l: Local): UploadProof? =
-            FreeUpRules.uploadProof(l.c.record)?.takeIf { it.sha256 == l.print.sha256 && l.c.record.sizeBytes == l.print.size }
+            FreeUpRules.uploadProof(l.c.record)?.takeIf { it.sha256 == l.print.sha256 && l.c.record.sizeBytes == l.print.size && FreeUpRules.quickTakes(l.print.size, inFull) }
 
         /** The copy read back as a full check does, and the item settled; a long read that cannot run now is left for a run that can. */
         private fun readBack(l: Local): Boolean {
@@ -277,7 +282,7 @@ class FreeUpChecker(
             if (pending.isEmpty()) return
             val window = pending.toList()
             val looks = try {
-                quick!!.looks.lookHashed(
+                quick!!.looks.lookQuick(
                     window.associate { (l, _) -> l.c.record.destPath to l.print },
                     window.associate { (l, proof) -> l.c.record.destPath to proof.tag },
                 )

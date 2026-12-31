@@ -336,9 +336,18 @@ object FreeUpRules {
     fun uploadProof(row: BackupRecord): UploadProof? {
         val sha = row.sha256 ?: return null
         val tag = row.copyTag ?: return null
-        if (sha.length != 64 || !sha.all { it in '0'..'9' || it in 'a'..'f' } || tag.isBlank()) return null
+        if (sha.length != 64 || !sha.all { it in '0'..'9' || it in 'a'..'f' } || !CHECKSUM_TAG.matches(tag)) return null
         return UploadProof(sha, tag)
     }
+
+    /** The form of a tag that is a write's checksum: 32 hex characters, or those with a dash and a count of parts. Nothing else is an upload's record. */
+    private val CHECKSUM_TAG = Regex("[0-9a-fA-F]{32}(-[1-9][0-9]{0,4})?")
+
+    /**
+     * The Quick check may take an item of [sizeBytes]: not one the choices want read back whole ([inFull], "Check videos in full",
+     * and over [FreeUpLimits.SPOT_OVER]). Such an item is read back in full, as that switch says.
+     */
+    fun quickTakes(sizeBytes: Long, inFull: Boolean): Boolean = !inFull || sizeBytes <= FreeUpLimits.SPOT_OVER
 
     /**
      * The choices a check's work runs under: [asked], the ones it was started with, unless they ask for the Quick check and the
@@ -404,14 +413,15 @@ object FreeUpRules {
      * read as far as the choices ask now: whole, or spot-checked while [inFull] ("Check videos in full") is off. A record that does not say
      * how far ([ReadLevel.NONE]: kept by a build before this was) never counts: it is checked again. A Quick-checked record
      * ([ReadLevel.QUICK]) counts only when [quick] says the choices ask for the Quick check (never by default), at a bucket, with the
-     * tag its upload recorded: nowhere else is it taken as a read-back.
+     * tag its upload recorded: nowhere else is it taken as a read-back. With [inFull] an item over [FreeUpLimits.SPOT_OVER] is to be
+     * read back whole: a Quick-checked record of one is refused as a spot check is ([quickTakes]).
      */
     fun isValid(r: FreeUpRecord, destination: FreeUpDestination, nowMs: Long, inFull: Boolean, quick: Boolean = false): Boolean =
         r.state == FreeUpState.VERIFIED && r.target == destination.target && r.stamp == destination.stamp && r.sha256.isNotEmpty() &&
             r.verifiedAt in 1..nowMs && nowMs - r.verifiedAt < FreeUpLimits.VALID_MS &&
             (
                 r.readLevel == ReadLevel.WHOLE || (r.readLevel == ReadLevel.SPOT && !inFull) ||
-                    (r.readLevel == ReadLevel.QUICK && quick && destination.isBucket && r.copyTag.isNotEmpty())
+                    (r.readLevel == ReadLevel.QUICK && quick && destination.isBucket && r.copyTag.isNotEmpty() && quickTakes(r.sizeBytes, inFull))
                 )
 
     /**

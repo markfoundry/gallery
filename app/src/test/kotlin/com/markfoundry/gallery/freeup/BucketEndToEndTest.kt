@@ -194,6 +194,36 @@ class BucketEndToEndTest {
     }
 
     @Test
+    fun anObjectInAnArchiveClassOrWithAWeakTagIsNeverPassedByTheQuickCheck() {
+        val made = (1L..6L).map { photo(it) }
+        segment(1, made.map { it.second })
+        val all = made.map { uploaded(it.first) }
+        fun bytesOf(n: Long) = rig.server.objects.getValue("o/" + id(n)).bytes
+        // 1: moved to an archive by a lifecycle rule (its length and tag as they were). 2: an archive tier of another kind. 3: being
+        // restored from one. 4: answered with a weak tag. 5: said to be in the standard class. 6: no class said (the standard one).
+        rig.server.objects["o/" + id(1)] = Stored(bytesOf(1), mapOf("x-amz-storage-class" to "GLACIER"))
+        rig.server.objects["o/" + id(2)] = Stored(bytesOf(2), mapOf("x-amz-archive-status" to "DEEP_ARCHIVE_ACCESS"))
+        rig.server.objects["o/" + id(3)] = Stored(bytesOf(3), mapOf("x-amz-storage-class" to "DEEP_ARCHIVE", "x-amz-restore" to "ongoing-request=\"true\""))
+        rig.server.objects["o/" + id(4)] = Stored(bytesOf(4), emptyMap(), "W/\"" + md5(bytesOf(4)) + "\"")
+        rig.server.objects["o/" + id(5)] = Stored(bytesOf(5), mapOf("x-amz-storage-class" to "STANDARD"))
+        val check = session(all.map { it.record.destPath })
+        try {
+            val r = quickCheck(check, pick = { 0 }).check(all, CheckControl())
+            assertEquals(CheckEnd.DONE, r.end)
+            assertEquals(1, r.quick)
+        } finally {
+            check.close()
+        }
+        // Only 5 and 6 passed (5 was the one read back). The other four were read back in full: here the fake cloud still answers reads.
+        assertEquals(ReadLevel.QUICK, store.get(dest.target, 6)!!.readLevel)
+        assertEquals(0, gets(6))
+        for (n in 1L..5L) {
+            assertEquals("photo $n", ReadLevel.WHOLE, store.get(dest.target, n)!!.readLevel)
+            assertTrue(gets(n) > 0)
+        }
+    }
+
+    @Test
     fun withACloudThatGivesNoTagOnReadsTheQuickCheckReadsEveryCopyBack() {
         val made = (1L..3L).map { photo(it) }
         segment(1, made.map { it.second })

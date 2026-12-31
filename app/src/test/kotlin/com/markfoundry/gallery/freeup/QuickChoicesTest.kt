@@ -149,14 +149,39 @@ class QuickChoicesTest {
     }
 
     @Test
-    fun anUploadRecordIsOnlyAWholeOne() {
+    fun withCheckVideosInFullAQuickStampOfAnItemOverTheSpotCheckSizeIsNotACheck() {
+        val dest = FakeBucketSession.DEST
+        val small = record(ReadLevel.QUICK).copy(sizeBytes = FreeUpLimits.SPOT_OVER)
+        val big = record(ReadLevel.QUICK).copy(sizeBytes = FreeUpLimits.SPOT_OVER + 1)
+        assertEquals(BucketCopies.readBack(inFull = false).wholeUpTo, FreeUpLimits.SPOT_OVER)
+        assertTrue(FreeUpRules.isValid(big, dest, FakeClock.NOW, inFull = false, quick = true))
+        assertTrue(FreeUpRules.isValid(small, dest, FakeClock.NOW, inFull = true, quick = true))
+        // The switch asks for a bigger item to be read back whole: a Quick stamp of one is refused as a spot check is, for the offer,
+        // the summary and the move alike.
+        assertFalse(FreeUpRules.isValid(big, dest, FakeClock.NOW, inFull = true, quick = true))
+        assertFalse(FreeUpRules.isValid(big.copy(readLevel = ReadLevel.SPOT), dest, FakeClock.NOW, inFull = true, quick = true))
+        assertTrue(FreeUpRules.isValid(big.copy(readLevel = ReadLevel.WHOLE), dest, FakeClock.NOW, inFull = true, quick = true))
+        assertFalse(FreeUpRules.movable(big, dest, FakeClock.NOW, inFull = true, proofs = mapOf(7L to UploadProof(big.sha256, big.copyTag))))
+        assertEquals(0, FreeUpCounts.summary(listOf(big), dest, FakeClock.NOW, inFull = true, quick = true).verifiedQuick)
+        assertEquals(1, FreeUpCounts.summary(listOf(big), dest, FakeClock.NOW, inFull = false, quick = true).verifiedQuick)
+    }
+
+    @Test
+    fun anUploadRecordIsOnlyAWholeOneWithATagOfAChecksumsForm() {
         val row = BackupRecord("k", 64, 1000, "o/aa", 5)
+        val sha = "ab".repeat(32)
+        val tag = "0123456789abcdef0123456789abcdef"
         assertNull(FreeUpRules.uploadProof(row))
-        assertNull(FreeUpRules.uploadProof(row.copy(sha256 = "ab".repeat(32))))
-        assertNull(FreeUpRules.uploadProof(row.copy(copyTag = "tag")))
-        assertNull(FreeUpRules.uploadProof(row.copy(sha256 = "AB".repeat(32), copyTag = "tag")))
-        assertNull(FreeUpRules.uploadProof(row.copy(sha256 = "ab".repeat(31), copyTag = "tag")))
-        assertNull(FreeUpRules.uploadProof(row.copy(sha256 = "ab".repeat(32), copyTag = "")))
-        assertEquals(UploadProof("ab".repeat(32), "tag"), FreeUpRules.uploadProof(row.copy(sha256 = "ab".repeat(32), copyTag = "tag")))
+        assertNull(FreeUpRules.uploadProof(row.copy(sha256 = sha)))
+        assertNull(FreeUpRules.uploadProof(row.copy(copyTag = tag)))
+        assertNull(FreeUpRules.uploadProof(row.copy(sha256 = "AB".repeat(32), copyTag = tag)))
+        assertNull(FreeUpRules.uploadProof(row.copy(sha256 = "ab".repeat(31), copyTag = tag)))
+        assertEquals(UploadProof(sha, tag), FreeUpRules.uploadProof(row.copy(sha256 = sha, copyTag = tag)))
+        assertEquals(UploadProof(sha, "$tag-12"), FreeUpRules.uploadProof(row.copy(sha256 = sha, copyTag = "$tag-12")))
+        assertEquals(UploadProof(sha, tag.uppercase()), FreeUpRules.uploadProof(row.copy(sha256 = sha, copyTag = tag.uppercase())))
+        // Any other text is no checksum: blank, a word, a weak tag, a quoted one, a short one, a count of no parts.
+        for (other in listOf("", " ", "tag", "W/$tag", "W/\"$tag\"", "\"$tag\"", tag.dropLast(1), "$tag-", "$tag-0", "$tag-x", "${tag}0")) {
+            assertNull(other, FreeUpRules.uploadProof(row.copy(sha256 = sha, copyTag = other)))
+        }
     }
 }

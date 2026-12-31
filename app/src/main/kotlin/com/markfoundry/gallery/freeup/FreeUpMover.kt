@@ -301,9 +301,16 @@ class FreeUpMover(
      * The copies of [records] looked at: with the hashes they were checked with when the reader knows them ([HashedLook]), and the tags
      * their read-backs gave ([FreeUpRecord.copyTag]), else the sizes.
      */
-    private fun lookAt(records: List<FreeUpRecord>): Map<String, CopyLook> =
-        (copies as? HashedLook)?.lookHashed(records.associate { it.destPath to Fingerprint(it.sizeBytes, it.sha256) }, FreeUpRules.copyTags(records))
-            ?: copies.look(records.associate { it.destPath to it.sizeBytes })
+    private fun lookAt(records: List<FreeUpRecord>): Map<String, CopyLook> {
+        val hashed = copies as? HashedLook ?: return copies.look(records.associate { it.destPath to it.sizeBytes })
+        fun prints(of: List<FreeUpRecord>) = of.associate { it.destPath to Fingerprint(it.sizeBytes, it.sha256) }
+        // A Quick-checked copy was never read back: it is looked at as its check looked at it (the same method, no weaker one).
+        val (quick, read) = records.partition { it.readLevel == ReadLevel.QUICK }
+        val out = HashMap<String, CopyLook>()
+        if (read.isNotEmpty()) out += hashed.lookHashed(prints(read), FreeUpRules.copyTags(read))
+        if (quick.isNotEmpty()) out += hashed.lookQuick(prints(quick), FreeUpRules.copyTags(quick))
+        return out
+    }
 
     /** What the gate sent and what came of the wait. */
     private class Asked(val sent: List<FreeUpRecord>, val before: Map<Long, LocalRow>, val wait: TrashWait.End) : Gated

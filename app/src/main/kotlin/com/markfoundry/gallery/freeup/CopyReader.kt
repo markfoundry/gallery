@@ -43,6 +43,12 @@ interface HashedLook {
     fun lookHashed(copies: Map<String, Fingerprint>, tags: Map<String, String> = emptyMap()): Map<String, CopyLook>
 
     /**
+     * The look of the Quick check, for a copy that was not read back: as [lookHashed], and stricter ([BucketSession.lookStrict]): the
+     * upload's tag must be given and be the very one the cloud answers now, and the object must be one a read reaches at once.
+     */
+    fun lookQuick(copies: Map<String, Fingerprint>, tags: Map<String, String>): Map<String, CopyLook>
+
+    /**
      * The look after the photos reached Trash, which never throws and is never silent: what it can prove of each copy now (gone, changed,
      * there), and [CopyLook.NOT_CHECKED] only where it could not look at all (no unmetered network, the bucket did not answer).
      */

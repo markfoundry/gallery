@@ -211,7 +211,7 @@ internal class FreeUpService(private val app: Context) : FreeUpEngine {
         val ids = checked.mapTo(HashSet()) { it.item.id }
         val unchecked = if (dest.isBucket) choice.candidates.filter { it.item.id !in ids } else emptyList()
         // The Quick check takes a copy with an upload record on the cloud's word and reads back one in FreeUpLimits.QUICK_WINDOW of them; the rest as ever.
-        val quick = if (options.method == CheckMethod.QUICK) unchecked.filter { FreeUpRules.uploadProof(it.record) != null } else emptyList()
+        val quick = if (options.method == CheckMethod.QUICK) unchecked.filter { FreeUpRules.uploadProof(it.record) != null && FreeUpRules.quickTakes(it.item.sizeBytes, options.checkVideosInFull) } else emptyList()
         val quickIds = quick.mapTo(HashSet()) { it.item.id }
         val toRead = unchecked.filter { it.item.id !in quickIds }.map { it.item.sizeBytes }
         val back = BucketCopies.readBack(options.checkVideosInFull)

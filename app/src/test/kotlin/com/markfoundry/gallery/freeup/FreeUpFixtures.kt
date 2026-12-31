@@ -367,6 +367,18 @@ class FakeBucketSession : BucketSession {
         }
     }
 
+    /** Object paths a lifecycle rule moved to an archive: their length and tag are as they were, and no read reaches them. */
+    val archived = HashSet<String>()
+
+    /** The paths of each strict look ([lookStrict]), in order. */
+    val strictLooks = mutableListOf<Set<String>>()
+
+    /** As the real one: [look], and never there without the upload's tag given, or for an archived object. */
+    override fun lookStrict(expected: Map<String, Fingerprint>, tags: Map<String, String>): Map<String, CopyLook> {
+        strictLooks += expected.keys.toSet()
+        return look(expected, tags).mapValues { (p, l) -> if (l == CopyLook.THERE && (tags[p] == null || p in archived)) CopyLook.NOT_CHECKED else l }
+    }
+
     /** As the real one: what each `HEAD` proves (gone, changed), whatever [lookAnswers] says of the list; nothing when it cannot be made. */
     override fun lookAfter(expected: Map<String, Fingerprint>, tags: Map<String, String>): Map<String, CopyLook> {
         afterLooks += expected
