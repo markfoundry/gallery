@@ -26,12 +26,12 @@ Until now a backup only took whole folders (`BackupSelection.sources`). The fold
 12. **Stop.** "Stop" (the page's or the notification's) stops the selection's work with every other backup work. What was copied stays; the set is marked stopped, written down before Stop returns (one appended line, never a rewrite of the file, since Stop is pressed on the main thread), so nothing starts it again by itself (not even after the app is closed right then), and the card offers **Back up** (go on) and **Remove from list** (forget what is not backed up; nothing is deleted anywhere). A new selection or Retry also lets it go on.
 13. **A changed destination.** A set that was made for another destination cannot run any more. It is dropped, and the file written again without it, when the destination changes (a drive chosen, a bucket set up, "Stop using": `BackupScheduler.cancelRetries`, which every change ends in), and again whenever a selection is asked for or its work runs.
 
-14. **A file sent to a bucket is done only when the bucket's index lists it.** An uploaded object whose index entry is still only in this phone's journal cannot be found by a restore or another phone. So a file recorded in a run to a bucket stays in the set as "uploaded, not listed"; after the run has put its index down the worker asks the destination (`KeyedTarget.listed`, which looks at the bucket and tries once more to store the journal) and only a yes makes those files done. A no is loud: the request ends with `flushFailed`, each such file answers `NotListed`, the log says how many, and the card says "sent, but the bucket's list of files could not be updated" with **Retry**. The next run for the selection (Retry, the next selection, or the app coming to the front) copies nothing again and asks the index again. A drive has no index: its file is done at the ledger write.
+14. **A file sent to a bucket is done only when the bucket's index lists it.** An uploaded object whose index entry is still only in this phone's journal cannot be found by a restore or another phone. So a file recorded in a run to a bucket stays in the set, marked as sent, and counts as waiting (`Pending`, the request not `finished`) until the run has ended and asked the index: between its upload and that question it is neither done nor "not listed", also after a kill at that moment. After the run has put its index down the worker asks the destination (`KeyedTarget.listed`, which looks at the bucket and tries once more to store the journal) and only a yes makes those files done. A no is loud: the request ends with `flushFailed`, each such file answers `NotListed`, the log says how many, and the card says "sent, but the bucket's list of files could not be updated" with **Retry**. The next run for the selection (Retry, the next selection, or the app coming to the front) copies nothing again and asks the index again. A drive has no index: its file is done at the ledger write.
 15. **A request never waits without work.** If the process is killed after a request was written and before its work was queued, the app queues it again when it comes to the front, unless the user stopped it (rule 12). A set that only waits for the bucket's index (rule 14) is started this way at most every 15 minutes, so an index that cannot be stored does not start a run, with its notification, at every return to the app.
 16. **Changed rules.** When "Only while charging" is changed for the bucket, each kind of work is started again under the new rule only if that kind was active: a selection's work is queued again as a selection's work, and a run over the folders is started only if one was queued or running. A selection never turns into a backup of the folders.
 17. **"Stop using" forgets the selections of that destination**, with the ledger's rows: what waited, what failed and what the finished requests kept. The file is written again at once without them, as it is for "Remove from list" and for a set dropped by rule 13. A place that is set up again later starts with an empty list. In "Stop using" the selections go after the ledger's rows and before the key and this phone's journal, so a kill in between leaves no file marked as sent without a journal.
-19. **Setting up the same place again.** When a setup clears the ledger's rows or this phone's records of the bucket (a new repository, or one joined with another key), the selections of that place are forgotten at the same moment (`CloudSetupFlow.keep`): a file that was sent and not yet listed would otherwise read as listed, because the journal that held its entry is gone and an empty journal answers "everything is listed". As a second guard, a file marked as sent is listed only while the ledger still has the very row that was recorded for it (the same object, size and time); if not, it goes back to waiting and is sent again (`SelectedRun.ended`).
-18. **A selection's run leaves the folders' backup alone.** Its ending does not cancel a retry the folders' backup has waiting, and its own retries are work for the selection again. A library that cannot be read is tried three times by the selection's own count: the waits behind a running backup (rule 5) are not counted, and the count starts again when it gives up or the library is read.
+18. **Setting up the same place again.** When a setup clears the ledger's rows or this phone's records of the bucket (a new repository, one joined with another key, or one joined with the same key that this phone held for another place: the ledger stays, the journal goes), the selections of that place are forgotten at the same moment (`CloudSetupFlow.keep`): a file that was sent and not yet listed would otherwise read as listed, because the journal that held its entry is gone and an empty journal answers "everything is listed". As a second guard, a file marked as sent is listed only while the ledger still has the very row that was recorded for it (the same object, size and time); if not, it goes back to waiting and is sent again (`SelectedRun.ended`). That guard sees lost ledger rows only: a journal lost while the ledger and the set are kept would still read as listed, and it is the forgetting above, not the guard, that covers every place where the journal is deleted today. The row is looked up by the key the ledger row itself carries, so a file renamed between the tap and the run, or one whose key changed because a twin with its name came or went, is done after one run. A setup that fails after the selections were forgotten (a full phone at the ledger, a restore that did not stop) has still dropped the list: nothing is lost but the list, and the items can be chosen again.
+19. **A selection's run leaves the folders' backup alone.** Its ending does not cancel a retry the folders' backup has waiting, and its own retries are work for the selection again. A library that cannot be read is tried three times by the selection's own count: the waits behind a running backup (rule 5) are not counted, and the count starts again when it gives up or the library is read.
 
 ## How it runs
 
@@ -54,7 +54,7 @@ when (val plan = answer.plan) {
 
 SelectedBackups.progress(context, requestId)     // Flow<SelectedProgress?>: total, done, pending, failed, notListed; null once forgotten
 val end = SelectedBackups.await(context, requestId) // returns when no file of it waits to be copied
-end?.flushFailed                                 // true: files were uploaded and the bucket's index does not list them
+end?.flushFailed                                 // true: files were uploaded, the run ended, and the bucket's index, asked then, does not list them
 end?.outcomeOf(mediaId)                          // Done(copy), Pending, NotListed, Failed(reason) or NotInRequest
 ```
 
@@ -63,8 +63,8 @@ end?.outcomeOf(mediaId)                          // Done(copy), Pending, NotList
 | Answer | Meaning |
 |---|---|
 | `NotInRequest` | The id was not put into this request's set: left out at the tap (blurred, in the Trash, too big, not in the library, a copy in the backup's folder, already backed up), part of another request, or unknown. **The request says nothing about it. Never done.** |
-| `Pending` | In the set, waiting to be copied. |
-| `NotListed` | Uploaded, and the bucket's index does not list it (the flush is pending or failed). Never check or remove a phone copy for it. It becomes `Done` in a later run; follow `progress`. |
+| `Pending` | In the set: waiting to be copied, or sent to the bucket by a run that has not yet ended and asked the index. |
+| `NotListed` | Uploaded, the run that sent it has ended, and the bucket's index, asked at that end, does not list it (the flush failed). Never check or remove a phone copy for it. It is not answered while the selection's work is still running: until the run has asked, the file is `Pending` and `await` does not return. It becomes `Done` when a later run's question is answered yes; follow `progress`. |
 | `Failed(reason)` | Not backed up: `NOT_COPIED`, `TOO_BIG` or `GONE`. |
 | `Done(copy)` | A member of the request that is backed up: copied and verified by its runs, or found by them in the ledger with the size and modified time it has now and present at the destination; for a bucket also listed by the index. `copy` is the ledger row of that copy (`BackupRecord`: key, size, modified time, the drive's path or the bucket's object `o/<id>`, when), or null when it was not kept (a request written by an older build): then the ledger is asked. |
 
@@ -78,7 +78,32 @@ A duplicate: when the bucket already holds the same bytes under another file, no
 
 A finished request stays known until eight newer ones have finished, or until "Remove from list", "Stop using" or another destination forgets it: `progress` and `await` then answer null, which is not done either.
 
+### What slice B changes in its port
+
+`PhoneBackupSelected` was written against the first shape of `SelectedOutcome` and does not compile against this branch (`Done` is a class now, and there is a new answer). The changes:
+
+```kotlin
+when (val o = progress.outcomeOf(mediaId)) {
+    is SelectedOutcome.Done -> uploadedAndListed(o.copy)     // was: SelectedOutcome.Done ->. Keep o.copy: it is the copy to verify (null: ask the ledger)
+    SelectedOutcome.NotInRequest -> notBackedUpByThisRequest // new. Never maps to done: the request says nothing about this id
+    SelectedOutcome.NotListed -> uploadNotListed             // final for this run: the index was asked and said no
+    SelectedOutcome.Pending -> stillWaiting                  // await has not returned, or the request was stopped
+    is SelectedOutcome.Failed -> failed(o.why)
+}
+```
+
+- Check `progress.request.target` against the destination chosen now before anything else: a request for another destination is not an answer about this one.
+- `await` returns only when the run has ended and asked the index, so a `NotListed` seen after `await` is the index's answer, not a moment in between. A request the user stopped, or whose work was killed, stays `Pending` and `await` keeps waiting: give the wait an end of its own.
+- `progress` and `await` answer null for a request that was forgotten ("Remove from list", "Stop using", another destination, a setup of the same place that cleared its records): not done.
+- Verify every item before the phone's copy goes, `Done` ones included (see above), and allow for a duplicate's row.
+
+### What is checked by reading the source only
+
+These need Android or the page to run, so the tests read the code for them (`SelectedWiringTest`): the order of the steps in `CloudStores.forgetNow` (the selections go after the ledger's rows and before the key and the journal), the `forgetSelections` lambda in `CloudSetupPage`, `BackupScheduler.cancelRetries` calling `SelectedBackups.destinationChanged`, the `tryAgain` count of failed library reads in `BackupWorker`, a selection's ending not dropping the folders' waiting retry, `reapplyRules` starting each kind only if it was active, and Stop writing before it returns. The rules behind them are tested by running them (`SelectedQueueTest`, `SelectedSetTest`, `CloudSetupFlowTest`).
+
 ## Not done, and limits
+
+- Stop is pressed on the main thread and writes one line there. In a process that has not used the set yet, that first use also reads the whole list (a small file), and it can wait for a rewrite of the list that the worker is doing at that moment.
 
 - A selection queued behind a long run starts up to the back-off after that run ends, not at once (rule 5).
 - The card counts; it does not list the failed items or open them.
