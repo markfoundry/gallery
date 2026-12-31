@@ -53,8 +53,8 @@ when (val plan = answer.plan) {
 // plan.sorted: items (in the set), already, tooBig, refused (by library id, with the reason).
 
 SelectedBackups.progress(context, requestId)     // Flow<SelectedProgress?>: total, done, pending, failed, notListed; null once forgotten
-val end = SelectedBackups.await(context, requestId) // returns when no file of it waits to be copied
-end?.flushFailed                                 // true: files were uploaded, the run ended, and the bucket's index, asked then, does not list them
+val end = SelectedBackups.await(context, requestId) // returns when no file of it waits to be copied and the run has asked the index; no time limit
+end?.flushFailed                                 // true: files were uploaded, the run ended, and it could not confirm that the bucket's index lists them
 end?.outcomeOf(mediaId)                          // Done(copy), Pending, NotListed, Failed(reason) or NotInRequest
 ```
 
@@ -64,7 +64,7 @@ end?.outcomeOf(mediaId)                          // Done(copy), Pending, NotList
 |---|---|
 | `NotInRequest` | The id was not put into this request's set: left out at the tap (blurred, in the Trash, too big, not in the library, a copy in the backup's folder, already backed up), part of another request, or unknown. **The request says nothing about it. Never done.** |
 | `Pending` | In the set: waiting to be copied, or sent to the bucket by a run that has not yet ended and asked the index. |
-| `NotListed` | Uploaded, the run that sent it has ended, and the bucket's index, asked at that end, does not list it (the flush failed). Never check or remove a phone copy for it. It is not answered while the selection's work is still running: until the run has asked, the file is `Pending` and `await` does not return. It becomes `Done` when a later run's question is answered yes; follow `progress`. |
+| `NotListed` | Uploaded, the run that sent it has ended, and that run could not confirm that the bucket's index lists it: the index, asked at that end, said no (the flush failed), or the backup's own list could not be read then, so the copy could not be vouched for and the index was not asked. Never check or remove a phone copy for it. A file is `Pending`, not `NotListed`, from the moment a run sends it until that run has asked. A file that an earlier run left `NotListed` stays `NotListed` while a later run goes (that run sends nothing again, so nothing changes until it asks at its end). It becomes `Done` when a later run's question is answered yes; follow `progress`. |
 | `Failed(reason)` | Not backed up: `NOT_COPIED`, `TOO_BIG` or `GONE`. |
 | `Done(copy)` | A member of the request that is backed up: copied and verified by its runs, or found by them in the ledger with the size and modified time it has now and present at the destination; for a bucket also listed by the index. `copy` is the ledger row of that copy (`BackupRecord`: key, size, modified time, the drive's path or the bucket's object `o/<id>`, when), or null when it was not kept (a request written by an older build): then the ledger is asked. |
 
@@ -93,7 +93,8 @@ when (val o = progress.outcomeOf(mediaId)) {
 ```
 
 - Check `progress.request.target` against the destination chosen now before anything else: a request for another destination is not an answer about this one.
-- `await` returns only when the run has ended and asked the index, so a `NotListed` seen after `await` is the index's answer, not a moment in between. A request the user stopped, or whose work was killed, stays `Pending` and `await` keeps waiting: give the wait an end of its own.
+- `await` returns only when the run has ended and asked the index, so a `NotListed` seen after `await` is that run's answer, not a moment in between. `await` has no time limit: a request the user stopped, or whose work was killed or waits for Wi-Fi or the charger, stays `Pending` and `await` keeps waiting. B must bound its own wait (today its port ends only on B's cancel).
+- Act on the snapshot `await` returned. "Asked" is kept per destination, not per request: when another request later sends files to the same bucket, a file this request left `NotListed` reads `Pending` again until that run has asked. Reading `progress` again later can therefore differ from what `await` returned; neither answer is `Done`.
 - `progress` and `await` answer null for a request that was forgotten ("Remove from list", "Stop using", another destination, a setup of the same place that cleared its records): not done.
 - Verify every item before the phone's copy goes, `Done` ones included (see above), and allow for a duplicate's row.
 
@@ -119,6 +120,7 @@ These need Android or the page to run, so the tests read the code for them (`Sel
 
 1. **A private folder that is shown is backed up.** Only an item that is blurred and not shown now is left out ("show them first"). Once the blur is lifted, or the viewer shows the page, the item is backed up like any other, as the folders' backup already takes a private folder that is chosen. To a bucket it keeps its private mark; to a drive the copy is a plain file. The other choice is to refuse every item of a private folder.
 2. **The selection is cleared when "Back up" is tapped**, also when the answer is that some items were left out, that mobile data is asked about (and the question is then dismissed), that no destination is chosen, that a restore or a Vault import is going, or that the phone is full. The other choice is to keep the selection until the backup is accepted.
+3. **"Listed" is the package's word, with its limit.** `KeyedTarget.listed()` for a bucket means "this phone's journal has no entry left to store". A journal record that does not open (damaged on disk) is skipped when the journal is read, so a damaged record reads as nothing waiting, and the file it was for reads as listed although no segment may hold its entry. This is how the package reads its journal for every run, not something this slice added; "Move to cloud" relies on it. To decide: accept it (B checks the index itself before it removes a phone copy), or change the package so a record that does not open counts as waiting.
 
 ## Words for owner sign-off
 
@@ -163,6 +165,7 @@ The card on Back up photos (it starts with "Your selection."):
 | Its run is going | Your selection. Backing up your selection: 5 to go | none (Stop is on the main card) |
 | It waits for a run, the network or the charger | Your selection. 5 selected items are waiting to be backed up | none |
 | After a Stop | Your selection. 5 selected items are not backed up yet | Back up, Remove from list |
+| Sent by a run that was cut off before it asked the bucket's list | Your selection. 3 selected items are not backed up yet | Back up, Remove from list |
 | Some failed | Your selection. 3 selected items were not backed up: 1 could not be copied, 2 are no longer on this phone | Retry, Remove from list |
 | Too big | Your selection. 1 selected item was not backed up: 1 is too big for this destination | Retry, Remove from list |
 | The bucket's index could not be updated | Your selection. 3 selected items were sent, but the bucket's list of files could not be updated. Not backed up yet: a restore would not find them. | Retry, Remove from list |
