@@ -105,6 +105,7 @@ import com.markfoundry.gallery.settings.ToggleSetting
 import com.markfoundry.gallery.ui.components.IconWell
 import com.markfoundry.gallery.ui.components.LocalHaptics
 import com.markfoundry.gallery.ui.components.PRESS_SCALE_KEY
+import com.markfoundry.gallery.ui.components.WellTone
 import com.markfoundry.gallery.ui.components.dot.DropdownMenu
 import com.markfoundry.gallery.ui.components.dot.FilledTonalIconButton
 import com.markfoundry.gallery.ui.components.dot.Slider
@@ -209,7 +210,8 @@ fun RowSurface(
 /**
  * The inside of a standard row: optional icon well, title, supporting text, a trailing part. [alignTop] puts the icon and
  * the trailing part level with the title instead of the middle of the row, for a row whose text runs long. [below] sits
- * under the supporting text, in the text column (a "Details" link).
+ * under the supporting text, in the text column (a "Details" link). [destructive]: the row deletes something, so its title
+ * and icon take the error colour, as `SegmentedListItem(destructive = true)` does: one look for every such row.
  */
 @Composable
 fun RowContent(
@@ -220,6 +222,7 @@ fun RowContent(
     icon: ImageVector? = null,
     alignTop: Boolean = false,
     below: (@Composable ColumnScope.() -> Unit)? = null,
+    destructive: Boolean = false,
     trailing: (@Composable () -> Unit)? = null,
 ) {
     val motion = LocalMotion.current
@@ -232,10 +235,10 @@ fun RowContent(
         verticalAlignment = if (alignTop) Alignment.Top else Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(Spacing.sm),
     ) {
-        if (icon != null) IconWell(icon)
+        if (icon != null) IconWell(icon, tone = if (destructive) WellTone.ERROR else WellTone.SECONDARY)
         // A helper line that appears or changes (a setting becomes disabled) grows the row instead of jumping.
         Column(Modifier.weight(1f).animateContentSize(motion.spatial())) {
-            Text(title, style = MaterialTheme.typography.bodyLarge)
+            Text(title, style = MaterialTheme.typography.bodyLarge, color = if (destructive) MaterialTheme.colorScheme.error else Color.Unspecified)
             if (!supporting.isNullOrEmpty()) {
                 Text(supporting, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
@@ -292,7 +295,7 @@ fun RollingText(text: String, style: TextStyle, color: Color, modifier: Modifier
     ) { Text(it, style = style, color = color, maxLines = maxLines, overflow = TextOverflow.Ellipsis) }
 }
 
-/** The small heading above a group ("Video", "Sharing"). */
+/** The small heading above a group ("Video", "Sharing"). It starts where the text of a row without an icon starts. */
 @Composable
 fun GroupLabel(text: String, modifier: Modifier = Modifier) {
     Text(
@@ -300,7 +303,7 @@ fun GroupLabel(text: String, modifier: Modifier = Modifier) {
         style = MaterialTheme.typography.titleSmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
         modifier = modifier
-            .padding(start = Spacing.xs, top = Spacing.sm, bottom = Spacing.xs)
+            .padding(start = Spacing.listItemHorizontal, top = Spacing.sm, bottom = Spacing.xs)
             .semantics { heading() },
     )
 }
