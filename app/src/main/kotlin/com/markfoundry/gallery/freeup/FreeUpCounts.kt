@@ -123,6 +123,7 @@ object FreeUpCounts {
         val elsewhere = elsewhereCount > 0
         return FreeUpTrashNote(
             count = ours.size,
+            quick = if (bucket) ours.count { it.readLevel == ReadLevel.QUICK } else 0,
             destination = name,
             firstCheckedMs = checked.minOrNull() ?: 0,
             lastCheckedMs = checked.maxOrNull() ?: 0,

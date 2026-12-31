@@ -2437,7 +2437,8 @@ have no new field. The worker's input carries the method; missing or unknown the
 - Choose, the new row: "How to check", "Full" / "Quick", "Full: reads every copy back from your cloud." / "Quick: asks your
   cloud for each copy's size and checksum, and reads a few back."
 - Under Check with Quick chosen: "Quick check: your cloud is asked for the size and checksum of 1,200 copies. About 1 in 20 of
-  them is read back. If one of those does not match, all of them are read back. 40 items have no record the Quick check can
+  them is read back. If one of those does not match, the Quick check stops and the items still on this phone are read back in
+  full. 40 items have no record the Quick check can
   use, so they are read back in full." The download line counts those 40 and a twentieth of the 1,200.
 - The move's confirm: "3 were checked by the Quick check: your cloud reported each copy with the size and checksum recorded
   at backup, and this phone's file matched that record. They were not read back." beside the lines for those read back.

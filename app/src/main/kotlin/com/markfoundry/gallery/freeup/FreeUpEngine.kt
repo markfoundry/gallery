@@ -523,6 +523,11 @@ data class FreeUpTrashNote(
     val goneElsewhere: Boolean = false,
     val notLookedElsewhere: Boolean = false,
     val changedThenTrashed: Int = 0,
+    /**
+     * How many of [count] went on a Quick check ([ReadLevel.QUICK]): their copy was not read back, the bucket's word for its length and
+     * checksum was compared. The note never says such a copy was verified against.
+     */
+    val quick: Int = 0,
 )
 
 /**

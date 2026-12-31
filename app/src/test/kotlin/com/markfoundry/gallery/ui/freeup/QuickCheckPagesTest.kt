@@ -33,7 +33,7 @@ class QuickCheckPagesTest {
             both.toString(),
             both.contains(
                 "Quick check: your cloud is asked for the size and checksum of 1,200 copies. About 1 in 20 of them is read back. If one of those does not match, " +
-                    "all of them are read back. 40 items have no record the Quick check can use, so they are read back in full.",
+                    "the Quick check stops and the items still on this phone are read back in full. 40 items have no record the Quick check can use, so they are read back in full.",
             ),
         )
         assertEquals("1 item has no record the Quick check can use, so it is read back in full.", BucketText.quickNote(0, 1, US))
@@ -74,5 +74,15 @@ class QuickCheckPagesTest {
         assertTrue(texts(u).toString(), texts(u).any { it.contains(BucketText.QUICK_DROPPED) })
         assertTrue(texts(ui(quick = 0, full = 0).copy(check = FreeUpCheckState(lastEnd = CheckEnd.DONE))).none { it.contains("Quick check stopped") })
         assertTrue(BucketText.QUICK_DROPPED.contains("did not match this phone's file, or could not be read"))
+        // The same words whatever the check's end was, so they promise no read that a stopped check did not make, and they say what
+        // is true of every end: the choice, what counts, and what was moved before.
+        for (end in listOf(CheckEnd.STOPPED, CheckEnd.DESTINATION_GONE)) {
+            val stopped = ui(quick = 0, full = 0).copy(check = FreeUpCheckState(lastEnd = end, quickDropped = true))
+            assertTrue(end.name, texts(stopped).any { it.contains(BucketText.QUICK_DROPPED) })
+        }
+        assertFalse(BucketText.QUICK_DROPPED.contains("Every item was"))
+        assertTrue(BucketText.QUICK_DROPPED.contains("How to check is on Full again, and nothing the Quick check passed counts as checked now."))
+        assertTrue(BucketText.QUICK_DROPPED.contains("check again if this check did not finish"))
+        assertTrue(BucketText.QUICK_DROPPED.contains("Items already in Trash were not checked again."))
     }
 }

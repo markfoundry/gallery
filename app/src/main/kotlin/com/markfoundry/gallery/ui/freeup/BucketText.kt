@@ -77,7 +77,7 @@ object BucketText {
         when (quick) {
             0 -> null
             1 -> "Quick check: your cloud is asked for the size and checksum of 1 copy, and it is read back too."
-            else -> "Quick check: your cloud is asked for the size and checksum of ${n(quick, locale)} copies. About 1 in ${FreeUpLimits.QUICK_WINDOW} of them is read back. If one of those does not match, all of them are read back."
+            else -> "Quick check: your cloud is asked for the size and checksum of ${n(quick, locale)} copies. About 1 in ${FreeUpLimits.QUICK_WINDOW} of them is read back. If one of those does not match, the Quick check stops and the items still on this phone are read back in full."
         },
         when (full) {
             0 -> null
@@ -86,9 +86,14 @@ object BucketText {
         },
     ).joinToString(" ")
 
-    /** After a Quick check that stopped itself: said with the check's end, and the choice shows Full again. */
-    const val QUICK_DROPPED = "The Quick check stopped: a copy read back from your cloud did not match this phone's file, or could not be read. " +
-        "Every item was then checked by reading its copy back in full."
+    /**
+     * After a Quick check that stopped itself, said with the check's end whatever that end was (done, stopped, the cloud gone): the
+     * choice is Full again, nothing it passed counts, and what was moved before is as it was. It promises no read that may not have run.
+     */
+    const val QUICK_DROPPED = "The Quick check stopped itself: a copy read back from your cloud did not match this phone's file, or could not be read. " +
+        "How to check is on Full again, and nothing the Quick check passed counts as checked now. " +
+        "Items still on this phone are checked by reading their copies back in full: check again if this check did not finish. " +
+        "Items already in Trash were not checked again."
 
     /**
      * Items the last check did not read in full: such a read runs only while the check shows its notification, to its end (Android did not
