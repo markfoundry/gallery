@@ -38,7 +38,7 @@ class TabsTest {
     @Test
     fun theUtilitiesTabKeepsEveryToolInOrderAndNoAlbums() {
         val tab = code("ui/albums/UtilitiesTab.kt")
-        val tools = listOf("People", "Vault", "Cleanup", "Trash", "Tags", "Stats", "Drives", "Back up")
+        val tools = listOf("People", "Vault", "Cleanup", "Trash", "Tags", "Stats", "Drives", "Backup")
         // The cards, and Dot's group of rows, in the same order as the Library tab had them.
         val cards = Regex("""ToolCard\(Icons\.Outlined\.\w+, "([^"]+)"""").findAll(tab).map { it.groupValues[1] }.toList()
         val rows = Regex("""Tool\(Icons\.Outlined\.\w+, "([^"]+)"""").findAll(tab).map { it.groupValues[1] }.toList()

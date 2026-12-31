@@ -56,7 +56,7 @@ class DriveTextTest {
 
     @Test
     fun theLibraryToolCardLeadsWithACount() {
-        assertEquals("None added", DriveText.toolLine(0, us))
+        assertEquals("None", DriveText.toolLine(0, us))
         assertEquals("1 added", DriveText.toolLine(1, us))
         assertEquals("3 added", DriveText.toolLine(3, us))
     }

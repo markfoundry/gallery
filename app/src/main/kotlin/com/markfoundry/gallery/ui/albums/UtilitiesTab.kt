@@ -75,7 +75,7 @@ data class UtilityToolStatus(val people: String? = null, val cleanup: String? = 
 
 /**
  * The Utilities tab (layout A; the Library tab of design 5.16 without its albums, which moved under the photos): the
- * tool cards (People, Vault, Cleanup, Trash, Tags, Stats, Drives, Back up), the row for blurred folders while there are
+ * tool cards (People, Vault, Cleanup, Trash, Tags, Stats, Drives, Backup), the row for blurred folders while there are
  * some, the Map row and the Audio row. Content scrolls under the floating bar. [onOpenRoute] opens another area's
  * screen by its [Route]; [onOpenCollection] opens the Trash.
  */
@@ -181,7 +181,7 @@ private fun LazyListScope.line(key: String, content: @Composable () -> Unit) =
     item(key = key, contentType = key) { Box(itemMotion()) { content() } }
 
 /**
- * People, Vault, Cleanup and Trash in a 2 x 2 grid, 8 dp apart (design 5.16), then Tags and Stats, Drives and Back up.
+ * People, Vault, Cleanup and Trash in a 2 x 2 grid, 8 dp apart (design 5.16), then Tags and Stats, Drives and Backup.
  * Each card is one button.
  */
 @Composable
@@ -212,7 +212,7 @@ private fun Tools(
             Tool(Icons.Outlined.Sell, "Tags", tags, onTags), // tags
             Tool(Icons.Outlined.QueryStats, "Stats", null, onStats), // statsblur
             Tool(Icons.Outlined.Usb, "Drives", drives, onDrives), // usbbackup
-            Tool(Icons.Outlined.Backup, "Back up", backup, onBackup),
+            Tool(Icons.Outlined.Backup, "Backup", backup, onBackup),
         )
         ToolGroup(tools, Modifier.hiddenHeading("Tools"))
         return
@@ -234,7 +234,7 @@ private fun Tools(
         // usbbackup: a row of two more under them.
         Row(Modifier.height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(Spacing.s)) {
             ToolCard(Icons.Outlined.Usb, "Drives", onDrives, Modifier.weight(1f).fillMaxHeight(), status = drives)
-            ToolCard(Icons.Outlined.Backup, "Back up", onBackup, Modifier.weight(1f).fillMaxHeight(), status = backup)
+            ToolCard(Icons.Outlined.Backup, "Backup", onBackup, Modifier.weight(1f).fillMaxHeight(), status = backup)
         }
     }
 }

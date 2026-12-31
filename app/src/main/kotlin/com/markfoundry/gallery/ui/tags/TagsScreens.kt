@@ -2,6 +2,7 @@ package com.markfoundry.gallery.ui.tags
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.Crossfade
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.navigationBarsPadding
@@ -47,6 +48,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -70,6 +72,7 @@ import com.markfoundry.gallery.ui.albums.ListThumbShape
 import com.markfoundry.gallery.ui.albums.NameDialog
 import com.markfoundry.gallery.ui.albums.OrganizeSizes
 import com.markfoundry.gallery.ui.albums.PushedTopBar
+import com.markfoundry.gallery.ui.components.dot.LinearProgressIndicator
 import com.markfoundry.gallery.ui.albums.SelectionActionsHost
 import com.markfoundry.gallery.ui.albums.ThumbRow
 import com.markfoundry.gallery.ui.albums.aboveBar
@@ -131,14 +134,32 @@ fun TagsEntry(
     // Opened on one tag (from a tag chip in a photo's details): Back leaves, to the photo, instead of showing the list.
     val closeTag = { if (startTagId != null) onBack() else openId = null }
     BackHandler(enabled = openId != null) { closeTag() }
-    // The database opens in a moment; nothing to show before it does.
-    if (store == null) return
-    AnimatedContent(openId, transitionSpec = { motion.fadeThrough() }, label = "tagsEntry") { id ->
-        if (id == null) {
-            TagList(vm, store, snackbar, scope, onOpenTag = { openId = it }, onBack = onBack)
+    // The database opens in a moment. Until it does the page is already there (its bar, and a bar that moves), never a blank screen;
+    // the list then fades in over it.
+    Crossfade(store, animationSpec = motion.effects(), label = "tagsStore") { opened ->
+        if (opened == null) {
+            TagsOpening(onBack)
         } else {
-            TagGrid(vm, settings, actions, store, id, snackbar, scope, onOpen, onBack = closeTag)
+            AnimatedContent(openId, transitionSpec = { motion.fadeThrough() }, label = "tagsEntry") { id ->
+                if (id == null) {
+                    TagList(vm, opened, snackbar, scope, onOpenTag = { openId = it }, onBack = onBack)
+                } else {
+                    TagGrid(vm, settings, actions, opened, id, snackbar, scope, onOpen, onBack = closeTag)
+                }
+            }
         }
+    }
+}
+
+/** The Tags page while its database opens: the same top bar, and a progress bar where the list will be. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun TagsOpening(onBack: () -> Unit) {
+    val scroll = TopAppBarDefaults.pinnedScrollBehavior()
+    Scaffold(contentWindowInsets = WindowInsets(0), topBar = { PushedTopBar(title = "Tags", onBack = onBack, scroll = scroll) }) { padding ->
+        LinearProgressIndicator(
+            Modifier.padding(padding).fillMaxWidth().padding(horizontal = Spacing.screenMargin).semantics { contentDescription = "Opening your tags" },
+        )
     }
 }
 

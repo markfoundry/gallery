@@ -98,7 +98,8 @@ fun PeopleSettingsScreen(
         ) {
             SegmentedList {
                 item(
-                    "People", supporting = "Group photos by who is in them", icon = Icons.Outlined.Face,
+                    // On: the line says what the switch does when it is turned off, so the confirm that follows is no surprise.
+                    "People", supporting = if (on) "Turning this off deletes all face data" else "Group photos by who is in them", icon = Icons.Outlined.Face,
                     onClick = { if (on) onAskDelete() else onTurnOn() },
                     trailing = {
                         Switch(checked = on, onCheckedChange = { want ->
