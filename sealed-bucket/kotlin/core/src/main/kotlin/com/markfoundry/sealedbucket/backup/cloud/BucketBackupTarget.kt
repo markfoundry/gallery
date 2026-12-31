@@ -654,7 +654,9 @@ class BucketBackupTarget(
                 val sent = CloudKeys.hex(sha.digest())
                 index.add(entry.copy(sha256 = sent, atMs = now()))
                 // Only a bucket whose own tag of the stored object is the checksum of the bytes sent vouches for them: any other form keeps none.
-                if (head.etag?.trim()?.trim('"')?.equals(sealedTag, ignoreCase = true) == true) stored[hex] = StoredCopy(sent, sealedTag) else stored.remove(hex)
+                // The tag is kept as the bucket wrote it, so a later HEAD's answer is compared with the same text.
+                val given = head.etag?.trim()?.trim('"')
+                if (given != null && given.equals(sealedTag, ignoreCase = true)) stored[hex] = StoredCopy(sent, given) else stored.remove(hex)
                 if (byContent != null) uploaded.putIfAbsent(sent, hex to source.sizeBytes)
                 lostIds.remove(hex)
                 if (index.pendingCount() >= flushEvery) flushQuietly()

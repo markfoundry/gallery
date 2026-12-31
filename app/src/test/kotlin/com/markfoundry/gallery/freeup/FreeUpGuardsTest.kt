@@ -182,6 +182,20 @@ class FreeUpGuardsTest {
     }
 
     @Test
+    fun theWorkerKeepsTheFullReadBackOnceTheQuickCheckStopsAndGoesOnUnderIt() {
+        // The worker needs Android, so its wiring is held as text; the rules it calls are behaviour (QuickChoicesTest, QuickCheckTest).
+        val worker = source("freeup/FreeUpWorker.kt")
+        assertTrue(worker.contains("val options = FreeUpRules.checkOptions(kept, asked)"))
+        assertTrue(worker.contains("var quickDropped = FreeUpRules.dropped(kept, asked)"))
+        assertTrue(worker.contains("if (service.store.options() == options && !service.store.saveOptions(options.copy(method = CheckMethod.FULL))) Log.w("))
+        assertTrue(worker.contains("quick = options.method == CheckMethod.QUICK && !quickDropped,"))
+        assertTrue(worker.contains("KEY_QUICK_DROPPED to quickDropped"))
+        // The store's summary and the move take the method from the kept choices only.
+        assertTrue(source("freeup/FreeUpCounts.kt").contains("quick = o?.method == CheckMethod.QUICK"))
+        assertTrue(source("freeup/FreeUpRules.kt").contains("if (options.method != CheckMethod.QUICK) null else"))
+    }
+
+    @Test
     fun theChecksSessionReadsEveryCopyBackAsTheChoicesSay() {
         // The worker opens the check's session with the switch, and the session gives it to the package's read-back.
         assertTrue(source("freeup/FreeUpWorker.kt").contains("BucketCopies.open(app, dest, (choice.candidates.map { it.record.destPath } + inTrash).toSet(), inFull = options.checkVideosInFull)"))
