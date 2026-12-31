@@ -1051,6 +1051,99 @@ class RemovalsTest {
         assertEquals(2, w.marker().version)
     }
 
+    // ------------------------------------------------------------------------------------------------ a screen and a run at once
+
+    @Test
+    fun anUndoWhileARunIsGoingIsNeverAppliedByThatRun() {
+        val w = World()
+        val ids = w.backup(2)
+        w.pass(HOUR)
+        val asked = w.removals().request(ids, RemovalMode.Delete(0)) as Asked.Queued
+        // The screen's writer and the worker's are two objects over the same files; the Undo lands after the run read its queue.
+        val screen = w.removals()
+        var undone = -1
+        w.server.onRequest = { r -> if (undone < 0 && r.method == "PUT" && r.key == "repo.json") undone = screen.cancel(asked.rowId) }
+        val run = w.removals().run()
+        w.server.onRequest = null
+        assertEquals("the Undo was told it took both out", 2, undone)
+        assertEquals(RemovalEnd.DONE, run.end)
+        assertEquals(0, run.marked)
+        assertTrue("no tombstone was written", ids.none { w.view().of(it).deleted })
+        assertTrue(w.rig.index().graves().isEmpty())
+        assertEquals(setOf<String>(), w.removedPlaces())
+        assertTrue("and the run did not put the row back", w.removals().pending().isEmpty())
+        // However long after: nothing of them is erased.
+        w.pass(40 * DAY)
+        w.removals().run()
+        assertTrue(ids.all(w::both))
+        assertTrue(w.server.requests("DELETE").isEmpty())
+    }
+
+    @Test
+    fun aRequestMadeWhileARunIsGoingIsKeptForTheNextRun() {
+        val w = World()
+        val ids = w.backup(2)
+        w.pass(HOUR)
+        w.removals().request(ids.take(1), RemovalMode.Delete(30))
+        val screen = w.removals()
+        var asked: Asked? = null
+        w.server.onRequest = { r -> if (asked == null && r.method == "PUT" && r.key == "repo.json") asked = screen.request(ids.drop(1), RemovalMode.Delete(30)) }
+        assertEquals(1, w.removals().run().marked)
+        w.server.onRequest = null
+        assertTrue(asked is Asked.Queued)
+        assertEquals("the second request is still there", listOf(ids[1]), w.removals().pending().flatMap { row -> row.items.map { it.id } })
+        assertFalse(w.view().of(ids[1]).deleted)
+        assertEquals(1, w.removals().run().marked)
+        assertTrue(w.view().of(ids[1]).deleted)
+    }
+
+    @Test
+    fun anUndoAfterTheLineWasRecordedTakesNothingOutAndSaysSo() {
+        val w = World()
+        val ids = w.backup(1)
+        w.pass(HOUR)
+        val asked = w.removals().request(ids, RemovalMode.Delete(30)) as Asked.Queued
+        val screen = w.removals()
+        var undone = -1
+        w.server.onRequest = { r -> if (undone < 0 && r.method == "PUT" && r.key.startsWith("x/")) undone = screen.cancel(asked.rowId) }
+        assertEquals(1, w.removals().run().marked)
+        w.server.onRequest = null
+        assertEquals("too late for a cancel: the screen asks for a put back", 0, undone)
+        assertTrue(w.view().of(ids[0]).deleted)
+        assertEquals(setOf("o/${ids[0]}"), w.removedPlaces())
+    }
+
+    @Test
+    fun anUndoOfAPutBackThatHasStartedTakesNothingOut() {
+        val w = World()
+        val ids = w.backup(1)
+        w.pass(HOUR)
+        w.delete(ids)
+        val asked = w.removals().request(ids, RemovalMode.PutBack, mapOf(ids[0] to w.winner(ids[0]))) as Asked.Queued
+        val screen = w.removals()
+        var undone = -1
+        w.server.onRequest = { r -> if (undone < 0 && r.method == "PUT" && r.key.startsWith("t/")) undone = screen.cancel(asked.rowId) }
+        assertEquals(1, w.removals().run().putBack)
+        w.server.onRequest = null
+        assertEquals("its thumbnail was being written: it is put back, and the cancel says it took nothing out", 0, undone)
+        assertFalse(w.view().of(ids[0]).deleted)
+        assertTrue(w.removals().pending().isEmpty())
+    }
+
+    @Test
+    fun anUndoKeptOnAScreenNeverNamesALaterRequest() {
+        val w = World()
+        val ids = w.backup(2)
+        w.pass(HOUR)
+        val first = w.removals().request(ids.take(1), RemovalMode.Delete(30)) as Asked.Queued
+        assertEquals(1, w.removals().cancel(first.rowId))
+        assertFalse("the queue is empty, and its file gone", w.rig.removalsFile.exists())
+        val second = w.removals().request(ids.drop(1), RemovalMode.Delete(30)) as Asked.Queued
+        assertTrue(second.rowId != first.rowId)
+        assertEquals("the old Undo takes nothing of the new request", 0, w.removals().cancel(first.rowId))
+        assertEquals(1, w.removals().pending().size)
+    }
+
     private class Marker(val version: Int, val raisedMs: Long?)
 
     private companion object {

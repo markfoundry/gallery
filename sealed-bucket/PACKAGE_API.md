@@ -11,7 +11,7 @@ designed from facts. It is not that design.
   override is listed where it is the package's). A constructor row is one a host can call; a property row of a class with a
   constructor list is one of its `val`/`var` parameters, and a property row shows its type only. A string in a signature reads `"..."`.
 
-1362 declarations a host may call (1335 in `kotlin/core`, 27 in `kotlin/transport-jdk`); 636 held back.
+1362 declarations a host may call (1335 in `kotlin/core`, 27 in `kotlin/transport-jdk`); 638 held back.
 
 ## What a host may call
 
@@ -1609,11 +1609,12 @@ designed from facts. It is not that design.
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/RemovalFiles.kt` | `RemovalAction` | enum class | `class RemovalAction` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/RemovalFiles.kt` | `RemovalStep` | enum class | `class RemovalStep` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/RemovalFiles.kt` | `RemovalItem` | class | `class RemovalItem(...)` |
-| `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/RemovalFiles.kt` | `RemovalItem()` | constructor | `RemovalItem(val id: String, val seen: Tombstone?, var wrote: Tombstone? = null, var step: RemovalStep = RemovalStep.QUEUED)` |
+| `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/RemovalFiles.kt` | `RemovalItem()` | constructor | `RemovalItem(val id: String, val seen: Tombstone?, var wrote: Tombstone? = null, var step: RemovalStep = RemovalStep.QUEUED, var claimed: Boolean = false)` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/RemovalFiles.kt` | `RemovalItem.id` | val | `String` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/RemovalFiles.kt` | `RemovalItem.seen` | val | `Tombstone?` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/RemovalFiles.kt` | `RemovalItem.wrote` | var | `Tombstone?` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/RemovalFiles.kt` | `RemovalItem.step` | var | `RemovalStep` |
+| `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/RemovalFiles.kt` | `RemovalItem.claimed` | var | `Boolean` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/RemovalFiles.kt` | `RemovalRow` | class | `class RemovalRow(...)` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/RemovalFiles.kt` | `RemovalRow()` | constructor | `RemovalRow(val rowId: Long, val action: RemovalAction, val holdDays: Int, val askedAtMs: Long, val items: MutableList<RemovalItem>)` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/RemovalFiles.kt` | `RemovalRow.rowId` | val | `Long` |
@@ -1622,12 +1623,13 @@ designed from facts. It is not that design.
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/RemovalFiles.kt` | `RemovalRow.askedAtMs` | val | `Long` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/RemovalFiles.kt` | `RemovalRow.items` | val | `MutableList<RemovalItem>` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/RemovalFiles.kt` | `RemovalQueue` | class | `class RemovalQueue(...)` |
-| `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/RemovalFiles.kt` | `RemovalQueue()` | constructor | `RemovalQueue(private val file: File?, private val keys: CloudKeys, stamp: String)` |
-| `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/RemovalFiles.kt` | `RemovalQueue.save` | fun | `fun save()` |
+| `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/RemovalFiles.kt` | `RemovalQueue()` | constructor | `RemovalQueue(private val file: File, private val keys: CloudKeys, stamp: String)` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/RemovalFiles.kt` | `RemovalQueue.rows` | fun | `fun rows(): List<RemovalRow>` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/RemovalFiles.kt` | `RemovalQueue.add` | fun | `fun add(action: RemovalAction, holdDays: Int, items: List<RemovalItem>, nowMs: Long): RemovalRow` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/RemovalFiles.kt` | `RemovalQueue.cancel` | fun | `fun cancel(rowId: Long): Int` |
-| `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/RemovalFiles.kt` | `RemovalQueue.drop` | fun | `fun drop(row: RemovalRow, item: RemovalItem)` |
+| `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/RemovalFiles.kt` | `RemovalQueue.claim` | fun | `fun claim(rowId: Long, id: String, wrote: Tombstone?): Boolean` |
+| `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/RemovalFiles.kt` | `RemovalQueue.release` | fun | `fun release(rowId: Long, id: String)` |
+| `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/RemovalFiles.kt` | `RemovalQueue.settle` | fun | `fun settle(marked: Collection<Pair<Long, String>> = emptyList(), done: Collection<Pair<Long, String>> = emptyList())` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/RemovalFiles.kt` | `RemovalState` | class | `class RemovalState(...)` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/RemovalFiles.kt` | `RemovalState()` | constructor | `RemovalState(private val file: File?, private val stamp: String? = null)` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/RemovalFiles.kt` | `RemovalState.keptUnder` | fun | `fun keptUnder(id: String): Tombstone?` |

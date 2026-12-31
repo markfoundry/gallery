@@ -147,7 +147,11 @@ class Removals(
         }
     }
 
-    /** Undo before the bucket was reached: the ids of [rowId] that are still only queued leave the queue; how many. After that an undo is a put back. */
+    /**
+     * Undo before the bucket was reached: the ids of [rowId] that nothing was begun for leave the queue; how many. An id a run has taken (its line is
+     * recorded, or its put back begun) is not counted and is not taken out, **also while that run is still going**: for those the undo is a put back
+     * (of a delete) or a new delete (of a put back). Safe beside a run, from any writer of this destination.
+     */
     fun cancel(rowId: Long): Int = queue.cancel(rowId)
 
     /**
@@ -183,6 +187,12 @@ class Removals(
             running.exit()
             log.i(TAG, "run: marked=${tally.marked} putBack=${tally.putBack} erased=${tally.purge?.erased?.size ?: 0} kept=${tally.purge?.kept?.size ?: 0} cannotErase=${tally.purge?.cannotErase ?: false}")
         }
+    }
+
+    /** What step 4 found out about ids it wrote nothing for: put in the queue in one step after it. */
+    private class Found {
+        val marked = ArrayList<Pair<Long, String>>()
+        val done = ArrayList<Pair<Long, String>>()
     }
 
     private class Tally {
@@ -231,22 +241,25 @@ class Removals(
         if (isTwo) state.sawFormat(CloudFormat.MARKER_MAX)
         if (writesTombstones && !isTwo) return tally.run(RemovalEnd.WAITING_FOR_MARKER)
 
-        // Step 4: each queued id, by the rules, against that view.
-        val putBacks = ArrayList<Pair<RemovalItem, CloudEntry>>()
-        val buried = ArrayList<RemovalItem>()
+        // Step 4: each queued id, by the rules, against that view. The rows are a copy of the queue as it was read here: an id is changed in the queue
+        // only by its name, so what a screen cancelled or asked for since is neither written back nor lost.
+        val putBacks = ArrayList<Pair<Pair<Long, String>, CloudEntry>>()
+        val buried = ArrayList<Pair<Long, String>>()
+        val found = Found()
         val waitingInJournal = index.graves()
         for (row in rows) {
-            for (item in row.items.toList()) {
+            for (item in row.items) {
                 if (item.step != RemovalStep.QUEUED) continue
                 if (stop()) throw InterruptedIOException("stopped")
                 // The writer clock is the bucket's own, asked for each line; without one nothing that needs a time is written.
-                val clock = s3.clock.nowMs() ?: return tally.run(RemovalEnd.WAITING_FOR_TIME)
+                val clock = s3.clock.nowMs() ?: return tally.run(RemovalEnd.WAITING_FOR_TIME).also { queue.settle(found.marked, found.done) }
                 val x = view.of(item.id)
+                val ref = row.rowId to item.id
                 when (row.action) {
                     RemovalAction.DELETE, RemovalAction.ERASE_NOW -> {
                         // Its tombstone is in the journal already (a kill before the segment was stored): stored below, never written twice.
                         if (item.wrote != null && item.wrote in waitingInJournal) {
-                            buried += item
+                            buried += ref
                             continue
                         }
                         val w = if (row.action == RemovalAction.DELETE) {
@@ -255,43 +268,41 @@ class Removals(
                             RemovalRules.eraseNow(x, item.id, clock, item.seen, kept(item))
                         }
                         when (w) {
-                            is Written.Del -> {
-                                // The row says what it writes before it writes it.
-                                item.wrote = w.tombstone
-                                queue.save()
+                            // The row says what it writes before it writes it, in one step with "the id is still queued": an id a cancel took out
+                            // since the queue was read is not written, and an id taken here is no longer a cancel's.
+                            is Written.Del -> if (queue.claim(row.rowId, item.id, w.tombstone)) {
                                 index.bury(w.tombstone)
-                                buried += item
+                                buried += ref
                             }
-                            is Written.Skip -> skipped(row, item, w.why, tally)
+                            is Written.Skip -> skipped(row, ref, w.why, tally, found)
                             is Written.Entry -> error("a delete writes no entry")
                         }
                     }
                     RemovalAction.PUT_BACK -> when (val w = RemovalRules.putBack(x, clock, item.seen, kept(item))) {
-                        is Written.Entry -> when (val made = putBack(item.id, w.entry)) {
-                            is PutBack.Go -> putBacks += item to made.entry
-                            // The bucket did not answer: the id stays queued for the next run.
-                            PutBack.Retry -> Unit
-                            PutBack.Erased -> {
-                                tally.erasedBefore++
-                                queue.drop(row, item)
+                        // Taken before its thumbnail is written, as a delete is before its line.
+                        is Written.Entry -> if (queue.claim(row.rowId, item.id, null)) {
+                            when (val made = putBack(item.id, w.entry)) {
+                                is PutBack.Go -> putBacks += ref to made.entry
+                                // The bucket did not answer: the id stays queued for the next run, and can be cancelled again.
+                                PutBack.Retry -> queue.release(row.rowId, item.id)
+                                PutBack.Erased -> {
+                                    tally.erasedBefore++
+                                    found.done += ref
+                                }
                             }
                         }
-                        is Written.Skip -> skipped(row, item, w.why, tally)
+                        is Written.Skip -> skipped(row, ref, w.why, tally, found)
                         is Written.Del -> error("a put back writes no tombstone")
                     }
                 }
             }
         }
-        queue.save()
+        queue.settle(found.marked, found.done)
         // The segment, at once. A tombstone is in the journal only when the marker read back as 2 above (a put back's entry is a version 1 line).
         check(isTwo || index.graves().isEmpty()) { "a tombstone under a marker that does not say 2" }
         index.flushRemoval(putBacks.map { it.second })
-        for (item in buried) item.step = RemovalStep.MARKED
-        for ((item, _) in putBacks) {
-            item.step = RemovalStep.MARKED
-            records.putBack(item.id, again = true)
-        }
-        queue.save()
+        for ((ref, _) in putBacks) records.putBack(ref.second, again = true)
+        queue.settle(marked = buried + putBacks.map { it.first })
 
         // Step 5: the list read again, and every marked id settled by what it says now.
         if (rows.any { r -> r.items.any { it.step == RemovalStep.MARKED } } || records.putBacks().isNotEmpty() || purge) {
@@ -301,8 +312,9 @@ class Removals(
         val clock = s3.clock.nowMs() ?: return tally.run(RemovalEnd.WAITING_FOR_TIME)
         val deleted = LinkedHashSet<String>()
         val due = LinkedHashSet<String>()
+        val settledNow = ArrayList<Pair<Long, String>>()
         for (row in queue.rows()) {
-            for (item in row.items.toList()) {
+            for (item in row.items) {
                 if (item.step != RemovalStep.MARKED) continue
                 val x = view.of(item.id)
                 if (row.action == RemovalAction.PUT_BACK) {
@@ -320,10 +332,10 @@ class Removals(
                 } else {
                     tally.putBackElsewhere++
                 }
-                queue.drop(row, item)
+                settledNow += row.rowId to item.id
             }
         }
-        queue.save()
+        queue.settle(done = settledNow)
         if (deleted.isNotEmpty()) settled.deleted(deleted)
 
         // A put back is looked at once more, in the run that made it and in the next one: its original must still be there.
@@ -377,16 +389,16 @@ class Removals(
     /** This phone's purge kept the id under the very tombstone the user saw. */
     private fun kept(item: RemovalItem): Boolean = item.seen != null && records.keptUnder(item.id) == item.seen
 
-    /** Nothing was written for [item], for [why]: it is counted for the words and leaves the queue, or (its own line is there) goes on to be settled. */
-    private fun skipped(row: RemovalRow, item: RemovalItem, why: SkipWhy, tally: Tally) {
+    /** Nothing was written for the id of [ref], for [why]: it is counted for the words and leaves the queue, or (its own line is there) goes on to be settled. */
+    private fun skipped(row: RemovalRow, ref: Pair<Long, String>, why: SkipWhy, tally: Tally, found: Found) {
         when (why) {
             SkipWhy.WRITTEN -> {
-                item.step = RemovalStep.MARKED
+                found.marked += ref
                 return
             }
             // A put back of an id that is live: put back already (by this request before a kill, or elsewhere). The ledger is settled either way.
             SkipWhy.ALREADY_LIVE -> {
-                item.step = RemovalStep.MARKED
+                found.marked += ref
                 return
             }
             SkipWhy.PUT_BACK_ELSEWHERE -> tally.putBackElsewhere++
@@ -394,12 +406,12 @@ class Removals(
             SkipWhy.NOT_HELD -> tally.tooLate++
             // Deleted already: the ledger still has to say so.
             SkipWhy.ALREADY_DELETED -> {
-                item.step = RemovalStep.MARKED
+                found.marked += ref
                 return
             }
             SkipWhy.ALREADY_DUE, SkipWhy.NO_ENTRY, SkipWhy.AT_MAX -> tally.nothing++
         }
-        queue.drop(row, item)
+        found.done += ref
     }
 
     private fun status(name: String): Int = try {
