@@ -462,7 +462,9 @@ F1 reuses the drive's Free up space engine (store, states, Trash, Put them back,
   phone's original bytes hashed now; a **live** index entry of the row's object with that hash and size, from an index read from the bucket in this check (not the saved list);
   the object's first 2,088 bytes read now, with the exact total length and a metadata block that opens with this phone's key and names this id;
   then the object's content read back now (guard 5): whole up to 32 MiB with its plain bytes' SHA-256 equal to the entry's and the file's, a bigger
-  one by its first and last chunk unless "Check videos in full".
+  one (by content size: a video, mostly, or a big RAW or panorama) by its first and last chunk, whose plain bytes must equal the phone file's at
+  the same offsets, unless "Check videos in full". The record keeps how far its copy was read (whole or spot); a spot-checked one is not a check
+  once "Check videos in full" is on, and one that does not say (kept by an older build) is never a check.
 - `BucketCopyReader.read` answers `CopyRead.Read(Fingerprint(size, h256))` only for a whole copy, so the existing checker's comparison with the phone's original decides; every
   other answer is `Missing`, `OtherSize` or `NotChecked` and keeps the photo. `FreeUpFactsReader` reads only `copied` rows of the cloud target. The volume rules are skipped
   for a bucket. `FreeUpDestination` is the cloud target id and the repository's stamp.
@@ -472,8 +474,8 @@ F1 reuses the drive's Free up space engine (store, states, Trash, Put them back,
 - **Removal is the system Trash**, in batches of 200 that the user confirms in the system's own dialog. "Put them back" and Trash's 30 days remain. No path empties Trash.
 - F1 is paused while the index has any damage or newer line (section 3.5).
 - Entries with no checksum (found again after a lost ledger) are kept, with the reason shown, until "Check by downloading" exists (D11, stage 9). The verification level is the
-  hash against the index entry, a head read of the object, and the read-back of its content (whole up to 32 MiB; a video's first and last chunk,
-  or all of it with "Check videos in full").
+  hash against the index entry, a head read of the object, and the read-back of its content (whole up to 32 MiB; a bigger one's first and last
+  chunk, compared with the phone's bytes there, or all of it with "Check videos in full").
 
 **As built** (branch `feat/free-up-bucket`; the app's side is in docs/FREE_UP_SPACE.md section 14):
 - The package's half is `backup/cloud/library/CopyCheck.kt`: `CopyCheck.of` opens a read-only session over `Repository.checkReader` (the same session as the screens'
@@ -510,9 +512,11 @@ F1 reuses the drive's Free up space engine (store, states, Trash, Put them back,
 5. The object's first 2,088 bytes were read now: a `206`, a total of exactly `objectLength(size)`, a block that opens with this key and names this id.
    Then its content was read back now (`CopyCheck`'s read-back, `CopyReadBack`), every ranged answer a `206` of exactly the range: an object of up
    to 32 MiB of content whole, every chunk opened with its own counter and tag, and the SHA-256 of the plain bytes equal to the entry's (and so,
-   in the app, to the file's own, hashed fresh on the phone); a bigger one (a video) by its first and last chunk, both opened (the last carries
-   counter `n - 1` and the last flag: the object is whole, of one write, under this key), unless "Check videos in full" is on, which reads it
-   whole too. A tag that does not pass, other bytes, a short or other answer, or leaving the unmetered network keeps the photo.
+   in the app, to the file's own, hashed fresh on the phone); a bigger one (by content size: a video, mostly, or a big RAW or panorama) by its
+   first and last chunk, both opened (the last carries counter `n - 1` and the last flag: the object is whole, of one write, under this key)
+   and their plain bytes equal to the phone file's at the same offsets (for the rest, the checksum the backup recorded, against the file's
+   own), unless "Check videos in full" is on, which reads it whole too. The record keeps how far (whole, spot); with the switch on, a
+   spot-checked record is checked again, never moved, and a record with no level is never a check. A tag that does not pass, other bytes, a short or other answer, or leaving the unmetered network keeps the photo.
 6. The id is not held, not due and not in the lost list. Before the move, a `HEAD` of the exact length again and the new segments read again; after it, a `HEAD` again.
    Each `HEAD` also compares the provider's `ETag` with the one every answer of the read-back gave (kept on the record, `copyTag`, across the check's and the
    move's sessions): another one is another write of the object (other bytes of the same length, maybe) and keeps the photo; a read-back whose answers
@@ -521,7 +525,7 @@ F1 reuses the drive's Free up space engine (store, states, Trash, Put them back,
    the same `ETag` on a ranged `GET` and a `HEAD` of the same object; one that does not fails closed (nothing moves).
 7. The removal is the system Trash, in batches the user confirms.
 
-What this does not prove: for a video over 32 MiB that is spot-checked, that its middle chunks are intact at the provider. Each part was sent with
+What this does not prove: for an item over 32 MiB that is spot-checked, that its middle chunks are intact at the provider. Each part was sent with
 its signed SHA-256 at upload, but no provider is confirmed to check it (B2 is not, spec/FORMAT.md, "Verified, honestly"), so nothing here leans on
 that: what vouches is the read-back above. "Check videos in full" closes the gap for those who want it, at the cost of downloading each video.
 

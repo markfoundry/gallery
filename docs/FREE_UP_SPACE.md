@@ -1862,13 +1862,38 @@ destination the refusal page is replaced by the flow; `FreeUpUi.bucket` gives th
   unmetered network, are asked before each window of 8 MiB of a read-back: either ends the check there (`STOPPED`, `DESTINATION_GONE`),
   never files the photo as "Could not be checked". The rule is by size, so an image over 32 MiB (a RAW, a panorama) is spot-checked too, and
   the words say "item". The words, for sign-off:
-  - Choose, under Check with your bucket: "Checking copies in your bucket: about 1.2 GB will be downloaded." (`CopyReadBack.bytesFor` of each
-    item not checked yet: what the read-back asks for) and, when some are spot-checked, "3 items over <32 MiB in the app's size words> are
-    spot-checked: their first and last parts are read back. Turn on Check videos in full to read them whole."
+  - Choose, under Check with your bucket: "The check will download about 1.2 GB from your bucket to read the copies back." (said before
+    the check, never as progress; `CopyReadBack.bytesFor` of each item not checked as far as the choices ask) and, when some are
+    spot-checked, "3 items over <32 MiB in the app's size words> are spot-checked: their first and last parts are read back. Turn on Check
+    videos in full to read them whole." Then: "Uses Wi-Fi only, never mobile data. If Wi-Fi drops while a copy is read back, the check
+    stops and that copy is not counted as checked. Nothing is removed in this step."
   - The switch: "Check videos in full", "Off: an item over <32 MiB> (a video, mostly) is spot-checked by its first and last parts. On: all
     of it is read back."
-  - The move's confirm: "Each one was read back from your bucket and matched this phone's file (an item over <32 MiB> by its first and last
-    parts), and your bucket is looked at again just before and after each batch."
+  - The move's confirm, from the records of what moves (`FreeUpSummary.verifiedSpot`), never one phrase for all: "Each one was read back
+    from your bucket in full and matched this phone's file." when none was spot-checked; else "2 were read back from your bucket in full
+    and matched this phone's file. 1 item over <32 MiB> was spot-checked: its first and last parts were read back and matched this phone's
+    file there, and the checksum your backup recorded matched the whole file. Its middle was not read." Then "Your bucket is looked at
+    again just before and after each batch."
+  - After a check that left long reads for the foreground: "2 items over <32 MiB> were not read in full yet: that needs the check to run
+    with its notification, which Android did not allow this time. Check again with this screen open."
+- **How far each copy was read (round 6, from the Opus review of rounds 4 and 5).** Turning on Check videos in full did nothing for items
+  already checked: the check, the offer and the move took any record of the last 24 hours, and the record did not say whether its copy
+  was read whole. Now `FreeUpRecord.readLevel` (`WHOLE`, `SPOT`, `NONE`; kept as `readLevel`) is written by every check (a drive's copy is
+  always `WHOLE`; a bucket's from `CopyCheck.readBackOf`), and `FreeUpRules.isValid(..., inFull)` takes a `SPOT` record only while the
+  switch is off, in the checker (so it reads it again, whole), the offer (counted as not checked, its full download in the line), the
+  summary (the Move button) and the move (both looks) alike. **A record kept by a build before this reads as `NONE` and is never a check:
+  it is checked again, not trusted** (recovery drops such a `VERIFIED` record; its photo is a candidate again). Move to cloud shares
+  `isValid`: its check opens with `inFull` false and writes `SPOT` records, which F1 with the switch on does not take.
+- **The spot check compares bytes too.** The read-back of a spot-checked copy kept nothing of its first and last chunks, and what matched
+  the phone's file was the checksum the backup recorded. Now `CopyCheck.readBackOf` gives each part's content offset, length and the
+  SHA-256 of its plain bytes, and `FreeUpChecker` reads the phone's file at the same offsets (a second read of two chunks, inside the
+  row's bracket): other bytes there are `COPY_DIFFERENT`, a file that cannot be read `PHOTO_NOT_READ`. The middle is still not read; the
+  words say so.
+- **A long read in the background.** With the switch on, a whole read of an item over 32 MiB (1.8 GB at 3 MB/s is ten minutes) can
+  outlast plain background work, and a restart reads it from its first byte. Such items are checked after the others, only while the
+  check runs in the foreground (`setForeground` allowed), and not after `FreeUpWorker.LONG_TRIES` (3) runs of the same check; those
+  left are counted (`CheckResult.waitingLong`, the work's `waitingLong`, `FreeUpCheckState.waitingLong`) and said after the check, and
+  their records are not touched (they stay to be checked). A read is not resumed inside an item.
 - Owner decisions for the read-back, taken 31 Dec ("recommended answers are fine"): **no mobile data ask** (Wi-Fi only stays; the Choose
   note says so, and that a drop during a read-back stops the check with that copy not counted as checked); **progress per item** only (a
   long full read of a video shows no movement until it ends); and instead of a second download per batch, **the `ETag` compare** (round 6):
@@ -1881,6 +1906,21 @@ destination the refusal page is replaced by the flow; `FreeUpUi.bucket` gives th
   `HEAD` with none is not checked. Assumption, not verified on B2: the same `ETag` on a ranged `GET` and a `HEAD`; a provider that differs
   fails closed (nothing moves).
 - Still open: the switch's name, since the rule is by size (rename it "Check large items in full", or always read images whole).
+- **For Move to cloud (`feat/move-to-cloud`), at its next merge of this branch.** `SelectedMover.check` opens its session with the
+  default (`BucketCopies.open(app, dest, wanted)`, `inFull` false): it must choose `inFull`, pass the same value to
+  `FreeUpChecker(..., inFull = ...)` and `FreeUpMover(..., inFull = ...)`, and say what it read (`BucketText.spotChecked`,
+  `BucketText.readBackLine` with `FreeUpSummary.verifiedSpot`). A read-back cut by Stop or a lost Wi-Fi now ends the check `STOPPED` or
+  `DESTINATION_GONE` part way through an item, never files it `COPY_NOT_CHECKED`: its result handling must cover both. `BucketCopy.Whole.sha256`
+  is now the hash of the bytes read back (lower-case) when read whole. A late Allow with the checked bytes is `IN_TRASH` now, however
+  late, so `SelectedMover.strays` (`LEFT` / `ALREADY_IN_TRASH` and asked) only sees other bytes from here on and can be narrowed.
+  `BucketSession.look`/`lookAfter`, `HashedLook.lookHashed`/`lookHashedAfter` take a `tags` map (default empty), `CopyRead.Read` and
+  `BucketRead.Whole` a tag, a level and parts (defaults), `FreeUpRecord` `copyTag` and `readLevel` (defaults `""` and `WHOLE`; the
+  store reads a missing level as `NONE`), `FreeUpSummary.verifiedSpot` is its last field.
+- Tests that only scan source text, not behaviour (each names what it holds; none is the only test of a rule's logic):
+  `FreeUpGuardsTest.theChecksSessionReadsEveryCopyBackAsTheChoicesSay`, `FreeUpGuardsTest.theServiceGivesTheBackupsBucket...`,
+  `FreeUpUiGuardTest.freedUpAndTheCard...`.
+- For the owner: rounds 5 and 6 changed prose in `sealed-bucket/spec/FORMAT.md` (lines 397 and 398, where Free up space reads an object
+  back) and in `CLOUD_DELETE.md` (sections 11, 12.1 and 13.2); no byte of the format changed. Is the format freeze meant to cover prose too?
 - Known clashes for the merge with the library-integrity branch (R2), left as they are: that branch reports no damage once every object has
   an entry, but `CopyCheck.open` still refuses `LIST_DAMAGED` on any gap in the segment numbers (it fails safe: Free up space pauses); and
   an entry rebuilt from an object's own block that gets a hash by a read-back still answers `NoHash` (`entry.rebuilt || hash == null` in
@@ -2013,7 +2053,9 @@ Not seen: a real bucket, a real phone, TalkBack speaking, and round 4's lines (t
 the photos of a bucket the backup no longer uses on the card, the pages, the Trash gone line and the mixed confirm).
 
 **Not verified.** Against a real provider (B2, R2, S3): the `HEAD` lengths, ranged reads and listing as each answers them, and that its
-`ETag` is the same on a ranged `GET` and a `HEAD`. A large library
+`ETag` is the same on a ranged `GET` and a `HEAD`. The read-back's time and cost on a real library: every copy is downloaded once per
+check (whole up to 32 MiB), so 17,000 photos of about 3 MB each are about 50 GB, about 4.7 hours at 3 MB/s, and a provider may charge
+for that download (egress; B2 and R2 price it differently, S3 per GB); the Choose line says the size before the check starts. A large library
 (the whole index is read for every check and every move). The check on a metered network that turns unmetered mid-run. The photos' locks are
 held across the look right before the dialog (up to 200 `HEAD`s): its time against a real provider. Photos moved against a bucket or key
 the backup no longer uses stay not looked at (Look again says so, and offers Put them back) until it goes there again.
