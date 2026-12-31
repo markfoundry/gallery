@@ -341,8 +341,12 @@ class FakeBucketSession : BucketSession {
     /** Runs once at the next look, before it answers: something that happens in the bucket meanwhile. */
     var onLook: (() -> Unit)? = null
 
+    /** Runs at each read-back, before it answers, with the object's path: something that happens on the phone meanwhile. */
+    var onVerify: ((String) -> Unit)? = null
+
     override fun verify(objectPath: String, size: Long, stop: () -> Boolean): BucketRead {
         verifies += objectPath
+        onVerify?.invoke(objectPath)
         meteredAfterVerifies?.let { if (verifies.size >= it) metered = true }
         answers[objectPath]?.let { return it }
         if (objectPath in lost) return BucketRead.Missing

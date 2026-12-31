@@ -187,6 +187,12 @@ data class FreeUpRecord(
     val lookedAfter: Boolean = false,
     val copyTag: String = "",
     val readLevel: ReadLevel = ReadLevel.NONE,
+    /**
+     * Its Quick check was taken back: the Quick check stopped itself after this record was filed ([FreeUpChecker]). It is never a
+     * check again ([FreeUpRules.isValid]), but it keeps everything else: its level (the notes still say it was Quick-checked,
+     * never read back) and its request times (a late Allow is still settled by recovery, with its look after the move).
+     */
+    val revoked: Boolean = false,
 ) {
     /** Checked against a bucket (its target is a cloud one): only such a record has a look after its move ([lookedAfter]). */
     val ofBucket: Boolean get() = target.startsWith(FreeUpDestination.BUCKET_PREFIX)

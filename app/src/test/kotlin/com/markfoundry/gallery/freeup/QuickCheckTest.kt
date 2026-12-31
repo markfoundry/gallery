@@ -294,8 +294,8 @@ class QuickCheckTest {
         assertEquals(30, r.looked)
         assertEquals(FreeUpWhy.COPY_DIFFERENT, record(15)!!.why)
         // No Quick-checked record is left, of this run or an earlier one; every item of the run was read back.
-        assertTrue(store.all().none { it.readLevel == ReadLevel.QUICK })
-        assertEquals(ReadLevel.NONE, level(78))
+        assertTrue(store.all().none { it.readLevel == ReadLevel.QUICK && !it.revoked })
+        assertTrue(record(78)!!.revoked)
         assertEquals((1L..30L).map(::path).toSet(), session.verifies.toSet())
         for (id in (1L..30L) - 15L) assertEquals("photo $id", ReadLevel.WHOLE, level(id))
         // After the stop the cloud was not asked to vouch for anything more: the first two windows only.
@@ -316,7 +316,7 @@ class QuickCheckTest {
     }
 
     /** [id] checked by an earlier Quick check and still valid, in [state], with a Trash request out when [sent]. */
-    private fun earlierQuick(id: Long, state: FreeUpState = FreeUpState.VERIFIED, sent: Boolean = false) {
+    private fun earlierQuick(id: Long, state: FreeUpState = FreeUpState.VERIFIED, sent: Boolean = false): FreeUpCandidate {
         val c = photo(id)
         store.put(
             FreeUpRecord(
@@ -325,10 +325,11 @@ class QuickCheckTest {
                 sentAt = if (sent) clock.t - 30_000 else 0, firstSentAt = if (sent) clock.t - 30_000 else 0, batch = if (sent) "m1" else "",
             ),
         )
+        return c
     }
 
     @Test
-    fun whenTheQuickCheckStopsEveryQuickStampNotInTrashLosesItsLevelTheAskedOnesTooAndNoneMovesAgain() {
+    fun whenTheQuickCheckStopsEveryQuickStampNotInTrashIsTakenBackTheAskedOnesTooAndNoneMovesAgain() {
         earlierQuick(50)
         earlierQuick(51, sent = true)
         earlierQuick(52, state = FreeUpState.MOVING, sent = true)
@@ -337,7 +338,9 @@ class QuickCheckTest {
         val now = listOf(photo(1), photo(2))
         val r = checker().check(now, CheckControl())
         assertTrue(r.quickDropped)
-        for (id in 50L..52L) assertEquals("record $id", ReadLevel.NONE, level(id))
+        // Taken back, not made into something else: the level still says how each was checked.
+        for (id in 50L..52L) assertTrue("record $id", record(id)!!.revoked && level(id) == ReadLevel.QUICK)
+        assertFalse(record(53)!!.revoked)
         // A request that went out keeps its times, for a late Allow to be settled; one already in Trash is history and stays as filed.
         assertTrue(record(51)!!.askedOnce && record(52)!!.askedOnce)
         assertEquals(FreeUpState.MOVING, record(52)!!.state)
@@ -350,6 +353,123 @@ class QuickCheckTest {
         }
         move(mover(proofsOf((50L..52L).map { photo(it) } + now)))
         assertTrue(requests.trashCalls.flatten().none { it in 50L..52L })
+    }
+
+    /** A recovery step (every move starts with one), with no other Trash request of the app since any of ours. */
+    private fun recover() = FreeUpRecovery(store, lib, FreeUpRunning(), clock.t - 10 * 60_000, clock::now, otherTrashAt = { 0L }).recover(dest)
+
+    @Test
+    fun aStampTakenBackWhileItsTrashRequestWasOutIsKeptForTheLateAllowInEitherOrderAndSaidAsQuickChecked() {
+        val c50 = earlierQuick(50)
+        val c51 = earlierQuick(51, sent = true)
+        earlierQuick(54, sent = true)
+        session.answers[path(1)] = BucketRead.NotSame
+        assertTrue(checker().check(listOf(photo(1), photo(2)), CheckControl()).quickDropped)
+        for (id in listOf(50L, 51L, 54L)) assertTrue("record $id", record(id)!!.revoked)
+        // 54: the late Allow landed before any recovery ran. 51: recovery runs first (every move's start runs one).
+        lib.trash(54)
+        recover()
+        // Not asked for: a candidate again. Asked for and not in Trash: kept as it is, for the Allow that may still come.
+        assertNull(record(50))
+        assertEquals(FreeUpState.VERIFIED, record(51)!!.state)
+        assertTrue(record(51)!!.revoked && record(51)!!.askedOnce && level(51) == ReadLevel.QUICK)
+        // In Trash by our request: filed there with the level it had (never read back), its look after the move still to make.
+        assertEquals(FreeUpState.IN_TRASH, record(54)!!.state)
+        assertEquals(ReadLevel.QUICK, level(54))
+        assertFalse(record(54)!!.lookedAfter)
+        // It is never a check again, for the summary, the offer or a move, and a new check does not write its record over.
+        val t = clock.t + 1000
+        assertFalse(FreeUpRules.isValid(record(51)!!, dest, t, inFull = false, quick = true))
+        assertFalse(FreeUpRules.movable(record(51)!!, dest, t, inFull = false, proofs = mapOf(51L to UploadProof(record(51)!!.sha256, tag(51)))))
+        assertEquals(0, FreeUpCounts.summaryOf(store, dest, t, null).verifiedQuick)
+        val before = record(51)
+        checker(quick = false).check(listOf(c50, c51), CheckControl())
+        assertEquals(before, record(51))
+        assertEquals(ReadLevel.WHOLE, level(50))
+        recover()
+        assertEquals(before, record(51))
+        // Then its late Allow lands: the same.
+        lib.trash(51)
+        recover()
+        assertEquals(FreeUpState.IN_TRASH, record(51)!!.state)
+        assertEquals(ReadLevel.QUICK, level(51))
+        // The Trash note counts both as Quick-checked and never says their copies were verified against.
+        val inTrash = listOf(record(51)!!, record(54)!!)
+        val note = FreeUpCounts.trashNote(inTrash, listOf(51L, 54L), dest, rows = inTrash.associate { it.mediaId to lib.row(it.ref) })!!
+        assertEquals(2, note.count)
+        assertEquals(2, note.quick)
+        val line = FreeUpTrashText.confirmLine(note, java.util.Locale.UK, java.util.TimeZone.getTimeZone("UTC"))
+        assertFalse(line, line.contains("verified"))
+        assertTrue(line, line.contains("It did not read the copy back."))
+        // Kept across a restart, and a file from before the field reads as not taken back.
+        store.put(before!!)
+        store.compact()
+        assertEquals(before, storeIn(tmp.root).get(dest.target, 51))
+        assertFalse(FreeUpStore.decode(FreeUpStore.encode(before.copy(revoked = false)))!!.revoked)
+        assertFalse(FreeUpStore.encode(before.copy(revoked = false)).has("revoked"))
+    }
+
+    private class Killed : RuntimeException()
+
+    @Test
+    fun theRefusedCopyIsKeptWithTheChoicesInOneWriteSoAKillBeforeItsRecordCannotLetItPassAgain() {
+        assertTrue(store.saveOptions(FreeUpOptions(method = CheckMethod.QUICK)))
+        val all = (1L..4L).map { photo(it) }
+        // Photo 3's object holds other bytes behind the tag and size its upload recorded; it is the one read back.
+        session.copies[path(3)] = FakeLibrary.bytesOf(99, 64)
+        session.lookAnswers[path(3)] = CopyLook.THERE
+        // The process dies right after the choices were kept: the read-back's own record is never written.
+        val dying = FreeUpChecker(store, lib, reader, FreeUpRunning(), clock::now, inFull = false, quick = QuickCheck(reader, 20, { 2 }) { assertTrue(FreeUpRules.keepFull(store, it)); throw Killed() })
+        try {
+            dying.check(all, CheckControl())
+            org.junit.Assert.fail("the kill")
+        } catch (e: Killed) {
+            // as planned
+        }
+        val key = FreeUpStore.refusedKey(dest.target, path(3))
+        assertEquals(setOf(key), store.refusedCopies())
+        assertEquals(CheckMethod.FULL, store.options()!!.method)
+        assertEquals(FreeUpState.CHECKING, record(3)!!.state)
+        recover()
+        assertNull(record(3))
+        // The user picks Quick again: the save from Choose keeps the refused copy, and takes only the stop's mark away.
+        assertTrue(store.saveOptions(FreeUpOptions(method = CheckMethod.QUICK)))
+        assertFalse(store.quickStopped())
+        assertEquals(setOf(key), storeIn(tmp.root).refusedCopies())
+        // The cloud still vouches for it, and it is not the one picked: it is read back all the same, and found out.
+        val again = checker(pick = { 0 }).check(all, CheckControl())
+        assertFalse(again.quickDropped)
+        assertEquals(FreeUpWhy.COPY_DIFFERENT, record(3)!!.why)
+        assertEquals(listOf(ReadLevel.WHOLE, ReadLevel.QUICK, ReadLevel.QUICK), listOf(1L, 2L, 4L).map(::level))
+        assertEquals(setOf(key), store.refusedCopies())
+        // Backed up again and read back the same: only then is it no longer kept as refused, and the choices are as they were.
+        session.copies[path(3)] = lib.bytes(3).copyOf()
+        session.lookAnswers.remove(path(3))
+        checker(pick = { 0 }).check(all, CheckControl())
+        assertEquals(ReadLevel.WHOLE, level(3))
+        assertEquals(emptySet<String>(), store.refusedCopies())
+        assertEquals(FreeUpOptions(method = CheckMethod.QUICK), store.options())
+        // A stop with no copy read (no read could start) keeps none.
+        assertTrue(FreeUpRules.keepFull(store, null))
+        assertEquals(emptySet<String>(), store.refusedCopies())
+        assertTrue(store.quickStopped())
+    }
+
+    @Test
+    fun aReadBackThatFailsOnThePhonesSideIsThatItemsAnswerAloneAndAnotherIsReadBack() {
+        val all = (1L..4L).map { photo(it) }
+        // Photo 1 is picked, and it is edited while its copy is read: nothing is known of the copy by that.
+        session.onVerify = { p -> if (p == path(1) && lib.trashed(1) == false) { session.onVerify = null; lib.edit(1) } }
+        val r = checker(pick = { 0 }).check(all, CheckControl())
+        assertEquals(CheckEnd.DONE, r.end)
+        assertFalse(r.quickDropped)
+        assertEquals(0, dropped)
+        assertEquals(FreeUpState.NO_MATCH, record(1)!!.state)
+        assertFalse(FreeUpRules.copyRefused(record(1)))
+        // The next of those that waited was read back instead, and only then were the others filed.
+        assertEquals(listOf(path(1), path(2)), session.verifies)
+        assertEquals(listOf(ReadLevel.WHOLE, ReadLevel.QUICK, ReadLevel.QUICK), (2L..4L).map(::level))
+        assertEquals(2, r.quick)
     }
 
     @Test
@@ -564,6 +684,8 @@ class QuickCheckTest {
         val r = move(mover(proofsOf(now)))
         assertEquals(MoveEnd.DONE, r.end)
         assertEquals(listOf(listOf(1L, 2L, 5L)), requests.trashCalls)
+        // The two the summary counted and the move left are said with those that stay, so the count asked for is accounted for.
+        assertEquals(2, r.notOffered)
         for (id in listOf(3L, 4L, 6L)) assertTrue("photo $id stays", lib.trashed(id) != true)
         // Every look of the move asked the cloud with the tag each upload recorded.
         assertTrue(session.strictLooks.isNotEmpty() && session.lookTags.filter { path(2) in it.keys }.all { it[path(2)] == tag(2) })

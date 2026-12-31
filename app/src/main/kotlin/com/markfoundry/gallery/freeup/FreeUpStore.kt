@@ -127,9 +127,14 @@ class FreeUpStore(val dir: File) {
      * starts no check whose choices are not the ones kept ([FreeUpRules.choicesEnd]), so the old choices only meet old records.
      */
     @Synchronized
-    fun saveOptions(options: FreeUpOptions, quickStopped: Boolean = false): Boolean {
+    fun saveOptions(options: FreeUpOptions, quickStopped: Boolean = false, refuse: String? = null): Boolean {
         val saving = File(dir, OPTIONS_SAVING)
-        val json = encodeOptions(options).apply { if (quickStopped) put(QUICK_STOPPED, true) }
+        // The copies kept as refused go on with every save (a new start's too): only a read-back that matches takes one away.
+        val refused = refusedCopies() + listOfNotNull(refuse)
+        val json = encodeOptions(options).apply {
+            if (quickStopped) put(QUICK_STOPPED, true)
+            if (refused.isNotEmpty()) put(QUICK_REFUSED, JSONArray(refused.sorted()))
+        }
         val ok = (dir.mkdirs() || dir.isDirectory) && (saving.exists() || runCatching { saving.createNewFile() }.getOrDefault(false)) &&
             DurableJson.write(File(dir, OPTIONS), json.toString()) && saving.delete()
         // Not saved: none are believed in this process either (the marker may not have been made).
@@ -153,6 +158,29 @@ class FreeUpStore(val dir: File) {
     fun quickStopped(): Boolean {
         if (optionsLost || File(dir, OPTIONS_SAVING).exists()) return false
         return DurableJson.load(File(dir, OPTIONS), DurableJson::isObject).text?.let { runCatching { JSONObject(it).optBoolean(QUICK_STOPPED, false) }.getOrDefault(false) } ?: false
+    }
+
+    /**
+     * The copies a Quick check's read-back refused ([refusedKey]), kept in the same file and the same write as the choices its stop
+     * put back to Full: so a kill, or a full phone, between that write and the copy's own record cannot let it pass a later Quick
+     * check. Read whatever the state of the choices (more refused is the safe side); empty when the file cannot be read.
+     */
+    @Synchronized
+    fun refusedCopies(): Set<String> {
+        val text = DurableJson.load(File(dir, OPTIONS), DurableJson::isObject).text ?: return emptySet()
+        val kept = runCatching { JSONObject(text).optJSONArray(QUICK_REFUSED) }.getOrNull() ?: return emptySet()
+        return (0 until kept.length()).mapTo(HashSet()) { kept.optString(it) }
+    }
+
+    /** [key] was read back and is the same: it is no longer kept as refused. A write that fails leaves it refused. */
+    @Synchronized
+    fun unrefuse(key: String) {
+        val file = File(dir, OPTIONS)
+        val text = DurableJson.load(file, DurableJson::isObject).text ?: return
+        val o = runCatching { JSONObject(text) }.getOrNull() ?: return
+        val left = refusedCopies() - key
+        if (left.isEmpty()) o.remove(QUICK_REFUSED) else o.put(QUICK_REFUSED, JSONArray(left.sorted()))
+        DurableJson.write(file, o.toString())
     }
 
     @Synchronized
@@ -221,6 +249,12 @@ class FreeUpStore(val dir: File) {
 
         /** In `options.json`, beside the choices: they were put back to the full read-back by a Quick check that stopped itself. */
         const val QUICK_STOPPED = "quickStopped"
+
+        /** In `options.json` too: the copies a Quick check's read-back refused ([refusedCopies]). */
+        const val QUICK_REFUSED = "quickRefused"
+
+        /** One copy of one destination, as [refusedCopies] keeps it. */
+        fun refusedKey(target: String, destPath: String): String = "$target\n$destPath"
         const val VERSION = 1
 
         fun encodeOptions(o: FreeUpOptions): JSONObject = JSONObject().put("age", o.ageDays).put("kinds", o.kinds.name)
@@ -265,6 +299,7 @@ class FreeUpStore(val dir: File) {
             .put("batch", r.batch).put("sent", r.sentAt).put("trashed", r.trashedAt).put("expires", r.expiresSec).put("freed", r.freedAt)
             .put("volume", r.volume).put("groupSize", r.groupSize).put("destName", r.destName).put("firstSent", r.firstSentAt)
             .put("lookedAfter", r.lookedAfter).put("copyTag", r.copyTag).put("readLevel", r.readLevel.name)
+            .apply { if (r.revoked) put("revoked", true) }
 
         /** Null for a record that cannot be read whole (a state or a field this version does not know): it is left out, never guessed. */
         fun decode(o: JSONObject?): FreeUpRecord? {
@@ -288,6 +323,8 @@ class FreeUpStore(val dir: File) {
                     // Since round 6 too: a record from before, or one of a level this version does not know, was not read back as far as
                     // this check asks; it is checked again (FreeUpRules.isValid), and never left out for it.
                     readLevel = ReadLevel.entries.firstOrNull { it.name == o.optString("readLevel") } ?: ReadLevel.NONE,
+                    // Since the Quick check: written only when true. A version that does not know it reads the level as none.
+                    revoked = o.optBoolean("revoked", false),
                 ).takeIf { it.target.isNotEmpty() && it.mediaId > 0 }
             } catch (e: Exception) {
                 null

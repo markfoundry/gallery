@@ -115,7 +115,7 @@ class BucketEndToEndTest {
         c.copy(record = c.record.copy(sha256 = sha(lib.bytes(c.item.id)), copyTag = md5(rig.server.objects.getValue(c.record.destPath).bytes)))
 
     private fun quickCheck(reader: BucketCopyReader, pick: (Int) -> Int = { 0 }, dropped: () -> Unit = {}) =
-        FreeUpChecker(store, lib, reader, FreeUpRunning(), clock::now, inFull = false, quick = QuickCheck(reader, pick = pick, dropped = dropped))
+        FreeUpChecker(store, lib, reader, FreeUpRunning(), clock::now, inFull = false, quick = QuickCheck(reader, pick = pick, dropped = { dropped() }))
 
     private fun gets(n: Long) = rig.server.requests("GET", "o/" + id(n)).size
 

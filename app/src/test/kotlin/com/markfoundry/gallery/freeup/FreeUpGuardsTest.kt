@@ -189,7 +189,7 @@ class FreeUpGuardsTest {
         assertTrue(worker.contains("val options = FreeUpRules.checkOptions(kept, asked, stopped)"))
         assertTrue(worker.contains("var quickDropped = FreeUpRules.dropped(kept, asked, stopped)"))
         // The stop: the flag first, then the kept choices back to Full (FreeUpRules.keepFull, behaviour in QuickChoicesTest).
-        assertTrue(Regex("""QuickCheck\(copies, dropped = \{\s*quickDropped = true\s*if \(!FreeUpRules\.keepFull\(service\.store\)\) Log\.w\(""").containsMatchIn(worker))
+        assertTrue(Regex("""QuickCheck\(copies, dropped = \{ refused ->\s*quickDropped = true\s*if \(!FreeUpRules\.keepFull\(service\.store, refused\)\) Log\.w\(""").containsMatchIn(worker))
         assertTrue(source("freeup/FreeUp.kt").contains("override suspend fun quickStopped(): Boolean = withContext(Dispatchers.IO) { store.quickStopped() }"))
         assertTrue(worker.contains("quick = options.method == CheckMethod.QUICK && !quickDropped,"))
         assertTrue(worker.contains("KEY_QUICK_DROPPED to quickDropped"))

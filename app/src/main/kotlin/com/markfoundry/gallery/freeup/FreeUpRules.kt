@@ -368,17 +368,19 @@ object FreeUpRules {
      * read-back, marked as stopped, before anything else is written. False when they could not be written: the store then believes
      * no choices at all, and nothing moves. Choices that cannot be read are left so.
      */
-    fun keepFull(store: FreeUpStore): Boolean {
+    fun keepFull(store: FreeUpStore, refused: String? = null): Boolean {
         val kept = store.options() ?: return true
-        return store.saveOptions(kept.copy(method = CheckMethod.FULL), quickStopped = true)
+        return store.saveOptions(kept.copy(method = CheckMethod.FULL), quickStopped = true, refuse = refused)
     }
 
     /**
      * [r] is kept because of its copy: a read-back found it missing or different, could not vouch for it, or it has no checksum.
-     * Such an item never passes the Quick check: only a full read-back that matches clears it.
+     * Such an item never passes the Quick check: only a full read-back that matches clears it. Or its [key]
+     * ([FreeUpStore.refusedKey]) is among [kept], the copies the choices keep as refused ([FreeUpStore.refusedCopies]): written with
+     * the stop itself, for a record that could not be filed after it.
      */
-    fun copyRefused(r: FreeUpRecord?): Boolean = r != null && r.state == FreeUpState.NO_MATCH &&
-        r.why in setOf(FreeUpWhy.COPY_MISSING, FreeUpWhy.COPY_DIFFERENT, FreeUpWhy.COPY_NOT_CHECKED, FreeUpWhy.NO_CHECKSUM)
+    fun copyRefused(r: FreeUpRecord?, key: String? = null, kept: Set<String> = emptySet()): Boolean = (key != null && key in kept) ||
+        (r != null && r.state == FreeUpState.NO_MATCH && r.why in setOf(FreeUpWhy.COPY_MISSING, FreeUpWhy.COPY_DIFFERENT, FreeUpWhy.COPY_NOT_CHECKED, FreeUpWhy.NO_CHECKSUM))
 
     /** The provider's tags of [records]' copies as their checks read them back ([FreeUpRecord.copyTag]), by copy path: none for those it gave none. */
     fun copyTags(records: Collection<FreeUpRecord>): Map<String, String> = records.filter { it.copyTag.isNotEmpty() }.associate { it.destPath to it.copyTag }
@@ -417,7 +419,7 @@ object FreeUpRules {
      * read back whole: a Quick-checked record of one is refused as a spot check is ([quickTakes]).
      */
     fun isValid(r: FreeUpRecord, destination: FreeUpDestination, nowMs: Long, inFull: Boolean, quick: Boolean = false): Boolean =
-        r.state == FreeUpState.VERIFIED && r.target == destination.target && r.stamp == destination.stamp && r.sha256.isNotEmpty() &&
+        r.state == FreeUpState.VERIFIED && !r.revoked && r.target == destination.target && r.stamp == destination.stamp && r.sha256.isNotEmpty() &&
             r.verifiedAt in 1..nowMs && nowMs - r.verifiedAt < FreeUpLimits.VALID_MS &&
             (
                 r.readLevel == ReadLevel.WHOLE || (r.readLevel == ReadLevel.SPOT && !inFull) ||

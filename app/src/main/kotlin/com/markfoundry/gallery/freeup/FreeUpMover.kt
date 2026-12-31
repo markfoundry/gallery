@@ -116,7 +116,10 @@ class FreeUpMover(
         val batches = FreeUpRules.batches(if (counted == null) here else here.filter { it.mediaId in counted }, dest, now(), batchSize, offered, inFull, proofs != null, proofs)
         val byRules = FreeUpRules.batches(here, dest, now(), batchSize, offered, inFull, proofs != null, proofs).sumOf { it.size }
         // Checked, but not what the rules offer now (an album, a tag, a date since, or other choices): it stays.
-        val notOffered = if (offered == null) 0 else FreeUpRules.batches(here, dest, now(), batchSize, inFull = inFull, quick = proofs != null, proofs = proofs).sumOf { it.size } - byRules
+        // Quick-checked, and the ledger row no longer says what it said at the check (backed up again since): counted by the summary
+        // (it has no ledger), not moved here. It stays, and is said with those that stay, so the count asked for is accounted for.
+        val unproven = if (proofs == null) 0 else FreeUpRules.batches(here, dest, now(), batchSize, offered, inFull, quick = true).sumOf { it.size } - byRules
+        val notOffered = unproven + if (offered == null) 0 else FreeUpRules.batches(here, dest, now(), batchSize, inFull = inFull, quick = proofs != null, proofs = proofs).sumOf { it.size } - byRules
         // Checked since the confirm was built (a request settled back to checked, a check that ended): it stays too.
         val notCounted = byRules - batches.sumOf { it.size }
         if (batches.isEmpty()) {

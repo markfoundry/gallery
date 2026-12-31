@@ -51,14 +51,16 @@ data class CheckResult(
  *  (d) the cloud's list of lost objects does not name it (the same look).
  * Items that pass wait together, [window] at most; then one of them, picked by [pick] (an index below the count it is given, at
  * random: not the first files only), is read back as a full check does. Only when that read-back matches are the others filed as
- * checked ([ReadLevel.QUICK]). When it does not match or cannot be read, the Quick check stops for good: [dropped] is told (the
- * kept choices go back to the full read-back), every Quick-checked record is dropped, and those items and the rest are read back.
+ * checked ([ReadLevel.QUICK]). When the copy does not match or cannot be read, the Quick check stops for good: [dropped] is told
+ * (the kept choices go back to the full read-back, with the refused copy's key, [FreeUpStore.refusedKey], or null when no read
+ * was made), every Quick-checked record is taken back, and those items and the rest are read back. A read-back that failed on
+ * the phone's side (the photo changed or could not be read) says nothing of the copy: another of the waiting items is read back.
  */
 class QuickCheck(
     val looks: HashedLook,
     val window: Int = FreeUpLimits.QUICK_WINDOW,
     val pick: (Int) -> Int = RANDOM,
-    val dropped: () -> Unit = {},
+    val dropped: (refused: String?) -> Unit = {},
 ) {
     companion object {
         /** Any of them, each as likely: which copy is read back cannot be told beforehand. */
@@ -130,6 +132,9 @@ class FreeUpChecker(
                 c.record.destPath.isBlank() -> false
                 r == null -> true
                 r.state in busy -> false
+                // Its Quick check was taken back while a Trash request was out: the record waits for recovery to settle that request
+                // (a late Allow, or its time running out), and is not written over by a new check meanwhile.
+                r.revoked && r.askedOnce && r.state == FreeUpState.VERIFIED -> false
                 // Checked already (as far as these choices ask, by a method they take), and the photo is as it was then: nothing to read again.
                 FreeUpRules.isValid(r, dest, now(), inFull, quick = quick != null) && r.sizeBytes == c.item.sizeBytes && r.modifiedMs == c.item.modifiedSec * 1000 -> false
                 else -> true
@@ -149,6 +154,9 @@ class FreeUpChecker(
         private var quickVerified = 0
         private var quickDropped = false
         private var quickNow = quick != null && dest.isBucket
+
+        /** The copies a read-back refused whose own record may not have been filed (a kill, a full phone), as the choices keep them. */
+        private val keptRefused: MutableSet<String> = if (dest.isBucket) store.refusedCopies().toMutableSet() else HashSet()
         private val stopNow = { control.stop() || control.hold() != null }
 
         /** Passed (a) and (c), waiting for the cloud's look and the window's read-back; each is [FreeUpState.CHECKING] in the store. */
@@ -183,7 +191,7 @@ class FreeUpChecker(
                     val checking = recordOf(c, dest)
                     // A copy a read-back found wrong or could not vouch for is never taken on the cloud's word: its record stays as
                     // it is (not written over by this step, so a kill here keeps it) until a full read-back settles it.
-                    val refused = dest.isBucket && FreeUpRules.copyRefused(store.get(dest.target, c.item.id))
+                    val refused = dest.isBucket && FreeUpRules.copyRefused(store.get(dest.target, c.item.id), FreeUpStore.refusedKey(dest.target, c.record.destPath), keptRefused)
                     if (!refused) {
                         put(checking)
                         current = checking
@@ -261,7 +269,11 @@ class FreeUpChecker(
             val back = full(l, dest, stopNow)
             // A refused copy stays refused until a read-back matches: a reason of the phone's side (the photo changed meanwhile) does not clear it.
             val kept = if (l.refused && back.state == FreeUpState.NO_MATCH && !FreeUpRules.copyRefused(back)) store.get(dest.target, l.c.item.id) ?: back else back
-            return settle(l.checking, kept, l.c.item.sizeBytes)
+            return settle(l.checking, kept, l.c.item.sizeBytes).also {
+                // Read back and the same: the copy is no longer among those kept as refused (its record says so from here).
+                val key = FreeUpStore.refusedKey(dest.target, l.c.record.destPath)
+                if (back.state == FreeUpState.VERIFIED && keptRefused.remove(key)) store.unrefuse(key)
+            }
         }
 
         private fun leave(l: Local) {
@@ -296,9 +308,20 @@ class FreeUpChecker(
             for ((l, _) in window) if (l !in passed) settleWaiting(l) { readBack(l) }
             if (passed.isEmpty()) return
             // The read-back of one of them: one that can be read now when there is one (a long read may not start in the background).
-            val readable = passed.filter { it.c.item.sizeBytes <= longOver || control.longReads() }
-            val canary = readable.ifEmpty { passed }.let { it[quick!!.pick(it.size).coerceIn(0, it.size - 1)] }
-            val back = if (readable.isEmpty()) null else full(canary, dest, stopNow)
+            var canary = passed[0]
+            var back: FreeUpRecord? = null
+            while (true) {
+                val readable = passed.filter { it.c.item.sizeBytes <= longOver || control.longReads() }
+                canary = readable.ifEmpty { passed }.let { it[quick!!.pick(it.size).coerceIn(0, it.size - 1)] }
+                back = if (readable.isEmpty()) null else full(canary, dest, stopNow)
+                if (back == null || back.state == FreeUpState.VERIFIED || FreeUpRules.copyRefused(back)) break
+                // The phone's side failed (the photo changed or could not be read while its copy was): that says nothing of the copy,
+                // so it is this item's answer alone and another of those that wait is read back.
+                val own = back
+                settleWaiting(canary) { settle(canary.checking, own, canary.c.item.sizeBytes) }
+                passed.remove(canary)
+                if (passed.isEmpty()) return
+            }
             if (back?.state == FreeUpState.VERIFIED) {
                 settleWaiting(canary) { settle(canary.checking, back, canary.c.item.sizeBytes) }
                 for (l in passed) {
@@ -332,16 +355,20 @@ class FreeUpChecker(
          * not be read ([back] null: no read could start), so the cloud's word is not taken for any item. In an order that fails
          * safe when a write fails part way (a full phone): first the kept choices go back to the full read-back
          * ([QuickCheck.dropped]: choices that cannot be kept are unreadable, and then nothing moves); then the read-back's own
-         * answer is filed; then every Quick-checked record of this destination that is not in Trash yet loses its level
-         * ([ReadLevel.NONE], never a check: one whose Trash request went out too, its request times kept for a late Allow), so
-         * none of them moves again without a new check. Those this run filed are read back by it.
+         * answer is filed; then every Quick-checked record of this destination that is not in Trash yet is taken back
+         * ([FreeUpRecord.revoked], never a check again: one whose Trash request went out too, which keeps its level and its
+         * request times so that a late Allow is settled and said as what it was), so none of them moves again without a new
+         * check. Those this run filed are read back by it. The copy the read-back refused is kept with the choices, in the same
+         * write, so a kill before its own record is filed does not let it pass a later Quick check.
          */
         private fun drop(canary: Local, back: FreeUpRecord?) {
             quickNow = false
             quickDropped = true
-            quick!!.dropped()
+            val refused = if (back != null && FreeUpRules.copyRefused(back)) FreeUpStore.refusedKey(dest.target, canary.c.record.destPath) else null
+            if (refused != null) keptRefused += refused
+            quick!!.dropped(refused)
             settleWaiting(canary) { if (back == null) leave(canary) else settle(canary.checking, back, canary.c.item.sizeBytes) }
-            put(store.of(dest.target).filter { it.readLevel == ReadLevel.QUICK && it.state in unsettled }.map { it.copy(readLevel = ReadLevel.NONE) })
+            put(store.of(dest.target).filter { it.readLevel == ReadLevel.QUICK && it.state in unsettled }.map { it.copy(revoked = true) })
             for (c in quickDone) {
                 verified--
                 looked--

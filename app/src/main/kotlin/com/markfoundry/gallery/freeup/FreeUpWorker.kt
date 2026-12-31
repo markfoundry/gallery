@@ -121,9 +121,9 @@ class FreeUpWorker(context: Context, params: WorkerParameters) : CoroutineWorker
         // bucket's). When it stops, the kept choices go back to the full read-back before anything else is checked, so no summary
         // and no move takes a Quick-checked record after it; choices that cannot be kept then move nothing at all.
         val quick = if (options.method == CheckMethod.QUICK && copies is HashedLook) {
-            QuickCheck(copies, dropped = {
+            QuickCheck(copies, dropped = { refused ->
                 quickDropped = true
-                if (!FreeUpRules.keepFull(service.store)) Log.w(TAG, "doWork: the choices could not be kept after the Quick check stopped, so none are believed")
+                if (!FreeUpRules.keepFull(service.store, refused)) Log.w(TAG, "doWork: the choices could not be kept after the Quick check stopped, so none are believed")
             })
         } else {
             null
