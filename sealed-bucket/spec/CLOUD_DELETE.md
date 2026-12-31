@@ -522,7 +522,8 @@ F1 reuses the drive's Free up space engine (store, states, Trash, Put them back,
    move's sessions): another one is another write of the object (other bytes of the same length, maybe) and keeps the photo; a read-back whose answers
    gave two is not checked. When the read-back gave none (a provider that sends no `ETag` on reads, or a record from before tags were kept), the length and
    the list alone decide, as before; when one was kept and the `HEAD` gives none, the copy is not checked. Assumption, not verified on B2: a provider gives
-   the same `ETag` on a ranged `GET` and a `HEAD` of the same object; one that does not fails closed (nothing moves).
+   the same `ETag` on a ranged `GET` and a `HEAD` of the same object; one that does not fails closed: every copy reads as changed since its check, every
+   photo stays, and the words say its copy is "gone or changed since it was checked" (true of a rewrite too, which is the case the compare is for).
 7. The removal is the system Trash, in batches the user confirms.
 
 What this does not prove: for an item over 32 MiB that is spot-checked, that its middle chunks are intact at the provider. Each part was sent with
