@@ -3,6 +3,7 @@ package com.markfoundry.gallery.ui.freeup
 import com.markfoundry.gallery.data.ManageStatus
 import com.markfoundry.gallery.domain.SizeFormat
 import com.markfoundry.gallery.freeup.CheckEnd
+import com.markfoundry.gallery.freeup.CheckMethod
 import com.markfoundry.gallery.freeup.FreeUpCheckState
 import com.markfoundry.gallery.freeup.FreeUpOffer
 import com.markfoundry.gallery.freeup.FreeUpOptions
@@ -351,6 +352,9 @@ object FreeUpPages {
             // Each copy is read back: what that downloads, and which are only spot-checked (guard 5).
             if (offer.readBackBytes > 0) add(FreeUpBlock.Text(BucketText.download(offer.readBackBytes, locale), quiet = true))
             if (offer.spotChecked > 0) add(FreeUpBlock.Text(BucketText.spotChecked(offer.spotChecked, locale), quiet = true, detail = true))
+            if (ui.options.method == CheckMethod.QUICK && offer.quickCount + offer.quickFullCount > 0) {
+                add(FreeUpBlock.Text(BucketText.quickNote(offer.quickCount, offer.quickFullCount, locale), quiet = true))
+            }
             add(FreeUpBlock.Text(BucketText.CHECK_NOTE, quiet = true, detail = true))
         }
     }
@@ -362,7 +366,9 @@ object FreeUpPages {
         val ended = (if (ui.bucket) BucketText.checkEnded(end, checked, locale) else null) ?: FreeUpText.checkEnded(end, checked, ui.driveName, locale)
         // Long reads the check left for the foreground: said, so the user knows to check again with the screen open.
         val waiting = if (ui.bucket && ui.check.waitingLong > 0) BucketText.waitingLong(ui.check.waitingLong, locale) else null
-        val text = listOfNotNull(ended, waiting).joinToString(" ").ifEmpty { return null }
+        // A Quick check that stopped itself and read everything back: said, whatever the end.
+        val dropped = if (ui.bucket && ui.check.quickDropped) BucketText.QUICK_DROPPED else null
+        val text = listOfNotNull(ended, waiting, dropped).joinToString(" ").ifEmpty { return null }
         val actions = when {
             FreeUpText.checkCanGoOn(end) -> listOf(act(FreeUpAction.GO_ON, locale = locale, enabled = !ui.busy))
             end == CheckEnd.LOCATION_ACCESS_LOST -> listOf(act(FreeUpAction.ALLOW_LOCATION, locale = locale))
@@ -472,7 +478,7 @@ object FreeUpPages {
             }
         }
         val confirm = if (ui.confirming && s.verified > 0) {
-            FreeUpConfirm(FreeUpText.moveTitle(s.verified, locale), BucketText.moveBody(ui.checkedWith, s.verified, s.verifiedSpot, locale), act(FreeUpAction.CONFIRM_MOVE, locale = locale), act(FreeUpAction.CANCEL_MOVE, locale = locale))
+            FreeUpConfirm(FreeUpText.moveTitle(s.verified, locale), BucketText.moveBody(ui.checkedWith, s.verified, s.verifiedSpot, locale, s.verifiedQuick), act(FreeUpAction.CONFIRM_MOVE, locale = locale), act(FreeUpAction.CANCEL_MOVE, locale = locale))
         } else {
             null
         }

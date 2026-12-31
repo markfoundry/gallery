@@ -4,6 +4,8 @@ import com.markfoundry.gallery.AppInfo
 import com.markfoundry.gallery.domain.SizeFormat
 import com.markfoundry.gallery.domain.Trash
 import com.markfoundry.gallery.freeup.AfterLookCount
+import com.markfoundry.gallery.freeup.CheckMethod
+import com.markfoundry.gallery.freeup.FreeUpLimits
 import com.markfoundry.gallery.freeup.LookAgain
 import com.markfoundry.gallery.freeup.BucketCopies
 import com.markfoundry.gallery.freeup.CheckEnd
@@ -53,6 +55,40 @@ object BucketText {
         }
 
     const val CHECK_VIDEOS_IN_FULL = "Check videos in full"
+
+    /** The choice of how a check proves a copy: the full read-back (the default) or the Quick check. */
+    const val CHECK_METHOD = "How to check"
+
+    fun checkMethodLabel(method: CheckMethod): String = when (method) {
+        CheckMethod.FULL -> "Full"
+        CheckMethod.QUICK -> "Quick"
+    }
+
+    fun checkMethodBody(method: CheckMethod): String = when (method) {
+        CheckMethod.FULL -> "Full: reads every copy back from your cloud."
+        CheckMethod.QUICK -> "Quick: asks your cloud for each copy's size and checksum, and reads a few back."
+    }
+
+    /**
+     * Under the Check button with the Quick check chosen: how many copies it takes on the cloud's word ([quick]) and how many it
+     * reads back as a full check does ([full]: no record of their upload to compare with), and what happens when a read-back is wrong.
+     */
+    fun quickNote(quick: Int, full: Int, locale: Locale = Locale.getDefault()): String = listOfNotNull(
+        when (quick) {
+            0 -> null
+            1 -> "Quick check: your cloud is asked for the size and checksum of 1 copy, and it is read back too."
+            else -> "Quick check: your cloud is asked for the size and checksum of ${n(quick, locale)} copies. About 1 in ${FreeUpLimits.QUICK_WINDOW} of them is read back. If one of those does not match, all of them are read back."
+        },
+        when (full) {
+            0 -> null
+            1 -> "1 item has no record the Quick check can use, so it is read back in full."
+            else -> "${n(full, locale)} items have no record the Quick check can use, so they are read back in full."
+        },
+    ).joinToString(" ")
+
+    /** After a Quick check that stopped itself: said with the check's end, and the choice shows Full again. */
+    const val QUICK_DROPPED = "The Quick check stopped: a copy read back from your cloud did not match this phone's file, or could not be read. " +
+        "Every item was then checked by reading its copy back in full."
 
     /**
      * Items the last check did not read in full: such a read runs only while the check shows its notification, to its end (Android did not
@@ -171,21 +207,27 @@ object BucketText {
      * The confirm: where they go and how to undo it, where they stay, then what was checked ([checkedWith] as for a drive): of [verified],
      * what was read whole and what was spot-checked ([spot]), as each record says ([FreeUpSummary.verifiedSpot]), never one phrase for all.
      */
-    fun moveBody(checkedWith: FreeUpOptions? = null, verified: Int = 0, spot: Int = 0, locale: Locale = Locale.getDefault()): String = listOf(
+    fun moveBody(checkedWith: FreeUpOptions? = null, verified: Int = 0, spot: Int = 0, locale: Locale = Locale.getDefault(), quick: Int = 0): String = listOf(
         "They go to Trash for ${Trash.RETENTION_DAYS} days. Until Trash is emptied you can put them back.",
         "They stay in your backup. $RECOVERY_CODE",
         listOfNotNull(
-            readBackLine(verified, spot, locale),
+            readBackLine(verified, spot, locale, quick),
             "Your cloud is looked at again just before and after each request.",
             FreeUpText.includes(checkedWith),
         ).joinToString(" "),
     ).joinToString("\n\n")
 
     /** How far the copies to move were read back: whole (every byte matched this phone's file), or spot-checked, said as it is. */
-    fun readBackLine(verified: Int, spot: Int, locale: Locale = Locale.getDefault()): String {
-        val whole = (verified - spot).coerceAtLeast(0)
+    fun readBackLine(verified: Int, spot: Int, locale: Locale = Locale.getDefault(), quick: Int = 0): String {
+        val whole = (verified - spot - quick).coerceAtLeast(0)
+        // Those the Quick check took are never said to have been read back.
+        val quickLine = when {
+            quick <= 0 -> null
+            quick == 1 -> "1 was checked by the Quick check: your cloud reported its copy with the size and checksum recorded at backup, and this phone's file matched that record. It was not read back."
+            else -> "${n(quick, locale)} were checked by the Quick check: your cloud reported each copy with the size and checksum recorded at backup, and this phone's file matched that record. They were not read back."
+        }
         val wholeLine = when {
-            spot <= 0 -> "Each one was read back from your cloud in full and matched this phone's file."
+            spot <= 0 && quick <= 0 -> "Each one was read back from your cloud in full and matched this phone's file."
             whole == 0 -> null
             whole == 1 -> "1 was read back from your cloud in full and matched this phone's file."
             else -> "${n(whole, locale)} were read back from your cloud in full and matched this phone's file."
@@ -195,7 +237,7 @@ object BucketText {
             spot == 1 -> "1 item over ${wholeUpTo(locale)} was spot-checked: its start and end were read back and matched this phone's file there, and the fingerprint your backup recorded matched the whole file. Its middle was not read."
             else -> "${n(spot, locale)} items over ${wholeUpTo(locale)} were spot-checked: their start and end were read back and matched this phone's file there, and the fingerprint your backup recorded matched each whole file. Their middle was not read."
         }
-        return listOfNotNull(wholeLine, spotLine).joinToString(" ")
+        return listOfNotNull(wholeLine, spotLine, quickLine).joinToString(" ")
     }
 
     /**

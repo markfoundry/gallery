@@ -3,8 +3,21 @@ package com.markfoundry.sealedbucket.domain
 /**
  * One file the ledger knows is at the destination: what it was on this phone ([sizeBytes], [modifiedMs]) when it was
  * copied, and where it went ([destPath], relative to the destination, for example `2026/12/IMG_1.jpg`).
+ *
+ * [sha256] and [copyTag] are kept only for a copy this phone's own upload made and the destination vouched for
+ * ([com.markfoundry.sealedbucket.backup.StoredCopy]): the SHA-256 (lower-case hex) of the bytes that upload sealed and sent, and the
+ * destination's tag of the object it stored. Null for a row written before they were kept, a drive's row, a file found already there
+ * and a duplicate: such a row says nothing of the copy's bytes.
  */
-data class BackupRecord(val key: String, val sizeBytes: Long, val modifiedMs: Long, val destPath: String, val atMs: Long)
+data class BackupRecord(
+    val key: String,
+    val sizeBytes: Long,
+    val modifiedMs: Long,
+    val destPath: String,
+    val atMs: Long,
+    val sha256: String? = null,
+    val copyTag: String? = null,
+)
 
 /**
  * A file a run could not copy and will not try again until it changes: the drive refuses it for its size ([TOO_BIG],

@@ -4,6 +4,7 @@ import com.markfoundry.sealedbucket.backup.BackupEndings
 import com.markfoundry.sealedbucket.backup.BackupResult
 import com.markfoundry.sealedbucket.backup.BackupTargetIds
 import com.markfoundry.sealedbucket.backup.KeyedTarget
+import com.markfoundry.sealedbucket.backup.StoredCopy
 import com.markfoundry.sealedbucket.backup.TargetEntry
 import com.markfoundry.sealedbucket.backup.TargetFile
 import com.markfoundry.sealedbucket.backup.TargetFileTooBig
@@ -429,6 +430,11 @@ class BucketBackupTarget(
      */
     private val written = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
 
+    /** What this run's uploads stored, by object id, until the engine takes each for its ledger row ([storedAs]). */
+    private val stored = java.util.concurrent.ConcurrentHashMap<String, StoredCopy>()
+
+    override fun storedAs(source: BackupSource): StoredCopy? = stored.remove(CloudKeys.hex(keys.id(source.key, source.sizeBytes, source.modifiedMs)))
+
     override fun readContents(): Boolean {
         byContent = contents?.read()
         return byContent != null
@@ -535,6 +541,9 @@ class BucketBackupTarget(
         private val meta = mapOf(S3Client.TAG_HEADER to keys.tag(id, source.sizeBytes, source.modifiedMs))
         private var uploadId: String? = null
         private val etags = ArrayList<Pair<Int, String>>()
+
+        /** The MD5 of each sealed part as it was sent, in order: the tag a bucket makes of them is compared with its own ([sealedTag]). */
+        private val partMd5s = java.io.ByteArrayOutputStream()
         private var filled = 0
         private var closed = false
 
@@ -599,6 +608,7 @@ class BucketBackupTarget(
                 state.add(objectName, it)
             }
             val number = etags.size + 1
+            partMd5s.write(md5(buf, filled))
             etags += number to guarded { s3.uploadPart(objectName, upload, number, buf, filled, SigV4.sha256Hex(buf, 0, filled)) }
             filled = 0
         }
@@ -631,6 +641,8 @@ class BucketBackupTarget(
                 // object no entry names (found again from the object list and its metadata block), never an entry whose object is not there.
                 thumbSealed?.let { s3.put("t/$hex", it) }
                 val upload = uploadId
+                // The tag a bucket gives the sealed bytes when its tag is their MD5 (one write), or the MD5 of the parts' MD5s and their count.
+                val sealedTag = if (upload == null) CloudKeys.hex(md5(buf, filled)) else CloudKeys.hex(md5(partMd5s.toByteArray())) + "-" + etags.size
                 if (upload == null) {
                     s3.put(objectName, buf, filled, meta, SigV4.sha256Hex(buf, 0, filled))
                 } else {
@@ -643,11 +655,17 @@ class BucketBackupTarget(
                 if (head == null || head.length != total) throw IOException("the stored object is not the length it should be")
                 val sent = CloudKeys.hex(sha.digest())
                 index.add(entry.copy(sha256 = sent, atMs = now()))
+                // Only a bucket whose own tag of the stored object is the checksum of the bytes sent vouches for them: any other form keeps none.
+                // The tag is kept as the bucket wrote it, so a later HEAD's answer is compared with the same text.
+                val given = head.etag?.trim()?.trim('"')
+                if (given != null && given.equals(sealedTag, ignoreCase = true)) stored[hex] = StoredCopy(sent, given) else stored.remove(hex)
                 if (byContent != null) uploaded.putIfAbsent(sent, hex to source.sizeBytes)
                 lostIds.remove(hex)
                 if (index.pendingCount() >= flushEvery) flushQuietly()
             }
         }
+
+        private fun md5(bytes: ByteArray, length: Int = bytes.size): ByteArray = MessageDigest.getInstance("MD5").apply { update(bytes, 0, length) }.digest()
 
         override fun discard() {
             val upload = uploadId

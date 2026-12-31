@@ -1,5 +1,6 @@
 package com.markfoundry.gallery.freeup
 
+import com.markfoundry.gallery.actions.Fingerprint
 import com.markfoundry.sealedbucket.backup.TargetUnavailable
 import java.io.IOException
 import java.io.InputStream
@@ -24,9 +25,41 @@ class CheckControl(
 
 /**
  * How a check ended: [verified] and [noMatch] are the items it settled this time, of [total] it had to look at. [busy]: another job ran.
- * [waitingLong]: items left for a long read that could not start ([CheckControl.longReads]), not looked at.
+ * [waitingLong]: items left for a long read that could not start ([CheckControl.longReads]), not looked at. [quick]: of [verified],
+ * those the Quick check took without reading them back. [quickDropped]: a copy the Quick check read back was wrong or could not be
+ * read, so it stopped: every Quick-checked item was checked again by a full read-back, and so was the rest.
  */
-data class CheckResult(val end: CheckEnd, val verified: Int = 0, val noMatch: Int = 0, val looked: Int = 0, val total: Int = 0, val busy: Boolean = false, val waitingLong: Int = 0)
+data class CheckResult(
+    val end: CheckEnd,
+    val verified: Int = 0,
+    val noMatch: Int = 0,
+    val looked: Int = 0,
+    val total: Int = 0,
+    val busy: Boolean = false,
+    val waitingLong: Int = 0,
+    val quick: Int = 0,
+    val quickDropped: Boolean = false,
+)
+
+/**
+ * The Quick check of a run (docs/FREE_UP_SPACE.md section 16), given only when the kept choices ask for it and the destination's
+ * reader can ask the cloud about an object without reading it ([looks]). An item passes it only when all of these hold; else its
+ * copy is read back as a full check does, and nothing passes by default:
+ *  (a) its ledger row keeps the SHA-256 of the bytes its upload sealed and the cloud's tag of the stored object ([FreeUpRules.uploadProof]);
+ *  (b) the cloud reports that object now, with the size those bytes make and the same tag ([HashedLook.lookHashed]: a request with no body);
+ *  (c) the phone's file, read whole now, has that SHA-256 and length;
+ *  (d) the cloud's list of lost objects does not name it (the same look).
+ * Items that pass wait together, [window] at most; then one of them, picked by [pick] (an index below the count it is given, at
+ * random: not the first files only), is read back as a full check does. Only when that read-back matches are the others filed as
+ * checked ([ReadLevel.QUICK]). When it does not match or cannot be read, the Quick check stops for good: [dropped] is told (the
+ * kept choices go back to the full read-back), every Quick-checked record is dropped, and those items and the rest are read back.
+ */
+class QuickCheck(
+    val looks: HashedLook,
+    val window: Int = FreeUpLimits.QUICK_WINDOW,
+    val pick: (Int) -> Int = { kotlin.random.Random.nextInt(it) },
+    val dropped: () -> Unit = {},
+)
 
 /**
  * The check (design 1.4): each candidate's original bytes read whole and bracketed ([BracketedRead]), then its copy listed afresh
@@ -44,6 +77,9 @@ data class CheckResult(val end: CheckEnd, val verified: Int = 0, val noMatch: In
  * bytes at the same offsets too, and the record says so. [inFull] ("Check videos in full"): such a record is not a valid check
  * ([FreeUpRules.isValid]), so it is read again, whole. [longOver]: items over this many bytes are a long read (a whole read of a big
  * video from a bucket): they are checked after the others, and only while [CheckControl.longReads] says so.
+ *
+ * [quick]: the Quick check, when the choices ask for it ([QuickCheck]); null reads every copy back. An item waiting for its
+ * window's read-back stays [FreeUpState.CHECKING]: a kill, a stop or a lost network files none of them.
  */
 class FreeUpChecker(
     private val store: FreeUpStore,
@@ -53,11 +89,18 @@ class FreeUpChecker(
     private val now: () -> Long = System::currentTimeMillis,
     private val inFull: Boolean,
     private val longOver: Long = Long.MAX_VALUE,
+    private val quick: QuickCheck? = null,
 ) {
     /** The states a check never writes over: the item is in a step of its own. */
     private val busy = setOf(FreeUpState.MOVING, FreeUpState.IN_TRASH, FreeUpState.EMPTYING, FreeUpState.FREED, FreeUpState.RESTORED)
 
     private class End(val end: CheckEnd) : Exception(null, null, false, false)
+
+    /** One item's file as read on the phone now: its row before and after the read, and the hash and length of its bytes. */
+    private class Local(val c: FreeUpCandidate, val checking: FreeUpRecord, val seen: FreeUpRecord, val row: LocalRow, val print: Fingerprint)
+
+    /** An item settled by the phone's side alone ([record] null: it left the library). */
+    private class Settled(val record: FreeUpRecord?)
 
     fun check(candidates: List<FreeUpCandidate>, control: CheckControl): CheckResult {
         if (!running.tryEnter()) return CheckResult(CheckEnd.STOPPED, busy = true)
@@ -82,46 +125,106 @@ class FreeUpChecker(
                 c.record.destPath.isBlank() -> false
                 r == null -> true
                 r.state in busy -> false
-                // Checked already, and the photo is as it was then: nothing to read again.
-                FreeUpRules.isValid(r, dest, now(), inFull) && r.sizeBytes == c.item.sizeBytes && r.modifiedMs == c.item.modifiedSec * 1000 -> false
+                // Checked already (as far as these choices ask, by a method they take), and the photo is as it was then: nothing to read again.
+                FreeUpRules.isValid(r, dest, now(), inFull, quick = quick != null) && r.sizeBytes == c.item.sizeBytes && r.modifiedMs == c.item.modifiedSec * 1000 -> false
                 else -> true
             }
         }.sortedBy { it.item.sizeBytes > longOver } // the long reads last: a stop in one costs no other item
-        val bytesTotal = todo.sumOf { it.item.sizeBytes }
-        var bytesDone = 0L
-        var verified = 0
-        var noMatch = 0
-        var looked = 0
-        var waitingLong = 0
-        val stopNow = { control.stop() || control.hold() != null }
-        fun result(end: CheckEnd) = CheckResult(end, verified, noMatch, looked, todo.size, waitingLong = waitingLong)
-        control.progress(CheckProgress(0, todo.size, 0, bytesTotal))
-        for (c in todo) {
-            control.hold()?.let { return result(it) }
-            if (control.stop()) return result(CheckEnd.STOPPED)
-            // A long read that cannot run now is left as it is, for a run that can (its record untouched).
-            if (c.item.sizeBytes > longOver && !control.longReads()) {
-                waitingLong++
-                continue
-            }
-            val checking = recordOf(c, dest)
+        return Run(dest, todo, control).go()
+    }
+
+    /** One run over [todo]: its counts, and the Quick check's items that wait for their window's read-back. */
+    private inner class Run(private val dest: FreeUpDestination, private val todo: List<FreeUpCandidate>, private val control: CheckControl) {
+        private val bytesTotal = todo.sumOf { it.item.sizeBytes }
+        private var bytesDone = 0L
+        private var verified = 0
+        private var noMatch = 0
+        private var looked = 0
+        private var waitingLong = 0
+        private var quickVerified = 0
+        private var quickDropped = false
+        private var quickNow = quick != null && dest.isBucket
+        private val stopNow = { control.stop() || control.hold() != null }
+
+        /** Passed (a) and (c), waiting for the cloud's look and the window's read-back; each is [FreeUpState.CHECKING] in the store. */
+        private val pending = ArrayList<Pair<Local, UploadProof>>()
+
+        /** Filed as Quick-checked by this run: read back in full should the Quick check stop. */
+        private val quickDone = ArrayList<FreeUpCandidate>()
+        private val queue = ArrayDeque(todo)
+
+        private fun result(end: CheckEnd) = CheckResult(end, verified, noMatch, looked, todo.size, waitingLong = waitingLong, quick = quickVerified, quickDropped = quickDropped)
+
+        fun go(): CheckResult {
+            control.progress(CheckProgress(0, todo.size, 0, bytesTotal))
+            var current: FreeUpRecord? = null
             try {
-                store.put(checking)
-            } catch (e: FreeUpStoreFull) {
-                return result(CheckEnd.NO_ROOM)
-            }
-            val settled = try {
-                one(c, checking, dest, stopNow)
+                while (true) {
+                    val c = queue.removeFirstOrNull()
+                    if (c == null) {
+                        // The last items of a Quick check: their read-back, which may put Quick-checked items back in the queue.
+                        if (pending.isEmpty()) break
+                        closeWindow()
+                        continue
+                    }
+                    control.hold()?.let { throw End(it) }
+                    if (control.stop()) throw End(CheckEnd.STOPPED)
+                    // A long read that cannot run now is left as it is, for a run that can (its record untouched). The Quick check
+                    // may still take such an item without a long read; only its read-back waits ([readBack]).
+                    if (!quickNow && c.item.sizeBytes > longOver && !control.longReads()) {
+                        waitingLong++
+                        continue
+                    }
+                    val checking = recordOf(c, dest)
+                    put(checking)
+                    current = checking
+                    val paced = when (val l = localOf(c, checking, dest)) {
+                        is Settled -> settle(checking, l.record, c.item.sizeBytes)
+                        is Local -> {
+                            val proof = if (quickNow) proofOf(l) else null
+                            if (proof == null) {
+                                readBack(l)
+                            } else {
+                                pending += l to proof
+                                current = null
+                                if (pending.size < quick!!.window) continue
+                                closeWindow()
+                                true
+                            }
+                        }
+                        else -> error("unreachable")
+                    }
+                    current = null
+                    if (paced && !queueDone() && !control.between()) {
+                        // Paused: the items that wait get their read-back first, so none is left half checked.
+                        closeWindow()
+                        throw End(control.hold() ?: if (control.stop()) CheckEnd.STOPPED else CheckEnd.PAUSED)
+                    }
+                }
             } catch (e: End) {
-                // The item goes back to being a candidate: nothing is known about it.
-                runCatching { store.remove(listOf(checking.storeKey)) }
+                // The items it was on go back to being candidates: nothing is known about them.
+                runCatching { store.remove(pending.map { it.first.checking.storeKey } + listOfNotNull(current?.storeKey)) }
+                pending.clear()
                 val end = if (e.end == CheckEnd.STOPPED) control.hold() ?: CheckEnd.STOPPED else e.end
                 return result(end)
             }
+            return result(CheckEnd.DONE)
+        }
+
+        private fun queueDone() = queue.isEmpty() && pending.isEmpty()
+
+        private fun put(record: FreeUpRecord) = try {
+            store.put(record)
+        } catch (e: FreeUpStoreFull) {
+            throw End(CheckEnd.NO_ROOM)
+        }
+
+        /** Files [settled] for the item of [checking] (null: it left the library) and counts it. True: an item was settled. */
+        private fun settle(checking: FreeUpRecord, settled: FreeUpRecord?, bytes: Long): Boolean {
             try {
                 if (settled == null) store.remove(listOf(checking.storeKey)) else store.put(settled)
             } catch (e: FreeUpStoreFull) {
-                return result(CheckEnd.NO_ROOM)
+                throw End(CheckEnd.NO_ROOM)
             }
             when (settled?.state) {
                 FreeUpState.VERIFIED -> verified++
@@ -129,11 +232,111 @@ class FreeUpChecker(
                 else -> Unit
             }
             looked++
-            bytesDone += c.item.sizeBytes
+            bytesDone += bytes
             control.progress(CheckProgress(looked, todo.size, bytesDone, bytesTotal))
-            if (looked < todo.size && !control.between()) return result(control.hold() ?: if (control.stop()) CheckEnd.STOPPED else CheckEnd.PAUSED)
+            return true
         }
-        return result(CheckEnd.DONE)
+
+        /** (a) and (c): the ledger row's upload record, when the file read now has that hash and length. */
+        private fun proofOf(l: Local): UploadProof? =
+            FreeUpRules.uploadProof(l.c.record)?.takeIf { it.sha256 == l.print.sha256 && l.c.record.sizeBytes == l.print.size }
+
+        /** The copy read back as a full check does, and the item settled; a long read that cannot run now is left for a run that can. */
+        private fun readBack(l: Local): Boolean {
+            if (l.c.item.sizeBytes > longOver && !control.longReads()) {
+                leave(l)
+                return false
+            }
+            return settle(l.checking, full(l, dest, stopNow), l.c.item.sizeBytes)
+        }
+
+        private fun leave(l: Local) {
+            try {
+                store.remove(listOf(l.checking.storeKey))
+            } catch (e: FreeUpStoreFull) {
+                throw End(CheckEnd.NO_ROOM)
+            }
+            waitingLong++
+        }
+
+        /**
+         * The items that wait: (b) and (d) asked of the cloud in one look, then one of those that passed read back. It matched: the
+         * others are filed Quick-checked. It did not, or could not be read: the Quick check stops ([drop]) and each is read back.
+         * An item the look did not vouch for, or whose row changed meanwhile, is read back at once.
+         */
+        private fun closeWindow() {
+            if (pending.isEmpty()) return
+            val window = pending.toList()
+            val looks = try {
+                quick!!.looks.lookHashed(
+                    window.associate { (l, _) -> l.c.record.destPath to l.print },
+                    window.associate { (l, proof) -> l.c.record.destPath to proof.tag },
+                )
+            } catch (e: TargetUnavailable) {
+                throw End(CheckEnd.DESTINATION_GONE)
+            }
+            val passed = ArrayList<Local>()
+            for ((l, _) in window) {
+                if (looks[l.c.record.destPath] == CopyLook.THERE && rowStill(l)) passed += l
+            }
+            for ((l, _) in window) if (l !in passed) settleWaiting(l) { readBack(l) }
+            if (passed.isEmpty()) return
+            // The read-back of one of them: one that can be read now when there is one (a long read may not start in the background).
+            val readable = passed.filter { it.c.item.sizeBytes <= longOver || control.longReads() }
+            val canary = readable.ifEmpty { passed }.let { it[quick!!.pick(it.size).coerceIn(0, it.size - 1)] }
+            val back = if (readable.isEmpty()) null else full(canary, dest, stopNow)
+            if (back?.state == FreeUpState.VERIFIED) {
+                settleWaiting(canary) { settle(canary.checking, back, canary.c.item.sizeBytes) }
+                for (l in passed) {
+                    if (l === canary) continue
+                    val proof = window.first { it.first === l }.second
+                    val record = l.seen.copy(state = FreeUpState.VERIFIED, why = null, sha256 = l.print.sha256, verifiedAt = now(), copyTag = proof.tag, readLevel = ReadLevel.QUICK)
+                    settleWaiting(l) { settle(l.checking, record, l.c.item.sizeBytes) }
+                    quickVerified++
+                    quickDone += l.c
+                }
+            } else {
+                drop()
+                settleWaiting(canary) { if (back == null) leave(canary) else settle(canary.checking, back, canary.c.item.sizeBytes) }
+                for (l in passed) if (l !== canary) settleWaiting(l) { readBack(l) }
+            }
+        }
+
+        /** [l] leaves the waiting items as [block] settles it; should [block] end the check, it is still among those to make candidates again. */
+        private fun settleWaiting(l: Local, block: () -> Unit) {
+            block()
+            pending.removeAll { it.first === l }
+        }
+
+        private fun rowStill(l: Local): Boolean = try {
+            local.row(l.checking.ref) == l.row
+        } catch (e: IOException) {
+            false
+        }
+
+        /**
+         * The Quick check stops for this run and for the choices: a copy read back was not the phone's file, or could not be read,
+         * so the cloud's word is not taken for any item. Every Quick-checked record of this destination that no Trash request went
+         * out for is dropped (a candidate again), and those this run filed are read back by it.
+         */
+        private fun drop() {
+            quickNow = false
+            quickDropped = true
+            try {
+                store.remove(store.of(dest.target).filter { it.state == FreeUpState.VERIFIED && it.readLevel == ReadLevel.QUICK && !it.askedOnce }.map { it.storeKey })
+            } catch (e: FreeUpStoreFull) {
+                throw End(CheckEnd.NO_ROOM)
+            }
+            for (c in quickDone) {
+                verified--
+                looked--
+                bytesDone -= c.item.sizeBytes
+            }
+            quickVerified = 0
+            queue.addAll(quickDone)
+            quickDone.clear()
+            quick!!.dropped()
+        }
     }
 
     private fun recordOf(c: FreeUpCandidate, dest: FreeUpDestination) = FreeUpRecord(
@@ -145,8 +348,8 @@ class FreeUpChecker(
 
     private fun noMatch(r: FreeUpRecord, why: FreeUpWhy) = r.copy(state = FreeUpState.NO_MATCH, why = why, sha256 = "", verifiedAt = 0, copyTag = "")
 
-    /** The settled record of one item, null when it left the library meanwhile; throws [End] to end the check. */
-    private fun one(c: FreeUpCandidate, checking: FreeUpRecord, dest: FreeUpDestination, stop: () -> Boolean): FreeUpRecord? {
+    /** The phone's side of one item: its file read whole and bracketed, and the rules that need no copy. [Settled] when they decide; throws [End] to end the check. */
+    private fun localOf(c: FreeUpCandidate, checking: FreeUpRecord, dest: FreeUpDestination): Any {
         val read = try {
             BracketedRead.read(local, checking.ref, trashed = false)
         } catch (e: LocationAccessLost) {
@@ -154,15 +357,25 @@ class FreeUpChecker(
         }
         val (row, print) = when (read) {
             is LocalRead.Read -> read.row to read.print
-            LocalRead.Gone -> return null
-            LocalRead.Changing -> return noMatch(checking, FreeUpWhy.PHOTO_CHANGED)
-            LocalRead.NotRead -> return noMatch(checking, FreeUpWhy.PHOTO_NOT_READ)
+            LocalRead.Gone -> return Settled(null)
+            LocalRead.Changing -> return Settled(noMatch(checking, FreeUpWhy.PHOTO_CHANGED))
+            LocalRead.NotRead -> return Settled(noMatch(checking, FreeUpWhy.PHOTO_NOT_READ))
         }
         val seen = checking.copy(sizeBytes = row.sizeBytes, modifiedMs = row.modifiedSec * 1000, generation = row.generation, volume = row.volume)
         // A bucket has no volume on this phone: the volume rules are a drive's.
-        if (!dest.isBucket && FreeUpRules.sameVolume(row.volume, dest.volumeId)) return noMatch(seen, FreeUpWhy.SAME_VOLUME)
+        if (!dest.isBucket && FreeUpRules.sameVolume(row.volume, dest.volumeId)) return Settled(noMatch(seen, FreeUpWhy.SAME_VOLUME))
         // The ledger row describes the photo as it is now, or the copy is of something else.
-        if (row.sizeBytes != c.record.sizeBytes || row.modifiedSec * 1000 != c.record.modifiedMs) return noMatch(seen, FreeUpWhy.NOT_BACKED_UP_AS_NOW)
+        if (row.sizeBytes != c.record.sizeBytes || row.modifiedSec * 1000 != c.record.modifiedMs) return Settled(noMatch(seen, FreeUpWhy.NOT_BACKED_UP_AS_NOW))
+        return Local(c, checking, seen, row, print)
+    }
+
+    /** The full read-back of one item whose file was read ([l]): its settled record; throws [End] to end the check. */
+    private fun full(l: Local, dest: FreeUpDestination, stop: () -> Boolean): FreeUpRecord {
+        val c = l.c
+        val checking = l.checking
+        val seen = l.seen
+        val row = l.row
+        val print = l.print
         val copy = try {
             copies.read(c.record.destPath, print.size, stop)
         } catch (e: TargetUnavailable) {
@@ -177,8 +390,9 @@ class FreeUpChecker(
             CopyRead.Stopped -> throw End(CheckEnd.STOPPED)
         }
         if (back.print.size != print.size || back.print.sha256 != print.sha256) return noMatch(seen, FreeUpWhy.COPY_DIFFERENT)
-        // How far the copy was read must be known, and a spot check must have parts to compare: else nothing was checked.
-        if (back.level == ReadLevel.NONE || (back.level == ReadLevel.SPOT && back.parts.isEmpty())) return noMatch(seen, FreeUpWhy.COPY_NOT_CHECKED)
+        // How far the copy was read must be known, and a spot check must have parts to compare: else nothing was checked. A reader
+        // never gives the Quick check's level: that is this checker's alone to file.
+        if (back.level == ReadLevel.NONE || back.level == ReadLevel.QUICK || (back.level == ReadLevel.SPOT && back.parts.isEmpty())) return noMatch(seen, FreeUpWhy.COPY_NOT_CHECKED)
         // A spot check's first and last parts against this file's bytes at the same offsets (the checksum alone is the backup's word).
         if (back.parts.isNotEmpty()) {
             when (sameParts(checking.ref, back.parts)) {

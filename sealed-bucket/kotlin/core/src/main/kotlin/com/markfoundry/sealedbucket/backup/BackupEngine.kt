@@ -236,7 +236,11 @@ class BackupEngine(
                 val uploads = KeyedUploads(
                     keyed, control, t, ::report,
                     copy = { s, shared, buf, partial -> copyFile(Job(s, Dir(emptyList()), s.name, check = false), shared, buf, partial) },
-                    record = { s -> ledger.record(target.id, BackupRecord(s.key, s.sizeBytes, s.modifiedMs, keyed.pathFor(s), now())) },
+                    // The row keeps what this run's own upload stored (its hash and the bucket's tag), when the bucket vouched for it.
+                    record = { s ->
+                        val stored = keyed.storedAs(s)
+                        ledger.record(target.id, BackupRecord(s.key, s.sizeBytes, s.modifiedMs, keyed.pathFor(s), now(), stored?.sha256, stored?.tag))
+                    },
                     leaveAlone = ::leaveAlone,
                     chunk = CHUNK,
                     hasher = hasher,

@@ -3,7 +3,8 @@
 Written 27 Dec 2026, branch `feat/freeup` (off `main` 8d8d5957). Free up space removes the phone's copy of a photo or video
 once a checked copy exists on the backup drive (a USB drive, a memory card or a folder the drive backup writes to). It is
 built for the drive backup first; since 30 Dec (branch `feat/free-up-bucket`) a bucket is a destination too: Free up space for the bucket (F1),
-section 14 here and sealed-bucket/spec/CLOUD_DELETE.md section 11.
+section 14 here and sealed-bucket/spec/CLOUD_DELETE.md section 11. Since 31 Dec a check of a bucket can be the opt-in Quick check
+(section 16); the full read-back stays the default.
 Paths are under `app/src/main/kotlin/com/markfoundry/gallery/` unless they start with `docs/` or `app/`.
 
 **Status.** The engine and the phone's side are in `freeup/`, with JVM unit tests on fakes, guard tests and a mutation pass
@@ -35,7 +36,8 @@ last engine round are in section 13.
 
 An item leaves the phone only when the bytes the phone holds now, read as the original, equal the copy's bytes read back
 in full from the drive, the two reads are tied together so a change in between is seen, and the copy is still listed with
-its size a moment before the request. Ledger rows, listings and sizes choose what to check; they never prove anything. A
+its size a moment before the request. (The one exception is opt-in, for a cloud backup only: the Quick check of section 16, which takes
+the cloud's word for a copy its own upload recorded and reads a few back.) Ledger rows, listings and sizes choose what to check; they never prove anything. A
 doubt of any kind (an error, a timeout, a missing size, an answer that is not known) keeps the photo.
 
 ### 2.1 Before anything starts (`FreeUpEngine.refusal`, `FreeUpRefusal`)
@@ -676,6 +678,7 @@ cannot read and a batch read leaves out, as on the phone; a drive over `FakeDocu
 | the viewer's Delete permanently | `TrashDeleteGuardTest.theViewersDeletePermanentlyTakesThePhotoOnlyWhileItIsStillInTheTrash` only (Compose wiring) |
 | a check held back by a waiting one (review 5 P3 11) | `FreeUpRulesTest.aCheckStartsOnlyUnderTheChoicesTheMoveWillUse` (`replacesCheck`); the wiring by `FreeUpGuardsTest.aCheckStartsOnlyWhenTheStoreKeepsItsChoices`, `aCheckThatFindsTheEngineHeldRunsAgainAndTheChoicesAreSavedOffTheMainThread` only |
 | 1, 2, 16 the cloud | built by F1 (the bucket): its guards, tests and mutation table are in section 14 |
+| the cloud's word taken for a copy (the Quick check, section 16) | `QuickCheckTest` (the four conditions, each with its negative; the read-back of one per window; the stop), `QuickChoicesTest`, `BucketEndToEndTest` (the Quick check over the real session), the table in section 16 |
 
 Also: double start (`aSecondCheckWhileOneRunsDoesNothing`, `aSecondMoveWhileOneRunsAndAStoreThatCannotBeWrittenMoveNothing`,
 `recoveryWaitsForARunningJob`), the age floor and both dates (`theAgeIsNeverUnderSevenDays`,
@@ -2350,3 +2353,184 @@ list is what the app says now.
 Tests: `FreeUpPartsTest` (the headline split loses no word, every refusal has a title, the lines in view are under 90
 characters, the old button words are gone), `FreeUpPagesTest` (which lines are in view and which are behind the row).
 Not seen on a phone or emulator beyond the blocked page: every other step needs a removable drive or a cloud.
+
+## 16. Quick check (31 Dec, branch `feat/free-up-quick-check`, off `main` 4853bbc3)
+
+For a cloud backup only. The full read-back of section 14 downloads every copy once per check (about 50 GB and hours for 17,000
+photos). The Quick check is a second way to check, chosen per run on Choose ("How to check": Full, the default, or Quick). It
+is weaker than a read-back and says so everywhere: its stamp keeps its method, and nothing takes it for a read-back.
+
+**The rule, as built** (`FreeUpChecker`, `QuickCheck`). An item passes the Quick check only when all four hold. Else its copy
+is read back exactly as a full check reads it, and that decides; nothing passes by default and nothing moves on a missing field.
+
+- (a) **The ledger row has an upload record** (`FreeUpRules.uploadProof`): the SHA-256 of the bytes the upload sealed and sent
+  (64 lower-case hex characters) and the cloud's tag of the stored object, both. A row with neither, or half, has none.
+- (b) **The cloud reports that object now** (`HashedLook.lookHashed`, the package's `CopyCheck.look`, one request with no body
+  per object, after the new parts of the list are read): the list still names it live with that size and that SHA-256, not
+  rebuilt, and a `HEAD` gives exactly the length that size makes and the same tag. Another tag, another length, no object, a
+  `HEAD` with no tag, a request that failed, or a list that could not be read: not passed.
+- (c) **The phone's file is those bytes now**: read whole and bracketed as ever (`BracketedRead`), its SHA-256 and length must
+  be the record's, and its row is read again after the cloud answered (a change in between is not passed).
+- (d) **The cloud's lost list does not name it** (the same look: `reader.lostIds`).
+
+**The read-back of a few** (the canary). Items that pass wait together, at most `FreeUpLimits.QUICK_WINDOW` (20), each still
+`CHECKING` in the store. Then the cloud is asked about all of them in one look, and **one of those that passed is read back
+as a full check does** (whole up to 32 MiB, else spot-checked, as the choices say), picked at random among them
+(`QuickCheck.pick`), so it is not the first files only. So one in 20 is read back (5%), at least one for every 20 Quick-checked
+items and so at least ten for a Trash request of 200, and at least one in any run that Quick-checks anything. Only when it
+matches are the others filed `VERIFIED` with `ReadLevel.QUICK`; the one read back is filed with what was read (`WHOLE` or
+`SPOT`). A pause closes the window first (its read-back is made); a stop, a lost network or a kill files none of the waiting
+items (they are candidates again).
+
+**When a read-back fails** (it does not match, or cannot be made: a network error, a missing object, a file that changed, a
+long read that may not start now). The Quick check stops (`drop`): every Quick-checked record of this destination with no
+Trash request out is removed, the items this run had Quick-checked and every item still to do are read back in full, and
+`QuickCheck.dropped` is told. The worker then keeps the choices with Full (`options.json`), so the summary, the Move button and
+the move take no Quick-checked record after it, and the same work going on after a pause stays Full
+(`FreeUpRules.checkOptions`, `dropped`). The page says: "The Quick check stopped: a copy read back from your cloud did not
+match this phone's file, or could not be read. Every item was then checked by reading its copy back in full." A record whose
+Trash request already went out is kept as it is, for its late Allow (section 4).
+
+**Why this is the safer variant of the brief** (the brief's assumptions against the code).
+
+- *The ledger row had no hash and no identity.* `BackupRecord` kept the key, size, modified time, path and time. The cloud's
+  own list (the sealed index) already kept `h256`, the SHA-256 of the plain bytes, taken from the very stream that is sealed
+  (`BucketBackupTarget.Upload.output` updates the digest and hands the same bytes to the seal; no second read of the file).
+  **Added**: `BackupRecord.sha256` and `copyTag` (both null by default), `StoredCopy`, `KeyedTarget.storedAs`, and two columns
+  in `backup-ledger.db` (`sha`, `tag`, schema 3, `LedgerSql`). The row of an upload this run made keeps that same hash and the
+  cloud's tag. Rows from before, a file found already in the cloud, a duplicate recorded against another object, a row the
+  restore wrote and a drive's row keep none, and no row is filled in afterwards: they use the full read-back.
+- *What identity the transports give.* A plain `PUT` and each part answer an `ETag`; a `HEAD` and a ranged `GET` answer the
+  object's `ETag`; a listing gives sizes only. No version id and no provider checksum is asked for anywhere. So the identity is
+  the `ETag` of the `HEAD` the upload already makes after its write (no new request).
+- *Is the write verified?* Before: each part is sent with its signed SHA-256, its `ETag` is compared with the MD5 of the bytes
+  sent while the provider's tags are of that form (`S3Client.checkEtag`), and the stored length is asked afterwards. A provider
+  whose tags are of another form is still accepted by the backup (lengths only). **So the tag is kept only when it proves the
+  write**: the upload works out the tag the sealed bytes make (their MD5 for one write; for parts, the MD5 of the parts' MD5s
+  and their count, S3's form) from the very buffers it sends, and keeps the `HEAD`'s tag only when it is that. A cloud that
+  encrypts with a key of its own, or whose tags are of any other form (a custom provider), leaves no record, and the Quick
+  check then reads every copy back. Nothing is recorded from a second read.
+- *Rows are not rewritten.* Additive only; an old build reads a new database (it names its columns) and its writes leave both
+  columns NULL (`LedgerSqlTest`).
+
+**The stamp and its consumers.** The method is the record's `readLevel` (`QUICK`, kept as `"readLevel": "QUICK"`). Everything
+that reads a `VERIFIED` stamp goes through `FreeUpRules.isValid`, whose new `quick` parameter is false by default: a
+Quick-checked record is valid only when the caller says the kept choices ask for the Quick check, at a cloud destination, with
+its tag. The callers: the checker (a full check reads a Quick-checked item back again; a Quick check takes a read-back as
+enough), the offer, the summary and the Move button (`FreeUpCounts.summaryOf`: the kept choices), the move, and recovery (which
+judges only the destination and the 24 hours, and leaves the method to the others). No other feature reads these stamps:
+nothing outside `freeup/` names `FreeUpState.VERIFIED` or `isValid`, and the Cleanup card reads the summary. The 24 hours, the settle rules and the states are unchanged.
+
+**The move.** Unchanged: Android Trash only, requests of 200, groups whole, Put them back by the move's batch. What it adds for
+a Quick-checked record, with the same method or more: the rules run again and the ledger row must say now what it said at the
+check (`MovePlan.proofs`, `FreeUpRules.movable`: the same SHA-256 and tag), before each request and again right before Android
+is asked; the gate hashes the phone's file again (c); and each look (before the request, right before the dialog, after it)
+asks the cloud as (b) and (d) do, with the upload's tag (`FreeUpRecord.copyTag`, never empty for it). With the kept choices on
+Full, or unreadable, no Quick-checked record moves.
+
+**What is kept on disk.** `options.json` gets `"method": "full"` or `"quick"`. A file without it is Full. Any other value makes
+the whole file unreadable: no choices, so nothing moves and the next check must be started from Choose. An older build ignores
+the field (Full) and reads a `QUICK` record's level as none, so it checks that item again. Records, the journal and `items.json`
+have no new field. The worker's input carries the method; missing or unknown there is Full.
+
+**Words** (cloud, never the other word; `NoBucketInUserTextTest` holds it).
+- Choose, the new row: "How to check", "Full" / "Quick", "Full: reads every copy back from your cloud." / "Quick: asks your
+  cloud for each copy's size and checksum, and reads a few back."
+- Under Check with Quick chosen: "Quick check: your cloud is asked for the size and checksum of 1,200 copies. About 1 in 20 of
+  them is read back. If one of those does not match, all of them are read back. 40 items have no record the Quick check can
+  use, so they are read back in full." The download line counts those 40 and a twentieth of the 1,200.
+- The move's confirm: "3 were checked by the Quick check: your cloud reported each copy with the size and checksum recorded
+  at backup, and this phone's file matched that record. They were not read back." beside the lines for those read back.
+- Section 15 took "checksum" out of the pages; the brief's words for this row use it, so it is back in these lines only.
+
+**Known limits, not hidden.**
+- A copy damaged at rest while the cloud still answers the upload's tag and length is found only when it is the one read back
+  (`BucketEndToEndTest.aCopyDamagedBehindAnUnchangedTagStopsTheQuickCheckWhenItIsTheOneReadBack`). That is the method's price:
+  one damaged copy among N Quick-checked items is read back with a chance of about 1 in 20; a pattern of damage (1 in 20 or
+  more) is very likely seen. The full read-back has no such gap.
+- A Quick-checked item over 32 MiB is not read at all unless it is the one picked (a full check would spot-check it).
+- The tag proves the cloud stored the sealed bytes that were sent. That those bytes open to the file is the seal's own
+  correctness, which only a read-back shows.
+- A Quick check that stopped keeps the choice on Full until the user picks Quick again.
+- "Check videos in full" still decides how far a read-back goes (the picked one, and every fallback).
+
+**Superseded assertions** (wiring held as text; behaviour tests are unchanged): `FreeUpGuardsTest.theChecksSessionReadsEveryCopyBackAsTheChoicesSay`
+(the checker's constructor line now ends `, quick = quick)`, the offer's `isValid` line passes the method, and `readBackBytes`
+adds the sampled bytes) and `theMoveRunsTheRulesAgainWithTheChoicesOfTheCheck` (the mover line passes `plan.proofs`).
+
+**Tests.** `QuickCheckTest` (24, the checker, the stamp and the mover over the fake session), `QuickChoicesTest` (8, the kept
+choice, the record's level, the worker's rules), `QuickCheckPagesTest` (4, the words), `BucketEndToEndTest` (4 more, the real
+session over the fake cloud on loopback), `LedgerSqlTest` (2, the ledger's SQL run by sqlite3), `BucketBackupEngineTest` (5
+more, sealed-bucket/kotlin/transport-jdk: what an upload records), `FreeUpGuardsTest.theWorkerKeepsTheFullReadBackOnceTheQuickCheckStopsAndGoesOnUnderIt`.
+
+| Rule | Test that pins it |
+|---|---|
+| (a) an upload record, whole | `QuickCheckTest.conditionA_aRowWithNoUploadRecordOrHalfOfOneIsReadBackInFullNeverPassed`, `QuickChoicesTest.anUploadRecordIsOnlyAWholeOne` |
+| (b) the cloud reports that object | `QuickCheckTest.conditionB_aCopyTheCloudReportsUnderAnotherTagOrNotAtAllOrCannotBeAskedAboutIsNeverPassed`, `BucketEndToEndTest.aCopyWrittenAgainGoneOrOnTheLostListIsNeverPassedByTheQuickCheck`, `withACloudThatGivesNoTagOnReadsTheQuickCheckReadsEveryCopyBack` |
+| (c) the phone's file is the record's | `QuickCheckTest.conditionC_aFileThatIsNotTheBytesItsUploadRecordedIsNeverPassed`, `conditionC_aFileThatChangesBetweenItsHashAndTheCloudsAnswerIsNeverPassed` |
+| (d) the lost list | `QuickCheckTest.conditionD_anObjectOnTheLostListNeverPassesThoughItsTagAndSizeAreAsRecorded`, `BucketEndToEndTest.aCopyWrittenAgainGoneOrOnTheLostList...` |
+| a pass reads no body | `BucketEndToEndTest.theQuickCheckTakesACopyOnTheCloudsWordWithNoBodyReadAndReadsOneBackThenTheMoveLooksAgainTheSameWay` |
+| the default is unchanged | `QuickCheckTest.aFullCheckNeverAsksTheCloudToVouchAndFilesNoQuickRecord`, `aDriveIsNeverQuickCheckedWhateverTheChoicesSay`, every earlier test |
+| one read back per window, at random | `QuickCheckTest.oneOfEveryWindowIsReadBackAndNotOnlyTheFirstFiles`, `theOneReadBackIsPickedAtRandomInsideEachWindow` |
+| a failed read-back stops it | `QuickCheckTest.aReadBackThatDoesNotMatchStopsTheQuickCheckAndEveryItemIsReadBackInFull`, `aReadBackThatCannotBeMadeStopsTheQuickCheckToo`, `whenNoWaitingItemCanBeReadBackNowTheQuickCheckStopsAndTheyWaitForALongRead`, `BucketEndToEndTest.aCopyDamagedBehindAnUnchangedTag...` |
+| waiting items are never half filed | `QuickCheckTest.aLostNetworkOrAStopWhileItemsWaitFilesNoneOfThem`, `aPauseReadsOneOfTheWaitingItemsBackFirstSoNoneIsLeftHalfChecked` |
+| the stamp keeps its method | `QuickCheckTest.aQuickCheckedRecordCountsOnlyWhereTheChoicesAskForTheQuickCheck`, `aFullCheckReadsAQuickCheckedItemBackAgain`, `recoveryKeepsAQuickCheckedRecordForTheOfferAndTheMoveToJudge`, `QuickChoicesTest.aQuickCheckedRecordKeepsItsLevelAcrossARestartAndAnUnknownLevelIsNotACheck`, `theStoresSummaryCountsAQuickCheckedRecordOnlyWhileTheKeptChoicesAskForTheQuickCheck` |
+| the move, mixed | `QuickCheckTest.aMixedBatchMovesExactlyTheProvenOnes`, `aMoveUnderTheFullChoicesTakesNoQuickCheckedRecord`, `aQuickCheckedCopyWrittenAgainOrLostBeforeTheMoveKeepsItsPhoto`, `putThemBackWorksForQuickMovedItemsTheSame` |
+| `options.json` both ways | `QuickChoicesTest.choicesKeptBeforeTheMethodWasAreTheFullReadBack`, `aMethodThisVersionDoesNotKnowMakesTheChoicesUnreadableNeverAGuess`, `theMethodComesBackAfterARestart` |
+| a dropped check stays Full | `QuickChoicesTest.aQuickCheckThatDroppedToFullStaysFullForTheWorkThatGoesOn`, `FreeUpGuardsTest.theWorkerKeepsTheFullReadBack...` |
+| what an upload records | `BucketBackupEngineTest.theLedgerRowOfAnUploadKeepsTheHashOfWhatWasSealedAndTheTagTheBucketGaveIt`, `theHashKeptIsOfTheBytesThatWereSentNotOfTheFileAsItWasPlanned`, `aBucketWhoseTagIsNotTheChecksumOfTheBytesSentKeepsNoHashAndNoTag`, `aFileFoundAlreadyInTheBucketGetsARowWithNoHashAndNoTag`, `anUploadInPartsKeepsItsTagOnlyWhenTheBucketsTagIsTheOneItsPartsMake`; `LedgerSqlTest` |
+| the words | `QuickCheckPagesTest` |
+
+**Plants** (31 Dec: 36, one at a time by `tmp/plants.py`, each run against `QuickCheckTest`, `QuickChoicesTest`, `QuickCheckPagesTest`,
+`BucketEndToEndTest` and `FreeUpGuardsTest`, or `BucketBackupEngineTest` for U1 to U3; the file then copied back from its copy and
+its SHA-256 compared; all 36 went red, none survived).
+
+| Plant | What was put in | Caught by |
+|---|---|---|
+| U1 | the tag is kept without comparing it with the sealed bytes | `BucketBackupEngineTest.aBucketWhoseTagIsNotTheChecksumOfTheBytesSentKeepsNoHashA...`, `BucketBackupEngineTest.anUploadInPartsKeepsItsTagOnlyWhenTheBucketsTagIsTheOneIt...` |
+| U2 | the hash kept is not of the bytes sealed | `BucketBackupEngineTest.anUploadInPartsKeepsItsTagOnlyWhenTheBucketsTagIsTheOneIt...`, `BucketBackupEngineTest.theHashKeptIsOfTheBytesThatWereSentNotOfTheFileAsItWasPla...` (and 1 more) |
+| U3 | a found file gets the upload record of nothing (never forgotten) | `BucketBackupEngineTest.aBucketWhoseTagIsNotTheChecksumOfTheBytesSentKeepsNoHashA...`, `BucketBackupEngineTest.aFileFoundAlreadyInTheBucketGetsARowWithNoHashAndNoTag` (and 1 more) |
+| A1 | (a) a row with half an upload record counts | `QuickCheckTest.conditionA_aRowWithNoUploadRecordOrHalfOfOneIsReadBackInF...`, `QuickChoicesTest.anUploadRecordIsOnlyAWholeOne` |
+| A2 | (a) any text counts as a hash | `QuickChoicesTest.anUploadRecordIsOnlyAWholeOne` |
+| B1 | (b) the cloud's answer is not asked for | `BucketEndToEndTest.aCopyWrittenAgainGoneOrOnTheLostListIsNeverPassedByTheQui...`, `BucketEndToEndTest.withACloudThatGivesNoTagOnReadsTheQuickCheckReadsEveryCop...` (and 2 more) |
+| B2 | (b) the upload's tag is not given to the look | `BucketEndToEndTest.aCopyWrittenAgainGoneOrOnTheLostListIsNeverPassedByTheQui...`, `BucketEndToEndTest.withACloudThatGivesNoTagOnReadsTheQuickCheckReadsEveryCop...` (and 3 more) |
+| B3 | (b) a look that could not be made passes | `BucketEndToEndTest.withACloudThatGivesNoTagOnReadsTheQuickCheckReadsEveryCop...`, `QuickCheckTest.conditionB_aCopyTheCloudReportsUnderAnotherTagOrNotAtAllO...` |
+| B4 | (b) a tag kept but none on the HEAD passes (package) | `BucketEndToEndTest.withACloudThatGivesNoTagOnReadsTheQuickCheckReadsEveryCop...` |
+| C1 | (c) the file's hash is not compared with the record | `QuickCheckTest.conditionC_aFileThatIsNotTheBytesItsUploadRecordedIsNever...` |
+| C2 | (c) a change of the file after its hash is not looked for | `QuickCheckTest.conditionC_aFileThatChangesBetweenItsHashAndTheCloudsAnsw...` |
+| D1 | (d) the lost list is not asked in a look (package) | `BucketEndToEndTest.aCopyWrittenAgainGoneOrOnTheLostListIsNeverPassedByTheQui...` |
+| K1 | no read-back at all | `BucketEndToEndTest.aCopyDamagedBehindAnUnchangedTagStopsTheQuickCheckWhenItI...`, `BucketEndToEndTest.aCopyWrittenAgainGoneOrOnTheLostListIsNeverPassedByTheQui...` (and 6 more) |
+| K2 | a failed read-back fails only its own item | `BucketEndToEndTest.aCopyDamagedBehindAnUnchangedTagStopsTheQuickCheckWhenItI...`, `QuickCheckTest.aQuickCheckedRecordWhoseTrashRequestWentOutIsKeptForItsLa...` (and 3 more) |
+| K3 | a stop leaves the earlier Quick-checked records | `QuickCheckTest.aReadBackThatDoesNotMatchStopsTheQuickCheckAndEveryItemIs...` |
+| K4 | a stop leaves an earlier run's Quick-checked records | `QuickCheckTest.aReadBackThatDoesNotMatchStopsTheQuickCheckAndEveryItemIs...` |
+| K5 | the one read back is always the first | `BucketEndToEndTest.aCopyDamagedBehindAnUnchangedTagStopsTheQuickCheckWhenItI...`, `QuickCheckTest.aPauseReadsOneOfTheWaitingItemsBackFirstSoNoneIsLeftHalfC...` (and 3 more) |
+| K6 | the window never closes before the end | `QuickCheckTest.aReadBackThatDoesNotMatchStopsTheQuickCheckAndEveryItemIs...`, `QuickCheckTest.oneOfEveryWindowIsReadBackAndNotOnlyTheFirstFiles` (and 1 more) |
+| K7 | the stop is not told (the kept choices stay Quick) | `BucketEndToEndTest.aCopyDamagedBehindAnUnchangedTagStopsTheQuickCheckWhenItI...`, `QuickCheckTest.aReadBackThatCannotBeMadeStopsTheQuickCheckToo` (and 1 more) |
+| K8 | items that wait are left as they are when the check ends | `QuickCheckTest.aLostNetworkOrAStopWhileItemsWaitFilesNoneOfThem` |
+| S1 | a Quick stamp is taken wherever a check is | `QuickCheckTest.aFullCheckReadsAQuickCheckedItemBackAgain`, `QuickCheckTest.aQuickCheckedRecordCountsOnlyWhereTheChoicesAskForTheQuic...` (and 1 more) |
+| S2 | a Quick stamp with no tag, or off a bucket, counts | `QuickCheckTest.aQuickCheckedRecordCountsOnlyWhereTheChoicesAskForTheQuic...` |
+| S3 | the method is not recorded (filed as a read-back) | `BucketEndToEndTest.theQuickCheckTakesACopyOnTheCloudsWordWithNoBodyReadAndRe...`, `QuickCheckTest.aFullCheckReadsAQuickCheckedItemBackAgain` (and 6 more) |
+| S4 | the move does not ask the ledger row again | `QuickCheckTest.aMixedBatchMovesExactlyTheProvenOnes` |
+| S5 | a full check trusts a Quick stamp | `QuickCheckTest.aFullCheckReadsAQuickCheckedItemBackAgain` |
+| S6 | recovery drops a Quick-checked record | `QuickCheckTest.recoveryKeepsAQuickCheckedRecordForTheOfferAndTheMoveToJudge` |
+| S7 | the store's summary counts a Quick stamp under any choices | `FreeUpGuardsTest.theWorkerKeepsTheFullReadBackOnceTheQuickCheckStopsAndGoe...`, `QuickChoicesTest.theStoresSummaryCountsAQuickCheckedRecordOnlyWhileTheKept...` |
+| S8 | a drive is Quick-checked | `QuickCheckTest.aDriveIsNeverQuickCheckedWhateverTheChoicesSay` |
+| O1 | an unknown method is read as Full | `QuickChoicesTest.aMethodThisVersionDoesNotKnowMakesTheChoicesUnreadableNev...` |
+| O2 | an unknown method is read as Quick | `QuickChoicesTest.aMethodThisVersionDoesNotKnowMakesTheChoicesUnreadableNev...` |
+| O3 | a file with no method is unreadable | `QuickChoicesTest.choicesKeptBeforeTheMethodWasAreTheFullReadBack` |
+| O4 | a file with no method is Quick | `QuickChoicesTest.choicesKeptBeforeTheMethodWasAreTheFullReadBack` |
+| O5 | the move plan gives upload records under the full choices | `FreeUpGuardsTest.theWorkerKeepsTheFullReadBackOnceTheQuickCheckStopsAndGoe...`, `QuickCheckTest.aMoveUnderTheFullChoicesTakesNoQuickCheckedRecord` |
+| O6 | a dropped Quick check goes on as Quick | `QuickChoicesTest.aQuickCheckThatDroppedToFullStaysFullForTheWorkThatGoesOn` |
+| T1 | the confirm says a Quick-checked copy was read back | `QuickCheckPagesTest.theMovesConfirmNeverSaysAQuickCheckedCopyWasReadBack` |
+| T2 | the stop is not said | `QuickCheckPagesTest.aQuickCheckThatStoppedItselfIsSaidWithTheChecksEnd` |
+
+Not planted: the second place the move asks `FreeUpRules.movable` (right before the dialog; the same map as the first, so no
+test can tell them apart), the worker's own lines (Android; held as text by `FreeUpGuardsTest`), and `SqliteBackupLedger`'s
+Kotlin (Android; its SQL is `LedgerSqlTest`'s).
+
+**Not verified.** No real provider: that B2, R2 or S3 answer the same `ETag` on the `HEAD` after a write and on a later `HEAD`,
+that B2's tag for an upload in parts has S3's form (if not, such videos simply have no record and are read back), and the time
+of 200 `HEAD`s per look. No phone and no emulator: the new row on Choose (its look, TalkBack reading the segmented choice), the
+worker's wiring (held as text only), and the ledger's upgrade from schema 2 on a real database (`SqliteBackupLedger`'s Kotlin
+runs on Android only; its SQL is tested with sqlite3). The Rust engine, when it replaces the Kotlin upload, must record the same
+two fields or every row falls back to the full read-back.

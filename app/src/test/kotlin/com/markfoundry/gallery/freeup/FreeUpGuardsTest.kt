@@ -182,6 +182,20 @@ class FreeUpGuardsTest {
     }
 
     @Test
+    fun theWorkerKeepsTheFullReadBackOnceTheQuickCheckStopsAndGoesOnUnderIt() {
+        // The worker needs Android, so its wiring is held as text; the rules it calls are behaviour (QuickChoicesTest, QuickCheckTest).
+        val worker = source("freeup/FreeUpWorker.kt")
+        assertTrue(worker.contains("val options = FreeUpRules.checkOptions(kept, asked)"))
+        assertTrue(worker.contains("var quickDropped = FreeUpRules.dropped(kept, asked)"))
+        assertTrue(worker.contains("if (service.store.options() == options && !service.store.saveOptions(options.copy(method = CheckMethod.FULL))) Log.w("))
+        assertTrue(worker.contains("quick = options.method == CheckMethod.QUICK && !quickDropped,"))
+        assertTrue(worker.contains("KEY_QUICK_DROPPED to quickDropped"))
+        // The store's summary and the move take the method from the kept choices only.
+        assertTrue(source("freeup/FreeUpCounts.kt").contains("quick = o?.method == CheckMethod.QUICK"))
+        assertTrue(source("freeup/FreeUpRules.kt").contains("if (options.method != CheckMethod.QUICK) null else"))
+    }
+
+    @Test
     fun theChecksSessionReadsEveryCopyBackAsTheChoicesSay() {
         // The worker opens the check's session with the switch, and the session gives it to the package's read-back.
         assertTrue(source("freeup/FreeUpWorker.kt").contains("BucketCopies.open(app, dest, (choice.candidates.map { it.record.destPath } + inTrash).toSet(), inFull = options.checkVideosInFull)"))
@@ -189,13 +203,16 @@ class FreeUpGuardsTest {
         assertTrue(copies.contains("CopyCheck.of(repo, CoroutineScope(job + Dispatchers.IO), link, wanted, AppLog, CopyReadBack(wholeUpTo, inFull))"))
         // How far each copy was read is the session's to say, and the checker, the offer, the summary and the move ask it with the switch.
         assertTrue(copies.contains("seen.whole -> ReadLevel.WHOLE"))
-        assertTrue(source("freeup/FreeUpWorker.kt").contains("FreeUpChecker(service.store, service.local, copies, FreeUpRunning.global, inFull = options.checkVideosInFull, longOver = longOver)"))
+        // The Quick check is given to the checker only from the kept choices, over the same session (docs/FREE_UP_SPACE.md section 16).
+        assertTrue(source("freeup/FreeUpWorker.kt").contains("FreeUpChecker(service.store, service.local, copies, FreeUpRunning.global, inFull = options.checkVideosInFull, longOver = longOver, quick = quick)"))
+        assertTrue(source("freeup/FreeUpWorker.kt").contains("val quick = if (options.method == CheckMethod.QUICK && copies is HashedLook) {"))
         assertTrue(copies.contains("open(repository(app), link(app), dest, wanted, inFull)"))
         // The offer says what that downloads, by the same rule.
         val service = source("freeup/FreeUp.kt")
         assertTrue(service.contains("val back = BucketCopies.readBack(options.checkVideosInFull)"))
-        assertTrue(service.contains("FreeUpRules.isValid(it, dest, t, options.checkVideosInFull)"))
-        assertTrue(service.contains("readBackBytes = toRead.sumOf(back::bytesFor),"))
+        assertTrue(service.contains("FreeUpRules.isValid(it, dest, t, options.checkVideosInFull, quick = options.method == CheckMethod.QUICK)"))
+        // Plus what the Quick check reads back of the copies it takes on the cloud's word (none under the full read-back).
+        assertTrue(service.contains("readBackBytes = toRead.sumOf(back::bytesFor) + sampled,"))
         assertTrue(service.contains("spotChecked = toRead.count(back::spotChecks),"))
     }
 
@@ -346,7 +363,8 @@ class FreeUpGuardsTest {
         // What the plan and the summary take from the choices is behaviour (FreeUpRulesTest, FreeUpCountsTest); only the wiring is text.
         assertTrue(move.contains("val plan = FreeUpRules.movePlan(options, choice.candidates)"))
         assertTrue(move.contains("BucketCopies.open(app, dest, store.of(dest.target).map { it.destPath }.toSet(), plan.inFull)"))
-        assertTrue(move.contains("mover(dest, plan.offered, counted, bucket ?: readerOf(dest), plan.inFull).move(requests, stop, progress)"))
+        // With the plan's upload records: a Quick-checked record moves only against them (none unless the kept choices ask for the Quick check).
+        assertTrue(move.contains("mover(dest, plan.offered, counted, bucket ?: readerOf(dest), plan.inFull, plan.proofs).move(requests, stop, progress)"))
         assertTrue(service.contains("FreeUpCounts.summaryOf(store, dest, now, refused)"))
         assertTrue(service.substring(service.indexOf("override fun startCheck(")).let { it.substring(0, it.indexOf("\n    }")) }.contains("if (!store.saveOptions(options)) Log.w("))
         // A store that holds less than its file did names nothing for sure: every photo stays.
