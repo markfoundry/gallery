@@ -1,6 +1,7 @@
 package com.markfoundry.sealedbucket.backup
 
 import com.markfoundry.sealedbucket.domain.BackupRecord
+import com.markfoundry.sealedbucket.domain.BackupRemoved
 import com.markfoundry.sealedbucket.domain.BackupRun
 import com.markfoundry.sealedbucket.domain.BackupSkip
 import com.markfoundry.sealedbucket.domain.BackupSource
@@ -204,11 +205,25 @@ interface KeyedTarget : BackupTarget {
     fun holderOf(source: BackupSource, sha256: String): String? = null
 
     /**
+     * Asked once in a run that has files to write, after [BackupTarget.preflight] and before the first upload (spec/CLOUD_DELETE.md sections 3.6 and
+     * 5.3): what the destination's list says was deleted from the backup. [asked] are the places of the ledger's removed rows, for which it also says
+     * whether the item is live again. Null: a destination nothing is ever deleted from (a drive). A list that cannot be fetched throws
+     * [TargetUnavailable]: the run then uploads nothing, because a file deleted on another device would be sent again.
+     */
+    fun deletions(asked: Set<String>): Deletions? = null
+
+    /**
      * The engine ended the run while uploads were in flight (the pacer, the Vault hold, a run-ending answer to another upload): with [on] true every
      * request in flight ends as a Stop would; false once every upload has ended, so the end of the run ([finishRun]) still reaches the destination.
      */
     fun halt(on: Boolean) {}
 }
+
+/**
+ * What a destination's list says of deleted items, by the place a ledger row names (`o/<id>`): [removedAt] holds every place deleted from the
+ * backup with the time of the tombstone that decides it; [liveAt] the places asked about that are live, with the time of the entry shown.
+ */
+class Deletions(val removedAt: Map<String, Long>, val liveAt: Map<String, Long> = emptyMap())
 
 /** Reads a file of this phone. Null when it cannot be read now. Backup only ever reads. */
 fun interface SourceReader {
@@ -262,6 +277,28 @@ interface BackupLedger {
      * copy trusted.
      */
     fun forget(target: String, key: String)
+
+    /**
+     * The files whose copy was deleted from the backup on purpose, by key (spec/CLOUD_DELETE.md section 5.4). They are never among
+     * [records]. The four members below have no default on purpose: a ledger that passed them by would let a deleted file count as
+     * backed up, or be uploaded again.
+     */
+    fun removed(target: String): Map<String, BackupRemoved>
+
+    /**
+     * Every row of [records] whose place is [dest] leaves the copied files and becomes a [removed] row with the tombstone's time [atMs],
+     * in one step (all of them or none): the file itself and every file recorded as held by its object. Returns how many moved.
+     */
+    fun markRemoved(target: String, dest: String, atMs: Long): Int
+
+    /** A file with no row of its own whose object was deleted from the backup: it is kept as removed, so no run uploads it. */
+    fun recordRemoved(target: String, removed: BackupRemoved)
+
+    /**
+     * The [removed] rows whose place is [dest] are copied files again (the item was put back on another device), in one step. A key
+     * that has a copied row by now (the file was changed and backed up as a new one) keeps that row. Returns how many rows left [removed].
+     */
+    fun unremove(target: String, dest: String): Int
 }
 
 /** The ledger key of a destination, the same wherever it is worked out. */

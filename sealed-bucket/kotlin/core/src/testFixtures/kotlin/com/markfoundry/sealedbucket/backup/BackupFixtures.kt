@@ -215,6 +215,8 @@ class MemoryLedger : BackupLedger {
         if (fullAfterRecords?.let { written >= it } == true) throw LedgerFull()
         written++
         records.getOrPut(target) { HashMap() }[record.key] = record
+        // A new copy of the file: what was said of its deleted one no longer holds.
+        gone[target]?.remove(record.key)
     }
 
     override fun lastRun(target: String) = runs[target]
@@ -227,7 +229,34 @@ class MemoryLedger : BackupLedger {
         records[target]?.remove(key)
     }
 
+    private val gone = HashMap<String, MutableMap<String, com.markfoundry.sealedbucket.domain.BackupRemoved>>()
+
+    override fun removed(target: String): Map<String, com.markfoundry.sealedbucket.domain.BackupRemoved> = gone[target].orEmpty().toMap()
+
+    override fun markRemoved(target: String, dest: String, atMs: Long): Int {
+        val rows = records[target]?.values?.filter { it.destPath == dest }.orEmpty()
+        for (r in rows) {
+            records.getValue(target).remove(r.key)
+            gone.getOrPut(target) { HashMap() }[r.key] = com.markfoundry.sealedbucket.domain.BackupRemoved(r.key, r.sizeBytes, r.modifiedMs, dest, atMs)
+        }
+        return rows.size
+    }
+
+    override fun recordRemoved(target: String, removed: com.markfoundry.sealedbucket.domain.BackupRemoved) {
+        gone.getOrPut(target) { HashMap() }[removed.key] = removed
+    }
+
+    override fun unremove(target: String, dest: String): Int {
+        val rows = gone[target]?.values?.filter { it.destPath == dest }.orEmpty()
+        for (r in rows) {
+            gone.getValue(target).remove(r.key)
+            records.getOrPut(target) { HashMap() }.putIfAbsent(r.key, BackupRecord(r.key, r.sizeBytes, r.modifiedMs, dest, r.atMs))
+        }
+        return rows.size
+    }
+
     override fun clear(target: String) {
+        gone.remove(target)
         records.remove(target)
         runs.remove(target)
         skips.remove(target)

@@ -19,4 +19,37 @@ internal object LedgerSql {
     val ADD_UPLOAD_COLUMNS = listOf("ALTER TABLE copied ADD COLUMN $SHA TEXT", "ALTER TABLE copied ADD COLUMN $TAG TEXT")
 
     const val SELECT_COPIED = "SELECT key, size, modified, dest, at, $SHA, $TAG FROM copied WHERE target = ?"
+
+    /**
+     * Schema 4: the files whose copy was deleted from the backup on purpose (sealed-bucket/spec/CLOUD_DELETE.md section 5.4). A table of its
+     * own, never a state of `copied`: everything that reads the copied files (the marks, restore's matching, Free up space) cannot take a
+     * deleted row for a backed-up one, and a build from before this table reads a moved row as "not backed up", which moves nothing.
+     * Made in a new database and in an upgrade with the same statement; no row of another table is rewritten.
+     */
+    const val CREATE_REMOVED = """CREATE TABLE IF NOT EXISTS removed (
+                    target TEXT NOT NULL, key TEXT NOT NULL, size INTEGER NOT NULL, modified INTEGER NOT NULL,
+                    dest TEXT NOT NULL, at INTEGER NOT NULL, again INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (target, key)
+                )"""
+
+    const val SELECT_REMOVED = "SELECT key, size, modified, dest, at, again FROM removed WHERE target = ?"
+
+    /**
+     * Every copied row of one place becomes a removed row with the tombstone's time, then leaves `copied`: run inside one transaction,
+     * with (time, target, place) and (target, place). A removed row the key already has is replaced: the later deletion is the one kept.
+     */
+    const val MOVE_TO_REMOVED = "INSERT OR REPLACE INTO removed (target, key, size, modified, dest, at, again) SELECT target, key, size, modified, dest, ?, 0 FROM copied WHERE target = ? AND dest = ?"
+    const val DELETE_COPIED_AT = "DELETE FROM copied WHERE target = ? AND dest = ?"
+
+    /**
+     * The removed rows of one place are copied rows again (put back on another device), in one transaction, each with (target, place). A
+     * key that has a copied row by now keeps it (the file was changed and backed up as a new one). The row comes back with no hash and
+     * no tag: nothing of this phone vouches for the bytes put back.
+     */
+    const val MOVE_TO_COPIED = "INSERT OR IGNORE INTO copied (target, key, size, modified, dest, at) SELECT target, key, size, modified, dest, at FROM removed WHERE target = ? AND dest = ?"
+    const val DELETE_REMOVED_AT = "DELETE FROM removed WHERE target = ? AND dest = ?"
+
+    const val UPSERT_REMOVED = "INSERT OR REPLACE INTO removed (target, key, size, modified, dest, at, again) VALUES (?, ?, ?, ?, ?, ?, ?)"
+
+    /** A new copy of a file was recorded: what was said of its deleted one goes. */
+    const val DELETE_REMOVED_KEY = "DELETE FROM removed WHERE target = ? AND key = ?"
 }

@@ -11,6 +11,7 @@ import com.markfoundry.sealedbucket.backup.cloud.restore.RowState
 import com.markfoundry.sealedbucket.backup.cloud.restore.View
 import com.markfoundry.sealedbucket.backup.BackupFinish
 import com.markfoundry.sealedbucket.domain.BackupRecord
+import com.markfoundry.sealedbucket.domain.BackupRemoved
 import com.markfoundry.sealedbucket.domain.BackupRun
 import com.markfoundry.sealedbucket.domain.BackupSkip
 import com.markfoundry.sealedbucket.domain.BackupSource
@@ -52,4 +53,8 @@ internal object NoLedger : BackupLedger {
     override fun markFinishShown(target: String, atMs: Long) = Unit
     override fun clear(target: String) = Unit
     override fun forget(target: String, key: String) = Unit
+    override fun removed(target: String): Map<String, BackupRemoved> = emptyMap()
+    override fun markRemoved(target: String, dest: String, atMs: Long): Int = 0
+    override fun recordRemoved(target: String, removed: BackupRemoved) = Unit
+    override fun unremove(target: String, dest: String): Int = 0
 }
