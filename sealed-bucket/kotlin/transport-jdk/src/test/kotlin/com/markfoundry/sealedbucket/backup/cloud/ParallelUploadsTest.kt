@@ -155,6 +155,30 @@ class ParallelUploadsTest {
         override fun cancelAll() = inner.cancelAll()
     }
 
+    // ------------------------------------------------------------------------------------------------------ a part that stands still
+
+    @Test(timeout = 120_000)
+    fun aPartThatStopsGoingOutIsCutAndSentAgainAndTheRunEndsWithItsIndexWritten() {
+        val big = video(1, 9 * mib + 77)
+        val small = (2L..5L).map { phone.add(it, size = 17_000 * it.toInt()) }
+        // The path to the bucket dies under the first part: the connection stays open and takes nothing. Nothing presses Stop.
+        rig.server.deafTo.set(1)
+        val transport = com.markfoundry.sealedbucket.net.JdkTransport(allowCleartext = true, stallMs = 500)
+        val started = System.nanoTime()
+        val r = engine(rig.target(s3 = client(transport), uploads = 3)).run(listOf(big) + small)
+        val tookMs = (System.nanoTime() - started) / 1_000_000
+        assertEquals("one part stood still", 1, rig.server.deafened.get())
+        assertEquals(BackupEnd.Complete, r.end)
+        assertEquals(5, r.copied)
+        assertEquals(0, r.failed)
+        assertTrue("the run did not wait for the socket to give up by itself: $tookMs ms", tookMs < 60_000)
+        for (s in listOf(big) + small) assertArrayEquals("content of ${s.name}", phone.content(s.mediaId), rig.openOriginal(rig.idOf(s)))
+        // The same transport wrote the run's last segment of the index after the cut (cancelAll would have refused it).
+        assertEquals((listOf(big) + small).map(rig::idOf).toSet(), rig.indexEntries().map { it.id }.toSet())
+        assertEquals(5, ledger.records(rig.targetId).size)
+        assertEquals(0, uploadThreads())
+    }
+
     // ------------------------------------------------------------------------------------------------------ what goes up
 
     @Test

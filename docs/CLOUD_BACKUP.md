@@ -1646,7 +1646,7 @@ phone's own steps, what Stop using forgets, and what leaves this phone. A row sa
 Not done here: the notification "Backup paused" that stays while a later run copies files (stability review, area B, finding 2) needs the
 worker to clear it, which is not a change of the page. The notification channel is still named "Back up photos".
 
-### 13.19 Robustness: the restore's step log
+### 13.19 Robustness: the restore's step log, a part that stands still
 
 **A restore no longer writes its whole queue at every step.** Before, each step of each item (the hidden row, each synced count, the publish,
 the ledger row) wrote the whole list again: about 2.3 MB a save for 15,000 items, 139 GB over the restore in the test that counts it. Now
@@ -1676,6 +1676,21 @@ the ledger row) wrote the whole list again: about 2.3 MB a save for 15,000 items
 Tests: `RestoreQueueLogTest` (the bytes for 15,000 items, a kill before, half way through and after each save around every fold, each kind
 of log that is not this queue's, the older file, the fold on Stop from the keyless view), `RestoreEngineTest` (a kill at every step of a
 run, the saves now lines), `RepositoryForgetTest` (rows named only in the log).
+
+**A request body that stops going out ends that request, and only that one.** A socket write has no timeout: with the network up and the
+path to the bucket dead mid-part, an upload stood in the write until TCP gave up, the run could not leave (Stop is looked at between slices
+of the body, not inside a write) and a new start found a run going. `JdkTransport.send` now writes a body through a watched stream, in
+pieces of 16 KiB: when the piece in hand has not returned for 60 s (`WRITE_STALL_MS`), one shared watcher thread closes **that connection**.
+The write fails, the request is a connection that broke (`NetError.Unreachable`), and the client asks again as for any dropped request (or
+ends, when the run was told to stop meanwhile). Nothing else changes: `cancelAll` (which a restore's Stop and Back on the setup page use)
+would have refused every later request of the transport, and the run's last write of the index goes through the same one. A slow
+connection that keeps moving is never cut, however long the part takes (16 KiB in 60 s is the floor).
+
+Tests: `JdkTransportTest` (a server that reads nothing: the request ends at the stall time and the same transport sends the next body
+whole; a server that reads slowly: never cut), `ParallelUploadsTest.aPartThatStopsGoingOutIsCutAndSentAgainAndTheRunEndsWithItsIndexWritten`
+(the real engine: the part is sent again, the run ends complete, the index names every file). Not proved here: the same on a phone's own
+network stack with a real dead path (the code relies on `HttpURLConnection.disconnect()` from another thread ending a blocked write, as
+`cancelAll` already does for a restore).
 
 ## 14. Delete from cloud: what is built, and the order of the rest
 
