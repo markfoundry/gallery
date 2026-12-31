@@ -11,7 +11,7 @@ designed from facts. It is not that design.
   override is listed where it is the package's). A constructor row is one a host can call; a property row of a class with a
   constructor list is one of its `val`/`var` parameters, and a property row shows its type only. A string in a signature reads `"..."`.
 
-1374 declarations a host may call (1347 in `kotlin/core`, 27 in `kotlin/transport-jdk`); 648 held back.
+1375 declarations a host may call (1348 in `kotlin/core`, 27 in `kotlin/transport-jdk`); 648 held back.
 
 ## What a host may call
 
@@ -475,9 +475,10 @@ designed from facts. It is not that design.
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/Repository.kt` | `Repository.links` | fun | `fun links(doors: ShareDoors): ShareLinks` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/Repository.kt` | `Repository.stamp` | fun | `fun stamp(): String?` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/Repository.kt` | `Repository.Waiting` | class | `class Waiting(...)` |
-| `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/Repository.kt` | `Repository.Waiting()` | constructor | `Waiting(val leaving: Set<String>, val comingBack: Set<String>)` |
+| `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/Repository.kt` | `Repository.Waiting()` | constructor | `Waiting(val leaving: Set<String>, val comingBack: Set<String>, val begun: Set<String> = emptySet())` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/Repository.kt` | `Repository.Waiting.leaving` | val | `Set<String>` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/Repository.kt` | `Repository.Waiting.comingBack` | val | `Set<String>` |
+| `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/Repository.kt` | `Repository.Waiting.begun` | val | `Set<String>` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/Repository.kt` | `Repository.waiting` | fun | `fun waiting(): Waiting?` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/Repository.kt` | `Repository.restore` | fun | `fun restore(parts: LibraryHost): RestoreJob` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/Repository.kt` | `Repository.backupTarget` | fun | `fun backupTarget(parts: BackupParts, options: BackupOptions = BackupOptions(), stop: () -> Boolean): Target` |

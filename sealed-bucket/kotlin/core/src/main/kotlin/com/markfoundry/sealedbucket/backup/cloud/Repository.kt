@@ -102,8 +102,10 @@ class Repository internal constructor(
     /**
      * What the requests saved on this device ask of this place and no run has settled yet, **read only**: [leaving], the ids of every request to delete
      * or to erase now (until a run settles one, the list in the bucket may still call its item live); [comingBack], the ids of every put back.
+     * [begun]: those of both a run has started on (its line is recorded or stored, or its put back was begun): the bucket may hold the change
+     * already, so a host must never call one of them "not sent".
      */
-    class Waiting(val leaving: Set<String>, val comingBack: Set<String>)
+    class Waiting(val leaving: Set<String>, val comingBack: Set<String>, val begun: Set<String> = emptySet())
 
     /**
      * [Waiting], read from the saved queue of this key and place, or null when nothing could start from what is saved (it is then not known). **It
@@ -120,7 +122,8 @@ class Repository internal constructor(
                 val targetId = checkNotNull(to).targetId
                 val rows = RemovalQueue(File(host.keep, RepoFiles.removalQueue(targetId)), keys, keys.stamp(targetId)).rows()
                 val (back, away) = rows.partition { it.action == RemovalAction.PUT_BACK }
-                Waiting(away.flatMapTo(LinkedHashSet()) { r -> r.items.map { it.id } }, back.flatMapTo(LinkedHashSet()) { r -> r.items.map { it.id } })
+                val begun = rows.flatMapTo(LinkedHashSet()) { r -> r.items.filter { it.step == RemovalStep.MARKED || it.wrote != null || it.claimed }.map { it.id } }
+                Waiting(away.flatMapTo(LinkedHashSet()) { r -> r.items.map { it.id } }, back.flatMapTo(LinkedHashSet()) { r -> r.items.map { it.id } }, begun)
             } finally {
                 keys.wipe()
             }

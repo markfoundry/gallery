@@ -48,6 +48,23 @@ class RepositoryWaitingTest {
         val waiting = checkNotNull(repository().waiting())
         assertEquals(setOf(id(1), id(2), id(3)), waiting.leaving)
         assertEquals(setOf(id(4)), waiting.comingBack)
+        assertEquals("only what a run has started on may be in the bucket already", setOf(id(1)), waiting.begun)
+    }
+
+    @Test
+    fun whatARunHasStartedOnIsBegunBeforeItsLineIsStoredAndSoIsAPutBackThatWasBegun() {
+        save()
+        val q = queue()
+        val deleted = checkNotNull(q.add(RemovalAction.DELETE, 30, listOf(RemovalItem(id(1), null), RemovalItem(id(2), null)), 10))
+        val back = checkNotNull(q.add(RemovalAction.PUT_BACK, 0, listOf(RemovalItem(id(3), seen(3)), RemovalItem(id(4), seen(4))), 11))
+        assertEquals(emptySet<String>(), checkNotNull(repository().waiting()).begun)
+        // The line a run is about to write is recorded first: from then on the bucket may hold it.
+        assertTrue(q.claim(deleted.rowId, id(2), Tombstone(id(2), 5, 6)))
+        assertTrue(q.claim(back.rowId, id(3), null))
+        assertEquals(setOf(id(2), id(3)), checkNotNull(repository().waiting()).begun)
+        // A put back that wrote nothing is given back: it is no longer begun.
+        q.release(back.rowId, id(3))
+        assertEquals(setOf(id(2)), checkNotNull(repository().waiting()).begun)
     }
 
     @Test
