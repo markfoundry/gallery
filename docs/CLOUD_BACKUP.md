@@ -237,7 +237,7 @@ confirm.
   scope ends.
 - **Originals in chunks** (`library/CloudChunks.kt`): the 2,088-byte head once per file (its authenticated size must be the list's), then windows of
   whole chunks per ranged `GET`, each opened with its own counter and the last flag; only a `206` with exactly the `Content-Range` asked is read.
-- **Caches** (the package's `LibraryCaches.kt` under `Host.cache` since step 8; the app's `library/CloudCaches.kt` keeps the cap, the sweep trigger and Stop using): sealed thumbnails in `cache/cloud-thumbs` (64 MB, least recently seen out first, nothing new under 1 GB
+- **Caches** (the package's `LibraryCaches.kt` under `Host.cache` since step 8; the app's `library/CloudCaches.kt` keeps the cap, the sweep trigger and Stop using): sealed thumbnails in `cache/cloud-thumbs` (those seen in the library and the previews of photos Move to cloud moved; 256 MB since 13.9, 64 MB at this step, least recently seen out first, nothing new under 1 GB
   free), what is open now decrypted in `cache/cloud-open` (deleted on close, swept on a thread at app start, removed by Stop using). Both are
   measured against the free space of the cache folder's volume. The library's saved list is `no_backup/cloud-library` (the index's segment cache).
 - **The restore** (`restore/`): a durable queue (`no_backup/cloud-restore.json`: object ids, steps, the hidden row's address and the bytes written,
@@ -362,7 +362,8 @@ What wave 4 added on top of 13.1 to 13.5, and what it checked.
 - **The real library** (`backup/cloud/library/LibraryVisit.kt` in the package since step 8; the app's `BucketLibrary` before): one visit of the Cloud library (its list and its viewer) over a session of
   `Repository.reader`, with the index (`LibraryIndex` over the segment cache in `no_backup/cloud-library`, private folders read now), the
   thumbnails (`ThumbStore`) and the originals (`CloudOriginals`). The session is closed when no screen of the visit is started (its keys are
-  wiped) and opened again at the next need; the visit ends with the library's back stack entry. A second visit shows the saved list at once and
+  wiped) and opened again at the next need; the visit ends with the library's back stack entry. Photos holds a visit of its own, with no network,
+  while it shows photos that are only in your bucket (docs/CLOUD_GRID.md): their kept thumbnails are opened with it, and its keys are wiped when Photos stops. A second visit shows the saved list at once and
   then checks the bucket; a list checked less than a minute ago is not listed again when a screen comes back. The index's states map as the index
   builder wrote: no answer from the bucket is "Refused, no connection" with the saved rows, a refusal is its reason. Network state comes only
   from `DeviceConditions` (through `DeviceLink`).
@@ -547,7 +548,7 @@ mutants, all killed but one equivalent one, whose redundant line was removed). S
   none, for the bucket's reads, the restore's taps and its run, and the model download lines (which then say "a connection" or "Wi-Fi", not
   that the work has simply not started). A network that works but that Android could not validate is offline to the app too. Seen: on the
   emulator's validated Wi-Fi the list, the thumbnails and two restores went as before; a captive portal: code.
-- **The consent words**: the provider also sees which thumbnails are fetched for the tiles you scroll past (the sheet and the page's privacy
+- **The consent words**: the provider also sees which thumbnails are fetched for the tiles you scroll past, and the previews of photos Free up space moved off this phone, fetched once so that the Photos tab can show them (the Photos grid itself asks the bucket nothing for a moved photo's tile: it opens the thumbnail kept on this phone, docs/CLOUD_GRID.md) (the sheet and the page's privacy
   line; seen on the page in Dot, dark, 2.0). docs/play/PERMISSIONS.md says the network is asked before every read, every restore tap and while a restore runs.
 - **The launch route**: with no bucket set up it opens nothing, not even the Back up page (code). With one, seen at a cold start and on the
   running app with the notification's flags (`AppLaunch.FLAGS`).
@@ -577,7 +578,7 @@ the phone.
 | Data | Where | Form | Removed |
 |---|---|---|---|
 | Originals opened (a photo whole, the parts of a video played) | `cache/cloud-media/<stamp>/<id>` (sparse), `<id>.map`, `index` | **sealed**: the bucket's own bytes at their own offsets (the 2,088-byte head, then chunks of 1 MiB + 16); the map says which chunks; the index holds ids, dates and byte counts only | the rules below; `LibraryParts.clearSavedCopies` (the screens' Clear saved copies); Stop using; Android may take any of it back (a missing file is only a miss) |
-| Thumbnails | `cache/cloud-thumbs/<stamp>/<id>` and `recent` | sealed, as before (13.1); `recent` holds the ids and dates taken of the last week's copies | 256 MB, least recently used first, the last week's last; the library's own clear (13.1); Stop using |
+| Thumbnails | `cache/cloud-thumbs/<stamp>/<id>` and `recent` | sealed, as before (13.1), and the previews of photos Move to cloud moved (fetched once after the move, docs/CLOUD_GRID.md); `recent` holds the ids and dates taken of the last week's copies | 256 MB, least recently used first, the last week's last; the library's own clear (13.1); Stop using |
 | A photo over 32 MB being shown | `cache/cloud-open/<random>/original` | plain, as before | when it is closed; app start; Stop using |
 | A video's decrypted chunks | memory only (the last 8 chunks) | plain | when the video is closed |
 
