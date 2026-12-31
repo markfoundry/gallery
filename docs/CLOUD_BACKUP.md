@@ -1571,10 +1571,23 @@ metered, validated and roaming.
 
 - **Which items.** Only photos and videos the library got at or after that moment: MediaStore's date added (`MediaItem.addedSec`), compared
   by the second (`MobileData.isNew`). The library as it was never goes over mobile data, and an item with no date added does not either.
+  A fresh date added alone is not enough: the item's own date (the date taken a camera wrote, else the file's last change) must also lie
+  no more than a day before that moment (`MobileData.countsFromSec`, `madeSec`). A copy of an old photo and a media list that Android
+  rebuilt both date an old file as added today, and such a file waits for Wi-Fi; so does an item with no date of its own. A photo taken
+  now has both dates now and waits for nothing.
 - **How much.** A limit a day, 100 MB, 300 MB (the default) or 1 GB, counted over what a mobile run sent while the phone was not on Wi-Fi
   (`MobileMeter`, from the run's own progress; written at most once a second or a megabyte; what a second try of a file sends again is
   counted too). The count is kept in `backup-watch.json` with the local calendar day it belongs to, and the largest day seen wins: a
-  restart keeps it and a clock set back gives nothing back (`MobileData.spent`, `add`).
+  restart keeps it and a clock set back gives nothing back (`MobileData.spent`, `add`). A day more than one day ahead of the clock (it
+  was set far forward and back) is brought back to today by the next look, with its bytes: still nothing is given back, and the next day
+  starts at nothing instead of the count holding until the calendar gets there (`MobileData.settled`).
+- **A file that cannot finish.** A file that Android's time limit cut in a mobile slice in the background, after four minutes in flight,
+  is left to Wi-Fi for a week, and a mobile slice that copied nothing and counted no cut holds the next mobile run for six hours
+  (`MobileCuts`; `mobileCutDay` and `mobileNoProgressAt` in `backup-watch.json`). Neither touches the Wi-Fi backup's own large-file
+  memory or its hold. The page's count of new items does not leave these files out.
+- **Beside the Wi-Fi backup.** A Wi-Fi run or a press that finds the mobile run going is run again by WorkManager under its own unchanged
+  constraints (`RunGuard.behindMobile`), and a mobile run that leaves queues the Wi-Fi backup's look, which waits for the charger and an
+  unmetered network as always. The mobile switch cancels under a gate of its own, so turning it off never refuses a Wi-Fi run's retry.
 - **Whole files only.** Before a mobile run starts, the new items that fit what is left of the day are chosen, smallest first
   (`MobileData.take`). A file that does not fit waits whole, for Wi-Fi or the next day; nothing is cut mid file because of the limit, and a
   run with nothing that fits does not start.
@@ -1586,7 +1599,7 @@ metered, validated and roaming.
 
 **Not counted against the limit:** what a run adds besides the files themselves (thumbnails, the index, metadata), bytes of a file the
 bucket turned out to hold already are counted although they were not sent, and "Back up selected" on mobile data, which asks with its own
-size each time. A date added that MediaStore sets again (a file moved between volumes, a rebuilt media database) makes an old item read as
-new; the limit a day bounds what that can cost.
+size each time. A file with no camera date whose copy also has a new last change (a screenshot copied today) cannot be told from a new
+one and reads as new; the limit a day bounds what that can cost.
 
 The work and its rules are in docs/BACKUP_UNATTENDED.md section 13.
