@@ -256,8 +256,12 @@ user's mobile-data rule allows it, with its own states for loading, offline and 
   - "Your bucket cannot be read on this phone now. Open Back up to see why." with "Open Back up" when the bucket refuses this phone
     (its key, the consent, another backup);
   - "This file is not in the bucket any more." only when a list read now, with every object compared, does not name it.
-  A photo freed within a minute of a complete read can still read as gone until the minute is over. A video among them is bound to
-  the player when its facts come with the list;
+  A list read **before the photo was moved** is no verdict on it either (Photos tells the viewer when each was moved): a photo backed up
+  and freed since the last read says "could not be checked", not gone; the read skips a list checked in the last minute, so its "Try
+  again" asks the bucket only once that minute is over. A video among them is bound to the player when its facts come with the list
+  (by the settled page, so a drag let go back on the same video does not start it again), and "Try again" over one that could not be
+  checked reads the list again, as on a photo's page. A start of the viewer while a read is still running starts the read again (after
+  a rotation the old one was ended by the screen's stop anyway; the package does not say whether a read is alive);
 - "Remove from Photos": asks first ("Remove from Photos?", "It stays in your bucket and in the Cloud library, where you can show it in
   the Photos tab again. No file is deleted."), then hides the tile and closes the viewer. No Undo there; the Cloud library's "Hidden from
   Photos" chip brings it back;

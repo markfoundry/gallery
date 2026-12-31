@@ -169,13 +169,32 @@ object CloudViewerModel {
         else -> ViewerNotice(CloudViewerText.UNCHECKED, NoticeAction.TRY_AGAIN, error = false)
     }
 
+    /** The notice over a page whose item is not shown, from its facts as they are now. */
+    fun lostNotice(facts: ViewerFacts): ViewerNotice = lostNotice(facts.unchecked, facts.refused)
+
+    /**
+     * The notice a page draws: for an item that is not shown, what its facts say **now** (could not be checked, refused, gone), not what
+     * they said when the page last ran its open; else the notice the page [shown] last.
+     */
+    fun pageNotice(facts: ViewerFacts, shown: ViewerNotice): ViewerNotice = if (facts.lost) lostNotice(facts) else shown
+
+    /**
+     * The picture under the ring of a page that is still loading: the item's kept preview, **blurred** (whether the item is private is
+     * not known before its facts are), never asked for over mobile data.
+     */
+    fun loadingPoster(id: String, sizePx: Int, paper: Int, ink: Int, returns: Int): CloudThumb =
+        CloudThumb(id, sizePx, isPrivate = true, video = false, hasThumb = true, paper = paper, ink = ink, meteredOk = false, wake = returns, phone = false)
+
+    /** Whether [action] on the notice of a page with these [facts] is the opener's recheck: "Try again" for an item that could not be checked. */
+    fun rechecks(action: NoticeAction, facts: ViewerFacts): Boolean = action == NoticeAction.TRY_AGAIN && facts.unchecked
+
     /** "Try again" on a page: for an item that could not be checked, the list is read again ([recheck]); else the page's own [retry]. */
     fun tryAgain(unchecked: Boolean, recheck: () -> Unit, retry: () -> Unit) {
         if (unchecked) recheck() else retry()
     }
 
     /** The facts of a page from what the saved list's entry gave ([fromEntry], null: it does not name the item) and [unlisted]; null: still loading. */
-    fun factsOf(fromEntry: ViewerFacts?, state: LibraryState, expected: Boolean): ViewerFacts? = fromEntry ?: when (unlisted(state, expected)) {
+    fun factsOf(fromEntry: ViewerFacts?, state: LibraryState, expected: Boolean, sinceMs: Long = 0): ViewerFacts? = fromEntry ?: when (unlisted(state, expected, sinceMs)) {
         Unlisted.LOADING -> null
         Unlisted.UNCHECKED -> ViewerFacts.UNCHECKED
         Unlisted.REFUSED -> ViewerFacts.REFUSED
@@ -186,8 +205,8 @@ object CloudViewerModel {
      * The facts of a page from what the lists gave ([saved]: null while they are read, [ViewerFacts.GONE] when neither the list shown nor
      * the list saved on this phone names the item): "named by no list" is a verdict for an item the opener knows only by [unlisted].
      */
-    fun listed(saved: ViewerFacts?, state: LibraryState, expected: Boolean): ViewerFacts? =
-        if (saved === ViewerFacts.GONE) factsOf(null, state, expected) else saved
+    fun listed(saved: ViewerFacts?, state: LibraryState, expected: Boolean, sinceMs: Long = 0): ViewerFacts? =
+        if (saved === ViewerFacts.GONE) factsOf(null, state, expected, sinceMs) else saved
 
     /**
      * What a page is when neither the list shown nor the list saved on this phone names its item. [expected]: the opener knows the item is in
@@ -197,13 +216,17 @@ object CloudViewerModel {
      * then); [Unlisted.UNCHECKED] when that could not be done or finished (offline, mobile data not allowed, a look cut short, files left
      * out); [Unlisted.REFUSED] when the bucket cannot be read on this phone at all; and [Unlisted.GONE] **only when a list read now, with
      * every object compared, does not name it**. Without [expected] it is gone, as ever.
+     *
+     * [sinceMs]: when the opener's knowledge dates from (Photos: when the photo was moved off the phone). A list read **before** that says
+     * nothing of the item, however complete: a photo backed up and freed since the last read is not gone, it could not be checked yet
+     * (the read skips a list checked in the last minute, so asking again at once would not help).
      */
-    fun unlisted(state: LibraryState, expected: Boolean): Unlisted = when {
+    fun unlisted(state: LibraryState, expected: Boolean, sinceMs: Long = 0): Unlisted = when {
         !expected -> Unlisted.GONE
         state is LibraryState.Idle || state is LibraryState.Reading -> Unlisted.LOADING
         state is LibraryState.Ready -> when {
             !state.fresh -> Unlisted.UNCHECKED
-            state.health.complete -> Unlisted.GONE
+            state.health.complete -> if (sinceMs > 0 && sinceMs >= state.savedAtMs) Unlisted.UNCHECKED else Unlisted.GONE
             state.health.objects == ObjectsCheck.CHECKING -> Unlisted.LOADING
             else -> Unlisted.UNCHECKED
         }

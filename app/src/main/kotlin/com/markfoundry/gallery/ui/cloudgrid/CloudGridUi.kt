@@ -135,6 +135,7 @@ fun CloudGridViewerEntry(entry: NavBackStackEntry, nav: NavController, settings:
     CloudViewerEntry(
         entry, nav, settings, parentRoute = Route.PHOTOS,
         expected = { id -> CloudGridRules.expected(timeline.tiles.has(id), timeline.tiles.lost(id)) },
+        since = { id -> timeline.tiles.movedAt(id) },
         infoNote = { id -> CloudGridRules.infoNote(lost = timeline.tiles.lost(id), inTrash = timeline.tiles.inTrash(id) != null) },
         first = { id ->
             CloudGridRules.first(

@@ -387,16 +387,35 @@ class CloudViewerModelTest {
         // entry asks for the list at each start.
         val main = generateSequence(java.io.File("").absoluteFile) { it.parentFile }.map { java.io.File(it, "app/src/main/kotlin/com/markfoundry/gallery") }.first { it.isDirectory }
         val viewer = java.io.File(main, "ui/cloudlib/CloudViewer.kt").readText()
-        assertTrue("return CloudViewerModel.listed(rememberSaved(library, rows, id), state, expected)" in viewer)
-        assertTrue("rememberListed(library, rows, id, state, id != null && expected(id))" in viewer)
+        assertTrue("return CloudViewerModel.listed(rememberSaved(library, rows, id), state, expected, sinceMs)" in viewer)
+        assertTrue("rememberListed(library, rows, id, state, id != null && expected(id), id?.let(since) ?: 0)" in viewer)
+        assertEquals("every page, the bar and the binding take their facts with what the opener knows", 3, Regex("rememberFacts\\(library, rows, \\w+, lostToo, state, expected, since\\)").findAll(viewer).count())
         assertTrue("NoticeAction.TRY_AGAIN -> CloudViewerModel.tryAgain(facts.unchecked, onRecheck) { tries++ }" in viewer)
         assertTrue("snapshotFlow { pager.settledPage to bindKey }" in viewer)
+        // The key is of the settled page, as the binding is: a drag let go back on the same video does not start it again.
+        assertTrue("val settledId = ids.getOrNull(pager.settledPage)" in viewer)
+        assertTrue("val settledFacts = rememberFacts(library, rows, settledId, lostToo, state, expected, since)" in viewer)
+        assertTrue("val bindKey by rememberUpdatedState(CloudViewerModel.bindKey(settledId != null && expected(settledId), settledFacts != null))" in viewer)
+        // Both kinds of page: "Try again" reaches the opener's recheck, and the notice of a lost page is the one of its facts now.
+        assertTrue(Regex("if \\(CloudViewerModel\\.rechecks\\(action, facts\\)\\) \\{\\s+onRecheck\\(\\)\\s+\\} else \\{\\s+when \\(action\\) \\{").containsMatchIn(viewer))
+        assertTrue("{ chrome = !chrome }, onAllow, nav.openBackup, recheck)\n" in viewer)
+        assertTrue("{ chrome = !chrome }, onAllow, nav.openBackup, onBack, recheck)\n" in viewer)
+        assertTrue("is PhotoPage.Notice -> Notice(CloudViewerModel.pageNotice(facts, p.notice), colors, onAction" in viewer)
+        assertTrue("        facts.lost -> CloudViewerModel.lostNotice(facts)\n" in viewer)
+        assertFalse("no page picks the words itself", "lostNotice(facts.unchecked" in viewer)
+        // The loading page draws the kept preview under the ring.
+        assertTrue("if (expected(id)) LoadingPage(id, loader, returns)" in viewer)
+        val loading = viewer.substringAfter("private fun LoadingPage(").substringBefore("\n}\n")
+        assertTrue("data(CloudViewerModel.loadingPoster(id, POSTER_PX, paper, ink, returns))" in loading)
+        assertTrue(loading.indexOf("AsyncImage(model = poster, imageLoader = loader") in 0 until loading.indexOf("CircularProgressIndicator()"))
         val routes = java.io.File(main, "ui/cloudlib/CloudRoutes.kt").readText()
         assertTrue(Regex("if \\(expected != null\\) LifecycleStartEffect\\(visit\\) \\{\\s+recheck\\(\\)").containsMatchIn(routes))
         assertTrue("val recheck = { CloudViewerModel.readList(visit.library, visit.viewModelScope) }" in routes)
         assertTrue("        recheck = recheck,\n" in routes)
         val grid = java.io.File(main, "ui/cloudgrid/CloudGridUi.kt").readText()
         assertTrue("expected = { id -> CloudGridRules.expected(timeline.tiles.has(id), timeline.tiles.lost(id)) }," in grid)
+        assertTrue("since = { id -> timeline.tiles.movedAt(id) }," in grid)
+        assertTrue("        since = since,\n" in routes)
     }
 
     /**
@@ -430,6 +449,55 @@ class CloudViewerModelTest {
         assertEquals(1 to 0, rechecks to retries)
         CloudViewerModel.tryAgain(unchecked = false, recheck = { rechecks++ }, retry = { retries++ })
         assertEquals(1 to 1, rechecks to retries)
+    }
+
+    /**
+     * A photo backed up and freed after the bucket was last read (the read skips a list checked in the last minute): that list, however
+     * complete, says nothing of it. Not gone: it could not be checked yet.
+     */
+    @Test
+    fun aListReadBeforeThePhotoWasMovedIsNoVerdictOnIt() {
+        val rows = com.markfoundry.sealedbucket.backup.cloud.library.LibraryRows.EMPTY
+        val read = LibraryState.Ready(rows, LibraryHealth(objects = ObjectsCheck.CHECKED), savedAtMs = 1_000, fresh = true)
+        assertSame("moved after the read", ViewerFacts.UNCHECKED, CloudViewerModel.factsOf(null, read, expected = true, sinceMs = 1_500))
+        assertSame("in the very millisecond", ViewerFacts.UNCHECKED, CloudViewerModel.factsOf(null, read, expected = true, sinceMs = 1_000))
+        assertSame("moved before the read: the list would name it", ViewerFacts.GONE, CloudViewerModel.factsOf(null, read, expected = true, sinceMs = 999))
+        assertSame("no time known", ViewerFacts.GONE, CloudViewerModel.factsOf(null, read, expected = true))
+        assertSame("nobody vouches for it", ViewerFacts.GONE, CloudViewerModel.factsOf(null, read, expected = false, sinceMs = 1_500))
+        assertSame(ViewerFacts.UNCHECKED, CloudViewerModel.listed(ViewerFacts.GONE, read, expected = true, sinceMs = 1_500))
+    }
+
+    /** What a page says of an item that is not shown follows its facts as they are now, on a photo's page and on a video's alike. */
+    @Test
+    fun theNoticeOfAPageThatIsNotShownFollowsItsFactsNow() {
+        val shown = ViewerNotice("an older notice", NoticeAction.TRY_AGAIN)
+        assertEquals("This file is not in the bucket any more.", CloudViewerModel.pageNotice(ViewerFacts.GONE, shown).text)
+        assertEquals(NoticeAction.TRY_AGAIN, CloudViewerModel.pageNotice(ViewerFacts.UNCHECKED, shown).action)
+        val refused = CloudViewerModel.pageNotice(ViewerFacts.REFUSED, shown)
+        assertEquals("Your bucket cannot be read on this phone now. Open Back up to see why.", refused.text)
+        assertEquals(NoticeAction.OPEN_BACKUP, refused.action)
+        assertSame("a page that is shown keeps its own notice", shown, CloudViewerModel.pageNotice(ViewerFacts.GONE.copy(lost = false), shown))
+        // A video's facts, refused: the same words (the video page asks with its facts).
+        val video = ViewerFacts.REFUSED.copy(isVideo = true)
+        assertEquals("Your bucket cannot be read on this phone now. Open Back up to see why.", CloudViewerModel.lostNotice(video).text)
+        assertEquals(NoticeAction.OPEN_BACKUP, CloudViewerModel.lostNotice(video).action)
+        assertEquals(NoticeAction.TRY_AGAIN, CloudViewerModel.lostNotice(ViewerFacts.UNCHECKED.copy(isVideo = true)).action)
+        // Its "Try again" is the recheck; any other notice's is the player's, and no other button is.
+        assertTrue(CloudViewerModel.rechecks(NoticeAction.TRY_AGAIN, ViewerFacts.UNCHECKED.copy(isVideo = true)))
+        assertFalse(CloudViewerModel.rechecks(NoticeAction.TRY_AGAIN, ViewerFacts.GONE.copy(lost = false, isVideo = true)))
+        assertFalse(CloudViewerModel.rechecks(NoticeAction.OPEN_BACKUP, ViewerFacts.REFUSED))
+    }
+
+    /** The loading page's picture is the kept preview, blurred (private or not is not known yet), and never fetched over mobile data. */
+    @Test
+    fun theLoadingPageShowsTheKeptPreviewBlurred() {
+        val poster = CloudViewerModel.loadingPoster("a".repeat(64), 512, 1, 2, returns = 3)
+        assertEquals("a".repeat(64), poster.id)
+        assertEquals(512, poster.sizePx)
+        assertTrue("blurred", poster.isPrivate)
+        assertTrue("a preview is asked for", poster.hasThumb)
+        assertFalse(poster.meteredOk)
+        assertEquals("asked again when the screen comes back", 3, poster.wake)
     }
 
     /** A freed video the saved list does not name: its player is bound when its facts come with the list, not only after a swipe away and back. */
