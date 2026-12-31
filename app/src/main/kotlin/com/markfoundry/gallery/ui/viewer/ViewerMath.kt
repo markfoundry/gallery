@@ -152,4 +152,11 @@ internal object ViewerDecodeSize {
     /** What [build] makes at the measured size, or null (and [build] is not called) while the page has none. */
     fun <R : Any> request(boxWidth: Int, boxHeight: Int, build: (width: Int, height: Int) -> R): R? =
         of(boxWidth, boxHeight)?.let { (w, h) -> build(w, h) }
+
+    /**
+     * Whether a page holds its screen-sized photo (10 to 18 MB each): the page on screen always, the pages next to it only
+     * while the app is in front. They are decoded ahead for the next swipe, and nobody swipes an app that was left; the
+     * page on screen keeps its photo so coming back shows it at once.
+     */
+    fun keepsFull(isCurrent: Boolean, appInFront: Boolean): Boolean = isCurrent || appInFront
 }

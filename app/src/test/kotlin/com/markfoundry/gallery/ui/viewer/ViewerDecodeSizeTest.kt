@@ -1,7 +1,9 @@
 package com.markfoundry.gallery.ui.viewer
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
@@ -28,5 +30,15 @@ class ViewerDecodeSizeTest {
         assertEquals(1080 to 2400, request)
         assertEquals(1, built)
         assertEquals(ViewerDecodeSize.MIN_SIDE_PX to ViewerDecodeSize.MIN_SIDE_PX, ViewerDecodeSize.request(16, 16) { w, h -> w to h })
+    }
+
+    /** Three screen-sized photos used to stay in a stopped app: only the one on screen does. */
+    @Test
+    fun onlyThePageOnScreenKeepsItsPhotoWhenTheAppIsLeft() {
+        assertTrue(ViewerDecodeSize.keepsFull(isCurrent = true, appInFront = false))
+        assertFalse(ViewerDecodeSize.keepsFull(isCurrent = false, appInFront = false))
+        // In front, the neighbours are decoded ahead for the swipe, as before.
+        assertTrue(ViewerDecodeSize.keepsFull(isCurrent = false, appInFront = true))
+        assertTrue(ViewerDecodeSize.keepsFull(isCurrent = true, appInFront = true))
     }
 }

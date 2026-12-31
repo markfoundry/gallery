@@ -1,6 +1,7 @@
 package com.markfoundry.gallery.ui.viewer
 
 import android.graphics.drawable.Animatable as AnimatableDrawable
+import androidx.activity.compose.LocalActivity
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.AnimationState
 import androidx.compose.animation.core.DecayAnimationSpec
@@ -72,6 +73,10 @@ import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.toSize
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleOwner
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.currentStateAsState
 import coil3.SingletonImageLoader
 import coil3.asDrawable
 import coil3.compose.AsyncImage
@@ -299,6 +304,19 @@ internal fun ZoomableImage(
     }
     // A photo you swiped away is back to fit when you return to it.
     LaunchedEffect(isCurrent) { if (!isCurrent) state.reset() }
+    // Left the app: the pages next to this one let go of their screen-sized photos (ViewerDecodeSize.keepsFull), and show
+    // the thumbnail until they are decoded again on return. Decided on pause, while frames are still drawn: Compose
+    // composes nothing once the activity is stopped. The activity's own state, not the route's (a route is not resumed
+    // while it animates in or follows a back gesture).
+    val owner = LocalActivity.current as? LifecycleOwner ?: LocalLifecycleOwner.current
+    val appInFront = owner.lifecycle.currentStateAsState().value.isAtLeast(Lifecycle.State.RESUMED)
+    val keepsFull = ViewerDecodeSize.keepsFull(isCurrent, appInFront)
+    LaunchedEffect(keepsFull) {
+        if (!keepsFull) {
+            fromFull = false
+            thumbGone = false
+        }
+    }
 
     // Decoded to fit the screen (not the original size): sharp at 1x, and a 50 MP photo costs no more than any other.
     val boxW = state.container.width.toInt()
@@ -417,7 +435,7 @@ internal fun ZoomableImage(
                         },
                     )
                 }
-                if (!failed && request != null) {
+                if (!failed && request != null && keepsFull) {
                     AsyncImage(
                         model = request,
                         contentDescription = null,
