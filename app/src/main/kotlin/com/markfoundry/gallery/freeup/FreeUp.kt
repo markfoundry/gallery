@@ -314,7 +314,7 @@ internal class FreeUpService(private val app: Context) : FreeUpEngine {
     private fun settle(dest: FreeUpDestination?): RecoveryOutcome {
         return try {
             val out = recovery.recover(dest)
-            if (!out.busy) Log.i(TAG, "settle: back to candidate ${out.backToCandidate}, dropped ${out.dropped}, in Trash ${out.inTrash}, verified again ${out.backToVerified}, still moving ${out.stillMoving}, freed ${out.freed}, taken back ${out.takenBack}, left ${out.left}, changed ${out.changedWhileMoved}, unread ${out.unread}, not visible ${out.notVisible}")
+            if (!out.busy) Log.i(TAG, "settle: back to candidate ${out.backToCandidate}, dropped ${out.dropped}, in Trash ${out.inTrash}, verified again ${out.backToVerified}, still moving ${out.stillMoving}, freed ${out.freed}, taken back ${out.takenBack}, left ${out.left}, changed ${out.changedWhileMoved}, unread ${out.unread}, not visible ${out.notVisible}, maybe changed then trashed ${out.changedThenTrashed}")
             out
         } catch (e: FreeUpStoreFull) {
             Log.w(TAG, "settle: the free-up list could not be written")
@@ -355,11 +355,11 @@ internal class FreeUpService(private val app: Context) : FreeUpEngine {
      * moved are still in Trash, for the shell to say why and then put them back ([putBackChanged]) before Android's dialog; [filed]
      * gets those the settle filed as maybe moved after they changed, which are only said. No request goes out from here. See [StartUp].
      */
-    suspend fun recoverAtStart(filed: (Int) -> Unit, offer: (Int) -> Boolean): Int =
+    suspend fun recoverAtStart(filed: (count: Int, endsSec: Long) -> Unit, offer: (Int) -> Boolean): Int =
         withContext(Dispatchers.IO) { startUp.run(filed, offer).also { store.compact() } }
 
     /** [recoverAtStart] with no word of the photos filed as maybe moved after they changed. */
-    suspend fun recoverAtStart(offer: (Int) -> Boolean): Int = recoverAtStart(filed = {}, offer = offer)
+    suspend fun recoverAtStart(offer: (Int) -> Boolean): Int = recoverAtStart(filed = { _, _ -> }, offer = offer)
 
     private val startUp = StartUp(settle = { settle(destination().first) }, changedInTrash = { restorer().changedInTrash().size })
 

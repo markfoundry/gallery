@@ -224,12 +224,17 @@ before the request is out (tested by reading the journal from the request itself
   once, only to tell: the checked bytes, or bytes Trash will not let be read with the checked size and modified time, are `LEFT` /
   `ALREADY_IN_TRASH`; other bytes, bytes that change while read, other row values, or a record whose hash was dropped when its row changed
   after the request (not read: nothing can match it) are `LEFT` / **`CHANGED_THEN_TRASHED`**, with the trash's expiry date kept: Free up
-  space may have moved it there after it changed. Never put back by itself (the trash may be the Vault's, and putting it back would undo
-  the Vault), and in none of the put backs (the start's, Put them back by its move, the gone and not-looked ones); said instead: "N photos
-  may have been moved to Trash by Free up space after they changed. Check Trash; they stay there for 30 days." at the shell's start (in
-  the put back's line when there is one: one line at a time), on every Free up page while they are in that trash (with the way to Trash,
-  and no word of deleting there), under a move's result (`MoveResult.changedThenTrashed`, not in "Left alone: already in Trash"), and in a
-  permanent delete's confirm ("1 of these may have been moved here by Free up space after it changed: it has no checked copy."). Recovery
+  space may have moved it there after it changed, or another app did (a Deny, an edit, then any trash within the day looks the same).
+  Never put back by itself (the trash may be the Vault's, and putting it back would undo the Vault), and in none of the put backs (the
+  start's, Put them back by its move, the gone and not-looked ones); said instead, with the day Android deletes the first of them (round
+  9: the settle that files them can come weeks after the trash, so never a fixed "30 days"): "2 photos may have been moved to Trash by
+  Free up space or another app after they changed. Check Trash: Android deletes them by itself from 11 Jan."; within 3 days of that day
+  (`FreeUpTrashText.SOON_MS`) "Android deletes them for good from 3 Jan. Check Trash now, and restore those you want to keep."; with no
+  expiry date known, "Check Trash; they stay there for up to 30 days." It is said at the shell's start (in the put back's line when there
+  is one: one line at a time; only by the start whose settle filed them, so a shell that could not show it then does not say it again), on
+  every Free up page while they are in that trash (with the way to Trash, and no word of deleting there; `FreeUpSummary.changedThenTrashedEndsSec`),
+  under a move's result (`MoveResult.changedThenTrashed`, not in "Left alone: already in Trash"), and in a permanent delete's confirm ("1
+  of these may have been moved here by Free up space or another app after it changed: it has no checked copy."). Recovery
   watches them as it does the changed ones: taken out is `PUT_BACK`, trashed again is `ALREADY_IN_TRASH` (no longer said), deleted is
   `GONE`. Nothing known now (photo location access off, the row gone meanwhile) leaves the record as it is, as the window's own check
   does. Recovery and the gate (`landedEarlier`, `changedThenTrashed`) use the same rule. Earlier or later than that day it is something
@@ -1970,14 +1975,16 @@ destination the refusal page is replaced by the flow; `FreeUpUi.bucket` gives th
   - `FreeUpEngine.move(requests, counted, stop, progress)`: the ids the confirm counted (`FreeUpSummary.verifiedIds`, its new last field);
     fakes of the engine take it. `FreeUpMover` has `counted` (null: no limit) and `otherTrashAt` (by default "just now", so nothing in
     Trash after the late Allow's window is ever claimed); `MoveResult.notCounted` is its new last field; `FreeUpGate.release` takes
-    `otherTrashAt`; `AfterMove.sameBytes` answers `Boolean?` (null: unknown, leave the record). Since round 8 it is kept for B and F1 no
-    longer calls it: `AfterMove.inTrash(local, r, row)` reads once and answers `CHECKED_BYTES`, `CHANGED`, `SAME_ROW` or `UNKNOWN`
+    `otherTrashAt`. `AfterMove.sameBytes` (round 7) is gone since round 9: B's branch (de0e62f2, 161ddb99) calls it only in F1's own
+    files, which now read with `AfterMove.inTrash(local, r, row)`, once, answering `CHECKED_BYTES`, `CHANGED`, `SAME_ROW` or `UNKNOWN`
     (leave the record).
   - Round 8, all added, nothing B uses changed: `FreeUpWhy.CHANGED_THEN_TRASHED` (a new value, last: **an exhaustive `when` over
     `FreeUpWhy` in B's code needs a branch**; the labels are `FreeUpText.CHANGED_THEN_TRASHED`), `FreeUpRecord.isChangedThenTrashed`,
     and new last fields `MoveResult.changedThenTrashed`, `FreeUpSummary.changedThenTrashed`, `FreeUpTrashNote.changedThenTrashed`,
     `RecoveryOutcome.changedThenTrashed`, `FreeUpGate.Before.changedThenTrashed`; `FreeUpRules.mayBeOurTrash`; overloads
-    `StartUp.run(filed, offer)` and `FreeUp.recoverAtStart(filed, offer)` beside the one-lambda forms; `FreeUpTrashText.changedThenTrashed`
+    `StartUp.run(filed, offer)` and `FreeUp.recoverAtStart(filed, offer)` beside the one-lambda forms (since round 9 `filed` takes the
+    count and the earliest expiry, `(Int, Long)`; `RecoveryOutcome.changedThenTrashedEndsSec` and `FreeUpSummary.changedThenTrashedEndsSec`
+    are new last fields, and `FreeUpTrashText.changedThenTrashed` and `atStart` take that day and now); `FreeUpTrashText.changedThenTrashed`
     and `atStart`. **Every gate (B's mover too, with or without `otherTrashAt`) now reads**, under the photos' locks, an earlier
     request's item it finds in Trash within a day of that request and does not claim, and files a changed one `CHANGED_THEN_TRASHED`,
     not `ALREADY_IN_TRASH` (`mayBeOurTrash` does not look at the other-trash time): a B test that asserts such an item is not read fails
@@ -2245,6 +2252,34 @@ That a record filed so survives the start's compaction and a restart, with its r
 `FreeUpRecoveryTest.aPhotoSaidAsMaybeChangedKeepsItsReasonAndItsTrashAcrossACompactAndARestart`; the bucket's pages,
 `BucketPagesTest.photosMaybeMovedAfterTheyChangedAreSaidOnTheBucketsPagesOnceAndNoDeleteIsInvited`. The start's line comes only from the
 settle that files them: when the shell could not show it then, it does not come back (the pages and a delete's note still say them).
+
+Round 9 (1 Jan, from the Opus delta check on 9c185c56: SAFE, no P1; 35 mutations, 5 survived):
+
+- **The day, not "30 days"** (P2-1): a record is filed by the first settle that sees it, which can be weeks after its trash (a request,
+  an edit, a late Allow, the app first opened 25 days later), so the line says the day Android deletes the first of them from the expiry
+  the records keep, as now within 3 days, and "for up to 30 days" only with no expiry known (above). Tests:
+  `FreeUpRecoveryTest.photosMaybeChangedAreSaidWithTheDayAndroidDeletesThemAndAsNowWhenItIsClose`, `theStartSaysWhatEachSettleFiled...`
+  (the day handed on), `FreeUpPagesTest.photosMaybeMovedAfterTheyChanged...` (the summary's day on the pages).
+- **The surviving mutations** (P2-2): changed bytes claimed when the late claim holds (M36 in recovery, M37 at the gate):
+  `FreeUpRecoveryTest.aLateAllowOfAPhotoThatChangedIsNeverClaimedThoughNoOtherTrashOfTheAppWentOutSince`,
+  `FreeUpMoverTest.aLateAllowOfAPhotoThatChangedIsNotTakenAsOursAtTheGateThoughNoOtherTrashOfTheAppWentOutSince`; a row gone during the
+  read taken as changed (M11): `FreeUpRecoveryTest.aPhotoGoneFromTrashWhileItIsReadIsLeftAsItIs`; an unreadable file always taken as the
+  checked row (M13): `aChangedPhotoWhoseBytesTrashWillNotLetBeReadIsToldByItsRow`; the filed count handed on only before the first offer
+  (M29): `theStartSaysWhatEachSettleFiled...`.
+- P3: "by Free up space or another app" in every line of them; the settle's log line counts them; `AfterMove.sameBytes` deleted (no
+  caller in B's branch); the start's line is once, documented (above and in `FreeUpTrashText.atStart`).
+
+| Item | Plant | Caught by |
+|---|---|---|
+| Ra M36 | recovery claims changed bytes when the late claim holds | `FreeUpRecoveryTest.aLateAllowOfAPhotoThatChangedIsNeverClaimed...` |
+| Rb M37 | the gate the same | `FreeUpMoverTest.aLateAllowOfAPhotoThatChangedIsNotTakenAsOursAtTheGate...` |
+| Rc M11 | a row gone during the read is "changed" | `FreeUpRecoveryTest.aPhotoGoneFromTrashWhileItIsReadIsLeftAsItIs` |
+| Rd M13 | an unreadable Trash file is always the checked row | `FreeUpRecoveryTest.aChangedPhotoWhoseBytesTrashWillNotLetBeReadIsToldByItsRow` |
+| Re M29 | the filed count handed on only before the first offer | `FreeUpRecoveryTest.theStartSaysWhatEachSettleFiled...` |
+| Rf P2-1 | the line says a fixed 30 days again | `FreeUpRecoveryTest.photosMaybeChangedAreSaidWithTheDay...`, `FreeUpPagesTest.photosMaybeMovedAfterTheyChanged...` |
+| Rg P2-1 | never said as now | `FreeUpRecoveryTest.photosMaybeChangedAreSaidWithTheDay...` |
+| Rh P2-1 | the summary keeps no day | `FreeUpRecoveryTest.aChangedPhotoAllowedAfterAnotherTrash...` |
+| Ri P2-1 | the settle hands on no day | `FreeUpRecoveryTest.aChangedPhotoAllowedAfterAnotherTrash...` |
 
 **Seen on the emulator** (stax_test, Android 15, debug build, no network): the harness screens (`bucket-*` scenarios) in 13.2's words; and
 the real engine over the integration harness's bucket (`CloudIntegHarnessActivity --es probe seed --ez freeup true`, which puts 11 photos on

@@ -173,7 +173,7 @@ class BucketPagesTest {
 
     @Test
     fun photosMaybeMovedAfterTheyChangedAreSaidOnTheBucketsPagesOnceAndNoDeleteIsInvited() {
-        val line = "1 photo may have been moved to Trash by Free up space after it changed. Check Trash; it stays there for 30 days."
+        val line = "1 photo may have been moved to Trash by Free up space or another app after it changed. Check Trash; it stays there for up to 30 days."
         // Ready, with its own way to Trash (nothing else of Free up space's is there).
         val ready = page(ui(summary = aSummary(verified = 5, verifiedBytes = 5).copy(destination = bucket, changedThenTrashed = 1)))
         val note = ready.blocks.filterIsInstance<FreeUpBlock.Note>().single { it.text == line }

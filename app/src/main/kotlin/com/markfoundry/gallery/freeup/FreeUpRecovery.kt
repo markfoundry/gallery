@@ -58,6 +58,8 @@ data class RecoveryOutcome(
     val notVisible: Int = 0,
     val changedSinceCheck: Int = 0,
     val changedThenTrashed: Int = 0,
+    /** The earliest day Android deletes one of [changedThenTrashed] (their trash's DATE_EXPIRES); 0 when none or not known. */
+    val changedThenTrashedEndsSec: Long = 0,
 )
 
 /**
@@ -71,17 +73,19 @@ class StartUp(private val settle: () -> RecoveryOutcome, private val changedInTr
     private val offered = AtomicBoolean(false)
 
     /** [run] with no word of the photos filed as maybe moved after they changed. */
-    fun run(offer: (Int) -> Boolean): Int = run(filed = {}, offer = offer)
+    fun run(offer: (Int) -> Boolean): Int = run(filed = { _, _ -> }, offer = offer)
 
     /**
      * Settles, then calls [offer] with the count when there is one to offer (true: it was shown). The count offered, or 0. [filed] is
-     * called first with the photos this settle filed as maybe moved to Trash after they changed ([RecoveryOutcome.changedThenTrashed]),
-     * when there are any, also when there is nothing to offer: the shell says them, in [offer]'s line when there is one.
+     * called first with the photos this settle filed as maybe moved to Trash after they changed ([RecoveryOutcome.changedThenTrashed])
+     * and the earliest day Android deletes one ([RecoveryOutcome.changedThenTrashedEndsSec]), when there are any, also when there is
+     * nothing to offer or it was offered already: the shell says them, in [offer]'s line when there is one. Only this settle's: a later
+     * start does not say them again.
      */
-    fun run(filed: (Int) -> Unit, offer: (Int) -> Boolean): Int {
+    fun run(filed: (count: Int, endsSec: Long) -> Unit, offer: (Int) -> Boolean): Int {
         val settled = settle()
         if (settled.busy) return 0
-        if (settled.changedThenTrashed > 0) filed(settled.changedThenTrashed)
+        if (settled.changedThenTrashed > 0) filed(settled.changedThenTrashed, settled.changedThenTrashedEndsSec)
         if (offered.get()) return 0
         val n = changedInTrash()
         if (n <= 0 || !offered.compareAndSet(false, true)) return 0
@@ -271,8 +275,8 @@ class FreeUpRecovery(
      * ([FreeUpRules.mayBeLateAllow], decided before anything is read); then it is ours when its bytes there, read now, are the checked
      * ones: [FreeUpState.IN_TRASH] with no look after yet, so a bucket's copy is looked at again and it is in Freed up and Put them back.
      * One not taken as ours but trashed within that day ([FreeUpRules.mayBeOurTrash]) is still read: other bytes are
-     * [FreeUpWhy.CHANGED_THEN_TRASHED] (Free up space may have moved it after it changed: said, and in a delete's note, never put back,
-     * which could undo the Vault). Nothing known now (photo location access off) leaves it as it is. Anything else was trashed by
+     * [FreeUpWhy.CHANGED_THEN_TRASHED] (Free up space, or another app, may have moved it after it changed: said with the day Android
+     * deletes it, and in a delete's note, never put back, which could undo the Vault). Nothing known now (photo location access off) leaves it as it is. Anything else was trashed by
      * something else (design 3.5: LEFT).
      */
     private fun trashedAfterAsking(r: FreeUpRecord, row: LocalRow, t: Long, changes: MutableList<FreeUpRecord>, out: RecoveryOutcome): RecoveryOutcome {
@@ -286,7 +290,8 @@ class FreeUpRecovery(
                 }
                 AfterMove.InTrash.CHANGED -> {
                     changes += r.copy(state = FreeUpState.LEFT, why = FreeUpWhy.CHANGED_THEN_TRASHED, trashedAt = t, expiresSec = row.expiresSec)
-                    return out.copy(changedThenTrashed = out.changedThenTrashed + 1)
+                    val ends = listOf(out.changedThenTrashedEndsSec, row.expiresSec).filter { it > 0 }.minOrNull() ?: 0L
+                    return out.copy(changedThenTrashed = out.changedThenTrashed + 1, changedThenTrashedEndsSec = ends)
                 }
                 AfterMove.InTrash.UNKNOWN -> return out.copy(unread = out.unread + 1)
                 AfterMove.InTrash.SAME_ROW -> Unit
@@ -411,26 +416,6 @@ object AfterMove {
             LocalRead.Gone -> InTrash.UNKNOWN
             // As the check after the move: the row values when Trash will not let the bytes be read (trashing changes neither, measured).
             LocalRead.NotRead -> if (row.sizeBytes == r.sizeBytes && row.modifiedSec == r.modifiedMs / 1000) InTrash.SAME_ROW else InTrash.CHANGED
-        }
-    }
-
-    /**
-     * [r]'s photo in Trash read whole now: true when its bytes are the checked ones, never the row values alone; false when they are
-     * not, change while read or cannot be read in Trash at all; null when nothing is known now (photo location access off, the row
-     * gone meanwhile): the record is then left as it is. What a request of ours answered long after its window needs
-     * ([FreeUpRules.mayBeLateAllow]) before the photo counts as ours. Kept for Move to cloud's callers; Free up space reads with
-     * [inTrash], once, for the claim and the changed photo alike.
-     */
-    fun sameBytes(local: LocalPort, r: FreeUpRecord): Boolean? {
-        val read = try {
-            BracketedRead.read(local, r.ref, trashed = true)
-        } catch (e: LocationAccessLost) {
-            return null
-        }
-        return when (read) {
-            is LocalRead.Read -> read.print.size == r.sizeBytes && r.sha256.isNotEmpty() && read.print.sha256 == r.sha256
-            LocalRead.Gone -> null
-            LocalRead.Changing, LocalRead.NotRead -> false
         }
     }
 

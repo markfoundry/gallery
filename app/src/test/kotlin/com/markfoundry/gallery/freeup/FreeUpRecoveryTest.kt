@@ -628,7 +628,7 @@ class FreeUpRecoveryTest {
         val r = store.get(dest.target, 1)!!
         assertEquals(FreeUpState.LEFT to FreeUpWhy.CHANGED_THEN_TRASHED, r.state to r.why)
         assertEquals(lib.entries.getValue(1).row.expiresSec, r.expiresSec)
-        assertEquals(1, out.changedThenTrashed)
+        assertEquals(1 to r.expiresSec, out.changedThenTrashed to out.changedThenTrashedEndsSec) // the day the start says
         assertEquals(0, out.inTrash + out.changedWhileMoved + out.left)
         // Never put back (the trash may be the Vault's): not by the start's put back, nor by Put them back for its move.
         val mover = FreeUpMover(store, lib, NoDrive, running, clock::now, pause = { clock.t += it }, inFull = false)
@@ -638,10 +638,50 @@ class FreeUpRecoveryTest {
         assertTrue(requests.restoreCalls.isEmpty())
         assertEquals(true, lib.trashed(1))
         // Said: on the pages, and in a permanent delete's confirm.
-        assertEquals(1, FreeUpCounts.summary(store.all(), dest, clock.t, inFull = false).changedThenTrashed)
-        assertEquals(1, FreeUpCounts.summary(store.all(), null, clock.t, inFull = false).changedThenTrashed)
+        assertEquals(1 to r.expiresSec, FreeUpCounts.summary(store.all(), dest, clock.t, inFull = false).let { it.changedThenTrashed to it.changedThenTrashedEndsSec })
+        assertEquals(1 to r.expiresSec, FreeUpCounts.summary(store.all(), null, clock.t, inFull = false).let { it.changedThenTrashed to it.changedThenTrashedEndsSec })
         val note = FreeUpCounts.trashNote(store.all(), listOf(1L), dest, rows = lib.rows(listOf(r.ref)))!!
         assertEquals(0 to 1, note.count to note.changedThenTrashed)
+    }
+
+    @Test
+    fun aLateAllowOfAPhotoThatChangedIsNeverClaimedThoughNoOtherTrashOfTheAppWentOutSince() {
+        lib.add(1)
+        val sent = clock.t - FreeUpLimits.LATE_ALLOW_MS - 60_000
+        // Its dialog stayed up past the wait, the photo was edited, then Allow was tapped eleven minutes after the request.
+        store.put(recordOf(1, FreeUpState.VERIFIED).copy(batch = "m1/0", sentAt = sent, firstSentAt = sent))
+        lib.edit(1, sameSecond = false)
+        lib.trash(1)
+        val out = recovery(otherTrashAt = { sent - 60_000 }).recover(dest)
+        assertEquals(0 to 1, out.inTrash to out.changedThenTrashed)
+        assertEquals(FreeUpState.LEFT to FreeUpWhy.CHANGED_THEN_TRASHED, store.get(dest.target, 1)!!.let { it.state to it.why })
+    }
+
+    @Test
+    fun aChangedPhotoWhoseBytesTrashWillNotLetBeReadIsToldByItsRow() {
+        lib.add(1)
+        val sent = clock.t - 5 * 60_000
+        store.put(recordOf(1, FreeUpState.VERIFIED).copy(batch = "m1/0", sentAt = sent, firstSentAt = sent))
+        lib.edit(1, sameSecond = false) // a new modified time
+        lib.trash(1)
+        lib.unreadable = setOf(1L)
+        val out = recovery(otherTrashAt = { clock.t - 3 * 60_000 }).recover(dest)
+        assertEquals(1, out.changedThenTrashed)
+        assertEquals(FreeUpWhy.CHANGED_THEN_TRASHED, store.get(dest.target, 1)!!.why)
+    }
+
+    @Test
+    fun aPhotoGoneFromTrashWhileItIsReadIsLeftAsItIs() {
+        lib.add(1)
+        val sent = clock.t - 5 * 60_000
+        val asked = recordOf(1, FreeUpState.VERIFIED).copy(batch = "m1/0", sentAt = sent, firstSentAt = sent)
+        store.put(asked)
+        lib.trash(1)
+        // Deleted from Trash between the rows query and the read: nothing is known of its bytes now.
+        lib.onNextRead = { lib.onNextRead = { lib.delete(1) } }
+        val out = recovery(otherTrashAt = { clock.t - 3 * 60_000 }).recover(dest)
+        assertEquals(1 to 0, out.unread to out.changedThenTrashed)
+        assertEquals(asked, store.get(dest.target, 1))
     }
 
     @Test
@@ -731,21 +771,50 @@ class FreeUpRecoveryTest {
     fun theStartSaysWhatEachSettleFiledAsMaybeChangedAndNeverWhileAnotherJobHoldsTheEngine() {
         var busy = false
         var filed = 1
-        val said = mutableListOf<Int>()
-        val start = StartUp(settle = { RecoveryOutcome(busy = busy, changedThenTrashed = filed) }, changedInTrash = { 0 })
-        assertEquals(0, start.run(filed = { said += it }) { error("nothing to put back") })
+        var changed = 0
+        val said = mutableListOf<Pair<Int, Long>>()
+        val start = StartUp(settle = { RecoveryOutcome(busy = busy, changedThenTrashed = filed, changedThenTrashedEndsSec = 900L * filed) }, changedInTrash = { changed })
+        assertEquals(0, start.run(filed = { n, ends -> said += n to ends }) { error("nothing to put back") })
         filed = 0
-        start.run(filed = { said += it }) { error("nothing to put back") }
+        start.run(filed = { n, ends -> said += n to ends }) { error("nothing to put back") }
+        // A put back already offered in this process does not hold back what a later settle filed.
+        changed = 1
+        filed = 0
+        assertEquals(1, start.run(filed = { n, ends -> said += n to ends }) { true })
+        filed = 3
+        assertEquals(0, start.run(filed = { n, ends -> said += n to ends }) { error("offered once a process") })
         filed = 2
         busy = true
-        start.run(filed = { said += it }) { error("nothing to put back") }
-        assertEquals(listOf(1), said)
+        start.run(filed = { n, ends -> said += n to ends }) { error("nothing to put back") }
+        assertEquals(listOf(1 to 900L, 3 to 2_700L), said)
+    }
+
+    @Test
+    fun photosMaybeChangedAreSaidWithTheDayAndroidDeletesThemAndAsNowWhenItIsClose() {
+        val now = 1_767_225_600_000L // 1 Jan 2026, UTC
+        val utc = java.time.ZoneOffset.UTC
+        fun line(n: Int, endsSec: Long) = FreeUpTrashText.changedThenTrashed(n, endsSec, now, java.util.Locale.UK, utc)
+        val day = 24 * 3600L
+        // Found weeks after the trash, so not "30 days": the day it kept.
+        assertEquals(
+            "2 photos may have been moved to Trash by Free up space or another app after they changed. Check Trash: Android deletes them by itself from 11 Jan.",
+            line(2, now / 1000 + 10 * day),
+        )
+        assertEquals(
+            "1 photo may have been moved to Trash by Free up space or another app after it changed. Android deletes it for good from 3 Jan. Check Trash now, and restore it to keep it.",
+            line(1, now / 1000 + 2 * day),
+        )
+        assertEquals(
+            "2 photos may have been moved to Trash by Free up space or another app after they changed. Android deletes them for good from 3 Jan. Check Trash now, and restore those you want to keep.",
+            line(2, now / 1000 + 2 * day),
+        )
+        assertEquals("1 photo may have been moved to Trash by Free up space or another app after it changed. Check Trash; it stays there for up to 30 days.", line(1, 0))
         // One line at a time: with a put back to say, both are in its line.
         assertEquals(
-            "A photo changed while Free up space moved it to Trash. It has no checked copy, so it is being put back. " +
-                "2 photos may have been moved to Trash by Free up space after they changed. Check Trash; they stay there for 30 days.",
-            FreeUpTrashText.atStart(1, 2),
+            "A photo changed while Free up space moved it to Trash. It has no checked copy, so it is being put back. " + line(2, now / 1000 + 10 * day),
+            FreeUpTrashText.atStart(1, 2, now / 1000 + 10 * day, now, java.util.Locale.UK, utc),
         )
-        assertEquals("1 photo may have been moved to Trash by Free up space after it changed. Check Trash; it stays there for 30 days.", FreeUpTrashText.atStart(0, 1))
+        assertEquals(line(1, 0), FreeUpTrashText.atStart(0, 1, 0, now, java.util.Locale.UK, utc))
     }
+
 }

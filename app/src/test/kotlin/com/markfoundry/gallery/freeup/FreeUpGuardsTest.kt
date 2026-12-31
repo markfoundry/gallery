@@ -210,11 +210,11 @@ class FreeUpGuardsTest {
     @Test
     fun theShellPutsBackAtStartWhatChangedWhileMovedAfterSayingWhyOnceAProcess() {
         val actions = source("actions/MediaActions.kt")
-        assertTrue(actions.contains("val offered = freeUp.recoverAtStart(filed = { changedThenTrashed = it }) { n ->"))
+        assertTrue(actions.contains("val offered = freeUp.recoverAtStart(filed = { n, ends -> changedThenTrashed = n; endsSec = ends }) { n ->"))
         // A shell that is gone (Back, a recreated screen) shows no line and launches nothing: the next shell offers again.
-        assertTrue(Regex("""if \(!startScope\.isActive\) return@recoverAtStart false\s*status\.message\(FreeUpTrashText\.atStart\(n, changedThenTrashed\)\)\s*(//[^\n]*\s*)?freeUp\.putBackAtStart\(startScope, actions\.freeUpRequests\(\)\)\s*true""").containsMatchIn(actions))
+        assertTrue(Regex("""if \(!startScope\.isActive\) return@recoverAtStart false\s*status\.message\(FreeUpTrashText\.atStart\(n, changedThenTrashed, endsSec, System\.currentTimeMillis\(\)\)\)\s*(//[^\n]*\s*)?freeUp\.putBackAtStart\(startScope, actions\.freeUpRequests\(\)\)\s*true""").containsMatchIn(actions))
         // Photos filed as maybe moved after they changed are said in that line, or alone when there is nothing to put back; never put back.
-        assertTrue(actions.contains("if (offered == 0 && changedThenTrashed > 0 && startScope.isActive) ActionStatus.shared?.message(FreeUpTrashText.atStart(0, changedThenTrashed))"))
+        assertTrue(Regex("""if \(offered == 0 && changedThenTrashed > 0 && startScope\.isActive\) \{\s*ActionStatus\.shared\?\.message\(FreeUpTrashText\.atStart\(0, changedThenTrashed, endsSec, System\.currentTimeMillis\(\)\)\)""").containsMatchIn(actions))
         // The delay, the start that always runs and the "did it run" rule are StartUp's and the mover's (FreeUpRecoveryTest,
         // FreeUpMoverTest); the service joins them.
         val wired = source("freeup/FreeUp.kt")

@@ -17,11 +17,14 @@ object FreeUpCounts {
         val goneElsewhere = gone.count { elsewhere(it, destination, refused) }
         val notLookedElsewhere = pending.count { elsewhere(it, destination, refused) }
         // And those it may have moved there after they changed: recovery keeps them current (taken out, trashed again, deleted).
-        val changedThenTrashed = records.count { it.isChangedThenTrashed }
+        val maybeChanged = records.filter { it.isChangedThenTrashed }
+        val changedThenTrashed = maybeChanged.size
+        val changedThenTrashedEndsSec = maybeChanged.map { it.expiresSec }.filter { it > 0 }.minOrNull() ?: 0L
         if (destination == null) {
             return FreeUpSummary(
                 destination = null, copyGone = gone.size, goneBatches = goneBatches, notLookedAfter = notLooked,
                 goneElsewhere = goneElsewhere, notLookedElsewhere = notLookedElsewhere, refusedBucket = refused, changedThenTrashed = changedThenTrashed,
+                changedThenTrashedEndsSec = changedThenTrashedEndsSec,
             )
         }
         val here = records.filter { it.target == destination.target }
@@ -53,6 +56,7 @@ object FreeUpCounts {
             goneElsewhere = goneElsewhere,
             notLookedElsewhere = notLookedElsewhere,
             changedThenTrashed = changedThenTrashed,
+            changedThenTrashedEndsSec = changedThenTrashedEndsSec,
         )
     }
 
