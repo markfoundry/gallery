@@ -3,6 +3,9 @@ package com.markfoundry.sealedbucket.backup.cloud
 import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.update
 import org.json.JSONArray
 import org.json.JSONException
 import org.json.JSONObject
@@ -115,9 +118,12 @@ class CloudState(private val file: File?, private val stamp: String? = null) {
         adoptFrom = if (done) "" else adoptedUpTo
         seq = maxOf(seq, nextSeq)
         seqKnown = true
-        lost = LinkedHashSet(newLost)
+        val next = LinkedHashSet(newLost)
+        val moved = next != lost
+        lost = next
         damaged = newDamaged
         save()
+        if (moved) lossChanged()
     }
 
     /** The object (its id) the last unfinished check of the bucket's objects stopped at; the next one looks at those after it. Empty: from the start. */
@@ -168,10 +174,12 @@ class CloudState(private val file: File?, private val stamp: String? = null) {
     @Synchronized
     fun setLoss(ids: Collection<String>, damagedSegments: Int) {
         load()
-        if (lost.size == ids.size && lost.containsAll(ids) && damaged == damagedSegments) return
+        val same = lost.size == ids.size && lost.containsAll(ids)
+        if (same && damaged == damagedSegments) return
         lost = LinkedHashSet(ids)
         damaged = damagedSegments
         save()
+        if (!same) lossChanged()
     }
 
     /** The sequence number the next index segment gets. */
@@ -215,5 +223,19 @@ class CloudState(private val file: File?, private val stamp: String? = null) {
             // Held in memory for this process; a count that is lost only makes the next wait the shortest again.
         }
         return runs
+    }
+
+    companion object {
+        private val _lossChanges = MutableStateFlow(0L)
+
+        /**
+         * Counts every change of the list of lost files ([lostIds]) written in this process, whichever instance wrote it: what shows which
+         * files are backed up reads the list again when it moves. A count only.
+         */
+        val lossChanges: StateFlow<Long> get() = _lossChanges
+
+        private fun lossChanged() {
+            _lossChanges.update { it + 1 }
+        }
     }
 }

@@ -430,6 +430,26 @@ class CloudGridRulesTest {
     }
 
     @Test
+    fun infoDoesNotSayBackedUpForAFileWhoseCopyTheBucketLost() {
+        val a = phoneFile(1, id = 11)
+        val key = a.relativePath + a.name
+        val ledger = mapOf(key to com.markfoundry.sealedbucket.domain.BackupRecord(key, a.sizeBytes, a.modifiedSec * 1000, "o/aa", 1_798_675_200_000))
+        val lost = com.markfoundry.gallery.cloudgrid.BackupMarks.of(listOf(a), ledger, lost = setOf("aa"))
+        assertEquals("Not backed up yet", info(a, lost))
+        assertFalse("and its tile has no tick", CloudGridRules.marked(lost, 11))
+        assertEquals("it is in the Not backed up filter", listOf(a), MovedTiles.merged(listOf(a), MovedTiles.EMPTY, GridFilter.NOT_BACKED_UP, lost))
+        assertEquals("Backed up to your cloud on 31 December 2026", info(a, com.markfoundry.gallery.cloudgrid.BackupMarks.of(listOf(a), ledger)))
+    }
+
+    @Test
+    fun whileTheBackupsRowsCannotBeReadTheFilterIsEmptyAndInfoHasNoLine() {
+        val a = phoneFile(1, id = 11)
+        val unknown = com.markfoundry.gallery.cloudgrid.BackupMarks.UNKNOWN
+        assertEquals("the chip says (0), so the filter lists nothing", emptyList<MediaItem>(), MovedTiles.merged(listOf(a), MovedTiles.EMPTY, GridFilter.NOT_BACKED_UP, unknown))
+        assertNull(info(a, unknown))
+    }
+
+    @Test
     fun infoHasNoLineForAFileInTrash() {
         val trashed = phoneFile(5, id = 15).copy(expiresSec = 9)
         assertNull(info(trashed, marksOf(all = listOf(trashed))))

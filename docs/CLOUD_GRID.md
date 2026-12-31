@@ -135,7 +135,10 @@ in the cloud had a badge. Branch `feat/backup-marks`.
   modified time now, and a copy path in the row. So an edited or replaced file, a renamed or moved one, and a twin that was not copied
   have no mark until the next backup. A file in Trash and a photo that is only in the cloud are never marked (the second has its own
   badge). Every folder is asked, not only the ones the backup takes now: a file backed up before its folder was taken off the list
-  still has its copy, and its mark.
+  still has its copy, and its mark. **A copy the bucket's last check found missing is no backup** (`CloudState.lostIds`, the list the
+  Back up page counts by): the file has no mark, is in "Not backed up" and its Info line says "Not backed up yet"; the list's own
+  counter (`CloudState.lossChanges`) makes the marks again, since such a check writes no ledger row. While the rows or the list cannot
+  be read the chip says (0), its filter lists nothing and Info has no line.
 - **Only with a cloud destination set up** (`BackupConfig.cloudTarget`): with none, or with a drive as the destination, there is no
   mark, no chip, no line in Info, and the ledger is not opened for this.
 - **A chip "Not backed up (1,204)"** beside the cloud chips: the phone's files a backup could take that have no mark. "All" and this

@@ -220,6 +220,9 @@ class LibraryViewModel(private val app: Application) : AndroidViewModel(app) {
             place = com.markfoundry.gallery.backup.BackupStores.config(app).flow.map { com.markfoundry.gallery.cloudgrid.MarksPlace(it.cloudTarget, it.folderOnThisPhone) },
             ledgerChanged = com.markfoundry.gallery.backup.SqliteBackupLedger.changes,
             rows = { target -> com.markfoundry.gallery.backup.BackupStores.ledger(app).records(target) },
+            // The list the Back up page counts by (BackupStatus.read): a copy the bucket's last check found missing is no backup.
+            lost = { com.markfoundry.gallery.backup.cloud.CloudStores.state(app).lostIds() },
+            lostChanged = com.markfoundry.sealedbucket.backup.cloud.CloudState.lossChanges,
             warn = { Log.w(TAG, it) },
         ).marks
     }
