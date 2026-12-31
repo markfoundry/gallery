@@ -1,5 +1,6 @@
 package com.markfoundry.gallery.cloudgrid
 
+import com.markfoundry.gallery.backup.BackupStatus
 import com.markfoundry.gallery.data.MediaItem
 import com.markfoundry.gallery.domain.Albums
 import com.markfoundry.gallery.domain.BackupSelection
@@ -15,6 +16,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
@@ -27,6 +29,10 @@ import kotlinx.coroutines.flow.transform
  * `key#id`), the row's size and modified time equal to the file's, and a copy path in the row. So an edited or replaced file has no
  * mark until it is backed up again, and neither has a file in Trash, a file that is not in the library (a negative id: a photo that is
  * only in the cloud has its own badge), or anything when no cloud destination is set up ([NONE]).
+ *
+ * **A copy the bucket's last check found missing is no backup** (the Back up page's rule, `BackupStatus.cloudPresence`): such a file has
+ * no mark and counts as not backed up, so nobody deletes the phone's file on the word of a tick. And while the rows or that list cannot
+ * be read ([UNKNOWN]) nothing is said either way: no mark, no count, no file in the filter, no line in Info.
  *
  * Every folder is asked, not only the ones the backup takes now: a file backed up before its folder was taken off the list still has
  * its copy. Two files of one folder and name are always in one folder, so the `key#id` rule gives each the key a run gave it.
@@ -41,6 +47,8 @@ class BackupMarks private constructor(
     /** Files a backup could take that are not backed up as they are now. */
     val notBackedUp: Int,
     private val insideFolder: String?,
+    /** The rows were read: with false nothing is known, so nothing is called backed up or not backed up. */
+    private val known: Boolean = true,
 ) {
     fun has(id: Long): Boolean = at.containsKey(id)
 
@@ -50,13 +58,13 @@ class BackupMarks private constructor(
     val size: Int get() = at.size
 
     /** Whether the question "is it backed up" has an answer for [item] at all: a file a backup could take, with a destination set up. */
-    fun applies(item: MediaItem): Boolean = active && BackupSelection.canBackUp(item, insideFolder)
+    fun applies(item: MediaItem): Boolean = active && known && BackupSelection.canBackUp(item, insideFolder)
 
     /** The files of [items] that a backup could take and that are not backed up as they are now: what the "Not backed up" chip shows. */
     fun notBackedUp(items: List<MediaItem>): List<MediaItem> = if (!active) items else items.filter { applies(it) && !has(it.id) }
 
     override fun equals(other: Any?): Boolean =
-        other is BackupMarks && active == other.active && notBackedUp == other.notBackedUp && insideFolder == other.insideFolder && at == other.at
+        other is BackupMarks && active == other.active && known == other.known && notBackedUp == other.notBackedUp && insideFolder == other.insideFolder && at == other.at
 
     override fun hashCode(): Int = at.hashCode() * 31 + notBackedUp
 
@@ -64,12 +72,20 @@ class BackupMarks private constructor(
         /** No cloud destination: nothing is marked and nothing is counted. */
         val NONE = BackupMarks(emptyMap(), active = false, notBackedUp = 0, insideFolder = null)
 
-        /** The marks of [items] (the library as it is now) against [ledger] (the destination's rows by key). */
-        fun of(items: List<MediaItem>, ledger: Map<String, BackupRecord>, insideFolder: String? = null): BackupMarks {
+        /** A destination is set up and its rows could not be read (yet): the chip counts nothing and its filter lists nothing. */
+        val UNKNOWN = BackupMarks(emptyMap(), active = true, notBackedUp = 0, insideFolder = null, known = false)
+
+        /**
+         * The marks of [items] (the library as it is now) against [ledger] (the destination's rows by key). [lost]: the ids of the copies
+         * the bucket's last check found missing (`CloudState.lostIds`); a row whose copy is one of them marks nothing.
+         */
+        fun of(items: List<MediaItem>, ledger: Map<String, BackupRecord>, insideFolder: String? = null, lost: Set<String> = emptySet()): BackupMarks {
+            val isThere = BackupStatus.cloudPresence(lost)
             val sources = BackupSelection.sources(items, items.mapTo(HashSet()) { Albums.keyOf(it) }, insideFolder)
             val at = HashMap<Long, Long>(sources.size * 2)
             for (s in sources) {
                 val row = ledger[s.key] ?: continue
+                if (isThere != null && !isThere(row)) continue
                 if (row.sizeBytes == s.sizeBytes && row.modifiedMs == s.modifiedMs && row.destPath.isNotBlank()) at[s.mediaId] = row.atMs
             }
             return BackupMarks(at, active = true, notBackedUp = sources.size - at.size, insideFolder = insideFolder)
@@ -81,8 +97,9 @@ class BackupMarks private constructor(
 data class MarksPlace(val target: String?, val insideFolder: String? = null)
 
 /**
- * Makes the [BackupMarks] and keeps them current, never on the main thread: the destination's ledger rows are read ([rows], blocking, on
- * [io]) when the destination changes and when [ledgerChanged] ticks, **at most once every [COALESCE_MS]** (a backup writes a row a file:
+ * Makes the [BackupMarks] and keeps them current, never on the main thread: the destination's ledger rows and the bucket's list of lost
+ * copies are read ([rows], [lost], blocking, on [io]) when the destination changes and when [ledgerChanged] or [lostChanged] ticks (a
+ * check that finds a copy missing writes no row), **at most once every [COALESCE_MS]** (a backup writes a row a file:
  * a run of thousands is a handful of reads), and the marks are made again from the rows held when the library changes. **Marks equal to
  * the last ones publish nothing**, so no tile is drawn again for a read that changed nothing. With no cloud destination nothing is read
  * at all. Started only while something collects [marks] (Photos or the viewer is on).
@@ -95,43 +112,45 @@ class BackupMarksSource(
     place: Flow<MarksPlace>,
     ledgerChanged: Flow<*>,
     private val rows: (target: String) -> Map<String, BackupRecord>,
+    private val lost: () -> Set<String> = { emptySet() },
+    lostChanged: Flow<*> = flowOf(Unit),
     work: CoroutineDispatcher = Dispatchers.Default,
     io: CoroutineDispatcher = Dispatchers.IO,
     private val warn: (String) -> Unit = {},
 ) {
-    private class Read(val place: MarksPlace, val rows: Map<String, BackupRecord>?)
+    /** [rows] null: the rows or the lost list could not be read. */
+    private class Read(val place: MarksPlace, val rows: Map<String, BackupRecord>?, val lost: Set<String>)
 
     private val read: Flow<Read> = combine(
         place.distinctUntilChanged(),
-        ledgerChanged.conflate().transform {
+        combine(ledgerChanged, lostChanged) { _, _ -> }.conflate().transform {
             emit(Unit)
             delay(COALESCE_MS)
         },
-    ) { p, _ -> p }.conflate().map { p -> Read(p, p.target?.let(::rowsOf)) }.flowOn(io)
+    ) { p, _ -> p }.conflate().map { p -> p.target?.let { readOf(p, it) } ?: Read(p, null, emptySet()) }.flowOn(io)
 
-    private fun rowsOf(target: String): Map<String, BackupRecord>? = try {
-        rows(target)
+    // The list of lost copies first: a row read after it can only be of a copy made since.
+    private fun readOf(place: MarksPlace, target: String): Read = try {
+        val gone = lost()
+        Read(place, rows(target), gone)
     } catch (e: CancellationException) {
         throw e
     } catch (e: Exception) {
         warn("marks: the backup's rows could not be read, ${e.javaClass.simpleName}")
-        null
+        Read(place, null, emptySet())
     }
 
     val marks: StateFlow<BackupMarks> = combine(local, read) { items, r ->
         when {
             r.place.target == null -> BackupMarks.NONE
             // A destination is set up, but the library or the rows are not there (yet): no mark, and none taken for "not backed up".
-            items == null || r.rows == null -> EMPTY
-            else -> BackupMarks.of(items, r.rows, r.place.insideFolder)
+            items == null || r.rows == null -> BackupMarks.UNKNOWN
+            else -> BackupMarks.of(items, r.rows, r.place.insideFolder, r.lost)
         }
     }.conflate().distinctUntilChanged().flowOn(work).stateIn(scope, SharingStarted.WhileSubscribed(STOP_AFTER_MS), BackupMarks.NONE)
 
     companion object {
         const val COALESCE_MS = 2_000L
         const val STOP_AFTER_MS = 5_000L
-
-        /** A destination with nothing known yet. */
-        val EMPTY = BackupMarks.of(emptyList(), emptyMap())
     }
 }

@@ -164,7 +164,33 @@ class BackupMarksTest {
         val b = file(2)
         assertEquals(BackupMarks.of(listOf(a, b), mapOf(row(a))), BackupMarks.of(listOf(a, b), mapOf(row(a))))
         assertNotEquals(BackupMarks.of(listOf(a, b), mapOf(row(a))), BackupMarks.of(listOf(a, b), mapOf(row(a), row(b))))
-        assertNotEquals(BackupMarks.NONE, BackupMarksSource.EMPTY)
+        assertNotEquals(BackupMarks.NONE, BackupMarks.UNKNOWN)
+        assertNotEquals("an empty library that was read is not a library nothing is known of", BackupMarks.of(emptyList(), emptyMap()), BackupMarks.UNKNOWN)
+    }
+
+    // ------------------------------------------------------------------------------------------------------- a copy the bucket lost
+
+    @Test
+    fun aFileWhoseCopyTheBucketLostHasNoMarkAndCountsAsNotBackedUp() {
+        val a = file(1)
+        val b = file(2)
+        val ledger = mapOf(row(a, path = "o/aa"), row(b, path = "o/bb"))
+        val marks = BackupMarks.of(listOf(a, b), ledger, lost = setOf("aa"))
+        assertFalse("its copy is gone from the bucket: no tick", marks.has(1))
+        assertNull(marks.at(1))
+        assertTrue("the other file's copy is there", marks.has(2))
+        assertEquals(1, marks.notBackedUp)
+        assertEquals("and it is in the Not backed up filter", listOf(a), marks.notBackedUp(listOf(a, b)))
+        assertTrue("with nothing lost both are marked", BackupMarks.of(listOf(a, b), ledger).has(1))
+    }
+
+    @Test
+    fun whileNothingIsKnownNothingIsCountedListedOrAnswered() {
+        val a = file(1)
+        assertTrue("the chip stays", BackupMarks.UNKNOWN.active)
+        assertEquals(0, BackupMarks.UNKNOWN.notBackedUp)
+        assertEquals("the filter lists what the chip counts: nothing", emptyList<MediaItem>(), BackupMarks.UNKNOWN.notBackedUp(listOf(a)))
+        assertFalse("and Info has no line", BackupMarks.UNKNOWN.applies(a))
     }
 
     // ---------------------------------------------------------------------------------------------------------------- the source
@@ -177,13 +203,19 @@ class BackupMarksTest {
     private val warned = java.util.concurrent.CopyOnWriteArrayList<String>()
     @Volatile private var ledger: Map<String, BackupRecord> = mapOf(row(file(1)))
     @Volatile private var failing: Exception? = null
+    @Volatile private var lost: Set<String> = emptySet()
+    @Volatile private var lostFailing: Exception? = null
+    private val lostTicks = MutableStateFlow(0L)
 
     private fun source() = BackupMarksSource(scope, local, place, ticks, rows = { target ->
         assertEquals("cloud", target)
         reads.incrementAndGet()
         failing?.let { throw it }
         ledger
-    }, warn = { warned += it })
+    }, lost = {
+        lostFailing?.let { throw it }
+        lost
+    }, lostChanged = lostTicks, warn = { warned += it })
 
     @After
     fun stop() = scope.cancel()
@@ -280,6 +312,37 @@ class BackupMarksTest {
         failing = null
         ticks.value++
         await("the marks after the next read") { s.marks.value.has(1) }
+    }
+
+    @Test
+    fun aCheckThatFindsACopyMissingTakesTheMarkAwayWithoutALedgerWrite() {
+        ledger = mapOf(row(file(1), path = "o/aa"), row(file(2), path = "o/bb"))
+        val s = source()
+        watch(s)
+        await("both marks") { s.marks.value.has(1) && s.marks.value.has(2) }
+        val before = reads.get()
+        // The bucket's check writes its list and no ledger row: only the list's own counter moves.
+        lost = setOf("aa")
+        lostTicks.value++
+        await("the mark of the lost copy to go") { !s.marks.value.has(1) }
+        assertTrue(s.marks.value.has(2))
+        assertEquals(1, s.marks.value.notBackedUp)
+        assertTrue("the rows and the list were read again", reads.get() > before)
+        // The next backup uploads it again and the list forgets it.
+        lost = emptySet()
+        lostTicks.value++
+        await("the mark to come back") { s.marks.value.has(1) }
+    }
+
+    @Test
+    fun aLostListThatCannotBeReadIsNoMarkAtAll() {
+        lostFailing = java.io.IOException("x")
+        val s = source()
+        watch(s)
+        await("a destination with nothing known") { s.marks.value.active }
+        Thread.sleep(200)
+        assertFalse("a tick is not shown on rows alone", s.marks.value.has(1))
+        assertEquals(emptyList<MediaItem>(), s.marks.value.notBackedUp(local.value!!))
     }
 
     @Test
