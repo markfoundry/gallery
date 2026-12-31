@@ -246,4 +246,12 @@ class MobileWiringTest {
         val all = SourceScan.appFiles().joinToString("\n") { SourceScan.code(it.second) }
         for (banned in listOf("TelephonyManager", "getDataNetworkType", "NETWORK_TYPE_LTE", "NETWORK_TYPE_NR")) assertFalse("no 4G/5G detection: $banned", banned in all)
     }
+
+    @Test
+    fun everyLookBringsADayFarAheadBackBeforeItReadsWhatIsLeft() {
+        val look = auto.substringAfter("internal fun mobileLookNow(").substringBefore("internal fun armNew(")
+        assertTrue(look.indexOf("MobileRun.settleDay(app, nowMs)") in 0 until look.indexOf("CloudMobileLook(DeviceCloudAutoEnv(app)).look(nowMs)"))
+        val glue = src("backup/MobileRun.kt").substringAfter("fun settleDay(context: Context, nowMs: Long) {").substringBefore("\n    }\n")
+        assertTrue("written only when it changes", glue.contains("if (MobileData.settled(store.flow.value, today) !== store.flow.value) store.update { MobileData.settled(it, today) }"))
+    }
 }

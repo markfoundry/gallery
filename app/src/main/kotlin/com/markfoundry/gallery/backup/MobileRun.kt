@@ -58,6 +58,13 @@ internal object MobileRun {
         return plan.taken.ifEmpty { null }
     }
 
+    /** The day the count is kept on is brought back from a day far ahead ([MobileData.settled]). Written only when it changes. Blocking. */
+    fun settleDay(context: Context, nowMs: Long) {
+        val store = BackupWatch.store(context.applicationContext)
+        val today = MobileData.dayOf(nowMs)
+        if (MobileData.settled(store.flow.value, today) !== store.flow.value) store.update { MobileData.settled(it, today) }
+    }
+
     /** Counts what the run sends against the day it is sent on, unless the phone is on Wi-Fi by then. */
     fun meter(context: Context): MobileMeter {
         val app = context.applicationContext

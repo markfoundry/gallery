@@ -203,4 +203,32 @@ class MobileDataTest {
         meter.close()
         assertEquals("85 and then 90 went over mobile data, not the 90 the run ends on", 175, counted.sum())
     }
+    // ---- a clock that was set far forward and back
+
+    @Test
+    fun aTotalCountedOnADayFarAheadIsBroughtBackToTodayAndNotGivenBack() {
+        // The clock stood a year ahead when 250 were sent.
+        val ahead = MobileData.add(BackupWatchState(), 465, 250)
+        assertEquals("today it is still counted: nothing is given back", 250, MobileData.spent(ahead, 100))
+        val settled = MobileData.settled(ahead, 100)
+        assertEquals(100L, settled.mobileDay)
+        assertEquals(250, MobileData.spent(settled, 100))
+        assertEquals("and tomorrow starts at nothing, not in a year", 0, MobileData.spent(settled, 101))
+        assertEquals("left alone it would hold until the calendar got there", 250, MobileData.spent(ahead, 101))
+        // What is sent today is added to it, on today.
+        val more = MobileData.add(ahead, 100, 5)
+        assertEquals(100L, more.mobileDay)
+        assertEquals(255, MobileData.spent(more, 100))
+        assertEquals(0, MobileData.spent(more, 101))
+    }
+
+    @Test
+    fun oneDayBackOrTheSameDayIsLeftAsItWas() {
+        val s = MobileData.add(BackupWatchState(), 100, 90)
+        assertTrue("a clock put right around midnight is still that day", MobileData.settled(s, 99) === s)
+        assertTrue(MobileData.settled(s, 100) === s)
+        assertTrue(MobileData.settled(s, 101) === s)
+        assertTrue("no day at all changes nothing", MobileData.settled(s, 0) === s)
+        assertEquals(98L, MobileData.settled(s, 98).mobileDay)
+    }
 }

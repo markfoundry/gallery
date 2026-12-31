@@ -43,11 +43,19 @@ internal object MobileData {
     /** What was sent over mobile data on [today]. A day before the one remembered (the clock was set back) is still that day: nothing is given back. */
     fun spent(state: BackupWatchState, today: Long): Long = if (today > state.mobileDay) 0 else state.mobileBytes.coerceAtLeast(0)
 
-    /** [state] after [sent] more bytes went over mobile data on [today]: the largest day seen is the one kept. */
-    fun add(state: BackupWatchState, today: Long, sent: Long): BackupWatchState = when {
-        sent <= 0 -> state
-        today > state.mobileDay -> state.copy(mobileDay = today, mobileBytes = sent)
-        else -> state.copy(mobileBytes = state.mobileBytes.coerceAtLeast(0) + sent)
+    /**
+     * [state] with the day it counts on brought back to [today] when the clock stands more than a day before it (it was set far forward,
+     * something was sent, and it was set back). What was counted stays counted, for today, so nothing is given back; and the next day
+     * starts at nothing as every day does. Left as it was, a total counted on a day far ahead held until the calendar got there. One day
+     * back is not touched: that is a clock put right around midnight, and it is still that day ([spent]). The same object when nothing changes.
+     */
+    fun settled(state: BackupWatchState, today: Long): BackupWatchState = if (today > 0 && today < state.mobileDay - 1) state.copy(mobileDay = today) else state
+
+    /** [state] after [sent] more bytes went over mobile data on [today]: the largest day seen is the one kept, unless it lies far ahead ([settled]). */
+    fun add(state: BackupWatchState, today: Long, sent: Long): BackupWatchState {
+        if (sent <= 0) return state
+        val now = settled(state, today)
+        return if (today > now.mobileDay) now.copy(mobileDay = today, mobileBytes = sent) else now.copy(mobileBytes = now.mobileBytes.coerceAtLeast(0) + sent)
     }
 
     /** What is left of [limit] on [today]. */
