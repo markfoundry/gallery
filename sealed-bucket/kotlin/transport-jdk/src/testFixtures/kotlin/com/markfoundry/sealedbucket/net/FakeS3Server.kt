@@ -46,7 +46,8 @@ class FakeS3Server(
         override fun toString() = "$method $path${if (query.isEmpty()) "" else "?$query"}"
     }
 
-    class Stored(val bytes: ByteArray, val meta: Map<String, String>)
+    /** [etag]: the tag a multipart upload was completed with when it is not the MD5 of [bytes] ([multipartEtagsOfParts]); null: the MD5. */
+    class Stored(val bytes: ByteArray, val meta: Map<String, String>, val etag: String? = null)
 
     class Upload(val key: String, val initiatedMs: Long, val meta: Map<String, String>) {
         val parts = java.util.TreeMap<Int, ByteArray>()
@@ -96,6 +97,9 @@ class FakeS3Server(
 
     /** When set, a HEAD or a GET of an object answers no `ETag` (a provider that gives none on reads). */
     @Volatile var readsWithoutEtag = false
+
+    /** When set, a completed multipart upload has S3's own tag: the MD5 of its parts' MD5s, a dash and their count (not the MD5 of the whole). */
+    @Volatile var multipartEtagsOfParts = false
 
     /** A listing that never ends: every page answers as the first one, with the same continuation token. */
     @Volatile var listGoesRound = false
@@ -526,7 +530,7 @@ class FakeS3Server(
                 val range = if (ignoresRange) null else r.headers["range"]?.let { Regex("""bytes=(\d+)-(\d*)""").matchEntire(it) }
                 val meta = o.meta.map { it.key to it.value }
                 // A real provider answers a ranged GET with the object's own ETag too.
-                val tag = if (readsWithoutEtag) emptyList() else listOf("ETag" to etag(o.bytes))
+                val tag = if (readsWithoutEtag) emptyList() else listOf("ETag" to (o.etag ?: etag(o.bytes)))
                 if (range == null) {
                     val headers = tag + listOf("Accept-Ranges" to "bytes") + meta
                     return if (r.method == "HEAD") Reply(200, headers, ByteArray(0), o.bytes.size) else Reply(200, headers, o.bytes)
@@ -552,9 +556,11 @@ class FakeS3Server(
             out.write(bytes)
         }
         if (listed.size < 2) return error(400, "InvalidRequest", "a multipart upload has at least two parts (Backblaze)")
-        objects[key] = Stored(out.toByteArray(), u.meta)
+        val md5 = MessageDigest.getInstance("MD5")
+        val ofParts = if (!multipartEtagsOfParts) null else "\"" + hex(md5.digest(listed.flatMap { md5.digest(u.parts.getValue(it.first)).toList() }.toByteArray())) + "-" + listed.size + "\""
+        objects[key] = Stored(out.toByteArray(), u.meta, ofParts)
         uploads.remove(uploadId)
-        return Reply(200, listOf("Content-Type" to "application/xml"), "<?xml version=\"1.0\"?><CompleteMultipartUploadResult><Key>${escape(key)}</Key><ETag>${etag(out.toByteArray())}</ETag></CompleteMultipartUploadResult>".toByteArray())
+        return Reply(200, listOf("Content-Type" to "application/xml"), "<?xml version=\"1.0\"?><CompleteMultipartUploadResult><Key>${escape(key)}</Key><ETag>${ofParts ?: etag(out.toByteArray())}</ETag></CompleteMultipartUploadResult>".toByteArray())
     }
 
     override fun close() {

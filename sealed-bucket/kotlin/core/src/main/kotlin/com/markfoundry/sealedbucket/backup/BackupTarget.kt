@@ -73,6 +73,14 @@ interface BackupTarget {
     fun delete(dir: List<String>, name: String): Boolean
 }
 
+/**
+ * What one upload stored, for the ledger row ([KeyedTarget.storedAs]): [sha256], the SHA-256 (lower-case hex) of the plain bytes as they
+ * went into the seal (hashed from the stream that was sealed, never from a second read of the file), and [tag], the destination's tag of
+ * the stored object, made only when that tag is the checksum of the very bytes sent (a bucket: its `ETag` after the write, equal to the
+ * MD5 form of the sealed bytes). A destination whose tag is of another form makes none.
+ */
+data class StoredCopy(val sha256: String, val tag: String)
+
 /** A file being written. [commit] gives it its real name; until then it is a partial file nobody mistakes for a photo. */
 interface TargetFile {
     val output: OutputStream
@@ -119,6 +127,12 @@ interface KeyedTarget : BackupTarget {
 
     /** What the ledger keeps as the place of [source] (never shown). */
     fun pathFor(source: BackupSource): String
+
+    /**
+     * What this run's own upload of [source] stored, asked once after its [TargetFile.commit] for the ledger row: null when this run did
+     * not upload it (found there, a duplicate) or when the destination did not vouch for the bytes ([StoredCopy]). Given once, then forgotten.
+     */
+    fun storedAs(source: BackupSource): StoredCopy? = null
 
     /**
      * Asked at the start of a run, before the plan is made, with the number of rows the ledger holds for this destination: the target

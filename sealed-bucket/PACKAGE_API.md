@@ -11,7 +11,7 @@ designed from facts. It is not that design.
   override is listed where it is the package's). A constructor row is one a host can call; a property row of a class with a
   constructor list is one of its `val`/`var` parameters, and a property row shows its type only. A string in a signature reads `"..."`.
 
-1320 declarations a host may call (1293 in `kotlin/core`, 27 in `kotlin/transport-jdk`); 412 held back.
+1327 declarations a host may call (1300 in `kotlin/core`, 27 in `kotlin/transport-jdk`); 412 held back.
 
 ## What a host may call
 
@@ -136,6 +136,10 @@ designed from facts. It is not that design.
 | `kotlin/core/com/markfoundry/sealedbucket/backup/BackupTarget.kt` | `BackupTarget.open` | fun | `fun open(dir: List<String>, entry: TargetEntry): InputStream?` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/BackupTarget.kt` | `BackupTarget.startFile` | fun | `fun startFile(dir: List<String>, tempName: String): TargetFile` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/BackupTarget.kt` | `BackupTarget.delete` | fun | `fun delete(dir: List<String>, name: String): Boolean` |
+| `kotlin/core/com/markfoundry/sealedbucket/backup/BackupTarget.kt` | `StoredCopy` | data class | `class StoredCopy(...)` |
+| `kotlin/core/com/markfoundry/sealedbucket/backup/BackupTarget.kt` | `StoredCopy()` | constructor | `StoredCopy(val sha256: String, val tag: String)` |
+| `kotlin/core/com/markfoundry/sealedbucket/backup/BackupTarget.kt` | `StoredCopy.sha256` | val | `String` |
+| `kotlin/core/com/markfoundry/sealedbucket/backup/BackupTarget.kt` | `StoredCopy.tag` | val | `String` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/BackupTarget.kt` | `TargetFile` | interface | `interface TargetFile` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/BackupTarget.kt` | `TargetFile.output` | val | `OutputStream` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/BackupTarget.kt` | `TargetFile.finish` | fun | `fun finish(): Long` |
@@ -148,6 +152,7 @@ designed from facts. It is not that design.
 | `kotlin/core/com/markfoundry/sealedbucket/backup/BackupTarget.kt` | `KeyedTarget.startFile` | fun | `fun startFile(source: BackupSource): TargetFile` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/BackupTarget.kt` | `KeyedTarget.alreadyHas` | fun | `fun alreadyHas(source: BackupSource): Boolean` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/BackupTarget.kt` | `KeyedTarget.pathFor` | fun | `fun pathFor(source: BackupSource): String` |
+| `kotlin/core/com/markfoundry/sealedbucket/backup/BackupTarget.kt` | `KeyedTarget.storedAs` | fun | `fun storedAs(source: BackupSource): StoredCopy?` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/BackupTarget.kt` | `KeyedTarget.prepare` | fun | `fun prepare(ledgerRows: Int)` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/BackupTarget.kt` | `KeyedTarget.needsReplan` | fun | `fun needsReplan(): Boolean` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/BackupTarget.kt` | `KeyedTarget.isThere` | fun | `fun isThere(record: BackupRecord): Boolean` |
@@ -1121,12 +1126,14 @@ designed from facts. It is not that design.
 | `kotlin/core/com/markfoundry/sealedbucket/domain/BackupLayout.kt` | `BackupLayout.isTemp` | fun | `fun isTemp(name: String): Boolean` |
 | `kotlin/core/com/markfoundry/sealedbucket/domain/BackupLayout.kt` | `BackupLayout.path` | fun | `fun path(folders: List<String>, name: String): String` |
 | `kotlin/core/com/markfoundry/sealedbucket/domain/BackupPlan.kt` | `BackupRecord` | data class | `class BackupRecord(...)` |
-| `kotlin/core/com/markfoundry/sealedbucket/domain/BackupPlan.kt` | `BackupRecord()` | constructor | `BackupRecord(val key: String, val sizeBytes: Long, val modifiedMs: Long, val destPath: String, val atMs: Long)` |
+| `kotlin/core/com/markfoundry/sealedbucket/domain/BackupPlan.kt` | `BackupRecord()` | constructor | `BackupRecord(val key: String, val sizeBytes: Long, val modifiedMs: Long, val destPath: String, val atMs: Long, val sha256: String? = null, val copyTag: Strin...` |
 | `kotlin/core/com/markfoundry/sealedbucket/domain/BackupPlan.kt` | `BackupRecord.key` | val | `String` |
 | `kotlin/core/com/markfoundry/sealedbucket/domain/BackupPlan.kt` | `BackupRecord.sizeBytes` | val | `Long` |
 | `kotlin/core/com/markfoundry/sealedbucket/domain/BackupPlan.kt` | `BackupRecord.modifiedMs` | val | `Long` |
 | `kotlin/core/com/markfoundry/sealedbucket/domain/BackupPlan.kt` | `BackupRecord.destPath` | val | `String` |
 | `kotlin/core/com/markfoundry/sealedbucket/domain/BackupPlan.kt` | `BackupRecord.atMs` | val | `Long` |
+| `kotlin/core/com/markfoundry/sealedbucket/domain/BackupPlan.kt` | `BackupRecord.sha256` | val | `String?` |
+| `kotlin/core/com/markfoundry/sealedbucket/domain/BackupPlan.kt` | `BackupRecord.copyTag` | val | `String?` |
 | `kotlin/core/com/markfoundry/sealedbucket/domain/BackupPlan.kt` | `BackupSkip` | data class | `class BackupSkip(...)` |
 | `kotlin/core/com/markfoundry/sealedbucket/domain/BackupPlan.kt` | `BackupSkip()` | constructor | `BackupSkip(val key: String, val sizeBytes: Long, val modifiedMs: Long, val reason: String, val atMs: Long)` |
 | `kotlin/core/com/markfoundry/sealedbucket/domain/BackupPlan.kt` | `BackupSkip.key` | val | `String` |
