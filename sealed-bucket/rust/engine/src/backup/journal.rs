@@ -13,7 +13,7 @@ use crate::bucket::client::S3Client;
 use crate::backup::state::CloudState;
 use crate::entry::{self, CloudEntry};
 use crate::error::CloudError;
-use crate::index_view::{self, Deleted, IndexView, Tombstone};
+use crate::index_view::{self, Deleted, IndexView, SegmentAt, Tombstone};
 use crate::ports::{PortError, Rng, Store};
 use aes_gcm::aead::AeadInOut;
 use aes_gcm::{Aes256Gcm, KeyInit};
@@ -344,6 +344,11 @@ impl CloudIndex {
         read_index(&self.client, &self.keys.master)
     }
 
+    /// The same read with its view and the segments' times ([`read_index_at`]).
+    pub fn read_at(&self) -> Result<(IndexRead, IndexView, Vec<SegmentAt>), CloudError> {
+        read_index_at(&self.client, &self.keys.master)
+    }
+
     /// The ids a reader of the bucket already found: `ensure_indexed` need not read the segments again.
     pub fn seed(&self, ids: impl IntoIterator<Item = String>) -> Result<(), PortError> {
         let mut g = self.lock()?;
@@ -418,8 +423,23 @@ impl CloudIndex {
 /// the live ids, the ids a tombstone decides, and what is wrong. No line is skipped without being counted. A segment
 /// another one replaces is not read for its lines, and its number is not a gap.
 pub fn read_index(client: &S3Client, master: &[u8; 32]) -> Result<IndexRead, CloudError> {
+    let (mut read, view, _) = look(client, master)?;
+    (read.entries, read.deleted) = (view.live, view.deleted);
+    Ok(read)
+}
+
+/// The same read with what a removal and the purge decide from (Kotlin `IndexRead.view` and `segmentsAt`): the view itself,
+/// and each segment that opened with the provider's last-modified time of its object, in the order the bucket lists them.
+pub fn read_index_at(client: &S3Client, master: &[u8; 32]) -> Result<(IndexRead, IndexView, Vec<SegmentAt>), CloudError> {
+    let (mut read, view, at) = look(client, master)?;
+    (read.entries, read.deleted) = (view.live.clone(), view.deleted.clone());
+    Ok((read, view, at))
+}
+
+/// One read of `x/`: the counts (its `entries` and `deleted` still empty), the view, and the segments with their times.
+fn look(client: &S3Client, master: &[u8; 32]) -> Result<(IndexRead, IndexView, Vec<SegmentAt>), CloudError> {
     let listed = client.list("x/")?;
-    let (mut segments, mut unreadable, mut strays, mut fetched) = (Vec::new(), 0, 0, 0u64);
+    let (mut segments, mut at, mut unreadable, mut strays, mut fetched) = (Vec::new(), Vec::new(), 0, 0, 0u64);
     for o in &listed {
         // A name that is not a segment's is counted and never fetched (it may be as big as anyone made it).
         let Some(id) = segment_id_hex(o.key.strip_prefix("x/").unwrap_or(&o.key)) else {
@@ -436,7 +456,10 @@ pub fn read_index(client: &S3Client, master: &[u8; 32]) -> Result<IndexRead, Clo
         };
         fetched += bytes.len() as u64;
         match gcb_core::container::open_small(&master[..], KIND_INDEX, &id, &bytes).ok().and_then(|p| index_view::parse_segment(&p)) {
-            Some(seg) => segments.push(Some(seg)),
+            Some(seg) => {
+                at.push(SegmentAt::of(&seg, o.modified_ms));
+                segments.push(Some(seg));
+            }
             None => unreadable += 1,
         }
     }
@@ -448,8 +471,8 @@ pub fn read_index(client: &S3Client, master: &[u8; 32]) -> Result<IndexRead, Clo
     // The segments that did not open are part of the view (as nothing read): an id a tombstone decides is not an entry.
     segments.resize(segments.len() + unreadable, None);
     let view = IndexView::of(&segments);
-    Ok(IndexRead {
-        entries: view.live,
+    let read = IndexRead {
+        entries: Vec::new(),
         segments: listed.len(),
         unreadable,
         gaps,
@@ -457,13 +480,14 @@ pub fn read_index(client: &S3Client, master: &[u8; 32]) -> Result<IndexRead, Clo
         duplicate_seqs: seqs.len() - distinct.len(),
         strays,
         bad_lines: view.bad_lines,
-        deleted: view.deleted,
+        deleted: Vec::new(),
         newer: view.newer,
         damaged_tombstones: view.damaged_tombstones,
         raises_marker: view.raises_marker,
         names: listed.iter().map(|o| o.key.strip_prefix("x/").unwrap_or(&o.key)).filter(|n| segment_id_hex(n).is_some()).map(str::to_owned).collect(),
         bytes: fetched,
-    })
+    };
+    Ok((read, view, at))
 }
 
 #[cfg(test)]

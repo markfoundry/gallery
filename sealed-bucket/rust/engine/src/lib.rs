@@ -24,6 +24,8 @@ pub mod library;
 pub mod restore;
 /// S5: share links.
 pub mod share;
+/// Stage 5: the purge, the one part that takes an object out of a bucket.
+pub mod purge;
 
 /// The in-memory bucket and host ports the tests share.
 #[cfg(any(test, feature = "testkit"))]

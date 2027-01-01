@@ -59,6 +59,23 @@ pub struct Segment2 {
     pub raises_marker: bool,
 }
 
+/// A segment of the index as a purge needs it (Kotlin `SegmentAt`): its number, what it replaces, the tombstones it holds,
+/// and when the provider says its object was written. `modified_ms` is `i64::MIN` when the listing gave no time that can
+/// be read: every object then counts as written as late as it, and a purge keeps the ids it names.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SegmentAt {
+    pub seq: u32,
+    pub replaces: Vec<u32>,
+    pub tombstones: Vec<Tombstone>,
+    pub modified_ms: i64,
+}
+
+impl SegmentAt {
+    pub fn of(segment: &Segment2, modified_ms: Option<i64>) -> SegmentAt {
+        SegmentAt { seq: segment.seq, replaces: segment.replaces.clone(), tombstones: segment.tombstones.clone(), modified_ms: modified_ms.unwrap_or(i64::MIN) }
+    }
+}
+
 /// A segment's plaintext by the format 2 rules, or `None` when it is unreadable (as `entry::parse_segment` says).
 pub fn parse_segment(plain: &[u8]) -> Option<Segment2> {
     let s = gcb_core::index::parse_segment2(plain).ok()?;

@@ -148,7 +148,7 @@ const BUCKET_MOD: &str = "engine/src/bucket/mod.rs";
 /// The purge's file (the twin of Kotlin `Purge.kt`) and the file of the writer of deletions (the twin of `Removals.kt`), each
 /// by its exact path. Neither is ported, so no file is named: row 9 names the purge's here and row 10 the writer's, one file
 /// each. A path is matched whole: no `purge_x.rs`, no `purgeable.rs`, no folder.
-const PURGE: &[&str] = &[];
+const PURGE: &[&str] = &["engine/src/purge/run.rs"];
 const REMOVALS: &[&str] = &[];
 
 enum Form {
