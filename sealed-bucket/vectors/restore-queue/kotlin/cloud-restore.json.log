@@ -1,0 +1,10 @@
+{"g":"879b3ce34e4c653a","jv":1}
+{"item":{"s":100,"step":"WRITING","id":"7591168325ee4e53348662e67ddfe78704595cdbee277397afd26ff6fa8a9554","done":0,"uri":"content://media/external_primary/images/media/1000"},"i":0,"n":1}
+{"item":{"s":100,"step":"WRITING","id":"7591168325ee4e53348662e67ddfe78704595cdbee277397afd26ff6fa8a9554","done":100,"uri":"content://media/external_primary/images/media/1000"},"i":0,"n":2}
+{"item":{"s":100,"shown":[1000,100,1700000000000],"step":"PUBLISHED","id":"7591168325ee4e53348662e67ddfe78704595cdbee277397afd26ff6fa8a9554","done":100,"uri":"content://media/external_primary/images/media/1000"},"i":0,"n":3}
+{"item":{"s":100,"shown":[1000,100,1700000000000],"step":"RESTORED","id":"7591168325ee4e53348662e67ddfe78704595cdbee277397afd26ff6fa8a9554","done":100,"uri":"content://media/external_primary/images/media/1000"},"i":0,"n":4}
+{"item":{"s":100,"shown":[1000,100,1700000000000],"dl":true,"step":"RESTORED","id":"7591168325ee4e53348662e67ddfe78704595cdbee277397afd26ff6fa8a9554","done":100,"uri":"content://media/external_primary/images/media/1000"},"i":0,"n":5}
+{"item":{"s":200,"step":"HERE","id":"48d2552fe79c09b22b2eb20994b2d79da7d8b680809ccb6b93198f8c7f691c54","done":0},"i":1,"n":6}
+{"item":{"s":300,"step":"IN_TRASH","id":"5dc4a657b13062e22bfe71512d4bd7b8841dca9c7e844ac249dfc35d4618f30d","done":0},"i":2,"n":7}
+{"item":{"s":400,"why":"DELETED_FROM_BACKUP","step":"FAILED","id":"de379567c57c6cd01061449e66b592cfa7f40d9182cda28d845a4102d942f285","done":0},"i":3,"n":8}
+{"item":{"s":500,"step":"WRITING","id":"8ef3c17ee3bfd8ec029128aea10465546972a6e4d22c53c5b89a80c856f8c39a","done":250,"uri":"content://media/external_primary/images/media/1004"},"i":4,"n":9}

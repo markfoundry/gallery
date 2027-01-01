@@ -6,7 +6,8 @@ mod common;
 
 use common::s5::{id_of, plain, Env};
 use gcb_engine::entry::CloudEntry;
-use gcb_engine::error::{CloudWhy, RestoreRefusal, RestoreStatus, RestoreWhy};
+use gcb_engine::error::{CloudWhy, RestoreRefusal, RestoreStatus};
+use gcb_engine::restore::queue::RestoreWhy;
 use gcb_engine::library::visit::LibraryHost;
 use gcb_engine::ports::{Link, LinkSource, PhoneSide};
 use gcb_engine::repository::Repository;
@@ -321,6 +322,52 @@ fn the_workers_run_restores_the_original_a_kotlin_backup_wrote_byte_for_byte() {
     assert_eq!(item.1.len() as u64, size);
     assert_eq!(common::s5::sha(&item.1), common::s4::text(original, "sha256"), "the bytes Kotlin sealed");
     assert_eq!(ledger.rows_of(&session.target_id).len(), 1);
+}
+
+#[test]
+fn an_item_deleted_from_the_backup_is_not_restored_not_read_and_said_in_its_own_words() {
+    let _one = ONE_AT_A_TIME.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let files = vec![(1, plain(3001, 1)), (2, plain(3002, 2))];
+    let (w, ledger, lib) = ready_world(&files);
+    // Another device deleted item 2 after it was queued here: a tombstone later than its entry. Its object is still in
+    // the bucket (held). Item 3 is in no list and no tombstone names it.
+    let gone = kit::orig_id(2);
+    let tombstone = format!("{{\"v\":2,\"k\":\"del\",\"id\":\"{gone}\",\"at\":1000000,\"pa\":{}}}", i64::MAX);
+    lib.put_segment(&kit::name(2), &kit::plain(2, &[], &[], &[&tombstone]));
+    let (session, reader) = w.job.open().expect("a session");
+    let items = vec![(kit::orig_id(1), 3001), (gone.clone(), 3002), (kit::orig_id(3), 10)];
+    w.job.begin_in(&session, &items, false).unwrap().expect("begun");
+    reader.close();
+    let before = lib.bucket.requests().len();
+    let run = w.job.run(Arc::new(StopSwitch::default()), None);
+    let RestoreRun::Ended(end) = run else { panic!("a run: {run:?}") };
+    assert_eq!((end.status, end.restored), (RestoreStatus::Done, 1));
+    let failed: std::collections::HashMap<_, _> = [(RestoreWhy::DeletedFromBackup, 1), (RestoreWhy::Missing, 1)].into();
+    assert_eq!(end.failed, failed, "deleted on purpose is not the same as lost");
+    assert_eq!(w.phone.with(|p| p.publishes.len()), 1);
+    let asked: Vec<String> = lib.bucket.requests()[before..].iter().map(|s| s.key.clone()).filter(|k| *k == format!("o/{gone}")).collect();
+    assert!(asked.is_empty(), "nothing of the deleted item is fetched: {asked:?}");
+    let rows: Vec<String> = ledger.rows_of(&session.target_id).into_iter().map(|r| r.dest_path).collect();
+    assert_eq!(rows, vec![format!("o/{}", kit::orig_id(1))]);
+    // The steps of the run were lines in the queue's log, folded into the file when it ended.
+    assert!(w.rig.keep.get("cloud-restore.json.log").is_none());
+    assert_eq!(w.job.state().unwrap().failed, failed);
+}
+
+#[test]
+fn a_settled_removal_ends_the_queued_items_of_its_ids_with_no_key_and_no_run() {
+    let w = world();
+    let env = Env::new();
+    let s = session(OURS, &env);
+    assert_eq!(w.job.end_deleted(&[id(1)].into()), Ok(None), "no queue, nothing to end");
+    w.job.begin_in(&s, &[(id(1), 10), (id(2), 10), (id(3), 10)], true).unwrap().expect("begun");
+    let state = w.job.end_deleted(&[id(1), id(3), id(9)].into()).unwrap().expect("a queue");
+    assert_eq!(state.status, RestoreStatus::Going, "the rest goes on");
+    assert_eq!(state.failed, [(RestoreWhy::DeletedFromBackup, 2)].into());
+    assert_eq!(state.failed_ids, vec![id(1), id(3)]);
+    assert_eq!(stamp_on_file(&w), OURS, "the keyless change keeps the file's stamp");
+    assert_eq!(w.job.state(), Some(state.clone()));
+    assert_eq!(w.job.end_deleted(&[id(1)].into()), Ok(Some(state)), "asked again, nothing changes");
 }
 
 #[test]

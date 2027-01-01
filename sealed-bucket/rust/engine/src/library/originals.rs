@@ -80,6 +80,11 @@ fn guarded(reader: &Arc<CloudReader>, fetch_of: &Option<FetchOf>, reads: Arc<dyn
 }
 
 impl CloudOriginals {
+    /// The saved copy of `id` goes (the item was deleted from the backup and its hold is over).
+    pub fn forget(&self, id: &str) {
+        crate::setup::caches::forget_copies(&*self.cache, &self.reader.stamp, [id]);
+    }
+
     pub fn new(reader: Arc<CloudReader>, cache: Arc<dyn Store>, size_of: SizeOf, rng: Arc<dyn Rng>) -> CloudOriginals {
         CloudOriginals { reader, cache, size_of, rng, in_memory_max: IN_MEMORY_MAX, fetch_of: None, handles: AtomicU64::new(0) }
     }

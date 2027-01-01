@@ -222,3 +222,37 @@ fn the_saved_copies_a_kotlin_build_kept_are_counted_swept_and_cleared_under_the_
     assert!(rig.keep.names().is_empty());
     assert!(MemStore::new().free_bytes() > 0 && caches.free() > 0, "the cache's free space");
 }
+
+#[test]
+fn the_saved_thumbnail_and_copy_of_a_gone_id_go_and_no_other_file_does() {
+    let rig = Rig::new(&MemBucket::new("h.test", "b"));
+    let caches = LibraryCaches::new(rig.host.clone());
+    let now = rig.clock.now_ms();
+    let stamp = "a".repeat(32);
+    let (gone, stays) = ("1".repeat(64), "2".repeat(64));
+    let thumbs = format!("{}/{stamp}", files::THUMBS);
+    let media = format!("{}/{stamp}", files::MEDIA);
+    for id in [&gone, &stays] {
+        rig.cache.replace(format!("{thumbs}/{id}"), vec![0; 8]).unwrap();
+        rig.cache.replace(format!("{media}/{id}"), vec![1]).unwrap();
+        rig.cache.replace(format!("{media}/{id}.map"), vec![1]).unwrap();
+    }
+    rig.cache.replace(format!("{thumbs}/recent"), Vec::new()).unwrap();
+    rig.cache.replace(format!("{media}/index"), index(&[(&gone, 0, now, 100), (&stays, 0, now, 50)])).unwrap();
+    // Another key's or place's copies are not this call's.
+    rig.cache.replace(format!("{}/{}/{gone}", files::THUMBS, "b".repeat(32)), vec![0; 8]).unwrap();
+    let before = rig.cache.names().len();
+    // A name that is not an id is never joined to the folder.
+    caches.forget_ids(&stamp, &set(&[&gone, &format!("../{stays}"), "recent", "index"]));
+    let left = rig.cache.names();
+    assert_eq!(left.len(), before - 3, "{left:?}");
+    for name in [format!("{thumbs}/{gone}"), format!("{media}/{gone}"), format!("{media}/{gone}.map")] {
+        assert!(rig.cache.get(&name).is_none(), "{name}");
+    }
+    assert_eq!(rig.cache.get(&format!("{media}/index")).unwrap(), index(&[(&stays, 0, now, 50)]), "the index names what is kept");
+    assert_eq!(caches.saved_of(&stamp, policy::DEFAULT_CAP), SavedCopies { count: 1, bytes: 50 });
+    // Asked again, and of an id nothing is kept of: nothing changes.
+    caches.forget_ids(&stamp, &set(&[&gone, &"3".repeat(64)]));
+    assert_eq!(rig.cache.names().len(), before - 3);
+    assert!(rig.cache.get(&format!("{}/{}/{gone}", files::THUMBS, "b".repeat(32))).is_some(), "another key's or place's thumbnail is not this call's");
+}

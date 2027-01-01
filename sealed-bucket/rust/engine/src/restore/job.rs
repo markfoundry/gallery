@@ -8,7 +8,7 @@
 
 use crate::cancel::Cancel;
 use crate::entry::CloudEntry;
-use crate::error::{CloudWhy, RestoreRefusal, RestoreStatus, RestoreWhy};
+use crate::error::{CloudWhy, RestoreRefusal, RestoreStatus};
 use crate::library::rows::LibraryRows;
 use crate::library::visit::LibraryHost;
 use crate::ports::{BackupSource, Ledger, Log, PhoneSide, PortError, Store};
@@ -19,8 +19,8 @@ use crate::library::rows::{LibraryRestoreList, Marks};
 use crate::library::segments::SegmentCache;
 use crate::restore::bucket::session_of;
 use crate::restore::engine::{process_running, BucketReader, LedgerOf, RestoreEngine, RestoreList, RestoreStop, RestoreStops, RestoreWatch, Running, RESERVE_BYTES};
-use crate::restore::queue::{QueueError, RestoreQueueFile};
-use std::collections::HashMap;
+use crate::restore::queue::{QueueError, RestoreQueueFile, RestoreWhy};
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 /// Counts only, never a name (Kotlin `RestoreState`).
@@ -182,11 +182,11 @@ pub struct RestoreJob {
 
 impl RestoreJob {
     fn keyless(&self) -> RestoreQueueFile {
-        RestoreQueueFile::new(self.repo.host.keep.clone(), None)
+        RestoreQueueFile::new(self.repo.host.keep.clone(), None).stepping(self.repo.host.rng.clone())
     }
 
     fn of(&self, session: &RestoreSession) -> RestoreQueueFile {
-        RestoreQueueFile::new(self.repo.host.keep.clone(), Some(session.stamp.clone()))
+        RestoreQueueFile::new(self.repo.host.keep.clone(), Some(session.stamp.clone())).stepping(self.repo.host.rng.clone())
     }
 
     /// The queue as saved, whatever its stamp; `None`: none.
@@ -212,6 +212,13 @@ impl RestoreJob {
     /// A run that did not go on: a queue still going waits for Continue with `status`.
     pub fn pause(&self, status: RestoreStatus, refused: Option<CloudWhy>) -> Result<Option<RestoreState>, QueueError> {
         Ok(self.keyless().pause(status, refused)?.map(|q| q.state()))
+    }
+
+    /// A removal settled (`ids` were deleted from the backup): the items of them that are not on the phone yet end as
+    /// deleted and are never fetched. A restore finds the same out by itself from a list read whole; this does not wait for
+    /// one. Call with no run going.
+    pub fn end_deleted(&self, ids: &HashSet<String>) -> Result<Option<RestoreState>, QueueError> {
+        Ok(self.keyless().end_deleted(ids)?.map(|q| q.state()))
     }
 
     /// Forgets the queue: every hidden row it names first (the phone deletes only a hidden row of this app), then the file.

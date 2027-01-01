@@ -7,3 +7,4 @@ pub mod engine;
 pub mod job;
 pub mod local_match;
 pub mod queue;
+pub mod queue_log;

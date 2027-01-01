@@ -31,6 +31,9 @@ struct Seen {
     panics: std::sync::atomic::AtomicBool,
     /// How long opening a session takes (it reads saved files and unwraps the keys).
     open_ms: std::sync::atomic::AtomicU64,
+    /// The ids whose saved thumbnail and whose saved copy the visit dropped.
+    thumbs_forgotten: Mutex<Vec<String>>,
+    copies_forgotten: Mutex<Vec<String>>,
 }
 
 struct Parts {
@@ -65,12 +68,17 @@ impl ThumbSource for Thumbs {
         self.seen.asked.lock().unwrap().push(id.to_owned());
         self.copies.get(id).cloned()
     }
+
+    fn forget(&self, id: &str) {
+        self.seen.thumbs_forgotten.lock().unwrap().push(id.to_owned());
+    }
 }
 
 struct Originals {
     reader: Arc<CloudReader>,
     size_of: SizeOf,
     copies: HashMap<String, String>,
+    seen: Arc<Seen>,
 }
 
 impl OriginalOpener for Originals {
@@ -87,6 +95,10 @@ impl OriginalOpener for Originals {
 
     fn on_phone(&self, id: &str) -> Option<String> {
         self.copies.get(id).cloned()
+    }
+
+    fn forget(&self, id: &str) {
+        self.seen.copies_forgotten.lock().unwrap().push(id.to_owned());
     }
 }
 
@@ -124,7 +136,7 @@ impl LibraryParts for Parts {
     }
 
     fn originals(&self, reader: &Arc<CloudReader>, size_of: SizeOf) -> Arc<dyn OriginalOpener> {
-        Arc::new(Originals { reader: reader.clone(), size_of, copies: self.copies.clone() })
+        Arc::new(Originals { reader: reader.clone(), size_of, copies: self.copies.clone(), seen: self.seen.clone() })
     }
 
     fn phone_marks(&self, _reader: &Arc<CloudReader>) -> Option<Arc<dyn PhoneMarks>> {
@@ -604,4 +616,39 @@ fn the_state_is_read_at_once_while_a_session_opens() {
     parts.seen.open_ms.store(0, Ordering::SeqCst);
     ready(settled(&library));
     assert_eq!(1, parts.seen.readers.lock().unwrap().len(), "one session");
+}
+
+#[test]
+fn the_saved_thumbnail_and_copy_of_a_deleted_item_go_once_its_hold_is_over_and_stay_while_it_is_held() {
+    let t = T::new();
+    t.fill(1);
+    let parts = t.plain_parts();
+    let first = t.visit(&parts);
+    first.refresh(false);
+    ready(settled(&first));
+    assert!(parts.seen.thumbs_forgotten.lock().unwrap().is_empty(), "nothing is deleted: nothing goes");
+    first.end();
+    // Item 1 is deleted and its purge time has come; item 2 is deleted and held; item 3 is live.
+    let now = gcb_engine::ports::Clock::now_ms(&*t.clock);
+    let del = |n: u32, at: i64, pa: i64| format!("{{\"v\":2,\"k\":\"del\",\"id\":\"{}\",\"at\":{at},\"pa\":{pa}}}", id(n));
+    let (due, held) = (del(1, 1000, now), del(2, 1000, i64::MAX));
+    t.rig.put_segment(&name(2), &plain(2, &[], &[], &[&due, &held]));
+    let next = t.visit(&parts);
+    next.refresh(false);
+    let (rows, _, _) = ready(settled(&next));
+    assert_eq!((0..rows.size()).map(|i| rows.id(i)).collect::<Vec<_>>(), vec![id(3)], "neither deleted item is a tile");
+    assert_eq!(*parts.seen.thumbs_forgotten.lock().unwrap(), vec![id(1)], "due: gone from this phone; held: kept for the list of deleted items; live: kept");
+    assert_eq!(*parts.seen.copies_forgotten.lock().unwrap(), vec![id(1)]);
+    // The hold of item 2 is cut short by a later line (erase now): the next read of the list drops it too.
+    let held_out = del(2, 2000, now);
+    t.rig.put_segment(&name(3), &plain(3, &[], &[], &[&held_out]));
+    t.clock.advance(RECHECK_MS + 1);
+    next.refresh(false);
+    ready(settled(&next));
+    let mut gone = parts.seen.thumbs_forgotten.lock().unwrap().clone();
+    gone.sort();
+    gone.dedup();
+    let mut both = vec![id(1), id(2)];
+    both.sort();
+    assert_eq!(gone, both);
 }

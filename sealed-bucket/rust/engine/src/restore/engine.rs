@@ -10,11 +10,11 @@
 
 use crate::backup::engine::BackupRunning;
 use crate::entry::CloudEntry;
-use crate::error::{CloudWhy, OpenWhy, RestoreStatus, RestoreWhy};
+use crate::error::{CloudWhy, OpenWhy, RestoreStatus};
 use crate::ports::{BackupRecord, BackupSource, Ledger, Log, PhoneSide, PortError, PublishedRow, RowState};
 use crate::restore::job::RestoreState;
 use crate::restore::local_match::{Found, IdOf, LocalMatch};
-use crate::restore::queue::{status_name, QueueData, QueueError, QueuedItem, RestoreQueueFile, Shown, Step};
+use crate::restore::queue::{status_name, QueueData, QueueError, QueuedItem, RestoreQueueFile, RestoreWhy, Shown, Step};
 use gcb_core::hash::ContentHasher;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, PoisonError};
@@ -100,6 +100,12 @@ pub enum ListError {
 pub trait RestoreList: Send + Sync {
     /// The entry of `id`, or `None` only when the complete list does not name it.
     fn entry(&self, id: &str) -> Result<Option<CloudEntry>, ListError>;
+
+    /// Asked only after `entry` answered `None`: the complete list does not name `id` because it was deleted from the
+    /// backup on purpose (a tombstone decides it, spec/CLOUD_DELETE.md section 9), not because it is lost.
+    fn deleted(&self, _id: &str) -> bool {
+        false
+    }
 }
 
 /// The ledger of the destination the restore reads from (design 3.6).
@@ -400,7 +406,11 @@ impl Pass<'_> {
         // The list no longer names it: a hidden row of it goes, nothing is shown.
         let entry = match self.e.list.entry(&q.id).map_err(Flow::List)? {
             Some(e) if e.size == q.size => e,
-            _ => return self.fail(index, q.uri, RestoreWhy::Missing),
+            // Deleted on purpose is said in its own words; nothing of it is fetched either way.
+            _ => {
+                let why = if self.e.list.deleted(&q.id) { RestoreWhy::DeletedFromBackup } else { RestoreWhy::Missing };
+                return self.fail(index, q.uri, why);
+            }
         };
         match q.step {
             Step::Waiting => self.fresh(index, &entry),

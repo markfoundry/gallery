@@ -8,7 +8,7 @@ use gcb_engine::restore::job::RestoreState;
 use gcb_engine::restore::local_match::IdOf;
 use gcb_engine::restore::queue::{QueueData, RestoreQueueFile};
 use gcb_engine::testkit::s5::{FakeBucket, FakePhone, MemLedger, MemList, StateLog, StopSwitch};
-use gcb_engine::testkit::MemStore;
+use gcb_engine::testkit::{MemStore, SeqRng};
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::Arc;
@@ -76,6 +76,8 @@ pub struct Env {
     pub states: Arc<StateLog>,
     pub clock: Arc<AtomicI64>,
     pub stamp: String,
+    /// The host's random bytes: every queue object of this world names its generations from them.
+    pub rng: Arc<SeqRng>,
     pub plains: HashMap<String, Vec<u8>>,
     pub window: u32,
 }
@@ -93,13 +95,19 @@ impl Env {
             states: Arc::new(StateLog::default()),
             clock: Arc::new(AtomicI64::new(1_850_000_000_000)),
             stamp: "a".repeat(32),
+            rng: Arc::default(),
             plains: HashMap::new(),
             window: 1,
         }
     }
 
     pub fn queue(&self) -> RestoreQueueFile {
-        RestoreQueueFile::new(self.keep.clone(), Some(self.stamp.clone()))
+        self.queue_over(self.keep.clone())
+    }
+
+    /// The queue over `keep` (a test's own store), taking steps as a host's does.
+    pub fn queue_over(&self, keep: Arc<dyn gcb_engine::ports::Store>) -> RestoreQueueFile {
+        RestoreQueueFile::new(keep, Some(self.stamp.clone())).stepping(self.rng.clone())
     }
 
     pub fn engine(&self) -> RestoreEngine {

@@ -209,6 +209,8 @@ fn forget_local_takes_what_the_device_keeps_for_the_destination_and_leaves_the_k
         item.uri = Some(format!("content://media/{}", i + 1));
     }
     q.save(&data).unwrap();
+    // The steps of a going restore, beside its queue and removed with it.
+    rig.keep.replace("cloud-restore.json.log".to_owned(), vec![7; 3]).unwrap();
     let phone = Arc::new(Phone { keep: Some(rig.keep.clone()), ..Phone::default() });
     let cache_names = [format!("cloud-thumbs/s/{}", "a".repeat(64)), format!("cloud-open/{}/0", "b".repeat(32)), "cloud-media/s/x".to_owned()];
     for n in &cache_names {
@@ -221,10 +223,34 @@ fn forget_local_takes_what_the_device_keeps_for_the_destination_and_leaves_the_k
     assert_eq!(*phone.seen.lock().unwrap(), vec![[true, false, true]; 2], "each with the queue still there, after the saved list, before the journal");
     let left_keep: Vec<&str> = KEEP_NAMES.iter().copied().filter(|n| rig.keep.get(n).is_some()).collect();
     assert!(left_keep.is_empty(), "{left_keep:?}");
+    assert!(rig.keep.get("cloud-restore.json.log").is_none(), "the queue's log goes with it");
     assert!(cache_names.iter().all(|n| rig.cache.get(n).is_none()));
     assert!(rig.keep.get(files::SECRETS).is_some(), "the keys stay");
     assert!(rig.keep.get("vault/keys.json").is_some() && rig.cache.get("share/x.jpg").is_some(), "and the host's own files");
     assert!(rig.log.all().is_empty(), "{:?}", rig.log.all());
+}
+
+#[test]
+fn the_saved_copies_of_a_gone_id_go_for_the_destination_in_use_and_nothing_goes_without_one() {
+    let (rig, repo) = kit();
+    let (gone, stays) = ("1".repeat(64), "2".repeat(64));
+    let ids: std::collections::HashSet<String> = [gone.clone()].into();
+    let put = |stamp: &str| {
+        for id in [&gone, &stays] {
+            rig.cache.replace(format!("cloud-thumbs/{stamp}/{id}"), vec![7; 3]).unwrap();
+        }
+    };
+    // With no saved keys there is no destination in use: no file is touched.
+    put("s");
+    repo.forget_gone(&ids);
+    assert_eq!(rig.cache.names().len(), 2);
+    save(&rig, bytes_1_to_32(), &place().target_id());
+    let stamp = repo.stamp().expect("a stamp");
+    put(&stamp);
+    repo.forget_gone(&ids);
+    assert!(rig.cache.get(&format!("cloud-thumbs/{stamp}/{gone}")).is_none());
+    assert!(rig.cache.get(&format!("cloud-thumbs/{stamp}/{stays}")).is_some());
+    assert_eq!(rig.cache.names().len(), 3, "another key's or place's copies are not this call's");
 }
 
 #[test]

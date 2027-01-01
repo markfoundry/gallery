@@ -284,6 +284,13 @@ As landed (feat/rust-s5):
   - `cloud-restore.json` is written as Android's org.json writes it (`share/org_json.rs`: insertion order, `/` as `\/`, no
     U+2028/U+2029 escape) and is read in any key order.
   - One lock per file (`Store::locate`) is shared by every queue object.
+  - A save that changes one item of a going queue is one line in `cloud-restore.json.log` (`restore/queue_log.rs`, Kotlin
+    `RestoreQueueLog`; the file is then version 2 and names its generation). A queue object takes steps only when it was given
+    the host's `Rng` (`RestoreQueueFile::stepping`; the job gives it): without one every save is whole, in version 1.
+  - Kotlin knows its files are as it left them by their length and time. The `Store` port has neither, so before a step the
+    file's first 32 bytes (its generation) and the log's last byte are read back instead.
+  - `restore::queue::RestoreWhy` has Kotlin's four values; `error::RestoreWhy` still has three, for the ffi (RUST_WIRING.md
+    section 11, row 13's port ask).
 - The backup flag:
   - `restore::engine::process_running()` is S3's `BackupRunning`, one per process.
   - A backup run must enter it for its length.
