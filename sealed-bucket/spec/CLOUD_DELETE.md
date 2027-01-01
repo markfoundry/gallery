@@ -337,7 +337,8 @@ Each step is safe to repeat (section 3.7: a row knows what it wrote).
 - Another phone learns of a tombstone at its next read of the index.
 - **A format 2 run that has something to upload reads the index first, under any marker** (a `gcb` 1 marker may have been repaired over tombstones by a version 1 app,
   section 16; in version 1 the read is optional and only for duplicates), and reads the new segments again before each segment it uploads. **An entry whose id has a new tombstone in them is dropped** (unless its `removed` row is marked
-  `again`); the `o/` it already uploaded then keeps the id from the purge (section 6.1, condition 4), and "Erase now" of a kept id (section 3.7) finishes the delete. **Only an index that
+  `again`), **at that read or at any later one of the run**: an upload that ends after the read that found its id's tombstone is dropped by the next, which does not
+  read that segment again; the `o/` it already uploaded then keeps the id from the purge (section 6.1, condition 4), and "Erase now" of a kept id (section 3.7) finishes the delete. **Only an index that
   cannot be fetched** (the bucket unreachable, a segment that cannot be downloaded) ends the run, as "could not reach the bucket", with nothing uploaded. **Damage does not
   stop uploads** (an unreadable segment may never repair): a loss repair may then bring back an item whose tombstone is in the part that cannot be read, which keeps the photo
   (section 16).
