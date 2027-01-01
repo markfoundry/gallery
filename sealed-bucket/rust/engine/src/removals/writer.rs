@@ -661,7 +661,10 @@ impl Removals {
             if self.p.client.head(name)?.is_some() {
                 return Ok(200);
             }
-            Ok(if self.p.client.list_page(name, 1000, None)?.keys.iter().any(|k| k.key == name) { 0 } else { 404 })
+            // A page that is not the whole answer does not show that the name is gone (stricter than Kotlin, which asks only
+            // whether the page names it).
+            let page = self.p.client.list_page(name, 1000, None)?;
+            Ok(if page.truncated || page.unfinished || page.keys.iter().any(|k| k.key == name) { 0 } else { 404 })
         };
         match looked() {
             Ok(status) => Ok(status),

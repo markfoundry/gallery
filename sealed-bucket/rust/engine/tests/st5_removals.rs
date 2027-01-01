@@ -688,6 +688,120 @@ fn one_wrong_not_found_never_hides_an_item_or_empties_its_thumbnail() {
     assert!(w.both(&ids[0]));
 }
 
+/// A put back of one deleted item waits; `scene` is run with the name the bucket is to answer wrongly for, before the put
+/// back (original, then thumbnail) and at the second look after it. Nothing may be hidden, emptied or written in any.
+fn wrong_answers_hide_nothing(w: &World, ids: &[String], wrong: &dyn Fn(&str)) {
+    let (o, t) = (format!("o/{}", ids[0]), format!("t/{}", ids[0]));
+    let thumb = w.c.bucket.get(&t).unwrap();
+    for name in [&o, &t] {
+        wrong(name);
+        let from = w.requests();
+        let run = w.run_without_purge();
+        assert_eq!(run.erased_before, 0, "{name}: not taken for erased");
+        assert_eq!(w.writes(from), none(), "{name}: nothing was written");
+        assert_eq!(w.removals().pending().unwrap().len(), 1, "{name}: the put back waits");
+    }
+    wrong("-");
+    assert_eq!(w.run().put_back, 1);
+    for name in [&o, &t] {
+        w.pass(HOUR);
+        wrong(name);
+        let from = w.requests();
+        let run = w.run();
+        assert_eq!(run.erased_before, 0, "{name}");
+        assert_eq!(w.writes(from), none(), "{name}: no tombstone, no empty thumbnail");
+        assert!(!w.view().of_id(&ids[0]).deleted(), "{name}");
+    }
+    wrong("-");
+    w.pass(HOUR);
+    w.run();
+    assert!(w.both(&ids[0]) && !w.view().of_id(&ids[0]).deleted());
+    assert_eq!(w.c.bucket.get(&t).unwrap(), thumb);
+    assert!(w.removed_places().is_empty());
+}
+
+#[test]
+fn a_not_found_beside_a_listing_that_fails_hides_nothing_before_or_after_a_put_back() {
+    for (status, error) in [(500, "InternalError"), (403, "AccessDenied")] {
+        let w = World::new();
+        let ids = w.backup(1);
+        w.pass(HOUR);
+        w.delete(&ids, 30);
+        queued(&w.request_over(&ids[0], RemovalMode::PutBack));
+        let name = Arc::new(Mutex::new("-".to_owned()));
+        let (head, list) = (name.clone(), name.clone());
+        w.c.bucket.inject(100_000, Fault::status(404, "NoSuchKey"), move |r| r.method == Method::Head && r.key == *head.lock().unwrap());
+        w.c.bucket.inject(100_000, Fault::status(status, error), move |r| r.method == Method::Get && r.has("list-type") && r.param("prefix").is_some_and(|p| p == *list.lock().unwrap()));
+        wrong_answers_hide_nothing(&w, &ids, &|n| *name.lock().unwrap() = n.to_owned());
+    }
+}
+
+#[test]
+fn a_not_found_beside_a_listing_page_that_is_cut_short_hides_nothing() {
+    let w = World::new();
+    let ids = w.backup(1);
+    w.pass(HOUR);
+    w.delete(&ids, 30);
+    queued(&w.request_over(&ids[0], RemovalMode::PutBack));
+    let name = Arc::new(Mutex::new("-".to_owned()));
+    let (head, list, bucket) = (name.clone(), name.clone(), w.c.bucket.clone());
+    w.c.bucket.inject(100_000, Fault::status(404, "NoSuchKey"), move |r| r.method == Method::Head && r.key == *head.lock().unwrap());
+    // The listing of that one name answers a page with no key on it that says more follow.
+    w.c.bucket.on_request(move |r| {
+        let cut = r.method == Method::Get && r.has("list-type") && r.param("prefix").is_some_and(|p| p == *list.lock().unwrap());
+        bucket.quirks(|q| q.list_page_size = cut.then_some(0));
+    });
+    wrong_answers_hide_nothing(&w, &ids, &|n| *name.lock().unwrap() = n.to_owned());
+}
+
+#[test]
+fn a_marker_that_reads_back_as_two_under_another_code_writes_no_tombstone() {
+    let w = World::new();
+    let ids = w.backup(1);
+    w.pass(HOUR);
+    w.request(&ids, HELD);
+    let other_code = common::s3::code_of(77);
+    assert_ne!(other_code, w.c.code);
+    let theirs = repo::repo_json_of(&other_code, 2, Some(w.bucket_now())).unwrap();
+    // Another device set the bucket up anew between this run's write and its read back: a 2, and not this code's.
+    let (bucket, written, other) = (w.c.bucket.clone(), AtomicBool::new(false), theirs.clone());
+    w.c.bucket.on_request(move |r| {
+        if r.key == "repo.json" && r.method == Method::Put {
+            written.store(true, Ordering::SeqCst);
+        } else if r.key == "repo.json" && r.method == Method::Get && written.load(Ordering::SeqCst) {
+            bucket.put("repo.json", &other);
+        }
+    });
+    let from = w.requests();
+    let run = w.run();
+    w.c.bucket.clear_on_request();
+    assert_eq!(run.end, RemovalEnd::WaitingForMarker);
+    assert_eq!(w.writes(from), ["PUT re"]);
+    assert!(w.graves().is_empty(), "no line under a marker that is another code's");
+    assert!(!w.view().of_id(&ids[0]).deleted());
+    assert_eq!(w.c.bucket.get("repo.json").unwrap(), theirs);
+    assert_eq!(w.removals().pending().unwrap().len(), 1, "the request waits");
+    assert!(w.removals().pending().unwrap()[0].items[0].wrote.is_none());
+    assert!(w.purge.asked().is_empty());
+}
+
+#[test]
+fn each_segment_is_read_with_the_time_the_list_gives_for_its_own_object() {
+    let w = World::new();
+    let ids = w.backup(1);
+    let first = w.c.segments();
+    assert_eq!(first.len(), 1);
+    w.pass(HOUR);
+    w.delete(&ids, 30);
+    let listed: BTreeMap<String, i64> = w.c.client().list_page("x/", 1000, None).unwrap().keys.into_iter().map(|k| (k.key, k.modified_ms.unwrap())).collect();
+    assert_eq!(listed.len(), 2);
+    let (entries_at, tombstone_at) = (listed[&first[0]], *listed.iter().find(|(k, _)| **k != first[0]).unwrap().1);
+    assert!(tombstone_at >= entries_at + HOUR, "the two were stored an hour apart");
+    let read = w.c.index().read_whole().unwrap();
+    let at = |with_tombstone: bool| read.segments_at.iter().filter(|s| s.segment.tombstones.is_empty() != with_tombstone).map(|s| s.modified_ms).collect::<Vec<_>>();
+    assert_eq!((at(false), at(true)), (vec![entries_at], vec![tombstone_at]));
+}
+
 #[test]
 fn a_put_back_in_the_last_hour_of_its_day_is_too_late() {
     // The purge of any device may start a whole day after the purge time: a put back is not begun so close to it that its
