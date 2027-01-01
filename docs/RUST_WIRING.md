@@ -68,7 +68,7 @@ port, so the app's own classes do not change.
 - A port method never calls back into the facade (no `Repository`, visit or job call from inside a callback).
 - A port method without a `Result` must never throw. They are: `TransportPort.cancelAll`, `TransportsPort.openTransport`,
   `ShareDoorsPort.openDoor`, `PlacesPort.destination`, `ConsentPort.allows`, `ClockPort.nowMs`/`sleepMs`, `LogPort.d/i/w`,
-  `StorePort.freeBytes`/`locate`, `SourceReaderPort.stat`, `ThumbnailMakerPort.thumbnail`, every `LedgerPort` method but `record`,
+  `StorePort.freeBytes`/`locate`, `SourceReaderPort.stat`, `ThumbnailMakerPort.thumbnail`, every `LedgerPort` method but `record`, `markRemoved`, `recordRemoved` and `unremove`,
   every `PhoneSidePort` method, `LinkSourcePort.link`, every `BackupControlPort` and `RunNotesPort` method, and
   `PrivateFolderPort.isPrivate`. A throw there becomes UniFFI's `InternalException` for the whole facade call (the library is built
   with `panic = "unwind"`), and **its message is the throw's whole `stackTraceToString()`**: the generated callback code
@@ -79,7 +79,7 @@ port, so the app's own classes do not change.
   `PrivateFolderPort` and `ShareDoorsPort` have no Kotlin adapter yet (no exported call takes them): theirs must use `guarded` too.
   `EngineRoundtripTest` checks it through the real library: a ledger read and a file `stat` that throw with a path and a key in
   their text end `backUp` with an `InternalException` whose message has neither, nor the exception's class.
-- One exception, on purpose: the ledger's reads (`records`, `skipped`, `lastRun`, `lastFinish`) fail rather than read empty, so
+- One exception, on purpose: the ledger's reads (`records`, `skipped`, `removed`, `lastRun`, `lastFinish`) fail rather than read empty, so
   the call ends instead of reading an empty ledger (with duplicates not skipped, that would upload everything again). It relies on
   the unwind path: on the host library, a ledger read that throws ends `backUp` with `InternalException`, the run flag is free after
   it and the next run goes (`EngineRoundtripTest`). A panic while a `Mutex` is held poisons it (the run flag, the queue-lock map),
