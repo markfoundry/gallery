@@ -536,6 +536,29 @@ impl S3Client {
         Ok(RangedAnswer { status: r.status, content_range: r.header("Content-Range").map(str::to_owned), bytes, etag: r.header("ETag").map(str::to_owned) })
     }
 
+    /// `get_ranged` for a caller that must tell an object that went from a read that failed (Kotlin `LibraryIndex.fetchHead`):
+    /// `Ok(None)` **only** for the bucket's own word that the key is not there (a 404 whose code is `NoSuchKey`). Any other
+    /// 404 (a proxy's, a gateway's, one with no code) is `Refused { status: 404 }`: it says nothing of the object.
+    pub fn get_ranged_if_there(&self, key: &str, from: u64, to_inclusive: u64) -> Result<Option<RangedAnswer>, CloudError> {
+        let want = usize::try_from(to_inclusive.saturating_sub(from) + 1).map_err(|_| CloudError::TooLarge)?;
+        let range = format!("bytes={from}-{to_inclusive}");
+        let r = self
+            .exec(capped_at(self.call(Method::Get, Some(key), &[], &[("Range", &range)], None), want), How { accept404: true, ..How::default() }, &mut |r: &Response| {
+                if r.status == 206 { capped(&r.body, want).map(drop) } else { Ok(()) }
+            })
+            .map_err(|f| Self::class(f, true))?;
+        if r.status == 404 {
+            let code = errors::error_code(&r.error_body);
+            return match code.as_deref() {
+                Some("NoSuchKey") => Ok(None),
+                Some("NoSuchBucket") => Err(CloudError::Unavailable(CloudWhy::NoBucket)),
+                _ => Err(CloudError::Refused { status: 404, code }),
+            };
+        }
+        let bytes = if r.status == 206 { r.body.clone() } else { Vec::new() };
+        Ok(Some(RangedAnswer { status: r.status, content_range: r.header("Content-Range").map(str::to_owned), bytes, etag: r.header("ETag").map(str::to_owned) }))
+    }
+
     /// `len` bytes from `from`: only from a 206 whose `Content-Range` says exactly that range (of any total) and that holds
     /// exactly that many bytes. A 200 of the whole object is `BadAnswer`, never cut to the range: nothing big is read.
     pub fn get_range(&self, key: &str, from: u64, len: u64) -> Result<Vec<u8>, CloudError> {
