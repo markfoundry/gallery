@@ -16,6 +16,7 @@ use crate::bucket::client::S3Client;
 use crate::cancel::Cancel;
 use crate::entry::{repo, CloudEntry};
 use crate::error::{CloudError, CloudWhy};
+use crate::library::segments::SegmentCache;
 use crate::ports::{BackupRecord, BackupSource, Clock, Log, Rng, SourceReader, Store, ThumbnailMaker};
 use gcb_core::format::{data_start, object_length, ID, KIND_ORIGINAL, KIND_THUMB};
 use std::collections::{HashMap, HashSet};
@@ -245,6 +246,10 @@ pub struct BucketBackupTarget {
     strays: Mutex<Strays>,
     /// What this run's own check of the index (`reconcile`) found deleted, by place; `None` when no check ran in this run.
     deleted_at_check: Mutex<Option<HashMap<String, i64>>>,
+    /// When the cloud library last found files in the bucket that no index segment names (0: it found none): the check of
+    /// the index against the bucket, which writes their entries, is then due in this run and does not wait for its seven
+    /// days (Kotlin `unlistedAt`).
+    unlisted_at: Arc<dyn Fn() -> i64 + Send + Sync>,
     /// The names of the index segments this run has read; `None` before any read. Before each segment this run uploads, the
     /// ones listed since are read and an entry whose id has a tombstone in them is dropped (spec/CLOUD_DELETE.md section
     /// 5.3). With nothing read yet (entries an earlier run left in the journal) every segment is looked at.
@@ -300,6 +305,7 @@ impl BucketBackupTarget {
             refused: AtomicBool::new(false),
             strays: Mutex::new(Strays::default()),
             deleted_at_check: Mutex::new(None),
+            unlisted_at: Arc::new(|| 0),
             seen_segments: Mutex::new(None),
             late: Mutex::new(HashMap::new()),
             deleted_at: Mutex::new(HashMap::new()),
@@ -313,6 +319,12 @@ impl BucketBackupTarget {
             part_bytes: AtomicU64::new(0),
             most_parts: AtomicU64::new(0),
         }
+    }
+
+    /// This target told when the library last saw files no segment names (Kotlin's `unlistedAt` argument).
+    pub fn with_unlisted_at(mut self, unlisted_at: Arc<dyn Fn() -> i64 + Send + Sync>) -> BucketBackupTarget {
+        self.unlisted_at = unlisted_at;
+        self
     }
 
     pub fn index(&self) -> &CloudIndex {
@@ -580,12 +592,21 @@ impl BucketBackupTarget {
         let mut todo: Vec<String> = objects.keys().filter(|k| !named.contains(k.as_str()) && k.as_str() > from.as_str() && is_object_name(k)).cloned().collect();
         todo.sort();
         let batch: Vec<String> = todo.iter().take(self.adopt_at_most).cloned().collect();
+        let mut adopted = 0usize;
         for hex in &batch {
-            self.adopt(hex, objects[hex])?;
+            if self.adopt(hex, objects[hex])? {
+                adopted += 1;
+            }
         }
         *lock(&self.lost) = missing.iter().cloned().collect();
-        // A segment that does not open also leaves a gap: the larger of the two is the damage, not their sum.
-        let damaged = read.unreadable.max(read.gaps.len()) + read.bad_lines;
+        // Objects no entry names after this check: the ones left for the next run, and the ones looked at (now or before)
+        // and left alone.
+        let unnamed = objects.keys().filter(|k| !named.contains(k.as_str()) && is_object_name(k)).count() - adopted;
+        // A segment that does not open also leaves a gap: the larger of the two is the damage, not their sum. **It is
+        // damage only while a file may be missing from the list with it**: once every object the bucket holds has an entry
+        // (the list's own, or one made again from its block, now or by an earlier check), nothing is, and a gap that can
+        // never be filled is not said for ever.
+        let damaged = if unnamed == 0 { 0 } else { read.unreadable.max(read.gaps.len()) + read.bad_lines };
         self.damaged.store(damaged as u32, Ordering::SeqCst);
         *lock(&self.listing) = Some(Arc::new(objects));
         self.replan.store(false, Ordering::SeqCst);
@@ -597,17 +618,19 @@ impl BucketBackupTarget {
     }
 
     /// An object no entry names: its own metadata block says what it is (someone else's, or one that does not open, is left).
-    fn adopt(&self, hex: &str, length: u64) -> Result<(), Fail> {
-        let Ok(id) = gcb_core::hex_array::<ID>(hex) else { return Ok(()) };
+    /// Whether it got an entry.
+    fn adopt(&self, hex: &str, length: u64) -> Result<bool, Fail> {
+        let Ok(id) = gcb_core::hex_array::<ID>(hex) else { return Ok(false) };
         if length < data_start(KIND_ORIGINAL) {
-            return Ok(());
+            return Ok(false);
         }
-        let Some(entry) = self.meta_of(&id, hex, length)? else { return Ok(()) };
+        let Some(entry) = self.meta_of(&id, hex, length)? else { return Ok(false) };
         if object_length(KIND_ORIGINAL, entry.size).ok() != Some(length) {
-            return Ok(());
+            return Ok(false);
         }
         // The block's own time and a mark: a full entry of this id beats this one whatever the times.
-        self.index.add(CloudEntry { rebuilt: true, ..entry }).map_err(|_| Fail::File)
+        self.index.add(CloudEntry { rebuilt: true, ..entry }).map_err(|_| Fail::File)?;
+        Ok(true)
     }
 
     /// What the object's authenticated metadata block says (one ranged read of its first bytes), or `None`.
@@ -1011,7 +1034,9 @@ impl KeyedTarget for BucketBackupTarget {
         *lock(&self.deleted_at_check) = None;
         let last = self.state.reconciled_at_ms();
         let age = self.clock.now_ms() - last;
-        if last != 0 && (0..RECONCILE_EVERY_MS).contains(&age) {
+        // Not due yet, unless the library has since seen files the list does not name: their entries are written now, not
+        // in up to a week.
+        if last != 0 && (0..RECONCILE_EVERY_MS).contains(&age) && (self.unlisted_at)() <= last {
             return Ok(());
         }
         match self.verify_repository().and_then(|_| self.reconcile()) {
@@ -1223,6 +1248,8 @@ pub fn open(
         None
     };
     let private: HashSet<String> = parts.private_folders.into_iter().collect();
+    // The library's saved list of this destination, read when a run is prepared (Kotlin `Repository.target`).
+    let (library_keep, library_stamp, library_log) = (host.keep.clone(), stamp.clone(), host.log.clone());
     Ok(BucketBackupTarget::new(TargetParts {
         client: Arc::new(client),
         keys: Arc::new(RunKeys::new(&saved.master)),
@@ -1239,7 +1266,8 @@ pub fn open(
         contents,
         flush_every: FLUSH_EVERY,
         adopt_at_most: MAX_ADOPTED,
-    }))
+    })
+    .with_unlisted_at(Arc::new(move || SegmentCache::new(library_keep.clone(), &library_stamp, library_log.clone()).manifest().map_or(0, |m| m.unlisted_at_ms))))
 }
 
 /// The defaults a phone's run uses (Kotlin's constructor defaults).

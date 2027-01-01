@@ -8,9 +8,22 @@
 use crate::ports::{PortError, Store};
 use gcb_core::json::{self, Value};
 use gcb_core::repo::MARKER_MAX;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 pub const FILE: &str = "cloud-state.json";
+
+static LOSS_CHANGES: AtomicU64 = AtomicU64::new(0);
+
+/// Counts every change of the list of lost files (`lost_ids`) written in this process, whichever instance wrote it (Kotlin
+/// `CloudState.lossChanges`): what shows which files are backed up reads the list again when it moves. A count only.
+pub fn loss_changes() -> u64 {
+    LOSS_CHANGES.load(Ordering::SeqCst)
+}
+
+fn loss_changed() {
+    LOSS_CHANGES.fetch_add(1, Ordering::SeqCst);
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Inner {
@@ -236,6 +249,7 @@ impl CloudState {
 
     /// Records a check. One that left objects to adopt is not marked done and keeps `adopted_up_to`, where the next one goes on.
     pub fn set_reconciled(&self, at_ms: i64, next_seq: i32, new_lost: &[String], new_damaged: i32, done: bool, adopted_up_to: &str) -> Result<(), PortError> {
+        let mut moved = false;
         self.change(|s| {
             if done {
                 s.reconciled = at_ms;
@@ -243,10 +257,18 @@ impl CloudState {
             s.adopt_from = if done { String::new() } else { adopted_up_to.to_owned() };
             s.seq = s.seq.max(next_seq);
             s.seq_known = true;
-            s.lost = dedup(new_lost);
+            let next = dedup(new_lost);
+            // The same files in another order are the same list (Kotlin compares sets).
+            moved = next.len() != s.lost.len() || next.iter().any(|i| !s.lost.contains(i));
+            s.lost = next;
             s.damaged = new_damaged;
             true
-        })
+        })?;
+        // Only once it is written, as Kotlin: a list that could not be saved did not move.
+        if moved {
+            loss_changed();
+        }
+        Ok(())
     }
 
     /// The object id the last unfinished check stopped at; empty: from the start.
@@ -286,15 +308,22 @@ impl CloudState {
     }
 
     pub fn set_loss(&self, ids: &[String], damaged_segments: i32) -> Result<(), PortError> {
+        let mut same = true;
         self.change(|s| {
-            let same = s.lost.len() == dedup(ids).len() && ids.iter().all(|i| s.lost.contains(i)) && s.damaged == damaged_segments;
-            if same {
+            // Kotlin's own test, as it is written: the counts as given, then every id held.
+            same = s.lost.len() == ids.len() && ids.iter().all(|i| s.lost.contains(i));
+            if same && s.damaged == damaged_segments {
                 return false;
             }
             s.lost = dedup(ids);
             s.damaged = damaged_segments;
             true
-        })
+        })?;
+        // The same files, or only another count of damaged parts, is no change of the list.
+        if !same {
+            loss_changed();
+        }
+        Ok(())
     }
 
     /// The sequence number the next index segment gets.
