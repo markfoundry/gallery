@@ -199,7 +199,8 @@ object DeleteText {
         item.kind == HeldKind.HELD -> CloudDeleteRules.daysLeft(item.purgeAfterMs, nowMs).let { d ->
             "Kept for about ${if (d == 1) "1 more day" else "$d more days"}" + if (stopped == NotErasing.KEY) ". ${NotErasing.KEY.words}" else ", then erased"
         }
-        item.kind == HeldKind.KEPT -> "Kept for now, and can be erased after about a day. Put it back to keep it."
+        item.kind == HeldKind.KEPT ->
+            if (stopped == NotErasing.KEY) "Kept. ${NotErasing.KEY.words} Put it back to restore it." else "Kept for now, and may be erased after about a day. Put it back to keep it."
         item.kind == HeldKind.ERASED_ON_PHONE -> if (item.againAsked) "Erased from the cloud. Backed up again at the next backup." else "Erased from the cloud. Still on this phone."
         else -> listOfNotNull(
             if (stopped == null) "Being erased" else "Hidden, waiting. ${stopped.words.removeSuffix(".")}",

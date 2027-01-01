@@ -251,7 +251,7 @@ class DeleteTextTest {
         assertNull(p.banner)
         assertEquals(
             listOf(
-                "Kept for about 12 more days, then erased", "Kept for about 1 more day, then erased", "Being erased. It can still be put back.", "Being erased", "Kept for now, and can be erased after about a day. Put it back to keep it.",
+                "Kept for about 12 more days, then erased", "Kept for about 1 more day, then erased", "Being erased. It can still be put back.", "Being erased", "Kept for now, and may be erased after about a day. Put it back to keep it.",
                 "Erased from the cloud. Still on this phone.", "Erased from the cloud. Backed up again at the next backup.", "A request for this item is waiting.",
             ),
             p.rows.map { it.kind },
@@ -421,5 +421,12 @@ class DeleteTextTest {
         val body = CloudText.consentBody("s3.example.invalid", "photos")
         assertTrue(body, "requests to delete the items you chose are sent, and nothing is erased unless you ask." in body)
         assertTrue(body.indexOf(CloudText.WHAT_DELETING_SENDS) < body.indexOf("Nothing is sent or read until you allow this"))
+    }
+
+    @Test
+    fun aKeptItemIsNotSaidToBeErasedWithAKeyThatCannotErase() {
+        val kept = HeldItem("a".repeat(64), 1, 2, HeldKind.KEPT)
+        assertEquals("Kept. This key cannot erase files. Put it back to restore it.", DeleteText.kind(kept, 3, DeleteText.NotErasing.KEY))
+        assertEquals("Kept for now, and may be erased after about a day. Put it back to keep it.", DeleteText.kind(kept, 3))
     }
 }
