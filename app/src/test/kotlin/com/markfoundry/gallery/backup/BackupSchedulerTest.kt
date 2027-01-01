@@ -155,7 +155,7 @@ class BackupSchedulerTest {
         assertTrue("a new request with its own delay, not WorkManager's back-off, bound to this destination", retry.take(900).contains("BackupScheduler.retryIn(app, auto, minutes, forTarget = targetId, cancelsSeen = cancelsAtStart)"))
         assertFalse("nothing is shown while it will be tried again", retry.substringAfter("RunAfter.RETRY_QUEUED ->").substringBefore("RunAfter.RETRY_REFUSED").contains("ended("))
         assertFalse("WorkManager's attempt count (it grows with every start, whatever ended it) decides nothing about the connection", worker.substringAfter("BackupEndings.cloudRetryMinutes").substringBefore("return when (after)").contains("runAttemptCount"))
-        assertTrue("the count is the destination's own", worker.contains("keyed?.noteEnd(counted)"))
+        assertTrue("the count is the run's own, asked and never counted a second time here", worker.contains("val unreachable = keyed?.unreachable() ?: 0") && !worker.contains("noteEnd("))
     }
 
     /**

@@ -236,15 +236,18 @@ class AlbumHub internal constructor(
             // for the whole move, the system dialog and the return from it included, so a run that starts meanwhile (the
             // automatic one when the app comes back to the front, or Back up now) ends at once (review 2, P2 3). It lives
             // in memory, so it never outlives the process.
-            if (!running.tryEnter()) return@launch refusedForBackup()
+            // Off the main thread: the first question of the flag loads the engine's library. Kept in a variable, so a cancel on the way back still leaves it.
+            var inside = false
             try {
+                withContext(Dispatchers.IO) { inside = running.tryEnter() }
+                if (!inside) return@launch refusedForBackup()
                 if (withContext(Dispatchers.IO) { backupWork() }) return@launch refusedForBackup()
                 Log.i(TAG, "merge: ${move.items.size} files to move")
                 // One system request for every file, as Move to folder asks; groups of 500 only when Android cannot take
                 // one (owner decision 29 Dec 2026: no merge-only splitting, which would mean a dialog per 500 files).
                 moveFiles(move.items, move.path, into, move = true, declined = AlbumText.NOTHING_MOVED)
             } finally {
-                running.exit()
+                if (inside) running.exit()
             }
         }
     }

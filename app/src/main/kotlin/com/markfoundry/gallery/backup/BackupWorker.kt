@@ -69,9 +69,8 @@ import com.markfoundry.sealedbucket.backup.BackupControl
 import com.markfoundry.sealedbucket.backup.BackupEnd
 import com.markfoundry.sealedbucket.backup.BackupEndings
 import com.markfoundry.sealedbucket.backup.BackupTarget
-import com.markfoundry.sealedbucket.backup.KeyedTarget
 import com.markfoundry.sealedbucket.backup.UploadSlots
-import com.markfoundry.sealedbucket.backup.cloud.CloudWhy
+import com.markfoundry.sealedbucket.backup.cloud.CloudBackup
 import java.util.Locale
 
 /**
@@ -198,13 +197,22 @@ internal enum class RunNext { DONE, AGAIN }
 
 /** One backup run for [host], from the checks before it to the ending it writes down ([BackupOutcomes]). */
 internal class BackupRun(private val app: Context, private val host: BackupHost) {
-    /** The run's target, when it is one that holds keys: released (zeroed) however the run ends. */
-    private var keyed: KeyedTarget? = null
+    /** The run to a bucket, which holds keys: released (zeroed) however the run ends. */
+    private var keyed: CloudBackup? = null
+
+    /** The choices this run was started under; a change since is its [stop][runBackup]. */
+    private val config: BackupConfig = BackupStores.config(app).flow.value
+
+    /**
+     * Into the one flag of every run. The engine's run to a bucket takes the engine's own flag itself, so this leaves that one free then and keeps only
+     * the app's other runs out, from the first check to the last write: what must not happen under a run (Stop using, a folder merge) waits for all of it.
+     */
+    private fun entered(): Boolean = if (config.isCloud) BackupRunning.global.tryEnterHost() else BackupRunning.global.tryEnter()
 
     suspend fun guarded(): RunNext {
         // One run at a time. "Back up now" and an automatic start are two pieces of work, and neither replaces the other: one
         // that finds a run going ends at once, so a press can never cancel a run that has just begun.
-        if (!BackupRunning.global.tryEnter()) {
+        if (!entered()) {
             // A restore holds the same flag. Work that ended here would end the backup's whole chain with no message: it is run again instead.
             Log.i(TAG, "doWork: a run is going already, " + if (host.selected != null) "the selection waits behind it" else "this one waits for a restore or has nothing to do")
             if (RunGuard.behindMobile(host.mobile) { BackupScheduler.mobileRunning(app) }) {
@@ -224,8 +232,11 @@ internal class BackupRun(private val app: Context, private val host: BackupHost)
         } catch (e: OutOfMemoryError) {
             return crashed(e.javaClass.simpleName)
         } finally {
-            keyed?.release()
-            BackupRunning.global.exit()
+            try {
+                keyed?.release()
+            } finally {
+                BackupRunning.global.exit()
+            }
             // A selection that waited behind this run over the library goes next, now, and not when its growing back-off is over.
             if (host.selected == null) BackupScheduler.nudgeSelection(app)
             // The Wi-Fi backup's look that came while this mobile run was going counted it as a run and started nothing: it is asked for once more.
@@ -248,7 +259,6 @@ internal class BackupRun(private val app: Context, private val host: BackupHost)
     private suspend fun runBackup(): RunNext {
         // Files this run does not take (too big for a run in the background): set once the run knows whether it has the foreground.
         var leftOut = 0
-                val config = BackupStores.config(app).flow.value
         val cloud = config.cloudTarget
         val tree = config.treeUri
         if (tree == null && cloud == null) return RunNext.DONE
@@ -364,9 +374,13 @@ internal class BackupRun(private val app: Context, private val host: BackupHost)
         // run has the foreground is found out now, and one without it ends with no request made.
         val shownEarly = if (picked != null && SelectedPark.before(BigFiles.forRun(sources, watch.flow.value, true, System.currentTimeMillis()).size, sources.size)) host.show(BackupNotices.of(null)) else null
         if (shownEarly == false) return park(sources.size)
-        val target: BackupTarget = if (cloud != null) {
+        // A drive is written by the app's own engine, file by file; a bucket's whole run is the package's ([CloudBackup]).
+        val drive: BackupTarget? = if (cloud != null) {
             when (val made = CloudSession.target(app, stop)) {
-                is CloudSession.Made.Ready -> made.target.also { keyed = it }
+                is CloudSession.Made.Ready -> {
+                    keyed = made.run
+                    null
+                }
                 is CloudSession.Made.Cannot -> {
                     Log.w(TAG, "doWork: the cloud destination cannot be used, why=${made.why}")
                     nothing(BackupEnd.Cloud(made.why))
@@ -395,8 +409,9 @@ internal class BackupRun(private val app: Context, private val host: BackupHost)
             if (!background) SelectedPark.clearOnPhone(app, host.selected, picked::waitsFor)
             if (SelectedPark.before(taken.size, leftOut)) return park(leftOut)
         }
-        // The same engine, target and ledger for a selection: its ledger only tells the set of each row as it is written.
-        val engine = BackupEngine(target, picked?.ledger(BackupStores.ledger(app)) ?: BackupStores.ledger(app), MediaStoreReader(app), config.arrangement)
+        // The same run and ledger for a selection: its ledger only tells the set of each row as it is written.
+        val ledger = picked?.ledger(BackupStores.ledger(app)) ?: BackupStores.ledger(app)
+        val reader = MediaStoreReader(app)
         val vaultOpen = VaultImportHold.watcher(vaultDir)
         val updates = BackupThrottle(UPDATE_EVERY_MS)
         // Asked once a run, at the first bytes it sends: a "Backup paused" notice from before says nothing true beside a backup that copies.
@@ -414,44 +429,47 @@ internal class BackupRun(private val app: Context, private val host: BackupHost)
             systemStop = { host.stopCode },
         )
         // The pacer's stop test is the run's own and the Vault hold: photos moved into the Vault while it sleeps are not copied.
-        val result = BackupPass.run(Perf.runner, job, { stop() || vaultOpen() }) { pacing ->
-            engine.run(
-                taken,
-                BackupControl(
-                    stop = stop,
-                    progress = { p ->
-                        meter?.seen(p)
-                        val sent = p.bytesDone - p.bytesSkipped
-                        if (sent > 0 && saidCopying.compareAndSet(false, true)) BackupTell.copying(app, sent, wholePlan)
-                        // The notification and the page follow the run at the same pace, once a second at most.
-                        if (updates.due()) {
-                            host.progress(p, shown)
-                        }
-                    },
-                    hold = vaultOpen,
-                    // After every file but the last: sleeps to the CPU budget; false (a pause, a stop, a Vault import) ends the run at this file boundary.
-                    between = { pacing.between() },
-                    // Why it said false, if the phone said pause: for uploads at once, only the battery's reasons let the files in flight finish.
-                    pausedFor = { pacing.deferredFor?.let(PacerPause::kind) },
-                    // The log says the pacer's own reason for a pause.
-                    notes = runLog.notes { pacing.deferredFor },
-                    // Swap nearly full with nothing short: one upload at a time, the full count again when it ends (a real shortage is a pause, above).
-                    uploadsAllowed = { if (Perf.isReady) PacerPause.uploadsAllowed(Perf.deviceState()) else UploadSlots.MAX },
-                    // Memory that runs short ends the uploads at the next look (about a second), not when a long file happens to end: the pacer is asked and gives the reason.
-                    // In the background Android ends the slice after ten minutes: every small file goes first, then one big file at a time with
-                    // the line to itself. That is its best chance to get through, and a cut then measures the file, not the files it shared
-                    // the line with ([BigFiles]).
-                    bigUploadsAllowed = { if (background) BIG_ALONE else UploadSlots.MAX },
-                    // The cloud's list, read before the first file: on mobile data it comes out of the day's limit like what is sent.
-                    listRead = { meter?.read(it) },
-                    urgentPause = { if (Perf.isReady && PacerPause.memoryShort(Perf.deviceState(), job) && !pacing.mayStart()) pacing.deferredFor?.let(PacerPause::kind) else null },
-                ),
+        val made = BackupPass.run(Perf.runner, job, { stop() || vaultOpen() }) { pacing ->
+            val control = BackupControl(
+                stop = stop,
+                progress = { p ->
+                    meter?.seen(p)
+                    val sent = p.bytesDone - p.bytesSkipped
+                    if (sent > 0 && saidCopying.compareAndSet(false, true)) BackupTell.copying(app, sent, wholePlan)
+                    // The notification and the page follow the run at the same pace, once a second at most.
+                    if (updates.due()) {
+                        host.progress(p, shown)
+                    }
+                },
+                hold = vaultOpen,
+                // After every file but the last: sleeps to the CPU budget; false (a pause, a stop, a Vault import) ends the run at this file boundary.
+                between = { pacing.between() },
+                // Why it said false, if the phone said pause: for uploads at once, only the battery's reasons let the files in flight finish.
+                pausedFor = { pacing.deferredFor?.let(PacerPause::kind) },
+                // The log says the pacer's own reason for a pause.
+                notes = runLog.notes { pacing.deferredFor },
+                // Swap nearly full with nothing short: one upload at a time, the full count again when it ends (a real shortage is a pause, above).
+                uploadsAllowed = { if (Perf.isReady) PacerPause.uploadsAllowed(Perf.deviceState()) else UploadSlots.MAX },
+                // Memory that runs short ends the uploads at the next look (about a second), not when a long file happens to end: the pacer is asked and gives the reason.
+                // In the background Android ends the slice after ten minutes: every small file goes first, then one big file at a time with
+                // the line to itself. That is its best chance to get through, and a cut then measures the file, not the files it shared
+                // the line with ([BigFiles]).
+                bigUploadsAllowed = { if (background) BIG_ALONE else UploadSlots.MAX },
+                // The cloud's list, read before the first file: on mobile data it comes out of the day's limit like what is sent.
+                listRead = { meter?.read(it) },
+                urgentPause = { if (Perf.isReady && PacerPause.memoryShort(Perf.deviceState(), job) && !pacing.mayStart()) pacing.deferredFor?.let(PacerPause::kind) else null },
             )
+            if (drive != null) BackupEngine(drive, ledger, reader, config.arrangement).run(taken, control) else keyed!!.run(taken, control, ledger, reader)
         }
         meter?.close()
+        // A restore, or the work that applies deletes, took the engine's flag since this run began: nothing was sent and nothing ended. Run again after it.
+        val result = made ?: run {
+            Log.i(TAG, "doWork: a restore or a delete took its turn first, this run is run again after it")
+            return RunNext.AGAIN
+        }
         // The set is told how its files ended, by the destination's own word on a copy the ledger had (a bucket's check, a drive's folders) and on
         // whether the bucket's index lists what was sent: a file that is not listed is not done.
-        picked?.ended(result, keyed?.let { it::isThere } ?: DrivePresence(target)::isThere, listed = { keyed?.listed() ?: true })
+        picked?.ended(result, keyed?.let { it::isThere } ?: DrivePresence(drive!!)::isThere, listed = { keyed?.listed() ?: true })
         val changed = BackupStores.config(app).flow.value.let { it.treeUri != tree || it.cloudTarget != cloud }
         // Why it ended, in the log's words (BackupWhy): the pacer's pause, else what WorkManager says stopped it, else a Stop or a change of destination.
         val stoppedBy = host.stopCode
@@ -479,14 +497,13 @@ internal class BackupRun(private val app: Context, private val host: BackupHost)
         }
         val free = when (val end = result.end) {
             is BackupEnd.Refused -> end.free
-            BackupEnd.DriveFull -> target.freeBytes()
+            BackupEnd.DriveFull -> drive?.freeBytes()
             else -> null
         }
         // A bucket keeps its own count of runs that could not reach it (reset by one that copied a file): WorkManager's attempt count grows
         // with every start of the work, whatever ended it, and says nothing of that.
-        // A run that was stopped while it ended without the bucket says nothing of the bucket: it is not counted as one more that could not reach it.
-        val counted = if (host.stopped && result.end == BackupEnd.Cloud(CloudWhy.NO_CONNECTION)) result.copy(end = BackupEnd.Stopped) else result
-        val unreachable = keyed?.noteEnd(counted) ?: 0
+        // The run counted itself already; one that was stopped while it ended without the bucket says nothing of the bucket and is not counted.
+        val unreachable = keyed?.unreachable() ?: 0
         val retryIn = BackupEndings.cloudRetryMinutes(result, unreachable)
         val after = BackupEndings.afterRun(result, retryIn, changed, host.stopped) { minutes ->
             Log.i(TAG, "doWork: the bucket could not be reached, trying again in $minutes minutes, runs in a row=$unreachable")
