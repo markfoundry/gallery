@@ -40,6 +40,7 @@ import com.markfoundry.sealedbucket.backup.cloud.LibraryHost
 import com.markfoundry.sealedbucket.backup.cloud.library.Link
 import com.markfoundry.sealedbucket.backup.cloud.restore.RestoreJob
 import com.markfoundry.sealedbucket.domain.BackupRecord
+import com.markfoundry.sealedbucket.net.BucketConsent
 import com.markfoundry.sealedbucket.net.BucketGateway
 import com.markfoundry.sealedbucket.net.BucketPolicy
 import java.io.ByteArrayOutputStream
@@ -90,11 +91,17 @@ object IntegHarness {
 
     /**
      * The phone's repository (the same saved choices, secrets, folders, reasons, consent and tries) with one difference: while the mark is there its
-     * doors send to [MemBucket], checked when each client opens its door (off the main thread); without the mark they are the app's own.
+     * doors and the engine's network are [MemBucket], checked when each client opens its own (off the main thread); without the mark they are the app's.
      */
-    private fun repository(app: Context) = CloudSession.repository({ CloudStores.config(app).flow.value }, app.noBackupFilesDir, app.cacheDir, KeystoreDeviceKey(CloudStores.KEY_ALIAS)) { consent ->
+    private fun repository(app: Context) = CloudSession.repository(
+        { CloudStores.config(app).flow.value }, app.noBackupFilesDir, app.cacheDir, KeystoreDeviceKey(CloudStores.KEY_ALIAS),
+        doors = { consent -> doors(app, consent) },
+        transports = { if (on(app)) MemBucket(bucketDir(app), BUCKET, slowFile(app), downFile(app)) else CloudSession.transports() },
+    )
+
+    private fun doors(app: Context, consent: BucketConsent): BucketDoors {
         val phone = CloudSession.doors(consent)
-        BucketDoors { to, access ->
+        return BucketDoors { to, access ->
             if (!on(app)) {
                 phone.open(to, access)
             } else {

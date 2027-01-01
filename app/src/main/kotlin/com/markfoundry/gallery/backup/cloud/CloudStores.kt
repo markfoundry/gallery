@@ -37,6 +37,7 @@ import com.markfoundry.gallery.log.Log
 import com.markfoundry.sealedbucket.net.BucketConsent
 import com.markfoundry.sealedbucket.net.BucketGateway
 import com.markfoundry.sealedbucket.net.BucketPolicy
+import com.markfoundry.sealedbucket.net.BucketTransport
 import com.markfoundry.sealedbucket.net.JdkTransport
 import com.markfoundry.gallery.vault.android.KeystoreDeviceKey
 import com.markfoundry.sealedbucket.backup.cloud.BackupOptions
@@ -252,6 +253,15 @@ object CloudSession {
      */
     @Volatile internal var harnessDoors: ((BucketConsent) -> BucketDoors)? = null
 
+    /**
+     * The network the Rust engine sends over, one for each of its clients: the plain transport, since the engine signs every request and asks the
+     * consent itself. A harness with doors of its own must give its network too ([harnessTransports]): its requests never reach the real one.
+     */
+    internal fun transports(): BucketTransport = harnessTransports?.invoke() ?: if (harnessDoors != null) error("a harness with no network of its own") else JdkTransport()
+
+    /** [harnessDoors] for the engine: the debug harness's network, null in every build's own code. */
+    @Volatile internal var harnessTransports: (() -> BucketTransport)? = null
+
     private fun placeOf(config: CloudConfig) = Destination(config.host, config.bucket, config.prefix, config.region)
 
     /** The destination [config] saves, or null while its form was never filled in. */
@@ -264,11 +274,11 @@ object CloudSession {
 
     /**
      * The repository of the destination [config] saves: the choices are read at each call, and the consent again before every request. [doors]: the
-     * app's own ([CloudSession.doors]); the debug harness gives doors to a bucket of its own.
+     * app's own ([CloudSession.doors]), and [transports] the engine's network; a debug harness gives **both**, to a bucket of its own.
      */
-    internal fun repository(config: () -> CloudConfig, keep: File, cache: File, wrap: SecretWrap, doors: (BucketConsent) -> BucketDoors = ::doors): Repository {
+    internal fun repository(config: () -> CloudConfig, keep: File, cache: File, wrap: SecretWrap, doors: (BucketConsent) -> BucketDoors = ::doors, transports: () -> BucketTransport = ::transports): Repository {
         val consent = BucketConsent { host, bucket -> config().consents(host, bucket) }
-        return Repository(Host(keep, cache, wrap, doors(consent), consent, AppLog, android.os.SystemClock::elapsedRealtime)) { destinationOf(config()) }
+        return Repository(Host(keep, cache, wrap, doors(consent), consent, AppLog, android.os.SystemClock::elapsedRealtime, transports)) { destinationOf(config()) }
     }
 
     /** The repository of the destination this phone saves: its no-backup folder, its cache folder and the Keystore key the secrets are sealed with. */
