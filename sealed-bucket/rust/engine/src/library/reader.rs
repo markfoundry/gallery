@@ -4,7 +4,7 @@
 //! and every video client's), then wipes the key and the code; a key is only used inside `with_master`, which a close waits for.
 
 use crate::bucket::client::{Listed, S3Client};
-pub use crate::bucket::client::RangedAnswer;
+pub use crate::bucket::client::{RangedAnswer, S3Head};
 use crate::cancel::Cancel;
 use crate::error::{CloudError, CloudWhy, OpenWhy};
 use crate::ports::{Link, LinkSource, Log};
@@ -34,6 +34,8 @@ pub trait ObjectReads: Send + Sync {
     fn get_limited(&self, key: &str, limit: u64) -> Result<Option<Vec<u8>>, CloudError>;
     /// One ranged read; a missing object is `Err(Missing)` here.
     fn get_ranged(&self, key: &str, from: u64, to_inclusive: u64) -> Result<RangedAnswer, CloudError>;
+    /// What a `HEAD` of `key` answers now, `None` when it is not there (a 404 here is the object, never the bucket).
+    fn head(&self, key: &str) -> Result<Option<S3Head>, CloudError>;
 }
 
 /// Over S1's client (its tries, its error map, its 206 rules).
@@ -53,6 +55,10 @@ impl ObjectReads for S3Client {
 
     fn get_ranged(&self, key: &str, from: u64, to_inclusive: u64) -> Result<RangedAnswer, CloudError> {
         S3Client::get_ranged(self, key, from, to_inclusive)
+    }
+
+    fn head(&self, key: &str) -> Result<Option<S3Head>, CloudError> {
+        S3Client::head(self, key)
     }
 }
 

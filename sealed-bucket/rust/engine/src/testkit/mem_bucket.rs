@@ -131,6 +131,8 @@ pub struct Quirks {
     pub list_drops_token: bool,
     /// No answer carries a `Date`.
     pub no_date: bool,
+    /// No read (a GET or a HEAD of an object) carries an `ETag` (Kotlin `FakeS3Server.readsWithoutEtag`).
+    pub reads_without_etag: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -299,6 +301,14 @@ impl MemBucket {
     pub fn put(&self, key: &str, bytes: &[u8]) {
         let (versioned, now) = (self.shared.versioned, self.now_ms());
         store(&mut self.state(), versioned, now, key, Some(Object { bytes: bytes.to_vec(), meta: Vec::new(), etag: None }));
+    }
+
+    /// Stores `bytes` at `key` without a request, with `headers` every read of it answers (a storage class, a restore
+    /// state) and, when given, the `ETag` it answers as it is written here (a weak one, one that is no checksum).
+    pub fn put_with(&self, key: &str, bytes: &[u8], headers: &[(&str, &str)], etag: Option<&str>) {
+        let (versioned, now) = (self.shared.versioned, self.now_ms());
+        let meta = headers.iter().map(|(n, v)| ((*n).to_owned(), (*v).to_owned())).collect();
+        store(&mut self.state(), versioned, now, key, Some(Object { bytes: bytes.to_vec(), meta, etag: etag.map(str::to_owned) }));
     }
 
     pub fn remove(&self, key: &str) {
@@ -665,7 +675,10 @@ fn read(state: &State, call: &Call, key: &str) -> Response {
     };
     let len = o.bytes.len();
     let tag = o.etag.clone().unwrap_or_else(|| honest_etag(&state.quirks, &o.bytes));
-    let mut headers = vec![("ETag".to_owned(), tag), ("Accept-Ranges".to_owned(), "bytes".to_owned())];
+    let mut headers = vec![("Accept-Ranges".to_owned(), "bytes".to_owned())];
+    if !state.quirks.reads_without_etag {
+        headers.insert(0, ("ETag".to_owned(), tag));
+    }
     headers.extend(o.meta.iter().cloned());
     let range = if state.quirks.ignores_range { None } else { call.header("range").map(str::to_owned) };
     let Some(range) = range else {
