@@ -99,6 +99,7 @@ class EngineRoundtripTest {
     fun theEngineSetsUpAndBacksUpThroughTheKotlinPortsAndKotlinReadsWhatItWrote() {
         val engine = engine()
         assertEquals(EngineWhy.NO_SECRETS, engine.cannotStart())
+        assertEquals("the place the host's port names at this call", to.engine(), engine.destination())
 
         val attempt = checkNotNull(EngineHost.setup(engine, form).attempt(to.engine(), server.credentials.keyId, server.credentials.secret)) { "a door to the bucket" }
         assertEquals(SetupProbe.New, attempt.probe())
@@ -145,6 +146,12 @@ class EngineRoundtripTest {
         }
         assertEquals(listOf(idHex), entries.map { it.id })
         assertArrayEquals(photo, openOriginal(master, id, server.objects.getValue(PREFIX + "o/" + idHex).bytes))
+        // The row the engine wrote through the port keeps what Kotlin's own upload keeps: the hash of the plain bytes it sealed and the
+        // bucket's tag of the object it stored (the quick check of Free up space reads both).
+        val row = ledger.records(targetId).getValue(source.key)
+        fun hexOf(algorithm: String, bytes: ByteArray) = CloudKeys.hex(MessageDigest.getInstance(algorithm).digest(bytes))
+        assertEquals(hexOf("SHA-256", photo), row.sha256)
+        assertEquals(hexOf("MD5", server.objects.getValue(PREFIX + "o/" + idHex).bytes), row.copyTag)
 
         // Kotlin's restore of the Rust-written run, over the Kotlin gateway: its session checks the bucket's own list and the phone gets the bytes.
         val phone = FakeRestorePhone()
@@ -296,6 +303,21 @@ class EngineRoundtripTest {
         assertTrue("$statFailed", statFailed is com.markfoundry.sealedbucket.ffi.InternalException)
         assertCarriesNothingPrivate(statFailed)
         assertTrue("the unwinding left the process's run flag", com.markfoundry.sealedbucket.ffi.runIdle(0))
+        // The rows of what was deleted from the backup are a read like the others: one that fails ends the run, never reads as "nothing deleted".
+        val noRemoved = object : com.markfoundry.sealedbucket.backup.BackupLedger by MemoryLedger() {
+            override fun removed(target: String) = throw IllegalStateException("locked: $PRIVATE_PATH $PRIVATE_WORD")
+        }
+        val removedFailed = runCatching { backUp(engine, noRemoved, source, photo) }.exceptionOrNull()
+        assertTrue("$removedFailed", removedFailed is com.markfoundry.sealedbucket.ffi.InternalException)
+        assertCarriesNothingPrivate(removedFailed)
+        assertTrue(com.markfoundry.sealedbucket.ffi.runIdle(0))
+        assertTrue("nothing of the file was sent by a run that could not read what was deleted", server.objects.keys.none { it.startsWith(PREFIX + "o/") })
+        // A file deleted from the backup on purpose is left out of the run and counted, through the app's kind of ledger.
+        val deleted = MemoryLedger()
+        deleted.recordRemoved(targetId, com.markfoundry.sealedbucket.domain.BackupRemoved(source.key, source.sizeBytes, source.modifiedMs, "o/ab", 5))
+        val left = checkNotNull(backUp(engine, deleted, source, photo))
+        assertEquals(listOf(BackupEnd.Complete, 0, 1), listOf(left.end, left.copied, left.removed))
+        assertTrue(server.objects.keys.none { it.startsWith(PREFIX + "o/") })
         val ledger = MemoryLedger()
         assertEquals(1, checkNotNull(backUp(engine, ledger, source, photo)).copied)
         assertEquals(setOf("DCIM/b.jpg"), ledger.records(targetId).keys)
@@ -352,6 +374,14 @@ class EngineRoundtripTest {
             override fun pausedFor(): PauseKind? = null
 
             override fun progress(progress: BackupProgress) = Unit
+
+            override fun uploadsAllowed() = 4
+
+            override fun urgentPause(): PauseKind? = null
+
+            override fun bigUploadsAllowed() = 4
+
+            override fun listRead(bytes: Long) = Unit
         }),
         notes = EngineHost.notes(object : RunNotesPort {
             override fun planned(files: Int, bytes: Long, uploads: Int) = Unit
@@ -359,6 +389,8 @@ class EngineRoundtripTest {
             override fun heartbeat(done: Int, total: Int, bytesDone: Long, inFlight: Int) = Unit
 
             override fun paused(kind: PauseKind?, held: Boolean) = Unit
+
+            override fun uploadsLimit(allowed: Int, usual: Int) = Unit
 
             override fun fileEnded(mediaId: Long, sizeBytes: Long, seconds: Long, outcome: String) = Unit
         }),

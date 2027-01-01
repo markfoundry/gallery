@@ -66,7 +66,7 @@ fn each_file_is_written_hidden_and_shown_only_once_every_chunk_and_its_hash_pass
         let s = env.phone.with(|p| p.sources()).into_iter().find(|s| s.media_id == row.media_id).unwrap();
         let r = env.rows_for(e);
         assert_eq!(r.len(), 1);
-        assert_eq!(r[0], BackupRecord { key: s.key, size_bytes: s.size_bytes, modified_ms: s.modified_ms, dest_path: format!("o/{}", e.id), at_ms: r[0].at_ms });
+        assert_eq!(r[0], BackupRecord { key: s.key, size_bytes: s.size_bytes, modified_ms: s.modified_ms, dest_path: format!("o/{}", e.id), at_ms: r[0].at_ms, sha256: None, copy_tag: None });
     }
     assert!(env.phone.with(|p| p.pending.is_empty()), "no hidden row is left");
     // Hidden before a byte is written, shown only after the last one is synced.
@@ -785,7 +785,7 @@ fn a_resume_writes_the_ledger_row_only_for_the_file_exactly_as_its_publish_showe
             assert!(env.rows_for(&a).is_empty(), "an edited file is never said to be backed up by the object");
         } else {
             let r = env.rows_for(&a);
-            assert_eq!(r, vec![BackupRecord { key: s.key, size_bytes: s.size_bytes, modified_ms: s.modified_ms, dest_path: format!("o/{}", a.id), at_ms: r[0].at_ms }]);
+            assert_eq!(r, vec![BackupRecord { key: s.key, size_bytes: s.size_bytes, modified_ms: s.modified_ms, dest_path: format!("o/{}", a.id), at_ms: r[0].at_ms, sha256: None, copy_tag: None }]);
         }
     }
 }

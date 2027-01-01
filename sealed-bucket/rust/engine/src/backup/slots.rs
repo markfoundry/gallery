@@ -2,7 +2,8 @@
 //! run's own thread (`keyed_uploads`) adds every file in the plan's order, asks `take` whenever a slot may be free and says when
 //! a file `ended`; the upload threads never touch it, so it needs no lock.
 //!
-//! - At most `slots` files at once.
+//! - At most `slots` files at once, or fewer when `take_within` is given a limit (the host narrows the uploads while the phone
+//!   asks for it: a limit under one is one, and one over `slots` changes nothing). The lane rule below counts the narrowed slots.
 //! - A file under `small_below` is small. With two slots or more and a small file waiting, big files hold at most `slots - 1`:
 //!   the last slot is the small files' lane. Each kind keeps the plan's order, and of the two the earlier goes first.
 //! - What the files in flight hold in memory stays within `memory_budget`: a file that does not fit waits, except that a file
@@ -74,9 +75,23 @@ impl UploadSlots {
         }
     }
 
-    /// The plan position of the file to start now (counted as running from now), or `None` when none may start.
+    /// True while a file waits to start (not counting the ones in flight).
+    pub fn has_waiting(&self) -> bool {
+        !self.small.is_empty() || !self.big.is_empty()
+    }
+
+    /// `take_within` with no limit of the host's: every slot, and big files in any of them.
     pub fn take(&mut self) -> Option<usize> {
-        if self.running.len() >= self.slots {
+        self.take_within(i32::MAX, i32::MAX)
+    }
+
+    /// The plan position of the file to start now (counted as running from now), or `None` when none may start. `limit`: at
+    /// most this many at once, now. `big_limit`: of those, at most this many big files; the small files' lanes are not counted
+    /// by it. **Under one: big files go alone**, one at a time and only when nothing else is in flight and no small file
+    /// waits, so every small file goes first and a big one then has the line to itself.
+    pub fn take_within(&mut self, limit: i32, big_limit: i32) -> Option<usize> {
+        let open = usize::try_from(limit).unwrap_or(0).clamp(1, self.slots.max(1));
+        if self.running.len() >= open {
             return None;
         }
         let s = self.small.front().copied();
@@ -85,7 +100,7 @@ impl UploadSlots {
             (Some(s), Some(b)) if b.index < s.index => vec![b, s],
             _ => s.into_iter().chain(b).collect(),
         };
-        let w = order.into_iter().find(|w| self.fits(w))?;
+        let w = order.into_iter().find(|w| self.fits(w, open, big_limit))?;
         if w.small { self.small.pop_front() } else { self.big.pop_front() };
         self.running.insert(w.index, w);
         self.held += w.memory;
@@ -95,7 +110,10 @@ impl UploadSlots {
         Some(w.index)
     }
 
-    fn fits(&self, w: &Waiting) -> bool {
+    fn fits(&self, w: &Waiting, open: usize, big_limit: i32) -> bool {
+        if !w.small && big_limit < 1 {
+            return self.running.is_empty() && self.small.is_empty();
+        }
         if self.running.is_empty() {
             return true;
         }
@@ -103,7 +121,8 @@ impl UploadSlots {
         if w.small {
             return within || self.small_running == 0;
         }
-        let big_slots = if self.slots >= 2 && !self.small.is_empty() { self.slots - 1 } else { self.slots };
+        let lane = if open >= 2 && !self.small.is_empty() { open - 1 } else { open };
+        let big_slots = lane.min(usize::try_from(big_limit).unwrap_or(0));
         self.running.len() - self.small_running < big_slots && within
     }
 
@@ -223,6 +242,77 @@ mod tests {
         s.add(1, VIDEO, 0);
         s.add(2, VIDEO, 0);
         assert_eq!(take_all(&mut s), vec![0, 1]);
+    }
+
+    fn take_all_within(s: &mut UploadSlots, limit: i32, big_limit: i32) -> Vec<usize> {
+        std::iter::from_fn(|| s.take_within(limit, big_limit)).collect()
+    }
+
+    #[test]
+    fn a_limit_narrows_the_slots_only_for_the_ask_and_never_below_one() {
+        let mut s = slots(3, &[PHOTO, PHOTO, PHOTO, PHOTO]);
+        assert_eq!(take_all_within(&mut s, 1, i32::MAX), vec![0]);
+        assert_eq!(s.take_within(1, i32::MAX), None, "two in flight is over a limit of one");
+        assert_eq!(take_all_within(&mut s, 2, i32::MAX), vec![1]);
+        assert_eq!(take_all_within(&mut s, 99, i32::MAX), vec![2], "the files' own slots are the most, whatever is asked");
+        s.ended(0);
+        s.ended(1);
+        s.ended(2);
+        assert_eq!(take_all_within(&mut s, 0, i32::MAX), vec![3], "none or less is one");
+        let mut n = slots(3, &[PHOTO, PHOTO]);
+        assert_eq!(take_all_within(&mut n, -4, i32::MAX), vec![0], "a negative limit is one too");
+    }
+
+    #[test]
+    fn the_lane_for_small_files_follows_the_narrowed_count() {
+        let mut s = slots(3, &[VIDEO, VIDEO, PHOTO]);
+        assert_eq!(take_all_within(&mut s, 2, i32::MAX), vec![0, 2], "two slots: one video and the photo's lane, not two videos");
+        s.ended(0);
+        s.ended(2);
+        assert_eq!(take_all_within(&mut s, 1, i32::MAX), vec![1], "one slot: the next file, whatever its size");
+    }
+
+    #[test]
+    fn a_limit_on_big_files_holds_them_to_that_many_whatever_is_free_and_small_ones_are_not_counted() {
+        let mut s = slots(4, &[VIDEO, VIDEO, PHOTO, PHOTO, PHOTO, VIDEO]);
+        assert_eq!(take_all_within(&mut s, 4, 1), vec![0, 2, 3, 4], "one video, and the photos fill the rest");
+        s.ended(2);
+        s.ended(3);
+        s.ended(4);
+        assert_eq!(s.take_within(4, 1), None, "three slots are free and no photo waits: still no second video");
+        s.ended(0);
+        assert_eq!(take_all_within(&mut s, 4, 1), vec![1]);
+        assert_eq!(s.take_within(4, i32::MAX), Some(5), "without the limit the next one starts beside it");
+    }
+
+    #[test]
+    fn under_one_big_files_go_alone_after_every_small_file() {
+        // Videos first in the plan, and still every photo goes before them.
+        let mut s = slots(4, &[VIDEO, VIDEO, PHOTO, PHOTO, PHOTO, PHOTO, PHOTO]);
+        assert_eq!(take_all_within(&mut s, 4, 0), vec![2, 3, 4, 5], "the photos, four at once");
+        s.ended(2);
+        assert_eq!(take_all_within(&mut s, 4, 0), vec![6], "the last photo, and no video beside photos");
+        s.ended(3);
+        s.ended(4);
+        s.ended(5);
+        assert_eq!(s.take_within(4, 0), None, "one photo is still in flight: the video waits for the line");
+        s.ended(6);
+        assert_eq!(take_all_within(&mut s, 4, 0), vec![0], "then one video, alone");
+        s.ended(0);
+        assert_eq!(take_all_within(&mut s, 4, 0), vec![1]);
+        s.ended(1);
+        assert_eq!(s.take_within(4, 0), None);
+        // A photo that waits again (it gave its slot back) goes beside a video that is in flight, as ever: nothing ever stalls.
+        let mut t = slots(4, &[VIDEO, PHOTO]);
+        assert_eq!(take_all_within(&mut t, 4, 0), vec![1]);
+        t.ended(1);
+        assert_eq!(take_all_within(&mut t, 4, 0), vec![0]);
+        t.put_back(1, 1, 1);
+        assert_eq!(t.take_within(4, 0), Some(1));
+        // Only videos: one at a time.
+        let mut v = slots(2, &[VIDEO, VIDEO]);
+        assert_eq!(take_all_within(&mut v, 2, 0), vec![0]);
+        assert!(v.has_waiting());
     }
 
     #[test]

@@ -331,7 +331,7 @@ fn the_sheet_counts_a_file_already_on_this_phone_by_the_visits_marks_and_leaves_
     let row = w.phone.add(Add::new("IMG_1.jpg", &files[0].1));
     let source = w.phone.with(|p| p.sources()).into_iter().find(|s| s.media_id == row.media_id).unwrap();
     let target = w.rig.spot.0.lock().unwrap().clone().unwrap().target_id();
-    let record = BackupRecord { key: source.key, size_bytes: source.size_bytes, modified_ms: source.modified_ms, dest_path: format!("o/{}", kit::orig_id(1)), at_ms: 1 };
+    let record = BackupRecord { key: source.key, size_bytes: source.size_bytes, modified_ms: source.modified_ms, dest_path: format!("o/{}", kit::orig_id(1)), at_ms: 1, sha256: None, copy_tag: None };
     ledger.record(target, record).unwrap();
     let repo = Repository::new(w.rig.host.clone(), w.rig.spot.clone());
     let visit = repo.library(LibraryHost { link: Arc::new(Wifi), phone: w.phone.clone(), ledger: ledger.clone(), saved_cap: 0, private_folder: gcb_engine::library::rows::Marks::None });

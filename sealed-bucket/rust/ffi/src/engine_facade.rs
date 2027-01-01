@@ -175,6 +175,11 @@ impl EngineRepository {
         self.repo.cannot_start().map(Into::into)
     }
 
+    /// Where the backup lives now, as the host's `PlacesPort` says at this call; `None`: no destination is chosen.
+    pub fn destination(&self) -> Option<m::Destination> {
+        self.repo.destination().map(Into::into)
+    }
+
     /// The stamp the device's records of this key and place carry, or `None` when nothing could start.
     pub fn stamp(&self) -> Option<String> {
         self.repo.stamp()

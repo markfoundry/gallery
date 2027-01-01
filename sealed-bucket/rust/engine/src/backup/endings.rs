@@ -140,6 +140,8 @@ pub fn decode(bytes: &[u8], target: &str) -> Option<BackupFinish> {
         damaged: count(opt(&o, "damaged")),
         duplicates: count(opt(&o, "dups")),
         duplicate_bytes: opt(&o, "dupBytes").max(0) as u64,
+        // Kotlin's finish keeps no count of the files left out as deleted (`BackupFinishCodec` names none): a saved ending reads 0.
+        removed: 0,
     };
     let at_ms = req(&o, "at")?;
     let free_at_end = match o.get("freeAtEnd") {

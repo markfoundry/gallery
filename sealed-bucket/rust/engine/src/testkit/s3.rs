@@ -1,7 +1,7 @@
 //! Stream S3's own fakes (only S3 edits this file): Kotlin BackupFixtures' `MemoryLedger` and `MemoryPhone`, and the
 //! thumbnail maker CloudRig uses.
 
-use crate::ports::{BackupRecord, BackupRun, BackupSkip, BackupSource, FileStat, Ledger, PortError, SourceReader, ThumbnailMaker};
+use crate::ports::{BackupRecord, BackupRemoved, BackupRun, BackupSkip, BackupSource, FileStat, Ledger, PortError, SourceReader, ThumbnailMaker};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::atomic::{AtomicI64, AtomicUsize, Ordering};
 use std::sync::{Mutex, MutexGuard, PoisonError};
@@ -16,6 +16,7 @@ struct Books {
     runs: HashMap<String, BackupRun>,
     skips: HashMap<String, BTreeMap<String, BackupSkip>>,
     finishes: HashMap<String, Vec<u8>>,
+    gone: HashMap<String, BTreeMap<String, BackupRemoved>>,
     written: usize,
 }
 
@@ -53,6 +54,10 @@ impl Ledger for MemoryLedger {
             return Err(PortError::Full);
         }
         b.written += 1;
+        // A new copy of the file: what was said of its deleted one no longer holds.
+        if let Some(g) = b.gone.get_mut(&target) {
+            g.remove(&record.key);
+        }
         b.records.entry(target).or_default().insert(record.key.clone(), record);
         Ok(())
     }
@@ -99,12 +104,44 @@ impl Ledger for MemoryLedger {
         b.runs.remove(&target);
         b.skips.remove(&target);
         b.finishes.remove(&target);
+        b.gone.remove(&target);
     }
 
     fn forget(&self, target: String, key: String) {
         if let Some(r) = lock(&self.books).records.get_mut(&target) {
             r.remove(&key);
         }
+    }
+
+    fn removed(&self, target: String) -> Vec<BackupRemoved> {
+        lock(&self.books).gone.get(&target).map(|r| r.values().cloned().collect()).unwrap_or_default()
+    }
+
+    fn mark_removed(&self, target: String, dest: String, at_ms: i64) -> Result<u32, PortError> {
+        let mut b = lock(&self.books);
+        let rows: Vec<BackupRecord> = b.records.get(&target).map(|r| r.values().filter(|r| r.dest_path == dest).cloned().collect()).unwrap_or_default();
+        for r in &rows {
+            b.records.entry(target.clone()).or_default().remove(&r.key);
+            let gone = BackupRemoved { key: r.key.clone(), size_bytes: r.size_bytes, modified_ms: r.modified_ms, dest_path: dest.clone(), at_ms, again: false };
+            b.gone.entry(target.clone()).or_default().insert(r.key.clone(), gone);
+        }
+        Ok(rows.len() as u32)
+    }
+
+    fn record_removed(&self, target: String, removed: BackupRemoved) -> Result<(), PortError> {
+        lock(&self.books).gone.entry(target).or_default().insert(removed.key.clone(), removed);
+        Ok(())
+    }
+
+    fn unremove(&self, target: String, dest: String) -> Result<u32, PortError> {
+        let mut b = lock(&self.books);
+        let rows: Vec<BackupRemoved> = b.gone.get(&target).map(|r| r.values().filter(|r| r.dest_path == dest).cloned().collect()).unwrap_or_default();
+        for r in &rows {
+            b.gone.entry(target.clone()).or_default().remove(&r.key);
+            let back = BackupRecord { key: r.key.clone(), size_bytes: r.size_bytes, modified_ms: r.modified_ms, dest_path: dest.clone(), at_ms: r.at_ms, sha256: None, copy_tag: None };
+            b.records.entry(target.clone()).or_default().entry(r.key.clone()).or_insert(back);
+        }
+        Ok(rows.len() as u32)
     }
 }
 

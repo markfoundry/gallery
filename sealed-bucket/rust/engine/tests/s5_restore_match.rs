@@ -73,7 +73,7 @@ fn here(folder: &str, how: How, new_row: Option<BackupSource>) -> Found {
 }
 
 fn rec(s: &BackupSource, id: &str) -> BackupRecord {
-    BackupRecord { key: s.key.clone(), size_bytes: s.size_bytes, modified_ms: s.modified_ms, dest_path: format!("o/{id}"), at_ms: 1 }
+    BackupRecord { key: s.key.clone(), size_bytes: s.size_bytes, modified_ms: s.modified_ms, dest_path: format!("o/{id}"), at_ms: 1, sha256: None, copy_tag: None }
 }
 
 // ------------------------------------------------------------------------------------------------------------ tier A

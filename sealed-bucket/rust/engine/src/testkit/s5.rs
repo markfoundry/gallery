@@ -635,6 +635,19 @@ impl Ledger for MemLedger {
             m.remove(&key);
         }
     }
+    // A restore writes copied rows only: this ledger keeps no removed ones.
+    fn removed(&self, _: String) -> Vec<crate::ports::BackupRemoved> {
+        Vec::new()
+    }
+    fn mark_removed(&self, _: String, _: String, _: i64) -> Result<u32, PortError> {
+        Ok(0)
+    }
+    fn record_removed(&self, _: String, _: crate::ports::BackupRemoved) -> Result<(), PortError> {
+        Ok(())
+    }
+    fn unremove(&self, _: String, _: String) -> Result<u32, PortError> {
+        Ok(0)
+    }
 }
 
 /// The bucket's list in memory; `fails` answers every look-up with that error.

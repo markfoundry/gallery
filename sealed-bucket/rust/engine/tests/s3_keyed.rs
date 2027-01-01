@@ -5,7 +5,7 @@
 mod common;
 
 use common::s3::Latch;
-use gcb_engine::backup::engine::{Control, NoNotes, PauseKind};
+use gcb_engine::backup::engine::{Control, NoNotes, PauseKind, RunNotes};
 use gcb_engine::backup::keyed_uploads::{Attempt, Halt, KeyedUploads, RunSink, Tally};
 use gcb_engine::backup::target::{Fail, KeyedTarget};
 use gcb_engine::cancel::Cancel;
@@ -68,12 +68,15 @@ impl KeyedTarget for Scripted {
 struct Sink {
     recorded: Vec<i64>,
     left: Vec<i64>,
+    /// How many files are recorded so far, for a host's answer that follows the run (Kotlin's tests read `recorded.size`).
+    count: Arc<AtomicUsize>,
 }
 
 impl RunSink for Sink {
     fn report(&mut self, _t: &Tally, _current: &str, _in_flight: u64) {}
     fn record(&mut self, s: &BackupSource) -> Result<(), Fail> {
         self.recorded.push(s.media_id);
+        self.count.fetch_add(1, Ordering::SeqCst);
         Ok(())
     }
     fn leave_alone(&mut self, s: &BackupSource) -> Result<(), Fail> {
@@ -93,6 +96,9 @@ struct Ctl {
     hold: Option<Box<dyn Fn() -> bool + Send + Sync>>,
     between: Option<Box<dyn Fn() -> bool + Send + Sync>>,
     paused: Option<PauseKind>,
+    allowed: Option<Box<dyn Fn() -> i32 + Send + Sync>>,
+    urgent: Option<Box<dyn Fn() -> Option<PauseKind> + Send + Sync>>,
+    big: Option<i32>,
 }
 
 impl Control for Ctl {
@@ -108,6 +114,15 @@ impl Control for Ctl {
     fn paused_for(&self) -> Option<PauseKind> {
         self.paused
     }
+    fn uploads_allowed(&self) -> i32 {
+        self.allowed.as_ref().map_or(4, |f| f())
+    }
+    fn urgent_pause(&self) -> Option<PauseKind> {
+        self.urgent.as_ref().and_then(|f| f())
+    }
+    fn big_uploads_allowed(&self) -> i32 {
+        self.big.unwrap_or(4)
+    }
 }
 
 fn files(phone: &MemoryPhone, ids: std::ops::RangeInclusive<i64>) -> Vec<BackupSource> {
@@ -115,10 +130,14 @@ fn files(phone: &MemoryPhone, ids: std::ops::RangeInclusive<i64>) -> Vec<BackupS
 }
 
 fn run(target: &Scripted, control: &dyn Control, sources: &[BackupSource], tally: &mut Tally, sink: &mut Sink, copy: &(dyn Fn(&BackupSource, &dyn Halt) -> Result<Attempt, Fail> + Sync)) -> Result<BackupEnd, Fail> {
+    run_noted(target, control, &NoNotes, sources, tally, sink, copy)
+}
+
+fn run_noted(target: &Scripted, control: &dyn Control, notes: &dyn RunNotes, sources: &[BackupSource], tally: &mut Tally, sink: &mut Sink, copy: &(dyn Fn(&BackupSource, &dyn Halt) -> Result<Attempt, Fail> + Sync)) -> Result<BackupEnd, Fail> {
     let cancel = Cancel::new();
     let clock = ManualClock::new(0);
     let copy = |s: &BackupSource, h: &dyn Halt, _p: &dyn Fn(u64)| copy(s, h);
-    KeyedUploads { target, control, notes: &NoNotes, cancel: &cancel, clock: &clock, copy: &copy, hasher: None, poll_ms: 20 }.run(sources, tally, sink)
+    KeyedUploads { target, control, notes, cancel: &cancel, clock: &clock, copy: &copy, hasher: None, poll_ms: 20 }.run(sources, tally, sink)
 }
 
 #[test]
@@ -296,7 +315,7 @@ fn a_pacer_that_says_no_for_a_stop_or_the_vault_hold_still_ends_the_uploads_in_f
                 e3.store(true, Ordering::SeqCst);
                 false
             })),
-            paused: None,
+            ..Ctl::default()
         };
         let mut sink = Sink::default();
         let r = run(&target, &ctl, &files(&phone, 1..=3), &mut Tally::default(), &mut sink, &|s, _| {
@@ -343,4 +362,317 @@ fn one_at_a_time_a_file_as_big_as_one_that_was_too_big_is_left_alone_without_a_t
     assert_eq!(*tried.lock().unwrap(), vec![1, 3]);
     assert_eq!(sink.left, vec![1, 2]);
     assert_eq!(tally.copied, 1);
+}
+
+// ------------------------------------------------------------------------------------------- the host's upload controls
+
+fn sorted(mut v: Vec<i64>) -> Vec<i64> {
+    v.sort();
+    v
+}
+
+/// Kotlin's `peaks`: nine files with `allowed` (given the files recorded so far) as the host's limit; the most that were in
+/// flight while `wide` said the limit was lifted, and while it did not. The first `together` files that start while it is
+/// lifted wait for each other (up to 5 s), so a slow machine cannot make the wide phase look narrower.
+fn peaks(n: u32, allowed: impl Fn(usize) -> i32 + Send + Sync + 'static, wide: impl Fn(usize) -> bool + Sync, together: usize) -> (usize, usize) {
+    let phone = MemoryPhone::new();
+    let mut sink = Sink::default();
+    let (done, d) = (sink.count.clone(), sink.count.clone());
+    let ctl = Ctl { allowed: Some(Box::new(move || allowed(d.load(Ordering::SeqCst)))), ..Ctl::default() };
+    let (running, narrow_peak, wide_peak) = (AtomicUsize::new(0), AtomicUsize::new(0), AtomicUsize::new(0));
+    let barrier = Latch::new(together);
+    let r = run(&Scripted::new(n), &ctl, &files(&phone, 1..=9), &mut Tally::default(), &mut sink, &|_, _| {
+        let now = running.fetch_add(1, Ordering::SeqCst) + 1;
+        let is_wide = wide(done.load(Ordering::SeqCst));
+        let peak = if is_wide { &wide_peak } else { &narrow_peak };
+        peak.fetch_max(now, Ordering::SeqCst);
+        if is_wide {
+            barrier.count_down();
+            barrier.wait(5);
+        } else {
+            std::thread::sleep(std::time::Duration::from_millis(40));
+        }
+        // The peak is read again once the others of the phase are in: an upload that began before them is not the last to count.
+        peak.fetch_max(running.load(Ordering::SeqCst), Ordering::SeqCst);
+        running.fetch_sub(1, Ordering::SeqCst);
+        Ok(Attempt::Copied(1))
+    });
+    assert_eq!(r, Ok(BackupEnd::Complete));
+    assert_eq!(sorted(sink.recorded), (1..=9).collect::<Vec<i64>>(), "every file was copied");
+    (narrow_peak.load(Ordering::SeqCst), wide_peak.load(Ordering::SeqCst))
+}
+
+#[test]
+fn the_host_can_narrow_the_uploads_at_once_and_let_them_go_back_up_when_it_ends() {
+    // The target allows three; the host says one until three files are done, then lifts it.
+    let (narrow, wide) = peaks(3, |done| if done >= 3 { 3 } else { 1 }, |done| done >= 3, 3);
+    assert_eq!(narrow, 1, "one at a time while the host narrows it");
+    assert_eq!(wide, 3, "the full three again once it does not");
+}
+
+#[test]
+fn the_host_never_raises_the_targets_own_count() {
+    assert_eq!(peaks(2, |_| 99, |_| true, 2).1, 2, "a limit over the target's own changes nothing");
+}
+
+#[test]
+fn a_limit_of_none_or_less_slows_the_run_to_one_at_a_time_and_does_not_end_it_with_files_untouched() {
+    // peaks() checks that the run was Complete and every file was copied.
+    assert_eq!(peaks(3, |_| 0, |_| false, 0).0, 1);
+    assert_eq!(peaks(3, |_| -4, |_| false, 0).0, 1, "a negative limit is one too");
+}
+
+/// Kotlin's `startedWhileTheLimitWasLifted`: `count` files on three slots, the first held in flight by the test. The host's
+/// limit is 1 until the test lifts it to 3 while the first file runs; after many looks of the run's thread (its poll is 20 ms)
+/// the files that started by then are noted, and the first is let go. Answers those, the end, what was recorded, and the count.
+fn started_while_the_limit_was_lifted(make: impl FnOnce(Box<dyn Fn() -> i32 + Send + Sync>) -> Ctl, count: i64) -> (Vec<i64>, BackupEnd, Vec<i64>, u32) {
+    let phone = MemoryPhone::new();
+    let target = Scripted::new(3);
+    let lifted = Arc::new(AtomicBool::new(false));
+    let l = lifted.clone();
+    let ctl = make(Box::new(move || if l.load(Ordering::SeqCst) { 3 } else { 1 }));
+    let started = Mutex::new(Vec::new());
+    let (first, release) = (Latch::new(1), Latch::new(1));
+    let sources = files(&phone, 1..=count);
+    std::thread::scope(|scope| {
+        let going = scope.spawn(|| {
+            let (mut tally, mut sink) = (Tally::default(), Sink::default());
+            let end = run(&target, &ctl, &sources, &mut tally, &mut sink, &|s, _| {
+                started.lock().unwrap().push(s.media_id);
+                if s.media_id == 1 {
+                    first.count_down();
+                    assert!(release.wait(10));
+                }
+                Ok(Attempt::Copied(1))
+            });
+            (end, sink.recorded, tally.done)
+        });
+        assert!(first.wait(10));
+        lifted.store(true, Ordering::SeqCst);
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        let while_it_ran = started.lock().unwrap().clone();
+        release.count_down();
+        let (end, recorded, done) = going.join().unwrap();
+        (while_it_ran, end.unwrap(), recorded, done)
+    })
+}
+
+#[test]
+fn a_limit_lifted_while_a_file_runs_starts_nothing_until_the_next_file_ends() {
+    // Every file start came after the pacer's check at a file end; a limit that goes up between two file ends is not such a check.
+    let (while_it_ran, end, recorded, _) = started_while_the_limit_was_lifted(|limit| Ctl { allowed: Some(limit), ..Ctl::default() }, 5);
+    assert_eq!(while_it_ran, vec![1], "nothing started while the first file was still in flight");
+    assert_eq!(end, BackupEnd::Complete);
+    assert_eq!(sorted(recorded), vec![1, 2, 3, 4, 5], "the limit went up at the first file's end, and every file was copied");
+}
+
+#[test]
+fn a_limit_lifted_while_the_phone_says_pause_never_starts_a_file_and_a_pause_that_ends_uploads_ends_the_run() {
+    let pausing = |limit| Ctl { allowed: Some(limit), between: Some(Box::new(|| false)), paused: Some(PauseKind::EndUploads), ..Ctl::default() };
+    let (while_it_ran, end, recorded, done) = started_while_the_limit_was_lifted(pausing, 5);
+    assert_eq!(while_it_ran, vec![1]);
+    assert_eq!(end, BackupEnd::Stopped);
+    assert_eq!(recorded, vec![1], "only the file in flight was copied");
+    assert_eq!(done, 1);
+}
+
+#[test]
+fn a_limit_lifted_while_a_battery_pause_holds_starts_no_file_and_the_one_in_flight_finishes() {
+    let pausing = |limit| Ctl { allowed: Some(limit), between: Some(Box::new(|| false)), paused: Some(PauseKind::LetUploadsFinish), ..Ctl::default() };
+    let (while_it_ran, end, recorded, _) = started_while_the_limit_was_lifted(pausing, 5);
+    assert_eq!(while_it_ran, vec![1]);
+    assert_eq!(end, BackupEnd::Stopped);
+    assert_eq!(recorded, vec![1]);
+}
+
+/// What the run told its log of pauses and limits; `battery` opens at the first pause that lets the uploads finish.
+struct Noted {
+    pauses: Mutex<Vec<Option<PauseKind>>>,
+    limits: Mutex<Vec<(u32, u32)>>,
+    battery: Latch,
+}
+
+impl Noted {
+    fn new() -> Noted {
+        Noted { pauses: Mutex::new(Vec::new()), limits: Mutex::new(Vec::new()), battery: Latch::new(1) }
+    }
+}
+
+impl RunNotes for Noted {
+    fn paused(&self, kind: Option<PauseKind>, _held: bool) {
+        self.pauses.lock().unwrap().push(kind);
+        if kind == Some(PauseKind::LetUploadsFinish) {
+            self.battery.count_down();
+        }
+    }
+    fn uploads_limit(&self, allowed: u32, usual: u32) {
+        self.limits.lock().unwrap().push((allowed, usual));
+    }
+}
+
+/// Kotlin's `gatedRun`: `count` files whose copies are `copy` (given the latch the test opens at the end); once `in_flight`
+/// files are in flight the test calls `then`, waits `release_after_ms` for the run's thread, and opens the latch. Answers the
+/// end, the files that started and the ones recorded, both in order of their ids.
+fn gated_run(target: &Scripted, ctl: &Ctl, notes: &Noted, count: i64, in_flight: usize, then: impl FnOnce(), release_after_ms: u64, copy: &(dyn Fn(&BackupSource, &Latch) -> Attempt + Sync)) -> (BackupEnd, Vec<i64>, Vec<i64>) {
+    let phone = MemoryPhone::new();
+    let sources = files(&phone, 1..=count);
+    let started = Mutex::new(Vec::new());
+    let (up, hold) = (Latch::new(in_flight), Latch::new(1));
+    std::thread::scope(|scope| {
+        let going = scope.spawn(|| {
+            let mut sink = Sink::default();
+            let end = run_noted(target, ctl, notes, &sources, &mut Tally::default(), &mut sink, &|s, _| {
+                started.lock().unwrap().push(s.media_id);
+                up.count_down();
+                Ok(copy(s, &hold))
+            });
+            (end, sink.recorded)
+        });
+        assert!(up.wait(10));
+        then();
+        std::thread::sleep(std::time::Duration::from_millis(release_after_ms));
+        hold.count_down();
+        let (end, recorded) = going.join().unwrap();
+        (end.unwrap(), sorted(started.lock().unwrap().clone()), sorted(recorded))
+    })
+}
+
+fn urgent_when(on: &Arc<Mutex<Option<PauseKind>>>) -> Option<Box<dyn Fn() -> Option<PauseKind> + Send + Sync>> {
+    let on = on.clone();
+    Some(Box::new(move || *on.lock().unwrap()))
+}
+
+#[test]
+fn a_pause_the_host_cannot_wait_for_ends_the_run_at_once_and_halts_the_uploads_without_a_file_ending() {
+    let urgent = Arc::new(Mutex::new(None));
+    let (target, notes) = (Scripted::new(3), Noted::new());
+    let ctl = Ctl { urgent: urgent_when(&urgent), ..Ctl::default() };
+    // The three copies wait for the halt, which only the urgent pause can bring: no file ends before it.
+    let (end, started, _) = gated_run(&target, &ctl, &notes, 6, 3, || *urgent.lock().unwrap() = Some(PauseKind::EndUploads), 0, &|_, _| {
+        assert!(target.halted.wait(10));
+        Attempt::Stopped
+    });
+    assert_eq!(end, BackupEnd::Stopped);
+    assert_eq!(started, vec![1, 2, 3], "no file started after it");
+    assert_eq!(*notes.pauses.lock().unwrap(), vec![Some(PauseKind::EndUploads)]);
+    assert_eq!(target.halts(), vec![true, false]);
+}
+
+#[test]
+fn a_pause_that_lets_the_uploads_finish_starts_no_file_at_once_and_does_not_halt_them() {
+    let urgent = Arc::new(Mutex::new(None));
+    let (target, notes) = (Scripted::new(3), Noted::new());
+    let ctl = Ctl { urgent: urgent_when(&urgent), ..Ctl::default() };
+    let (end, started, recorded) = gated_run(&target, &ctl, &notes, 6, 3, || *urgent.lock().unwrap() = Some(PauseKind::LetUploadsFinish), 300, &|_, hold| {
+        assert!(hold.wait(10));
+        Attempt::Copied(1)
+    });
+    assert_eq!(end, BackupEnd::Stopped);
+    assert_eq!(started, vec![1, 2, 3], "the three in flight finished, none started after the pause");
+    assert_eq!(recorded, vec![1, 2, 3]);
+    assert!(target.halts().is_empty(), "nothing was halted");
+}
+
+/// Kotlin's `batteryThenUrgent`: four files on three slots. The first ends at once and the pacer says to leave the phone alone
+/// for the battery (the uploads in flight finish); the other two are long (they end when the run halts them, or when the test
+/// lets them go). Once that pause is on record the host answers `answer` to the urgent check.
+fn battery_then_urgent(target: &Scripted, notes: &Noted, answer: PauseKind, release_after_ms: u64) -> (BackupEnd, Vec<i64>, Vec<i64>) {
+    let urgent = Arc::new(Mutex::new(None));
+    let ctl = Ctl { between: Some(Box::new(|| false)), paused: Some(PauseKind::LetUploadsFinish), urgent: urgent_when(&urgent), ..Ctl::default() };
+    let then = || {
+        assert!(notes.battery.wait(10));
+        *urgent.lock().unwrap() = Some(answer);
+    };
+    gated_run(target, &ctl, notes, 4, 3, then, release_after_ms, &|s, hold| {
+        if s.media_id != 1 {
+            if answer == PauseKind::EndUploads {
+                assert!(target.halted.wait(10));
+            } else {
+                assert!(hold.wait(10));
+            }
+        }
+        Attempt::Copied(1)
+    })
+}
+
+#[test]
+fn a_memory_shortage_ends_the_uploads_that_a_battery_pause_left_to_finish() {
+    let (target, notes) = (Scripted::new(3), Noted::new());
+    let (end, started, _) = battery_then_urgent(&target, &notes, PauseKind::EndUploads, 0);
+    assert_eq!(end, BackupEnd::Stopped);
+    assert_eq!(*notes.pauses.lock().unwrap(), vec![Some(PauseKind::LetUploadsFinish), Some(PauseKind::EndUploads)], "the battery's pause, then the memory's");
+    assert_eq!(target.halts(), vec![true, false], "the uploads in flight were halted, not left to run to their end");
+    assert_eq!(started, vec![1, 2, 3], "no file started after the pauses");
+}
+
+#[test]
+fn a_repeated_let_them_finish_while_paused_is_not_a_line_every_second() {
+    let (target, notes) = (Scripted::new(3), Noted::new());
+    let (end, _, recorded) = battery_then_urgent(&target, &notes, PauseKind::LetUploadsFinish, 300);
+    assert_eq!(end, BackupEnd::Stopped);
+    assert_eq!(*notes.pauses.lock().unwrap(), vec![Some(PauseKind::LetUploadsFinish)], "one line for the pause, however often the host says the same");
+    assert!(target.halts().is_empty(), "nothing was halted");
+    assert_eq!(recorded, vec![1, 2, 3]);
+}
+
+#[test]
+fn a_pause_the_host_cannot_wait_for_is_not_asked_once_every_file_has_started() {
+    let urgent = Arc::new(Mutex::new(None));
+    let (target, notes) = (Scripted::new(3), Noted::new());
+    let ctl = Ctl { urgent: urgent_when(&urgent), ..Ctl::default() };
+    let (end, _, recorded) = gated_run(&target, &ctl, &notes, 2, 2, || *urgent.lock().unwrap() = Some(PauseKind::EndUploads), 300, &|_, hold| {
+        assert!(hold.wait(10));
+        Attempt::Copied(1)
+    });
+    assert_eq!(end, BackupEnd::Complete, "the last files in flight are left to finish: nothing is waiting to start");
+    assert_eq!(recorded, vec![1, 2]);
+    assert!(notes.pauses.lock().unwrap().is_empty());
+}
+
+#[test]
+fn the_log_is_told_when_the_limit_changes_and_not_when_it_does_not() {
+    let phone = MemoryPhone::new();
+    let notes = Noted::new();
+    let mut sink = Sink::default();
+    let done = sink.count.clone();
+    // One at a time from the start; the host lifts it, and the run goes up at the end of the second file.
+    let ctl = Ctl { allowed: Some(Box::new(move || if done.load(Ordering::SeqCst) >= 2 { 3 } else { 1 })), ..Ctl::default() };
+    let r = run_noted(&Scripted::new(3), &ctl, &notes, &files(&phone, 1..=6), &mut Tally::default(), &mut sink, &|_, _| Ok(Attempt::Copied(1)));
+    assert_eq!(r, Ok(BackupEnd::Complete));
+    assert_eq!(*notes.limits.lock().unwrap(), vec![(1, 3), (3, 3)]);
+    let quiet = Noted::new();
+    run_noted(&Scripted::new(3), &Ctl::default(), &quiet, &files(&phone, 11..=16), &mut Tally::default(), &mut Sink::default(), &|_, _| Ok(Attempt::Copied(1))).unwrap();
+    assert!(quiet.limits.lock().unwrap().is_empty(), "a limit that never changes says nothing");
+}
+
+#[test]
+fn with_no_big_uploads_allowed_every_small_file_goes_first_and_then_one_big_file_at_a_time() {
+    let phone = MemoryPhone::new();
+    // Two videos first in the plan (the copies are scripted, so only the size the plan gives counts), then three photos.
+    let sources: Vec<BackupSource> = (1..=5i64)
+        .map(|i| {
+            let mut s = phone.add(i, 100);
+            if i <= 2 {
+                s.size_bytes = gcb_engine::backup::slots::SMALL_BELOW;
+            }
+            s
+        })
+        .collect();
+    let ctl = Ctl { big: Some(0), ..Ctl::default() };
+    let (running, started) = (AtomicUsize::new(0), Mutex::new(Vec::new()));
+    let r = run(&Scripted::new(3), &ctl, &sources, &mut Tally::default(), &mut Sink::default(), &|s, _| {
+        started.lock().unwrap().push(s.media_id);
+        let big = s.media_id <= 2;
+        let now = running.fetch_add(1, Ordering::SeqCst) + 1;
+        std::thread::sleep(std::time::Duration::from_millis(30));
+        if big {
+            assert_eq!((now, running.load(Ordering::SeqCst)), (1, 1), "a big file has the line to itself");
+        }
+        running.fetch_sub(1, Ordering::SeqCst);
+        Ok(Attempt::Copied(1))
+    });
+    assert_eq!(r, Ok(BackupEnd::Complete));
+    let started = started.lock().unwrap().clone();
+    assert_eq!(sorted(started[..3].to_vec()), vec![3, 4, 5], "the photos first, though the videos are first in the plan");
+    assert_eq!(started[3..], [1, 2]);
 }

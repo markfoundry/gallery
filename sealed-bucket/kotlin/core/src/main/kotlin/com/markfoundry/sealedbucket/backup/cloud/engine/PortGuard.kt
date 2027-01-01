@@ -44,6 +44,14 @@ internal class GuardedControl(private val control: BackupControlPort) : BackupCo
     override fun pausedFor(): PauseKind? = guarded { control.pausedFor() }
 
     override fun progress(progress: BackupProgress) = guarded { control.progress(progress) }
+
+    override fun uploadsAllowed(): Int = guarded { control.uploadsAllowed() }
+
+    override fun urgentPause(): PauseKind? = guarded { control.urgentPause() }
+
+    override fun bigUploadsAllowed(): Int = guarded { control.bigUploadsAllowed() }
+
+    override fun listRead(bytes: Long) = guarded { control.listRead(bytes) }
 }
 
 internal class GuardedNotes(private val notes: RunNotesPort) : RunNotesPort {
@@ -52,6 +60,8 @@ internal class GuardedNotes(private val notes: RunNotesPort) : RunNotesPort {
     override fun heartbeat(done: Int, total: Int, bytesDone: Long, inFlight: Int) = guarded { notes.heartbeat(done, total, bytesDone, inFlight) }
 
     override fun paused(kind: PauseKind?, held: Boolean) = guarded { notes.paused(kind, held) }
+
+    override fun uploadsLimit(allowed: Int, usual: Int) = guarded { notes.uploadsLimit(allowed, usual) }
 
     override fun fileEnded(mediaId: Long, sizeBytes: Long, seconds: Long, outcome: String) = guarded { notes.fileEnded(mediaId, sizeBytes, seconds, outcome) }
 }

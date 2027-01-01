@@ -754,6 +754,7 @@ impl p::ThumbnailMaker for ForeignThumbnailMaker {
 // --------------------------------------------------------------------------------------------------------- the ledger
 
 record!(
+    /// One file the ledger knows is at the destination (Kotlin `domain.BackupRecord`).
     #[derive(Debug)]
     BackupRecord ~ BackupRecord {
         key: String = same / same,
@@ -761,6 +762,25 @@ record!(
         modified_ms: i64 = same / same,
         dest_path: String = same / same,
         at_ms: i64 = same / same,
+        /// The SHA-256 (lower-case hex) of the bytes this phone's own upload sealed, and only when the bucket vouched for them;
+        /// `None` for a file found already there, a duplicate and a row a restore wrote.
+        sha256: Option<String> = same / same,
+        /// The bucket's own tag of the object that upload stored, as the bucket wrote it; kept and dropped with `sha256`.
+        copy_tag: Option<String> = same / same,
+    }
+);
+
+record!(
+    /// A file whose copy was deleted from the backup on purpose (Kotlin `domain.BackupRemoved`): what it was on this phone,
+    /// the object that held it, the time of the tombstone that deleted it, and the owner's "Back up again".
+    #[derive(Debug)]
+    BackupRemoved ~ BackupRemoved {
+        key: String = same / same,
+        size_bytes: i64 = size / long,
+        modified_ms: i64 = same / same,
+        dest_path: String = same / same,
+        at_ms: i64 = same / same,
+        again: bool = same / same,
     }
 );
 
@@ -802,6 +822,16 @@ pub trait LedgerPort: Send + Sync {
     fn has_room(&self) -> bool;
     fn clear(&self, target: String);
     fn forget(&self, target: String, key: String);
+    /// The files whose copy was deleted from the backup on purpose (Kotlin `removed`), never among `records`. As the other
+    /// reads, it must fail rather than read empty: an empty answer would let a deleted file be uploaded again.
+    fn removed(&self, target: String) -> Vec<BackupRemoved>;
+    /// Every row of `records` whose place is `dest` becomes a `removed` row with the tombstone's time, in one step; how many
+    /// moved. `HostError::Full` is Kotlin's `LedgerFull`.
+    fn mark_removed(&self, target: String, dest: String, at_ms: i64) -> Result<i32, HostError>;
+    /// A file with no row of its own whose object was deleted from the backup: kept as removed, so no run uploads it.
+    fn record_removed(&self, target: String, removed: BackupRemoved) -> Result<(), HostError>;
+    /// The `removed` rows whose place is `dest` are copied files again, in one step; how many rows left `removed`.
+    fn unremove(&self, target: String, dest: String) -> Result<i32, HostError>;
 }
 
 pub struct ForeignLedger(pub Arc<dyn LedgerPort>);
@@ -853,6 +883,22 @@ impl p::Ledger for ForeignLedger {
 
     fn forget(&self, target: String, key: String) {
         self.0.forget(target, key);
+    }
+
+    fn removed(&self, target: String) -> Vec<p::BackupRemoved> {
+        each(self.0.removed(target))
+    }
+
+    fn mark_removed(&self, target: String, dest: String, at_ms: i64) -> Result<u32, p::PortError> {
+        Ok(count(self.0.mark_removed(target, dest, at_ms)?))
+    }
+
+    fn record_removed(&self, target: String, removed: p::BackupRemoved) -> Result<(), p::PortError> {
+        self.0.record_removed(target, removed.into()).map_err(Into::into)
+    }
+
+    fn unremove(&self, target: String, dest: String) -> Result<u32, p::PortError> {
+        Ok(count(self.0.unremove(target, dest)?))
     }
 }
 
@@ -1113,6 +1159,8 @@ pub struct BackupResult {
     /// Files whose bytes the bucket held already, recorded and not uploaded, and their size.
     pub duplicates: i32,
     pub duplicate_bytes: i64,
+    /// Files left out because their copy was deleted from the backup on purpose.
+    pub removed: i32,
 }
 
 impl From<gcb_engine::backup::engine::BackupResult> for BackupResult {
@@ -1129,6 +1177,7 @@ impl From<gcb_engine::backup::engine::BackupResult> for BackupResult {
             damaged: int(r.damaged),
             duplicates: int(r.duplicates),
             duplicate_bytes: long(r.duplicate_bytes),
+            removed: int(r.removed),
         }
     }
 }
@@ -1147,11 +1196,14 @@ record!(
         bytes_done: i64 = size / long,
         bytes_total: i64 = size / long,
         current: String = same / same,
+        /// The part of `bytes_done` that is files the bucket already held: nothing was sent for them.
+        bytes_skipped: i64 = size / long,
     }
 );
 
 /// What the host does to a run (Kotlin `BackupControl`), asked from the run's thread and its uploads'. A host with nothing
-/// to say answers false, false, true and `None`, and drops the progress.
+/// to say answers false, false, true and `None`, drops the progress and the list's bytes, and answers 4, `None` and 4 to the
+/// three upload controls.
 #[cfg_attr(feature = "uniffi", uniffi::export(with_foreign))]
 pub trait BackupControlPort: Send + Sync {
     /// A stop besides the run's `Cancel`.
@@ -1163,6 +1215,16 @@ pub trait BackupControlPort: Send + Sync {
     /// Why the last `between` said false when nobody stopped the run.
     fn paused_for(&self) -> Option<PauseKind>;
     fn progress(&self, progress: BackupProgress);
+    /// How many uploads may be in flight now (Kotlin `uploadsAllowed`): narrowed at once, raised only at the start and right
+    /// after a file's end for which `between` said to go on. Never over the run's own count; under one is one.
+    fn uploads_allowed(&self) -> i32;
+    /// Asked before a file starts, while one waits: a pause that must not wait for a file to end (memory has run short), or
+    /// `None`. Must be quick and must not sleep.
+    fn urgent_pause(&self) -> Option<PauseKind>;
+    /// Of `uploads_allowed`, how many may be files of 32 MiB or more; zero: big files alone, after every small one.
+    fn big_uploads_allowed(&self) -> i32;
+    /// Told once, before the first file is sent, how many bytes the bucket's list of what was deleted took to fetch.
+    fn list_read(&self, bytes: i64);
 }
 
 pub struct ForeignControl(pub Arc<dyn BackupControlPort>);
@@ -1187,6 +1249,22 @@ impl gcb_engine::backup::engine::Control for ForeignControl {
     fn progress(&self, p: engine::Progress) {
         self.0.progress(p.into());
     }
+
+    fn uploads_allowed(&self) -> i32 {
+        self.0.uploads_allowed()
+    }
+
+    fn urgent_pause(&self) -> Option<gcb_engine::backup::engine::PauseKind> {
+        self.0.urgent_pause().map(Into::into)
+    }
+
+    fn big_uploads_allowed(&self) -> i32 {
+        self.0.big_uploads_allowed()
+    }
+
+    fn list_read(&self, bytes: u64) {
+        self.0.list_read(long(bytes));
+    }
 }
 
 /// What the run says in the log besides its progress (Kotlin `BackupRunNotes`), from the run's own thread: ids, counts and
@@ -1196,6 +1274,8 @@ pub trait RunNotesPort: Send + Sync {
     fn planned(&self, files: i32, bytes: i64, uploads: i32);
     fn heartbeat(&self, done: i32, total: i32, bytes_done: i64, in_flight: i32);
     fn paused(&self, kind: Option<PauseKind>, held: bool);
+    /// The uploads at once the host allows changed: `allowed` now, of `usual` (the run's own count).
+    fn uploads_limit(&self, allowed: i32, usual: i32);
     /// `outcome` is one fixed word of the engine's.
     fn file_ended(&self, media_id: i64, size_bytes: i64, seconds: i64, outcome: String);
 }
@@ -1213,6 +1293,10 @@ impl gcb_engine::backup::engine::RunNotes for ForeignRunNotes {
 
     fn paused(&self, kind: Option<gcb_engine::backup::engine::PauseKind>, held: bool) {
         self.0.paused(kind.map(Into::into), held);
+    }
+
+    fn uploads_limit(&self, allowed: u32, usual: u32) {
+        self.0.uploads_limit(int(allowed), int(usual));
     }
 
     fn file_ended(&self, media_id: u64, size_bytes: u64, seconds: u64, outcome: &str) {

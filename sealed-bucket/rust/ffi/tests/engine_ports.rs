@@ -321,6 +321,22 @@ impl m::LedgerPort for HostLedger {
     fn forget(&self, target: String, key: String) {
         self.0.forget(target, key);
     }
+
+    fn removed(&self, target: String) -> Vec<m::BackupRemoved> {
+        self.0.removed(target).into_iter().map(Into::into).collect()
+    }
+
+    fn mark_removed(&self, target: String, dest: String, at_ms: i64) -> Result<i32, m::HostError> {
+        Ok(self.0.mark_removed(target, dest, at_ms)? as i32)
+    }
+
+    fn record_removed(&self, target: String, removed: m::BackupRemoved) -> Result<(), m::HostError> {
+        self.0.record_removed(target, removed.into()).map_err(Into::into)
+    }
+
+    fn unremove(&self, target: String, dest: String) -> Result<i32, m::HostError> {
+        Ok(self.0.unremove(target, dest)? as i32)
+    }
 }
 
 /// The phone's library over S5's fake, every call counted by name.
@@ -443,6 +459,10 @@ struct HostRun {
     /// Set: the pacer says no after the first file, for this reason.
     pause: Mutex<Option<m::PauseKind>>,
     progress: Mutex<Vec<(i32, i32, i64, i64)>>,
+    /// The host's limit on uploads at once; 0: none of its own (the engine's most).
+    allowed: std::sync::atomic::AtomicI32,
+    limits: Mutex<Vec<(i32, i32)>>,
+    skipped: Mutex<Vec<i64>>,
     planned: Mutex<Vec<(i32, i64)>>,
     ended: Mutex<Vec<(i64, i64, String)>>,
     paused: Mutex<Vec<(Option<m::PauseKind>, bool)>>,
@@ -467,7 +487,25 @@ impl m::BackupControlPort for HostRun {
 
     fn progress(&self, p: m::BackupProgress) {
         self.progress.lock().unwrap().push((p.done, p.total, p.bytes_done, p.bytes_total));
+        self.skipped.lock().unwrap().push(p.bytes_skipped);
     }
+
+    fn uploads_allowed(&self) -> i32 {
+        match self.allowed.load(SeqCst) {
+            0 => 4,
+            n => n,
+        }
+    }
+
+    fn urgent_pause(&self) -> Option<m::PauseKind> {
+        None
+    }
+
+    fn big_uploads_allowed(&self) -> i32 {
+        4
+    }
+
+    fn list_read(&self, _bytes: i64) {}
 }
 
 impl m::RunNotesPort for HostRun {
@@ -479,6 +517,10 @@ impl m::RunNotesPort for HostRun {
 
     fn paused(&self, kind: Option<m::PauseKind>, held: bool) {
         self.paused.lock().unwrap().push((kind, held));
+    }
+
+    fn uploads_limit(&self, allowed: i32, usual: i32) {
+        self.limits.lock().unwrap().push((allowed, usual));
     }
 
     fn file_ended(&self, media_id: i64, size_bytes: i64, _seconds: i64, outcome: String) {
@@ -712,6 +754,40 @@ fn the_run_tells_the_hosts_notes_each_file_by_its_media_id_and_the_hosts_control
 }
 
 #[test]
+fn the_hosts_ledger_gets_the_hash_and_tag_of_each_upload_and_its_removed_rows_keep_a_file_out_of_the_run() {
+    let _alone = alone();
+    let w = BackupWorld::new();
+    // The second file was deleted from the backup on purpose: the host's ledger says so, and the run leaves it out.
+    let gone = &w.sources[1];
+    let removed = p::BackupRemoved { key: gone.key.clone(), size_bytes: gone.size_bytes, modified_ms: gone.modified_ms, dest_path: "o/ab".into(), at_ms: 5, again: false };
+    w.ledger.record_removed(w.target.clone(), removed).unwrap();
+    let run = Arc::new(HostRun::default());
+    let result = w.back_up(&run).expect("no other run is going");
+    assert_eq!((result.end, result.copied, result.removed, result.bytes), (m::BackupEnd::Complete, 1, 1, 3_000), "{result:?}");
+    assert!(w.ledger.row(&w.target, &gone.key).is_none());
+    let row = w.ledger.row(&w.target, &w.sources[0].key).expect("the host's ledger has the file");
+    assert_eq!(row.sha256, Some(gcb_core::hash::sha256_hex(&w.phone.content(1))), "the hash of what was sealed crossed to the host");
+    let stored = w.rig.bucket.get(&row.dest_path).unwrap();
+    assert_eq!(row.copy_tag, Some(gcb_core::to_hex(&gcb_engine::md5::md5(&stored))), "and the bucket's tag of the stored object");
+    assert!(run.skipped.lock().unwrap().iter().all(|b| *b == 0), "nothing was skipped as a duplicate");
+}
+
+#[test]
+fn the_hosts_limit_on_uploads_at_once_reaches_the_run_and_its_notes_are_told() {
+    let _alone = alone();
+    let w = BackupWorld::new();
+    let run = Arc::new(HostRun::default());
+    run.allowed.store(1, SeqCst);
+    assert_eq!(w.back_up(&run).map(|r| (r.end, r.copied)), Some((m::BackupEnd::Complete, 2)));
+    assert_eq!(run.limits.lock().unwrap().clone(), vec![(1, 3)], "one at a time, of the run's own three");
+    assert!(w.rig.bucket.most_at_once() <= 1, "never two requests at once");
+    let free = Arc::new(HostRun::default());
+    let again = BackupWorld::new();
+    assert_eq!(again.back_up(&free).map(|r| r.copied), Some(2));
+    assert!(free.limits.lock().unwrap().is_empty(), "a host with no limit of its own is told nothing");
+}
+
+#[test]
 fn a_hold_from_the_hosts_control_ends_the_run_held_with_nothing_sent() {
     let _alone = alone();
     let w = BackupWorld::new();
@@ -912,7 +988,13 @@ fn every_record_crosses_both_ways_unchanged() {
     let request = p::HttpRequest { method: p::Method::Get, url: "https://h/k".into(), headers: vec![p::Header::new("Range", "bytes=0-1")], body: Some(vec![1]), max_body: Some(3) };
     assert_eq!(m::BucketRequest::from(request.clone()).max_body, Some(3));
     assert_eq!(p::HttpRequest::from(m::BucketRequest::from(request.clone())), request);
-    let progress = gcb_engine::backup::engine::Progress { done: 1, total: 2, bytes_done: 3, bytes_total: 4, current: "c".into() };
+    let record = p::BackupRecord { key: "k".into(), size_bytes: 1, modified_ms: 2, dest_path: "o/ab".into(), at_ms: 3, sha256: Some("aa".into()), copy_tag: Some("bb-2".into()) };
+    assert_eq!(p::BackupRecord::from(m::BackupRecord::from(record.clone())), record);
+    let bare = p::BackupRecord { sha256: None, copy_tag: None, ..record };
+    assert_eq!(p::BackupRecord::from(m::BackupRecord::from(bare.clone())), bare);
+    let removed = p::BackupRemoved { key: "k".into(), size_bytes: 1, modified_ms: 2, dest_path: "o/ab".into(), at_ms: 3, again: true };
+    assert_eq!(p::BackupRemoved::from(m::BackupRemoved::from(removed.clone())), removed);
+    let progress = gcb_engine::backup::engine::Progress { done: 1, total: 2, bytes_done: 3, bytes_total: 4, current: "c".into(), bytes_skipped: 2 };
     assert_eq!(gcb_engine::backup::engine::Progress::from(m::BackupProgress::from(progress.clone())), progress);
     for kind in [gcb_engine::backup::engine::PauseKind::LetUploadsFinish, gcb_engine::backup::engine::PauseKind::EndUploads] {
         assert_eq!(gcb_engine::backup::engine::PauseKind::from(m::PauseKind::from(kind)), kind);

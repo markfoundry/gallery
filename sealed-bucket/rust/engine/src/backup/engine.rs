@@ -8,7 +8,7 @@ use crate::backup::endings::{self, BackupFinish};
 use crate::backup::keyed_uploads::{Attempt, ContentHasher, Halt, KeyedUploads, RunSink, Tally, POLL_MS};
 use crate::backup::plan::{self, by_key, TOO_BIG};
 use crate::backup::slots::MAX;
-use crate::backup::target::{Fail, KeyedTarget};
+use crate::backup::target::{Fail, KeyedTarget, StoredCopy};
 use crate::cancel::Cancel;
 use crate::error::BackupEnd;
 use crate::ports::{BackupRecord, BackupRun, BackupSkip, BackupSource, Clock, Ledger, SourceReader};
@@ -34,15 +34,19 @@ pub struct BackupResult {
     /// Files the bucket held the bytes of already, recorded as held by that object and not uploaded, and their size.
     pub duplicates: u32,
     pub duplicate_bytes: u64,
+    /// Files left out because their copy was deleted from the backup on purpose (spec/CLOUD_DELETE.md section 5.4).
+    pub removed: u32,
 }
 
 impl Default for BackupResult {
     fn default() -> BackupResult {
-        BackupResult { end: BackupEnd::Complete, copied: 0, already_there: 0, failed: 0, bytes: 0, remaining: 0, skipped: 0, lost: 0, damaged: 0, duplicates: 0, duplicate_bytes: 0 }
+        BackupResult { end: BackupEnd::Complete, copied: 0, already_there: 0, failed: 0, bytes: 0, remaining: 0, skipped: 0, lost: 0, damaged: 0, duplicates: 0, duplicate_bytes: 0, removed: 0 }
     }
 }
 
 /// How far a run has got (Kotlin `BackupProgress`): files and bytes, and the name of the file it is on (for the page only).
+/// `bytes_skipped`: the part of `bytes_done` that is files the destination already held (nothing was sent for them): the bar
+/// counts them, a count of what went over the network leaves them out.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Progress {
     pub done: u32,
@@ -50,6 +54,7 @@ pub struct Progress {
     pub bytes_done: u64,
     pub bytes_total: u64,
     pub current: String,
+    pub bytes_skipped: u64,
 }
 
 /// Why the host paused a run (Kotlin `PauseKind`): either way no file starts after it. `LetUploadsFinish`: the ones in flight
@@ -80,6 +85,25 @@ pub trait Control: Send + Sync {
         None
     }
     fn progress(&self, _p: Progress) {}
+    /// How many uploads may be in flight now. The host narrows it at once, at any time: files in flight above it finish, and
+    /// none starts until fewer run. It is raised only where the pacer was asked: at the start of the run, and right after a
+    /// file's end for which `between` said to go on. It never raises the target's own count, and under one is one.
+    fn uploads_allowed(&self) -> i32 {
+        MAX as i32
+    }
+    /// Asked before a file starts, while one waits: the host's answer to a pause that must not wait for a file to end (memory
+    /// has run short), or `None`. Treated as a false `between`. Must be quick and must not sleep.
+    fn urgent_pause(&self) -> Option<PauseKind> {
+        None
+    }
+    /// Of `uploads_allowed`, how many may be files of `slots::SMALL_BELOW` or more; zero: big files alone, after every small
+    /// one (`UploadSlots::take_within`).
+    fn big_uploads_allowed(&self) -> i32 {
+        MAX as i32
+    }
+    /// Told once, before the first file is sent, how many bytes the destination fetched to read its list of what was deleted,
+    /// when that is more than none: `progress` counts only what is sent.
+    fn list_read(&self, _bytes: u64) {}
 }
 
 pub struct NoControl;
@@ -92,6 +116,9 @@ pub trait RunNotes: Send + Sync {
     fn planned(&self, _files: u32, _bytes: u64, _uploads: u32) {}
     fn heartbeat(&self, _done: u32, _total: u32, _bytes_done: u64, _in_flight: u32) {}
     fn paused(&self, _kind: Option<PauseKind>, _held: bool) {}
+    /// The uploads at once the host allows changed: `allowed` now, of `usual` (the target's own count). Told when it differs
+    /// from the last one told, and for a limit already below `usual` at the start.
+    fn uploads_limit(&self, _allowed: u32, _usual: u32) {}
     fn file_ended(&self, _media_id: u64, _size_bytes: u64, _seconds: u64, _outcome: &str) {}
 }
 
@@ -159,8 +186,9 @@ struct Sink<'a> {
 }
 
 impl Sink<'_> {
-    fn write(&self, s: &BackupSource, path: String) -> Result<(), Fail> {
-        let r = BackupRecord { key: s.key.clone(), size_bytes: s.size_bytes, modified_ms: s.modified_ms, dest_path: path, at_ms: self.engine.clock.now_ms() };
+    fn write(&self, s: &BackupSource, path: String, stored: Option<StoredCopy>) -> Result<(), Fail> {
+        let (sha256, copy_tag) = stored.map(|c| (c.sha256, c.tag)).unzip();
+        let r = BackupRecord { key: s.key.clone(), size_bytes: s.size_bytes, modified_ms: s.modified_ms, dest_path: path, at_ms: self.engine.clock.now_ms(), sha256, copy_tag };
         self.engine.ledger.record(self.target_id.clone(), r).map_err(|_| Fail::LedgerFull)
     }
 }
@@ -168,11 +196,13 @@ impl Sink<'_> {
 impl RunSink for Sink<'_> {
     fn report(&mut self, t: &Tally, current: &str, in_flight: u64) {
         // A file skipped as a duplicate moves the bar as far as one copied.
-        self.control.progress(Progress { done: t.done, total: self.total, bytes_done: t.bytes + t.duplicate_bytes + in_flight, bytes_total: self.needed, current: current.to_owned() });
+        self.control.progress(Progress { done: t.done, total: self.total, bytes_done: t.bytes + t.duplicate_bytes + in_flight, bytes_total: self.needed, current: current.to_owned(), bytes_skipped: t.duplicate_bytes });
     }
 
     fn record(&mut self, s: &BackupSource) -> Result<(), Fail> {
-        self.write(s, self.target.path_for(s))
+        // The row keeps what this run's own upload stored (its hash and the bucket's tag), when the bucket vouched for it.
+        let stored = self.target.stored_as(s);
+        self.write(s, self.target.path_for(s), stored)
     }
 
     fn leave_alone(&mut self, s: &BackupSource) -> Result<(), Fail> {
@@ -182,7 +212,7 @@ impl RunSink for Sink<'_> {
     }
 
     fn record_duplicate(&mut self, s: &BackupSource, path: &str) -> Result<(), Fail> {
-        self.write(s, path.to_owned())
+        self.write(s, path.to_owned(), None)
     }
 }
 
@@ -191,7 +221,8 @@ impl BackupEngine {
     pub fn run(&self, target: &dyn KeyedTarget, sources: &[BackupSource], control: &dyn Control, notes: &dyn RunNotes, cancel: &Arc<Cancel>) -> BackupResult {
         let mut tally = Tally::default();
         let mut jobs = 0usize;
-        let end = self.run_inner(target, sources, control, notes, cancel, &mut tally, &mut jobs);
+        let mut left_out = 0u32;
+        let end = self.run_inner(target, sources, control, notes, cancel, &mut tally, &mut jobs, &mut left_out);
         // However the run ended, the target puts down what it holds (the index).
         target.finish_run();
         let end = match end {
@@ -226,11 +257,12 @@ impl BackupEngine {
             damaged: target.damaged_count(),
             duplicates: t.duplicates,
             duplicate_bytes: t.duplicate_bytes,
+            removed: left_out,
         }
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn run_inner(&self, target: &dyn KeyedTarget, sources: &[BackupSource], control: &dyn Control, notes: &dyn RunNotes, cancel: &Arc<Cancel>, tally: &mut Tally, jobs: &mut usize) -> Result<BackupEnd, Fail> {
+    fn run_inner(&self, target: &dyn KeyedTarget, sources: &[BackupSource], control: &dyn Control, notes: &dyn RunNotes, cancel: &Arc<Cancel>, tally: &mut Tally, jobs: &mut usize, left_out: &mut u32) -> Result<BackupEnd, Fail> {
         let stopped = || cancel.is_cancelled() || control.stop();
         if control.hold() {
             return Ok(BackupEnd::Held);
@@ -243,11 +275,15 @@ impl BackupEngine {
         }
         let id = target.id();
         let records = by_key(&self.ledger.records(id.clone()), |r| &r.key);
-        let skipped = by_key(&self.ledger.skipped(id.clone()), |k| &k.key);
         // A bucket is believed, not listed, except for what it found missing when it checked its own index, a few days apart.
-        let plan_jobs = || -> Result<Vec<BackupSource>, Fail> {
+        // The refused and the deleted files are read with each plan, as Kotlin's: a deleted file is left out and counted.
+        let mut plan_jobs = || -> Result<Vec<BackupSource>, Fail> {
             target.prepare(records.len())?;
-            Ok(plan::plan(sources, &records, &skipped, |r| target.is_there(r)).pending)
+            let skipped = by_key(&self.ledger.skipped(id.clone()), |k| &k.key);
+            let removed = by_key(&self.ledger.removed(id.clone()), |g| &g.key);
+            let plan = plan::plan(sources, &records, &skipped, |r| target.is_there(r), &removed);
+            *left_out = plan.removed;
+            Ok(plan.pending)
         };
         let mut pending = plan_jobs()?;
         *jobs = pending.len();
