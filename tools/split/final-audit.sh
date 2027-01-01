@@ -6,6 +6,10 @@
 #
 # --base      the commit the audit is against: no test file deleted since it (a rename is not a deletion), and no commit after it
 #             whose message or added lines name a tool, a model maker or a co-author.
+#
+# The package (sealed-bucket/) is a submodule. Its files and commits are audited too, from its own checkout: the range is the
+# package commit the base pins (or, for a base from before the cutover, the package commit with the base folder's tree) up to the
+# commit HEAD pins. The audit refuses to run when that checkout is missing, changed, or not the pinned commit ("submodule state").
 # --cheap     skip the Gradle runs (suites, builds), the vectors check and swift test: the quick checks only.
 # --baseline  the test counts to compare with (default tools/split/audit-baseline.txt).
 #
@@ -42,6 +46,79 @@ names=()
 states=()
 details=()
 record() { names+=("$1"); states+=("$2"); details+=("$3"); echo "final-audit: $1: $2 $3"; }
+
+# The table and the exit code; also the way out when the audit refuses to run.
+finish() {
+  local failed=0 i
+  echo
+  echo "Final audit of $(git rev-parse --short HEAD) against base $(git rev-parse --short "$base"), $((SECONDS / 60)) min $((SECONDS % 60)) s"
+  printf '%-25s %-5s %s\n' "step" "state" "detail"
+  for i in "${!names[@]}"; do
+    printf '%-25s %-5s %s\n' "${names[$i]}" "${states[$i]}" "$(echo "${details[$i]}" | cut -c1-100)"
+    if [ "${states[$i]}" = FAIL ]; then failed=$((failed + 1)); fi
+  done
+  if [ $failed -eq 0 ]; then
+    rm -rf "$logs"
+    echo "PASS"
+    exit 0
+  fi
+  echo "FAIL: $failed steps; logs in tmp/final-audit/"
+  exit 1
+}
+
+# 0. Submodule state. Since the cutover sealed-bucket/ is a gitlink: the suites below build and test the files of its checkout, and
+# steps 7 to 10 read its commits, so the checkout must be exactly the commit HEAD pins, with nothing changed and nothing untracked.
+# pkg_from is what the package is compared with (the commit the base pins, or the tree of the base's folder from before the
+# cutover); pkg_since is the package commit the range of new commits starts after (empty: every commit).
+pkg=sealed-bucket
+empty_tree=4b825dc642cb6eb9a060e54bf8d69288fbee4904
+link() { git ls-tree "$1" -- "$pkg" | awk '$2 == "commit" { print $3 }'; }
+sub=0
+pkg_head="$(link HEAD)"
+pkg_base="$(link "$base")"
+pkg_from=""
+pkg_since=""
+if [ -n "$pkg_head" ]; then
+  sub=1
+  why=""
+  if [ ! -e "$pkg/.git" ] || [ "$(cd "$pkg" && git rev-parse --show-toplevel 2> /dev/null)" != "$(cd "$pkg" && pwd -P)" ]; then
+    why="not checked out (git submodule update --init, with the local URL set: see tmp/sb-wt.sh)"
+  elif [ "$(git -C "$pkg" rev-parse HEAD)" != "$pkg_head" ]; then
+    why="its checkout is $(git -C "$pkg" rev-parse --short HEAD), HEAD pins $(echo "$pkg_head" | cut -c1-7): commit the pointer or check the pinned commit out"
+  elif [ -n "$(git -C "$pkg" status --porcelain)" ]; then
+    why="$(git -C "$pkg" status --porcelain | wc -l | tr -d ' ') changed or untracked paths in its checkout"
+  elif [ -n "$pkg_base" ]; then
+    if ! git -C "$pkg" cat-file -e "$pkg_base^{commit}" 2> /dev/null; then
+      why="the commit the base pins ($(echo "$pkg_base" | cut -c1-7)) is not in its checkout's repository"
+    elif ! git -C "$pkg" merge-base --is-ancestor "$pkg_base" "$pkg_head"; then
+      why="the commit the base pins ($(echo "$pkg_base" | cut -c1-7)) is not an ancestor of $(echo "$pkg_head" | cut -c1-7): the pointer only moves forward"
+    else
+      pkg_from="$pkg_base"
+      pkg_since="$pkg_base"
+    fi
+  elif base_tree="$(git rev-parse -q --verify "$base:$pkg")" && [ "$(git cat-file -t "$base_tree")" = tree ]; then
+    # The base is from before the cutover: its folder must be a commit of the package, or nothing proves what moved.
+    pkg_since="$(git -C "$pkg" log --format='%H %T' "$pkg_head" | awk -v t="$base_tree" '$2 == t { print $1; exit }')"
+    if [ -z "$pkg_since" ]; then
+      why="the base's folder (tree $(echo "$base_tree" | cut -c1-7)) is no commit of the package before $(echo "$pkg_head" | cut -c1-7)"
+    else
+      pkg_from="$pkg_since"
+    fi
+  else
+    pkg_from="$empty_tree"
+  fi
+  if [ -n "$why" ]; then
+    record "submodule state" FAIL "$why"
+    echo "final-audit: refusing to run: the package's files and commits cannot be audited in this state"
+    finish
+  fi
+  record "submodule state" PASS "$pkg at $(echo "$pkg_head" | cut -c1-7), clean, compared with $(echo "$pkg_from" | cut -c1-7)"
+elif [ -n "$pkg_base" ]; then
+  record "submodule state" FAIL "the base has the submodule, HEAD still has the folder: merge the base first"
+  finish
+else
+  record "submodule state" PASS "$pkg is a tracked folder at HEAD and at the base (before the cutover)"
+fi
 
 wait_quiet() {
   while :; do
@@ -160,8 +237,8 @@ else
   record "swift test" SKIP "--cheap"
 fi
 
-# 7. No conflict marker in a tracked file (git grep: 1 is no match, 2 or more an error).
-git grep -n -E '^(<<<<<<<|>>>>>>>)( |$)' -- ':!*.png' ':!*.jpg' > "$logs/markers.log" 2>&1
+# 7. No conflict marker in a tracked file, the package's included (git grep: 1 is no match, 2 or more an error).
+git grep --recurse-submodules -n -E '^(<<<<<<<|>>>>>>>)( |$)' -- ':!*.png' ':!*.jpg' > "$logs/markers.log" 2>&1
 rc=$?
 case $rc in
   1) record "conflict markers" PASS "none" ;;
@@ -172,6 +249,15 @@ esac
 # 8. No test file deleted since the base (a move is a rename, not a deletion), but for the intended ones on the list.
 git diff -M --diff-filter=D --name-only "$base" HEAD > "$logs/deleted-all.log" 2>&1
 rc=$?
+if [ $sub -eq 1 ]; then
+  # The package's files are not this repository's: at the cutover every one of them left it, which is a move into the submodule,
+  # not a deletion. What counts for them is the package's own difference, from what the base had to the commit HEAD pins.
+  grep -v "^$pkg/" "$logs/deleted-all.log" > "$logs/deleted-app.log"
+  git -C "$pkg" diff -M --diff-filter=D --name-only "$pkg_from" "$pkg_head" > "$logs/deleted-pkg.log" 2>&1
+  rc2=$?
+  if [ $rc -eq 0 ]; then rc=$rc2; fi
+  { cat "$logs/deleted-app.log"; sed "s#^#$pkg/#" "$logs/deleted-pkg.log"; } > "$logs/deleted-all.log"
+fi
 grep -E '(/src/test/|/src/testFixtures/|/src/androidTest/|(^|/)test/|/Tests/|(^|/)test_[^/]*\.py$|\.test\.mjs$)' "$logs/deleted-all.log" > "$logs/deleted-tests-all.log"
 # A deletion made on purpose is named by its exact path, with the reason, in tools/split/audit-deleted-ok.txt; any other fails.
 awk '!/^#/ && NF { print $1 }' tools/split/audit-deleted-ok.txt > "$logs/deleted-ok.lst" 2>/dev/null
@@ -185,48 +271,56 @@ listed=$(( $(wc -l < "$logs/deleted-tests-all.log" | tr -d ' ') - deleted ))
 if [ $rc -ne 0 ]; then
   record "no test deleted" FAIL "git diff rc $rc"
 elif [ "$deleted" -eq 0 ]; then
-  record "no test deleted" PASS "since $(git rev-parse --short "$base"), $listed on the list of intended deletions"
+  record "no test deleted" PASS "since $(git rev-parse --short "$base")$([ $sub -eq 1 ] && echo ", package since $(echo "$pkg_from" | cut -c1-7)"), $listed on the list of intended deletions"
 else
   record "no test deleted" FAIL "$deleted test files deleted, see deleted-tests.log"
 fi
 
 # 9. No tool, model maker or co-author named in a commit after the base: messages, names and added lines.
-python3 -I - "$base" > "$logs/wording.log" 2>&1 <<'EOF'
+python3 -I - "$base" "$pkg" "$pkg_from" "$pkg_since" "$([ $sub -eq 1 ] && echo "$pkg_head")" > "$logs/wording.log" 2>&1 <<'EOF'
 import re, subprocess, sys
-base = sys.argv[1]
+base, pkg, pkg_from, pkg_since, pkg_head = sys.argv[1:6]
 # Built from parts so this script never holds the words it looks for.
 words = ["cla" + "ude", "anthr" + "opic", "co-" + "authored", "open" + "ai", "chat" + "gpt", "copi" + "lot"]
 anywhere = re.compile(r"\b(?:" + "|".join(words) + r")\b", re.I)
 # A message may not credit a model either; the app's own lines may say "ai" in other words, so this one is for messages only.
 in_message = re.compile(r"\b(?:A" + r"I|L" + r"LM)\b")
-def git(*args):
-    return subprocess.run(["git", *args], capture_output=True, text=True, check=True).stdout
+def git(*args, cwd=None):
+    return subprocess.run(["git", *args], capture_output=True, text=True, errors="replace", check=True, cwd=cwd).stdout
 bad = []
-log = git("log", "--format=%h%x00%an <%ae>%x00%cn <%ce>%x00%B%x01", f"{base}..HEAD")
-count = 0
-for entry in log.split("\x01"):
-    if not entry.strip():
-        continue
-    count += 1
-    short, author, committer, body = entry.strip("\n").split("\0", 3)
-    for what, text in (("author", author), ("committer", committer), ("message", body)):
-        hit = anywhere.search(text) or (in_message.search(text) if what == "message" else None)
-        if hit:
-            bad.append(f"commit {short}: {what} has {hit.group(0)!r}")
-for line in git("diff", "-U0", base, "HEAD").splitlines():
-    if line.startswith("+++ b/"):
-        where = line[6:]
-    elif line.startswith("+") and not line.startswith("+++") and anywhere.search(line):
-        bad.append(f"{where}: an added line has {anywhere.search(line).group(0)!r}")
+counts = []
+# This repository, then the package's own commits and lines (the submodule): what the base had, up to the commit HEAD pins.
+ranges = [("", None, f"{base}..HEAD", base, "HEAD")]
+if pkg_head:
+    ranges.append((pkg + "/", pkg, f"{pkg_since}..{pkg_head}" if pkg_since else pkg_head, pkg_from, pkg_head))
+for prefix, cwd, commits, old, new in ranges:
+    log = git("log", "--format=%h%x00%an <%ae>%x00%cn <%ce>%x00%B%x01", commits, cwd=cwd)
+    count = 0
+    for entry in log.split("\x01"):
+        if not entry.strip():
+            continue
+        count += 1
+        short, author, committer, body = entry.strip("\n").split("\0", 3)
+        for what, text in (("author", author), ("committer", committer), ("message", body)):
+            hit = anywhere.search(text) or (in_message.search(text) if what == "message" else None)
+            if hit:
+                bad.append(f"commit {prefix}{short}: {what} has {hit.group(0)!r}")
+    counts.append(count)
+    where = ""
+    for line in git("diff", "-U0", old, new, cwd=cwd).splitlines():
+        if line.startswith("+++ b/"):
+            where = prefix + line[6:]
+        elif line.startswith("+") and not line.startswith("+++") and anywhere.search(line):
+            bad.append(f"{where}: an added line has {anywhere.search(line).group(0)!r}")
 print("\n".join(bad))
-print(f"{count} commits read, {len(bad)} findings")
+print(f"{counts[0]} commits read" + (f", {counts[1]} of the package" if pkg_head else "") + f", {len(bad)} findings")
 sys.exit(1 if bad else 0)
 EOF
 rc=$?
 if [ $rc -eq 0 ]; then record "no tool or co-author" PASS "$(tail -1 "$logs/wording.log")"; else record "no tool or co-author" FAIL "$(tail -1 "$logs/wording.log"), see wording.log"; fi
 
 # 10. gitleaks over the whole folder with the machine's config. A finding in a tracked file fails; one only in build output or
-# scratch (untracked, never committed) is shown and counted, not failed.
+# scratch (untracked, never committed) is shown and counted, not failed. The package's files count as tracked (its own index).
 gitleaks dir --config /usr/local/share/gitleaks/gitleaks.toml --no-banner --redact --report-format json --report-path "$logs/gitleaks.json" "$root" > "$logs/gitleaks.log" 2>&1
 rc=$?
 if [ $rc -eq 0 ]; then
@@ -235,7 +329,7 @@ elif [ -s "$logs/gitleaks.json" ]; then
   python3 -I - "$logs/gitleaks.json" "$root" > "$logs/gitleaks-files.log" 2>&1 <<'EOF'
 import json, os, subprocess, sys
 found, root = json.load(open(sys.argv[1], encoding="utf-8")), sys.argv[2]
-tracked = set(subprocess.run(["git", "ls-files", "-z"], capture_output=True, text=True, check=True).stdout.split("\0"))
+tracked = set(subprocess.run(["git", "ls-files", "--recurse-submodules", "-z"], capture_output=True, text=True, check=True).stdout.split("\0"))
 files = sorted({os.path.relpath(os.path.join(root, f["File"]) if not os.path.isabs(f["File"]) else f["File"], root) for f in found})
 mine = [f for f in files if f in tracked]
 print("\n".join(("tracked: " if f in tracked else "untracked: ") + f for f in files))
@@ -248,18 +342,4 @@ else
   record "gitleaks dir" FAIL "rc $rc, see gitleaks.log"
 fi
 
-failed=0
-echo
-echo "Final audit of $(git rev-parse --short HEAD) against base $(git rev-parse --short "$base"), $((SECONDS / 60)) min $((SECONDS % 60)) s"
-printf '%-25s %-5s %s\n' "step" "state" "detail"
-for i in "${!names[@]}"; do
-  printf '%-25s %-5s %s\n' "${names[$i]}" "${states[$i]}" "$(echo "${details[$i]}" | cut -c1-100)"
-  if [ "${states[$i]}" = FAIL ]; then failed=$((failed + 1)); fi
-done
-if [ $failed -eq 0 ]; then
-  rm -rf "$logs"
-  echo "PASS"
-  exit 0
-fi
-echo "FAIL: $failed steps; logs in tmp/final-audit/"
-exit 1
+finish
