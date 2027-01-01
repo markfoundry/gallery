@@ -251,7 +251,7 @@ class DeleteTextTest {
         assertNull(p.banner)
         assertEquals(
             listOf(
-                "Kept for about 12 more days, then erased", "Kept for about 1 more day, then erased", "Being erased. It can still be put back.", "Being erased", "Kept. Put it back to restore it.",
+                "Kept for about 12 more days, then erased", "Kept for about 1 more day, then erased", "Being erased. It can still be put back.", "Being erased", "Kept for now, and can be erased after about a day. Put it back to keep it.",
                 "Erased from the cloud. Still on this phone.", "Erased from the cloud. Backed up again at the next backup.", "A request for this item is waiting.",
             ),
             p.rows.map { it.kind },

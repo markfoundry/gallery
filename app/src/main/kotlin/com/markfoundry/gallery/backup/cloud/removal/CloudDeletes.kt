@@ -95,7 +95,10 @@ enum class HeldKind {
     /** Its time came more than a day ago: it is erased by the next run, or is already. */
     DUE,
 
-    /** This phone's own run left its files alone (something of it was written late): it can be put back, or erased now. */
+    /**
+     * This phone's own run left its files alone (something of it was written late, or its delete was stored in the cloud less than a day ago,
+     * and a later run may erase it): it can be put back, or erased now.
+     */
     KEPT,
 
     /** Erased from the cloud, and its file is still on this phone. */
