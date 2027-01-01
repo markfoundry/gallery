@@ -4,18 +4,11 @@
 
 use crate::bucket::client::S3Client;
 use crate::error::CloudError;
-use crate::index_view::{IndexView, Segment2, Tombstone};
+use crate::index_view::{IndexView, Tombstone};
 use gcb_core::repo::Marker;
 use std::collections::{BTreeMap, HashSet};
 
-/// A segment of the index as a purge needs it: what it holds, and when the provider says it was written. One with no time
-/// that can be read is given the earliest time there is (`i64::MIN`): everything of its ids then counts as written after
-/// it, and nothing of them is erased.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct SegmentAt {
-    pub segment: Segment2,
-    pub modified_ms: i64,
-}
+pub use crate::index_view::SegmentAt;
 
 /// Why a purge did not look at any id (Kotlin `PurgePause`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

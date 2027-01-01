@@ -2,7 +2,7 @@
 //! index. For each id, whether it is live (its entry is shown) or deleted (a tombstone later than every one of its entries
 //! decides it: hidden everywhere, held or due by the reader's clock), and what could not be read. A tie between an entry and
 //! a tombstone goes to the entry; a damaged tombstone deletes nothing. The lines are read by `gcb_core::index::parse_segment2`
-//! and nothing here parses; this side only reads (no tombstone is written by this engine yet).
+//! and nothing here parses; this side only reads (the writer of deletions is `removals`).
 
 use crate::entry::{self, CloudEntry};
 use std::collections::{HashMap, HashSet};
@@ -57,6 +57,15 @@ pub struct Segment2 {
     pub newer: usize,
     /// A line whose `v` is an integer of 2 or more was read: a repair of the marker writes 2 (section 4).
     pub raises_marker: bool,
+}
+
+/// A segment of the index as a purge needs it (Kotlin `SegmentAt`): what it holds, and when the provider says it was
+/// written. One with no time that can be read is given the earliest time there is (`i64::MIN`): everything of its ids then
+/// counts as written after it, and nothing of them is erased.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SegmentAt {
+    pub segment: Segment2,
+    pub modified_ms: i64,
 }
 
 /// A segment's plaintext by the format 2 rules, or `None` when it is unreadable (as `entry::parse_segment` says).
