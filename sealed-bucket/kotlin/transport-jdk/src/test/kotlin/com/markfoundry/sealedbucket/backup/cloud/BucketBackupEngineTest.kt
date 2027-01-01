@@ -593,7 +593,17 @@ class BucketBackupEngineTest {
         val sources = (1L..4L).map { phone.add(it, size = 200) }
         var dropIndex = true
         rig.server.inject(times = 1000, fault = Fault.Drop) { dropIndex && it.key.startsWith("x/") }
-        val dying = SourceReader { s -> if (s.mediaId == 4L) throw SimulatedKill() else phone.open(s) }
+        // The kill comes once the three files before it are committed. It halts the uploads in flight, so one that came earlier (a busy machine)
+        // left fewer entries, and the next run then copied more than the one file.
+        val dying = SourceReader { s ->
+            if (s.mediaId != 4L) return@SourceReader phone.open(s)
+            val until = System.nanoTime() + 30_000_000_000L
+            while (rig.journalEntries().size < 3) {
+                if (System.nanoTime() > until) throw AssertionError("the three files before the kill were not committed in 30 s: ${rig.journalEntries().size} entries")
+                Thread.sleep(5)
+            }
+            throw SimulatedKill()
+        }
         try {
             engine(rig.target(), dying).run(sources)
             fail("killed")
@@ -601,6 +611,7 @@ class BucketBackupEngineTest {
         }
         assertTrue(rig.segments().isEmpty())
         assertTrue("three entries are on the phone, sealed", rig.journal.length() > 0)
+        assertEquals(3, rig.journalEntries().size)
         assertFalse("and unreadable", String(rig.journal.readBytes(), Charsets.ISO_8859_1).contains("IMG_"))
         dropIndex = false
         val r = engine(rig.target()).run(sources)
