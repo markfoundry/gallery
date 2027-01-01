@@ -29,6 +29,8 @@ class DeleteFromCloudEntryPointsTest {
         assertTrue("the scan reads the app", files.size > 200 && files.any { it.name == "BackupWorker.kt" })
         val found = files.filter { it.name !in entryPoints }.flatMap { f -> f.readText().let { text -> writerNames.filter { it in text }.map { "${f.path}: $it" } } }
         assertEquals("only PhoneCloudDeletes.kt and CloudDeleteWorker.kt may name the writer of deletions", emptyList<String>(), found)
+        // One engine opens a place's two files, and it is not the Kotlin one: not even the entry points name that (docs/RUST_WIRING.md, row 9).
+        assertEquals("the package's Kotlin writer is a test oracle", emptyList<String>(), files.filter { "KotlinRemovals" in it.readText() }.map { it.path })
         // Each entry point is one file, under the app's own delete package: a second file of the same name elsewhere would pass the name check.
         for (name in entryPoints) assertEquals(name, listOf("src/main/kotlin/com/markfoundry/gallery/backup/cloud/removal/$name"), files.filter { it.name == name }.map { it.path })
     }

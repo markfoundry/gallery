@@ -19,11 +19,12 @@ import com.markfoundry.sealedbucket.backup.cloud.RemovalEnd
 import com.markfoundry.sealedbucket.backup.cloud.Repository
 import com.markfoundry.sealedbucket.backup.cloud.SealedBucketInternal
 import com.markfoundry.sealedbucket.backup.cloud.Tombstone
+import com.markfoundry.sealedbucket.backup.cloud.library.Link
 import com.markfoundry.sealedbucket.backup.cloud.restore.FakeRestorePhone
 import com.markfoundry.sealedbucket.domain.BackupArrangement
 import com.markfoundry.sealedbucket.net.BucketConsent
 import com.markfoundry.sealedbucket.net.BucketGateway
-import com.markfoundry.sealedbucket.net.LoopbackNet
+import com.markfoundry.sealedbucket.net.BucketPolicy
 import java.io.File
 import java.time.ZoneId
 import java.util.Locale
@@ -42,20 +43,20 @@ import org.junit.Test
 import org.junit.rules.TemporaryFolder
 
 /**
- * Delete from cloud from end to end on the JVM, through the app's own two entry points and the package's **real writer** against a fake cloud on
+ * Delete from cloud from end to end on the JVM, through the app's own two entry points and the package's **real writer** (the Rust engine, through its library) against a fake cloud on
  * loopback: what a confirm sheet saves ([DeleteRequests]), what the work does with it ([CloudDeleteRun], as the worker calls it: no look for
  * items to erase before the cloud held a delete), what the card then reads, the card's Cancel, a put back, and Stop using while a run is going.
  */
 class CloudDeleteEndToEndTest {
     @get:Rule val tmp = TemporaryFolder()
 
-    private val rig by lazy { CloudRig(tmp.newFolder()).also { it.writeRepo() } }
+    private val rig by lazy { CloudRig(tmp.newFolder(), host = CloudRig.NAMED).also { it.writeRepo() } }
     private val keep by lazy { tmp.newFolder("keep") }
     private val cache by lazy { tmp.newFolder("cache") }
     private val wrap = FakeDeviceWrap()
     private val consent = BucketConsent { _, _ -> true }
-    private val place by lazy { Destination("127.0.0.1", rig.server.bucket, rig.prefix, rig.server.region) }
-    private val doors = BucketDoors { to, access -> BucketGateway(LoopbackNet.bucketPolicy(to.host, to.bucket, rig.server.port), LoopbackNet.transport(), consent, access, to.region) }
+    private val place by lazy { Destination(rig.host, rig.server.bucket, rig.prefix, rig.server.region) }
+    private val doors = BucketDoors { to, access -> BucketGateway(checkNotNull(BucketPolicy.forDestination(to.host, to.bucket)), rig.newTransport(), consent, access, to.region) }
     private val ledger = MemoryLedger()
     private val phone = MemoryPhone()
     private val gate = DeleteRunGate()
@@ -71,7 +72,7 @@ class CloudDeleteEndToEndTest {
         rig.close()
     }
 
-    private fun repository() = Repository(Host(keep, cache, wrap, doors, consent)) { place }
+    private fun repository() = Repository(Host(keep, cache, wrap, doors, consent, transports = rig::newTransport)) { place }
 
     /** The phone keeps this cloud's key, as after a setup. */
     private fun setUp() {
@@ -272,5 +273,37 @@ class CloudDeleteEndToEndTest {
         assertEquals(emptySet<String>(), removedPlaces())
         assertNotNull("the gate is open again for the next destination", gate.within({ null }) { Unit })
         assertTrue("which this phone has no key for", requests().saveDelete(listOf(item(ids[0]))) is DeleteAsked.Refused)
+    }
+
+    @Test
+    fun leavingWifiDuringARunEndsItAtOnceAndTheRequestWaits() {
+        setUp()
+        val ids = backup(1)
+        assertEquals(DeleteAsked.Saved(1), requests().saveDelete(listOf(item(ids[0]))))
+        val reading = CountDownLatch(1)
+        val go = CountDownLatch(1)
+        rig.server.onRequest = { r ->
+            if (r.method == "GET" && r.key.startsWith("x/")) {
+                reading.countDown()
+                go.await(20, TimeUnit.SECONDS)
+            }
+        }
+        val link = AtomicReference(Link.UNMETERED)
+        val end = AtomicReference<RemovalEnd?>()
+        // The stop as the worker asks it.
+        val run = thread { end.set(work(stop = { CloudDeleteGate.stops(workStopped = false, link = link.get()) })) }
+        assertTrue(reading.await(20, TimeUnit.SECONDS))
+        link.set(Link.METERED)
+        run.join(5_000)
+        val alive = run.isAlive
+        val sent = rig.server.requests.size
+        go.countDown()
+        run.join(20_000)
+        assertFalse("not waited for on mobile data", alive)
+        assertEquals(RemovalEnd.UNREACHABLE, end.get())
+        assertEquals("nothing is sent on mobile data", sent, rig.server.requests.size)
+        assertTrue("the work is asked for again", CloudDeleteGate.again(end.get(), stopped = false, attempt = 0))
+        assertEquals(1, card().waitingDeletes)
+        assertFalse(deleted(ids[0]))
     }
 }
