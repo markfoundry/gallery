@@ -139,6 +139,15 @@ Both live only in Rust once the engine runs (`restore::engine::process_running()
   `FolderStore` must rename); Kotlin's `SegmentCache` write is UNVERIFIED. With both atomic the last writer wins with a whole file. W2 ships alone only if a test runs a Kotlin restore read during a Rust visit write; else W2
   ships with W3+W4.
 
+**W3 as built (restore).** `RestoreJob` keeps its Kotlin API. Where the host gives `Host.transports`, `Repository.restore` answers a job whose
+queue and runs are the engine's (`backup/cloud/engine/EngineRestoreOps.kt`), and `forgetLocal` is the engine's `forget_local`; without
+it both stay Kotlin (the tests' oracle). A session knows which engine made it, so a harness's Kotlin session still runs in Kotlin. The engine
+has no listener: a run's card is read from the queue every 500 ms and told only when it moved, and the end is told after that thread is
+joined (Kotlin told after every save). The engine's "queue could not be removed" log line names no exception kind. `RestoreOneEngineGuardTest`
+keeps the Kotlin queue file and engine out of the app. Tested on both engines: `RestoreJobRunTest`, `RepositoryForgetTest`; the queue and its
+steps read across them: `RestoreJobRunRustTest`. `RestoreThenBackupTest` and `RestoreEngineTest` drive the Kotlin engine by hand (their Rust
+twins are in `rust/engine/tests`).
+
 ## 6. Order of work
 
 | Stage | What | Ships | Hours (agent, estimate) |
