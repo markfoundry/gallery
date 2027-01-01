@@ -542,7 +542,8 @@ fn a_save_by_a_queue_object_of_another_lock_is_seen_in_the_files_and_never_stepp
     let theirs = with(&data, 1, |it| it.step = Step::Here);
     other.save(&theirs).unwrap();
     assert!(keep.get(LOG).is_none());
-    let one = with(&theirs, 0, |it| it.step = Step::Restored);
+    // The worker's next save changes one item of what it saved last: a step, were the file still its own.
+    let one = with(&data, 0, |it| it.step = Step::Restored);
     worker.save(&one).unwrap();
     assert_eq!(mine.saves(), (2, 0), "a file of another generation: the worker's save is whole");
     assert_eq!(queue(&keep).load(), Some(one.clone()), "a step after the other's file would have been a line nobody reads");
@@ -552,12 +553,12 @@ fn a_save_by_a_queue_object_of_another_lock_is_seen_in_the_files_and_never_stepp
     let theirs = with(&theirs, 1, |it| it.step = Step::Here);
     other.save(&theirs).unwrap();
     assert!(keep.get(LOG).is_some(), "the other's second save was a step");
-    let two = with(&theirs, 2, |it| it.step = Step::Here);
+    let two = with(&one, 2, |it| it.step = Step::Here);
     worker.save(&two).unwrap();
     assert_eq!(mine.saves(), (3, 0));
     assert_eq!(queue(&keep).load(), Some(two.clone()));
     // The other goes on after the worker's whole save: its log is gone and the file is not its generation.
-    let three = with(&two, 2, |it| it.step = Step::InTrash);
+    let three = with(&theirs, 2, |it| it.step = Step::InTrash);
     other.save(&three).unwrap();
     assert_eq!(queue(&keep).load(), Some(three));
 }

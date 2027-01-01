@@ -10,7 +10,7 @@ use gcb_engine::restore::queue::RestoreWhy;
 use gcb_engine::ports::{BackupRecord, PhoneSide, PortError, Store, StoreEntry};
 use gcb_engine::restore::engine::{date_of, LedgerOf, LedgerSide, ListError, ReadFailure, RepoCheck, RestoreStop, Running, RESERVE_BYTES};
 use gcb_engine::restore::job::RestoreState;
-use gcb_engine::restore::queue::{QueueData, RestoreQueueFile, Shown, Step, FILE_NAME};
+use gcb_engine::restore::queue::{QueueData, Shown, Step, FILE_NAME};
 use gcb_engine::testkit::s5::Add;
 use gcb_engine::testkit::MemStore;
 use std::collections::HashMap;
