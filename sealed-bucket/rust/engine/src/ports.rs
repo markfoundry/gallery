@@ -229,6 +229,10 @@ pub struct ShareAnswer {
 /// Wall time and waiting. Waiting is a port so a retry's back-off costs a test nothing.
 pub trait Clock: Send + Sync {
     fn now_ms(&self) -> i64;
+    /// Milliseconds on a clock that only goes forward and keeps counting while the device sleeps (Kotlin `Host.elapsedMs`,
+    /// on Android `SystemClock.elapsedRealtime`). Only differences mean anything: the bucket's own time is its last `Date`
+    /// plus the time since on this clock, and how long a file took is read from it. Never the wall clock, which the user sets.
+    fn elapsed_ms(&self) -> i64;
     /// Waits `ms` or until `cancel` fires; false when it was cancelled. The `Cancel` crosses UniFFI as an object.
     fn sleep_ms(&self, ms: u64, cancel: Arc<crate::cancel::Cancel>) -> bool;
 }

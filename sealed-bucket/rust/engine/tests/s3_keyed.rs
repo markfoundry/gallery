@@ -10,7 +10,7 @@ use gcb_engine::backup::keyed_uploads::{Attempt, Halt, KeyedUploads, RunSink, Ta
 use gcb_engine::backup::target::{Fail, KeyedTarget};
 use gcb_engine::cancel::Cancel;
 use gcb_engine::error::{BackupEnd, CloudWhy};
-use gcb_engine::ports::{BackupSource, SourceReader};
+use gcb_engine::ports::{BackupSource, Clock, SourceReader};
 use gcb_engine::testkit::s3::MemoryPhone;
 use gcb_engine::testkit::ManualClock;
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicUsize, Ordering};
@@ -675,4 +675,31 @@ fn with_no_big_uploads_allowed_every_small_file_goes_first_and_then_one_big_file
     let started = started.lock().unwrap().clone();
     assert_eq!(sorted(started[..3].to_vec()), vec![3, 4, 5], "the photos first, though the videos are first in the plan");
     assert_eq!(started[3..], [1, 2]);
+}
+
+/// The seconds each file took, as the run told its log.
+#[derive(Default)]
+struct Took(Mutex<Vec<u64>>);
+
+impl RunNotes for Took {
+    fn file_ended(&self, _media_id: u64, _size: u64, seconds: u64, _outcome: &str) {
+        self.0.lock().unwrap().push(seconds);
+    }
+}
+
+#[test]
+fn how_long_a_file_took_is_read_from_the_clock_that_only_goes_up_never_the_wall_clock() {
+    // Kotlin `KeyedUploads.clock` is `System.nanoTime`: the user setting the phone's time back an hour during a file changes nothing.
+    let phone = MemoryPhone::new();
+    let target = Scripted::with(1, Arc::new(Latch::new(1)), Box::new(|_| Ok(false)));
+    let (cancel, clock, took) = (Cancel::new(), ManualClock::new(1_800_000_000_000), Took::default());
+    let copy = |_: &BackupSource, _: &dyn Halt, _: &dyn Fn(u64)| {
+        clock.advance(7_000);
+        clock.set(clock.now_ms() - 3_600_000);
+        Ok(Attempt::Copied(10))
+    };
+    let (mut tally, mut sink) = (Tally::default(), Sink::default());
+    let end = KeyedUploads { target: &target, control: &Ctl::default(), notes: &took, cancel: &cancel, clock: &clock, copy: &copy, hasher: None, poll_ms: 20 }.run(&files(&phone, 1..=1), &mut tally, &mut sink);
+    assert_eq!(end, Ok(BackupEnd::Complete));
+    assert_eq!(*took.0.lock().unwrap(), vec![7]);
 }

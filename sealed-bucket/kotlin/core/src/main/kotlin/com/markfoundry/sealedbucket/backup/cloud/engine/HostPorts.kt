@@ -22,9 +22,15 @@ import com.markfoundry.sealedbucket.ffi.Link as EngineLink
 // so each is thread safe. A port method without a declared error must never throw: a throw there ends the whole engine call (section 3).
 // Each either answers its safe default or throws [PortFailed], never the original.
 
-/** Wall time and the engine's back-off waits. [step]: how often a wait looks at the stop, since a `Cancel` cannot wake a thread here. */
-internal class SystemClock(private val step: Long = STEP_MS) : ClockPort {
+/**
+ * Wall time, the engine's back-off waits and the host's elapsed clock. [elapsed]: `Host.elapsedMs`, milliseconds that only go forward and keep
+ * counting while the device sleeps (the bucket's own time is its last `Date` plus the time since on it). [step]: how often a wait looks at the
+ * stop, since a `Cancel` cannot wake a thread here.
+ */
+internal class SystemClock(private val elapsed: () -> Long = { System.nanoTime() / NANOS_PER_MS }, private val step: Long = STEP_MS) : ClockPort {
     override fun nowMs(): Long = guarded { System.currentTimeMillis() }
+
+    override fun elapsedMs(): Long = guarded { elapsed() }
 
     /**
      * Waits [ms] or until [cancel] is pressed: false when it was. An interrupt of the waiting thread is a stop too (false), and the thread
