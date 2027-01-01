@@ -375,6 +375,58 @@ class LibraryObjectsCheckTest {
     }
 
     @Test
+    fun aListingOfObjectsThatSaysMoreFollowAndGivesNoTokenIsNeverAWholeLook() {
+        runWithoutASegment((1L..3L).map { phone.add(it) })
+        val lib = library()
+        visited(lib)
+        rig.server.listPageSize = 2
+        rig.server.listDropsToken = true
+        val c = checked(lib)
+        assertEquals(ObjectsCheck.PARTIAL, c.health.objects)
+        assertFalse("two of three objects seen, and the bucket said more follow", c.health.complete)
+    }
+
+    @Test
+    fun theBackupsCheckDecidesNothingFromAListingOfObjectsThatWasNotReadToItsEnd() {
+        val sources = (1L..12L).map { phone.add(it, size = 2000 + it.toInt()) }
+        engine(rig.target(contents = null)).run(sources)
+        val checkedAt = rig.state().reconciledAtMs()
+        assertTrue(checkedAt > 0)
+        rig.nowMs += 60_000
+        // Five names a page and no token for the next: seven of the twelve objects are not in what the bucket sends.
+        rig.server.listPageSize = 5
+        rig.server.listDropsToken = true
+        rig.server.requests.clear()
+        val target = rig.target(contents = null, unlistedAt = { rig.nowMs })
+        val result = engine(target).run(sources)
+        assertEquals("no file is called lost from a short listing", 0, target.lostCount())
+        assertEquals("and none is uploaded again", 0, rig.server.requests("PUT", "o/").size)
+        assertEquals(0, result.copied)
+        assertEquals("the check was not made: it is due again at the next run", checkedAt, rig.state().reconciledAtMs())
+    }
+
+    @Test
+    fun aHeldObjectOfADeletedIdKeepsTheDamageSaidWhileAPartOfTheListCannotBeRead() {
+        val sources = (1L..4L).map { phone.add(it, size = 2000 + it.toInt()) }
+        engine(rig.target(contents = null)).run(sources)
+        val id = rig.idOf(sources[0])
+        val late = 4_000_000_000_000L
+        LibraryBucket.put(rig, LibraryKit.name(2), ("""{"seg":1,"seq":2,"replaces":[]}""" + "\n" + rig.tombstone(id, late, late)).toByteArray())
+        // A part that does not open: it may hold the entry that put the file back, and the file's object is still in the bucket.
+        rig.server.objects[rig.prefix + "x/" + LibraryKit.name(3)] = Stored(ByteArray(64) { 7 }, emptyMap())
+        rig.nowMs += 60_000
+        val target = rig.target(contents = null, unlistedAt = { rig.nowMs })
+        engine(target).run(sources.drop(1))
+        assertEquals("named by a tombstone alone: a file may be missing from the list", 1, target.damagedCount())
+        // The object is gone (erased): every object the bucket holds has an entry, and the part that cannot be read is not said for ever.
+        rig.server.objects.remove(rig.prefix + "o/" + id)
+        rig.nowMs += 60_000
+        val after = rig.target(contents = null, unlistedAt = { rig.nowMs })
+        engine(after).run(sources.drop(1))
+        assertEquals(0, after.damagedCount())
+    }
+
+    @Test
     fun unnamedObjectsPastTheNamesOneLookKeepsAreCountedAsNotShown() {
         // The same bytes under many names: nothing is read of them here (no record a look), only the listing counts.
         val one = Stored(ByteArray(CloudChunks.HEAD + 32), emptyMap())

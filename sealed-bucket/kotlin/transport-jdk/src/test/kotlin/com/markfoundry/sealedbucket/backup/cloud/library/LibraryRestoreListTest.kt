@@ -83,6 +83,33 @@ class LibraryRestoreListTest {
     }
 
     @Test
+    fun aDeletedIdWhoseObjectIsHeldIsNotSaidDeletedWhileAPartOfTheListCannotBeRead() {
+        fill()
+        val id = LibraryKit.id(1)
+        val late = 4_000_000_000_000L
+        LibraryBucket.put(rig, LibraryKit.name(4), ("""{"seg":1,"seq":4,"replaces":[]}""" + "\n" + rig.tombstone(id, late, late)).toByteArray())
+        rig.putObject(LibraryKit.entry(1))
+        // The list read whole: the tombstone is the last word, the held object is not a file that is missing from the rows.
+        val whole = LibraryRestoreList(index(), allowMetered = false)
+        assertNull(whole.entry(id))
+        assertTrue(whole.deleted(id))
+        // A later part does not open: it may hold the entry that put the file back.
+        rig.server.objects["x/" + LibraryKit.name(5)] = Stored(ByteArray(64) { 7 }, emptyMap())
+        val index = index()
+        val list = LibraryRestoreList(index, allowMetered = false)
+        missingIsNotDecided(list, id)
+        assertFalse("not from a list with a part that cannot be read", list.deleted(id))
+        val health = kotlinx.coroutines.runBlocking { index.checkObjects(allowMetered = false) }!!.health
+        assertEquals("the held object is counted as not shown", 1, health.hidden)
+        assertFalse(health.complete)
+        // The object is gone: nothing the bucket holds is left out, the id is missing, and still not said deleted on purpose.
+        rig.server.objects.remove(rig.prefix + "o/" + id)
+        val gone = LibraryRestoreList(index(), allowMetered = false)
+        assertNull(gone.entry(id))
+        assertFalse(gone.deleted(id))
+    }
+
+    @Test
     fun aFileOfAPartThatDoesNotOpenIsNamedFromItsOwnRecordAndNeverSaidMissing() {
         fill()
         // Part 2 (files 4 to 6) does not open; their objects are in the bucket.

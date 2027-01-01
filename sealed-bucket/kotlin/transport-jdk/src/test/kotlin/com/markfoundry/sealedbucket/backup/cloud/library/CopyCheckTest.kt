@@ -372,6 +372,16 @@ class CopyCheckTest {
     }
 
     @Test
+    fun aListingThatSaysMoreFollowAndGivesNoTokenPausesTheCheck() {
+        segment(1, original(1).second)
+        segment(2, original(2).second)
+        // One name a page and no token for the next: the first segment alone reads as a list with no gap.
+        rig.server.listPageSize = 1
+        rig.server.listDropsToken = true
+        assertEquals(CopyCheckWhy.LIST_DAMAGED, cannot().why)
+    }
+
+    @Test
     fun everySegmentIsFetchedFromTheBucketAtEveryCheck() {
         val (plain, e) = original(1)
         segment(1, e)

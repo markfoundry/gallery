@@ -307,6 +307,21 @@ class S3ClientTest {
     }
 
     @Test
+    fun aWholeListingIsNeverMadeFromAPageThatSaysMoreFollowAndGivesNoToken() {
+        for (n in 1..5) rig.server.objects["pre/q/$n"] = com.markfoundry.sealedbucket.net.FakeS3Server.Stored(ByteArray(1), emptyMap())
+        rig.server.listPageSize = 2
+        assertEquals("small pages with their tokens are read to the end", 5, rig.s3().listAll("q/").size)
+        rig.server.listDropsToken = true
+        try {
+            rig.s3().listAll("q/")
+            fail("a short list was handed out as the whole one")
+        } catch (e: InterruptedIOException) {
+            throw AssertionError("a failure of the listing, not a stop", e)
+        } catch (_: java.io.IOException) {
+        }
+    }
+
+    @Test
     fun aListingPagesThroughEveryObjectUnderAPrefixAndHandsBackKeysWithoutIt() {
         for (n in 1..25) rig.server.objects["pre/o/%03d".format(n)] = FakeS3Server.Stored(ByteArray(n), emptyMap())
         rig.server.objects["pre/x/other"] = FakeS3Server.Stored(ByteArray(1), emptyMap())

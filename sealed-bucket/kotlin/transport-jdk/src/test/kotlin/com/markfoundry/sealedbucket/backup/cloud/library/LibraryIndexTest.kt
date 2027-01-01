@@ -233,6 +233,21 @@ class LibraryIndexTest {
     }
 
     @Test
+    fun aListingThatSaysMoreFollowAndGivesNoTokenIsNotWholeAndNoSavedCopyIsDropped() {
+        fill(4)
+        done(visit(index()))
+        // Two names a page and no token for the next: segments 1 and 2 alone read as a list with no gap.
+        rig.server.listPageSize = 2
+        rig.server.listDropsToken = true
+        val i = index()
+        val v = done(visit(i))
+        assertTrue("not whole", v.health.damaged)
+        assertEquals(false, i.readWhole())
+        assertEquals(6, v.rows.size)
+        assertTrue("a listing cut short drops no saved copy", File(root, "x/" + LibraryKit.name(4)).exists())
+    }
+
+    @Test
     fun aServerThatSendsMoreThanAskedIsReadOnlyAsFarAsAsked() {
         fill(2)
         for (n in 1..4_000) rig.server.objects["x/stray%06d".format(n)] = Stored(ByteArray(1), emptyMap())
