@@ -7,7 +7,8 @@ mod common;
 
 use common::s5::{entry, plain, Env, C, TARGET};
 use gcb_engine::entry::CloudEntry;
-use gcb_engine::error::{RestoreStatus, RestoreWhy};
+use gcb_engine::error::{RestoreStatus};
+use gcb_engine::restore::queue::RestoreWhy;
 use gcb_engine::library::chunks::HEAD;
 use gcb_engine::error::OpenWhy;
 use gcb_engine::restore::bucket::{session_of, ChunkBucket};

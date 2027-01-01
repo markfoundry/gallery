@@ -4,7 +4,8 @@
 mod common;
 
 use common::s5::id;
-use gcb_engine::error::{CloudWhy, RestoreStatus, RestoreWhy};
+use gcb_engine::error::{CloudWhy, RestoreStatus};
+use gcb_engine::restore::queue::RestoreWhy;
 use gcb_engine::ports::{PortError, Store, StoreEntry};
 use gcb_engine::restore::queue::{QueueData, QueueError, QueuedItem, RestoreQueueFile, Shown, Step, FILE_NAME};
 use gcb_engine::testkit::MemStore;

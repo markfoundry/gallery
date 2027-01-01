@@ -655,6 +655,10 @@ impl Ledger for MemLedger {
 pub struct MemList {
     pub entries: Mutex<HashMap<String, CloudEntry>>,
     pub fails: Mutex<Option<ListError>>,
+    /// The ids a tombstone decides (deleted from the backup on purpose).
+    pub deleted: Mutex<Vec<String>>,
+    /// Every id `deleted` was asked of, in order.
+    pub asked_deleted: Mutex<Vec<String>>,
 }
 
 impl RestoreList for MemList {
@@ -663,6 +667,11 @@ impl RestoreList for MemList {
             return Err(e);
         }
         Ok(lock(&self.entries).get(id).cloned())
+    }
+
+    fn deleted(&self, id: &str) -> bool {
+        lock(&self.asked_deleted).push(id.to_owned());
+        lock(&self.deleted).iter().any(|d| d == id)
     }
 }
 

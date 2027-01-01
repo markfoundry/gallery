@@ -97,6 +97,10 @@ impl RestoreList for LibraryRestoreList {
             rows::ListError::Closed => ListError::Stopped,
         })
     }
+
+    fn deleted(&self, id: &str) -> bool {
+        LibraryRestoreList::deleted(self, id)
+    }
 }
 
 /// A run's session over `reader`: its stamp and destination, the chunk bucket, `list`, and the id a backup gives a file.

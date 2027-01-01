@@ -268,6 +268,7 @@ impl Store for DyingKeep {
         self.inner.replace(name, bytes)
     }
     fn append(&self, name: String, bytes: Vec<u8>) -> Result<(), PortError> {
+        assert!(!self.die.load(Ordering::SeqCst), "killed at a save");
         self.inner.append(name, bytes)
     }
     fn delete(&self, name: String) -> Result<(), PortError> {
@@ -331,7 +332,7 @@ fn a_file_edited_after_its_publish_and_before_its_ledger_row_is_uploaded_by_the_
         let engine = |keep: Arc<dyn Store>, ledger: Arc<dyn LedgerSide>| {
             let c = clock.clone();
             RestoreEngine {
-                queue: RestoreQueueFile::new(keep, Some(session.stamp.clone())),
+                queue: RestoreQueueFile::new(keep, Some(session.stamp.clone())).stepping(phone.rig.host.rng.clone()),
                 bucket: session.bucket.clone(),
                 phone: phone.phone.clone(),
                 ledger,
@@ -404,6 +405,7 @@ impl Store for AfterRow {
         self.inner.replace(name, bytes)
     }
     fn append(&self, name: String, bytes: Vec<u8>) -> Result<(), PortError> {
+        assert!(!self.after.load(Ordering::SeqCst), "killed at the save after the row");
         self.inner.append(name, bytes)
     }
     fn delete(&self, name: String) -> Result<(), PortError> {

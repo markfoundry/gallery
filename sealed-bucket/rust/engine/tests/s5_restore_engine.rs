@@ -5,7 +5,8 @@
 mod common;
 
 use common::s5::{plain, sha, Env, C, TARGET};
-use gcb_engine::error::{CloudWhy, OpenWhy, RestoreStatus, RestoreWhy};
+use gcb_engine::error::{CloudWhy, OpenWhy, RestoreStatus};
+use gcb_engine::restore::queue::RestoreWhy;
 use gcb_engine::ports::{BackupRecord, PhoneSide, PortError, Store, StoreEntry};
 use gcb_engine::restore::engine::{date_of, LedgerOf, LedgerSide, ListError, ReadFailure, RepoCheck, RestoreStop, Running, RESERVE_BYTES};
 use gcb_engine::restore::job::RestoreState;
@@ -84,11 +85,28 @@ fn the_queue_keeps_ids_steps_and_counts_but_no_name_and_goes_on_where_it_stopped
     let mut env = Env::new();
     let a = env.put_as(1, plain(3 * C + 7, 3), "Holiday.jpg", "DCIM/Trip/", true);
     env.begin(&[&a], false);
-    stop_at_sync(&env, 2, RestoreStop::User);
+    // The user's Stop at the second sync, and the queue's log as it is then.
+    let steps = Arc::new(Mutex::new(String::new()));
+    let (stop, keep, log) = (env.stop.clone(), env.keep.clone(), steps.clone());
+    let mut syncs = 0;
+    env.phone.with(|p| {
+        p.on_event = Some(Box::new(move |what| {
+            if what == "sync" {
+                syncs += 1;
+                if syncs == 2 {
+                    stop.set(Some(RestoreStop::User));
+                    *log.lock().unwrap() = String::from_utf8(keep.get("cloud-restore.json.log").unwrap_or_default()).unwrap();
+                }
+            }
+            false
+        }))
+    });
     let stopped = env.run();
     assert_eq!(stopped.status, RestoreStatus::Stopped);
     assert_eq!(stopped.bytes_done, 2 * C);
-    let text = String::from_utf8(env.keep.get(FILE_NAME).unwrap()).unwrap();
+    assert!(steps.lock().unwrap().lines().count() >= 2, "a first line and the first synced count");
+    // The steps of the run were lines in the queue's log until the run's end folded them into the file.
+    let text = String::from_utf8(env.keep.get(FILE_NAME).unwrap()).unwrap() + &steps.lock().unwrap();
     for word in ["Holiday", "Trip", "DCIM", "jpg", "image/"] {
         assert!(!text.contains(word), "{word}");
     }
@@ -565,6 +583,8 @@ struct Saves {
     inner: Arc<MemStore>,
     refuse: Arc<AtomicBool>,
     ticks: Option<Arc<Ticks>>,
+    /// The saves that were one line in the queue's log.
+    steps: Arc<AtomicUsize>,
 }
 
 impl Store for Saves {
@@ -584,6 +604,14 @@ impl Store for Saves {
         self.inner.replace(name, bytes)
     }
     fn append(&self, name: String, bytes: Vec<u8>) -> Result<(), PortError> {
+        if self.refuse.load(Ordering::SeqCst) {
+            return Err(PortError::Full);
+        }
+        if let Some(t) = &self.ticks {
+            // Half of the step's line reaches the log, then the process is gone.
+            t.tick_after("save", || self.inner.append(name.clone(), bytes[..bytes.len() / 2].to_vec()).unwrap());
+        }
+        self.steps.fetch_add(1, Ordering::SeqCst);
         self.inner.append(name, bytes)
     }
     fn delete(&self, name: String) -> Result<(), PortError> {
@@ -619,7 +647,7 @@ fn a_row_whose_address_could_not_be_saved_goes_at_once() {
         }))
     });
     let mut engine = env.engine();
-    engine.queue = RestoreQueueFile::new(Arc::new(Saves { inner: env.keep.clone(), refuse, ticks: None }), Some(env.stamp.clone()));
+    engine.queue = env.queue_over(Arc::new(Saves { inner: env.keep.clone(), refuse, ticks: None, steps: Arc::default() }));
     assert_eq!(engine.run().status, RestoreStatus::NoRoom);
     assert!(env.phone.with(|p| p.pending.is_empty()), "the hidden row nothing knows of went");
     assert_eq!(env.phone.with(|p| p.events.last().cloned()), Some("delete".to_owned()));
@@ -664,7 +692,13 @@ struct Ticks {
 impl Ticks {
     /// Counts `what`; a kill (the phone crashes, the call panics) when it is the kth step.
     fn tick(&self, what: &str) {
+        self.tick_after(what, || {});
+    }
+
+    /// `tick`, with what reaches the disk before the process is gone.
+    fn tick_after(&self, what: &str, dying: impl FnOnce()) {
         if self.count(what) {
+            dying();
             if let Some(p) = self.phone.lock().unwrap().as_ref() {
                 p.with(|s| s.crash());
             }
@@ -714,10 +748,12 @@ fn a_kill_at_any_step_resumes_to_each_file_once_verified_with_one_ledger_row() {
         let t = ticks.clone();
         env.phone.with(|p| p.on_event = Some(Box::new(move |what| t.count(what))));
         let mut engine = env.engine();
-        engine.queue = RestoreQueueFile::new(Arc::new(Saves { inner: env.keep.clone(), refuse: Arc::new(AtomicBool::new(false)), ticks: Some(ticks.clone()) }), Some(env.stamp.clone()));
+        let steps = Arc::new(AtomicUsize::new(0));
+        engine.queue = env.queue_over(Arc::new(Saves { inner: env.keep.clone(), refuse: Arc::new(AtomicBool::new(false)), ticks: Some(ticks.clone()), steps: steps.clone() }));
         engine.ledger = Arc::new(DyingLedger { inner: LedgerOf { ledger: env.ledger.clone(), target_id: TARGET.to_owned() }, ticks: ticks.clone() });
         let killed = catch_unwind(AssertUnwindSafe(|| engine.run())).is_err();
         if !killed {
+            assert!(steps.load(Ordering::SeqCst) > 8, "the saves of a run are steps in the log: {}", steps.load(Ordering::SeqCst));
             break;
         }
         quiet(&env);
@@ -926,7 +962,7 @@ fn a_queue_the_kept_folder_cannot_read_now_pauses_the_run_and_is_not_taken_for_n
     let flaky = common::s5::Flaky::new(env.keep.clone());
     flaky.fail.store(true, Ordering::SeqCst);
     let mut engine = env.engine();
-    engine.queue = RestoreQueueFile::new(flaky.clone(), Some(env.stamp.clone()));
+    engine.queue = env.queue_over(flaky.clone());
     let end = engine.run();
     assert_eq!(end.status, RestoreStatus::PausedSystem, "paused, never Idle as if there were no queue (review B R7)");
     assert!(env.phone.with(|p| p.events.is_empty()));
@@ -951,4 +987,58 @@ fn a_host_that_reads_back_more_than_asked_is_taken_for_the_asked_bytes_only_and_
     assert!(end.failed.is_empty(), "never Damaged by the host's extra bytes (review B R8): {:?}", end.failed);
     assert_eq!((end.status, end.restored), (RestoreStatus::Done, 1));
     assert_eq!(env.phone.with(|p| p.publishes.clone()), vec![env.plains[&a.id].clone()], "shown whole, byte for byte");
+}
+
+// ------------------------------------------------------------------------------------------ deleted from the backup
+
+#[test]
+fn an_item_deleted_from_the_backup_ends_in_its_own_words_with_nothing_fetched_and_a_lost_one_is_missing() {
+    let mut env = Env::new();
+    let ok = env.put(1, plain(300, 1));
+    let deleted = env.put(2, plain(400, 2));
+    let lost = env.put(3, plain(500, 3));
+    // Neither is in the list any more; a tombstone decides the first. Its object is still in the bucket (held).
+    for e in [&deleted, &lost] {
+        env.list.entries.lock().unwrap().remove(&e.id);
+    }
+    env.list.deleted.lock().unwrap().push(deleted.id.clone());
+    env.begin(&[&ok, &deleted, &lost], false);
+    let end = env.run();
+    assert_eq!((end.status, end.restored), (RestoreStatus::Done, 1));
+    assert_eq!(end.failed, failed(&[(RestoreWhy::DeletedFromBackup, 1), (RestoreWhy::Missing, 1)]), "deleted on purpose is not the same as lost");
+    assert_eq!(end.failed_ids, vec![deleted.id.clone(), lost.id.clone()]);
+    assert!(env.bucket.with(|b| b.requests.iter().all(|(_, id, _)| *id != deleted.id)), "nothing of the deleted item is fetched");
+    assert_eq!(*env.list.asked_deleted.lock().unwrap(), vec![deleted.id.clone(), lost.id.clone()], "asked only of an id the list does not name");
+    assert!(env.shown_only(&[&ok]));
+    assert_eq!(env.ledger.rows_of(TARGET).len(), 1);
+    // Try again asks the list again, and it says the same: never fetched.
+    env.queue().retry_failed().unwrap();
+    let again = env.run();
+    assert_eq!(again.failed, failed(&[(RestoreWhy::DeletedFromBackup, 1), (RestoreWhy::Missing, 1)]));
+    assert!(env.bucket.with(|b| b.requests.iter().all(|(_, id, _)| *id != deleted.id)));
+}
+
+#[test]
+fn a_part_written_item_that_was_deleted_from_the_backup_loses_its_hidden_row_and_is_never_shown() {
+    let mut env = Env::new();
+    let a = env.put(1, plain(3 * C, 1));
+    env.begin(&[&a], false);
+    // The first run stops after a chunk: a hidden row with a synced part.
+    env.bucket.with(|b| {
+        b.fails = Some(gcb_engine::restore::engine::ReadFailure { why: OpenWhy::Unreachable, refused: None });
+        b.windows_before = Some(1);
+    });
+    assert_eq!(env.run().status, RestoreStatus::PausedNetwork);
+    let part = env.queue().load().unwrap().items[0].clone();
+    assert_eq!((part.step, part.uri.is_some()), (Step::Writing, true));
+    assert_eq!(env.phone.with(|p| p.pending.len()), 1);
+    // Deleted on another device meanwhile.
+    env.bucket.with(|b| b.fails = None);
+    env.list.entries.lock().unwrap().remove(&a.id);
+    env.list.deleted.lock().unwrap().push(a.id.clone());
+    let end = env.again();
+    assert_eq!((end.status, end.failed.clone()), (RestoreStatus::Done, failed(&[(RestoreWhy::DeletedFromBackup, 1)])));
+    assert!(env.phone.with(|p| p.pending.is_empty() && p.publishes.is_empty()), "the hidden row went and nothing was shown");
+    let item = env.queue().load().unwrap().items[0].clone();
+    assert_eq!((item.step, item.uri, item.done), (Step::Failed, None, 0));
 }

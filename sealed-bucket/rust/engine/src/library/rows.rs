@@ -469,6 +469,13 @@ impl LibraryRestoreList {
         }
     }
 
+    /// `id` is one the list, read whole in this run, says was deleted from the backup (Kotlin `deleted`). False before
+    /// a read and for a list that is not whole: a part that was not read may hold a later line.
+    pub fn deleted(&self, id: &str) -> bool {
+        let read = self.read.lock().unwrap_or_else(PoisonError::into_inner);
+        read.as_ref().is_some_and(|r| r.whole) && self.index.deleted().is_some_and(|d| d.contains_key(id))
+    }
+
     fn read_list(&self) -> Result<ReadState, ListError> {
         // What is saved still names files truly (its parts are sealed with this key); only an id it does not name proves nothing.
         let saved = |s: Option<_>, why| s.map(|_| ReadState { whole: false, network: Some(why) }).ok_or(ListError::Network(why));
