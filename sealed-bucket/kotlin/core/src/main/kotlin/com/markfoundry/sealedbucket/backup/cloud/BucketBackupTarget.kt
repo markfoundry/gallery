@@ -162,6 +162,9 @@ class BucketBackupTarget(
     /** Ids to send as a new copy whatever the bucket holds of them ("Back up again"). */
     private val again: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
 
+    /** Ids this run wrote an entry for as a new copy, later than the tombstone it read: such an entry is not left out for a deletion seen earlier ([flushLive]). */
+    private val sentAnew: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
+
     override fun backUpAgain(places: Set<String>) {
         for (p in places) p.removePrefix("o/").takeIf { p.startsWith("o/") && isObjectName(it) }?.let(again::add)
     }
@@ -179,13 +182,19 @@ class BucketBackupTarget(
         return at
     }
 
-    /** Stores the journal, without the entries of ids deleted since the list was read. A look that fails stores nothing: the entries wait in the journal. */
+    /**
+     * Stores the journal, without the entries of ids deleted since the list was read, **whichever look of this run read the tombstone**. A look that
+     * fails stores nothing: the entries wait in the journal.
+     */
     private fun flushLive() = synchronized(index) {
         if (index.pendingCount() > 0) {
             val seen = seenSegments ?: HashSet<String>().also { seenSegments = it }
             val gone = index.newTombstones(seen)
             for ((id, at) in gone) late.merge("o/$id", at, ::maxOf)
-            if (gone.isNotEmpty()) log.i("BucketBackupTarget", "flush: entries left out for ids deleted meanwhile=${index.drop(gone.keys)}")
+            // Every deletion seen since the list was read, not this look's alone: an upload may end after the look that read its id's tombstone, and its
+            // entry (dated by this phone) would then be stored by a flush that does not read that segment again.
+            val dead = late.keys.mapTo(HashSet(gone.keys)) { it.removePrefix("o/") }.apply { removeAll(sentAnew) }
+            if (dead.isNotEmpty()) log.i("BucketBackupTarget", "flush: entries left out for ids deleted meanwhile=${index.drop(dead)}")
         }
         index.flush()
     }
@@ -774,7 +783,9 @@ class BucketBackupTarget(
                 val head = s3.head(objectName)
                 if (head == null || head.length != total) throw IOException("the stored object is not the length it should be")
                 val sent = CloudKeys.hex(sha.digest())
-                index.add(entry.copy(sha256 = sent, atMs = entryTime(hex)))
+                val at = entryTime(hex)
+                if (anew) sentAnew += hex
+                index.add(entry.copy(sha256 = sent, atMs = at))
                 stored.remove(hex)
                 if (byContent != null) uploaded.putIfAbsent(sent, hex to source.sizeBytes)
                 lostIds.remove(hex)

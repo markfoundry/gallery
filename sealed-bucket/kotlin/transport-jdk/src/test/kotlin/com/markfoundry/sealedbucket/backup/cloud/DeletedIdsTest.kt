@@ -314,6 +314,64 @@ class DeletedIdsTest {
     }
 
     @Test
+    fun anIdDeletedBeforeItsUploadEndsStaysDeletedThoughItsSegmentWasLookedAtAlready() {
+        // A run sends its files in their own order: the one that is deleted is the later of the two.
+        val b = phone.add(1, size = 400)
+        val a = phone.add(2, size = 400)
+        engine().run(listOf(a))
+        // Its object is lost, and a week later the check says so: this run sends it again.
+        rig.server.objects.remove("o/" + rig.idOf(a))
+        rig.nowMs += 8 * day
+        // The other device deletes it while the other file is sent, by a bucket clock behind this phone's. The look before the other file's segment reads
+        // the tombstone while the deleted file has no entry yet.
+        val deletedAt = rig.nowMs - 1
+        var planted = false
+        rig.server.onStored = { key ->
+            if (!planted && key == "o/" + rig.idOf(b)) {
+                planted = true
+                rig.putSegment(rig.tombstone(rig.idOf(a), deletedAt, deletedAt + 30 * day))
+            }
+        }
+        val r = engine(rig.target(uploads = 1, flushEvery = 1)).run(listOf(b, a))
+        rig.server.onStored = null
+        assertTrue(planted)
+        assertEquals("both were sent, the deleted one after the look that read its tombstone", listOf(2, "o/" + rig.idOf(a)), listOf(r.copied, rig.server.requests("PUT", "o/").last().key))
+        val read = rig.index().read()
+        assertEquals("the deleted id is not live again", listOf(rig.idOf(a)), read.deleted.map { it.tombstone.id })
+        assertEquals(listOf(rig.idOf(b)), read.entries.map { it.id })
+        assertEquals(0, rig.index().pendingCount())
+        assertEquals(listOf("o/" + rig.idOf(a), deletedAt), removed().getValue(a.key).let { listOf(it.destPath, it.atMs) })
+        // The next run does not bring the row back, and sends nothing.
+        val before = puts("o/")
+        val next = engine().run(listOf(a, b))
+        assertEquals(listOf(0, 1, before), listOf(next.copied, next.removed, puts("o/")))
+        assertEquals(setOf(b.key), copied().keys)
+        assertEquals(setOf(a.key), removed().keys)
+    }
+
+    @Test
+    fun aFileBackedUpAgainIsStoredThoughALookOfThisRunReadItsTombstone() {
+        val b = phone.add(1, size = 400)
+        val a = phone.add(2, size = 400)
+        engine().run(listOf(a, b))
+        rig.putSegment(rig.tombstone(rig.idOf(a), later, later + 30 * day))
+        // The run that settles the deletion cannot store its segment: the new file's entry waits in the journal.
+        val c = phone.add(3, size = 400)
+        rig.server.inject(times = 1000, fault = Fault.Status(503, "SlowDown")) { it.method == "PUT" && it.key.startsWith("x/") }
+        engine().run(listOf(a, b, c))
+        rig.server.clearFaults()
+        assertEquals(1, rig.index().pendingCount())
+        ledger.recordRemoved(rig.targetId, removed().getValue(a.key).copy(again = true))
+        // The next run's first look (for the entry that waits) reads every tombstone, this file's too, before its new copy is sent.
+        val r = engine().run(listOf(a, b, c))
+        assertEquals(1, r.copied)
+        val read = rig.index().read()
+        assertEquals("the new copy is listed: its entry was not left out", setOf(rig.idOf(a), rig.idOf(b), rig.idOf(c)), read.entries.map { it.id }.toSet())
+        assertTrue(read.deleted.isEmpty())
+        assertEquals(0, rig.index().pendingCount())
+    }
+
+    @Test
     fun entriesAnEarlierRunLeftInTheJournalAreLookedAtBeforeTheyAreStored() {
         val a = phone.add(1, size = 400)
         val b = phone.add(2, size = 400)
