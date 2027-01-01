@@ -4,18 +4,22 @@
 //! numbered segments of at most 256 entries and empties it as each is stored. The journal's records are byte compatible with
 //! Kotlin's: a 4-byte big-endian length, then `nonce(12) || AES-256-GCM(entry JSON) || tag` under the journal key with the
 //! authenticated data `gcb1/journal/<stamp>`.
+//!
+//! A record is an entry or a tombstone (spec/CLOUD_DELETE.md section 3.7). Tombstones only wait here: the removal writer puts
+//! them in and its own flush stores them. A backup's `flush` stores entries alone and keeps every tombstone in the journal
+//! it writes again. A journal that cannot be read is never taken for an empty one: every question fails until it can be.
 
 use crate::bucket::client::S3Client;
 use crate::backup::state::CloudState;
 use crate::entry::{self, CloudEntry};
 use crate::error::CloudError;
-use crate::index_view::{self, Deleted, IndexView};
+use crate::index_view::{self, Deleted, IndexView, Tombstone};
 use crate::ports::{PortError, Rng, Store};
 use aes_gcm::aead::AeadInOut;
 use aes_gcm::{Aes256Gcm, KeyInit};
 use gcb_core::format::{ID, KIND_INDEX};
 use gcb_core::keys::{CloudKeys, Key};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 pub const FILE: &str = "cloud-index.journal";
@@ -77,8 +81,25 @@ pub struct IndexRead {
     pub damaged_tombstones: usize,
     /// A line whose `v` is an integer of 2 or more was read.
     pub raises_marker: bool,
+    /// The names (32 hex characters) of the segments listed, so a later look reads only the new ones (`new_tombstones`).
+    pub names: HashSet<String>,
     /// The bytes of the segments this read fetched.
     pub bytes: u64,
+}
+
+/// A tombstone's line as a writer writes it: these five fields and no other (Kotlin `Tombstone.toJson`).
+pub fn tombstone_line(t: &Tombstone) -> String {
+    format!("{{\"v\":2,\"k\":\"del\",\"id\":\"{}\",\"at\":{},\"pa\":{}}}", t.id, t.at_ms, t.purge_after_ms)
+}
+
+/// A `del` line read by the format's own rules, or `None` when `line` is not one (Kotlin `Tombstone.fromJson`: one content
+/// line under a first line, which must come out as exactly one tombstone and nothing damaged).
+pub fn tombstone_of_line(line: &str) -> Option<Tombstone> {
+    let seg = index_view::parse_segment(format!("{{\"seg\":1,\"seq\":1,\"replaces\":[]}}\n{line}").as_bytes())?;
+    if seg.malformed != 0 || !seg.entries.is_empty() || seg.tombstones.len() != 1 {
+        return None;
+    }
+    seg.tombstones.into_iter().next()
 }
 
 /// Kotlin `Gcm.seal`: `nonce || ciphertext || tag`.
@@ -103,9 +124,17 @@ pub(crate) fn gcm_open(key: &[u8; 32], sealed: &[u8], ad: &[u8]) -> Option<Vec<u
     Some(buf)
 }
 
+/// What one record of the journal holds.
+enum Record {
+    Entry(CloudEntry),
+    Grave(Tombstone),
+}
+
 #[derive(Default)]
 struct Inner {
     pending: Vec<CloudEntry>,
+    /// Tombstones that wait in the journal: stored only by the removal's own flush, never by a backup's `flush`.
+    graves: Vec<Tombstone>,
     loaded: bool,
     known: Option<HashSet<String>>,
     numbers_checked: bool,
@@ -133,69 +162,92 @@ impl CloudIndex {
         CloudIndex { client, keys, keep, state, rng, ad: format!("gcb1/journal/{stamp}").into_bytes(), inner: Mutex::new(Inner::default()) }
     }
 
-    fn lock(&self) -> MutexGuard<'_, Inner> {
+    /// The journal, read. It counts as loaded only once it was read to its end: a journal that cannot be read now fails here
+    /// at every question, and is never taken for an empty one (whose next rewrite would drop the records it did not read).
+    fn lock(&self) -> Result<MutexGuard<'_, Inner>, PortError> {
         let mut g = self.inner.lock().unwrap_or_else(PoisonError::into_inner);
         if !g.loaded {
+            let (pending, graves) = self.load()?;
+            g.pending = pending;
+            g.graves = graves;
             g.loaded = true;
-            g.pending = self.load();
         }
-        g
+        Ok(g)
     }
 
     /// Every record that opens, in the order written. A record that does not open is skipped a byte at a time until the next
     /// one that does: a kill in a write leaves a cut record whose length would swallow the ones after it.
-    fn load(&self) -> Vec<CloudEntry> {
-        let Some(keep) = &self.keep else { return Vec::new() };
-        let Ok(Some(bytes)) = keep.read(FILE.to_owned()) else { return Vec::new() };
+    fn load(&self) -> Result<(Vec<CloudEntry>, Vec<Tombstone>), PortError> {
+        let Some(keep) = &self.keep else { return Ok((Vec::new(), Vec::new())) };
+        let Some(bytes) = keep.read(FILE.to_owned())? else { return Ok((Vec::new(), Vec::new())) };
         let key = self.keys.cloud.journal_key();
-        let mut out = Vec::new();
+        let (mut pending, mut graves) = (Vec::new(), Vec::new());
         let mut at = 0;
         while at + 4 <= bytes.len() {
             at = match self.record_at(&bytes, at, key) {
-                Some((end, entry)) => {
-                    out.extend(entry);
+                Some((end, line)) => {
+                    match line {
+                        Some(Record::Entry(e)) => pending.push(e),
+                        Some(Record::Grave(t)) => graves.push(t),
+                        None => {}
+                    }
                     end
                 }
                 None => at + 1,
             };
         }
-        out
+        Ok((pending, graves))
     }
 
-    fn record_at(&self, bytes: &[u8], at: usize, key: &[u8; 32]) -> Option<(usize, Option<CloudEntry>)> {
+    /// The end of the record that begins at `at` and what it holds, or `None` when no record opens there. A record is an
+    /// entry or a tombstone; anything else (a line of a later build) is passed over.
+    fn record_at(&self, bytes: &[u8], at: usize, key: &[u8; 32]) -> Option<(usize, Option<Record>)> {
         let n = u32::from_be_bytes(bytes.get(at..at + 4)?.try_into().ok()?) as usize;
         if !(1..=MAX_RECORD).contains(&n) || at + 4 + n > bytes.len() {
             return None;
         }
         let plain = gcm_open(key, &bytes[at + 4..at + 4 + n], &self.ad)?;
-        let entry = std::str::from_utf8(&plain).ok().and_then(CloudEntry::from_json);
-        Some((at + 4 + n, entry))
+        let line = std::str::from_utf8(&plain).ok();
+        let record = line.and_then(|l| CloudEntry::from_json(l).map(Record::Entry).or_else(|| tombstone_of_line(l).map(Record::Grave)));
+        Some((at + 4 + n, record))
     }
 
-    fn record(&self, i: &CloudEntry) -> Result<Vec<u8>, PortError> {
+    /// One record: its length, then the line sealed with the journal key.
+    fn record(&self, line: &[u8]) -> Result<Vec<u8>, PortError> {
         let nonce = self.rng.bytes(NONCE as u32)?;
-        let blob = gcm_seal(self.keys.cloud.journal_key(), &nonce, &i.to_line(), &self.ad).ok_or(PortError::Failed { what: "seal".to_owned() })?;
+        let blob = gcm_seal(self.keys.cloud.journal_key(), &nonce, line, &self.ad).ok_or(PortError::Failed { what: "seal".to_owned() })?;
         Ok([&(blob.len() as u32).to_be_bytes()[..], &blob].concat())
     }
 
-    pub fn pending_count(&self) -> usize {
-        self.lock().pending.len()
+    /// What was read of the journal is given up: the next question reads the file again (Kotlin `reopen`). For a holder that
+    /// outlives other work on the same journal: a rewrite from what was read before would drop what that work left since.
+    pub fn reopen(&self) {
+        *self.inner.lock().unwrap_or_else(PoisonError::into_inner) = Inner::default();
+    }
+
+    pub fn pending_count(&self) -> Result<usize, CloudError> {
+        Ok(self.lock().map_err(local)?.pending.len())
     }
 
     /// The entries not yet in a segment of the bucket.
-    pub fn pending(&self) -> Vec<CloudEntry> {
-        self.lock().pending.clone()
+    pub fn pending(&self) -> Result<Vec<CloudEntry>, CloudError> {
+        Ok(self.lock().map_err(local)?.pending.clone())
+    }
+
+    /// The tombstones that wait in the journal.
+    pub fn graves(&self) -> Result<Vec<Tombstone>, CloudError> {
+        Ok(self.lock().map_err(local)?.graves.clone())
     }
 
     /// Puts `entry` in the journal (appended whole).
     pub fn add(&self, entry: CloudEntry) -> Result<(), PortError> {
-        let mut g = self.lock();
+        let mut g = self.lock()?;
         self.add_locked(&mut g, entry)
     }
 
     fn add_locked(&self, g: &mut Inner, entry: CloudEntry) -> Result<(), PortError> {
         if let Some(keep) = &self.keep {
-            keep.append(FILE.to_owned(), self.record(&entry)?)?;
+            keep.append(FILE.to_owned(), self.record(&entry.to_line())?)?;
         }
         // An entry made again from an object's block does not make the file "indexed": its full entry is still wanted.
         if !entry.rebuilt {
@@ -207,20 +259,44 @@ impl CloudIndex {
         Ok(())
     }
 
-    /// The journal as `pending` holds it now, put in place whole (the store's replace is atomic).
+    /// The journal as `pending` holds it now, then the tombstones that wait, put in place whole (the store's replace is atomic).
     fn rewrite(&self, g: &Inner) -> Result<(), PortError> {
         let Some(keep) = &self.keep else { return Ok(()) };
         let mut out = Vec::new();
         for e in &g.pending {
-            out.extend(self.record(e)?);
+            out.extend(self.record(&e.to_line())?);
+        }
+        for t in &g.graves {
+            out.extend(self.record(tombstone_line(t).as_bytes())?);
         }
         keep.replace(FILE.to_owned(), out)
     }
 
-    /// Stores what the journal holds as numbered segments and empties it as each is stored; a failure leaves the rest for the
-    /// next time. Answers the segments written.
+    /// Stores the entries the journal holds as numbered segments and empties it as each is stored; a failure leaves the rest
+    /// for the next time. Answers the segments written.
+    ///
+    /// No tombstone is stored here: a line of format 2 is never written under a marker that may say 1 (spec/CLOUD_DELETE.md
+    /// section 3.7), so a backup run stores its entries and leaves a tombstone that waits for the removal that put it there.
     pub fn flush(&self) -> Result<u32, CloudError> {
-        let mut g = self.lock();
+        let mut g = self.lock().map_err(local)?;
+        self.flush_locked(&mut g)
+    }
+
+    /// Kotlin `BucketBackupTarget.flushLive`, in one step as Kotlin's `synchronized(index)`: stores the journal without the
+    /// entries of ids deleted since the list was read. With entries waiting, the segments listed since `seen` are read first
+    /// and `gone` is told the ids they delete (each with its latest tombstone's time) and how many entries were dropped for
+    /// them, before anything is stored. A look that fails stores nothing: the entries wait in the journal.
+    pub fn flush_live(&self, seen: &mut HashSet<String>, gone: &mut dyn FnMut(&HashMap<String, i64>, usize)) -> Result<u32, CloudError> {
+        let mut g = self.lock().map_err(local)?;
+        if !g.pending.is_empty() {
+            let found = self.new_tombstones(seen)?;
+            let dropped = if found.is_empty() { 0 } else { self.drop_locked(&mut g, &|id| found.contains_key(id)).map_err(local)? };
+            gone(&found, dropped);
+        }
+        self.flush_locked(&mut g)
+    }
+
+    fn flush_locked(&self, g: &mut Inner) -> Result<u32, CloudError> {
         if g.pending.is_empty() {
             return Ok(0);
         }
@@ -247,7 +323,7 @@ impl CloudIndex {
             // The number is spent only once the segment is stored: a failed upload leaves no gap.
             self.state.set_next_seq(seq + 1).map_err(local)?;
             g.pending.drain(..take);
-            self.rewrite(&g).map_err(local)?;
+            self.rewrite(g).map_err(local)?;
             written += 1;
         }
         Ok(written)
@@ -259,17 +335,63 @@ impl CloudIndex {
     }
 
     /// The ids a reader of the bucket already found: `ensure_indexed` need not read the segments again.
-    pub fn seed(&self, ids: impl IntoIterator<Item = String>) {
-        let mut g = self.lock();
+    pub fn seed(&self, ids: impl IntoIterator<Item = String>) -> Result<(), PortError> {
+        let mut g = self.lock()?;
         let mut set = g.known.take().unwrap_or_default();
         set.extend(ids);
         set.extend(g.pending.iter().filter(|i| !i.rebuilt).map(|i| i.id.clone()));
         g.known = Some(set);
+        Ok(())
+    }
+
+    /// The ids that have a tombstone in a segment the bucket lists now and `seen` does not name (spec/CLOUD_DELETE.md section
+    /// 5.3: read again before each segment a run uploads), each with the latest time a tombstone gives it. The names read
+    /// are added to `seen` only once every one was read: a look cut short by a request that fails gives nothing and marks
+    /// nothing, so the next look reads them all again. A new segment that is not there now is not marked either.
+    pub fn new_tombstones(&self, seen: &mut HashSet<String>) -> Result<HashMap<String, i64>, CloudError> {
+        let mut out: HashMap<String, i64> = HashMap::new();
+        let mut read = Vec::new();
+        for o in self.client.list("x/")? {
+            let name = o.key.strip_prefix("x/").unwrap_or(&o.key);
+            let Some(id) = segment_id_hex(name) else { continue };
+            if seen.contains(name) {
+                continue;
+            }
+            let bytes = match self.client.get(&o.key) {
+                Ok(b) => b,
+                Err(CloudError::Missing) => continue,
+                Err(e) => return Err(e),
+            };
+            let seg = gcb_core::container::open_small(&self.keys.master[..], KIND_INDEX, &id, &bytes).ok().and_then(|p| index_view::parse_segment(&p));
+            for t in seg.iter().flat_map(|s| &s.tombstones) {
+                let at = out.entry(t.id.clone()).or_insert(t.at_ms);
+                *at = (*at).max(t.at_ms);
+            }
+            read.push(name.to_owned());
+        }
+        seen.extend(read);
+        Ok(out)
+    }
+
+    /// Takes the entries of `ids` out of the journal before they are stored: an id deleted on another device since this run
+    /// read the list. Answers how many went.
+    pub fn drop_ids(&self, ids: &HashSet<String>) -> Result<usize, CloudError> {
+        let mut g = self.lock().map_err(local)?;
+        self.drop_locked(&mut g, &|id| ids.contains(id)).map_err(local)
+    }
+
+    fn drop_locked(&self, g: &mut Inner, gone: &dyn Fn(&str) -> bool) -> Result<usize, PortError> {
+        let before = g.pending.len();
+        g.pending.retain(|e| !gone(&e.id));
+        if g.pending.len() != before {
+            self.rewrite(g)?;
+        }
+        Ok(before - g.pending.len())
     }
 
     /// Adds `entry` unless the bucket's index (or this run's journal) has its id already. Reads the segments once.
     pub fn ensure_indexed(&self, entry: CloudEntry) -> Result<(), CloudError> {
-        let mut g = self.lock();
+        let mut g = self.lock().map_err(local)?;
         if g.known.is_none() {
             let mut set: HashSet<String> = self.read()?.entries.into_iter().filter(|i| !i.rebuilt).map(|i| i.id).collect();
             set.extend(g.pending.iter().filter(|i| !i.rebuilt).map(|i| i.id.clone()));
@@ -329,6 +451,7 @@ pub fn read_index(client: &S3Client, master: &[u8; 32]) -> Result<IndexRead, Clo
         newer: view.newer,
         damaged_tombstones: view.damaged_tombstones,
         raises_marker: view.raises_marker,
+        names: listed.iter().map(|o| o.key.strip_prefix("x/").unwrap_or(&o.key)).filter(|n| segment_id_hex(n).is_some()).map(str::to_owned).collect(),
         bytes: fetched,
     })
 }

@@ -436,7 +436,7 @@ fn the_check_is_made_every_few_days_and_not_every_run_and_an_offline_check_is_tr
     let a = c.phone.add(1, 300);
     c.run(&c.target(), std::slice::from_ref(&a));
     let first = lists();
-    assert_eq!(first, 4, "the first run listed the folder at its start, then the objects, the thumbnails and the segments");
+    assert_eq!(first, 5, "the first run listed the folder at its start, then the objects, the thumbnails and the segments, and the segments once more before it stored its own");
     let checked = c.state().reconciled_at_ms();
     c.run(&c.target(), std::slice::from_ref(&a));
     assert_eq!(lists(), first, "a second run the same day lists nothing");

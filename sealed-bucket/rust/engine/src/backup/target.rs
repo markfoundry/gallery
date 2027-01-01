@@ -90,10 +90,24 @@ pub trait KeyedTarget: Send + Sync {
         Ok(())
     }
     /// What the destination's list says was deleted from the backup, read once a run before the first upload; `asked` are
-    /// places (`o/<id>`) whose live entry's time is wanted too. `None`: a destination that keeps no such list. A list that
-    /// cannot be fetched is an `Err` that ends the run, so nothing is uploaded on a guess.
-    fn deletions(&self, _asked: &HashSet<String>) -> Result<Option<Deletions>, Fail> {
-        Ok(None)
+    /// the places (`o/<id>`) of the ledger's removed rows, for which it also says whether the item is live again. `None`: a
+    /// destination nothing is ever deleted from. A list that cannot be fetched is an `Err` that ends the run, so nothing is
+    /// uploaded on a guess. No default on purpose: a target that passed it by would turn the whole filter off.
+    fn deletions(&self, asked: &HashSet<String>) -> Result<Option<Deletions>, Fail>;
+    /// These places are to be backed up again though their ids were deleted ("Back up again": the ledger's removed row is
+    /// marked): the destination sends each as a new copy whatever it holds of the id, with an entry later than the deletion.
+    fn back_up_again(&self, _places: &HashSet<String>) {}
+    /// Places whose id was deleted from the backup while this run went on (found when the list was looked at again before a
+    /// segment was stored), with the tombstone's time: asked after `finish_run`, so the ledger's row of a file this run sent
+    /// and another device deleted is settled at once.
+    fn deleted_meanwhile(&self) -> HashMap<String, i64> {
+        HashMap::new()
+    }
+    /// Asked after `finish_run`: whether every file this destination was sent is in the list a restore reads. A bucket whose
+    /// entries are still only in this device's journal looks at the bucket and tries once more to store them, and answers
+    /// false while any is left. A target with no list of its own answers true. Never fails.
+    fn listed(&self) -> bool {
+        true
     }
     fn lost_count(&self) -> u32 {
         0
@@ -231,6 +245,20 @@ pub struct BucketBackupTarget {
     strays: Mutex<Strays>,
     /// What this run's own check of the index (`reconcile`) found deleted, by place; `None` when no check ran in this run.
     deleted_at_check: Mutex<Option<HashMap<String, i64>>>,
+    /// The names of the index segments this run has read; `None` before any read. Before each segment this run uploads, the
+    /// ones listed since are read and an entry whose id has a tombstone in them is dropped (spec/CLOUD_DELETE.md section
+    /// 5.3). With nothing read yet (entries an earlier run left in the journal) every segment is looked at.
+    seen_segments: Mutex<Option<HashSet<String>>>,
+    /// Places a look before a segment upload found deleted since the run read the list (`deleted_meanwhile`).
+    late: Mutex<HashMap<String, i64>>,
+    /// The time of the tombstone that decides each deleted id, as this run's read of the list said: an entry written for
+    /// such an id is later than it.
+    deleted_at: Mutex<HashMap<String, i64>>,
+    /// Ids to send as a new copy whatever the bucket holds of them ("Back up again").
+    again: Mutex<HashSet<String>>,
+    /// The marker this run read when it was a good one that says 1: what `raise_over_lines` writes over, and only while it
+    /// still reads the same.
+    good_marker: Mutex<Option<Vec<u8>>>,
     by_content: Mutex<Option<Arc<ContentIds>>>,
     /// The objects this run uploaded, by the SHA-256 of what was sent, with their size.
     uploaded: Mutex<HashMap<String, (String, u64)>>,
@@ -272,6 +300,11 @@ impl BucketBackupTarget {
             refused: AtomicBool::new(false),
             strays: Mutex::new(Strays::default()),
             deleted_at_check: Mutex::new(None),
+            seen_segments: Mutex::new(None),
+            late: Mutex::new(HashMap::new()),
+            deleted_at: Mutex::new(HashMap::new()),
+            again: Mutex::new(HashSet::new()),
+            good_marker: Mutex::new(None),
             by_content: Mutex::new(None),
             uploaded: Mutex::new(HashMap::new()),
             written: Mutex::new(HashSet::new()),
@@ -301,6 +334,12 @@ impl BucketBackupTarget {
 
     fn w(&self, message: &str) {
         self.log.w("BucketBackupTarget".to_owned(), message.to_owned());
+    }
+
+    /// The bucket's own time (spec/CLOUD_DELETE.md section 2.1), or `None` while no answer gave one: what needs it waits,
+    /// and never takes the phone's clock in its place.
+    fn bucket_now(&self) -> Option<i64> {
+        None
     }
 
     // ------------------------------------------------------------------------------------------------- failure classes
@@ -386,23 +425,52 @@ impl BucketBackupTarget {
                     self.w("verify: the marker changed while the list was read, left as it is");
                 }
             }
-            Some(r) => self.state.saw_format(r.version).map_err(|_| Fail::File)?,
+            Some(r) => {
+                self.state.saw_format(r.version).map_err(|_| Fail::File)?;
+                *lock(&self.good_marker) = marker.filter(|_| r.version < repo::MARKER_MAX);
+            }
         }
         Ok(())
     }
 
-    /// The marker is informational: written again and read back; a read-back that differs is logged and no more. A 2 goes
-    /// without its raise time (`r` is the bucket's own clock, which this client does not keep yet: "just raised").
+    /// Kotlin `raiseOverLines`: a good marker that says 1 over a list that holds a line of format 2 or later (a version 1 app
+    /// wrote it over a bucket that holds deletions, or this device saw it say 2 before) is raised again, so older apps
+    /// refuse the bucket and do not bring deleted items back (spec/CLOUD_DELETE.md sections 4 and 16). Made right after a
+    /// read of the list in this run, with the same read-back as any repair; a marker that changed since is left. A raise
+    /// that cannot be made now is logged and the run goes on, unless what stopped it ends the run.
+    fn raise_over_lines(&self, raises: bool) -> Result<(), Fail> {
+        let Some(was) = lock(&self.good_marker).clone() else { return Ok(()) };
+        if !raises && self.state.format() < repo::MARKER_MAX {
+            return Ok(());
+        }
+        *lock(&self.good_marker) = None;
+        let raised = self.client.marker().and_then(|now| if now.as_deref() == Some(&was[..]) { self.put_marker(repo::MARKER_MAX) } else { Ok(()) });
+        if let Err(e) = raised {
+            if let Some(f) = Self::ends_the_run(&e) {
+                return Err(f);
+            }
+            self.w("raise: the marker could not be raised now, the run goes on");
+        }
+        Ok(())
+    }
+
+    /// The marker is informational: written again and read back; a read-back that differs is logged and no more. A 2 carries
+    /// when it was raised, by the bucket's own clock; none when the bucket gave no time.
     fn write_marker(&self, version: i32) -> Result<(), Fail> {
-        let text = repo::repo_json_of(&self.code, version, None).ok_or(Fail::File)?;
-        self.guard(self.client.put("repo.json", text, &[]))?;
-        self.state.saw_format(version).map_err(|_| Fail::File)?;
+        self.guard(self.put_marker(version))
+    }
+
+    fn put_marker(&self, version: i32) -> Result<(), CloudError> {
+        let text = repo::repo_json_of(&self.code, version, self.bucket_now()).ok_or(CloudError::BadAnswer("the marker's version"))?;
+        self.client.put("repo.json", text, &[])?;
+        self.state.saw_format(version).map_err(crate::backup::journal::local)?;
+        *lock(&self.good_marker) = None;
         match self.client.marker() {
             Ok(Some(b)) if repo::parse_repo(&b).is_some_and(|r| r.is_for(&self.code)) => {}
             Ok(_) => self.w("writeMarker: the marker read back is not the one written, the run goes on"),
             Err(e) => {
-                if let Some(f) = Self::ends_the_run(&e) {
-                    return Err(f);
+                if Self::ends_the_run(&e).is_some() {
+                    return Err(e);
                 }
                 self.w("writeMarker: the marker could not be read back, the run goes on");
             }
@@ -495,7 +563,9 @@ impl BucketBackupTarget {
         // made into an entry again, and one that is gone is no loss, because only the entries of live ids are set beside the
         // listing (spec/CLOUD_DELETE.md section 3.6).
         let named: HashSet<&str> = read.entries.iter().map(|e| e.id.as_str()).chain(read.deleted.iter().map(|d| d.tombstone.id.as_str())).collect();
+        *lock(&self.seen_segments) = Some(read.names.clone());
         *lock(&self.deleted_at_check) = Some(removed_at(&read));
+        self.raise_over_lines(read.raises_marker)?;
         let mut missing: Vec<String> = Vec::new();
         for e in &read.entries {
             let want = object_length(KIND_ORIGINAL, e.size).ok();
@@ -503,7 +573,7 @@ impl BucketBackupTarget {
                 missing.push(e.id.clone());
             }
         }
-        self.index.seed(read.entries.iter().filter(|e| !e.rebuilt).map(|e| e.id.clone()));
+        self.index.seed(read.entries.iter().filter(|e| !e.rebuilt).map(|e| e.id.clone())).map_err(|_| Fail::File)?;
         // After the last object an earlier unfinished check looked at, in the bucket's own order.
         let from = self.state.adopted_up_to();
         let mut todo: Vec<String> = objects.keys().filter(|k| !named.contains(k.as_str()) && k.as_str() > from.as_str() && is_object_name(k)).cloned().collect();
@@ -572,10 +642,41 @@ impl BucketBackupTarget {
 
     /// A segment that cannot be stored now stays in the journal; only a bucket that cannot be used at all is passed on.
     fn flush_quietly(&self) -> Result<(), Fail> {
-        match self.index.flush() {
+        match self.flush_live() {
             Err(e) => Self::ends_the_run(&e).map_or(Ok(()), Err),
-            Ok(_) => Ok(()),
+            Ok(()) => Ok(()),
         }
+    }
+
+    /// Kotlin `flushLive`: stores the journal, without the entries of ids deleted since the list was read. A look that fails
+    /// stores nothing: the entries wait in the journal.
+    fn flush_live(&self) -> Result<(), CloudError> {
+        let mut seen = lock(&self.seen_segments);
+        let told = &mut |gone: &HashMap<String, i64>, dropped: usize| {
+            let mut late = lock(&self.late);
+            for (id, at) in gone {
+                let kept = late.entry(format!("o/{id}")).or_insert(*at);
+                *kept = (*kept).max(*at);
+            }
+            if !gone.is_empty() {
+                self.log.i("BucketBackupTarget".to_owned(), format!("flush: entries left out for ids deleted meanwhile={dropped}"));
+            }
+        };
+        self.index.flush_live(seen.get_or_insert_with(HashSet::new), told).map(|_| ())
+    }
+
+    /// Kotlin `entryTime`, when the entry of an upload is dated (spec/CLOUD_DELETE.md section 3.7): the phone's time, as
+    /// ever, for an id no tombstone names; later than the tombstone, by the bucket's own clock, for one that has one, so the
+    /// new copy is live whatever this phone's clock says. With no time from the bucket such an entry is not written: the
+    /// file fails and is tried again.
+    fn entry_time(&self, hex: &str) -> Result<i64, Fail> {
+        let Some(t) = lock(&self.deleted_at).get(hex).copied() else { return Ok(self.clock.now_ms()) };
+        let clock = self.bucket_now().ok_or(Fail::File)?;
+        let at = clock.max(t.saturating_add(1));
+        if at == i64::MAX {
+            return Err(Fail::File);
+        }
+        Ok(at)
     }
 
     // ------------------------------------------------------------------------------------------------- part buffers
@@ -715,7 +816,17 @@ impl Upload<'_> {
     /// Thumbnail, then the object, then its length, and only then the entry: a kill in between leaves an object no entry names.
     fn commit(&mut self) -> Result<(), Fail> {
         let t = self.t;
-        if let Some(th) = self.thumb.take() {
+        // An id that was deleted gets its thumbnail written whatever the file gives (an empty one when it gives none), as a
+        // put back does: the purge then sees something of the id newer than the tombstone's segment before the original is there.
+        let anew = lock(&t.again).contains(&self.hex) || lock(&t.deleted_at).contains_key(&self.hex);
+        let thumb = match self.thumb.take() {
+            None if anew => {
+                let id = gcb_core::hex_array::<ID>(&self.hex).map_err(|_| Fail::File)?;
+                Some(gcb_core::container::seal(&t.keys.master[..], KIND_THUMB, &id, &[], None).map_err(|_| Fail::File)?)
+            }
+            given => given,
+        };
+        if let Some(th) = thumb {
             t.guard(t.client.put(&format!("t/{}", self.hex), th, &[]))?;
         }
         // The tag a bucket gives the sealed bytes when its tag is their MD5 (one write), or the MD5 of the parts' MD5s and their count.
@@ -736,15 +847,17 @@ impl Upload<'_> {
         self.release();
         let head = t.guard(t.client.head(&self.object))?.filter(|h| h.size == self.total).ok_or(Fail::File)?;
         let sent = self.sha.take().ok_or(Fail::File)?.finish().map_err(|_| Fail::File)?;
-        t.index.add(CloudEntry { sha256: Some(sent.clone()), at_ms: t.clock.now_ms(), ..self.entry.clone() }).map_err(|_| Fail::File)?;
+        t.index.add(CloudEntry { sha256: Some(sent.clone()), at_ms: t.entry_time(&self.hex)?, ..self.entry.clone() }).map_err(|_| Fail::File)?;
         lock(&t.stored).remove(&self.hex);
         if lock(&t.by_content).is_some() {
             lock(&t.uploaded).entry(sent.clone()).or_insert_with(|| (self.hex.clone(), self.entry.size));
         }
         lock(&t.lost).remove(&self.hex);
-        if t.index.pending_count() >= t.flush_every {
+        // An entry for an id with a tombstone goes at once, as a removal's segment does; any other at the next two hundred files.
+        if anew || t.guard(t.index.pending_count())? >= t.flush_every {
             t.flush_quietly()?;
         }
+        lock(&t.again).remove(&self.hex);
         // Last, once nothing of the commit can fail any more, so a commit that ends part way leaves no record for a later row of
         // this id. Only a bucket whose own tag of the stored object is the checksum of the bytes sent vouches for them, and the
         // tag is kept as the bucket wrote it, so a later HEAD's answer is compared with the same text.
@@ -881,7 +994,7 @@ impl KeyedTarget for BucketBackupTarget {
     }
 
     fn preflight(&self) -> Result<(), Fail> {
-        let r = self.verify_repository().and_then(|_| self.abort_stale()).and_then(|_| self.guard(self.index.flush().map(|_| ())));
+        let r = self.verify_repository().and_then(|_| self.abort_stale()).and_then(|_| self.guard(self.flush_live()));
         self.start_of_run(r)
     }
 
@@ -936,7 +1049,8 @@ impl KeyedTarget for BucketBackupTarget {
     }
 
     /// Kotlin `deletions`, without the library's saved list: every segment is read, unless this run's own check read them a
-    /// moment ago and nothing more is asked. Damage in the list does not stop the run; a list that cannot be fetched does.
+    /// moment ago and no removed row asks whether its item is live again. Damage in the list does not stop the run; a list
+    /// that cannot be fetched does, as "cannot be reached", so nothing is uploaded on a guess.
     fn deletions(&self, asked: &HashSet<String>) -> Result<Option<Deletions>, Fail> {
         if asked.is_empty() {
             if let Some(removed_at) = lock(&self.deleted_at_check).clone() {
@@ -945,8 +1059,30 @@ impl KeyedTarget for BucketBackupTarget {
         }
         let ids: HashSet<&str> = asked.iter().filter_map(|place| place.strip_prefix("o/").filter(|id| is_object_name(id))).collect();
         let read = self.start_of_run(self.index.read().map_err(|e| self.guard::<()>(Err(e)).unwrap_err()))?;
+        self.start_of_run(self.raise_over_lines(read.raises_marker))?;
+        *lock(&self.seen_segments) = Some(read.names.clone());
+        lock(&self.deleted_at).extend(read.deleted.iter().map(|d| (d.tombstone.id.clone(), d.tombstone.at_ms)));
         let live_at = read.entries.iter().filter(|e| ids.contains(e.id.as_str())).map(|e| (format!("o/{}", e.id), e.at_ms)).collect();
         Ok(Some(Deletions { removed_at: removed_at(&read), live_at, fetched_bytes: read.bytes }))
+    }
+
+    fn back_up_again(&self, places: &HashSet<String>) {
+        let mut again = lock(&self.again);
+        again.extend(places.iter().filter_map(|p| p.strip_prefix("o/").filter(|id| is_object_name(id))).map(str::to_owned));
+    }
+
+    fn deleted_meanwhile(&self) -> HashMap<String, i64> {
+        lock(&self.late).clone()
+    }
+
+    /// The preflight looks at the repository first, then stores the journal: nothing is written into a bucket that was refused.
+    fn listed(&self) -> bool {
+        let waiting = || self.index.pending_count().map(|n| n > 0);
+        match waiting() {
+            Ok(true) if !self.refused.load(Ordering::SeqCst) && self.preflight().is_err() => false,
+            Ok(_) => waiting() == Ok(false),
+            Err(_) => false,
+        }
     }
 
     /// Its object is in the bucket with the length this file makes, and its own block opens to this file's id, size and time.
@@ -954,6 +1090,11 @@ impl KeyedTarget for BucketBackupTarget {
         let id = self.id_of(s)?;
         let hex = gcb_core::to_hex(&id);
         let Ok(expected) = object_length(KIND_ORIGINAL, s.size_bytes) else { return Ok(false) };
+        // "Back up again": whatever the bucket holds of this id belongs to the deletion. A new copy is written, and it is
+        // what keeps the id from the purge.
+        if lock(&self.again).contains(&hex) {
+            return Ok(false);
+        }
         let look = || -> Result<bool, Fail> {
             let known = lock(&self.listing).clone();
             let same_length = match known {
@@ -1048,7 +1189,7 @@ impl KeyedTarget for BucketBackupTarget {
         if self.refused.load(Ordering::SeqCst) || !self.verified.load(Ordering::SeqCst) {
             return;
         }
-        let _ = self.index.flush();
+        let _ = self.flush_live();
     }
 }
 

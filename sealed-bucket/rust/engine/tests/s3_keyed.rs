@@ -47,6 +47,10 @@ impl KeyedTarget for Scripted {
     fn uploads_at_once(&self) -> u32 {
         self.n
     }
+    /// Nothing is ever deleted from this destination.
+    fn deletions(&self, _asked: &std::collections::HashSet<String>) -> Result<Option<gcb_engine::backup::target::Deletions>, Fail> {
+        Ok(None)
+    }
     fn halt(&self, on: bool) {
         self.halts.lock().unwrap().push(on);
         if on {

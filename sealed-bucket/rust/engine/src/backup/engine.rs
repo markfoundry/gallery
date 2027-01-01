@@ -11,8 +11,8 @@ use crate::backup::slots::MAX;
 use crate::backup::target::{Fail, KeyedTarget, StoredCopy};
 use crate::cancel::Cancel;
 use crate::error::BackupEnd;
-use crate::ports::{BackupRecord, BackupRun, BackupSkip, BackupSource, Clock, Ledger, SourceReader};
-use std::collections::HashSet;
+use crate::ports::{BackupRecord, BackupRemoved, BackupRun, BackupSkip, BackupSource, Clock, Ledger, SourceReader};
+use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Condvar, Mutex, PoisonError};
 
 /// What a run did (Kotlin `BackupResult`).
@@ -226,6 +226,13 @@ impl BackupEngine {
         let end = self.run_inner(target, sources, control, notes, cancel, &mut tally, &mut jobs, &mut left_out);
         // However the run ended, the target puts down what it holds (the index).
         target.finish_run();
+        // A file this run sent whose id another device deleted meanwhile: its entry was left out, and its row says so now, not
+        // at some later run. A ledger with no room leaves it to the next run's read of the list.
+        for (place, at) in target.deleted_meanwhile() {
+            if self.ledger.mark_removed(target.id(), place, at).is_err() {
+                break;
+            }
+        }
         let end = match end {
             Ok(e) => e,
             Err(Fail::Cloud(why)) => BackupEnd::Cloud(why),
@@ -275,18 +282,19 @@ impl BackupEngine {
             return Ok(BackupEnd::PhoneFull);
         }
         let id = target.id();
-        let records = by_key(&self.ledger.records(id.clone()), |r| &r.key);
-        // A bucket is believed, not listed, except for what it found missing when it checked its own index, a few days apart.
-        // The refused and the deleted files are read with each plan, as Kotlin's: a deleted file is left out and counted.
-        let mut plan_jobs = || -> Result<Vec<BackupSource>, Fail> {
-            target.prepare(records.len())?;
+        let mut records = by_key(&self.ledger.records(id.clone()), |r| &r.key);
+        // Without a second look at the destination: what the ledger and the target already know decides. The refused and the
+        // deleted files are read with each plan, as Kotlin's: a deleted file is left out and counted.
+        let mut plan = |records: &HashMap<String, BackupRecord>| -> Vec<BackupSource> {
             let skipped = by_key(&self.ledger.skipped(id.clone()), |k| &k.key);
             let removed = by_key(&self.ledger.removed(id.clone()), |g| &g.key);
-            let plan = plan::plan(sources, &records, &skipped, |r| target.is_there(r), &removed);
+            let plan = plan::plan(sources, records, &skipped, |r| target.is_there(r), &removed);
             *left_out = plan.removed;
-            Ok(plan.pending)
+            plan.pending
         };
-        let mut pending = plan_jobs()?;
+        // A bucket is believed, not listed, except for what it found missing when it checked its own index, a few days apart.
+        target.prepare(records.len())?;
+        let mut pending = plan(&records);
         *jobs = pending.len();
         if control.hold() {
             return Ok(BackupEnd::Held);
@@ -298,13 +306,15 @@ impl BackupEngine {
             target.preflight()?;
             // A destination that found itself wiped (no key object) was planned from rows that are not true: planned again.
             if target.needs_replan() {
-                pending = plan_jobs()?;
+                target.prepare(records.len())?;
+                pending = plan(&records);
                 *jobs = pending.len();
             }
-            // A bucket's list is read before anything is sent: a file whose own object was deleted from the backup, here or on
-            // another device, is left out of this run (spec/CLOUD_DELETE.md sections 3.6 and 5.3). The ledger is not settled yet.
-            if let Some(d) = target.deletions(&HashSet::new())? {
-                pending.retain(|s| !d.removed_at.contains_key(&target.path_for(s)));
+            // A bucket's list is read before anything is sent: what was deleted from the backup, here or on another device, is
+            // settled in the ledger and left out of this run (spec/CLOUD_DELETE.md sections 3.6, 5.3 and 5.4).
+            if !pending.is_empty() && self.settle_deletions(target, &id, &records, &pending, control)? {
+                records = by_key(&self.ledger.records(id.clone()), |r| &r.key);
+                pending = plan(&records);
                 *jobs = pending.len();
             }
             target.planned(pending.len(), records.len())?;
@@ -321,6 +331,61 @@ impl BackupEngine {
         let uploads = KeyedUploads { target, control, notes, cancel, clock: &*self.clock, copy: &copy, hasher: hasher_store.as_ref(), poll_ms: POLL_MS };
         let mut sink = Sink { engine: self, target, target_id: id, control, total: pending.len() as u32, needed };
         uploads.run(&pending, tally, &mut sink)
+    }
+}
+
+impl BackupEngine {
+    /// Kotlin `settleDeletions`: sets the ledger beside what the target's list says was deleted from the backup; true when a
+    /// row changed, so the plan is made again.
+    /// - A copied row whose object is deleted moves to the removed rows, with every file recorded as held by that object.
+    /// - A removed row whose object is live again with an entry later than the row's tombstone (put back on another device)
+    ///   is a copied row again.
+    /// - A file about to be sent whose own object is deleted (no row: a lost ledger, a new phone with the same file) gets a
+    ///   removed row instead of an upload. An edited or moved file has another id, so it is not one of these and is sent.
+    fn settle_deletions(&self, target: &dyn KeyedTarget, id: &str, records: &HashMap<String, BackupRecord>, pending: &[BackupSource], control: &dyn Control) -> Result<bool, Fail> {
+        let rows = self.ledger.removed(id.to_owned());
+        let removed = by_key(&rows, |g| &g.key);
+        let Some(d) = target.deletions(&removed.values().map(|g| g.dest_path.clone()).collect())? else { return Ok(false) };
+        if d.fetched_bytes > 0 {
+            control.list_read(d.fetched_bytes);
+        }
+        let full = |_| Fail::LedgerFull;
+        let mut changed = false;
+        let mut places: Vec<&str> = records.values().map(|r| r.dest_path.as_str()).collect::<HashSet<_>>().into_iter().collect();
+        places.sort_unstable();
+        for place in places {
+            let Some(at) = d.removed_at.get(place) else { continue };
+            if self.ledger.mark_removed(id.to_owned(), place.to_owned(), *at).map_err(full)? > 0 {
+                changed = true;
+            }
+        }
+        let mut looked: HashSet<&str> = HashSet::new();
+        for row in rows.iter().filter(|g| removed.get(&g.key) == Some(g)) {
+            if !looked.insert(&row.dest_path) {
+                continue;
+            }
+            let Some(live) = d.live_at.get(&row.dest_path) else { continue };
+            if !d.removed_at.contains_key(&row.dest_path) && *live > row.at_ms && self.ledger.unremove(id.to_owned(), row.dest_path.clone()).map_err(full)? > 0 {
+                changed = true;
+            }
+        }
+        let mut again = HashSet::new();
+        for s in pending {
+            let place = target.path_for(s);
+            // "Back up again" of exactly this file is the one way past: it is sent as a new copy even when its old object is still there.
+            if removed.get(&s.key).is_some_and(|g| g.again && g.size_bytes == s.size_bytes && g.modified_ms == s.modified_ms) {
+                again.insert(place);
+                continue;
+            }
+            let Some(at) = d.removed_at.get(&place) else { continue };
+            let gone = BackupRemoved { key: s.key.clone(), size_bytes: s.size_bytes, modified_ms: s.modified_ms, dest_path: place, at_ms: *at, again: false };
+            self.ledger.record_removed(id.to_owned(), gone).map_err(full)?;
+            changed = true;
+        }
+        if !again.is_empty() {
+            target.back_up_again(&again);
+        }
+        Ok(changed)
     }
 }
 
