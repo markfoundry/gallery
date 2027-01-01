@@ -79,6 +79,8 @@ class RecoveryCodeScreensGuardTest {
         val repository = SourceScan.code(SourceScan.files().first { it.first == "backup/cloud/Repository.kt" }.second)
         val run = repository.substringAfter("fun backupTarget(", "").substringBefore("\n    }\n")
         assertEquals("a run that cannot start, or throws on the way, gives up what it loaded", 2, Regex(Regex.escape("saved?.wipe()")).findAll(run).count())
+        val made = repository.substringAfter("fun backup(", "").substringBefore("\n    }\n")
+        assertTrue("the app's own run loads no secrets in Kotlin, the engine does: $made", made.contains("cannotStart()") && !made.contains("load()"))
         val wipe = repository.substringAfter("private fun CloudSecrets.Saved.wipe() {", "").substringBefore("}")
         assertTrue("the code with the key: $wipe", wipe.contains("master.fill(0)") && wipe.contains("code.wipe()"))
         // The screens' session is the package's too (stage C): a reason, no door or a throw gives up what it loaded. Its body is the one

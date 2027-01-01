@@ -110,11 +110,11 @@ they need through `HarnessKit`). What has no user outside `sealed-bucket/kotlin/
 `RestoreSession` and `RestoreOpen.Ready`, `PhoneCopies`, `QueueGone`, `HeadMayBeOld`, `ShareListUnreadable`).
 
 **What a host may call**, in short: the facades `BucketSetup` (with `SetupAttempt` and `SetupKeys`), `Repository` (`cannotStart`, `stamp`,
-`backupTarget`, `library`, `restore`, `links`, the cache calls, `clearSaved`, `forgetKeys`, `forgetLocal`), `LibraryVisit` (made by
+`backup`, `library`, `restore`, `links`, the cache calls, `clearSaved`, `forgetKeys`, `forgetLocal`), `LibraryVisit` (made by
 `Repository.library`), `RestoreJob` (by `Repository.restore`) and `ShareLinks` (by `Repository.links`); what it gives them (`Host`,
 `Destination`, `BucketDoors`, `ShareDoors`, `LibraryHost`, `BackupParts`, `BackupOptions`, and the ports `BucketDoor`, `ShareDoor`,
-`BucketConsent`, `ShareConsent`, `SourceReader`, `BackupLedger`, `SecretWrap`, `CoreLog`, `PhoneSide`, `ThumbnailMaker`); the engine a run
-drives itself (`BackupEngine`, `BackupControl`, `KeyedTarget`); and the data types that cross (design 2.7: setup results and `CloudWhy`,
+`BucketConsent`, `ShareConsent`, `SourceReader`, `BackupLedger`, `SecretWrap`, `CoreLog`, `PhoneSide`, `ThumbnailMaker`); one run to the bucket (`CloudBackup`, by
+`Repository.backup`, with `BackupControl`); the engine a run to a drive uses (`BackupEngine`); and the data types that cross (design 2.7: setup results and `CloudWhy`,
 the backup's records and ends, the library's state, rows, thumbnails and originals, the restore's state and checks, the share list's records
 and the site). The consent rule is one per facade: a setup's attempt asks `Host.consent` before every request itself; a run and every
 session a `Repository` opens read `Host.consent` when made (`cannotStart`, `stamp` and `savedCopies` too), and every bucket request is
@@ -137,9 +137,11 @@ request (the app's `BucketGateway` does; the package cannot make a second host's
 input of the stamp, and never changes. `Repository(host) { destination }` holds no key: `cannotStart()` says why nothing can start from
 what is saved (no destination, no consent, a folder with one of the backup's own names, then secrets that are missing, kept for another
 place or a master key of zeros, in that order), `stamp()` is what the device's records of this key and place are stamped with, and
-`backupTarget(parts, options, stop)` makes a run's target or says why there is none; each loads the secrets, copies what it needs and
-wipes the rest. The host runs the engine itself (`BackupEngine(target, ledger, reader, arrangement).run(sources, control)`, then
-`noteEnd` and `release`), as the app's worker does for a drive too. The names under `keep` and `cache` are fixed (`RepoFiles`, each
+`backup(parts, options, stop)` makes one run (`CloudBackup`) or says why there is none; each loads the secrets, copies what it needs and
+wipes the rest. The run is the Rust engine's and needs `Host.transports`, plain ones, as the engine signs itself: `run(sources, control,
+ledger, reader)` (null when another run holds the process's flag), then `unreachable`, `isThere` and `listed`, and `release` however it
+ended. The host saves the run's ending itself (docs/RUST_WIRING.md, sections 4 and 5). `backupTarget` is the same run in Kotlin, kept for the
+tests that compare the two. The names under `keep` and `cache` are fixed (`RepoFiles`, each
 pinned by `RepoFilesTest`): a renamed one would leave a phone's key, journal or queue behind without a word. The app's doors are
 `CloudSession.doors` (the policy of the saved host and bucket, a `BucketGateway`, a `JdkTransport`); a host without `transport-jdk`
 implements `BucketDoor.send` itself and signs with `SigV4.sign`.
@@ -967,7 +969,7 @@ index, the journal and the order of a commit are those of sections 4, 5 and 7. A
 Vault import cut short is not made again (5).
 
 **N.** 3 (`BucketBackupTarget.DEFAULT_UPLOADS`), never more than 4 (`UploadSlots.MAX`, whatever a target asks), and 1 runs the same code one
-file at a time. It is given to the target when a run starts (`CloudSession.target`, through `Repository.backupTarget`), and a run keeps the N it started with. **No "Upload speed"
+file at a time. It is given to the target when a run starts (`CloudSession.target`, through `Repository.backup`), and a run keeps the N it started with. **No "Upload speed"
 row is built** (Gentle 1, Balanced 3, Fast 4 were asked for only if small): such a choice belongs with "Only while charging" among the rules a
 new setup keeps, and the line that keeps them is pinned word for word by `CloudSessionWiringTest`, which this change leaves as it was; and a new
 row on the page could not be seen on a phone or an emulator in this round. Either is a small change once the owner wants the row.

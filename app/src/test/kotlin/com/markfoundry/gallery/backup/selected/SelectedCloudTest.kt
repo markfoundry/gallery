@@ -193,6 +193,17 @@ class SelectedCloudTest {
     }
 
     @Test
+    fun theDestinationIsNeverAskedAboutAFileThisRunSentItself() {
+        accept("r1", ask(listOf(1L, 2L)) as AskPlan.Go)
+        val picked = SelectedRun.of(store, rig.targetId, mobileDataOnly = false, bucket = true)
+        val r = engine(picked.ledger(ledger)).run(picked.sources(library, null, ledger), BackupControl())
+        assertEquals(2, r.copied)
+        // A first run lists the bucket before it sends anything, so its own files are not in the list it answers from.
+        picked.ended(r, { throw AssertionError("asked about a file with a fresh row") }, listed = { true })
+        assertEquals(2, store.set.value.progress("r1")!!.done)
+    }
+
+    @Test
     fun aRunThatIsStoppedStillAsksTheIndexBeforeItsUploadedFilesAreDone() {
         accept("r1", ask(listOf(1L, 2L)) as AskPlan.Go)
         var refusing = true

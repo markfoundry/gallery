@@ -93,7 +93,20 @@ class RunGuardTest {
         assertTrue("told when no screen shows", crashed.contains("BackupTell.tell(app, BackupAlerts.error(done.gaveUp)"))
         assertTrue("the log names the reason and the kind, never the error's own text", crashed.contains("why=\${BackupWhy.ERROR} kind=\$kind"))
         assertFalse(crashed.contains(".message"))
-        assertTrue("the keys are released and the flag given back whatever happened", guarded.contains("keyed?.release()") && guarded.contains("BackupRunning.global.exit()"))
+        assertTrue("the keys are released and the flag given back whatever happened", guarded.contains("try {\n                keyed?.release()\n            } finally {\n                BackupRunning.global.exit()\n            }"))
+    }
+
+    /** docs/RUST_WIRING.md section 5: the engine's run takes the engine's flag itself, so a worker that held it would back nothing up, without a word. */
+    @Test
+    fun aRunToABucketLeavesTheEnginesFlagToItsOwnRunAndOneToADriveTakesIt() {
+        assertTrue(worker.contains("private val config: BackupConfig = BackupStores.config(app).flow.value"))
+        assertTrue(worker.contains("private fun entered(): Boolean = if (config.isCloud) BackupRunning.global.tryEnterHost() else BackupRunning.global.tryEnter()"))
+        assertEquals("the run is for the very choices the flag was taken for", 1, Regex(Regex.escape("val cloud = config.cloudTarget")).findAll(worker.substringAfter("private suspend fun runBackup(): RunNext {").substringBefore("internal object SliceEnd")).count())
+        // The engine's flag was taken by a restore or a delete since: run again after it, with no ending saved and no dropped chain.
+        val run = worker.substringAfter("private suspend fun runBackup(): RunNext {").substringBefore("internal object SliceEnd")
+        val turned = run.substringAfter("val result = made ?: run {").substringBefore("\n        }\n")
+        assertTrue(turned.contains("return RunNext.AGAIN") && !turned.contains("ended(") && !turned.contains("nothing("))
+        assertTrue("before anything is told of how it ended", run.indexOf("val result = made ?: run {") in 0 until run.indexOf("picked?.ended("))
     }
 
     @Test
@@ -131,7 +144,7 @@ class RunGuardTest {
         assertFalse("one that only waits, a run that is not the mobile one, one that ended", BackupScheduler.mobileRuns(listOf(waiting to true, running to false, androidx.work.WorkInfo.State.SUCCEEDED to true)))
         assertFalse(BackupScheduler.mobileRuns(emptyList()))
         val worker = com.markfoundry.gallery.SourceScan.code(com.markfoundry.gallery.SourceScan.files().first { it.first == "backup/BackupWorker.kt" }.second)
-        val busy = worker.substringAfter("if (!BackupRunning.global.tryEnter()) {").substringBefore("try {")
+        val busy = worker.substringAfter("if (!entered()) {").substringBefore("try {")
         val behind = busy.indexOf("if (RunGuard.behindMobile(host.mobile) { BackupScheduler.mobileRunning(app) }) {")
         assertTrue("asked before the run is ended as one with nothing to do", behind in 0 until busy.indexOf("return RunGuard.whenBusy("))
         assertTrue(busy.substring(behind).substringBefore("}\n").contains("return RunNext.AGAIN"))

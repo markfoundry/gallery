@@ -52,13 +52,13 @@ class SelectedWiringTest {
 
     @Test
     fun aSelectionThatFindsARunGoingWaitsItsTurnAndIsNotDropped() {
-        val busy = doWork.substringAfter("if (!BackupRunning.global.tryEnter())").substringBefore("try {")
+        val busy = doWork.substringAfter("if (!entered())").substringBefore("try {")
         assertTrue("the rule is RunGuard's: a run with files of its own is always run again", busy.contains("return RunGuard.whenBusy(restoreActive = RestoreScheduler.active(app), ownFiles = host.keepsAsking || host.selected != null, behindSelection = host.selected == null && BackupScheduler.selectionRunning(app))"))
         assertEquals(RunNext.AGAIN, RunGuard.whenBusy(restoreActive = false, ownFiles = true))
         assertTrue("and the worker answers that with a retry", worker.contains("RunNext.AGAIN -> Result.retry()"))
         assertTrue("the work says which kind it is", worker.contains("override val selected: String? get() = inputData.getString(SelectedWork.KEY)"))
         assertFalse(busy.contains("RunNext.DONE"))
-        assertTrue("one run at a time, for a selection too: it enters the same latch", doWork.contains("BackupRunning.global.tryEnter()"))
+        assertTrue("one run at a time, for a selection too: it enters the same latch", doWork.contains("if (!entered()) {") && Regex("""\.tryEnter\w*\(""").findAll(worker).count() == 2)
     }
 
     @Test
@@ -70,8 +70,9 @@ class SelectedWiringTest {
             runBackup.contains("(if (picked != null) SelectedWork.sources(picked, config, items, vaultDir, BackupStores.ledger(app)) else BackupPreflight.sources(config, items, vaultDir)) ?: run {"),
         )
         assertEquals("one engine for both kinds of run", 1, Regex("BackupEngine\\(").findAll(runBackup).count())
-        assertTrue(runBackup.contains("BackupEngine(target, picked?.ledger(BackupStores.ledger(app)) ?: BackupStores.ledger(app), MediaStoreReader(app), config.arrangement)"))
-        assertTrue("the set is told how the run ended, right after it", runBackup.substringAfter("engine.run(").substringBefore("val changed =").contains("picked?.ended(result, keyed?.let { it::isThere } ?: DrivePresence(target)::isThere, listed = { keyed?.listed() ?: true })"))
+        assertTrue(runBackup.contains("val ledger = picked?.ledger(BackupStores.ledger(app)) ?: BackupStores.ledger(app)\n"))
+        assertTrue("a drive's engine and a bucket's run are given the same files, control, ledger and reader", runBackup.contains("if (drive != null) BackupEngine(drive, ledger, reader, config.arrangement).run(taken, control) else keyed!!.run(taken, control, ledger, reader)"))
+        assertTrue("the set is told how the run ended, right after it", runBackup.substringAfter("keyed!!.run(").substringBefore("val changed =").contains("picked?.ended(result, keyed?.let { it::isThere } ?: DrivePresence(drive!!)::isThere, listed = { keyed?.listed() ?: true })"))
         assertTrue("its ending is saved and shown as any run's", runBackup.contains("ended(result, free)"))
     }
 

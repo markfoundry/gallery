@@ -52,7 +52,7 @@ class CloudSessionWiringTest {
 
     @Test
     fun theAppGivesTheRunItsNoBackupFolderTheSecretsKeyAndOneConsentForTheCheckAndTheDoors() {
-        assertEquals(1, count(body(session, "target"), "phoneRepository(app).backupTarget(parts, options, stop)"))
+        assertEquals(1, count(body(session, "target"), "phoneRepository(app).backup(parts, options, stop)"))
         assertEquals(1, count(body(session, "phoneRepository"), "repository({ CloudStores.config(app).flow.value }, app.noBackupFilesDir, app.cacheDir, KeystoreDeviceKey(CloudStores.KEY_ALIAS))"))
         assertEquals("the key the secrets are sealed with", 1, count(session, "CloudSecrets(File(context.applicationContext.noBackupFilesDir, SECRETS_FILE), KeystoreDeviceKey(KEY_ALIAS))"))
         val made = body(session, "repository")
@@ -82,9 +82,9 @@ class CloudSessionWiringTest {
     @Test
     fun theWorkerReleasesTheTargetsKeysHoweverTheRunEnds() {
         val worker = SourceScan.code(SourceScan.files().first { it.first == "backup/BackupWorker.kt" }.second)
-        assertTrue(worker.contains("is CloudSession.Made.Ready -> made.target.also { keyed = it }"))
+        assertTrue(Regex("""is CloudSession\.Made\.Ready -> \{\s*keyed = made\.run\s*null\s*\}""").containsMatchIn(worker))
         // The run's own try: what it throws is caught on the way (RunGuardTest), and the finally still closes it.
-        val finallyBlock = worker.substringAfter("return runBackup()\n").substringAfter("} finally {").substringBefore("}")
+        val finallyBlock = worker.substringAfter("return runBackup()\n").substringAfter("} finally {").substringBefore("} finally {")
         assertTrue("released in the finally of doWork", finallyBlock.contains("keyed?.release()"))
     }
 
@@ -122,6 +122,11 @@ class CloudSessionWiringTest {
         // The list's session is made for every run (it says what was deleted from the backup); copies are looked for through it only with the switch on.
         assertEquals("off: nothing is hashed", 1, count(body(repository, "backupTarget"), "contents = contents.takeIf { options.skipDuplicates },"))
         assertEquals("read for what was deleted whatever the switch says", 1, count(body(repository, "backupTarget"), "listSource = contents,"))
+        // The run the app makes is the engine's: it is given the caller's own choices and stop.
+        assertEquals(1, count(body(repository, "backup"), "CloudBackup(engine, parts, options, host.log, stop)"))
+        val run = SourceScan.code(SourceScan.files().first { it.first == "backup/cloud/CloudBackup.kt" }.second)
+        assertEquals(1, count(run, "skipDuplicates = options.skipDuplicates,"))
+        assertEquals(1, count(run, "uploads = options.uploads,"))
         assertEquals("the switch is the one the user saved", 1, count(body(session, "target"), "BackupOptions(skipDuplicates = CloudStores.config(app).flow.value.skipDuplicates)"))
         val made = body(repository, "contentsFor")
         assertEquals("its requests stop with the run's", 1, count(made, "{ s() || stop() }"))

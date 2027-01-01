@@ -24,7 +24,7 @@ class BucketReadOnlyTest {
         // Also what could reach a writer: the backup's target, a setup, links and their writer, and the session that carries one.
         val writes = Regex(
             """\b(putObject|putMarker|putHead|putChunk|uploadPart|uploadMemory|deleteObject|deleteObjects|erase\w*|tombstone\w*|Tombstone\w*|Removals|BucketBackupTarget|CloudSetup|ShareCreator|SealedStore|S3Client|setReconciled|abortFailed""" +
-                """|backupTarget|ShareTools|ShareSigning|writer|Reader\.Ready)\b|\bCloudSession\.(target|setup)\b|\.links\b|\.share\b""",
+                """|backupTarget|CloudBackup|ShareTools|ShareSigning|writer|Reader\.Ready)\b|\bCloudSession\.(target|setup)\b|\.links\b|\.share\b|\.backup\(""",
         )
         for (rel in f1) {
             // The check reads the tombstones of the list (the parsed segment's `tombstones`, and its own map of them): that one word is a read.

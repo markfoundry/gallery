@@ -16,6 +16,7 @@ class EngineWiringGuardTest {
     /** file (under the package root) to why it names the engine. */
     private val callers: Map<String, String> = mapOf(
         "backup/cloud/Repository.kt" to "the facade: its bodies are the engine's, over the host's own folders, network, consent and destination",
+        "backup/cloud/CloudBackup.kt" to "one backup run over the repository's own engine; it makes none",
     )
 
     private val facade = Regex("""\b(EngineHost|EngineRepository|EngineSetup)\b""")

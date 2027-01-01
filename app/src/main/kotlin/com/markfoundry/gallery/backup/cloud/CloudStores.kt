@@ -15,7 +15,6 @@ import com.markfoundry.gallery.cloudgrid.CloudHiddenStore
 import com.markfoundry.gallery.cloudgrid.PreviewKeeper
 import com.markfoundry.gallery.cloudgrid.PreviewPasses
 import com.markfoundry.sealedbucket.backup.BackupTargetIds
-import com.markfoundry.sealedbucket.backup.KeyedTarget
 import com.markfoundry.sealedbucket.backup.LedgerFull
 import com.markfoundry.gallery.backup.MediaStoreReader
 import com.markfoundry.gallery.backup.cloud.library.DeviceLink
@@ -44,6 +43,7 @@ import com.markfoundry.sealedbucket.backup.cloud.BackupOptions
 import com.markfoundry.sealedbucket.backup.cloud.BackupParts
 import com.markfoundry.sealedbucket.backup.cloud.BucketDoors
 import com.markfoundry.sealedbucket.backup.cloud.BucketSetup
+import com.markfoundry.sealedbucket.backup.cloud.CloudBackup
 import com.markfoundry.sealedbucket.backup.cloud.CloudSecrets
 import com.markfoundry.sealedbucket.backup.cloud.CloudState
 import com.markfoundry.sealedbucket.backup.cloud.CloudWhy
@@ -268,7 +268,7 @@ object CloudSession {
     internal fun destinationOf(config: CloudConfig): Destination? = if (config.configured) placeOf(config) else null
 
     sealed interface Made {
-        class Ready(val target: KeyedTarget) : Made
+        class Ready(val run: CloudBackup) : Made
         class Cannot(val why: CloudWhy) : Made
     }
 
@@ -287,15 +287,15 @@ object CloudSession {
         return repository({ CloudStores.config(app).flow.value }, app.noBackupFilesDir, app.cacheDir, KeystoreDeviceKey(CloudStores.KEY_ALIAS))
     }
 
-    /** The target of a run, from the saved choices and secrets; or why there is none. Consent is read again before every request, so withdrawing it stops the run. */
+    /** One run, from the saved choices and secrets; or why there is none. Consent is read again before every request, so withdrawing it stops the run. */
     fun target(context: Context, stop: () -> Boolean): Made {
         val app = context.applicationContext
         val privateFolders by lazy { PrivateFoldersStore.of(app) }
         val parts = BackupParts(AndroidThumbnails(app), { source -> privateFolders.flow.value.isMarked(source.relativePath) }, { DeviceLink.now(app) })
         val options = BackupOptions(skipDuplicates = CloudStores.config(app).flow.value.skipDuplicates)
-        return when (val made = phoneRepository(app).backupTarget(parts, options, stop)) {
-            is Repository.Target.Ready -> Made.Ready(made.target)
-            is Repository.Target.Cannot -> Made.Cannot(made.why)
+        return when (val made = phoneRepository(app).backup(parts, options, stop)) {
+            is Repository.Backup.Ready -> Made.Ready(made.run)
+            is Repository.Backup.Cannot -> Made.Cannot(made.why)
         }
     }
 

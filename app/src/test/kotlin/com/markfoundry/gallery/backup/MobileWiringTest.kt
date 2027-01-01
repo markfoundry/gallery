@@ -143,7 +143,7 @@ class MobileWiringTest {
         assertTrue("decided before the bucket is asked anything", run.indexOf("MobileRun.taken(app, covered, items, targetId)") < run.indexOf("CloudSession.target(app, stop)"))
         assertTrue(run.contains("val meter = if (mobile) MobileRun.meter(app) else null"))
         assertTrue("every progress report is counted, not one a second", run.indexOf("meter?.seen(p)") in 0 until run.indexOf("if (updates.due()) {"))
-        assertTrue(run.indexOf("meter?.close()") > run.indexOf("engine.run("))
+        assertTrue(run.indexOf("keyed!!.run(") in 0 until run.indexOf("meter?.close()"))
         assertTrue("the list the run reads before it sends is counted too", run.contains("listRead = { meter?.read(it) },"))
         assertTrue("it says nothing of the library", run.contains("val wholePlan = picked == null && !mobile"))
         assertTrue(run.contains("BigFiles.remember(watch, runLog.cut, runLog.copiedIds, background && !mobile,"))
@@ -162,7 +162,8 @@ class MobileWiringTest {
     @Test
     fun oneRunAtATimeIsStillTheWorkersRule() {
         // Both starts go through the same flag; the one that finds a run going ends at once, as before.
-        assertEquals(1, Regex("""BackupRunning\.global\.tryEnter\(\)""").findAll(worker).count())
+        assertEquals(1, Regex("""if \(!entered\(\)\) \{""").findAll(worker).count())
+        assertEquals("one for a drive, one for a bucket", 2, Regex("""BackupRunning\.global\.tryEnter(Host)?\(\)""").findAll(worker).count())
         assertEquals(RunNext.DONE, RunGuard.whenBusy(restoreActive = false, ownFiles = false, behindSelection = false))
         assertTrue(worker.contains("return RunGuard.whenBusy(restoreActive = RestoreScheduler.active(app), ownFiles = host.keepsAsking || host.selected != null, behindSelection = host.selected == null && BackupScheduler.selectionRunning(app))"))
     }
@@ -236,6 +237,7 @@ class MobileWiringTest {
         }
         // The same engine, target and ledger as every run: a mobile run only narrows the list of files it is given.
         assertEquals(1, Regex("""BackupEngine\(""").findAll(worker).count())
+        assertEquals(1, Regex("""keyed!!\.run\(""").findAll(worker).count())
         assertFalse(src("backup/MobileRun.kt").contains("BackupEngine") || src("backup/MobileRun.kt").contains("CloudSession"))
     }
 
