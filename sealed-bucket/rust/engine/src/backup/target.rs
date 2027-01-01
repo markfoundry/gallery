@@ -334,6 +334,13 @@ impl BucketBackupTarget {
         self
     }
 
+    /// What this target read of the journal and of the state is given up: the next question reads both files again
+    /// (Kotlin `reopen`). For a target asked after its run ended, with every other writer of them shut out (the run flag).
+    pub fn reopen(&self) {
+        self.index.reopen();
+        self.state.reopen();
+    }
+
     pub fn index(&self) -> &CloudIndex {
         &self.index
     }
@@ -564,6 +571,9 @@ impl BucketBackupTarget {
 
     // ------------------------------------------------------------------------------------------------------ reconcile
 
+    /// Every object under `o/`. A listing that ended before its end is a failure here (`S3Client::list`), never a short
+    /// map: the weekly check would call every entry past it lost and the list undamaged. The check is then not made this
+    /// time, and what the last one wrote down stands.
     fn list_objects(&self) -> Result<HashMap<String, u64>, Fail> {
         let all = self.guard(self.client.list("o/"))?;
         Ok(all.into_iter().map(|o| (o.key.strip_prefix("o/").unwrap_or(&o.key).to_owned(), o.size)).collect())
@@ -613,7 +623,10 @@ impl BucketBackupTarget {
         // damage only while a file may be missing from the list with it**: once every object the bucket holds has an entry
         // (the list's own, or one made again from its block, now or by an earlier check), nothing is, and a gap that can
         // never be filled is not said for ever.
-        let damaged = if unnamed == 0 { 0 } else { read.unreadable.max(read.gaps.len()) + read.bad_lines };
+        // An object of an id the list says was deleted is named by its tombstone, and a part of the list that cannot be
+        // read may hold the later line that put it back: while such an object is held, a file may be missing too.
+        let held_deleted = read.deleted.iter().filter(|d| objects.contains_key(&d.tombstone.id)).count();
+        let damaged = if unnamed == 0 && held_deleted == 0 { 0 } else { read.unreadable.max(read.gaps.len()) + read.bad_lines };
         self.damaged.store(damaged as u32, Ordering::SeqCst);
         *lock(&self.listing) = Some(Arc::new(objects));
         self.replan.store(false, Ordering::SeqCst);

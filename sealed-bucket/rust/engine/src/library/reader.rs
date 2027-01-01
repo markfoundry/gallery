@@ -23,6 +23,9 @@ pub const REPO_FILE_LIMIT: u64 = 4096;
 pub struct Page {
     pub objects: Vec<Listed>,
     pub next: Option<String>,
+    /// The bucket said more names follow and gave no token for them (Kotlin `Page.unfinished`): the listing ended before
+    /// its end, and a reader that decides anything from a whole list must not take it for one.
+    pub unfinished: bool,
 }
 
 /// The read-only half of a bucket client (Kotlin `BucketReads`): listings and GETs, nothing that writes, so a library, an
@@ -48,7 +51,7 @@ pub trait ObjectReads: Send + Sync {
 impl ObjectReads for S3Client {
     fn list_page(&self, prefix: &str, max_keys: u32, token: Option<&str>) -> Result<Page, CloudError> {
         let page = S3Client::list_page(self, prefix, max_keys, token)?;
-        Ok(Page { objects: page.keys, next: page.next })
+        Ok(Page { objects: page.keys, next: page.next, unfinished: page.unfinished })
     }
 
     fn get_limited(&self, key: &str, limit: u64) -> Result<Option<Vec<u8>>, CloudError> {

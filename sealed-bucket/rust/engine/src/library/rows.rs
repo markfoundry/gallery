@@ -37,7 +37,8 @@ pub struct LibraryHealth {
     /// them into the list).
     pub unlisted: u32,
     /// Files in the bucket that no part of the list names and that are **not** shown: their records could not be read in
-    /// this visit.
+    /// this visit. Also the held objects of ids the list says were deleted, while a part of the list could not be read
+    /// (that part may put one back).
     pub hidden: u32,
     /// Whether another look could show some of `hidden` (a read failed, or records were kept for the next). False: only
     /// the backup's own check adds them.
@@ -518,11 +519,13 @@ impl LibraryRestoreList {
         }
     }
 
-    /// `id` is one the list, read whole in this run, says was deleted from the backup (Kotlin `deleted`). False before
-    /// a read and for a list that is not whole: a part that was not read may hold a later line.
+    /// `id` is one the list says was deleted from the backup (Kotlin `deleted`). False before a read, for a look at the
+    /// objects that did not end complete, and unless **the list itself was read whole** in this run (its listing to the
+    /// end, every segment opened: `LibraryIndex::read_whole`, as `LibraryVisit::deleted` asks): a part that was not read
+    /// may hold the entry that put the file back after the deletion.
     pub fn deleted(&self, id: &str) -> bool {
         let read = self.read.lock().unwrap_or_else(PoisonError::into_inner);
-        read.as_ref().is_some_and(|r| r.whole) && self.index.deleted().is_some_and(|d| d.contains_key(id))
+        read.as_ref().is_some_and(|r| r.whole) && self.index.read_whole() == Some(true) && self.index.deleted().is_some_and(|d| d.contains_key(id))
     }
 
     fn read_list(&self) -> Result<ReadState, ListError> {

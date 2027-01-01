@@ -401,6 +401,10 @@ impl CopyCheck {
             }
             listed += count;
             token = page.next;
+            // More segments follow and there is no token to ask for them with: nothing is answered from a part of the list.
+            if page.unfinished {
+                cut = true;
+            }
             if let Some(t) = &token {
                 let ends = t.encode_utf16().count() > MAX_TOKEN || {
                     pages += 1;

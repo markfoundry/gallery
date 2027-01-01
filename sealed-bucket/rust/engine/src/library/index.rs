@@ -378,6 +378,10 @@ impl LibraryIndex {
             }
             listed += count;
             token = page.next;
+            // More names follow and there is no token to ask for them with: not the whole list, whatever came so far.
+            if page.unfinished {
+                cut = true;
+            }
             if let Some(t) = &token {
                 pages += 1;
                 if t.len() > MAX_TOKEN || pages >= MAX_LIST_PAGES || listed >= MAX_LISTED || !tokens.insert(t.clone()) {
@@ -499,7 +503,9 @@ impl LibraryIndex {
     /// list (`Manifest::unlisted_at_ms` makes its check due).
     ///
     /// The answer's `objects` is `Checked` only when the listing was read to its end; a listing or a read that failed part
-    /// way, or a network rule, gives `Partial` with what was found so far, **never a complete list**. An object that does
+    /// way, a page that says more follow and gives no token for them, or a network rule, gives `Partial` with what was
+    /// found so far, **never a complete list**. While the list itself was not read whole, a held object of an id it says
+    /// was deleted is counted in `hidden`: the part not read may put that file back. An object that does
     /// not open under this phone's key, or that is not the length its record says, is left alone (not ours, or damaged). At
     /// most `heads_at_most` records are read from the bucket in one call; more are counted in `hidden`, and the next call
     /// goes on from the saved ones. `progress` gets (records read, records to read), on a lane's thread. `None`: no visit
@@ -523,6 +529,10 @@ impl LibraryIndex {
         // are counted.
         let mut unnamed: Vec<(String, u64)> = Vec::new();
         let (mut uncounted, mut whole) = (0usize, true);
+        // A list that was not read whole may hold, in the part not read, a later line that puts a deleted id back. Its
+        // object, still held, is then a file that may be missing from the rows: counted, never shown from its own record.
+        let list_whole = !last.cut && last.built.stats.unreadable == 0;
+        let mut held_deleted = 0usize;
         let mut token: Option<String> = None;
         let mut tokens = HashSet::new();
         let mut pages = 0u32;
@@ -542,7 +552,7 @@ impl LibraryIndex {
                     if seen > 0 {
                         self.cache.note_unlisted(self.clock.now_ms());
                     }
-                    return self.checked(&last, Vec::new(), ObjectsCheck::Partial, seen, true, &halted);
+                    return self.checked(&last, Vec::new(), ObjectsCheck::Partial, seen + held_deleted, true, &halted);
                 }
             };
             if page.objects.len() > LIST_PAGE as usize {
@@ -554,7 +564,13 @@ impl LibraryIndex {
                 // as the backup's check leaves them. Nor is an object of an id deleted from the backup "unnamed": a
                 // tombstone names it, and it is never shown again from its own record.
                 let Some(raw) = parse_id(name) else { continue };
-                if o.size < HEAD || last.built.rows.holds(&raw) || last.deleted.contains_key(name) {
+                if o.size < HEAD || last.built.rows.holds(&raw) {
+                    continue;
+                }
+                if last.deleted.contains_key(name) {
+                    if !list_whole {
+                        held_deleted += 1;
+                    }
                     continue;
                 }
                 if unnamed.len() < MAX_UNLISTED {
@@ -564,6 +580,10 @@ impl LibraryIndex {
                 }
             }
             token = page.next;
+            // More objects follow and there is no token to ask for them with: the look did not see them all.
+            if page.unfinished {
+                whole = false;
+            }
             if let Some(t) = &token {
                 let cut = t.len() > MAX_TOKEN || {
                     pages += 1;
@@ -650,7 +670,8 @@ impl LibraryIndex {
         let failed = failed.load(Ordering::SeqCst);
         let found = found.into_inner().unwrap_or_else(PoisonError::into_inner);
         let left = to_read - done.load(Ordering::SeqCst) as usize;
-        let hidden = left + uncounted;
+        let unshown = left + uncounted;
+        let hidden = unshown + held_deleted;
         // Another look shows more only when a read failed, or when this one kept records the next need not read again. Past
         // the names one look keeps, or on a phone that keeps no record, it would read the same ones: the backup's check is
         // what adds those.
@@ -659,7 +680,8 @@ impl LibraryIndex {
             self.cache.retain_heads(&unnamed.iter().map(|(n, _)| n.clone()).collect());
         }
         // The backup's own check writes these entries into the list: due at its next run while any is left.
-        self.cache.note_unlisted(if !found.is_empty() || hidden > 0 { self.clock.now_ms() } else { 0 });
+        // (Not for a held object of a deleted id: that check never makes it an entry.)
+        self.cache.note_unlisted(if !found.is_empty() || unshown > 0 { self.clock.now_ms() } else { 0 });
         self.log.i(
             TAG.to_owned(),
             format!("checkObjects: {} shown from their own records, {hidden} not shown, {} left alone, whole {}", found.len(), not_ours.load(Ordering::SeqCst), whole && !failed),
