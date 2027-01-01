@@ -112,6 +112,7 @@ fn a_tombstone_takes_the_buckets_time_whatever_the_phone_says() {
         w.phone_off(off);
         w.delete(&ids, 30);
         assert!(within_a_minute(w.winner(&ids[0]).at_ms, w.bucket_now()), "{off}");
+        assert!(within_a_minute(w.marker().1.unwrap(), w.bucket_now()), "{off}: the marker's raise time too");
     }
 }
 
@@ -786,6 +787,68 @@ fn a_second_request_for_an_id_that_still_waits_is_refused() {
     queued(&w.request_over(&ids[1], RemovalMode::PutBack));
 }
 
+#[test]
+fn a_put_back_is_looked_at_once_more_by_the_next_run_and_then_no_more() {
+    let w = World::new();
+    let ids = w.backup(1);
+    w.pass(HOUR);
+    w.delete(&ids, 30);
+    queued(&w.request_over(&ids[0], RemovalMode::PutBack));
+    assert_eq!(w.run_without_purge().put_back, 1);
+    assert_eq!(w.records().put_backs().unwrap(), ids, "on record in the run that made it");
+    let from = w.requests();
+    assert_eq!(w.run_without_purge().end, RemovalEnd::Done);
+    let looks: Vec<String> = w.c.bucket.requests().iter().skip(from).filter(|r| r.method == Method::Head).map(|r| r.key.clone()).collect();
+    assert_eq!(looks, [format!("o/{}", ids[0]), format!("t/{}", ids[0])], "its two objects are looked at again");
+    assert_eq!(w.writes(from), none());
+    assert!(w.records().put_backs().unwrap().is_empty(), "then the record goes");
+    let from = w.requests();
+    w.run_without_purge();
+    assert_eq!(w.requests(), from, "and a later run asks nothing more");
+}
+
+#[test]
+fn a_put_back_found_too_late_is_not_the_purges_in_the_run_that_says_so() {
+    let w = World::new();
+    let ids = w.backup(2);
+    w.pass(HOUR);
+    w.delete(&ids, 7);
+    w.pass(9 * DAY);
+    queued(&w.request_over(&ids[0], RemovalMode::PutBack));
+    assert!(!w.removals().pending().unwrap()[0].items[0].holds, "asked too late to hold it");
+    let run = w.run();
+    assert_eq!((run.too_late, run.waiting), (1, 0));
+    let asked = w.purge.last();
+    assert!(asked.already.contains(&ids[0]), "the user is told of it before a later run erases it");
+    assert_eq!(asked.purgeable, ids[1..]);
+    w.run();
+    let mut both = ids.clone();
+    both.sort();
+    assert_eq!(w.purge.last().purgeable, both, "the run after it may");
+}
+
+#[test]
+fn a_put_back_asked_while_a_run_is_going_is_not_the_purges_in_that_run() {
+    let w = World::new();
+    let ids = w.backup(1);
+    w.pass(HOUR);
+    w.delete(&ids, 7);
+    w.pass(9 * DAY);
+    let seen = w.winner(&ids[0]);
+    // The screen's request lands after the run read its queue: at the run's second read of the list.
+    let (screen, reads, segments, asked) = (w.removals(), AtomicUsize::new(0), w.c.segments().len(), ids.clone());
+    w.c.bucket.on_request(move |r| {
+        if r.method == Method::Get && r.key.starts_with("x/") && reads.fetch_add(1, Ordering::SeqCst) == segments {
+            queued(&screen.request(&asked, RemovalMode::PutBack, &seen_of(&seen)));
+        }
+    });
+    let run = w.run();
+    w.c.bucket.clear_on_request();
+    assert_eq!((run.end, run.waiting), (RemovalEnd::Done, 1));
+    let handed = w.purge.last();
+    assert!(handed.already.contains(&ids[0]) && handed.purgeable.is_empty(), "nothing is erased of an id with a put back in the queue");
+}
+
 // ------------------------------------------------------------------------------------------------------------ erase now
 
 #[test]
@@ -1075,6 +1138,35 @@ fn a_put_back_and_many_tombstones_are_stored_in_segments_of_256_lines_with_the_e
     sizes.sort();
     assert_eq!(sizes, [(0, 45), (1, 255)]);
     assert_eq!(read.view.deleted.len(), 300);
+}
+
+#[test]
+fn a_segment_with_tombstones_is_its_first_line_its_entries_then_its_tombstones_with_no_line_end_after_the_last() {
+    let w = World::new();
+    w.backup(1);
+    let entries = w.c.index_entries();
+    let dead = [tombstone(&"a".repeat(64), T0, T0 + DAY), tombstone(&"b".repeat(64), T0 + 1, T0 + DAY)];
+    let bytes = gcb_engine::backup::journal::segment_of(7, &entries, &dead);
+    let text = String::from_utf8(bytes).unwrap();
+    let lines: Vec<&str> = text.split('\n').collect();
+    assert_eq!(lines.len(), 4, "no line end after the last line");
+    assert!(lines[0].contains("\"seq\":7"));
+    assert_eq!(lines[1], entries[0].to_json(true));
+    assert_eq!(lines[2], del(&"a".repeat(64), T0, T0 + DAY));
+    assert_eq!(lines[3], del(&"b".repeat(64), T0 + 1, T0 + DAY));
+}
+
+#[test]
+fn a_segment_the_list_gives_no_time_for_is_read_as_written_before_any_time() {
+    let w = World::new();
+    let ids = w.backup(1);
+    w.pass(HOUR);
+    w.delete(&ids, 30);
+    assert!(w.c.index().read_whole().unwrap().segments_at.iter().all(|s| s.modified_ms > 0));
+    w.c.bucket.quirks(|q| q.list_without_times = true);
+    let read = w.c.index().read_whole().unwrap();
+    assert!(!read.segments_at.is_empty());
+    assert!(read.segments_at.iter().all(|s| s.modified_ms == i64::MIN), "so no version of an object reads as older than it");
 }
 
 // ------------------------------------------------------------------------------------------- a screen and a run at once
@@ -1421,10 +1513,12 @@ fn a_ledger_with_no_room_ends_the_run_and_the_next_one_settles_what_was_written(
     assert_eq!(rows[0].items[0].step, RemovalStep::Marked, "and it waits to be settled");
     assert!(w.running.try_enter(), "the flag is given back");
     w.running.exit();
+    w.pass(HOUR);
     let again = w.run();
     assert_eq!((again.end, again.marked, again.waiting), (RemovalEnd::Done, 1, 0));
     assert_eq!(w.view().of_id(&ids[0]).tombstones.len(), 1, "no second tombstone");
     assert_eq!(w.removed_places(), World::places(&ids));
+    assert_eq!(w.removed_at(&format!("o/{}", ids[0])), w.winner(&ids[0]).at_ms, "dated by its tombstone, not by the run that settled it");
 }
 
 #[test]

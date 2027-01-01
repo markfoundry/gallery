@@ -133,6 +133,8 @@ pub struct Quirks {
     pub no_date: bool,
     /// No read (a GET or a HEAD of an object) carries an `ETag` (Kotlin `FakeS3Server.readsWithoutEtag`).
     pub reads_without_etag: bool,
+    /// A listing names no `LastModified` for any object.
+    pub list_without_times: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -754,7 +756,8 @@ fn list(state: &State, call: &Call, bucket: &str) -> Response {
     }
     for (k, (o, modified_ms)) in page {
         let size = state.quirks.listed_sizes.get(k.as_str()).copied().unwrap_or(o.bytes.len() as u64);
-        x += &format!("<Contents><Key>{}</Key><LastModified>{}</LastModified><Size>{size}</Size><ETag>{}</ETag></Contents>", escape(k), instant(*modified_ms), escape(&md5::etag(&o.bytes)));
+        let modified = if state.quirks.list_without_times { String::new() } else { format!("<LastModified>{}</LastModified>", instant(*modified_ms)) };
+        x += &format!("<Contents><Key>{}</Key>{modified}<Size>{size}</Size><ETag>{}</ETag></Contents>", escape(k), escape(&md5::etag(&o.bytes)));
     }
     xml(x + "</ListBucketResult>")
 }
