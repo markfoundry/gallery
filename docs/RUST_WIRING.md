@@ -48,12 +48,12 @@ port, so the app's own classes do not change.
 | `PlacesPort` | the destination, read at each call | `() -> Destination?` (`CloudStores.config`) | W1: adapter |
 | `LinkSourcePort` | the network now | `() -> Link` (`DeviceLink.now`) | W1: adapter |
 | `LedgerPort` | records, skips, last run, the run's finish (as bytes) | `BackupLedger` (`SqliteBackupLedger`) | W1: adapter; the finish crosses as the bytes of Kotlin's `BackupOutcome.encode`, decoded with `BackupOutcome.decode` |
-| `SourceReaderPort` | a file by range, its stat | `SourceReader` (`MediaStoreReader`, stream based) | W4: adapter that keeps one open stream per source and position (the engine reads forward); a backward read reopens. Up to 4 sources at once |
-| `ThumbnailMakerPort` | one JPEG per file | `ThumbnailMaker` (`AndroidThumbnails`) | W4: adapter |
-| `BackupControlPort`, `RunNotesPort` | the worker's stop, hold, pacer, progress; the run's log notes (`file_ended` by media id) | `BackupControl`, `BackupRunNotes` (`BackupRunLog.notes`) | W4: adapters |
-| `PrivateFolderPort` | the library's blur, asked per row | `LibraryHost.privateFolder` | W2: adapter |
-| `PhoneSidePort` | the phone's library, hashes, the restore's pending file (flattened to `open_pending`, `read_at`, `write_at`, `cut`, `sync`, `close_pending`) | `PhoneSide` + `PendingFile` (`AndroidRestorePhone`) | W2 (read half) and W3 (writing half): adapter that keeps the open `PendingFile` per address |
-| `ShareDoorsPort` | the share service's socket, one per operation | `ShareDoors` (`ShareStores.doors`: `SharePolicy` + `ShareGateway` + `JdkTransport`) | W2: returns a raw `TransportPort`; the engine's `share::gateway` adds consent, the claim and the policy |
+| `SourceReaderPort` | a file by range, its stat | `SourceReader` (`MediaStoreReader`, stream based) | W1: `SourceReaderPortOf`, keeps one open stream per source and position (the engine reads forward); a backward read reopens. Up to 4 sources at once |
+| `ThumbnailMakerPort` | one JPEG per file | `ThumbnailMaker` (`AndroidThumbnails`) | W1: `EngineHost.thumbnails` |
+| `BackupControlPort`, `RunNotesPort` | the worker's stop, hold, pacer, progress; the run's log notes (`file_ended` by media id) | `BackupControl`, `BackupRunNotes` (`BackupRunLog.notes`) | W1: `EngineHost.control`, `notes` |
+| `PrivateFolderPort` | the library's blur, asked per row | `LibraryHost.privateFolder` | W1: `EngineHost.privateFolders` (not asked yet) |
+| `PhoneSidePort` | the phone's library, hashes, the restore's pending file (flattened to `open_pending`, `read_at`, `write_at`, `cut`, `sync`, `close_pending`) | `PhoneSide` + `PendingFile` (`AndroidRestorePhone`) | W1: `PhoneSidePortOf`, keeps the open `PendingFile` per address |
+| `ShareDoorsPort` | the share service's socket, one per operation | `ShareDoors` (`ShareStores.doors`: `SharePolicy` + `ShareGateway` + `JdkTransport`) | W1: `EngineHost.shareDoors`, returns a raw `TransportPort`; the engine's `share::gateway` adds consent, the claim and the policy |
 | `Door`, `BucketDoors`, `ShareDoor` | (engine side) | `BucketGateway`, `ShareGateway` | not implemented by a host |
 
 ## 3. Threads and re-entrancy (RUST_CORE.md section 5, and the ffi port rules)
@@ -70,7 +70,8 @@ port, so the app's own classes do not change.
   `ShareDoorsPort.openDoor`, `PlacesPort.destination`, `ConsentPort.allows`, `ClockPort.nowMs`/`elapsedMs`/`sleepMs`, `LogPort.d/i/w`,
   `StorePort.freeBytes`/`locate`, `SourceReaderPort.stat`, `ThumbnailMakerPort.thumbnail`, every `LedgerPort` method but `record`, `markRemoved`, `recordRemoved` and `unremove`,
   every `PhoneSidePort` method, `LinkSourcePort.link`, every `BackupControlPort` and `RunNotesPort` method, and
-  `PrivateFolderPort.isPrivate`. A throw there becomes UniFFI's `InternalException` for the whole facade call (the library is built
+  `PrivateFolderPort.isPrivate`, `PrivateFilePort.isPrivate`, `SavedCapPort.savedCap`, `ProgressPort.progress`, `StopPort.stop`,
+  `RestoreStopPort.stop` and every `RemovalSettledPort` method. A throw there becomes UniFFI's `InternalException` for the whole facade call (the library is built
   with `panic = "unwind"`), and **its message is the throw's whole `stackTraceToString()`**: the generated callback code
   (`uniffiTraitInterfaceCall`) sends it across as the panic's text, which Rust's default panic hook also writes to stderr. So each adapter either
   answers its safe value (consent `false`, no destination, `OFFLINE`, a lost log line, `0` free bytes, no path, a ledger with room,
