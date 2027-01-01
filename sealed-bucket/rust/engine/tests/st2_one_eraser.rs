@@ -149,7 +149,7 @@ const BUCKET_MOD: &str = "engine/src/bucket/mod.rs";
 /// by its exact path: row 10 of docs/RUST_WIRING.md section 11 names the purge's here and row 9 the writer's, one file
 /// each. A path is matched whole: no `purge_x.rs`, no `purgeable.rs`, no folder.
 const PURGE: &[&str] = &["engine/src/purge/run.rs"];
-const REMOVALS: &[&str] = &[];
+const REMOVALS: &[&str] = &["engine/src/removals/writer.rs"];
 
 enum Form {
     /// The name on its own anywhere in the code: a call in any form, an import, a path.
