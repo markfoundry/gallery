@@ -330,6 +330,77 @@ fn a_target_must_answer_what_was_deleted_the_trait_has_no_answer_of_its_own() {
     assert!(!source.contains("fn deletions(&self, _asked"), "a default would turn the filter off without a word");
 }
 
+// ---------------------------------------------------------------------------------------------------------- back up again
+
+const BUCKET_NOW: i64 = 1_900_000_000_000;
+const HOUR: i64 = 3_600_000;
+
+/// A bucket whose file `a` was deleted (tombstone at `deleted_at`, its objects still held) and a ledger that has settled it
+/// and whose removed row is marked "Back up again". The phone's clock is 300 days behind the bucket's.
+fn marked_again(deleted_at: i64) -> (Cloud, BackupSource, BackupSource) {
+    let c = Cloud::new();
+    c.bucket.set_now_ms(BUCKET_NOW);
+    c.clock.set(BUCKET_NOW - 300 * DAY);
+    let a = c.phone.add(1, 400);
+    c.run(&c.target(), std::slice::from_ref(&a));
+    put_segment(&c, &[del(&c.id_of(&a), deleted_at, deleted_at)]);
+    let b = c.phone.add(2, 400);
+    c.run(&c.target(), &[a.clone(), b.clone()]);
+    let row = c.ledger.removed(c.target_id.clone()).remove(0);
+    assert_eq!((row.key.as_str(), row.at_ms, row.again), (a.key.as_str(), deleted_at, false));
+    c.ledger.record_removed(c.target_id.clone(), gcb_engine::ports::BackupRemoved { again: true, ..row }).unwrap();
+    c.bucket.clear_requests();
+    (c, a, b)
+}
+
+fn put_prefixes(c: &Cloud) -> Vec<String> {
+    c.bucket.requests().iter().filter(|s| s.method == Method::Put).map(|s| s.key.chars().take(2).collect()).collect()
+}
+
+/// The greatest time of any entry of `id`, and whether a tombstone decides it.
+fn latest_entry(c: &Cloud, id: &str) -> (Option<i64>, bool) {
+    let read = c.index().read().unwrap();
+    let live = read.entries.iter().find(|e| e.id == id).map(|e| e.at_ms);
+    (live, read.deleted.iter().any(|d| d.tombstone.id == id))
+}
+
+#[test]
+fn back_up_again_sends_a_new_copy_later_than_the_tombstone_at_once() {
+    // Deleted an hour ago by the bucket's time, and deleted by a writer whose time is ahead of the bucket's.
+    for (deleted_at, entry_at) in [(BUCKET_NOW - HOUR, BUCKET_NOW), (BUCKET_NOW + 5 * DAY, BUCKET_NOW + 5 * DAY + 1)] {
+        let (c, a, b) = marked_again(deleted_at);
+        let id = c.id_of(&a);
+        assert!(c.object_keys().contains(&format!("o/{id}")), "held: its old object is still there");
+        // A file that gives no thumbnail, and a second new file behind it, one at a time.
+        let third = c.phone.add(3, 400);
+        let target = c.target_with(Opts { uploads: 1, thumbnails: Arc::new(gcb_engine::testkit::s3::Thumbs(None)), ..c.opts() });
+        let r = c.run(&target, &[a.clone(), b.clone(), third.clone()]);
+        assert_eq!((r.end, r.copied, r.already_there, r.removed), (BackupEnd::Complete, 2, 0, 0));
+        assert_eq!(put_prefixes(&c), ["t/", "o/", "x/", "o/", "x/"], "the thumbnail, the original, and its segment at once; then the other file");
+        assert!(c.open_thumb(&id).is_empty(), "an empty thumbnail when the file gives none");
+        // The phone's clock is far behind: the entry is later than the tombstone all the same, by the bucket's clock.
+        assert_eq!(latest_entry(&c, &id), (Some(entry_at), false));
+        assert_eq!(latest_entry(&c, &c.id_of(&third)).0, Some(c.clock.now_ms()), "an id no tombstone names is dated by the phone, as ever");
+        assert!(removed(&c, &c.ledger).is_empty());
+        assert_eq!(copied(&c, &c.ledger), keys(&[&a, &b, &third]));
+    }
+}
+
+#[test]
+fn with_no_time_from_the_bucket_a_copy_sent_again_gets_no_entry_and_the_file_fails() {
+    let (c, a, b) = marked_again(BUCKET_NOW - HOUR);
+    c.bucket.quirks(|q| q.no_date = true);
+    let r = c.run(&c.target(), &[a.clone(), b.clone()]);
+    assert_eq!((r.end, r.copied, r.failed), (BackupEnd::Complete, 0, 1));
+    assert_eq!(latest_entry(&c, &c.id_of(&a)), (None, true), "no entry was dated by the phone in the bucket's place");
+    assert_eq!(c.index().pending_count().unwrap(), 0);
+    assert_eq!(removed(&c, &c.ledger).len(), 1, "the row waits, marked as it was");
+    // The next run, with the bucket's time again, sends it.
+    c.bucket.quirks(|q| q.no_date = false);
+    assert_eq!(c.run(&c.target(), &[a.clone(), b]).copied, 1);
+    assert_eq!(latest_entry(&c, &c.id_of(&a)), (Some(BUCKET_NOW), false));
+}
+
 // ------------------------------------------------------------------------------------------------------------ the marker
 
 fn marker_puts(c: &Cloud) -> usize {
@@ -350,6 +421,9 @@ fn run_one(c: &Cloud, id: i64) -> BackupEnd {
 #[test]
 fn a_good_marker_of_version_one_over_a_deletion_is_raised_by_a_run_after_the_index_was_read() {
     let c = Cloud::new();
+    // The phone's clock is three days off the bucket's.
+    c.bucket.set_now_ms(BUCKET_NOW);
+    c.clock.set(BUCKET_NOW + 3 * DAY);
     let at = later(&c);
     let segment = put_segment(&c, &[del(&"ab".repeat(32), at, at + 1)]);
     c.bucket.clear_requests();
@@ -358,6 +432,7 @@ fn a_good_marker_of_version_one_over_a_deletion_is_raised_by_a_run_after_the_ind
     let mine = c.bucket.requests();
     let put = mine.iter().position(|s| s.method == Method::Put && s.key == "repo.json").unwrap();
     assert!(mine[..put].iter().any(|s| s.method == Method::Get && s.key == segment), "the segment was read before it");
+    assert_eq!(c.object("repo.json"), repo::repo_json_of(&c.code, 2, Some(BUCKET_NOW)).unwrap(), "with the time of the raise, by the bucket's clock");
     // Raised once: the next run finds 2 and leaves it.
     assert_eq!(run_one(&c, 2), BackupEnd::Complete);
     assert_eq!(marker_puts(&c), 1);
