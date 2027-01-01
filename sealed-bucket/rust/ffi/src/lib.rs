@@ -11,6 +11,8 @@
 
 mod chunks;
 mod code;
+pub mod engine_facade;
+pub mod engine_ports;
 mod keys;
 mod repo;
 mod sealer;
@@ -100,12 +102,19 @@ pub(crate) fn count_of(n: i64) -> Result<u64, FfiError> {
     u64::try_from(n).map_err(|_| refused("a length is not negative"))
 }
 
-/// One header or query field.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// One header or query field. `Debug` shows the name and the value's length only: a value may be a signature or the share
+/// claim (as the engine's `Header`).
+#[derive(Clone, PartialEq, Eq)]
 #[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
 pub struct Field {
     pub name: String,
     pub value: String,
+}
+
+impl core::fmt::Debug for Field {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.debug_struct("Field").field("name", &self.name).field("value_bytes", &self.value.len()).finish()
+    }
 }
 
 /// A request to sign: `path` raw (`/bucket/key`), `headers` with `host`, the payload's SHA-256 in hex or `UNSIGNED-PAYLOAD`.

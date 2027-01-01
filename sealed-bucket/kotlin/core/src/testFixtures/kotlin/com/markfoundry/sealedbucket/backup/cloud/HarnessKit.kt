@@ -1,11 +1,13 @@
 package com.markfoundry.sealedbucket.backup.cloud
 
+import com.markfoundry.sealedbucket.backup.cloud.engine.EngineHarnessKit
 import com.markfoundry.sealedbucket.backup.cloud.library.ChunkedObject
 import com.markfoundry.sealedbucket.backup.cloud.restore.BucketReader
 import com.markfoundry.sealedbucket.backup.cloud.restore.RestoreList
 import com.markfoundry.sealedbucket.backup.cloud.restore.RestoreOpen
 import com.markfoundry.sealedbucket.backup.cloud.restore.RestoreSession
 import com.markfoundry.sealedbucket.domain.BackupSource
+import java.io.File
 import java.io.OutputStream
 import javax.crypto.Cipher
 
@@ -14,6 +16,13 @@ import javax.crypto.Cipher
  * which a host app cannot opt in to. Test fixtures, so only a debug build holds them, never a release, and the debug code names no marker.
  */
 object HarnessKit {
+    /**
+     * The Rust engine's probes on a device (docs/RUST_WIRING.md section 7), in this order so the first is the process's first use of the
+     * library: its first use, a setup and a run to a bucket in memory under [dir], and a port that throws. Report lines only.
+     */
+    fun engineProbes(dir: File, log: CoreLog): List<String> =
+        EngineHarnessKit.firstUse() + EngineHarnessKit.roundtrip(File(dir, "roundtrip"), log) + EngineHarnessKit.throwingPort(File(dir, "throwing"), log)
+
     /** A new random recovery code, for a harness that seeds a bucket of its own (a host is to get one through [SetupAttempt.newKeys]). */
     fun newCode(): CloudCode = CloudCode.generate()
 

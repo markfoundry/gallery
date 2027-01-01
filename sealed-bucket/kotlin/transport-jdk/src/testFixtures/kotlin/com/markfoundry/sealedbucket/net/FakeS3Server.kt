@@ -166,6 +166,12 @@ class FakeS3Server(
     /** A listing that never ends: every page answers as the first one, with the same continuation token. */
     @Volatile var listGoesRound = false
 
+    /**
+     * The `Host` a signature is checked with, for a test whose transport sends to this machine a request signed for another name (the Rust
+     * engine signs for the destination's, never an address with a port); null: the `Host` received.
+     */
+    @Volatile var signedHost: String? = null
+
     /** A server that ignores `max-keys`: every page holds this many entries (more or fewer than asked). */
     @Volatile var listPageSize: Int? = null
 
@@ -406,7 +412,8 @@ class FakeS3Server(
         if (names != names.sorted()) return "signed headers not sorted"
         for (required in listOf("host", "x-amz-content-sha256", "x-amz-date")) if (required !in names) return "$required not signed"
         names.firstOrNull { it !in headers }?.let { return "signed header $it missing" }
-        val canonicalHeaders = names.joinToString("") { n -> "$n:${headers.getValue(n).trim().replace(Regex(" +"), " ")}\n" }
+        val seen = signedHost?.let { headers + ("host" to it) } ?: headers
+        val canonicalHeaders = names.joinToString("") { n -> "$n:${seen.getValue(n).trim().replace(Regex(" +"), " ")}\n" }
         val canonicalQuery = if (query.isEmpty()) "" else query.split('&').map { it.substringBefore('=') to it.substringAfter('=', "") }.sortedWith(compareBy({ it.first }, { it.second })).joinToString("&") { "${it.first}=${it.second}" }
         val canonical = "$method\n$path\n$canonicalQuery\n$canonicalHeaders\n$signedList\n$payload"
         val scope = "$day/$reg/s3/aws4_request"

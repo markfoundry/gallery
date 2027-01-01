@@ -11,7 +11,7 @@ designed from facts. It is not that design.
   override is listed where it is the package's). A constructor row is one a host can call; a property row of a class with a
   constructor list is one of its `val`/`var` parameters, and a property row shows its type only. A string in a signature reads `"..."`.
 
-1375 declarations a host may call (1348 in `kotlin/core`, 27 in `kotlin/transport-jdk`); 648 held back.
+1375 declarations a host may call (1348 in `kotlin/core`, 27 in `kotlin/transport-jdk`); 657 held back.
 
 ## What a host may call
 
@@ -1806,6 +1806,15 @@ designed from facts. It is not that design.
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/StrictJson.kt` | `StrictJson.isValid` | fun | `fun isValid(text: String): Boolean` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/Utf8.kt` | `Utf8` | object | `object Utf8` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/Utf8.kt` | `Utf8.strict` | fun | `fun strict(bytes: ByteArray, offset: Int = 0, length: Int = bytes.size - offset): String?` |
+| `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/engine/EngineHost.kt` | `EngineHost` | object | `object EngineHost` |
+| `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/engine/EngineHost.kt` | `EngineHost.repository` | fun | `fun repository(host: Host, transports: () -> BucketTransport, destination: () -> Destination?): EngineRepository` |
+| `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/engine/EngineHost.kt` | `EngineHost.setup` | fun | `fun setup(repository: EngineRepository, consent: BucketConsent): EngineSetup` |
+| `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/engine/EngineHost.kt` | `EngineHost.ledger` | fun | `fun ledger(ledger: BackupLedger, log: CoreLog): LedgerPort` |
+| `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/engine/EngineHost.kt` | `EngineHost.link` | fun | `fun link(now: () -> Link): LinkSourcePort` |
+| `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/engine/EngineHost.kt` | `EngineHost.reader` | fun | `fun reader(reader: SourceReaderPort): SourceReaderPort` |
+| `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/engine/EngineHost.kt` | `EngineHost.thumbnails` | fun | `fun thumbnails(maker: ThumbnailMakerPort): ThumbnailMakerPort` |
+| `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/engine/EngineHost.kt` | `EngineHost.control` | fun | `fun control(control: BackupControlPort): BackupControlPort` |
+| `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/engine/EngineHost.kt` | `EngineHost.notes` | fun | `fun notes(notes: RunNotesPort): RunNotesPort` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/library/ChunkCache.kt` | `ChunkCache` | object | `object ChunkCache` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/library/ChunkCache.kt` | `ChunkCache.DIR` | const val | `(inferred)` |
 | `kotlin/core/com/markfoundry/sealedbucket/backup/cloud/library/ChunkCache.kt` | `ChunkCache.RESERVE_BYTES` | const val | `(inferred)` |

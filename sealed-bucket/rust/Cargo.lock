@@ -389,10 +389,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "gcb-engine"
+version = "0.1.0"
+dependencies = [
+ "aes-gcm",
+ "gcb-core",
+ "gcb-engine",
+ "zeroize",
+]
+
+[[package]]
 name = "gcb-ffi"
 version = "0.1.0"
 dependencies = [
  "gcb-core",
+ "gcb-engine",
  "uniffi",
  "zeroize",
 ]

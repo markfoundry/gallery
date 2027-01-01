@@ -32,6 +32,12 @@ class RustNativeBuildTest {
         // The package is a build of its own, which this one includes under the name the preBuild line uses.
         assertTrue(File("../settings.gradle.kts").readText().contains("""includeBuild("sealed-bucket/kotlin") { name = "sealed-bucket" }"""))
         assertTrue(File("../sealed-bucket/kotlin/settings.gradle.kts").readText().contains("\":rust-bridge\""))
+        // A crate the library is built from but not listed as an input leaves the library stale while the bindings move on.
+        val ffiPaths = Regex("""path = "\.\./([a-z]+)"""").findAll(File("../sealed-bucket/rust/ffi/Cargo.toml").readText())
+        val workspacePaths = Regex("""path = "([a-z]+)"""").findAll(File("../sealed-bucket/rust/Cargo.toml").readText())
+        val crates = (ffiPaths + workspacePaths).map { it.groupValues[1] }.toSet()
+        assertTrue(crates.toString(), crates.containsAll(listOf("core", "engine")))
+        for (crate in crates + "ffi") assertTrue(crate, rust.contains("""fileTree(rust.dir("$crate"))"""))
         // Every module that runs a test against the library takes the same path setup: the package's one copy, the app's by its path.
         assertTrue(build.contains("""apply(from = rootProject.file("sealed-bucket/kotlin/gradle/rust-tests.gradle.kts"))"""))
         assertTrue("one copy, in the package", !File("../gradle/rust-tests.gradle.kts").exists())
