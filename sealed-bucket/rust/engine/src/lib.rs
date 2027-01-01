@@ -24,6 +24,10 @@ pub mod library;
 pub mod restore;
 /// S5: share links.
 pub mod share;
+/// Stage 5: the writer of deletions (row 9).
+pub mod removals;
+/// Stage 5: the purge (row 10).
+pub mod purge;
 
 /// The in-memory bucket and host ports the tests share.
 #[cfg(any(test, feature = "testkit"))]
