@@ -204,6 +204,12 @@ struct Run<'r> {
     panicked: bool,
     paused: bool,
     halted: &'r AtomicBool,
+    /// The host's limit as the pacer last approved it: it may go down at any time but goes up only where the pacer was asked
+    /// (the start, and right after a file's end for which it said to go on). A limit that rose between two file ends would
+    /// start files that no pause check looked at.
+    approved: i32,
+    /// The limit last told to the run's notes.
+    announced: u32,
 }
 
 impl Run<'_> {
@@ -234,6 +240,29 @@ impl KeyedUploads<'_> {
         self.cancel.is_cancelled() || self.control.stop()
     }
 
+    /// How many uploads may be in flight now, of the target's own `n`; the notes are told when it changes.
+    fn allowed_now(&self, run: &mut Run, n: u32) -> i32 {
+        let now = self.control.uploads_allowed().min(run.approved).clamp(1, n as i32);
+        if now as u32 != run.announced {
+            run.announced = now as u32;
+            self.notes.uploads_limit(now as u32, n);
+        }
+        now
+    }
+
+    /// The phone says to leave it alone (the pacer after a file, or the host's urgent pause): what `why` says of the uploads in
+    /// flight, or the hold, decides the end.
+    fn paused_by_phone(&self, run: &mut Run, why: Option<PauseKind>) {
+        use crate::error::BackupEnd;
+        let held = self.control.hold();
+        self.notes.paused(why, held);
+        match (why, held) {
+            (Some(PauseKind::LetUploadsFinish), _) => run.paused = true,
+            (_, true) => run.end_with(BackupEnd::Held, self.target),
+            _ => run.end_with(BackupEnd::Stopped, self.target),
+        }
+    }
+
     /// Runs every file of `sources`; the run's end, or what ended it (for the engine to word). A panic of an upload is passed on.
     pub fn run(&self, sources: &[BackupSource], tally: &mut Tally, sink: &mut dyn RunSink) -> Result<crate::error::BackupEnd, Fail> {
         use crate::error::BackupEnd;
@@ -250,7 +279,7 @@ impl KeyedUploads<'_> {
         let (job_tx, job_rx) = mpsc::channel::<(usize, usize)>();
         let job_rx = Mutex::new(job_rx);
         let (end_tx, end_rx) = mpsc::channel::<Ended>();
-        let mut run = Run { end: None, failure: None, panicked: false, paused: false, halted: &halted };
+        let mut run = Run { end: None, failure: None, panicked: false, paused: false, halted: &halted, approved: self.control.uploads_allowed(), announced: n as u32 };
 
         let bug = std::thread::scope(|scope| {
             let mut workers = Vec::with_capacity(n);
@@ -305,14 +334,11 @@ impl KeyedUploads<'_> {
                     tally.done += 1;
                     *current = s.name.clone();
                     sink.report(tally, &s.name, in_flight_bytes());
-                    if run.end.is_none() && run.failure.is_none() && !run.paused && (tally.done as usize) < sources.len() && !self.control.between() {
-                        let why = self.control.paused_for();
-                        let held = self.control.hold();
-                        self.notes.paused(why, held);
-                        match (why, held) {
-                            (Some(PauseKind::LetUploadsFinish), _) => run.paused = true,
-                            (_, true) => run.end_with(BackupEnd::Held, self.target),
-                            _ => run.end_with(BackupEnd::Stopped, self.target),
+                    if run.end.is_none() && run.failure.is_none() && !run.paused && (tally.done as usize) < sources.len() {
+                        if self.control.between() {
+                            run.approved = self.control.uploads_allowed();
+                        } else {
+                            self.paused_by_phone(run, self.control.paused_for());
                         }
                     }
                 };
@@ -395,10 +421,22 @@ impl KeyedUploads<'_> {
                         run.end_with(BackupEnd::Stopped, self.target);
                         break;
                     }
+                    // A file waits: the host may say now, not at the next file's end, that the phone is to be left alone. Asked
+                    // while a pause that lets the uploads finish is on, too: memory that runs short then still ends them.
+                    // Already paused, only an end counts (another "let them finish" is no new pause).
+                    if slots.has_waiting() {
+                        if let Some(why) = self.control.urgent_pause() {
+                            if !run.paused || why == PauseKind::EndUploads {
+                                self.paused_by_phone(&mut run, Some(why));
+                                break;
+                            }
+                        }
+                    }
                     if run.paused {
                         break;
                     }
-                    let Some(index) = slots.take() else { break };
+                    let allowed = self.allowed_now(&mut run, n as u32);
+                    let Some(index) = slots.take_within(allowed, self.control.big_uploads_allowed()) else { break };
                     let Some(slot) = free.pop_front() else {
                         slots.ended(index);
                         break;

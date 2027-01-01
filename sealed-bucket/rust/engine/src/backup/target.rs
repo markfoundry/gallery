@@ -40,6 +40,17 @@ pub enum Fail {
     Refused { needed: u64, free: u64 },
 }
 
+/// What one upload stored, for the ledger row (Kotlin `StoredCopy`, `KeyedTarget::stored_as`): `sha256`, the SHA-256 (lower-case
+/// hex) of the plain bytes as they went into the seal (hashed from the stream that was sealed, never from a second read of the
+/// file), and `tag`, the destination's tag of the stored object, made only when that tag is the checksum of the very bytes sent
+/// (a bucket: its `ETag` after the write, equal to the MD5 form of the sealed bytes). A destination whose tag is of another form
+/// makes none.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StoredCopy {
+    pub sha256: String,
+    pub tag: String,
+}
+
 /// Kotlin `KeyedTarget`: a target that names each file by what it is. Called from the run's thread and, for `already_has`,
 /// `holder_of` and `copy`, from the uploads' threads (one file each).
 pub trait KeyedTarget: Send + Sync {
@@ -97,6 +108,11 @@ pub trait KeyedTarget: Send + Sync {
     fn already_has(&self, source: &BackupSource) -> Result<bool, Fail>;
     /// What the ledger keeps as the place of `source`.
     fn path_for(&self, source: &BackupSource) -> String;
+    /// What this run's own upload of `source` stored, asked once after its copy for the ledger row: `None` when this run did not
+    /// upload it (found there, a duplicate) or when the destination did not vouch for the bytes. Given once, then forgotten.
+    fn stored_as(&self, _source: &BackupSource) -> Option<StoredCopy> {
+        None
+    }
     /// One try at copying `source` (Kotlin `startFile` and the engine's `attempt`): read by ranges, asking `halt` between reads.
     fn copy(&self, source: &BackupSource, reader: &dyn SourceReader, halt: &dyn Halt, partial: &dyn Fn(u64)) -> Result<Attempt, Fail>;
 }
@@ -196,6 +212,8 @@ pub struct BucketBackupTarget {
     uploaded: Mutex<HashMap<String, (String, u64)>>,
     /// The ids this run started to write: never taken on the content list's word.
     written: Mutex<HashSet<String>>,
+    /// What this run's uploads stored, by object id, until the engine takes each for its ledger row (`stored_as`).
+    stored: Mutex<HashMap<String, StoredCopy>>,
     spare_parts: Mutex<Vec<Vec<u8>>>,
     part_bytes: AtomicU64,
     most_parts: AtomicU64,
@@ -232,6 +250,7 @@ impl BucketBackupTarget {
             by_content: Mutex::new(None),
             uploaded: Mutex::new(HashMap::new()),
             written: Mutex::new(HashSet::new()),
+            stored: Mutex::new(HashMap::new()),
             spare_parts: Mutex::new(Vec::new()),
             part_bytes: AtomicU64::new(0),
             most_parts: AtomicU64::new(0),
@@ -560,6 +579,8 @@ struct Upload<'t> {
     meta: Vec<(String, String)>,
     upload_id: Option<String>,
     etags: Vec<(u32, String)>,
+    /// The MD5 of each sealed part as it was sent, in order: the tag a bucket makes of them is compared with its own.
+    part_md5s: Vec<u8>,
     buf: Option<Vec<u8>>,
     /// The bytes `buf` is counted as in the target's part budget.
     counted: u64,
@@ -602,6 +623,7 @@ impl Upload<'_> {
         let buf = self.buf();
         let rest = buf.split_off(len);
         let part = std::mem::replace(buf, rest);
+        self.part_md5s.extend_from_slice(&crate::md5::md5(&part));
         let written = t.guard(t.client.put_part(&object, &upload, number, part))?;
         self.etags.push((number, written.etag.ok_or(Fail::File)?));
         Ok(())
@@ -652,35 +674,47 @@ impl Upload<'_> {
         if let Some(th) = self.thumb.take() {
             t.guard(t.client.put(&format!("t/{}", self.hex), th, &[]))?;
         }
-        match self.upload_id.clone() {
+        // The tag a bucket gives the sealed bytes when its tag is their MD5 (one write), or the MD5 of the parts' MD5s and their count.
+        let sealed_tag = match self.upload_id.clone() {
             None => {
                 let body = self.buf().split_off(0);
+                let tag = gcb_core::to_hex(&crate::md5::md5(&body));
                 t.guard(t.client.put(&self.object, body, &self.meta))?;
+                tag
             }
             Some(u) => {
                 t.guard(t.client.complete_upload(&self.object, &u, &self.etags))?;
                 let _ = t.state.remove(&self.object, &u);
+                format!("{}-{}", gcb_core::to_hex(&crate::md5::md5(&self.part_md5s)), self.etags.len())
             }
-        }
+        };
         self.closed = true;
         self.release();
-        let head = t.guard(t.client.head(&self.object))?;
-        if head.map(|h| h.size) != Some(self.total) {
-            return Err(Fail::File);
-        }
+        let head = t.guard(t.client.head(&self.object))?.filter(|h| h.size == self.total).ok_or(Fail::File)?;
         let sent = self.sha.take().ok_or(Fail::File)?.finish().map_err(|_| Fail::File)?;
         t.index.add(CloudEntry { sha256: Some(sent.clone()), at_ms: t.clock.now_ms(), ..self.entry.clone() }).map_err(|_| Fail::File)?;
+        lock(&t.stored).remove(&self.hex);
         if lock(&t.by_content).is_some() {
-            lock(&t.uploaded).entry(sent).or_insert_with(|| (self.hex.clone(), self.entry.size));
+            lock(&t.uploaded).entry(sent.clone()).or_insert_with(|| (self.hex.clone(), self.entry.size));
         }
         lock(&t.lost).remove(&self.hex);
         if t.index.pending_count() >= t.flush_every {
             t.flush_quietly()?;
         }
+        // Last, once nothing of the commit can fail any more, so a commit that ends part way leaves no record for a later row of
+        // this id. Only a bucket whose own tag of the stored object is the checksum of the bytes sent vouches for them, and the
+        // tag is kept as the bucket wrote it, so a later HEAD's answer is compared with the same text.
+        if let Some(given) = head.etag.as_deref().map(|e| e.trim().trim_matches('"')) {
+            if given.eq_ignore_ascii_case(&sealed_tag) {
+                lock(&t.stored).insert(self.hex.clone(), StoredCopy { sha256: sent, tag: given.to_owned() });
+            }
+        }
         Ok(())
     }
 
     fn discard(&mut self) {
+        // Whatever an earlier try of this file recorded is not this one's: a row written for it later keeps none.
+        lock(&self.t.stored).remove(&self.hex);
         if let (Some(u), false) = (self.upload_id.clone(), self.closed) {
             // Left in the upload list on failure: the next run's preflight aborts it.
             if self.t.client.abort_upload(&self.object, &u).is_ok() {
@@ -732,6 +766,7 @@ impl BucketBackupTarget {
             meta: vec![(TAG_HEADER.to_owned(), self.keys.cloud.tag(&id, s.size_bytes, s.modified_ms))],
             upload_id: None,
             etags: Vec::new(),
+            part_md5s: Vec::new(),
             buf: None,
             counted: 0,
             closed: false,
@@ -881,6 +916,11 @@ impl KeyedTarget for BucketBackupTarget {
 
     fn path_for(&self, s: &BackupSource) -> String {
         self.id_of(s).map(|id| format!("o/{}", gcb_core::to_hex(&id))).unwrap_or_default()
+    }
+
+    fn stored_as(&self, s: &BackupSource) -> Option<StoredCopy> {
+        let hex = gcb_core::to_hex(&self.id_of(s).ok()?);
+        lock(&self.stored).remove(&hex)
     }
 
     fn read_contents(&self) -> bool {

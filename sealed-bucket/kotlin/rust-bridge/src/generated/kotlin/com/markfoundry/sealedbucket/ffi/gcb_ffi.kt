@@ -723,6 +723,18 @@ internal interface UniffiCallbackInterfaceBackupControlPortMethod3 : com.sun.jna
 internal interface UniffiCallbackInterfaceBackupControlPortMethod4 : com.sun.jna.Callback {
     fun callback(`uniffiHandle`: Long,`progress`: RustBuffer.ByValue,`uniffiOutReturn`: Pointer,uniffiCallStatus: UniffiRustCallStatus,)
 }
+internal interface UniffiCallbackInterfaceBackupControlPortMethod5 : com.sun.jna.Callback {
+    fun callback(`uniffiHandle`: Long,`uniffiOutReturn`: IntByReference,uniffiCallStatus: UniffiRustCallStatus,)
+}
+internal interface UniffiCallbackInterfaceBackupControlPortMethod6 : com.sun.jna.Callback {
+    fun callback(`uniffiHandle`: Long,`uniffiOutReturn`: RustBuffer,uniffiCallStatus: UniffiRustCallStatus,)
+}
+internal interface UniffiCallbackInterfaceBackupControlPortMethod7 : com.sun.jna.Callback {
+    fun callback(`uniffiHandle`: Long,`uniffiOutReturn`: IntByReference,uniffiCallStatus: UniffiRustCallStatus,)
+}
+internal interface UniffiCallbackInterfaceBackupControlPortMethod8 : com.sun.jna.Callback {
+    fun callback(`uniffiHandle`: Long,`bytes`: Long,`uniffiOutReturn`: Pointer,uniffiCallStatus: UniffiRustCallStatus,)
+}
 internal interface UniffiCallbackInterfaceClockPortMethod0 : com.sun.jna.Callback {
     fun callback(`uniffiHandle`: Long,`uniffiOutReturn`: LongByReference,uniffiCallStatus: UniffiRustCallStatus,)
 }
@@ -767,6 +779,18 @@ internal interface UniffiCallbackInterfaceLedgerPortMethod10 : com.sun.jna.Callb
 }
 internal interface UniffiCallbackInterfaceLedgerPortMethod11 : com.sun.jna.Callback {
     fun callback(`uniffiHandle`: Long,`target`: RustBuffer.ByValue,`key`: RustBuffer.ByValue,`uniffiOutReturn`: Pointer,uniffiCallStatus: UniffiRustCallStatus,)
+}
+internal interface UniffiCallbackInterfaceLedgerPortMethod12 : com.sun.jna.Callback {
+    fun callback(`uniffiHandle`: Long,`target`: RustBuffer.ByValue,`uniffiOutReturn`: RustBuffer,uniffiCallStatus: UniffiRustCallStatus,)
+}
+internal interface UniffiCallbackInterfaceLedgerPortMethod13 : com.sun.jna.Callback {
+    fun callback(`uniffiHandle`: Long,`target`: RustBuffer.ByValue,`dest`: RustBuffer.ByValue,`atMs`: Long,`uniffiOutReturn`: IntByReference,uniffiCallStatus: UniffiRustCallStatus,)
+}
+internal interface UniffiCallbackInterfaceLedgerPortMethod14 : com.sun.jna.Callback {
+    fun callback(`uniffiHandle`: Long,`target`: RustBuffer.ByValue,`removed`: RustBuffer.ByValue,`uniffiOutReturn`: Pointer,uniffiCallStatus: UniffiRustCallStatus,)
+}
+internal interface UniffiCallbackInterfaceLedgerPortMethod15 : com.sun.jna.Callback {
+    fun callback(`uniffiHandle`: Long,`target`: RustBuffer.ByValue,`dest`: RustBuffer.ByValue,`uniffiOutReturn`: IntByReference,uniffiCallStatus: UniffiRustCallStatus,)
 }
 internal interface UniffiCallbackInterfaceLinkSourcePortMethod0 : com.sun.jna.Callback {
     fun callback(`uniffiHandle`: Long,`uniffiOutReturn`: RustBuffer,uniffiCallStatus: UniffiRustCallStatus,)
@@ -859,6 +883,9 @@ internal interface UniffiCallbackInterfaceRunNotesPortMethod2 : com.sun.jna.Call
     fun callback(`uniffiHandle`: Long,`kind`: RustBuffer.ByValue,`held`: Byte,`uniffiOutReturn`: Pointer,uniffiCallStatus: UniffiRustCallStatus,)
 }
 internal interface UniffiCallbackInterfaceRunNotesPortMethod3 : com.sun.jna.Callback {
+    fun callback(`uniffiHandle`: Long,`allowed`: Int,`usual`: Int,`uniffiOutReturn`: Pointer,uniffiCallStatus: UniffiRustCallStatus,)
+}
+internal interface UniffiCallbackInterfaceRunNotesPortMethod4 : com.sun.jna.Callback {
     fun callback(`uniffiHandle`: Long,`mediaId`: Long,`sizeBytes`: Long,`seconds`: Long,`outcome`: RustBuffer.ByValue,`uniffiOutReturn`: Pointer,uniffiCallStatus: UniffiRustCallStatus,)
 }
 internal interface UniffiCallbackInterfaceSecretWrapPortMethod0 : com.sun.jna.Callback {
@@ -915,7 +942,7 @@ internal interface UniffiCallbackInterfaceTransportPortMethod1 : com.sun.jna.Cal
 internal interface UniffiCallbackInterfaceTransportsPortMethod0 : com.sun.jna.Callback {
     fun callback(`uniffiHandle`: Long,`uniffiOutReturn`: LongByReference,uniffiCallStatus: UniffiRustCallStatus,)
 }
-@Structure.FieldOrder("uniffiFree", "uniffiClone", "stop", "hold", "between", "pausedFor", "progress")
+@Structure.FieldOrder("uniffiFree", "uniffiClone", "stop", "hold", "between", "pausedFor", "progress", "uploadsAllowed", "urgentPause", "bigUploadsAllowed", "listRead")
 internal open class UniffiVTableCallbackInterfaceBackupControlPort(
     @JvmField internal var `uniffiFree`: UniffiCallbackInterfaceFree? = null,
     @JvmField internal var `uniffiClone`: UniffiCallbackInterfaceClone? = null,
@@ -924,6 +951,10 @@ internal open class UniffiVTableCallbackInterfaceBackupControlPort(
     @JvmField internal var `between`: UniffiCallbackInterfaceBackupControlPortMethod2? = null,
     @JvmField internal var `pausedFor`: UniffiCallbackInterfaceBackupControlPortMethod3? = null,
     @JvmField internal var `progress`: UniffiCallbackInterfaceBackupControlPortMethod4? = null,
+    @JvmField internal var `uploadsAllowed`: UniffiCallbackInterfaceBackupControlPortMethod5? = null,
+    @JvmField internal var `urgentPause`: UniffiCallbackInterfaceBackupControlPortMethod6? = null,
+    @JvmField internal var `bigUploadsAllowed`: UniffiCallbackInterfaceBackupControlPortMethod7? = null,
+    @JvmField internal var `listRead`: UniffiCallbackInterfaceBackupControlPortMethod8? = null,
 ) : Structure() {
     class UniffiByValue(
         `uniffiFree`: UniffiCallbackInterfaceFree? = null,
@@ -933,7 +964,11 @@ internal open class UniffiVTableCallbackInterfaceBackupControlPort(
         `between`: UniffiCallbackInterfaceBackupControlPortMethod2? = null,
         `pausedFor`: UniffiCallbackInterfaceBackupControlPortMethod3? = null,
         `progress`: UniffiCallbackInterfaceBackupControlPortMethod4? = null,
-    ): UniffiVTableCallbackInterfaceBackupControlPort(`uniffiFree`,`uniffiClone`,`stop`,`hold`,`between`,`pausedFor`,`progress`,), Structure.ByValue
+        `uploadsAllowed`: UniffiCallbackInterfaceBackupControlPortMethod5? = null,
+        `urgentPause`: UniffiCallbackInterfaceBackupControlPortMethod6? = null,
+        `bigUploadsAllowed`: UniffiCallbackInterfaceBackupControlPortMethod7? = null,
+        `listRead`: UniffiCallbackInterfaceBackupControlPortMethod8? = null,
+    ): UniffiVTableCallbackInterfaceBackupControlPort(`uniffiFree`,`uniffiClone`,`stop`,`hold`,`between`,`pausedFor`,`progress`,`uploadsAllowed`,`urgentPause`,`bigUploadsAllowed`,`listRead`,), Structure.ByValue
 
    internal fun uniffiSetValue(other: UniffiVTableCallbackInterfaceBackupControlPort) {
         `uniffiFree` = other.`uniffiFree`
@@ -943,6 +978,10 @@ internal open class UniffiVTableCallbackInterfaceBackupControlPort(
         `between` = other.`between`
         `pausedFor` = other.`pausedFor`
         `progress` = other.`progress`
+        `uploadsAllowed` = other.`uploadsAllowed`
+        `urgentPause` = other.`urgentPause`
+        `bigUploadsAllowed` = other.`bigUploadsAllowed`
+        `listRead` = other.`listRead`
     }
 
 }
@@ -987,7 +1026,7 @@ internal open class UniffiVTableCallbackInterfaceConsentPort(
     }
 
 }
-@Structure.FieldOrder("uniffiFree", "uniffiClone", "records", "record", "lastRun", "setLastRun", "skipped", "skip", "lastFinish", "setFinish", "markFinishShown", "hasRoom", "clear", "forget")
+@Structure.FieldOrder("uniffiFree", "uniffiClone", "records", "record", "lastRun", "setLastRun", "skipped", "skip", "lastFinish", "setFinish", "markFinishShown", "hasRoom", "clear", "forget", "removed", "markRemoved", "recordRemoved", "unremove")
 internal open class UniffiVTableCallbackInterfaceLedgerPort(
     @JvmField internal var `uniffiFree`: UniffiCallbackInterfaceFree? = null,
     @JvmField internal var `uniffiClone`: UniffiCallbackInterfaceClone? = null,
@@ -1003,6 +1042,10 @@ internal open class UniffiVTableCallbackInterfaceLedgerPort(
     @JvmField internal var `hasRoom`: UniffiCallbackInterfaceLedgerPortMethod9? = null,
     @JvmField internal var `clear`: UniffiCallbackInterfaceLedgerPortMethod10? = null,
     @JvmField internal var `forget`: UniffiCallbackInterfaceLedgerPortMethod11? = null,
+    @JvmField internal var `removed`: UniffiCallbackInterfaceLedgerPortMethod12? = null,
+    @JvmField internal var `markRemoved`: UniffiCallbackInterfaceLedgerPortMethod13? = null,
+    @JvmField internal var `recordRemoved`: UniffiCallbackInterfaceLedgerPortMethod14? = null,
+    @JvmField internal var `unremove`: UniffiCallbackInterfaceLedgerPortMethod15? = null,
 ) : Structure() {
     class UniffiByValue(
         `uniffiFree`: UniffiCallbackInterfaceFree? = null,
@@ -1019,7 +1062,11 @@ internal open class UniffiVTableCallbackInterfaceLedgerPort(
         `hasRoom`: UniffiCallbackInterfaceLedgerPortMethod9? = null,
         `clear`: UniffiCallbackInterfaceLedgerPortMethod10? = null,
         `forget`: UniffiCallbackInterfaceLedgerPortMethod11? = null,
-    ): UniffiVTableCallbackInterfaceLedgerPort(`uniffiFree`,`uniffiClone`,`records`,`record`,`lastRun`,`setLastRun`,`skipped`,`skip`,`lastFinish`,`setFinish`,`markFinishShown`,`hasRoom`,`clear`,`forget`,), Structure.ByValue
+        `removed`: UniffiCallbackInterfaceLedgerPortMethod12? = null,
+        `markRemoved`: UniffiCallbackInterfaceLedgerPortMethod13? = null,
+        `recordRemoved`: UniffiCallbackInterfaceLedgerPortMethod14? = null,
+        `unremove`: UniffiCallbackInterfaceLedgerPortMethod15? = null,
+    ): UniffiVTableCallbackInterfaceLedgerPort(`uniffiFree`,`uniffiClone`,`records`,`record`,`lastRun`,`setLastRun`,`skipped`,`skip`,`lastFinish`,`setFinish`,`markFinishShown`,`hasRoom`,`clear`,`forget`,`removed`,`markRemoved`,`recordRemoved`,`unremove`,), Structure.ByValue
 
    internal fun uniffiSetValue(other: UniffiVTableCallbackInterfaceLedgerPort) {
         `uniffiFree` = other.`uniffiFree`
@@ -1036,6 +1083,10 @@ internal open class UniffiVTableCallbackInterfaceLedgerPort(
         `hasRoom` = other.`hasRoom`
         `clear` = other.`clear`
         `forget` = other.`forget`
+        `removed` = other.`removed`
+        `markRemoved` = other.`markRemoved`
+        `recordRemoved` = other.`recordRemoved`
+        `unremove` = other.`unremove`
     }
 
 }
@@ -1216,14 +1267,15 @@ internal open class UniffiVTableCallbackInterfaceRngPort(
     }
 
 }
-@Structure.FieldOrder("uniffiFree", "uniffiClone", "planned", "heartbeat", "paused", "fileEnded")
+@Structure.FieldOrder("uniffiFree", "uniffiClone", "planned", "heartbeat", "paused", "uploadsLimit", "fileEnded")
 internal open class UniffiVTableCallbackInterfaceRunNotesPort(
     @JvmField internal var `uniffiFree`: UniffiCallbackInterfaceFree? = null,
     @JvmField internal var `uniffiClone`: UniffiCallbackInterfaceClone? = null,
     @JvmField internal var `planned`: UniffiCallbackInterfaceRunNotesPortMethod0? = null,
     @JvmField internal var `heartbeat`: UniffiCallbackInterfaceRunNotesPortMethod1? = null,
     @JvmField internal var `paused`: UniffiCallbackInterfaceRunNotesPortMethod2? = null,
-    @JvmField internal var `fileEnded`: UniffiCallbackInterfaceRunNotesPortMethod3? = null,
+    @JvmField internal var `uploadsLimit`: UniffiCallbackInterfaceRunNotesPortMethod3? = null,
+    @JvmField internal var `fileEnded`: UniffiCallbackInterfaceRunNotesPortMethod4? = null,
 ) : Structure() {
     class UniffiByValue(
         `uniffiFree`: UniffiCallbackInterfaceFree? = null,
@@ -1231,8 +1283,9 @@ internal open class UniffiVTableCallbackInterfaceRunNotesPort(
         `planned`: UniffiCallbackInterfaceRunNotesPortMethod0? = null,
         `heartbeat`: UniffiCallbackInterfaceRunNotesPortMethod1? = null,
         `paused`: UniffiCallbackInterfaceRunNotesPortMethod2? = null,
-        `fileEnded`: UniffiCallbackInterfaceRunNotesPortMethod3? = null,
-    ): UniffiVTableCallbackInterfaceRunNotesPort(`uniffiFree`,`uniffiClone`,`planned`,`heartbeat`,`paused`,`fileEnded`,), Structure.ByValue
+        `uploadsLimit`: UniffiCallbackInterfaceRunNotesPortMethod3? = null,
+        `fileEnded`: UniffiCallbackInterfaceRunNotesPortMethod4? = null,
+    ): UniffiVTableCallbackInterfaceRunNotesPort(`uniffiFree`,`uniffiClone`,`planned`,`heartbeat`,`paused`,`uploadsLimit`,`fileEnded`,), Structure.ByValue
 
    internal fun uniffiSetValue(other: UniffiVTableCallbackInterfaceRunNotesPort) {
         `uniffiFree` = other.`uniffiFree`
@@ -1240,6 +1293,7 @@ internal open class UniffiVTableCallbackInterfaceRunNotesPort(
         `planned` = other.`planned`
         `heartbeat` = other.`heartbeat`
         `paused` = other.`paused`
+        `uploadsLimit` = other.`uploadsLimit`
         `fileEnded` = other.`fileEnded`
     }
 
@@ -1495,6 +1549,8 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_gcb_ffi_checksum_method_enginerepository_cannot_start(
     ): Int
+    external fun uniffi_gcb_ffi_checksum_method_enginerepository_destination(
+    ): Int
     external fun uniffi_gcb_ffi_checksum_method_enginerepository_setup(
     ): Int
     external fun uniffi_gcb_ffi_checksum_method_enginerepository_stamp(
@@ -1535,6 +1591,14 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_gcb_ffi_checksum_method_backupcontrolport_progress(
     ): Int
+    external fun uniffi_gcb_ffi_checksum_method_backupcontrolport_uploads_allowed(
+    ): Int
+    external fun uniffi_gcb_ffi_checksum_method_backupcontrolport_urgent_pause(
+    ): Int
+    external fun uniffi_gcb_ffi_checksum_method_backupcontrolport_big_uploads_allowed(
+    ): Int
+    external fun uniffi_gcb_ffi_checksum_method_backupcontrolport_list_read(
+    ): Int
     external fun uniffi_gcb_ffi_checksum_method_cancel_cancel(
     ): Int
     external fun uniffi_gcb_ffi_checksum_method_cancel_is_cancelled(
@@ -1568,6 +1632,14 @@ internal object IntegrityCheckingUniffiLib {
     external fun uniffi_gcb_ffi_checksum_method_ledgerport_clear(
     ): Int
     external fun uniffi_gcb_ffi_checksum_method_ledgerport_forget(
+    ): Int
+    external fun uniffi_gcb_ffi_checksum_method_ledgerport_removed(
+    ): Int
+    external fun uniffi_gcb_ffi_checksum_method_ledgerport_mark_removed(
+    ): Int
+    external fun uniffi_gcb_ffi_checksum_method_ledgerport_record_removed(
+    ): Int
+    external fun uniffi_gcb_ffi_checksum_method_ledgerport_unremove(
     ): Int
     external fun uniffi_gcb_ffi_checksum_method_linksourceport_link(
     ): Int
@@ -1630,6 +1702,8 @@ internal object IntegrityCheckingUniffiLib {
     external fun uniffi_gcb_ffi_checksum_method_runnotesport_heartbeat(
     ): Int
     external fun uniffi_gcb_ffi_checksum_method_runnotesport_paused(
+    ): Int
+    external fun uniffi_gcb_ffi_checksum_method_runnotesport_uploads_limit(
     ): Int
     external fun uniffi_gcb_ffi_checksum_method_runnotesport_file_ended(
     ): Int
@@ -1758,6 +1832,8 @@ internal object UniffiLib {
     ): RustBuffer.ByValue
     external fun uniffi_gcb_ffi_fn_method_enginerepository_cannot_start(`ptr`: Long,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
+    external fun uniffi_gcb_ffi_fn_method_enginerepository_destination(`ptr`: Long,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
     external fun uniffi_gcb_ffi_fn_method_enginerepository_setup(`ptr`: Long,`consent`: Long,uniffi_out_err: Pointer, 
     ): Long
     external fun uniffi_gcb_ffi_fn_method_enginerepository_stamp(`ptr`: Long,uniffi_out_err: Pointer, 
@@ -1815,6 +1891,14 @@ internal object UniffiLib {
     external fun uniffi_gcb_ffi_fn_method_backupcontrolport_paused_for(`ptr`: Long,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
     external fun uniffi_gcb_ffi_fn_method_backupcontrolport_progress(`ptr`: Long,`progress`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): Unit
+    external fun uniffi_gcb_ffi_fn_method_backupcontrolport_uploads_allowed(`ptr`: Long,uniffi_out_err: Pointer, 
+    ): Int
+    external fun uniffi_gcb_ffi_fn_method_backupcontrolport_urgent_pause(`ptr`: Long,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_gcb_ffi_fn_method_backupcontrolport_big_uploads_allowed(`ptr`: Long,uniffi_out_err: Pointer, 
+    ): Int
+    external fun uniffi_gcb_ffi_fn_method_backupcontrolport_list_read(`ptr`: Long,`bytes`: Long,uniffi_out_err: Pointer, 
     ): Unit
     external fun uniffi_gcb_ffi_fn_clone_cancel(`handle`: Long,uniffi_out_err: Pointer, 
     ): Long
@@ -1874,6 +1958,14 @@ internal object UniffiLib {
     ): Unit
     external fun uniffi_gcb_ffi_fn_method_ledgerport_forget(`ptr`: Long,`target`: RustBuffer.ByValue,`key`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): Unit
+    external fun uniffi_gcb_ffi_fn_method_ledgerport_removed(`ptr`: Long,`target`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_gcb_ffi_fn_method_ledgerport_mark_removed(`ptr`: Long,`target`: RustBuffer.ByValue,`dest`: RustBuffer.ByValue,`atMs`: Long,uniffi_out_err: Pointer, 
+    ): Int
+    external fun uniffi_gcb_ffi_fn_method_ledgerport_record_removed(`ptr`: Long,`target`: RustBuffer.ByValue,`removed`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): Unit
+    external fun uniffi_gcb_ffi_fn_method_ledgerport_unremove(`ptr`: Long,`target`: RustBuffer.ByValue,`dest`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): Int
     external fun uniffi_gcb_ffi_fn_clone_linksourceport(`handle`: Long,uniffi_out_err: Pointer, 
     ): Long
     external fun uniffi_gcb_ffi_fn_free_linksourceport(`handle`: Long,uniffi_out_err: Pointer, 
@@ -1981,6 +2073,8 @@ internal object UniffiLib {
     external fun uniffi_gcb_ffi_fn_method_runnotesport_heartbeat(`ptr`: Long,`done`: Int,`total`: Int,`bytesDone`: Long,`inFlight`: Int,uniffi_out_err: Pointer, 
     ): Unit
     external fun uniffi_gcb_ffi_fn_method_runnotesport_paused(`ptr`: Long,`kind`: RustBuffer.ByValue,`held`: Byte,uniffi_out_err: Pointer, 
+    ): Unit
+    external fun uniffi_gcb_ffi_fn_method_runnotesport_uploads_limit(`ptr`: Long,`allowed`: Int,`usual`: Int,uniffi_out_err: Pointer, 
     ): Unit
     external fun uniffi_gcb_ffi_fn_method_runnotesport_file_ended(`ptr`: Long,`mediaId`: Long,`sizeBytes`: Long,`seconds`: Long,`outcome`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): Unit
@@ -2371,6 +2465,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_gcb_ffi_checksum_method_enginerepository_cannot_start() and 0xFFFF) != 7302) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if ((lib.uniffi_gcb_ffi_checksum_method_enginerepository_destination() and 0xFFFF) != 50194) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if ((lib.uniffi_gcb_ffi_checksum_method_enginerepository_setup() and 0xFFFF) != 23897) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
@@ -2431,6 +2528,18 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_gcb_ffi_checksum_method_backupcontrolport_progress() and 0xFFFF) != 36148) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if ((lib.uniffi_gcb_ffi_checksum_method_backupcontrolport_uploads_allowed() and 0xFFFF) != 32157) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_gcb_ffi_checksum_method_backupcontrolport_urgent_pause() and 0xFFFF) != 12983) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_gcb_ffi_checksum_method_backupcontrolport_big_uploads_allowed() and 0xFFFF) != 58921) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_gcb_ffi_checksum_method_backupcontrolport_list_read() and 0xFFFF) != 61659) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if ((lib.uniffi_gcb_ffi_checksum_method_cancel_cancel() and 0xFFFF) != 36975) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
@@ -2480,6 +2589,18 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_gcb_ffi_checksum_method_ledgerport_forget() and 0xFFFF) != 779) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_gcb_ffi_checksum_method_ledgerport_removed() and 0xFFFF) != 39210) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_gcb_ffi_checksum_method_ledgerport_mark_removed() and 0xFFFF) != 43747) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_gcb_ffi_checksum_method_ledgerport_record_removed() and 0xFFFF) != 51418) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_gcb_ffi_checksum_method_ledgerport_unremove() and 0xFFFF) != 868) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_gcb_ffi_checksum_method_linksourceport_link() and 0xFFFF) != 49002) {
@@ -2575,7 +2696,10 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_gcb_ffi_checksum_method_runnotesport_paused() and 0xFFFF) != 21306) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_gcb_ffi_checksum_method_runnotesport_file_ended() and 0xFFFF) != 31739) {
+    if ((lib.uniffi_gcb_ffi_checksum_method_runnotesport_uploads_limit() and 0xFFFF) != 63729) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_gcb_ffi_checksum_method_runnotesport_file_ended() and 0xFFFF) != 5061) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_gcb_ffi_checksum_method_secretwrapport_seal() and 0xFFFF) != 13602) {
@@ -3200,7 +3324,8 @@ public object FfiConverterByteArray: FfiConverterRustBuffer<ByteArray> {
 
 /**
  * What the host does to a run (Kotlin `BackupControl`), asked from the run's thread and its uploads'. A host with nothing
- * to say answers false, false, true and `None`, and drops the progress.
+ * to say answers false, false, true and `None`, drops the progress and the list's bytes, and answers 4, `None` and 4 to the
+ * three upload controls.
  */
 public interface BackupControlPort {
     
@@ -3226,12 +3351,35 @@ public interface BackupControlPort {
     
     fun `progress`(`progress`: BackupProgress)
     
+    /**
+     * How many uploads may be in flight now (Kotlin `uploadsAllowed`): narrowed at once, raised only at the start and right
+     * after a file's end for which `between` said to go on. Never over the run's own count; under one is one.
+     */
+    fun `uploadsAllowed`(): kotlin.Int
+    
+    /**
+     * Asked before a file starts, while one waits: a pause that must not wait for a file to end (memory has run short), or
+     * `None`. Must be quick and must not sleep.
+     */
+    fun `urgentPause`(): PauseKind?
+    
+    /**
+     * Of `uploads_allowed`, how many may be files of 32 MiB or more; zero: big files alone, after every small one.
+     */
+    fun `bigUploadsAllowed`(): kotlin.Int
+    
+    /**
+     * Told once, before the first file is sent, how many bytes the bucket's list of what was deleted took to fetch.
+     */
+    fun `listRead`(`bytes`: kotlin.Long)
+    
     companion object
 }
 
 /**
  * What the host does to a run (Kotlin `BackupControl`), asked from the run's thread and its uploads'. A host with nothing
- * to say answers false, false, true and `None`, and drops the progress.
+ * to say answers false, false, true and `None`, drops the progress and the list's bytes, and answers 4, `None` and 4 to the
+ * three upload controls.
  */
 open class BackupControlPortImpl: Disposable, AutoCloseable, BackupControlPort
 {
@@ -3417,6 +3565,72 @@ open class BackupControlPortImpl: Disposable, AutoCloseable, BackupControlPort
     
 
     
+    /**
+     * How many uploads may be in flight now (Kotlin `uploadsAllowed`): narrowed at once, raised only at the start and right
+     * after a file's end for which `between` said to go on. Never over the run's own count; under one is one.
+     */override fun `uploadsAllowed`(): kotlin.Int {
+            return FfiConverterInt.lift(
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_gcb_ffi_fn_method_backupcontrolport_uploads_allowed(
+        it,
+        _status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
+     * Asked before a file starts, while one waits: a pause that must not wait for a file to end (memory has run short), or
+     * `None`. Must be quick and must not sleep.
+     */override fun `urgentPause`(): PauseKind? {
+            return FfiConverterOptionalTypePauseKind.lift(
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_gcb_ffi_fn_method_backupcontrolport_urgent_pause(
+        it,
+        _status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
+     * Of `uploads_allowed`, how many may be files of 32 MiB or more; zero: big files alone, after every small one.
+     */override fun `bigUploadsAllowed`(): kotlin.Int {
+            return FfiConverterInt.lift(
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_gcb_ffi_fn_method_backupcontrolport_big_uploads_allowed(
+        it,
+        _status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
+     * Told once, before the first file is sent, how many bytes the bucket's list of what was deleted took to fetch.
+     */override fun `listRead`(`bytes`: kotlin.Long)
+        = 
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_gcb_ffi_fn_method_backupcontrolport_list_read(
+        it,
+        
+        FfiConverterLong.lower(`bytes`),_status)
+}
+    }
+    
+    
+
+    
 
     
 
@@ -3490,6 +3704,51 @@ internal object uniffiCallbackInterfaceBackupControlPort {
             uniffiTraitInterfaceCall(uniffiCallStatus, makeCall, writeReturn)
         }
     }
+    internal object `uploadsAllowed`: UniffiCallbackInterfaceBackupControlPortMethod5 {
+        override fun callback(`uniffiHandle`: Long,`uniffiOutReturn`: IntByReference,uniffiCallStatus: UniffiRustCallStatus,) {
+            val uniffiObj = FfiConverterTypeBackupControlPort.handleMap.get(uniffiHandle)
+            val makeCall = { ->
+                uniffiObj.`uploadsAllowed`(
+                )
+            }
+            val writeReturn = { value: kotlin.Int -> uniffiOutReturn.setValue(FfiConverterInt.lower(value)) }
+            uniffiTraitInterfaceCall(uniffiCallStatus, makeCall, writeReturn)
+        }
+    }
+    internal object `urgentPause`: UniffiCallbackInterfaceBackupControlPortMethod6 {
+        override fun callback(`uniffiHandle`: Long,`uniffiOutReturn`: RustBuffer,uniffiCallStatus: UniffiRustCallStatus,) {
+            val uniffiObj = FfiConverterTypeBackupControlPort.handleMap.get(uniffiHandle)
+            val makeCall = { ->
+                uniffiObj.`urgentPause`(
+                )
+            }
+            val writeReturn = { value: PauseKind? -> uniffiOutReturn.setValue(FfiConverterOptionalTypePauseKind.lower(value)) }
+            uniffiTraitInterfaceCall(uniffiCallStatus, makeCall, writeReturn)
+        }
+    }
+    internal object `bigUploadsAllowed`: UniffiCallbackInterfaceBackupControlPortMethod7 {
+        override fun callback(`uniffiHandle`: Long,`uniffiOutReturn`: IntByReference,uniffiCallStatus: UniffiRustCallStatus,) {
+            val uniffiObj = FfiConverterTypeBackupControlPort.handleMap.get(uniffiHandle)
+            val makeCall = { ->
+                uniffiObj.`bigUploadsAllowed`(
+                )
+            }
+            val writeReturn = { value: kotlin.Int -> uniffiOutReturn.setValue(FfiConverterInt.lower(value)) }
+            uniffiTraitInterfaceCall(uniffiCallStatus, makeCall, writeReturn)
+        }
+    }
+    internal object `listRead`: UniffiCallbackInterfaceBackupControlPortMethod8 {
+        override fun callback(`uniffiHandle`: Long,`bytes`: Long,`uniffiOutReturn`: Pointer,uniffiCallStatus: UniffiRustCallStatus,) {
+            val uniffiObj = FfiConverterTypeBackupControlPort.handleMap.get(uniffiHandle)
+            val makeCall = { ->
+                uniffiObj.`listRead`(
+                    FfiConverterLong.lift(`bytes`),
+                )
+            }
+            val writeReturn = { _: Unit -> Unit }
+            uniffiTraitInterfaceCall(uniffiCallStatus, makeCall, writeReturn)
+        }
+    }
 
     internal object uniffiFree: UniffiCallbackInterfaceFree {
         override fun callback(handle: Long) {
@@ -3511,6 +3770,10 @@ internal object uniffiCallbackInterfaceBackupControlPort {
         `between`,
         `pausedFor`,
         `progress`,
+        `uploadsAllowed`,
+        `urgentPause`,
+        `bigUploadsAllowed`,
+        `listRead`,
     )
 
     // Registers the foreign callback with the Rust side.
@@ -4650,6 +4913,11 @@ public interface EngineRepositoryInterface {
     fun `cannotStart`(): CloudWhy?
     
     /**
+     * Where the backup lives now, as the host's `PlacesPort` says at this call; `None`: no destination is chosen.
+     */
+    fun `destination`(): Destination?
+    
+    /**
      * The setup of a destination under `consent`: the form's, for exactly the host and bucket typed in it (Kotlin
      * `CloudSession.setup(context, consent)`). Never the repository's saved consent, so a setup reaches no host the user has
      * not typed in the form. Its attempts each have their own doors and stop.
@@ -4836,6 +5104,22 @@ open class EngineRepository: Disposable, AutoCloseable, EngineRepositoryInterfac
     callWithHandle {
     uniffiRustCall() { _status ->
     UniffiLib.uniffi_gcb_ffi_fn_method_enginerepository_cannot_start(
+        it,
+        _status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
+     * Where the backup lives now, as the host's `PlacesPort` says at this call; `None`: no destination is chosen.
+     */override fun `destination`(): Destination? {
+            return FfiConverterOptionalTypeDestination.lift(
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_gcb_ffi_fn_method_enginerepository_destination(
         it,
         _status)
 }
@@ -6638,6 +6922,28 @@ public interface LedgerPort {
     
     fun `forget`(`target`: kotlin.String, `key`: kotlin.String)
     
+    /**
+     * The files whose copy was deleted from the backup on purpose (Kotlin `removed`), never among `records`. As the other
+     * reads, it must fail rather than read empty: an empty answer would let a deleted file be uploaded again.
+     */
+    fun `removed`(`target`: kotlin.String): List<BackupRemoved>
+    
+    /**
+     * Every row of `records` whose place is `dest` becomes a `removed` row with the tombstone's time, in one step; how many
+     * moved. `HostError::Full` is Kotlin's `LedgerFull`.
+     */
+    fun `markRemoved`(`target`: kotlin.String, `dest`: kotlin.String, `atMs`: kotlin.Long): kotlin.Int
+    
+    /**
+     * A file with no row of its own whose object was deleted from the backup: kept as removed, so no run uploads it.
+     */
+    fun `recordRemoved`(`target`: kotlin.String, `removed`: BackupRemoved)
+    
+    /**
+     * The `removed` rows whose place is `dest` are copied files again, in one step; how many rows left `removed`.
+     */
+    fun `unremove`(`target`: kotlin.String, `dest`: kotlin.String): kotlin.Int
+    
     companion object
 }
 
@@ -6921,6 +7227,82 @@ open class LedgerPortImpl: Disposable, AutoCloseable, LedgerPort
     
 
     
+    /**
+     * The files whose copy was deleted from the backup on purpose (Kotlin `removed`), never among `records`. As the other
+     * reads, it must fail rather than read empty: an empty answer would let a deleted file be uploaded again.
+     */override fun `removed`(`target`: kotlin.String): List<BackupRemoved> {
+            return FfiConverterSequenceTypeBackupRemoved.lift(
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_gcb_ffi_fn_method_ledgerport_removed(
+        it,
+        
+        FfiConverterString.lower(`target`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
+     * Every row of `records` whose place is `dest` becomes a `removed` row with the tombstone's time, in one step; how many
+     * moved. `HostError::Full` is Kotlin's `LedgerFull`.
+     */
+    @Throws(HostException::class)override fun `markRemoved`(`target`: kotlin.String, `dest`: kotlin.String, `atMs`: kotlin.Long): kotlin.Int {
+            return FfiConverterInt.lift(
+    callWithHandle {
+    uniffiRustCallWithError(HostException) { _status ->
+    UniffiLib.uniffi_gcb_ffi_fn_method_ledgerport_mark_removed(
+        it,
+        
+        FfiConverterString.lower(`target`),
+        FfiConverterString.lower(`dest`),
+        FfiConverterLong.lower(`atMs`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
+     * A file with no row of its own whose object was deleted from the backup: kept as removed, so no run uploads it.
+     */
+    @Throws(HostException::class)override fun `recordRemoved`(`target`: kotlin.String, `removed`: BackupRemoved)
+        = 
+    callWithHandle {
+    uniffiRustCallWithError(HostException) { _status ->
+    UniffiLib.uniffi_gcb_ffi_fn_method_ledgerport_record_removed(
+        it,
+        
+        FfiConverterString.lower(`target`),
+        FfiConverterTypeBackupRemoved.lower(`removed`),_status)
+}
+    }
+    
+    
+
+    
+    /**
+     * The `removed` rows whose place is `dest` are copied files again, in one step; how many rows left `removed`.
+     */
+    @Throws(HostException::class)override fun `unremove`(`target`: kotlin.String, `dest`: kotlin.String): kotlin.Int {
+            return FfiConverterInt.lift(
+    callWithHandle {
+    uniffiRustCallWithError(HostException) { _status ->
+    UniffiLib.uniffi_gcb_ffi_fn_method_ledgerport_unremove(
+        it,
+        
+        FfiConverterString.lower(`target`),
+        FfiConverterString.lower(`dest`),_status)
+}
+    }
+    )
+    }
+    
+
+    
 
     
 
@@ -7092,6 +7474,73 @@ internal object uniffiCallbackInterfaceLedgerPort {
             uniffiTraitInterfaceCall(uniffiCallStatus, makeCall, writeReturn)
         }
     }
+    internal object `removed`: UniffiCallbackInterfaceLedgerPortMethod12 {
+        override fun callback(`uniffiHandle`: Long,`target`: RustBuffer.ByValue,`uniffiOutReturn`: RustBuffer,uniffiCallStatus: UniffiRustCallStatus,) {
+            val uniffiObj = FfiConverterTypeLedgerPort.handleMap.get(uniffiHandle)
+            val makeCall = { ->
+                uniffiObj.`removed`(
+                    FfiConverterString.lift(`target`),
+                )
+            }
+            val writeReturn = { value: List<BackupRemoved> -> uniffiOutReturn.setValue(FfiConverterSequenceTypeBackupRemoved.lower(value)) }
+            uniffiTraitInterfaceCall(uniffiCallStatus, makeCall, writeReturn)
+        }
+    }
+    internal object `markRemoved`: UniffiCallbackInterfaceLedgerPortMethod13 {
+        override fun callback(`uniffiHandle`: Long,`target`: RustBuffer.ByValue,`dest`: RustBuffer.ByValue,`atMs`: Long,`uniffiOutReturn`: IntByReference,uniffiCallStatus: UniffiRustCallStatus,) {
+            val uniffiObj = FfiConverterTypeLedgerPort.handleMap.get(uniffiHandle)
+            val makeCall = { ->
+                uniffiObj.`markRemoved`(
+                    FfiConverterString.lift(`target`),
+                    FfiConverterString.lift(`dest`),
+                    FfiConverterLong.lift(`atMs`),
+                )
+            }
+            val writeReturn = { value: kotlin.Int -> uniffiOutReturn.setValue(FfiConverterInt.lower(value)) }
+            uniffiTraitInterfaceCallWithError(
+                uniffiCallStatus,
+                makeCall,
+                writeReturn,
+                { e: HostException -> FfiConverterTypeHostError.lower(e) }
+            )
+        }
+    }
+    internal object `recordRemoved`: UniffiCallbackInterfaceLedgerPortMethod14 {
+        override fun callback(`uniffiHandle`: Long,`target`: RustBuffer.ByValue,`removed`: RustBuffer.ByValue,`uniffiOutReturn`: Pointer,uniffiCallStatus: UniffiRustCallStatus,) {
+            val uniffiObj = FfiConverterTypeLedgerPort.handleMap.get(uniffiHandle)
+            val makeCall = { ->
+                uniffiObj.`recordRemoved`(
+                    FfiConverterString.lift(`target`),
+                    FfiConverterTypeBackupRemoved.lift(`removed`),
+                )
+            }
+            val writeReturn = { _: Unit -> Unit }
+            uniffiTraitInterfaceCallWithError(
+                uniffiCallStatus,
+                makeCall,
+                writeReturn,
+                { e: HostException -> FfiConverterTypeHostError.lower(e) }
+            )
+        }
+    }
+    internal object `unremove`: UniffiCallbackInterfaceLedgerPortMethod15 {
+        override fun callback(`uniffiHandle`: Long,`target`: RustBuffer.ByValue,`dest`: RustBuffer.ByValue,`uniffiOutReturn`: IntByReference,uniffiCallStatus: UniffiRustCallStatus,) {
+            val uniffiObj = FfiConverterTypeLedgerPort.handleMap.get(uniffiHandle)
+            val makeCall = { ->
+                uniffiObj.`unremove`(
+                    FfiConverterString.lift(`target`),
+                    FfiConverterString.lift(`dest`),
+                )
+            }
+            val writeReturn = { value: kotlin.Int -> uniffiOutReturn.setValue(FfiConverterInt.lower(value)) }
+            uniffiTraitInterfaceCallWithError(
+                uniffiCallStatus,
+                makeCall,
+                writeReturn,
+                { e: HostException -> FfiConverterTypeHostError.lower(e) }
+            )
+        }
+    }
 
     internal object uniffiFree: UniffiCallbackInterfaceFree {
         override fun callback(handle: Long) {
@@ -7120,6 +7569,10 @@ internal object uniffiCallbackInterfaceLedgerPort {
         `hasRoom`,
         `clear`,
         `forget`,
+        `removed`,
+        `markRemoved`,
+        `recordRemoved`,
+        `unremove`,
     )
 
     // Registers the foreign callback with the Rust side.
@@ -10303,6 +10756,11 @@ public interface RunNotesPort {
     fun `paused`(`kind`: PauseKind?, `held`: kotlin.Boolean)
     
     /**
+     * The uploads at once the host allows changed: `allowed` now, of `usual` (the run's own count).
+     */
+    fun `uploadsLimit`(`allowed`: kotlin.Int, `usual`: kotlin.Int)
+    
+    /**
      * `outcome` is one fixed word of the engine's.
      */
     fun `fileEnded`(`mediaId`: kotlin.Long, `sizeBytes`: kotlin.Long, `seconds`: kotlin.Long, `outcome`: kotlin.String)
@@ -10467,6 +10925,23 @@ open class RunNotesPortImpl: Disposable, AutoCloseable, RunNotesPort
 
     
     /**
+     * The uploads at once the host allows changed: `allowed` now, of `usual` (the run's own count).
+     */override fun `uploadsLimit`(`allowed`: kotlin.Int, `usual`: kotlin.Int)
+        = 
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_gcb_ffi_fn_method_runnotesport_uploads_limit(
+        it,
+        
+        FfiConverterInt.lower(`allowed`),
+        FfiConverterInt.lower(`usual`),_status)
+}
+    }
+    
+    
+
+    
+    /**
      * `outcome` is one fixed word of the engine's.
      */override fun `fileEnded`(`mediaId`: kotlin.Long, `sizeBytes`: kotlin.Long, `seconds`: kotlin.Long, `outcome`: kotlin.String)
         = 
@@ -10544,7 +11019,20 @@ internal object uniffiCallbackInterfaceRunNotesPort {
             uniffiTraitInterfaceCall(uniffiCallStatus, makeCall, writeReturn)
         }
     }
-    internal object `fileEnded`: UniffiCallbackInterfaceRunNotesPortMethod3 {
+    internal object `uploadsLimit`: UniffiCallbackInterfaceRunNotesPortMethod3 {
+        override fun callback(`uniffiHandle`: Long,`allowed`: Int,`usual`: Int,`uniffiOutReturn`: Pointer,uniffiCallStatus: UniffiRustCallStatus,) {
+            val uniffiObj = FfiConverterTypeRunNotesPort.handleMap.get(uniffiHandle)
+            val makeCall = { ->
+                uniffiObj.`uploadsLimit`(
+                    FfiConverterInt.lift(`allowed`),
+                    FfiConverterInt.lift(`usual`),
+                )
+            }
+            val writeReturn = { _: Unit -> Unit }
+            uniffiTraitInterfaceCall(uniffiCallStatus, makeCall, writeReturn)
+        }
+    }
+    internal object `fileEnded`: UniffiCallbackInterfaceRunNotesPortMethod4 {
         override fun callback(`uniffiHandle`: Long,`mediaId`: Long,`sizeBytes`: Long,`seconds`: Long,`outcome`: RustBuffer.ByValue,`uniffiOutReturn`: Pointer,uniffiCallStatus: UniffiRustCallStatus,) {
             val uniffiObj = FfiConverterTypeRunNotesPort.handleMap.get(uniffiHandle)
             val makeCall = { ->
@@ -10578,6 +11066,7 @@ internal object uniffiCallbackInterfaceRunNotesPort {
         `planned`,
         `heartbeat`,
         `paused`,
+        `uploadsLimit`,
         `fileEnded`,
     )
 
@@ -13671,6 +14160,11 @@ data class BackupProgress (
     var `bytesTotal`: kotlin.Long
     , 
     var `current`: kotlin.String
+    , 
+    /**
+     * The part of `bytes_done` that is files the bucket already held: nothing was sent for them.
+     */
+    var `bytesSkipped`: kotlin.Long
     
 ){
     
@@ -13692,6 +14186,7 @@ public object FfiConverterTypeBackupProgress: FfiConverterRustBuffer<BackupProgr
             FfiConverterLong.read(buf),
             FfiConverterLong.read(buf),
             FfiConverterString.read(buf),
+            FfiConverterLong.read(buf),
         )
     }
 
@@ -13700,7 +14195,8 @@ public object FfiConverterTypeBackupProgress: FfiConverterRustBuffer<BackupProgr
             FfiConverterInt.allocationSize(value.`total`) +
             FfiConverterLong.allocationSize(value.`bytesDone`) +
             FfiConverterLong.allocationSize(value.`bytesTotal`) +
-            FfiConverterString.allocationSize(value.`current`)
+            FfiConverterString.allocationSize(value.`current`) +
+            FfiConverterLong.allocationSize(value.`bytesSkipped`)
     )
 
     override fun write(value: BackupProgress, buf: ByteBuffer) {
@@ -13709,11 +14205,15 @@ public object FfiConverterTypeBackupProgress: FfiConverterRustBuffer<BackupProgr
             FfiConverterLong.write(value.`bytesDone`, buf)
             FfiConverterLong.write(value.`bytesTotal`, buf)
             FfiConverterString.write(value.`current`, buf)
+            FfiConverterLong.write(value.`bytesSkipped`, buf)
     }
 }
 
 
 
+/**
+ * One file the ledger knows is at the destination (Kotlin `domain.BackupRecord`).
+ */
 data class BackupRecord (
     var `key`: kotlin.String
     , 
@@ -13724,6 +14224,17 @@ data class BackupRecord (
     var `destPath`: kotlin.String
     , 
     var `atMs`: kotlin.Long
+    , 
+    /**
+     * The SHA-256 (lower-case hex) of the bytes this phone's own upload sealed, and only when the bucket vouched for them;
+     * `None` for a file found already there, a duplicate and a row a restore wrote.
+     */
+    var `sha256`: kotlin.String?
+    , 
+    /**
+     * The bucket's own tag of the object that upload stored, as the bucket wrote it; kept and dropped with `sha256`.
+     */
+    var `copyTag`: kotlin.String?
     
 ){
     
@@ -13745,6 +14256,8 @@ public object FfiConverterTypeBackupRecord: FfiConverterRustBuffer<BackupRecord>
             FfiConverterLong.read(buf),
             FfiConverterString.read(buf),
             FfiConverterLong.read(buf),
+            FfiConverterOptionalString.read(buf),
+            FfiConverterOptionalString.read(buf),
         )
     }
 
@@ -13753,7 +14266,9 @@ public object FfiConverterTypeBackupRecord: FfiConverterRustBuffer<BackupRecord>
             FfiConverterLong.allocationSize(value.`sizeBytes`) +
             FfiConverterLong.allocationSize(value.`modifiedMs`) +
             FfiConverterString.allocationSize(value.`destPath`) +
-            FfiConverterLong.allocationSize(value.`atMs`)
+            FfiConverterLong.allocationSize(value.`atMs`) +
+            FfiConverterOptionalString.allocationSize(value.`sha256`) +
+            FfiConverterOptionalString.allocationSize(value.`copyTag`)
     )
 
     override fun write(value: BackupRecord, buf: ByteBuffer) {
@@ -13762,6 +14277,70 @@ public object FfiConverterTypeBackupRecord: FfiConverterRustBuffer<BackupRecord>
             FfiConverterLong.write(value.`modifiedMs`, buf)
             FfiConverterString.write(value.`destPath`, buf)
             FfiConverterLong.write(value.`atMs`, buf)
+            FfiConverterOptionalString.write(value.`sha256`, buf)
+            FfiConverterOptionalString.write(value.`copyTag`, buf)
+    }
+}
+
+
+
+/**
+ * A file whose copy was deleted from the backup on purpose (Kotlin `domain.BackupRemoved`): what it was on this phone,
+ * the object that held it, the time of the tombstone that deleted it, and the owner's "Back up again".
+ */
+data class BackupRemoved (
+    var `key`: kotlin.String
+    , 
+    var `sizeBytes`: kotlin.Long
+    , 
+    var `modifiedMs`: kotlin.Long
+    , 
+    var `destPath`: kotlin.String
+    , 
+    var `atMs`: kotlin.Long
+    , 
+    var `again`: kotlin.Boolean
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeBackupRemoved: FfiConverterRustBuffer<BackupRemoved> {
+    override fun read(buf: ByteBuffer): BackupRemoved {
+        return BackupRemoved(
+            FfiConverterString.read(buf),
+            FfiConverterLong.read(buf),
+            FfiConverterLong.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterLong.read(buf),
+            FfiConverterBoolean.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: BackupRemoved) = (
+            FfiConverterString.allocationSize(value.`key`) +
+            FfiConverterLong.allocationSize(value.`sizeBytes`) +
+            FfiConverterLong.allocationSize(value.`modifiedMs`) +
+            FfiConverterString.allocationSize(value.`destPath`) +
+            FfiConverterLong.allocationSize(value.`atMs`) +
+            FfiConverterBoolean.allocationSize(value.`again`)
+    )
+
+    override fun write(value: BackupRemoved, buf: ByteBuffer) {
+            FfiConverterString.write(value.`key`, buf)
+            FfiConverterLong.write(value.`sizeBytes`, buf)
+            FfiConverterLong.write(value.`modifiedMs`, buf)
+            FfiConverterString.write(value.`destPath`, buf)
+            FfiConverterLong.write(value.`atMs`, buf)
+            FfiConverterBoolean.write(value.`again`, buf)
     }
 }
 
@@ -13810,6 +14389,11 @@ data class BackupResult (
     var `duplicates`: kotlin.Int
     , 
     var `duplicateBytes`: kotlin.Long
+    , 
+    /**
+     * Files left out because their copy was deleted from the backup on purpose.
+     */
+    var `removed`: kotlin.Int
     
 ){
     
@@ -13837,6 +14421,7 @@ public object FfiConverterTypeBackupResult: FfiConverterRustBuffer<BackupResult>
             FfiConverterInt.read(buf),
             FfiConverterInt.read(buf),
             FfiConverterLong.read(buf),
+            FfiConverterInt.read(buf),
         )
     }
 
@@ -13851,7 +14436,8 @@ public object FfiConverterTypeBackupResult: FfiConverterRustBuffer<BackupResult>
             FfiConverterInt.allocationSize(value.`lost`) +
             FfiConverterInt.allocationSize(value.`damaged`) +
             FfiConverterInt.allocationSize(value.`duplicates`) +
-            FfiConverterLong.allocationSize(value.`duplicateBytes`)
+            FfiConverterLong.allocationSize(value.`duplicateBytes`) +
+            FfiConverterInt.allocationSize(value.`removed`)
     )
 
     override fun write(value: BackupResult, buf: ByteBuffer) {
@@ -13866,6 +14452,7 @@ public object FfiConverterTypeBackupResult: FfiConverterRustBuffer<BackupResult>
             FfiConverterInt.write(value.`damaged`, buf)
             FfiConverterInt.write(value.`duplicates`, buf)
             FfiConverterLong.write(value.`duplicateBytes`, buf)
+            FfiConverterInt.write(value.`removed`, buf)
     }
 }
 
@@ -18096,6 +18683,34 @@ public object FfiConverterSequenceTypeBackupRecord: FfiConverterRustBuffer<List<
         buf.putInt(value.size)
         value.iterator().forEach {
             FfiConverterTypeBackupRecord.write(it, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterSequenceTypeBackupRemoved: FfiConverterRustBuffer<List<BackupRemoved>> {
+    override fun read(buf: ByteBuffer): List<BackupRemoved> {
+        val len = buf.getInt()
+        return List<BackupRemoved>(len) {
+            FfiConverterTypeBackupRemoved.read(buf)
+        }
+    }
+
+    override fun allocationSize(value: List<BackupRemoved>): ULong {
+        val sizeForLength = 4UL
+        val sizeForItems = value.map { FfiConverterTypeBackupRemoved.allocationSize(it) }.sum()
+        return sizeForLength + sizeForItems
+    }
+
+    override fun write(value: List<BackupRemoved>, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        value.iterator().forEach {
+            FfiConverterTypeBackupRemoved.write(it, buf)
         }
     }
 }

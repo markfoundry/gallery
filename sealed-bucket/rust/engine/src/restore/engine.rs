@@ -639,7 +639,7 @@ impl Pass<'_> {
     /// Design 3.6: the new file maps to the object already in the bucket.
     fn record(&mut self, index: usize, row: &PublishedRow) -> Go {
         let id = self.data.items[index].id.clone();
-        self.write(BackupRecord { key: row.key.clone(), size_bytes: row.size_bytes, modified_ms: row.modified_ms, dest_path: format!("{OBJECT_PREFIX}{id}"), at_ms: (self.e.now)() })?;
+        self.write(BackupRecord { key: row.key.clone(), size_bytes: row.size_bytes, modified_ms: row.modified_ms, dest_path: format!("{OBJECT_PREFIX}{id}"), at_ms: (self.e.now)(), sha256: None, copy_tag: None })?;
         self.set(index, |i| {
             i.step = Step::Restored;
             i.done = i.size;
@@ -649,7 +649,7 @@ impl Pass<'_> {
     fn here(&mut self, index: usize, entry: &CloudEntry, new_row: Option<BackupSource>) -> Go {
         // A file that is the object's bytes and has no ledger row gets one, so its own backup does not add a new id.
         if let Some(s) = new_row {
-            self.write(BackupRecord { key: s.key, size_bytes: s.size_bytes, modified_ms: s.modified_ms, dest_path: format!("{OBJECT_PREFIX}{}", entry.id), at_ms: (self.e.now)() })?;
+            self.write(BackupRecord { key: s.key, size_bytes: s.size_bytes, modified_ms: s.modified_ms, dest_path: format!("{OBJECT_PREFIX}{}", entry.id), at_ms: (self.e.now)(), sha256: None, copy_tag: None })?;
         }
         self.set(index, |i| {
             i.step = Step::Here;

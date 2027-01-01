@@ -131,6 +131,15 @@ As landed (feat/rust-s3):
   org.json text (other key order, `/` unescaped), so blocks are compared as entries, not bytes. `GCB_S3_DUMP=<dir>` dumps the
   Rust-written bucket of that test for a Kotlin read.
 
+- Stage 1 port shapes (docs/RUST_WIRING.md section 11, rows 7, 8, 14, 15; 1 Jan): the ledger row of an own upload keeps the
+  SHA-256 of what was sealed and the bucket's tag (`target::StoredCopy`, `KeyedTarget::stored_as`; kept only when the HEAD's
+  `ETag` is the MD5 form of the sealed bytes, single or in parts); `ports::BackupRemoved` and the `Ledger`'s `removed`,
+  `mark_removed`, `record_removed`, `unremove` (no defaults, as Kotlin); `plan::plan(..., removed)`, `plan::LedgerFacts`,
+  `BackupResult::removed` (never in the saved finish, as Kotlin's codec); `Progress::bytes_skipped`; the host's upload controls
+  (`Control::uploads_allowed`, `urgent_pause`, `big_uploads_allowed`, `list_read`, `RunNotes::uploads_limit`,
+  `UploadSlots::take_within`). `MemBucket` gained `Quirks::multipart_etags_of_parts` (Kotlin `FakeS3Server.multipartEtagsOfParts`)
+  and answers a read with the tag its writes answer.
+
 Not ported (S3):
 
 - The drive half: `FileBackupTarget`'s path through `BackupEngine` (folders, names, temp files, times, read-back compare),

@@ -360,6 +360,10 @@ pub trait ThumbnailMaker: Send + Sync {
 
 // ------------------------------------------------------------------------------------------------------------ the ledger
 
+/// One file the ledger knows is at the destination (Kotlin `domain.BackupRecord`). `sha256` and `copy_tag` only for a copy this
+/// phone's own upload made and the destination vouched for (`backup::target::StoredCopy`): the SHA-256 (lower-case hex) of the
+/// bytes that upload sealed, and the destination's tag of the object it stored. `None` for a file found already there, a
+/// duplicate and a row a restore wrote: such a row says nothing of the copy's bytes.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BackupRecord {
     pub key: String,
@@ -367,6 +371,22 @@ pub struct BackupRecord {
     pub modified_ms: i64,
     pub dest_path: String,
     pub at_ms: i64,
+    pub sha256: Option<String>,
+    pub copy_tag: Option<String>,
+}
+
+/// A file whose copy was deleted from the backup on purpose (Kotlin `domain.BackupRemoved`, spec/CLOUD_DELETE.md section 5.4):
+/// what it was on this phone, the object that held it and the time of the tombstone that deleted it. Kept apart from
+/// `BackupRecord`, so nothing that reads the copied files takes it for a backed-up one; `again` is the owner's "Back up again",
+/// which lets that one file past.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BackupRemoved {
+    pub key: String,
+    pub size_bytes: u64,
+    pub modified_ms: i64,
+    pub dest_path: String,
+    pub at_ms: i64,
+    pub again: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -402,6 +422,18 @@ pub trait Ledger: Send + Sync {
     fn has_room(&self) -> bool;
     fn clear(&self, target: String);
     fn forget(&self, target: String, key: String);
+    /// The files whose copy was deleted from the backup on purpose (Kotlin `removed`). Never among `records`. This and the
+    /// three below have no default on purpose: a ledger that passed them by would let a deleted file count as backed up, or be
+    /// uploaded again. A read that cannot be made must end the call, never read empty (as `records`).
+    fn removed(&self, target: String) -> Vec<BackupRemoved>;
+    /// Every row of `records` whose place is `dest` becomes a `removed` row with the tombstone's time `at_ms`, in one step
+    /// (all or none). How many moved. `PortError::Full` is Kotlin's `LedgerFull`.
+    fn mark_removed(&self, target: String, dest: String, at_ms: i64) -> Result<u32, PortError>;
+    /// A file with no row of its own whose object was deleted from the backup: kept as removed, so no run uploads it.
+    fn record_removed(&self, target: String, removed: BackupRemoved) -> Result<(), PortError>;
+    /// The `removed` rows whose place is `dest` are copied files again, in one step; a key that has a copied row by now
+    /// keeps that row. How many rows left `removed`.
+    fn unremove(&self, target: String, dest: String) -> Result<u32, PortError>;
 }
 
 // ------------------------------------------------------------------------------------------------- the phone (restore)

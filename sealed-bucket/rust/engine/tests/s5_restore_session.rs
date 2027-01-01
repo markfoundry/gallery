@@ -105,7 +105,7 @@ impl World {
     fn restore(&self, name: &str, n: u32, object_id: &str) -> PhoneRow {
         let row = self.phone.add(Add { modified_ms: 1_800_000_000_000 + i64::from(n) * 1000, ..Add::new(name, &plain(100, n)) });
         let s = self.source_of(row.media_id);
-        self.records.lock().unwrap().insert(s.key.clone(), BackupRecord { key: s.key.clone(), size_bytes: s.size_bytes, modified_ms: s.modified_ms, dest_path: format!("o/{object_id}"), at_ms: 1 });
+        self.records.lock().unwrap().insert(s.key.clone(), BackupRecord { key: s.key.clone(), size_bytes: s.size_bytes, modified_ms: s.modified_ms, dest_path: format!("o/{object_id}"), at_ms: 1, sha256: None, copy_tag: None });
         row
     }
 }
@@ -295,7 +295,7 @@ fn the_tiers_are_local_matchs_cheap_ones_on_random_libraries_and_ledgers() {
         let mut ids = HashSet::new();
         for s in p.with(|s| s.sources()) {
             ids.insert(id_of(&s));
-            let row = |size: u64, to: String| BackupRecord { key: s.key.clone(), size_bytes: size, modified_ms: s.modified_ms, dest_path: format!("o/{to}"), at_ms: 1 };
+            let row = |size: u64, to: String| BackupRecord { key: s.key.clone(), size_bytes: size, modified_ms: s.modified_ms, dest_path: format!("o/{to}"), at_ms: 1, sha256: None, copy_tag: None };
             match rnd(4) {
                 // A row as the file is now, of its own object or of another one (a restored file).
                 0 => records.insert(s.key.clone(), row(s.size_bytes, id_of(&s))),

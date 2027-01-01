@@ -155,6 +155,14 @@ object EngineHarnessKit {
                 override fun pausedFor(): PauseKind? = null
 
                 override fun progress(progress: BackupProgress) = Unit
+
+                override fun uploadsAllowed() = 4
+
+                override fun urgentPause(): PauseKind? = null
+
+                override fun bigUploadsAllowed() = 4
+
+                override fun listRead(bytes: Long) = Unit
             }),
             notes = EngineHost.notes(object : RunNotesPort {
                 override fun planned(files: Int, bytes: Long, uploads: Int) = Unit
@@ -162,6 +170,8 @@ object EngineHarnessKit {
                 override fun heartbeat(done: Int, total: Int, bytesDone: Long, inFlight: Int) = Unit
 
                 override fun paused(kind: PauseKind?, held: Boolean) = Unit
+
+                override fun uploadsLimit(allowed: Int, usual: Int) = Unit
 
                 override fun fileEnded(mediaId: Long, sizeBytes: Long, seconds: Long, outcome: String) = Unit
             }),

@@ -111,12 +111,17 @@ pub struct Quirks {
     pub content_range_totals: BTreeMap<String, String>,
     /// A listing of an upload's parts ignores `part-number-marker` and starts at the first part.
     pub list_parts_from_start: bool,
+    /// A completed multipart upload is tagged as S3 tags one (the MD5 of the parts' MD5s and their count), and a read answers
+    /// that tag (Kotlin `FakeS3Server.multipartEtagsOfParts`). Off: the tag a read answers is the MD5 of the whole.
+    pub multipart_etags_of_parts: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Object {
     bytes: Vec<u8>,
     meta: Vec<(String, String)>,
+    /// The tag a multipart upload was completed with when it is not the MD5 of `bytes`; `None`: the bucket's own of them.
+    etag: Option<String>,
 }
 
 #[derive(Debug, Default)]
@@ -266,7 +271,7 @@ impl MemBucket {
     /// Stores `bytes` at `key` without a request (a bucket a test or another app filled).
     pub fn put(&self, key: &str, bytes: &[u8]) {
         let versioned = self.shared.versioned;
-        store(&mut self.state().objects, versioned, key, Object { bytes: bytes.to_vec(), meta: Vec::new() });
+        store(&mut self.state().objects, versioned, key, Object { bytes: bytes.to_vec(), meta: Vec::new(), etag: None });
     }
 
     pub fn remove(&self, key: &str) {
@@ -538,7 +543,7 @@ impl MemBucket {
             (Method::Put, None) => {
                 let stored = stored_body(&mut state.quirks, body);
                 let tag = answered_etag(&mut state.quirks, &stored);
-                store(&mut state.objects, self.shared.versioned, key, Object { bytes: stored, meta });
+                store(&mut state.objects, self.shared.versioned, key, Object { bytes: stored, meta, etag: None });
                 write_reply(&state.quirks, tag)
             }
             (Method::Get | Method::Head, None) => read(state, call, key),
@@ -596,7 +601,8 @@ fn read(state: &State, call: &Call, key: &str) -> Response {
         return if head { Response { status: 404, ..Response::default() } } else { error(404, Some("NoSuchKey"), Vec::new()) };
     };
     let len = o.bytes.len();
-    let mut headers = vec![("ETag".to_owned(), md5::etag(&o.bytes)), ("Accept-Ranges".to_owned(), "bytes".to_owned())];
+    let tag = o.etag.clone().unwrap_or_else(|| honest_etag(&state.quirks, &o.bytes));
+    let mut headers = vec![("ETag".to_owned(), tag), ("Accept-Ranges".to_owned(), "bytes".to_owned())];
     headers.extend(o.meta.iter().cloned());
     let range = if state.quirks.ignores_range { None } else { call.header("range").map(str::to_owned) };
     let Some(range) = range else {
@@ -688,6 +694,7 @@ fn complete(state: &mut State, versioned: bool, key: &str, id: &str, body: &[u8]
         return error(400, Some("InvalidPartOrder"), Vec::new());
     }
     let mut out = Vec::new();
+    let mut part_md5s = Vec::new();
     for (i, (n, tag)) in listed.iter().enumerate() {
         let Some((bytes, answered)) = u.parts.get(n) else { return error(400, Some("InvalidPart"), Vec::new()) };
         if tag != answered {
@@ -697,6 +704,7 @@ fn complete(state: &mut State, versioned: bool, key: &str, id: &str, body: &[u8]
             return error(400, Some("EntityTooSmall"), Vec::new());
         }
         out.extend_from_slice(bytes);
+        part_md5s.extend_from_slice(&md5::md5(bytes));
     }
     if listed.len() < 2 {
         // Backblaze: a multipart upload has at least two parts.
@@ -704,8 +712,9 @@ fn complete(state: &mut State, versioned: bool, key: &str, id: &str, body: &[u8]
     }
     let meta = u.meta.clone();
     state.uploads.remove(id);
-    let tag = format!("\"{}-{}\"", gcb_core::to_hex(&md5::md5(&out)), listed.len());
-    store(&mut state.objects, versioned, key, Object { bytes: out, meta });
+    let of_parts = state.quirks.multipart_etags_of_parts.then(|| format!("\"{}-{}\"", gcb_core::to_hex(&md5::md5(&part_md5s)), listed.len()));
+    let tag = of_parts.clone().unwrap_or_else(|| format!("\"{}-{}\"", gcb_core::to_hex(&md5::md5(&out)), listed.len()));
+    store(&mut state.objects, versioned, key, Object { bytes: out, meta, etag: of_parts });
     xml(format!("<?xml version=\"1.0\"?><CompleteMultipartUploadResult><Key>{}</Key><ETag>{}</ETag></CompleteMultipartUploadResult>", escape(key), escape(&tag)))
 }
 
