@@ -17,7 +17,8 @@ second time** by a kill, by `pm clear`, or by losing the secrets file or its key
 - **The bucket is outside the phone**, so it outlives `pm clear`: the package's own `FakeS3Server` (the tests' server, which checks the
   Signature Version 4 of every request) kept running on the computer by `tools/drill/DrillBucket.java`, reached from the emulator at
   `10.0.2.2` over plain http (the debug network config allows that one address). It holds everything in memory and counts every request.
-- **One hook in main code**: `CloudSession.harnessDoors`, null unless `app/src/debug` sets it; `CloudSessionWiringTest` pins that nothing in
+- **One hook in main code**: `CloudSession.harnessDoors` (and, since the Rust engine, `harnessTransports`, its network: doors alone are refused, so a
+  drill never reaches the real network), null unless `app/src/debug` sets it; `CloudSessionWiringTest` pins that nothing in
   main does. While the drill's port file is in `no_backup/drill/`, requests for the destination `s3.drill.invalid` go to the fake bucket.
 - **The media**: 30 JPEGs of 1600 x 1200 (893,165 to 901,149 bytes, all different) and one H.264 video of 21,483,555 bytes (three
   parts of a multipart upload at the 8 MiB part size), made with ffmpeg, pushed to `Pictures/Drill/`. 31 files, 48,396,083 bytes. The backup

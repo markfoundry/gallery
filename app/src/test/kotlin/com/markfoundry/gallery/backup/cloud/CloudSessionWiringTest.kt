@@ -5,12 +5,16 @@ import com.markfoundry.sealedbucket.backup.cloud.BucketDoors
 import com.markfoundry.sealedbucket.backup.cloud.CoreKit
 import com.markfoundry.sealedbucket.backup.cloud.Destination
 import com.markfoundry.sealedbucket.net.BucketCredentials
+import com.markfoundry.sealedbucket.net.BucketRequest
+import com.markfoundry.sealedbucket.net.BucketTransport
+import com.markfoundry.sealedbucket.net.JdkTransport
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNotSame
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -52,9 +56,9 @@ class CloudSessionWiringTest {
         assertEquals(1, count(body(session, "phoneRepository"), "repository({ CloudStores.config(app).flow.value }, app.noBackupFilesDir, app.cacheDir, KeystoreDeviceKey(CloudStores.KEY_ALIAS))"))
         assertEquals("the key the secrets are sealed with", 1, count(session, "CloudSecrets(File(context.applicationContext.noBackupFilesDir, SECRETS_FILE), KeystoreDeviceKey(KEY_ALIAS))"))
         val made = body(session, "repository")
-        assertEquals("the consent the doors ask before every request is the one a run is checked against", 1, count(made, "Host(keep, cache, wrap, doors(consent), consent, AppLog, android.os.SystemClock::elapsedRealtime)"))
+        assertEquals("the consent the doors ask before every request is the one a run is checked against", 1, count(made, "Host(keep, cache, wrap, doors(consent), consent, AppLog, android.os.SystemClock::elapsedRealtime, transports)"))
         // `doors` there is the parameter (the debug harness gives its own); the phone's are the app's own, CloudSession.doors.
-        assertEquals("the phone's doors are the app's", 1, count(made, "doors: (BucketConsent) -> BucketDoors = ::doors): Repository {"))
+        assertEquals("the phone's doors are the app's", 1, count(made, "doors: (BucketConsent) -> BucketDoors = ::doors, transports: () -> BucketTransport = ::transports): Repository {"))
         assertEquals("read from the saved choices at each ask", 1, count(made, "BucketConsent { host, bucket -> config().consents(host, bucket) }"))
     }
 
@@ -156,9 +160,31 @@ class CloudSessionWiringTest {
         // Main code declares it and reads it once; only app/src/debug may set it.
         val named = SourceScan.files().filter { "harnessDoors" in SourceScan.code(it.second) }.map { it.first }
         assertEquals(listOf("backup/cloud/CloudStores.kt"), named)
-        assertEquals("declared, and read once in doors", 2, count(session, "harnessDoors"))
+        assertEquals("declared, read once in doors, and asked for by the engine's network", 3, count(session, "harnessDoors"))
         assertEquals(0, count(session, "harnessDoors ="))
         assertEquals(1, count(session, "@Volatile internal var harnessDoors: ((BucketConsent) -> BucketDoors)? = null"))
+    }
+
+    @Test
+    fun theEnginesNetworkIsThePlainTransportAndAHarnessWithoutOneOfItsOwnReachesNone() {
+        assertTrue(CloudSession.transports() is JdkTransport)
+        assertNotSame("one for each client", CloudSession.transports(), CloudSession.transports())
+        try {
+            CloudSession.harnessDoors = { _ -> BucketDoors { _, _ -> null } }
+            assertThrows("a harness that gave doors only never sends to the real network", IllegalStateException::class.java) { CloudSession.transports() }
+            val own = object : BucketTransport {
+                override fun send(request: BucketRequest) = throw AssertionError("not asked")
+            }
+            CloudSession.harnessTransports = { own }
+            assertSame(own, CloudSession.transports())
+        } finally {
+            CloudSession.harnessDoors = null
+            CloudSession.harnessTransports = null
+        }
+        val named = SourceScan.files().filter { "harnessTransports" in SourceScan.code(it.second) }.map { it.first }
+        assertEquals(listOf("backup/cloud/CloudStores.kt"), named)
+        assertEquals("declared, and read once", 2, count(session, "harnessTransports"))
+        assertEquals(0, count(session, "harnessTransports ="))
     }
 
     @Test
