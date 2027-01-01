@@ -391,10 +391,11 @@ impl BucketBackupTarget {
         Ok(())
     }
 
-    /// The marker is informational: written again and read back; a read-back that differs is logged and no more. A 2 goes
-    /// without its raise time (`r` is the bucket's own clock, which this client does not keep yet: "just raised").
+    /// The marker is informational: written again and read back; a read-back that differs is logged and no more. A 2
+    /// carries when it was raised (`r`), by the bucket's own clock (every call so far gave it), never the phone's; none when
+    /// the bucket gave no time ("just raised": the purge waits, which is safe).
     fn write_marker(&self, version: i32) -> Result<(), Fail> {
-        let text = repo::repo_json_of(&self.code, version, None).ok_or(Fail::File)?;
+        let text = repo::repo_json_of(&self.code, version, self.client.bucket_clock.now_ms()).ok_or(Fail::File)?;
         self.guard(self.client.put("repo.json", text, &[]))?;
         self.state.saw_format(version).map_err(|_| Fail::File)?;
         match self.client.marker() {
