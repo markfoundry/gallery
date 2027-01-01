@@ -830,7 +830,7 @@ impl RepoParts {
         // The id a backup gives a library file under this session's key; none once the session is over.
         let id_of: IdOf = Arc::new(move |s: &BackupSource| weak.upgrade().map(|r| ChunkBucket::new(r).id_of(s)).unwrap_or_default());
         let clock = self.repo.host.clock.clone();
-        let made = SessionPhone::new(self.host.phone.clone(), records, id_of, Arc::new(move || clock.now_ms()), on_low_thread(), self.repo.host.log.clone());
+        let made = SessionPhone::new(self.host.phone.clone(), records, id_of, Arc::new(move || clock.elapsed_ms()), on_low_thread(), self.repo.host.log.clone());
         phones.push((Arc::downgrade(reader), made.clone()));
         made
     }
