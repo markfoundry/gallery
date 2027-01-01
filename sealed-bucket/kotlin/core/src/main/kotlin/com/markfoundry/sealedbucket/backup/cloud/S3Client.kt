@@ -317,7 +317,8 @@ class S3Client(
                 S3Object(unescape(k).removePrefix(prefix), tag(m.groupValues[1], "Size")?.toLongOrNull() ?: 0L, instantMs(tag(m.groupValues[1], "LastModified")))
             }.toList()
             val truncated = tag(xml, "IsTruncated") == "true"
-            val next = if (truncated) tag(xml, "NextContinuationToken")?.let(::unescape) else null
+            // An empty token is no token: sent back, it would ask for the first page again.
+            val next = if (truncated) tag(xml, "NextContinuationToken")?.let(::unescape)?.takeIf { it.isNotEmpty() } else null
             return Page(objects, next, unfinished = truncated && next == null)
         }
     }
@@ -326,12 +327,16 @@ class S3Client(
     fun listAll(name: String): List<S3Object> {
         val out = ArrayList<S3Object>()
         var token: String? = null
+        val tokens = HashSet<String>()
+        var pages = 0
         do {
             val page = list(name, 1000, token)
             // More names follow and there is nothing to ask for them with: a short list is never handed out as the whole one.
             if (page.unfinished) throw IOException("the listing ended before its end")
             out += page.objects
             token = page.next
+            // A token given before, or pages without end: the listing goes round and has no end to read to.
+            if (token != null && (!tokens.add(token) || ++pages >= MAX_LIST_PAGES)) throw IOException("the listing does not end")
         } while (token != null)
         return out
     }
@@ -668,6 +673,9 @@ class S3Client(
         private const val SLICE_BYTES = 64 * 1024
         private const val MAX_XML = 8 * 1024 * 1024
         private const val MAX_VERSION_PAGES = 100_000
+
+        /** The pages one whole listing is read for: ten million names at 1,000 a page, past anything a bucket of ours holds. */
+        const val MAX_LIST_PAGES = 10_000
         private const val MAX_OBJECT = 64 * 1024 * 1024
 
         /** Disputed writes remembered at once: more than the uploads that run at once. */

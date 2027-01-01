@@ -118,10 +118,7 @@ data class LibraryHealth(
     val objects: ObjectsCheck = ObjectsCheck.NOT_CHECKED,
     /** Files in the bucket that no part of the list names, shown here from their own records (the next backup writes them into the list). */
     val unlisted: Int = 0,
-    /**
-     * Files in the bucket that no part of the list names and that are **not** shown: their records could not be read in this visit. Also the objects of
-     * ids the list says were deleted, while a part of the list could not be read (that part may hold the entry that put the file back).
-     */
+    /** Files in the bucket that no part of the list names and that are **not** shown: their records could not be read in this visit. */
     val hidden: Int = 0,
     /** Whether another look could show some of [hidden] (a read failed, or records were kept for the next). False: only the backup's own check adds them. */
     val moreToRead: Boolean = false,
