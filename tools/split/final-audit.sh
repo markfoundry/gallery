@@ -238,7 +238,7 @@ else
 fi
 
 # 7. No conflict marker in a tracked file, the package's included (git grep: 1 is no match, 2 or more an error).
-git grep --recurse-submodules -n -E '^(<<<<<<<|>>>>>>>)( |$)' -- ':!*.png' ':!*.jpg' > "$logs/markers.log" 2>&1
+git -c submodule.sealed-bucket.active=true grep --recurse-submodules -n -E '^(<<<<<<<|>>>>>>>)( |$)' -- ':!*.png' ':!*.jpg' > "$logs/markers.log" 2>&1
 rc=$?
 case $rc in
   1) record "conflict markers" PASS "none" ;;
@@ -258,7 +258,7 @@ if [ $sub -eq 1 ]; then
   if [ $rc -eq 0 ]; then rc=$rc2; fi
   { cat "$logs/deleted-app.log"; sed "s#^#$pkg/#" "$logs/deleted-pkg.log"; } > "$logs/deleted-all.log"
 fi
-grep -E '(/src/test/|/src/testFixtures/|/src/androidTest/|(^|/)test/|/Tests/|(^|/)test_[^/]*\.py$|\.test\.mjs$)' "$logs/deleted-all.log" > "$logs/deleted-tests-all.log"
+grep -E '(/src/test/|/src/testFixtures/|/src/androidTest/|(^|/)tests?/|/Tests/|(^|/)test_[^/]*\.py$|\.test\.mjs$)' "$logs/deleted-all.log" > "$logs/deleted-tests-all.log"
 # A deletion made on purpose is named by its exact path, with the reason, in tools/split/audit-deleted-ok.txt; any other fails.
 awk '!/^#/ && NF { print $1 }' tools/split/audit-deleted-ok.txt > "$logs/deleted-ok.lst" 2>/dev/null
 if [ -s "$logs/deleted-ok.lst" ]; then
@@ -329,7 +329,7 @@ elif [ -s "$logs/gitleaks.json" ]; then
   python3 -I - "$logs/gitleaks.json" "$root" > "$logs/gitleaks-files.log" 2>&1 <<'EOF'
 import json, os, subprocess, sys
 found, root = json.load(open(sys.argv[1], encoding="utf-8")), sys.argv[2]
-tracked = set(subprocess.run(["git", "ls-files", "--recurse-submodules", "-z"], capture_output=True, text=True, check=True).stdout.split("\0"))
+tracked = set(subprocess.run(["git", "-c", "submodule.sealed-bucket.active=true", "ls-files", "--recurse-submodules", "-z"], capture_output=True, text=True, check=True).stdout.split("\0"))
 files = sorted({os.path.relpath(os.path.join(root, f["File"]) if not os.path.isabs(f["File"]) else f["File"], root) for f in found})
 mine = [f for f in files if f in tracked]
 print("\n".join(("tracked: " if f in tracked else "untracked: ") + f for f in files))

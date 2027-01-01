@@ -34,7 +34,7 @@ one pins one commit of it. `.gitmodules` names it by the relative URL `../sealed
 - **Clone:** `git clone --recurse-submodules <url>`. In an existing checkout: `git submodule update --init`. Without the
   submodule Gradle stops at `includeBuild("sealed-bucket/kotlin")`.
 - **After a pull or a merge that moved the pointer:** `git submodule update` (`git status` shows `sealed-bucket` as modified
-  until then). `git config submodule.recurse true` makes pull and checkout do it.
+  until then).
 - **A core change is two commits.** First commit the package files inside `sealed-bucket/`, on a branch of that repository, and
   get it into the package's `main`. Then, here, `git add sealed-bucket` and commit: that commit only moves the pointer. Never
   point at a commit that is not in the package's `main`.
