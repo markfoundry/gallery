@@ -163,7 +163,7 @@ class StoredDataTest {
 
         /** `Owner.NAME`: the first constant of that name after the declaration of Owner, in whichever file declares it. */
         fun literal(owner: String, name: String): String? = sources.firstNotNullOfOrNull { text ->
-            Regex("""\b(?:class|object) $owner\b""").find(text)?.let { at -> Regex("""const val $name\s*=\s*"([^"$]+)"""").find(text, at.range.first)?.groupValues?.get(1) }
+            Regex("""\b(?:class|object|interface) $owner\b""").find(text)?.let { at -> Regex("""const val $name\s*=\s*"([^"$]+)"""").find(text, at.range.first)?.groupValues?.get(1) }
         }
         fun resolve(expr: String): String? = when {
             expr.startsWith("\"") -> expr.trim('"').takeIf { '$' !in it }
