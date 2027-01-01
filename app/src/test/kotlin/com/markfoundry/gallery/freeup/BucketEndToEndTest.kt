@@ -21,6 +21,7 @@ import com.markfoundry.sealedbucket.backup.cloud.library.Link
 import com.markfoundry.sealedbucket.backup.cloud.library.OriginalKit
 import com.markfoundry.sealedbucket.net.BucketConsent
 import com.markfoundry.sealedbucket.net.BucketGateway
+import com.markfoundry.sealedbucket.net.EngineLoopback
 import com.markfoundry.sealedbucket.net.FakeS3Server
 import com.markfoundry.sealedbucket.net.FakeS3Server.Stored
 import com.markfoundry.sealedbucket.net.LoopbackNet
@@ -50,7 +51,7 @@ class BucketEndToEndTest {
     private val keep by lazy { tmp.newFolder("keep") }
     private val wrap = FakeDeviceWrap()
     private val consent = BucketConsent { _, _ -> true }
-    private val place by lazy { Destination("127.0.0.1", rig.server.bucket, rig.prefix, rig.server.region) }
+    private val place by lazy { Destination("s3.freeup.example", rig.server.bucket, rig.prefix, rig.server.region) }
     private val doors = BucketDoors { to, access -> BucketGateway(LoopbackNet.bucketPolicy(to.host, to.bucket, rig.server.port), LoopbackNet.transport(), consent, access, to.region) }
     @Volatile private var link = Link.UNMETERED
 
@@ -65,7 +66,7 @@ class BucketEndToEndTest {
     private val repo by lazy {
         val access = rig.server.credentials
         CloudSecrets(File(keep, "cloud-secrets.bin"), wrap).save(access.keyId, access.secret, rig.code, rig.master, place.targetId)
-        Repository(Host(keep, tmp.newFolder(), wrap, doors, consent)) { place }
+        Repository(Host(keep, tmp.newFolder(), wrap, doors, consent, transports = { EngineLoopback(rig.server.port) })) { place }
     }
     private val dest by lazy {
         val config = BackupConfig().withCloud(place.targetId, "Holiday bucket")
