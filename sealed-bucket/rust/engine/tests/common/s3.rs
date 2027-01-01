@@ -284,7 +284,7 @@ impl Cloud {
     }
 
     pub fn journal_count(&self) -> usize {
-        self.index().pending_count()
+        self.index().pending_count().unwrap()
     }
 
     pub fn phone_id(s: &BackupSource) -> i64 {
@@ -389,6 +389,15 @@ impl KeyedTarget for Watched<'_> {
     }
     fn deletions(&self, asked: &std::collections::HashSet<String>) -> Result<Option<gcb_engine::backup::target::Deletions>, Fail> {
         self.inner.deletions(asked)
+    }
+    fn back_up_again(&self, places: &std::collections::HashSet<String>) {
+        self.inner.back_up_again(places)
+    }
+    fn deleted_meanwhile(&self) -> std::collections::HashMap<String, i64> {
+        self.inner.deleted_meanwhile()
+    }
+    fn listed(&self) -> bool {
+        self.inner.listed()
     }
     fn lost_count(&self) -> u32 {
         self.inner.lost_count()

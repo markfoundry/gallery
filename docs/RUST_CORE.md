@@ -146,8 +146,19 @@ As landed (feat/rust-s3):
 - Format 2, read side (rows 3 and the read half of 5): `journal::read_index` reads every segment through `index_view`
   (Kotlin `IndexView`): an id a tombstone decides is in `IndexRead::deleted`, not in `entries`. The weekly check never adopts
   the object of a deleted id and never counts it lost. Before the first upload a run asks `KeyedTarget::deletions` and leaves
-  out every file whose own object was deleted; a list that cannot be fetched ends the run. Not ported yet: the ledger's
-  removed rows, "Back up again", tombstones in the journal, the marker's raise, any format 2 write.
+  out every file whose own object was deleted; a list that cannot be fetched ends the run.
+- Format 2, the run (RUST_WIRING.md section 11 rows 4, 5, 6): the journal holds entries and tombstones
+  (`journal::tombstone_of_line`, `graves`, `reopen`); a backup's `flush` stores entries only and every rewrite keeps the
+  tombstones; a journal that cannot be read fails every question and is never an empty one. Before the first upload
+  `BackupEngine::settle_deletions` sets the ledger beside the list (`mark_removed` for every row that names a deleted place,
+  `unremove` for an item put back, `record_removed` for a file with no row, `back_up_again` for a row marked so), tells the
+  host the bytes read (`Control::list_read`) and plans again. Before each segment a run stores, `CloudIndex::flush_live`
+  reads the segments listed since and drops the entries of ids deleted meanwhile; the ledger is told after `finish_run`
+  (`KeyedTarget::deleted_meanwhile`). A good marker of 1 over a line of format 2 is raised once a run
+  (`BucketBackupTarget::raise_over_lines`). The entry of a copy sent again ("Back up again", or an id with a tombstone) is
+  dated later than the tombstone by the bucket's own clock, gets a thumbnail (an empty one when the file gives none) and is
+  stored at once; with no time from the bucket it is not written. `KeyedTarget::listed` is Kotlin's. Not ported: the removal writer (`bury`,
+  `flushRemoval`), the purge, and the read of the deletions through the library's saved list (the index is read whole).
 
 Not ported (S3):
 

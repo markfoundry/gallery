@@ -618,7 +618,7 @@ fn a_cut_at_any_point_leaves_no_entry_without_its_object_and_the_next_run_finish
         // Every entry it left, in the journal or in a segment, names an object of its file that opens to the file.
         let by_id: std::collections::HashMap<String, &BackupSource> = sources.iter().map(|s| (c.id_of(s), s)).collect();
         let segments: Vec<String> = segment_entries_raw(&c);
-        let journal: Vec<String> = c.index().pending().into_iter().map(|e| e.id).collect();
+        let journal: Vec<String> = c.index().pending().unwrap().into_iter().map(|e| e.id).collect();
         for id in segments.iter().chain(journal.iter()) {
             let s = by_id[id];
             assert_eq!(c.open_original(id), c.phone.content(Cloud::phone_id(s)), "round {round}: {}", s.name);

@@ -31,7 +31,7 @@ fn entries_are_sealed_in_the_journal_and_come_back_after_a_restart() {
     }
     assert!(!String::from_utf8_lossy(&rig.journal()).contains("IMG_"));
     let again = rig.index();
-    assert_eq!(again.pending_count(), 3);
+    assert_eq!(again.pending_count().unwrap(), 3);
     again.flush().unwrap();
     assert!(rig.journal().is_empty());
     assert_eq!(rig.index_entries().len(), 3);
@@ -46,7 +46,7 @@ fn a_record_cut_short_by_a_kill_is_ignored_and_the_rest_are_kept() {
     }
     let all = rig.journal();
     rig.set_journal(all[..all.len() - 10].to_vec());
-    assert_eq!(rig.index().pending_count(), 2);
+    assert_eq!(rig.index().pending_count().unwrap(), 2);
 }
 
 #[test]
@@ -62,7 +62,7 @@ fn records_written_after_a_cut_one_are_read_and_only_the_cut_one_is_lost() {
     next.add(rig.entry(4, 4)).unwrap();
     next.add(rig.entry(5, 5)).unwrap();
     let again = rig.index();
-    assert_eq!(again.pending_count(), 4, "1, 2, 4 and 5");
+    assert_eq!(again.pending_count().unwrap(), 4, "1, 2, 4 and 5");
     again.flush().unwrap();
     let want: HashSet<String> = [1, 2, 4, 5].iter().map(|n| rig.entry(*n, 0).id).collect();
     assert_eq!(ids(&rig.index_entries()), want);
@@ -80,7 +80,7 @@ fn bytes_that_are_no_record_are_skipped_whatever_length_they_claim() {
     let mut junk = vec![0x7f, 0xff, 0xff, 0xff];
     junk.extend([9u8; 37]);
     rig.set_journal([&bytes[..first], &junk, &bytes[first..]].concat());
-    assert_eq!(rig.index().pending_count(), 3, "all three");
+    assert_eq!(rig.index().pending_count().unwrap(), 3, "all three");
 }
 
 #[test]
@@ -95,7 +95,7 @@ fn a_changed_journal_byte_leaves_that_record_out_and_the_ones_after_it_are_still
     bytes[second + 20] ^= 1;
     rig.set_journal(bytes);
     let again = rig.index();
-    assert_eq!(again.pending_count(), 2, "the first and the third");
+    assert_eq!(again.pending_count().unwrap(), 2, "the first and the third");
     again.flush().unwrap();
     assert_eq!(ids(&rig.index_entries()), [1, 3].iter().map(|n| rig.entry(*n, 0).id).collect());
 }
@@ -113,10 +113,10 @@ fn records_written_for_another_place_or_key_are_not_read_and_the_ones_around_the
     rig.index_with(&elsewhere, mem()).add(rig.entry(2, 2)).unwrap();
     rig.index_with(&here, mem()).add(rig.entry(3, 3)).unwrap();
     let mine = rig.index_with(&here, mem());
-    assert_eq!(mine.pending_count(), 2);
+    assert_eq!(mine.pending_count().unwrap(), 2);
     mine.flush().unwrap();
     assert_eq!(ids(&mine.read().unwrap().entries), [1, 3].iter().map(|n| rig.entry(*n, 0).id).collect());
-    assert_eq!(rig.index_with(&other_key, mem()).pending_count(), 0, "the other place's record stays unread");
+    assert_eq!(rig.index_with(&other_key, mem()).pending_count().unwrap(), 0, "the other place's record stays unread");
 }
 
 #[test]
@@ -137,7 +137,7 @@ fn a_segment_holds_at_most_256_entries_and_a_failed_upload_keeps_the_rest_in_the
     let d = down.clone();
     rig.bucket.inject(100, Fault::status(403, "AccessDenied"), move |s| s.method == Method::Put && d.load(std::sync::atomic::Ordering::SeqCst));
     assert!(index.flush().is_err());
-    assert_eq!(rig.index().pending_count(), 10);
+    assert_eq!(rig.index().pending_count().unwrap(), 10);
     // The number is spent only once the segment is stored: the failed one leaves no gap.
     down.store(false, std::sync::atomic::Ordering::SeqCst);
     assert_eq!(index.flush().unwrap(), 1);
@@ -153,14 +153,14 @@ fn the_journal_holds_exactly_what_is_left_when_a_later_segment_fails() {
         index.add(rig.entry(n, i64::from(n))).unwrap();
     }
     index.flush().unwrap();
-    assert_eq!(rig.index().pending_count(), 0, "everything was stored and nothing is kept twice");
+    assert_eq!(rig.index().pending_count().unwrap(), 0, "everything was stored and nothing is kept twice");
     for n in 301..=600 {
         index.add(rig.entry(n, i64::from(n))).unwrap();
     }
     let puts = std::sync::atomic::AtomicUsize::new(0);
     rig.bucket.inject(100, Fault::status(403, "AccessDenied"), move |s| s.method == Method::Put && puts.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1 >= 2);
     assert!(index.flush().is_err(), "the second segment was stored");
-    assert_eq!(rig.index().pending_count(), 44, "the 44 that were not stored are all in the journal, and only they");
+    assert_eq!(rig.index().pending_count().unwrap(), 44, "the 44 that were not stored are all in the journal, and only they");
 }
 
 #[test]
@@ -219,7 +219,7 @@ fn a_rebuilt_entry_of_the_journal_or_of_the_seed_does_not_count_as_indexed() {
     index.flush().unwrap();
     let later = rig.index();
     later.add(rebuilt(&rig, 2)).unwrap();
-    later.seed(Vec::new());
+    later.seed(Vec::new()).unwrap();
     later.ensure_indexed(rig.entry(2, 2)).unwrap();
     later.ensure_indexed(rig.entry(1, 1)).unwrap();
     later.flush().unwrap();
