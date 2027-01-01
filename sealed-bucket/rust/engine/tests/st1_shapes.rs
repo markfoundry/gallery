@@ -69,7 +69,7 @@ fn the_hash_kept_is_of_the_bytes_that_were_sent_not_of_the_file_as_it_was_planne
     // The file's bytes are other ones by the time it is read for the upload (same size, same time).
     let other: Vec<u8> = (0..5000usize).map(|i| (i * 7 + 3) as u8).collect();
     let engine = BackupEngine { ledger: c.ledger.clone(), reader: Arc::new(Other(other.clone())), clock: c.clock.clone() };
-    assert_eq!(engine.run(&c.target(), std::slice::from_ref(&a), &gcb_engine::backup::engine::NoControl, &NoNotes, &c.cancel()).end, BackupEnd::Complete);
+    assert_eq!(engine.run(&c.target(), std::slice::from_ref(&a), &gcb_engine::backup::engine::NoControl, &NoNotes, &c.cancel()).unwrap().end, BackupEnd::Complete);
     let row = row(&c, &a);
     assert_eq!(row.sha256, Some(gcb_core::hash::sha256_hex(&other)));
     assert_ne!(row.sha256, Some(gcb_core::hash::sha256_hex(&planned)));
@@ -94,7 +94,7 @@ fn a_file_found_already_in_the_bucket_gets_a_row_with_no_hash_and_no_tag() {
     assert_eq!(c.run(&c.target(), std::slice::from_ref(&a)).end, BackupEnd::Complete);
     // The ledger is lost: the next run finds the object by its id and writes the row again, with nothing of an upload it did not make.
     let fresh = Arc::new(MemoryLedger::new());
-    let r = c.engine_with(fresh.clone()).run(&c.target(), std::slice::from_ref(&a), &gcb_engine::backup::engine::NoControl, &NoNotes, &c.cancel());
+    let r = c.engine_with(fresh.clone()).run(&c.target(), std::slice::from_ref(&a), &gcb_engine::backup::engine::NoControl, &NoNotes, &c.cancel()).unwrap();
     assert_eq!((r.end, r.copied, r.already_there), (BackupEnd::Complete, 0, 1));
     let row = fresh.row(&c.target_id, &a.key).unwrap();
     assert_eq!(row.dest_path, format!("o/{}", c.id_of(&a)));

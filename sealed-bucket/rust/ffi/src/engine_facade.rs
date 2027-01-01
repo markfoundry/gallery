@@ -6,14 +6,13 @@
 //! randomness and log. The engine's own gateway (`GatewayDoors`) signs and checks every request over the host's transports.
 
 use crate::engine_ports as m;
-use gcb_engine::backup::target::{BucketBackupTarget, KeyedTarget};
 use gcb_engine::bucket::gateway::{AccessKeys, GatewayDoors};
 use gcb_engine::ports as p;
 use gcb_engine::repository::{BackupOptions, BackupParts, Host, Repository};
 use gcb_engine::setup::bucket_setup::{BucketSetup, Held, Opened, SetupAttempt, SetupKeys};
 use gcb_engine::setup::code::{CloudCode, Parsed};
 use gcb_engine::setup::cloud_setup::{Created, Probe};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::Arc;
 use zeroize::Zeroizing;
 
 /// What a setup's first look found in the folder (the engine's `Probe`).
@@ -109,15 +108,6 @@ pub struct EngineRepository {
     repo: Arc<Repository>,
     /// The repository's network, kept so a setup gets doors of its own that ask the setup's consent.
     transports: Arc<dyn p::Transports>,
-    /// The target of the last `back_up`, for `listed` (Kotlin's worker keeps its target after the run): put down by the next
-    /// run or by `release_run`, which wipes its keys.
-    last_run: Mutex<Option<BucketBackupTarget>>,
-}
-
-impl EngineRepository {
-    fn last_run(&self) -> MutexGuard<'_, Option<BucketBackupTarget>> {
-        self.last_run.lock().unwrap_or_else(PoisonError::into_inner)
-    }
 }
 
 impl core::fmt::Debug for EngineRepository {
@@ -177,7 +167,7 @@ impl EngineRepository {
             rng: Arc::new(OsRng),
             log: Arc::new(m::ForeignLog(log)),
         });
-        Arc::new(EngineRepository { repo: Repository::new(host, Arc::new(m::ForeignPlaces(places))), transports, last_run: Mutex::new(None) })
+        Arc::new(EngineRepository { repo: Repository::new(host, Arc::new(m::ForeignPlaces(places))), transports })
     }
 
     /// Why nothing can start from what is saved, or `None`. No request is made.
@@ -208,6 +198,11 @@ impl EngineRepository {
 
     /// One whole backup run (the worker's single call): `None` when a run is going in this process, with nothing sent or
     /// saved. `uploads` files at once (kept from 1 to 4); `skip_duplicates`: bytes the bucket holds are not sent again.
+    ///
+    /// `Err(HostError::Failed)` with the fixed word "the ledger refused a write": a ledger write (`record`, `markRemoved`,
+    /// `recordRemoved`, `unremove`) failed and the phone is not full. The target was put down first; no finish is saved
+    /// and no target is kept for `listed`, as Kotlin's worker saves no ending for a run that threw. Try the run again.
+    /// A ledger with no room is the run's own ending, `PhoneFull`, never this.
     #[allow(clippy::too_many_arguments)]
     pub fn back_up(
         &self,
@@ -222,7 +217,7 @@ impl EngineRepository {
         uploads: i32,
         skip_duplicates: bool,
         cancel: Arc<m::Cancel>,
-    ) -> Option<m::BackupResult> {
+    ) -> Result<Option<m::BackupResult>, m::HostError> {
         let parts = BackupParts {
             thumbnails: Arc::new(m::ForeignThumbnailMaker(thumbnails)),
             ledger: Arc::new(m::ForeignLedger(ledger)),
@@ -234,29 +229,27 @@ impl EngineRepository {
             notes: Arc::new(m::ForeignRunNotes(notes)),
         };
         let options = BackupOptions { uploads: u32::try_from(uploads).unwrap_or(0), skip_duplicates };
-        let (result, target) = self.repo.back_up_keeping(parts, options, cancel.engine())?;
-        // The run before this one is put down only now: a call that found a run going changed nothing.
-        *self.last_run() = target;
-        Some(result.into())
+        Ok(self.repo.back_up_kept(parts, options, cancel.engine())?.map(Into::into))
     }
 
     /// Asked after `back_up` (Kotlin `KeyedTarget.listed`, the worker's question once its run ended): whether every file the
     /// last run sent is in the list a restore reads. Entries still only in this device's journal are tried once more (the
     /// bucket is looked at first), and the answer is false while any is left: such a file is in the bucket and no other
-    /// device can find it. True when no run's target is kept (none ran, it could not be made so nothing was sent, or
-    /// `release_run` put it down). False while another run is going: nothing is asked of the bucket beside it. The run's own
-    /// stop still ends it. Never fails.
+    /// device can find it. True when no run's target is kept (none ran, it could not be made so nothing was sent, the run
+    /// panicked or failed, a later run started, or `release_run` or a forget put it down). False while another run is going:
+    /// nothing is asked of the bucket beside it. The run's own stop still ends it. Never fails.
+    ///
+    /// The host's side of the contract (Kotlin's worker keeps it by asking inside its hold of the run flag and releasing
+    /// in `finally`): ask once the run ended, then call `release_run`. The engine's side: the journal and the state are
+    /// read again before the question, inside the run flag (`Repository::listed`).
     pub fn listed(&self) -> bool {
-        let kept = self.last_run();
-        let Some(target) = kept.as_ref() else { return true };
-        let Some(_inside) = self.repo.try_enter_run() else { return false };
-        target.listed()
+        self.repo.listed()
     }
 
     /// The host is done with the last run's target (Kotlin `KeyedTarget.release`): its keys are wiped. `listed` answers
     /// true after it.
     pub fn release_run(&self) {
-        self.last_run().take();
+        self.repo.release_run();
     }
 
     /// The process's one run flag for a run of the host's own (an album's move, a drive run): `None` while a backup, a

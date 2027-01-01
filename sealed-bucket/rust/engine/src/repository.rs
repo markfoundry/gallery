@@ -15,14 +15,15 @@ use crate::error::{CloudError, CloudWhy};
 use crate::library::reader::{CloudReader, MakeReads, ObjectReads, Page, RangedAnswer, ReaderParts, S3Head};
 use crate::library::visit::{LibraryHost, LibraryVisit};
 use crate::ports::{
-    BackupSource, Call, Clock, Consent, Door, Ledger, LinkSource, Log, NetError, PhoneSide, Places, Response, Rng, SecretWrap, ShareDoors, SourceReader,
+    BackupSource, Call, Clock, Consent, Door, Ledger, LinkSource, Log, NetError, PhoneSide, Places, PortError, Response, Rng, SecretWrap, ShareDoors,
+    SourceReader,
     Store, ThumbnailMaker,
 };
 use crate::restore::job::RestoreJob;
 use crate::setup::caches::SavedCopies;
 use crate::setup::secrets::{CloudSecrets, Saved};
 use crate::share::links::ShareLinks;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 const TAG: &str = "Repository";
 
@@ -106,11 +107,13 @@ pub struct BackupParts {
 pub struct Repository {
     pub host: Arc<Host>,
     pub places: Arc<dyn Places>,
+    /// The target of the last `back_up_kept`, for `listed`: see there for when it is put down.
+    kept: Mutex<Option<BucketBackupTarget>>,
 }
 
 impl Repository {
     pub fn new(host: Arc<Host>, places: Arc<dyn Places>) -> Arc<Repository> {
-        Arc::new(Repository { host, places })
+        Arc::new(Repository { host, places, kept: Mutex::new(None) })
     }
 
     /// Where the backup lives now (the host's choice, read each time).
@@ -158,22 +161,58 @@ impl Repository {
     /// One whole run: plan, uploads, endings (the worker's single call). One run at a time in the process, a restore's and
     /// the host's own included (Kotlin `BackupWorker.doWork` over `BackupRunning.global`): a call that finds one going has
     /// nothing to do and answers `None`, having sent nothing and saved no ending (Kotlin returns with no outcome).
-    pub fn back_up(&self, parts: BackupParts, options: BackupOptions, cancel: Arc<Cancel>) -> Option<BackupResult> {
+    /// `Err`: the ledger refused a write while the phone had room (`backup::engine::back_up_keeping`); no ending is saved.
+    pub fn back_up(&self, parts: BackupParts, options: BackupOptions, cancel: Arc<Cancel>) -> Result<Option<BackupResult>, PortError> {
         let Some(_inside) = self.try_enter_run() else {
             self.host.log.i(TAG.to_owned(), "backUp: a run is going already, this one has nothing to do".to_owned());
-            return None;
+            return Ok(None);
         };
-        Some(crate::backup::engine::back_up(self, parts, options, cancel))
+        crate::backup::engine::back_up(self, parts, options, cancel).map(Some)
     }
 
-    /// `back_up`, and the run's target kept for the host's questions after the run (`KeyedTarget::listed`, asked inside
-    /// `try_enter_run`): `None` in the second place when the target could not be made. Dropping it wipes its keys.
-    pub fn back_up_keeping(&self, parts: BackupParts, options: BackupOptions, cancel: Arc<Cancel>) -> Option<(BackupResult, Option<BucketBackupTarget>)> {
+    /// `back_up`, and the run's target kept for the host's question after the run (`listed`). A call that finds a run
+    /// going changes nothing. **The target of the run before is put down when this run starts**, before anything of it
+    /// can fail: a run that panics or fails (`Err`, as `back_up`) keeps none, so no later `listed` asks a target older
+    /// than the journal's last writer.
+    pub fn back_up_kept(&self, parts: BackupParts, options: BackupOptions, cancel: Arc<Cancel>) -> Result<Option<BackupResult>, PortError> {
         let Some(_inside) = self.try_enter_run() else {
             self.host.log.i(TAG.to_owned(), "backUp: a run is going already, this one has nothing to do".to_owned());
-            return None;
+            return Ok(None);
         };
-        Some(crate::backup::engine::back_up_keeping(self, parts, options, cancel))
+        self.release_run();
+        let (result, target) = crate::backup::engine::back_up_keeping(self, parts, options, cancel)?;
+        *self.kept() = target;
+        Ok(Some(result))
+    }
+
+    fn kept(&self) -> MutexGuard<'_, Option<BucketBackupTarget>> {
+        self.kept.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Asked after `back_up_kept` (Kotlin `KeyedTarget.listed`, the worker's question once its run ended): whether every
+    /// file the last run sent is in the list a restore reads. Entries still only in this device's journal are tried once
+    /// more (the bucket is looked at first), and the answer is false while any is left. True when no target is kept.
+    /// False while another run is going: nothing is asked of the bucket beside it.
+    ///
+    /// **The contract Kotlin keeps by construction** (`BackupWorker` asks `listed` inside its hold of the run flag and
+    /// releases the target in `finally`, so nothing else writes the journal between the run and the question): here the
+    /// target outlives the run, so the question is asked inside the run flag, **the journal and the state are read again
+    /// first** (`reopen`: what another run, a removal or another process wrote since is never replaced from what this
+    /// target read before), and the target is put down by the next run that starts, by `release_run`, and by
+    /// `forget_keys` and `forget_local` ("Stop using": a target kept past them would write to the bucket that was left
+    /// and make the journal and the state again).
+    pub fn listed(&self) -> bool {
+        let kept = self.kept();
+        let Some(target) = kept.as_ref() else { return true };
+        let Some(_inside) = self.try_enter_run() else { return false };
+        target.reopen();
+        crate::backup::target::KeyedTarget::listed(target)
+    }
+
+    /// The host is done with the last run's target (Kotlin `KeyedTarget.release`): its keys are wiped. `listed` answers
+    /// true after it. A host calls it once it has asked `listed`, as Kotlin's worker does in its `finally`.
+    pub fn release_run(&self) {
+        self.kept().take();
     }
 
     /// The process's one run flag for a run the engine does not make itself (Kotlin `BackupRunning.global.tryEnter`: an
@@ -281,13 +320,18 @@ impl Repository {
 
     /// The key, the code and the master key this device keeps go; the device key behind `Host.wrap` stays.
     pub fn forget_keys(&self) {
+        // The last run's target holds the same keys and a client of the bucket: it goes with them.
+        self.release_run();
         self.secrets().clear();
     }
 
-    /// What the device keeps for the destination besides its keys, in this order: the library's saved list; the restore's
+    /// What the device keeps for the destination besides its keys, in this order: the last run's target; the library's saved list; the restore's
     /// queue (first the hidden rows it names, through `phone`, then the file); the caches; the links and the share site;
     /// then the index journal and the state. No key is read. Call with no restore running.
     pub fn forget_local(&self, phone: Arc<dyn PhoneSide>) {
+        // First the last run's target: kept, its `listed` would store the journal it read in the bucket that is being
+        // left, and write the journal and the state again.
+        self.release_run();
         let keep = &*self.host.keep;
         delete_tree(keep, files::LIBRARY);
         // The queue's hidden rows go first (through `phone`, which deletes only a hidden row of the host's own), then the file.

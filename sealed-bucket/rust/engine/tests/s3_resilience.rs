@@ -121,7 +121,7 @@ fn a_run_killed_between_an_object_and_its_entry_is_found_by_the_next_and_its_ent
     let fresh = Arc::new(MemoryLedger::new());
     let engine = BackupEngine { ledger: fresh.clone(), reader: c.phone.clone(), clock: c.clock.clone() };
     let puts = c.bucket.count(Method::Put, "o/");
-    let r = engine.run(&c.target(), std::slice::from_ref(&a), &gcb_engine::backup::engine::NoControl, &gcb_engine::backup::engine::NoNotes, &c.cancel());
+    let r = engine.run(&c.target(), std::slice::from_ref(&a), &gcb_engine::backup::engine::NoControl, &gcb_engine::backup::engine::NoNotes, &c.cancel()).unwrap();
     assert_eq!((r.end, r.copied, r.already_there), (BackupEnd::Complete, 0, 1), "found there, not sent again");
     assert_eq!(c.bucket.count(Method::Put, "o/"), puts);
     assert_eq!(fresh.records(c.target_id.clone()).len(), 1);
@@ -891,7 +891,7 @@ fn a_file_found_again_on_the_phone_gets_a_full_entry_over_the_one_made_from_its_
     c.later(8 * DAY);
     let fresh = Arc::new(MemoryLedger::new());
     let engine = BackupEngine { ledger: fresh, reader: c.phone.clone(), clock: c.clock.clone() };
-    let r = engine.run(&c.target(), std::slice::from_ref(&a), &gcb_engine::backup::engine::NoControl, &gcb_engine::backup::engine::NoNotes, &c.cancel());
+    let r = engine.run(&c.target(), std::slice::from_ref(&a), &gcb_engine::backup::engine::NoControl, &gcb_engine::backup::engine::NoNotes, &c.cancel()).unwrap();
     assert_eq!(r.already_there, 1);
     let merged = c.index_entries();
     assert_eq!(merged.len(), 1);
@@ -1050,7 +1050,7 @@ fn an_object_of_the_right_length_that_is_not_this_files_or_holds_garbage_is_not_
     // b's name holds a's whole object: the same length, a valid object, but its metadata block belongs to another id.
     c.bucket.put(&format!("o/{}", c.id_of(&b)), &c.object(&format!("o/{}", c.id_of(&a))));
     let engine = BackupEngine { ledger: Arc::new(MemoryLedger::new()), reader: c.phone.clone(), clock: c.clock.clone() };
-    let r = engine.run(&c.target(), std::slice::from_ref(&b), &gcb_engine::backup::engine::NoControl, &gcb_engine::backup::engine::NoNotes, &c.cancel());
+    let r = engine.run(&c.target(), std::slice::from_ref(&b), &gcb_engine::backup::engine::NoControl, &gcb_engine::backup::engine::NoNotes, &c.cancel()).unwrap();
     assert_eq!((r.copied, r.already_there), (1, 0));
     assert_eq!(c.open_original(&c.id_of(&b)), c.phone.content(2));
     let g = c.phone.add(3, 400);
@@ -1069,7 +1069,7 @@ fn the_same_file_uploaded_twice_never_shares_a_header_or_a_key() {
     let first = c.object(&key)[..gcb_core::format::HEADER].to_vec();
     c.bucket.remove(&key);
     let engine = BackupEngine { ledger: Arc::new(MemoryLedger::new()), reader: c.phone.clone(), clock: c.clock.clone() };
-    let r = engine.run(&c.target(), std::slice::from_ref(&a), &gcb_engine::backup::engine::NoControl, &gcb_engine::backup::engine::NoNotes, &c.cancel());
+    let r = engine.run(&c.target(), std::slice::from_ref(&a), &gcb_engine::backup::engine::NoControl, &gcb_engine::backup::engine::NoNotes, &c.cancel()).unwrap();
     assert_eq!(r.copied, 1);
     let second = c.object(&key)[..gcb_core::format::HEADER].to_vec();
     assert_ne!(first, second, "the header holds the random salt: a repeated header means a repeated key with the same counters");

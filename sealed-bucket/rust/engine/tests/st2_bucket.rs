@@ -282,7 +282,7 @@ fn the_versions_the_erase_and_the_copy_back_are_signed_the_way_s3_checks_them() 
 
 #[test]
 fn a_listing_page_that_says_more_follow_and_gives_no_token_is_unfinished() {
-    // Kotlin `S3ClientTest`: the page says so, and `listAll` (here `list`) still ends there, as Kotlin's does.
+    // Kotlin `S3ClientTest`: the page says so. The whole listing (`list`) is then refused: no caller gets a short list.
     let rig = ClientRig::new("");
     let s3 = rig.s3();
     for n in 0..5 {
@@ -296,7 +296,7 @@ fn a_listing_page_that_says_more_follow_and_gives_no_token_is_unfinished() {
     rig.bucket.quirks(|q| q.list_drops_token = true);
     let cut = s3.list_page("q/", 1000, None).unwrap();
     assert_eq!((cut.keys.len(), cut.next.clone(), cut.unfinished), (2, None, true), "more follow, and nothing to ask for them with");
-    assert_eq!(s3.list("q/").unwrap().len(), 2, "the whole listing ends where Kotlin's listAll ends: at the page with no token");
+    assert_eq!(s3.list("q/"), Err(CloudError::BadAnswer(gcb_engine::bucket::client::LIST_UNFINISHED)), "a part of the names is never given as all of them");
 }
 
 #[test]

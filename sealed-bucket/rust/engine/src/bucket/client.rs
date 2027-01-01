@@ -157,6 +157,8 @@ fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 
 /// Pages of 1,000 a whole listing may take (10 million names): past it the listing is `BadAnswer`.
 pub const MAX_LIST_PAGES: usize = 10_000;
+/// What `list` answers for a listing that stopped at an unfinished page: the names so far are not given.
+pub const LIST_UNFINISHED: &str = "a listing that ended before its end";
 
 /// `call` with the host told to read no more of the body than one byte past `cap`: a body that long is already more than the
 /// caller takes (`TooLarge`, or a ranged answer that is not read), and a server that ignores `Range` is never read whole.
@@ -419,15 +421,19 @@ impl S3Client {
     }
 
     /// Every key under `prefix` (after the folder prefix), following continuation to the end, ascending. A listing that
-    /// comes round to a token it gave before, or runs past `MAX_LIST_PAGES`, is `BadAnswer`: never a loop. As Kotlin's
-    /// `listAll`, it ends at a page that gives no token, an unfinished one too (`ListPage::unfinished`: the bucket said more
-    /// follow and gave no token): a reader that must know it saw everything reads page by page and checks that.
+    /// comes round to a token it gave before, or runs past `MAX_LIST_PAGES`, is `BadAnswer`: never a loop. So is one that
+    /// stops at an unfinished page (`ListPage::unfinished`: the bucket said more follow and gave no token): every caller
+    /// decides something from having seen all of it (a file lost, a list damaged, an id deleted, the next segment's
+    /// number), and a short list must never read as the whole one.
     pub fn list(&self, prefix: &str) -> Result<Vec<Listed>, CloudError> {
         let mut out = Vec::new();
         let mut token: Option<String> = None;
         let mut seen = std::collections::HashSet::new();
         loop {
             let page = self.list_page(prefix, 1000, token.as_deref())?;
+            if page.unfinished {
+                return Err(CloudError::BadAnswer(LIST_UNFINISHED));
+            }
             out.extend(page.keys);
             match page.next {
                 Some(t) if seen.len() >= MAX_LIST_PAGES || !seen.insert(t.clone()) => return Err(CloudError::BadAnswer("a listing that goes round")),

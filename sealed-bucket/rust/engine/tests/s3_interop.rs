@@ -148,7 +148,7 @@ fn what_a_rust_run_writes_for_kotlins_video_is_what_kotlin_wrote() {
         }
     });
     let target = c.target_with(Opts { thumbnails: Arc::new(Thumbs(Some(thumb))), ..c.opts() });
-    let r = c.engine_with(Arc::new(MemoryLedger::new())).run(&target, std::slice::from_ref(&video), &NoControl, &NoNotes, &c.cancel());
+    let r = c.engine_with(Arc::new(MemoryLedger::new())).run(&target, std::slice::from_ref(&video), &NoControl, &NoNotes, &c.cancel()).unwrap();
     assert_eq!((r.copied, r.failed), (1, 0));
     let ours = c.object(&format!("o/{id}"));
     assert_eq!(ours.len() as i64, number(&v, &["original", "objectLength"]), "the object is as long as Kotlin's");

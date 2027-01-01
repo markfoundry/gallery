@@ -334,6 +334,13 @@ impl BucketBackupTarget {
         self
     }
 
+    /// What this target read of the journal and of the state is given up: the next question reads both files again
+    /// (Kotlin `reopen`). For a target asked after its run ended, with every other writer of them shut out (the run flag).
+    pub fn reopen(&self) {
+        self.index.reopen();
+        self.state.reopen();
+    }
+
     pub fn index(&self) -> &CloudIndex {
         &self.index
     }
@@ -564,6 +571,9 @@ impl BucketBackupTarget {
 
     // ------------------------------------------------------------------------------------------------------ reconcile
 
+    /// Every object under `o/`. A listing that ended before its end is a failure here (`S3Client::list`), never a short
+    /// map: the weekly check would call every entry past it lost and the list undamaged. The check is then not made this
+    /// time, and what the last one wrote down stands.
     fn list_objects(&self) -> Result<HashMap<String, u64>, Fail> {
         let all = self.guard(self.client.list("o/"))?;
         Ok(all.into_iter().map(|o| (o.key.strip_prefix("o/").unwrap_or(&o.key).to_owned(), o.size)).collect())

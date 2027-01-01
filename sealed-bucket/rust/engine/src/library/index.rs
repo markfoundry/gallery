@@ -378,6 +378,10 @@ impl LibraryIndex {
             }
             listed += count;
             token = page.next;
+            // More names follow and there is no token to ask for them with: not the whole list, whatever came so far.
+            if page.unfinished {
+                cut = true;
+            }
             if let Some(t) = &token {
                 pages += 1;
                 if t.len() > MAX_TOKEN || pages >= MAX_LIST_PAGES || listed >= MAX_LISTED || !tokens.insert(t.clone()) {
@@ -499,7 +503,8 @@ impl LibraryIndex {
     /// list (`Manifest::unlisted_at_ms` makes its check due).
     ///
     /// The answer's `objects` is `Checked` only when the listing was read to its end; a listing or a read that failed part
-    /// way, or a network rule, gives `Partial` with what was found so far, **never a complete list**. An object that does
+    /// way, a page that says more follow and gives no token for them, or a network rule, gives `Partial` with what was
+    /// found so far, **never a complete list**. An object that does
     /// not open under this phone's key, or that is not the length its record says, is left alone (not ours, or damaged). At
     /// most `heads_at_most` records are read from the bucket in one call; more are counted in `hidden`, and the next call
     /// goes on from the saved ones. `progress` gets (records read, records to read), on a lane's thread. `None`: no visit
@@ -564,6 +569,10 @@ impl LibraryIndex {
                 }
             }
             token = page.next;
+            // More objects follow and there is no token to ask for them with: the look did not see them all.
+            if page.unfinished {
+                whole = false;
+            }
             if let Some(t) = &token {
                 let cut = t.len() > MAX_TOKEN || {
                     pages += 1;

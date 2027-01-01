@@ -32,12 +32,12 @@ fn path_of(c: &Cloud, l: &MemoryLedger, s: &BackupSource) -> String {
 }
 
 fn run_on(c: &Cloud, target: &BucketBackupTarget, l: &Arc<MemoryLedger>, sources: &[BackupSource]) -> BackupResult {
-    c.engine_with(l.clone()).run(target, sources, &NoControl, &NoNotes, &c.cancel())
+    c.engine_with(l.clone()).run(target, sources, &NoControl, &NoNotes, &c.cancel()).unwrap()
 }
 
 fn run_reading(c: &Cloud, target: &BucketBackupTarget, reader: Arc<dyn SourceReader>, sources: &[BackupSource], control: &dyn Control) -> BackupResult {
     let engine = BackupEngine { ledger: c.ledger.clone(), reader, clock: c.clock.clone() };
-    engine.run(target, sources, control, &NoNotes, &c.cancel())
+    engine.run(target, sources, control, &NoNotes, &c.cancel()).unwrap()
 }
 
 fn opens(c: &Cloud, id: i64) -> usize {

@@ -232,6 +232,11 @@ impl Cloud {
     }
 
     pub fn run_with(&self, target: &dyn KeyedTarget, sources: &[BackupSource], control: &dyn Control) -> BackupResult {
+        self.try_run(target, sources, control).expect("the ledger took every write")
+    }
+
+    /// A run that may fail: `Err` when the ledger refused a write while the phone had room.
+    pub fn try_run(&self, target: &dyn KeyedTarget, sources: &[BackupSource], control: &dyn Control) -> Result<BackupResult, gcb_engine::ports::PortError> {
         self.engine().run(target, sources, control, &NoNotes, &self.cancel())
     }
 

@@ -10,7 +10,7 @@ use gcb_engine::bucket::gateway::AccessKeys;
 use gcb_engine::cancel::Cancel;
 use gcb_engine::entry::repo;
 use gcb_engine::error::{BackupEnd, CloudWhy};
-use gcb_engine::ports::{BackupSource, Ledger, Link, Method};
+use gcb_engine::ports::{BackupSource, Ledger, Link, Method, PortError};
 use gcb_engine::repository::{BackupOptions, BackupParts, Repository};
 use gcb_engine::setup::code::CloudCode;
 use gcb_engine::setup::secrets::CloudSecrets;
@@ -69,7 +69,7 @@ impl Kit {
     }
 
     fn back_up(&self, sources: &[BackupSource]) -> gcb_engine::backup::engine::BackupResult {
-        self.repo.back_up(self.parts(sources), BackupOptions::default(), Cancel::new()).expect("no other run is going")
+        self.repo.back_up(self.parts(sources), BackupOptions::default(), Cancel::new()).expect("the ledger took every write").expect("no other run is going")
     }
 
     fn finish(&self) -> Option<endings::BackupFinish> {
@@ -119,7 +119,7 @@ fn a_twin_on_the_phone_is_found_through_the_librarys_list_and_with_the_switch_of
     assert_eq!(kit.ledger.row(&kit.target_id(), &twin.key).unwrap().dest_path, format!("o/{}", kit.id_of(&a)));
     kit.ledger.forget(kit.target_id(), twin.key.clone());
     let off = BackupOptions { skip_duplicates: false, ..BackupOptions::default() };
-    let r = kit.repo.back_up(kit.parts(&[a, twin.clone()]), off, Cancel::new()).unwrap();
+    let r = kit.repo.back_up(kit.parts(&[a, twin.clone()]), off, Cancel::new()).unwrap().unwrap();
     assert_eq!((r.copied, r.duplicates), (1, 0));
     assert_eq!(kit.ledger.row(&kit.target_id(), &twin.key).unwrap().dest_path, format!("o/{}", kit.id_of(&twin)));
 }
@@ -165,8 +165,24 @@ impl gcb_engine::backup::engine::Control for Holding {
 fn the_workers_control_reaches_the_run() {
     let kit = Kit::new();
     let parts = BackupParts { control: Arc::new(Holding), ..kit.parts(&[kit.phone.add(1, 100)]) };
-    let r = kit.repo.back_up(parts, BackupOptions::default(), Cancel::new()).unwrap();
+    let r = kit.repo.back_up(parts, BackupOptions::default(), Cancel::new()).unwrap().unwrap();
     assert_eq!(r.end, BackupEnd::Held, "a Vault import the worker sees holds the run");
     assert_eq!(kit.rig.bucket.count(Method::Put, "o/"), 0);
     assert_eq!(kit.finish().map(|f| f.result.end), Some(BackupEnd::Held));
+}
+
+/// A ledger write that fails while the phone has room is no ending of a run: the call fails with the typed error, saves no
+/// finish (Kotlin's worker saves none for a run that threw) and leaves the run flag free for the next run.
+#[test]
+fn a_ledger_that_refuses_a_write_fails_the_call_with_a_typed_error_and_saves_no_ending() {
+    let kit = Kit::new();
+    let a = kit.phone.add(1, 3000);
+    kit.ledger.refusing.store(true, Ordering::SeqCst);
+    let failed = kit.repo.back_up(kit.parts(std::slice::from_ref(&a)), BackupOptions::default(), Cancel::new());
+    assert_eq!(failed.err(), Some(PortError::Failed { what: gcb_engine::backup::engine::LEDGER_REFUSED.to_owned() }));
+    assert!(kit.finish().is_none(), "no ending is saved for a run that failed");
+    kit.ledger.refusing.store(false, Ordering::SeqCst);
+    let r = kit.back_up(std::slice::from_ref(&a));
+    assert_eq!((r.end, r.copied + r.already_there), (BackupEnd::Complete, 1), "the run flag is free, and the file is found, not sent twice");
+    assert!(kit.finish().is_some());
 }

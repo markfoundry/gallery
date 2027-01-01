@@ -590,7 +590,7 @@ impl BackupWorld {
     }
 
     fn back_up(&self, run: &Arc<HostRun>) -> Option<m::BackupResult> {
-        self.repo.back_up(self.parts(run), BackupOptions::default(), EngineCancel::new()).map(Into::into)
+        self.repo.back_up(self.parts(run), BackupOptions::default(), EngineCancel::new()).expect("the ledger took every write").map(Into::into)
     }
 }
 

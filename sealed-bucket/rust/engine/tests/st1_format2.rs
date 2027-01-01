@@ -80,7 +80,7 @@ impl Two {
     fn run_without_ledger(&self) -> (BackupResult, Arc<MemoryLedger>) {
         let ledger = Arc::new(MemoryLedger::new());
         self.c.new_run();
-        let r = self.c.engine_with(ledger.clone()).run(&self.c.target(), &self.all(), &NoControl, &NoNotes, &self.c.cancel());
+        let r = self.c.engine_with(ledger.clone()).run(&self.c.target(), &self.all(), &NoControl, &NoNotes, &self.c.cancel()).unwrap();
         (r, ledger)
     }
 

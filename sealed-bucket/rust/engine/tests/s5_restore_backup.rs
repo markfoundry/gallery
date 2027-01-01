@@ -120,7 +120,7 @@ impl Device {
             control: Arc::new(NoControl),
             notes: Arc::new(NoNotes),
         };
-        self.repo.back_up(parts, BackupOptions::default(), Cancel::new()).expect("no other run is going")
+        self.repo.back_up(parts, BackupOptions::default(), Cancel::new()).expect("the ledger took every write").expect("no other run is going")
     }
 
     /// The bucket's entries of `ids`, as a restore's session reads them.

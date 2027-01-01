@@ -518,11 +518,15 @@ impl LibraryRestoreList {
         }
     }
 
-    /// `id` is one the list, read whole in this run, says was deleted from the backup (Kotlin `deleted`). False before
-    /// a read and for a list that is not whole: a part that was not read may hold a later line.
+    /// `id` is one the list says was deleted from the backup (Kotlin `deleted`). False before a read, for a look at the
+    /// objects that did not end complete, and unless **the list itself was read whole** in this run (its listing to the
+    /// end, every segment opened: `LibraryIndex::read_whole`, as `LibraryVisit::deleted` asks): a part that was not read
+    /// may hold the entry that put the file back after the deletion. Such an item fails as missing, is not restored, and
+    /// the run goes on. (A held object of a deleted id is not counted against the list: the purge never erases one while
+    /// the list is damaged, so such a count would never clear.)
     pub fn deleted(&self, id: &str) -> bool {
         let read = self.read.lock().unwrap_or_else(PoisonError::into_inner);
-        read.as_ref().is_some_and(|r| r.whole) && self.index.deleted().is_some_and(|d| d.contains_key(id))
+        read.as_ref().is_some_and(|r| r.whole) && self.index.read_whole() == Some(true) && self.index.deleted().is_some_and(|d| d.contains_key(id))
     }
 
     fn read_list(&self) -> Result<ReadState, ListError> {

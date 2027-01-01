@@ -185,11 +185,15 @@ fn ledger_fail(e: PortError) -> Fail {
     }
 }
 
-/// The run's end when the ledger refused a write and the phone is not full. Kotlin's `run` has no ending for it: the
-/// ledger's throw leaves it, after the target was put down, and the worker saves a crashed run that is tried again. Here it
-/// is a panic with a fixed text, which a host gets as its call's failure (docs/RUST_WIRING.md section 3).
-fn ledger_refused() -> ! {
-    panic!("the ledger refused a write");
+/// The fixed word of a run that failed because the ledger refused a write while the phone had room.
+pub const LEDGER_REFUSED: &str = "the ledger refused a write";
+
+/// What a run fails with when the ledger refused a write and the phone is not full. Kotlin's `run` has no ending for it:
+/// the ledger's throw leaves it, after the target was put down, and the worker saves no ending and tries the run again.
+/// Here it is the run's typed error, which a host gets as its call's `HostError::Failed` (docs/RUST_WIRING.md section 3):
+/// never a panic, which a host whose library aborts on one could not outlive.
+fn ledger_refused() -> PortError {
+    PortError::Failed { what: LEDGER_REFUSED.to_owned() }
 }
 
 struct Sink<'a> {
@@ -234,7 +238,12 @@ impl RunSink for Sink<'_> {
 
 impl BackupEngine {
     /// One run of `sources` to `target`. Never panics on a bucket's or a file's bytes; ends however the run ends.
-    pub fn run(&self, target: &dyn KeyedTarget, sources: &[BackupSource], control: &dyn Control, notes: &dyn RunNotes, cancel: &Arc<Cancel>) -> BackupResult {
+    ///
+    /// `Err` only when the ledger refused a write and the phone has room (`LEDGER_REFUSED`), at the point Kotlin's throw
+    /// leaves `run`: the target was put down and the late deletions were tried first. A refusal while the files went has
+    /// no result and writes no "last run" (Kotlin never reaches `result()`); a refusal of the late deletions comes after
+    /// the run's own ending was made, so its "last run" is written, as Kotlin's `finally` throws after `result()` ran.
+    pub fn run(&self, target: &dyn KeyedTarget, sources: &[BackupSource], control: &dyn Control, notes: &dyn RunNotes, cancel: &Arc<Cancel>) -> Result<BackupResult, PortError> {
         let mut tally = Tally::default();
         let mut jobs = 0usize;
         let mut left_out = 0u32;
@@ -265,20 +274,20 @@ impl BackupEngine {
                 }
             }
             Err(Fail::LedgerFull) => BackupEnd::PhoneFull,
-            Err(Fail::Ledger) => ledger_refused(),
-            Err(Fail::Refused { needed, free }) => return BackupResult { end: BackupEnd::Refused { needed, free }, remaining: jobs as u32, ..BackupResult::default() },
+            Err(Fail::Ledger) => return Err(ledger_refused()),
+            Err(Fail::Refused { needed, free }) => return Ok(BackupResult { end: BackupEnd::Refused { needed, free }, remaining: jobs as u32, ..BackupResult::default() }),
             Err(Fail::File | Fail::TooBig) => BackupEnd::Cloud(crate::error::CloudWhy::NoConnection),
         };
-        if refused {
-            ledger_refused();
-        }
         let t = &tally;
         let remaining = (jobs as i64 - i64::from(t.copied) - i64::from(t.already) - i64::from(t.failed) - i64::from(t.skipped) - i64::from(t.duplicates)).max(0) as u32;
         if t.copied > 0 || end == BackupEnd::Complete {
             let run = BackupRun { finished_ms: self.clock.now_ms(), copied: t.copied, bytes: t.bytes, failed: t.failed, complete: end == BackupEnd::Complete };
             self.ledger.set_last_run(target.id(), run);
         }
-        BackupResult {
+        if refused {
+            return Err(ledger_refused());
+        }
+        Ok(BackupResult {
             end,
             copied: t.copied,
             already_there: t.already,
@@ -291,7 +300,7 @@ impl BackupEngine {
             duplicates: t.duplicates,
             duplicate_bytes: t.duplicate_bytes,
             removed: left_out,
-        }
+        })
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -455,19 +464,24 @@ pub fn open_target(
 
 /// `Repository::back_up`: one whole run as Kotlin's worker makes it over a bucket (target, plan, uploads, then the ending
 /// in the ledger). A target that cannot be made ends `Cloud(why)` with nothing copied, and that is the finish. A run
-/// stopped while it ended without the bucket is not one more that could not reach it.
-pub fn back_up(repo: &crate::repository::Repository, parts: crate::repository::BackupParts, options: crate::repository::BackupOptions, cancel: Arc<Cancel>) -> BackupResult {
-    back_up_keeping(repo, parts, options, cancel).0
+/// stopped while it ended without the bucket is not one more that could not reach it. `Err`: see `back_up_keeping`.
+pub fn back_up(repo: &crate::repository::Repository, parts: crate::repository::BackupParts, options: crate::repository::BackupOptions, cancel: Arc<Cancel>) -> Result<BackupResult, PortError> {
+    back_up_keeping(repo, parts, options, cancel).map(|kept| kept.0)
 }
 
 /// `back_up`, and the run's target with it (none when it could not be made): the host asks it `listed()` once the run ended
 /// (Kotlin's worker keeps its target until `release`).
+///
+/// `Err` when the ledger refused a write and the phone has room (`BackupEngine::run`). As in Kotlin's worker, whose
+/// `catch` saves no ending for a run that threw and whose `finally` releases the target: no finish is written, the count
+/// of runs that could not reach the bucket is not touched, and no target is kept (its keys are wiped here). The host
+/// tries the run again.
 pub fn back_up_keeping(
     repo: &crate::repository::Repository,
     parts: crate::repository::BackupParts,
     options: crate::repository::BackupOptions,
     cancel: Arc<Cancel>,
-) -> (BackupResult, Option<crate::backup::target::BucketBackupTarget>) {
+) -> Result<(BackupResult, Option<crate::backup::target::BucketBackupTarget>), PortError> {
     let (ledger, reader, sources) = (parts.ledger.clone(), parts.reader.clone(), parts.sources.clone());
     let (control, notes) = (parts.control.clone(), parts.notes.clone());
     let clock = repo.host.clock.clone();
@@ -479,11 +493,11 @@ pub fn back_up_keeping(
                 let id = to.target_id();
                 ledger.set_finish(id.clone(), endings::encode(&finish_of(&result, clock.now_ms(), &id)));
             }
-            return (result, None);
+            return Ok((result, None));
         }
     };
     let engine = BackupEngine { ledger: ledger.clone(), reader, clock: clock.clone() };
-    let result = engine.run(&target, &sources, &*control, &*notes, &cancel);
+    let result = engine.run(&target, &sources, &*control, &*notes, &cancel)?;
     let counted = if cancel.is_cancelled() && result.end == BackupEnd::Cloud(crate::error::CloudWhy::NoConnection) {
         BackupResult { end: BackupEnd::Stopped, ..result.clone() }
     } else {
@@ -491,7 +505,7 @@ pub fn back_up_keeping(
     };
     target.note_end(&counted);
     ledger.set_finish(target.id(), endings::encode(&finish_of(&result, clock.now_ms(), &target.id())));
-    (result, Some(target))
+    Ok((result, Some(target)))
 }
 
 /// The count `note_end` keeps, then the finish: what a worker writes once its run ended.
