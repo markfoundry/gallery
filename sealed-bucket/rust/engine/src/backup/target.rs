@@ -623,10 +623,7 @@ impl BucketBackupTarget {
         // damage only while a file may be missing from the list with it**: once every object the bucket holds has an entry
         // (the list's own, or one made again from its block, now or by an earlier check), nothing is, and a gap that can
         // never be filled is not said for ever.
-        // An object of an id the list says was deleted is named by its tombstone, and a part of the list that cannot be
-        // read may hold the later line that put it back: while such an object is held, a file may be missing too.
-        let held_deleted = read.deleted.iter().filter(|d| objects.contains_key(&d.tombstone.id)).count();
-        let damaged = if unnamed == 0 && held_deleted == 0 { 0 } else { read.unreadable.max(read.gaps.len()) + read.bad_lines };
+        let damaged = if unnamed == 0 { 0 } else { read.unreadable.max(read.gaps.len()) + read.bad_lines };
         self.damaged.store(damaged as u32, Ordering::SeqCst);
         *lock(&self.listing) = Some(Arc::new(objects));
         self.replan.store(false, Ordering::SeqCst);

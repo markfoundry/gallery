@@ -69,7 +69,8 @@ pub fn parse_list(xml: &[u8]) -> Result<ListPage, CloudError> {
         .filter_map(|b| tag(b, "Key").map(|k| Listed { key: unescape(k), size: tag(b, "Size").and_then(|s| s.parse().ok()).unwrap_or(0), modified_ms: tag(b, "LastModified").and_then(iso_ms) }))
         .collect();
     let truncated = truncated(&xml);
-    let next = if truncated { tag(&xml, "NextContinuationToken").map(unescape) } else { None };
+    // An empty token is no token: it could not be asked with, and the page is then unfinished.
+    let next = if truncated { tag(&xml, "NextContinuationToken").map(unescape).filter(|t| !t.is_empty()) } else { None };
     let unfinished = truncated && next.is_none();
     Ok(ListPage { keys, truncated, next, unfinished })
 }
@@ -241,6 +242,8 @@ mod tests {
         assert_eq!((done.truncated, done.next, done.unfinished), (false, None, false));
         let cut = parse_list(b"<ListBucketResult><IsTruncated>true</IsTruncated><Contents><Key>o/a</Key><LastModified> 2023-11-14T22:13:20.456Z </LastModified></Contents><Contents><Key>o/b</Key><LastModified>lately</LastModified></Contents></ListBucketResult>").unwrap();
         assert_eq!((cut.keys.len(), cut.next, cut.unfinished), (2, None, true), "more follow and nothing to ask for them with");
+        let empty = parse_list(b"<ListBucketResult><IsTruncated>true</IsTruncated><NextContinuationToken></NextContinuationToken><Contents><Key>a</Key><Size>1</Size></Contents></ListBucketResult>").unwrap();
+        assert_eq!((empty.next, empty.unfinished), (None, true), "an empty token is none");
         assert_eq!((cut.keys[0].modified_ms, cut.keys[1].modified_ms), (Some(1_700_000_000_456), None));
         assert_eq!(parse_list(b"<ListBucketResult></ListBucketResult>").unwrap().keys, vec![]);
     }

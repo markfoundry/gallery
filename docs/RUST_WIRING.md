@@ -340,12 +340,13 @@ the engine crate, the ffi files, the adapters (`backup/cloud/engine/`) and their
 no token is never a whole list** (spec/LIBRARY_CHECK.md). `S3Client::list` refuses it (`LIST_UNFINISHED`), so the weekly check is not
 made over it (what was said lost or damaged before stands, the check stays due), the writer's read of the index fails (a run ends
 "cannot be reached", nothing is sent on a guess) and a look for new tombstones gives nothing; `ObjectReads::Page` carries
-`unfinished`, and the library's listings of `x/` and `o/` and the copy check's of `x/` count it as a cut listing. A held object
-of an id the list says was deleted is counted in `hidden` (the library) and keeps the damage said (the weekly check) while a part
-of the list cannot be read, and the restore calls an id deleted only from a list read whole. Callers that were safe already: the
+`unfinished`, and the library's listings of `x/` and `o/` and the copy check's of `x/` count it as a cut listing. The restore
+calls an id deleted only from a list read whole (`read_whole`, as `LibraryVisit::deleted` does): from a list that is not, the item
+fails as missing, is not restored, and the run goes on. A held object of a deleted id is not counted as hidden or as damage: the purge
+never erases one while the list is damaged, so such a count would never clear. An empty continuation token is no token. Callers that were safe already: the
 version listing (`erase.rs`, fails on it), the user-data look (cut), the first page asked only for "is anything there" (setup's
 probe, `repo_check`, the run's first request, the journal's "no segment left" look, which acts only on an empty first page).
-Tests: `tests/st4_listing.rs` (11), `st2_bucket.rs`; 9 planted bugs, each caught.
+Tests: `tests/st4_listing.rs` (9), `st2_bucket.rs`, `listing.rs`; 7 planted bugs, each caught.
 
 About 100 to 135 agent-hours before W2, on top of section 6's 50 to 65 for the wiring itself. Steps 2 with 4, and 3 with 5, are independent
 pairs for two builders. W1's remaining facade work (section 6) can go on beside step 1, since it changes the same `engine_ports.rs`:

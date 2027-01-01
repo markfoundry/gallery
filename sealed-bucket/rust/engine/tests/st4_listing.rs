@@ -15,12 +15,12 @@ use gcb_engine::library::copy_check::{BucketLook, Cannot, CopyCheck, CopyCheckWh
 use gcb_engine::library::index::{Checked, LibraryIndex, Visit};
 use gcb_engine::library::rows::{LibraryHealth, LibraryRestoreList, LibraryRows, ListError, Marks, ObjectsCheck};
 use gcb_engine::library::segments::SegmentCache;
-use gcb_engine::ports::{BackupSource, Clock, Method, NoLog};
+use gcb_engine::ports::{BackupSource, NoLog};
 use gcb_engine::repository::Repository;
 use gcb_engine::setup::code::CloudCode;
 use gcb_engine::setup::secrets::CloudSecrets;
 use gcb_engine::testkit::s4::{entry, id, name, noise, orig_entry, plain, LibRig};
-use gcb_engine::testkit::{Fault, ManualClock, MemBucket, MemStore, Rig};
+use gcb_engine::testkit::{ManualClock, MemBucket, MemStore, Rig};
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
@@ -123,7 +123,7 @@ fn put_back(rig: &LibRig) -> Entry {
 }
 
 #[test]
-fn a_file_put_back_in_a_segment_that_does_not_open_is_not_called_deleted_and_the_list_is_not_complete() {
+fn a_file_put_back_in_a_segment_that_does_not_open_is_missing_to_a_restore_and_never_called_deleted() {
     let rig = LibRig::new();
     let again = put_back(&rig);
     // With every segment read, the put back wins: the file is a row.
@@ -138,26 +138,11 @@ fn a_file_put_back_in_a_segment_that_does_not_open_is_not_called_deleted_and_the
     assert_eq!(Some(false), lib.read_whole());
     let c = checked(&lib);
     assert_eq!(HashSet::from([id(2)]), ids(&c.rows), "never shown from its own record: a tombstone names it");
-    assert_eq!((ObjectsCheck::Checked, 1), (c.health.objects, c.health.hidden), "its held object is a file that may be missing from the rows");
-    assert!(!c.health.complete());
+    assert_eq!(0, c.health.hidden, "its held object is not counted: the purge could never clear such a count");
+    // The restore: the item fails as missing (the run goes on), and "deleted on purpose" is not said from a list not read whole.
     let list = LibraryRestoreList::new(library(&rig), false);
-    assert_eq!(Err(ListError::NotWhole), list.entry(&again.id), "not missing: the part not read may name it");
-    assert!(!list.deleted(&again.id), "and not deleted on purpose, for the same reason");
-}
-
-#[test]
-fn a_look_that_stops_part_way_still_counts_the_held_object_of_a_deleted_id() {
-    let rig = LibRig::new();
-    put_back(&rig);
-    rig.put(&format!("x/{}", name(2)), &[7; 200]);
-    // Both objects come on the first page; the request for the second page fails.
-    rig.put("o/zz", &[1; 10]);
-    rig.bucket.quirks(|q| q.list_page_size = Some(2));
-    rig.bucket.inject(100_000, Fault::status(503, "SlowDown"), |s| s.method == Method::Get && s.key.is_empty() && s.has("continuation-token") && s.param("prefix").is_some_and(|p| p.starts_with('o')));
-    let lib = library(&rig);
-    visited(&lib);
-    let c = checked(&lib);
-    assert_eq!((ObjectsCheck::Partial, 1), (c.health.objects, c.health.hidden));
+    assert_eq!(Ok(None), list.entry(&again.id));
+    assert!(!list.deleted(&again.id));
 }
 
 #[test]
@@ -314,42 +299,4 @@ fn a_segment_listing_that_ends_early_is_no_read_of_the_list_and_nothing_is_sent_
     whole_pages(&c.bucket);
     c.new_run();
     assert_eq!(c.run(&c.target(), std::slice::from_ref(&new)).copied, 1);
-}
-
-// ------------------------------------------------------------------------- the backup's check and a file put back
-
-#[test]
-fn a_held_object_of_a_deleted_id_keeps_the_damage_said_while_a_part_of_the_list_cannot_be_read() {
-    let c = Cloud::new();
-    let sources: Vec<BackupSource> = (1..=2).map(|i| c.phone.add(i, 300)).collect();
-    c.run(&c.target_with(Opts { flush_every: 1, uploads: 1, ..c.opts() }), &sources);
-    // A tombstone of file 1 in a segment that opens, its object still held, and a segment (the put back's) that does not.
-    let del = format!(r#"{{"v":2,"k":"del","id":"{}","at":{},"pa":{}}}"#, c.id_of(&sources[0]), c.clock.now_ms() + 1, c.clock.now_ms() + 90 * DAY);
-    put_lines(&c, 3, &[&del]);
-    c.later(8 * DAY);
-    assert_eq!(c.run(&c.target(), &sources[1..]).damaged, 0, "every segment opens: the deletion stands, nothing may be missing");
-    put_garbage(&c, 4);
-    c.later(8 * DAY);
-    let r = c.run(&c.target(), &sources[1..]);
-    assert_eq!((r.lost, r.damaged), (0, 1), "the part that does not open may put the held file back");
-    // The object erased (the purge's work): nothing is held that a lost line could name.
-    c.bucket.remove(&format!("o/{}", c.id_of(&sources[0])));
-    c.later(8 * DAY);
-    assert_eq!(c.run(&c.target(), &sources[1..]).damaged, 0);
-}
-
-fn segment_name(n: u8) -> [u8; 16] {
-    [0xe0 | n; 16]
-}
-
-/// Segment number `seq` holding `lines`, sealed as a backup seals it.
-fn put_lines(c: &Cloud, seq: u32, lines: &[&str]) {
-    let name = segment_name(seq as u8);
-    let body = gcb_engine::testkit::s4::plain(seq, &[], &[], lines);
-    let sealed = gcb_core::container::seal(&c.master, gcb_core::format::KIND_INDEX, &gcb_engine::backup::journal::segment_id(&name), &body, None).unwrap();
-    c.bucket.put(&format!("x/{}", gcb_core::to_hex(&name)), &sealed);
-}
-
-fn put_garbage(c: &Cloud, n: u8) {
-    c.bucket.put(&format!("x/{}", gcb_core::to_hex(&segment_name(n))), &[7; 200]);
 }
