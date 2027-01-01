@@ -273,12 +273,14 @@ class Removals(
         val buried = ArrayList<Pair<Long, String>>()
         val found = Found()
         val waitingInJournal = index.graves()
+        var wroteBy = 0L
         for (row in rows) {
             for (item in row.items) {
                 if (item.step != RemovalStep.QUEUED) continue
                 if (stop()) throw InterruptedIOException("stopped")
                 // The writer clock is the bucket's own, asked for each line; without one nothing that needs a time is written.
                 val clock = s3.clock.nowMs() ?: return tally.run(RemovalEnd.WAITING_FOR_TIME).also { queue.settle(found.marked, found.done) }
+                wroteBy = maxOf(wroteBy, clock)
                 val x = view.of(item.id)
                 val ref = row.rowId to item.id
                 when (row.action) {
@@ -340,7 +342,9 @@ class Removals(
             read = index.read()
             view = checkNotNull(read.view)
         }
-        val clock = s3.clock.nowMs() ?: return tally.run(RemovalEnd.WAITING_FOR_TIME)
+        // Never earlier than the clock this run wrote by: `Date` has whole seconds, so the answer to the read above can set the bucket clock back by
+        // up to a second, and a line written due at once would read as still held.
+        val clock = maxOf(s3.clock.nowMs() ?: return tally.run(RemovalEnd.WAITING_FOR_TIME), wroteBy)
         val deleted = LinkedHashSet<String>()
         val due = LinkedHashSet<String>()
         val settledNow = ArrayList<Pair<Long, String>>()
