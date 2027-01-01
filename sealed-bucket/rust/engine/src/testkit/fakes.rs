@@ -115,15 +115,21 @@ impl Store for MemStore {
     }
 }
 
-/// A clock a test sets; `sleep_ms` moves it on at once (and counts what was waited).
+/// A clock a test sets; `sleep_ms` moves it on at once (and counts what was waited). The elapsed clock starts somewhere of
+/// its own, so code that takes one clock for the other is seen. Time passing (`advance`, a wait) moves both; `set` is the
+/// user changing the phone's time: the wall clock alone.
 pub struct ManualClock {
     now: AtomicI64,
+    elapsed: AtomicI64,
     pub slept_ms: AtomicU64,
 }
 
+/// Where a `ManualClock`'s elapsed clock starts: nowhere near any wall time a test uses.
+pub const ELAPSED_START_MS: i64 = 86_400_123;
+
 impl ManualClock {
     pub fn new(now_ms: i64) -> ManualClock {
-        ManualClock { now: AtomicI64::new(now_ms), slept_ms: AtomicU64::new(0) }
+        ManualClock { now: AtomicI64::new(now_ms), elapsed: AtomicI64::new(ELAPSED_START_MS), slept_ms: AtomicU64::new(0) }
     }
 
     pub fn set(&self, ms: i64) {
@@ -132,6 +138,7 @@ impl ManualClock {
 
     pub fn advance(&self, ms: i64) {
         self.now.fetch_add(ms, Ordering::SeqCst);
+        self.elapsed.fetch_add(ms, Ordering::SeqCst);
     }
 }
 
@@ -140,12 +147,17 @@ impl Clock for ManualClock {
         self.now.load(Ordering::SeqCst)
     }
 
+    fn elapsed_ms(&self) -> i64 {
+        self.elapsed.load(Ordering::SeqCst)
+    }
+
     fn sleep_ms(&self, ms: u64, cancel: Arc<Cancel>) -> bool {
         if cancel.is_cancelled() {
             return false;
         }
         self.slept_ms.fetch_add(ms, Ordering::SeqCst);
         self.now.fetch_add(ms as i64, Ordering::SeqCst);
+        self.elapsed.fetch_add(ms as i64, Ordering::SeqCst);
         !cancel.is_cancelled()
     }
 }
@@ -210,5 +222,21 @@ impl Default for Allow {
 impl Consent for Allow {
     fn allows(&self, _host: String, _bucket: String) -> bool {
         self.0.load(Ordering::SeqCst)
+    }
+}
+
+#[cfg(test)]
+mod clock_tests {
+    use super::*;
+
+    #[test]
+    fn time_passing_moves_both_clocks_and_setting_the_phones_time_moves_the_wall_clock_alone() {
+        let c = ManualClock::new(1_000);
+        assert_eq!((c.now_ms(), c.elapsed_ms()), (1_000, ELAPSED_START_MS));
+        c.advance(250);
+        assert!(c.sleep_ms(50, Cancel::new()));
+        assert_eq!((c.now_ms(), c.elapsed_ms()), (1_300, ELAPSED_START_MS + 300));
+        c.set(5);
+        assert_eq!((c.now_ms(), c.elapsed_ms()), (5, ELAPSED_START_MS + 300));
     }
 }

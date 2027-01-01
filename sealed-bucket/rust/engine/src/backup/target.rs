@@ -339,7 +339,7 @@ impl BucketBackupTarget {
     /// The bucket's own time (spec/CLOUD_DELETE.md section 2.1), or `None` while no answer gave one: what needs it waits,
     /// and never takes the phone's clock in its place.
     fn bucket_now(&self) -> Option<i64> {
-        None
+        self.client.bucket_clock.now_ms()
     }
 
     // ------------------------------------------------------------------------------------------------- failure classes
@@ -454,8 +454,9 @@ impl BucketBackupTarget {
         Ok(())
     }
 
-    /// The marker is informational: written again and read back; a read-back that differs is logged and no more. A 2 carries
-    /// when it was raised, by the bucket's own clock; none when the bucket gave no time.
+    /// The marker is informational: written again and read back; a read-back that differs is logged and no more. A 2
+    /// carries when it was raised (`r`), by the bucket's own clock (every call so far gave it), never the phone's; none when
+    /// the bucket gave no time ("just raised": the purge waits, which is safe).
     fn write_marker(&self, version: i32) -> Result<(), Fail> {
         self.guard(self.put_marker(version))
     }

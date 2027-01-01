@@ -2,6 +2,9 @@
 //! PUT, GET with `Range` (206 and `Content-Range`, 416), HEAD, ListObjectsV2 with continuation in ascending UTF-8 byte
 //! order, DELETE by name, multipart (create, part, list parts, complete, abort, list uploads), `x-amz-meta-*`, an optional
 //! versioned mode where a delete hides instead of removing, injected faults, request counting and a consent switch.
+//! For the purge (Kotlin `FakeS3Server.Versioning`): every version has an id and the time the bucket took it,
+//! ListObjectVersions in pages (one version `null` per name when no versions are kept, 501 when the quirk says the provider
+//! has no such listing), DELETE of one version, and CopyObject from a version of a name inside this bucket.
 //! It does not verify signatures (that is the gateway's test, over a `Transport`): a call arrives as the engine built it.
 
 use crate::cancel::Cancel;
@@ -114,6 +117,20 @@ pub struct Quirks {
     /// A completed multipart upload is tagged as S3 tags one (the MD5 of the parts' MD5s and their count), and a read answers
     /// that tag (Kotlin `FakeS3Server.multipartEtagsOfParts`). Off: the tag a read answers is the MD5 of the whole.
     pub multipart_etags_of_parts: bool,
+    /// ListObjectVersions is not implemented (R2): 501 `NotImplemented`.
+    pub versions_not_implemented: bool,
+    /// Every page of ListObjectVersions holds this many versions.
+    pub versions_page_size: Option<usize>,
+    /// A page of ListObjectVersions that says more follow names no place to go on from.
+    pub versions_drop_marker: bool,
+    /// A key that may not erase a version (B2 without `deleteFiles`): a DELETE with a `versionId` answers 403.
+    pub cannot_erase_versions: bool,
+    /// A key that may not delete at all: a DELETE by name answers 403.
+    pub cannot_delete_by_name: bool,
+    /// A listing page that says more follow gives no token for them.
+    pub list_drops_token: bool,
+    /// No answer carries a `Date`.
+    pub no_date: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -122,6 +139,15 @@ struct Object {
     meta: Vec<(String, String)>,
     /// The tag a multipart upload was completed with when it is not the MD5 of `bytes`; `None`: the bucket's own of them.
     etag: Option<String>,
+}
+
+/// One version of a name: its id (`null` when the bucket keeps none), when the bucket took it, and what it holds (`None`: a
+/// delete marker).
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Version {
+    id: String,
+    modified_ms: i64,
+    object: Option<Object>,
 }
 
 #[derive(Debug, Default)]
@@ -134,8 +160,9 @@ struct Upload {
 
 #[derive(Default)]
 struct State {
-    /// Every version of a key, oldest first; `None` is a delete marker. Unversioned keys hold one live version.
-    objects: BTreeMap<String, Vec<Option<Object>>>,
+    /// Every version of a key, oldest first. Unversioned keys hold one live version.
+    objects: BTreeMap<String, Vec<Version>>,
+    next_version: u64,
     uploads: BTreeMap<String, Upload>,
     next_upload: u64,
     seen: Vec<Seen>,
@@ -270,8 +297,8 @@ impl MemBucket {
 
     /// Stores `bytes` at `key` without a request (a bucket a test or another app filled).
     pub fn put(&self, key: &str, bytes: &[u8]) {
-        let versioned = self.shared.versioned;
-        store(&mut self.state().objects, versioned, key, Object { bytes: bytes.to_vec(), meta: Vec::new(), etag: None });
+        let (versioned, now) = (self.shared.versioned, self.now_ms());
+        store(&mut self.state(), versioned, now, key, Some(Object { bytes: bytes.to_vec(), meta: Vec::new(), etag: None }));
     }
 
     pub fn remove(&self, key: &str) {
@@ -308,16 +335,29 @@ impl MemBucket {
     }
 }
 
-fn live<'a>(objects: &'a BTreeMap<String, Vec<Option<Object>>>, key: &str) -> Option<&'a Object> {
-    objects.get(key).and_then(|v| v.last()).and_then(Option::as_ref)
+/// The newest version of `key` when it is not a delete marker, and when the bucket took it.
+fn latest<'a>(objects: &'a BTreeMap<String, Vec<Version>>, key: &str) -> Option<(&'a Object, i64)> {
+    objects.get(key).and_then(|v| v.last()).and_then(|v| v.object.as_ref().map(|o| (o, v.modified_ms)))
 }
 
-fn store(objects: &mut BTreeMap<String, Vec<Option<Object>>>, versioned: bool, key: &str, object: Object) {
-    let versions = objects.entry(key.to_owned()).or_default();
+fn live<'a>(objects: &'a BTreeMap<String, Vec<Version>>, key: &str) -> Option<&'a Object> {
+    latest(objects, key).map(|(o, _)| o)
+}
+
+/// A write (or, with `None`, a delete marker) of `key` at `now_ms`: a version of its own where versions are kept, else the
+/// name's one version `null`.
+fn store(state: &mut State, versioned: bool, now_ms: i64, key: &str, object: Option<Object>) {
+    let id = if versioned {
+        state.next_version += 1;
+        format!("v{}", state.next_version)
+    } else {
+        "null".to_owned()
+    };
+    let versions = state.objects.entry(key.to_owned()).or_default();
     if !versioned {
         versions.clear();
     }
-    versions.push(Some(object));
+    versions.push(Version { id, modified_ms: now_ms, object });
 }
 
 impl Door for MemDoor {
@@ -416,7 +456,8 @@ impl MemDoor {
 
     /// The `Date` every answer carries, and no error text with the answer to a HEAD.
     fn finish(&self, method: Method, mut r: Response) -> Response {
-        if r.header("Date").is_none() {
+        let no_date = MemBucket { shared: self.shared.clone() }.state().quirks.no_date;
+        if r.header("Date").is_none() && !no_date {
             r.headers.push(Header::new("Date", &http_date(self.shared.now_ms.load(Ordering::SeqCst))));
         }
         if method == Method::Head {
@@ -477,6 +518,7 @@ impl MemBucket {
         match call.method {
             Method::Head => Response { status: 200, ..Response::default() },
             Method::Get if call.param("list-type") == Some("2") => list(state, call, &self.shared.bucket),
+            Method::Get if call.has_param("versions") => list_versions(state, call, &self.shared.bucket, self.shared.versioned),
             Method::Get if call.has_param("uploads") => {
                 let prefix = call.param("prefix").unwrap_or("");
                 let mut x = format!("<?xml version=\"1.0\" encoding=\"UTF-8\"?><ListMultipartUploadsResult><Bucket>{}</Bucket><IsTruncated>false</IsTruncated>", self.shared.bucket);
@@ -525,25 +567,46 @@ impl MemBucket {
                 }
                 xml(x + "</ListPartsResult>")
             }
-            (Method::Post, Some(id)) => complete(state, self.shared.versioned, key, &id, &body),
+            (Method::Post, Some(id)) => complete(state, self.shared.versioned, self.now_ms(), key, &id, &body),
             (Method::Delete, Some(id)) => match state.uploads.remove(&id) {
                 Some(_) => Response { status: 204, ..Response::default() },
                 None => error(404, Some("NoSuchUpload"), Vec::new()),
             },
             (Method::Delete, None) => {
+                // One version, where versions are kept; else (and with no `versionId`) the name: final without versions, a
+                // delete marker with them.
+                if let (Some(version), true) = (call.param("versionId"), self.shared.versioned) {
+                    if state.quirks.cannot_erase_versions {
+                        return error(403, Some("AccessDenied"), Vec::new());
+                    }
+                    if let Some(list) = state.objects.get_mut(key) {
+                        list.retain(|v| v.id != version);
+                        if list.is_empty() {
+                            state.objects.remove(key);
+                        }
+                    }
+                    return Response { status: 204, ..Response::default() };
+                }
+                if state.quirks.cannot_delete_by_name {
+                    return error(403, Some("AccessDenied"), Vec::new());
+                }
                 if self.shared.versioned {
                     if state.objects.contains_key(key) {
-                        state.objects.entry(key.to_owned()).or_default().push(None);
+                        store(state, true, self.now_ms(), key, None);
                     }
                 } else {
                     state.objects.remove(key);
                 }
                 Response { status: 204, ..Response::default() }
             }
+            (Method::Put, None) if call.header("x-amz-copy-source").is_some() => {
+                let source = call.header("x-amz-copy-source").unwrap_or("").to_owned();
+                copy(state, self.shared.versioned, self.now_ms(), &self.shared.bucket, key, &source)
+            }
             (Method::Put, None) => {
                 let stored = stored_body(&mut state.quirks, body);
                 let tag = answered_etag(&mut state.quirks, &stored);
-                store(&mut state.objects, self.shared.versioned, key, Object { bytes: stored, meta, etag: None });
+                store(state, self.shared.versioned, self.now_ms(), key, Some(Object { bytes: stored, meta, etag: None }));
                 write_reply(&state.quirks, tag)
             }
             (Method::Get | Method::Head, None) => read(state, call, key),
@@ -597,7 +660,7 @@ fn answered_etag(q: &mut Quirks, stored: &[u8]) -> String {
 
 fn read(state: &State, call: &Call, key: &str) -> Response {
     let head = call.method == Method::Head;
-    let Some(o) = live(&state.objects, key) else {
+    let Some((o, modified_ms)) = latest(&state.objects, key) else {
         return if head { Response { status: 404, ..Response::default() } } else { error(404, Some("NoSuchKey"), Vec::new()) };
     };
     let len = o.bytes.len();
@@ -606,6 +669,7 @@ fn read(state: &State, call: &Call, key: &str) -> Response {
     headers.extend(o.meta.iter().cloned());
     let range = if state.quirks.ignores_range { None } else { call.header("range").map(str::to_owned) };
     let Some(range) = range else {
+        headers.push(("Last-Modified".to_owned(), http_date(modified_ms)));
         headers.push(("Content-Length".to_owned(), len.to_string()));
         return Response { status: 200, headers: pairs(headers), body: if head { Vec::new() } else { o.bytes.clone() }, error_body: Vec::new() };
     };
@@ -655,11 +719,11 @@ fn list(state: &State, call: &Call, bucket: &str) -> Response {
             None => call.param("start-after").map(str::to_owned),
         }
     };
-    let keys: Vec<(&String, &Object)> = state
+    let keys: Vec<(&String, (&Object, i64))> = state
         .objects
         .iter()
         .filter(|(k, _)| k.starts_with(prefix) && after.as_ref().is_none_or(|a| k.as_str() > a.as_str()))
-        .filter_map(|(k, _)| live(&state.objects, k).map(|o| (k, o)))
+        .filter_map(|(k, _)| latest(&state.objects, k).map(|o| (k, o)))
         .collect();
     let page = &keys[..keys.len().min(state.quirks.list_page_size.unwrap_or(max))];
     let truncated = keys.len() > page.len();
@@ -668,18 +732,91 @@ fn list(state: &State, call: &Call, bucket: &str) -> Response {
         escape(prefix),
         page.len()
     );
-    if truncated && let Some((last, _)) = page.last() {
+    if truncated
+        && !state.quirks.list_drops_token
+        && let Some((last, _)) = page.last()
+    {
         let padding = if state.quirks.list_token_padding > 0 { format!("~{}", "t".repeat(state.quirks.list_token_padding)) } else { String::new() };
         x += &format!("<NextContinuationToken>{}{padding}</NextContinuationToken>", gcb_core::to_hex(last.as_bytes()));
     }
-    for (k, o) in page {
+    for (k, (o, modified_ms)) in page {
         let size = state.quirks.listed_sizes.get(k.as_str()).copied().unwrap_or(o.bytes.len() as u64);
-        x += &format!("<Contents><Key>{}</Key><Size>{size}</Size><ETag>{}</ETag></Contents>", escape(k), escape(&md5::etag(&o.bytes)));
+        x += &format!("<Contents><Key>{}</Key><LastModified>{}</LastModified><Size>{size}</Size><ETag>{}</ETag></Contents>", escape(k), instant(*modified_ms), escape(&md5::etag(&o.bytes)));
     }
     xml(x + "</ListBucketResult>")
 }
 
-fn complete(state: &mut State, versioned: bool, key: &str, id: &str, body: &[u8]) -> Response {
+/// ListObjectVersions (Kotlin `FakeS3Server.listVersions`): the newest version of a name first, as S3 lists them; where no
+/// versions are kept, each name's one version `null`. The key marker of a next page is how many versions came before it.
+fn list_versions(state: &State, call: &Call, bucket: &str, versioned: bool) -> Response {
+    if state.quirks.versions_not_implemented {
+        return error(501, Some("NotImplemented"), Vec::new());
+    }
+    let prefix = call.param("prefix").unwrap_or("");
+    let mut all: Vec<(&String, &Version, bool)> = Vec::new();
+    for (k, list) in state.objects.iter().filter(|(k, _)| k.starts_with(prefix)) {
+        if versioned {
+            all.extend(list.iter().enumerate().rev().map(|(i, v)| (k, v, i + 1 == list.len())));
+        } else if let Some(v) = list.last().filter(|v| v.object.is_some()) {
+            all.push((k, v, true));
+        }
+    }
+    let from: usize = call.param("key-marker").and_then(|m| m.parse().ok()).unwrap_or(0);
+    let page: Vec<_> = all.iter().skip(from).take(state.quirks.versions_page_size.unwrap_or(usize::MAX)).collect();
+    let truncated = from + page.len() < all.len();
+    let mut x = format!("<?xml version=\"1.0\" encoding=\"UTF-8\"?><ListVersionsResult><Name>{bucket}</Name><Prefix>{}</Prefix><IsTruncated>{truncated}</IsTruncated>", escape(prefix));
+    if truncated && !state.quirks.versions_drop_marker {
+        x += &format!("<NextKeyMarker>{}</NextKeyMarker><NextVersionIdMarker>m</NextVersionIdMarker>", from + page.len());
+    }
+    for (k, v, latest) in page {
+        let kind = if v.object.is_none() { "DeleteMarker" } else { "Version" };
+        let id = if versioned { v.id.as_str() } else { "null" };
+        x += &format!("<{kind}><Key>{}</Key><VersionId>{id}</VersionId><IsLatest>{latest}</IsLatest><LastModified>{}</LastModified></{kind}>", escape(k), instant(v.modified_ms));
+    }
+    xml(x + "</ListVersionsResult>")
+}
+
+/// `%XX` decoded (a copy source is sent encoded as a path).
+fn percent_decoded(s: &str) -> String {
+    let b = s.as_bytes();
+    let mut out = Vec::with_capacity(b.len());
+    let mut i = 0;
+    while i < b.len() {
+        match s.get(i + 1..i + 3).filter(|_| b[i] == b'%').and_then(|h| u8::from_str_radix(h, 16).ok()) {
+            Some(byte) => {
+                out.push(byte);
+                i += 3;
+            }
+            None => {
+                out.push(b[i]);
+                i += 1;
+            }
+        }
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+/// CopyObject inside the bucket (Kotlin `FakeS3Server.copy`): from a version of a name (the live object with no
+/// `versionId`) to `key`, as a new write.
+fn copy(state: &mut State, versioned: bool, now_ms: i64, bucket: &str, key: &str, source: &str) -> Response {
+    let (path, query) = source.split_once('?').unwrap_or((source, ""));
+    let path = percent_decoded(path);
+    let Some(from) = path.strip_prefix('/').unwrap_or(&path).strip_prefix(bucket).and_then(|rest| rest.strip_prefix('/')) else {
+        return error(400, Some("InvalidRequest"), Vec::new());
+    };
+    let version = query.split_once("versionId=").map(|(_, v)| percent_decoded(v)).unwrap_or_default();
+    let found = if version.is_empty() {
+        live(&state.objects, from).cloned()
+    } else {
+        state.objects.get(from).and_then(|list| list.iter().find(|v| v.id == version)).and_then(|v| v.object.clone())
+    };
+    let Some(object) = found else { return error(404, Some("NoSuchVersion"), Vec::new()) };
+    let tag = md5::etag(&object.bytes);
+    store(state, versioned, now_ms, key, Some(object));
+    xml(format!("<?xml version=\"1.0\"?><CopyObjectResult><ETag>{}</ETag></CopyObjectResult>", escape(&tag)))
+}
+
+fn complete(state: &mut State, versioned: bool, now_ms: i64, key: &str, id: &str, body: &[u8]) -> Response {
     let text = String::from_utf8_lossy(body);
     let mut listed: Vec<(u32, String)> = Vec::new();
     for part in text.split("<Part>").skip(1) {
@@ -714,7 +851,7 @@ fn complete(state: &mut State, versioned: bool, key: &str, id: &str, body: &[u8]
     state.uploads.remove(id);
     let of_parts = state.quirks.multipart_etags_of_parts.then(|| format!("\"{}-{}\"", gcb_core::to_hex(&md5::md5(&part_md5s)), listed.len()));
     let tag = of_parts.clone().unwrap_or_else(|| format!("\"{}-{}\"", gcb_core::to_hex(&md5::md5(&out)), listed.len()));
-    store(&mut state.objects, versioned, key, Object { bytes: out, meta, etag: of_parts });
+    store(state, versioned, now_ms, key, Some(Object { bytes: out, meta, etag: of_parts }));
     xml(format!("<?xml version=\"1.0\"?><CompleteMultipartUploadResult><Key>{}</Key><ETag>{}</ETag></CompleteMultipartUploadResult>", escape(key), escape(&tag)))
 }
 
@@ -740,6 +877,15 @@ pub fn http_date(ms: i64) -> String {
     let weekday = ["Thu", "Fri", "Sat", "Sun", "Mon", "Tue", "Wed"][days.rem_euclid(7) as usize];
     let month = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"][(m - 1) as usize];
     format!("{weekday}, {d:02} {month} {y} {:02}:{:02}:{:02} GMT", rest / 3600, rest % 3600 / 60, rest % 60)
+}
+
+/// A time as a listing writes it (Kotlin `Instant.toString`): milliseconds only when there are any.
+fn instant(ms: i64) -> String {
+    let whole = iso_date(ms);
+    match ms.rem_euclid(1000) {
+        0 => whole.replace(".000Z", "Z"),
+        part => whole.replace(".000Z", &format!(".{part:03}Z")),
+    }
 }
 
 fn iso_date(ms: i64) -> String {

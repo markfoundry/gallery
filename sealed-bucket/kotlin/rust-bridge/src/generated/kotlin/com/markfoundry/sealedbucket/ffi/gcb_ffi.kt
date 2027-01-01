@@ -739,6 +739,9 @@ internal interface UniffiCallbackInterfaceClockPortMethod0 : com.sun.jna.Callbac
     fun callback(`uniffiHandle`: Long,`uniffiOutReturn`: LongByReference,uniffiCallStatus: UniffiRustCallStatus,)
 }
 internal interface UniffiCallbackInterfaceClockPortMethod1 : com.sun.jna.Callback {
+    fun callback(`uniffiHandle`: Long,`uniffiOutReturn`: LongByReference,uniffiCallStatus: UniffiRustCallStatus,)
+}
+internal interface UniffiCallbackInterfaceClockPortMethod2 : com.sun.jna.Callback {
     fun callback(`uniffiHandle`: Long,`ms`: Long,`cancel`: Long,`uniffiOutReturn`: ByteByReference,uniffiCallStatus: UniffiRustCallStatus,)
 }
 internal interface UniffiCallbackInterfaceConsentPortMethod0 : com.sun.jna.Callback {
@@ -985,24 +988,27 @@ internal open class UniffiVTableCallbackInterfaceBackupControlPort(
     }
 
 }
-@Structure.FieldOrder("uniffiFree", "uniffiClone", "nowMs", "sleepMs")
+@Structure.FieldOrder("uniffiFree", "uniffiClone", "nowMs", "elapsedMs", "sleepMs")
 internal open class UniffiVTableCallbackInterfaceClockPort(
     @JvmField internal var `uniffiFree`: UniffiCallbackInterfaceFree? = null,
     @JvmField internal var `uniffiClone`: UniffiCallbackInterfaceClone? = null,
     @JvmField internal var `nowMs`: UniffiCallbackInterfaceClockPortMethod0? = null,
-    @JvmField internal var `sleepMs`: UniffiCallbackInterfaceClockPortMethod1? = null,
+    @JvmField internal var `elapsedMs`: UniffiCallbackInterfaceClockPortMethod1? = null,
+    @JvmField internal var `sleepMs`: UniffiCallbackInterfaceClockPortMethod2? = null,
 ) : Structure() {
     class UniffiByValue(
         `uniffiFree`: UniffiCallbackInterfaceFree? = null,
         `uniffiClone`: UniffiCallbackInterfaceClone? = null,
         `nowMs`: UniffiCallbackInterfaceClockPortMethod0? = null,
-        `sleepMs`: UniffiCallbackInterfaceClockPortMethod1? = null,
-    ): UniffiVTableCallbackInterfaceClockPort(`uniffiFree`,`uniffiClone`,`nowMs`,`sleepMs`,), Structure.ByValue
+        `elapsedMs`: UniffiCallbackInterfaceClockPortMethod1? = null,
+        `sleepMs`: UniffiCallbackInterfaceClockPortMethod2? = null,
+    ): UniffiVTableCallbackInterfaceClockPort(`uniffiFree`,`uniffiClone`,`nowMs`,`elapsedMs`,`sleepMs`,), Structure.ByValue
 
    internal fun uniffiSetValue(other: UniffiVTableCallbackInterfaceClockPort) {
         `uniffiFree` = other.`uniffiFree`
         `uniffiClone` = other.`uniffiClone`
         `nowMs` = other.`nowMs`
+        `elapsedMs` = other.`elapsedMs`
         `sleepMs` = other.`sleepMs`
     }
 
@@ -1605,6 +1611,8 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_gcb_ffi_checksum_method_clockport_now_ms(
     ): Int
+    external fun uniffi_gcb_ffi_checksum_method_clockport_elapsed_ms(
+    ): Int
     external fun uniffi_gcb_ffi_checksum_method_clockport_sleep_ms(
     ): Int
     external fun uniffi_gcb_ffi_checksum_method_consentport_allows(
@@ -1917,6 +1925,8 @@ internal object UniffiLib {
     external fun uniffi_gcb_ffi_fn_init_callback_vtable_clockport(`vtable`: UniffiVTableCallbackInterfaceClockPort,
     ): Unit
     external fun uniffi_gcb_ffi_fn_method_clockport_now_ms(`ptr`: Long,uniffi_out_err: Pointer, 
+    ): Long
+    external fun uniffi_gcb_ffi_fn_method_clockport_elapsed_ms(`ptr`: Long,uniffi_out_err: Pointer, 
     ): Long
     external fun uniffi_gcb_ffi_fn_method_clockport_sleep_ms(`ptr`: Long,`ms`: Long,`cancel`: Long,uniffi_out_err: Pointer, 
     ): Byte
@@ -2549,7 +2559,10 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_gcb_ffi_checksum_method_clockport_now_ms() and 0xFFFF) != 40641) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_gcb_ffi_checksum_method_clockport_sleep_ms() and 0xFFFF) != 19134) {
+    if ((lib.uniffi_gcb_ffi_checksum_method_clockport_elapsed_ms() and 0xFFFF) != 59861) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_gcb_ffi_checksum_method_clockport_sleep_ms() and 0xFFFF) != 55395) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_gcb_ffi_checksum_method_consentport_allows() and 0xFFFF) != 54235) {
@@ -4221,6 +4234,12 @@ public interface ClockPort {
     fun `nowMs`(): kotlin.Long
     
     /**
+     * Milliseconds on a clock that only goes forward and keeps counting while the device sleeps (on Android
+     * `SystemClock.elapsedRealtime`): the bucket's own time is its last `Date` plus the time since on this clock. Never throws.
+     */
+    fun `elapsedMs`(): kotlin.Long
+    
+    /**
      * Waits `ms` or until `cancel` fires; false when it was cancelled.
      */
     fun `sleepMs`(`ms`: kotlin.Long, `cancel`: Cancel): kotlin.Boolean
@@ -4352,6 +4371,23 @@ open class ClockPortImpl: Disposable, AutoCloseable, ClockPort
 
     
     /**
+     * Milliseconds on a clock that only goes forward and keeps counting while the device sleeps (on Android
+     * `SystemClock.elapsedRealtime`): the bucket's own time is its last `Date` plus the time since on this clock. Never throws.
+     */override fun `elapsedMs`(): kotlin.Long {
+            return FfiConverterLong.lift(
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_gcb_ffi_fn_method_clockport_elapsed_ms(
+        it,
+        _status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
      * Waits `ms` or until `cancel` fires; false when it was cancelled.
      */override fun `sleepMs`(`ms`: kotlin.Long, `cancel`: Cancel): kotlin.Boolean {
             return FfiConverterBoolean.lift(
@@ -4397,7 +4433,18 @@ internal object uniffiCallbackInterfaceClockPort {
             uniffiTraitInterfaceCall(uniffiCallStatus, makeCall, writeReturn)
         }
     }
-    internal object `sleepMs`: UniffiCallbackInterfaceClockPortMethod1 {
+    internal object `elapsedMs`: UniffiCallbackInterfaceClockPortMethod1 {
+        override fun callback(`uniffiHandle`: Long,`uniffiOutReturn`: LongByReference,uniffiCallStatus: UniffiRustCallStatus,) {
+            val uniffiObj = FfiConverterTypeClockPort.handleMap.get(uniffiHandle)
+            val makeCall = { ->
+                uniffiObj.`elapsedMs`(
+                )
+            }
+            val writeReturn = { value: kotlin.Long -> uniffiOutReturn.setValue(FfiConverterLong.lower(value)) }
+            uniffiTraitInterfaceCall(uniffiCallStatus, makeCall, writeReturn)
+        }
+    }
+    internal object `sleepMs`: UniffiCallbackInterfaceClockPortMethod2 {
         override fun callback(`uniffiHandle`: Long,`ms`: Long,`cancel`: Long,`uniffiOutReturn`: ByteByReference,uniffiCallStatus: UniffiRustCallStatus,) {
             val uniffiObj = FfiConverterTypeClockPort.handleMap.get(uniffiHandle)
             val makeCall = { ->
@@ -4427,6 +4474,7 @@ internal object uniffiCallbackInterfaceClockPort {
         uniffiFree,
         uniffiClone,
         `nowMs`,
+        `elapsedMs`,
         `sleepMs`,
     )
 

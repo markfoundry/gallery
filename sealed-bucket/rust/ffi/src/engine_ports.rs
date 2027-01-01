@@ -548,6 +548,9 @@ impl p::Places for ForeignPlaces {
 #[cfg_attr(feature = "uniffi", uniffi::export(with_foreign))]
 pub trait ClockPort: Send + Sync {
     fn now_ms(&self) -> i64;
+    /// Milliseconds on a clock that only goes forward and keeps counting while the device sleeps (on Android
+    /// `SystemClock.elapsedRealtime`): the bucket's own time is its last `Date` plus the time since on this clock. Never throws.
+    fn elapsed_ms(&self) -> i64;
     /// Waits `ms` or until `cancel` fires; false when it was cancelled.
     fn sleep_ms(&self, ms: i64, cancel: Arc<Cancel>) -> bool;
 }
@@ -557,6 +560,10 @@ pub struct ForeignClock(pub Arc<dyn ClockPort>);
 impl p::Clock for ForeignClock {
     fn now_ms(&self) -> i64 {
         self.0.now_ms()
+    }
+
+    fn elapsed_ms(&self) -> i64 {
+        self.0.elapsed_ms()
     }
 
     fn sleep_ms(&self, ms: u64, cancel: Arc<EngineCancel>) -> bool {

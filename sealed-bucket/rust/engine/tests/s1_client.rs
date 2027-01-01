@@ -420,6 +420,10 @@ impl gcb_engine::ports::Clock for StopAfter {
         self.inner.now_ms()
     }
 
+    fn elapsed_ms(&self) -> i64 {
+        self.inner.elapsed_ms()
+    }
+
     fn sleep_ms(&self, ms: u64, cancel: std::sync::Arc<gcb_engine::cancel::Cancel>) -> bool {
         let ok = self.inner.sleep_ms(ms, cancel.clone());
         if self.inner.slept_ms.load(std::sync::atomic::Ordering::SeqCst) >= self.after {

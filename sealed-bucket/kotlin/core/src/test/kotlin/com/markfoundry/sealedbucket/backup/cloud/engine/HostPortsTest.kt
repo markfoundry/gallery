@@ -28,6 +28,28 @@ class HostPortsTest {
     }
 
     @Test
+    fun theElapsedClockIsTheHostsOwnAndNeverTheWallClock() {
+        var at = 41_000L
+        val clock = SystemClock(elapsed = { at })
+        assertEquals(41_000L, clock.elapsedMs())
+        at += 250
+        assertEquals("asked at each call", 41_250L, clock.elapsedMs())
+        val before = System.nanoTime() / 1_000_000
+        assertTrue("the default only goes forward", SystemClock().elapsedMs() in before..System.nanoTime() / 1_000_000)
+    }
+
+    @Test
+    fun anElapsedClockThatThrowsCrossesAsAFixedTextWithNothingOfTheHostInIt() {
+        val thrown = try {
+            SystemClock(elapsed = { throw IllegalStateException("/data/user/0/somewhere") }).elapsedMs()
+            null
+        } catch (e: PortFailed) {
+            e
+        }
+        assertTrue(thrown != null && "somewhere" !in thrown.stackTraceToString())
+    }
+
+    @Test
     fun aWaitLastsItsLengthWhenNobodyStopsIt() {
         val start = System.nanoTime()
         assertTrue(SystemClock(step = 5).sleepMs(60, Cancel()))

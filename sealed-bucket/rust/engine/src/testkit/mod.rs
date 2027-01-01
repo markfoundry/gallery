@@ -13,7 +13,7 @@ pub mod s3;
 pub mod s4;
 pub mod s5;
 
-pub use fakes::{Allow, ManualClock, MemStore, SeqRng, VecLog};
+pub use fakes::{Allow, ELAPSED_START_MS, ManualClock, MemStore, SeqRng, VecLog};
 pub use rig::{MemDoors, MemWrap, Rig, Spot};
 pub use mem_bucket::{Fault, MemBucket, MemDoor, Quirks, Seen, MIN_PART, http_date, watched};
 pub use signed_bucket::{SignedBucket, Wire, signature_of};
