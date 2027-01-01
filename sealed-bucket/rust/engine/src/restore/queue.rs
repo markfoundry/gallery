@@ -36,20 +36,8 @@ const HEAD_BYTES: u64 = 32;
 pub const FILE_NAME: &str = crate::repository::files::RESTORE_QUEUE;
 const MEDIA_URI: &str = "content://media/";
 
-/// Why one restore item did not land (Kotlin `RestoreWhy`, its four values in its order, spelled in the file as Kotlin
-/// names them). `crate::error::RestoreWhy` holds the three the ffi mirrors today; it takes the fourth, and this one goes,
-/// with the port ask of docs/RUST_WIRING.md section 11 row 13.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub enum RestoreWhy {
-    /// A chunk or the file's hash did not pass its check: the row was deleted.
-    Damaged,
-    /// Not in the bucket any more.
-    Missing,
-    /// Deleted from the backup on purpose, on this or another device: not restored and never tried again.
-    DeletedFromBackup,
-    /// The phone did not let the file be written (or published), or showed it with another size than its own.
-    NotWritten,
-}
+/// Why one restore item did not land: the engine's one enum, which the ffi mirrors value for value.
+pub use crate::error::RestoreWhy;
 
 /// Where one item of a restore is (design 3.5). Each is saved before the step after it begins.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]

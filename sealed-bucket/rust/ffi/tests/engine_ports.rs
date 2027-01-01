@@ -216,10 +216,12 @@ impl m::SecretWrapPort for HostWrap {
 struct HostRng {
     inner: SeqRng,
     full: AtomicBool,
+    asked: AtomicUsize,
 }
 
 impl m::RngPort for HostRng {
     fn bytes(&self, len: u32) -> Result<Vec<u8>, m::HostError> {
+        self.asked.fetch_add(1, SeqCst);
         if self.full.load(SeqCst) {
             return Err(m::HostError::Full);
         }
@@ -888,10 +890,14 @@ fn a_restore_writes_hidden_files_and_records_them_through_the_hosts_library_and_
         rebuilt: false,
     };
     list.entries.lock().unwrap().insert(id.clone(), entry.clone());
-    RestoreQueueFile::new(keep.clone(), Some(stamp.clone())).begin(&[(id.clone(), entry.size)], false).unwrap().unwrap();
+    // The queue takes its steps as the job's does (one line a step), with the host's randomness for the file's generation.
+    let draws = Arc::new(HostRng::default());
+    let rng: Arc<dyn Rng> = Arc::new(m::ForeignRng(draws.clone()));
+    RestoreQueueFile::new(keep.clone(), Some(stamp.clone())).stepping(rng.clone()).begin(&[(id.clone(), entry.size)], false).unwrap().unwrap();
+    let begun = draws.asked.load(SeqCst);
     let clock = Arc::new(AtomicI64::new(1_850_000_000_000));
     let engine = RestoreEngine {
-        queue: RestoreQueueFile::new(keep, Some(stamp)),
+        queue: RestoreQueueFile::new(keep, Some(stamp)).stepping(rng),
         bucket,
         phone: Arc::new(m::ForeignPhoneSide(host.clone())),
         ledger: Arc::new(LedgerOf { ledger: Arc::new(m::ForeignLedger(Arc::new(HostLedger(ledger.clone())))), target_id: TARGET.to_owned() }),
@@ -908,6 +914,7 @@ fn a_restore_writes_hidden_files_and_records_them_through_the_hosts_library_and_
     let end = engine.run();
     assert_eq!((end.status, end.restored), (RestoreStatus::Done, 1), "{end:?}");
     assert_eq!(m::RestoreStatus::from(end.status), m::RestoreStatus::Done);
+    assert!(begun > 0 && draws.asked.load(SeqCst) > begun, "each stepped queue drew its file's generation through the host's port");
     let row = phone.with(|p| p.copies_of(&plain)).pop().expect("the file is on the phone");
     assert_eq!((row.relative_path.as_str(), row.name.as_str(), row.taken_ms), ("DCIM/Camera/", "IMG_1.jpg", entry.taken_ms));
     assert!(phone.with(|p| p.publishes.iter().all(|b| b == &plain)), "only verified bytes were shown");

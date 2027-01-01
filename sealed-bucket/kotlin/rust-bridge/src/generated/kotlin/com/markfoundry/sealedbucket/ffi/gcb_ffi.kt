@@ -1557,6 +1557,10 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_gcb_ffi_checksum_method_enginerepository_destination(
     ): Int
+    external fun uniffi_gcb_ffi_checksum_method_enginerepository_listed(
+    ): Int
+    external fun uniffi_gcb_ffi_checksum_method_enginerepository_release_run(
+    ): Int
     external fun uniffi_gcb_ffi_checksum_method_enginerepository_setup(
     ): Int
     external fun uniffi_gcb_ffi_checksum_method_enginerepository_stamp(
@@ -1842,6 +1846,10 @@ internal object UniffiLib {
     ): RustBuffer.ByValue
     external fun uniffi_gcb_ffi_fn_method_enginerepository_destination(`ptr`: Long,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
+    external fun uniffi_gcb_ffi_fn_method_enginerepository_listed(`ptr`: Long,uniffi_out_err: Pointer, 
+    ): Byte
+    external fun uniffi_gcb_ffi_fn_method_enginerepository_release_run(`ptr`: Long,uniffi_out_err: Pointer, 
+    ): Unit
     external fun uniffi_gcb_ffi_fn_method_enginerepository_setup(`ptr`: Long,`consent`: Long,uniffi_out_err: Pointer, 
     ): Long
     external fun uniffi_gcb_ffi_fn_method_enginerepository_stamp(`ptr`: Long,uniffi_out_err: Pointer, 
@@ -2478,6 +2486,12 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_gcb_ffi_checksum_method_enginerepository_destination() and 0xFFFF) != 50194) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if ((lib.uniffi_gcb_ffi_checksum_method_enginerepository_listed() and 0xFFFF) != 27035) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_gcb_ffi_checksum_method_enginerepository_release_run() and 0xFFFF) != 14951) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if ((lib.uniffi_gcb_ffi_checksum_method_enginerepository_setup() and 0xFFFF) != 23897) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
@@ -2739,7 +2753,7 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_gcb_ffi_checksum_method_storeport_replace() and 0xFFFF) != 59179) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_gcb_ffi_checksum_method_storeport_append() and 0xFFFF) != 54690) {
+    if ((lib.uniffi_gcb_ffi_checksum_method_storeport_append() and 0xFFFF) != 55934) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_gcb_ffi_checksum_method_storeport_delete() and 0xFFFF) != 23141) {
@@ -4966,6 +4980,22 @@ public interface EngineRepositoryInterface {
     fun `destination`(): Destination?
     
     /**
+     * Asked after `back_up` (Kotlin `KeyedTarget.listed`, the worker's question once its run ended): whether every file the
+     * last run sent is in the list a restore reads. Entries still only in this device's journal are tried once more (the
+     * bucket is looked at first), and the answer is false while any is left: such a file is in the bucket and no other
+     * device can find it. True when no run's target is kept (none ran, it could not be made so nothing was sent, or
+     * `release_run` put it down). False while another run is going: nothing is asked of the bucket beside it. The run's own
+     * stop still ends it. Never fails.
+     */
+    fun `listed`(): kotlin.Boolean
+    
+    /**
+     * The host is done with the last run's target (Kotlin `KeyedTarget.release`): its keys are wiped. `listed` answers
+     * true after it.
+     */
+    fun `releaseRun`()
+    
+    /**
      * The setup of a destination under `consent`: the form's, for exactly the host and bucket typed in it (Kotlin
      * `CloudSession.setup(context, consent)`). Never the repository's saved consent, so a setup reaches no host the user has
      * not typed in the form. Its attempts each have their own doors and stop.
@@ -5174,6 +5204,43 @@ open class EngineRepository: Disposable, AutoCloseable, EngineRepositoryInterfac
     }
     )
     }
+    
+
+    
+    /**
+     * Asked after `back_up` (Kotlin `KeyedTarget.listed`, the worker's question once its run ended): whether every file the
+     * last run sent is in the list a restore reads. Entries still only in this device's journal are tried once more (the
+     * bucket is looked at first), and the answer is false while any is left: such a file is in the bucket and no other
+     * device can find it. True when no run's target is kept (none ran, it could not be made so nothing was sent, or
+     * `release_run` put it down). False while another run is going: nothing is asked of the bucket beside it. The run's own
+     * stop still ends it. Never fails.
+     */override fun `listed`(): kotlin.Boolean {
+            return FfiConverterBoolean.lift(
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_gcb_ffi_fn_method_enginerepository_listed(
+        it,
+        _status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
+     * The host is done with the last run's target (Kotlin `KeyedTarget.release`): its keys are wiped. `listed` answers
+     * true after it.
+     */override fun `releaseRun`()
+        = 
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_gcb_ffi_fn_method_enginerepository_release_run(
+        it,
+        _status)
+}
+    }
+    
     
 
     
@@ -12669,7 +12736,7 @@ public object FfiConverterTypeSourceReaderPort: FfiConverter<SourceReaderPort, L
 
 /**
  * Named files in one folder of the device (Kotlin `Host.keep` or `Host.cache`): names flat or `dir/name`; `replace` is
- * atomic; `append` writes one call whole or not at all.
+ * atomic and durable; `append` writes one call whole or not at all, durably.
  */
 public interface StorePort {
     
@@ -12683,6 +12750,10 @@ public interface StorePort {
      */
     fun `replace`(`name`: kotlin.String, `bytes`: kotlin.ByteArray)
     
+    /**
+     * **Contract:** one call is added whole or not at all, and is durable once this answers, as `replace` is (written, then
+     * synced to the disk before the answer). The restore queue's steps and the journal rely on it.
+     */
     fun `append`(`name`: kotlin.String, `bytes`: kotlin.ByteArray)
     
     /**
@@ -12703,7 +12774,7 @@ public interface StorePort {
 
 /**
  * Named files in one folder of the device (Kotlin `Host.keep` or `Host.cache`): names flat or `dir/name`; `replace` is
- * atomic; `append` writes one call whole or not at all.
+ * atomic and durable; `append` writes one call whole or not at all, durably.
  */
 open class StorePortImpl: Disposable, AutoCloseable, StorePort
 {
@@ -12863,6 +12934,10 @@ open class StorePortImpl: Disposable, AutoCloseable, StorePort
     
 
     
+    /**
+     * **Contract:** one call is added whole or not at all, and is durable once this answers, as `replace` is (written, then
+     * synced to the disk before the answer). The restore queue's steps and the journal rely on it.
+     */
     @Throws(HostException::class)override fun `append`(`name`: kotlin.String, `bytes`: kotlin.ByteArray)
         = 
     callWithHandle {
@@ -17553,13 +17628,15 @@ public object FfiConverterTypeRestoreStatus: FfiConverterRustBuffer<RestoreStatu
 
 
 /**
- * Why one restore item did not land (Kotlin `RestoreWhy`).
+ * Why one restore item did not land (Kotlin `RestoreWhy`, its four values in its order). `DeletedFromBackup`: deleted
+ * from the backup on purpose, on this or another device; never tried again.
  */
 
 enum class RestoreWhy {
     
     DAMAGED,
     MISSING,
+    DELETED_FROM_BACKUP,
     NOT_WRITTEN;
 
     

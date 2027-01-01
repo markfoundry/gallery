@@ -4,6 +4,7 @@ import com.markfoundry.sealedbucket.ffi.HostException
 import com.markfoundry.sealedbucket.ffi.StoreEntry
 import com.markfoundry.sealedbucket.ffi.StorePort
 import java.io.File
+import java.io.FileDescriptor
 import java.io.FileOutputStream
 import java.io.IOException
 import java.io.RandomAccessFile
@@ -19,9 +20,11 @@ import java.util.UUID
  * [replace] is whole, atomic and durable once it returns (the port's contract, Kotlin's `writeSynced`): the bytes are written to a file in
  * [TEMP], synced, then renamed over the name, so a reader or a crash sees the old bytes or the new ones. [TEMP] is never listed, and a
  * store built over the folder deletes what a kill left there: files older than [STALE_MS] (a younger one can be another store's write in
- * flight, as two stores over one folder are allowed). [append] writes and syncs one call. A full disk is [HostException.Full].
+ * flight, as two stores over one folder are allowed). [append] is durable once it returns too (the port's contract): one call is written
+ * and synced before it answers, since the restore queue's steps and the journal rely on an answered append. A full disk is
+ * [HostException.Full]. [sync] puts an open file's bytes on the disk (a test watches it).
  */
-internal class FolderStore(private val root: File) : StorePort {
+internal class FolderStore(private val root: File, private val sync: (FileDescriptor) -> Unit = FileDescriptor::sync) : StorePort {
     init {
         try {
             val stale = System.currentTimeMillis() - STALE_MS
@@ -55,7 +58,7 @@ internal class FolderStore(private val root: File) : StorePort {
         try {
             FileOutputStream(temp).use {
                 it.write(bytes)
-                it.fd.sync()
+                sync(it.fd)
             }
             file.parentFile?.mkdirs()
             try {
@@ -74,7 +77,7 @@ internal class FolderStore(private val root: File) : StorePort {
         file.parentFile?.mkdirs()
         FileOutputStream(file, true).use {
             it.write(bytes)
-            it.fd.sync()
+            sync(it.fd)
         }
     }
 

@@ -32,6 +32,23 @@ class FolderStoreTest {
     }
 
     @Test
+    fun anAppendIsSyncedToTheDiskBeforeItAnswersAndAReplaceBeforeItsRename() {
+        // What the name held each time a file was synced.
+        val held = ArrayList<String>()
+        val watched = FolderStore(dir, sync = { fd ->
+            held += File(dir, "log").takeIf { it.isFile }?.readText().orEmpty()
+            fd.sync()
+        })
+        watched.append("log", "ab".toByteArray())
+        watched.append("log", "cd".toByteArray())
+        assertEquals("one sync an append, after its bytes were written", listOf("ab", "abcd"), held)
+        held.clear()
+        watched.replace("log", "xy".toByteArray())
+        assertEquals("the new bytes are synced beside the name, before they take it", listOf("abcd"), held)
+        assertEquals("xy", File(dir, "log").readText())
+    }
+
+    @Test
     fun aReplaceLeavesNoOtherFileBehindAndIsNeverListed() {
         repeat(5) { store.replace("cloud-restore.json", ByteArray(it)) }
         assertEquals(listOf("cloud-restore.json"), store.list("").map { it.name })

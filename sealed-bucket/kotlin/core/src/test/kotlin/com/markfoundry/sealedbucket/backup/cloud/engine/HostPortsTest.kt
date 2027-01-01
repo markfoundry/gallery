@@ -21,6 +21,15 @@ import com.markfoundry.sealedbucket.ffi.Link as EngineLink
 /** The engine's simple ports over the package's own types. The clock waits on a real `Cancel`, made and pressed in the Rust library. */
 class HostPortsTest {
     @Test
+    fun everyReasonARestoreItemDidNotLandHasItsOwnWordInThePackage() {
+        val engine = com.markfoundry.sealedbucket.ffi.RestoreWhy.entries
+        val worded = engine.map { it.worded() }
+        assertEquals("each by its own name, in the package's order", com.markfoundry.sealedbucket.backup.cloud.library.RestoreWhy.entries.toList(), worded)
+        assertEquals(engine.map { it.name }, worded.map { it.name })
+        assertEquals("deleted on purpose is its own reason", "DELETED_FROM_BACKUP", com.markfoundry.sealedbucket.ffi.RestoreWhy.DELETED_FROM_BACKUP.worded().name)
+    }
+
+    @Test
     fun theClockSaysMillisecondsOfTheWallClock() {
         val before = System.currentTimeMillis()
         val now = SystemClock().nowMs()

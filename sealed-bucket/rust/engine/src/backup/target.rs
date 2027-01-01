@@ -34,8 +34,11 @@ pub enum Fail {
     File,
     /// The file is too big for its parts (Kotlin `TargetFileTooBig`).
     TooBig,
-    /// The ledger could not be written (Kotlin `LedgerFull`).
+    /// The ledger could not be written: the phone has no room (Kotlin `LedgerFull`). The run ends `PhoneFull`.
     LedgerFull,
+    /// The ledger refused a write for any other reason (in Kotlin a throw of the ledger's that is not `LedgerFull`, which
+    /// leaves `run` as it was thrown): never a full phone. The run puts its target down and then fails as Kotlin's does.
+    Ledger,
     /// Too little room at the destination (Kotlin `BackupSpace.Refused`; a bucket never says its room).
     Refused { needed: u64, free: u64 },
 }
@@ -256,6 +259,9 @@ pub struct BucketBackupTarget {
     deleted_at: Mutex<HashMap<String, i64>>,
     /// Ids to send as a new copy whatever the bucket holds of them ("Back up again").
     again: Mutex<HashSet<String>>,
+    /// Ids this run wrote an entry for as a new copy, later than the tombstone it read: such an entry is not left out for a
+    /// deletion seen earlier (`flush_live`).
+    sent_anew: Mutex<HashSet<String>>,
     /// The marker this run read when it was a good one that says 1: what `raise_over_lines` writes over, and only while it
     /// still reads the same.
     good_marker: Mutex<Option<Vec<u8>>>,
@@ -304,6 +310,7 @@ impl BucketBackupTarget {
             late: Mutex::new(HashMap::new()),
             deleted_at: Mutex::new(HashMap::new()),
             again: Mutex::new(HashSet::new()),
+            sent_anew: Mutex::new(HashSet::new()),
             good_marker: Mutex::new(None),
             by_content: Mutex::new(None),
             uploaded: Mutex::new(HashMap::new()),
@@ -649,21 +656,25 @@ impl BucketBackupTarget {
         }
     }
 
-    /// Kotlin `flushLive`: stores the journal, without the entries of ids deleted since the list was read. A look that fails
-    /// stores nothing: the entries wait in the journal.
+    /// Kotlin `flushLive`: stores the journal, without the entries of ids deleted since the list was read, whichever look of
+    /// this run read the tombstone. A look that fails stores nothing: the entries wait in the journal.
     fn flush_live(&self) -> Result<(), CloudError> {
         let mut seen = lock(&self.seen_segments);
-        let told = &mut |gone: &HashMap<String, i64>, dropped: usize| {
+        // Every deletion seen since the list was read, not this look's alone: an upload may end after the look that read its
+        // id's tombstone, and its entry (dated by this phone) would then be stored by a flush that does not read that
+        // segment again. A copy this run sent anew, later than its tombstone, stays.
+        let gone = &mut |found: &HashMap<String, i64>| {
             let mut late = lock(&self.late);
-            for (id, at) in gone {
+            for (id, at) in found {
                 let kept = late.entry(format!("o/{id}")).or_insert(*at);
                 *kept = (*kept).max(*at);
             }
-            if !gone.is_empty() {
-                self.log.i("BucketBackupTarget".to_owned(), format!("flush: entries left out for ids deleted meanwhile={dropped}"));
-            }
+            let anew = lock(&self.sent_anew);
+            let ids = late.keys().map(|place| place.strip_prefix("o/").unwrap_or(place)).chain(found.keys().map(String::as_str));
+            ids.filter(|id| !anew.contains(*id)).map(str::to_owned).collect::<HashSet<String>>()
         };
-        self.index.flush_live(seen.get_or_insert_with(HashSet::new), told).map(|_| ())
+        let dropped = &mut |n: usize| self.log.i("BucketBackupTarget".to_owned(), format!("flush: entries left out for ids deleted meanwhile={n}"));
+        self.index.flush_live(seen.get_or_insert_with(HashSet::new), gone, dropped).map(|_| ())
     }
 
     /// Kotlin `entryTime`, when the entry of an upload is dated (spec/CLOUD_DELETE.md section 3.7): the phone's time, as
@@ -848,7 +859,11 @@ impl Upload<'_> {
         self.release();
         let head = t.guard(t.client.head(&self.object))?.filter(|h| h.size == self.total).ok_or(Fail::File)?;
         let sent = self.sha.take().ok_or(Fail::File)?.finish().map_err(|_| Fail::File)?;
-        t.index.add(CloudEntry { sha256: Some(sent.clone()), at_ms: t.entry_time(&self.hex)?, ..self.entry.clone() }).map_err(|_| Fail::File)?;
+        let at_ms = t.entry_time(&self.hex)?;
+        if anew {
+            lock(&t.sent_anew).insert(self.hex.clone());
+        }
+        t.index.add(CloudEntry { sha256: Some(sent.clone()), at_ms, ..self.entry.clone() }).map_err(|_| Fail::File)?;
         lock(&t.stored).remove(&self.hex);
         if lock(&t.by_content).is_some() {
             lock(&t.uploaded).entry(sent.clone()).or_insert_with(|| (self.hex.clone(), self.entry.size));
