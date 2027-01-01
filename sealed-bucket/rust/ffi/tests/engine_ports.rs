@@ -126,6 +126,10 @@ impl m::ClockPort for HostClock {
         self.0.now_ms()
     }
 
+    fn elapsed_ms(&self) -> i64 {
+        self.0.elapsed_ms()
+    }
+
     fn sleep_ms(&self, ms: i64, cancel: Arc<m::Cancel>) -> bool {
         self.0.sleep_ms(ms as u64, cancel.engine())
     }
@@ -627,8 +631,11 @@ fn a_bucket_client_sends_through_the_hosts_transport_asks_its_consent_and_waits_
     cancel.cancel();
     assert!(cancel.is_cancelled());
     assert_eq!(opened[0].closes.load(SeqCst), 1, "the stop closed the host's connections of that door");
-    let host_clock = m::ForeignClock(Arc::new(HostClock(manual)));
+    let host_clock = m::ForeignClock(Arc::new(HostClock(manual.clone())));
     assert!(!host_clock.sleep_ms(5, cancel.engine()), "the host's wait sees the same stop");
+    manual.set(5);
+    assert_eq!((host_clock.now_ms(), host_clock.elapsed_ms()), (5, manual.elapsed_ms()), "the elapsed clock is the host's own, not its wall clock");
+    assert!(host_clock.elapsed_ms() >= gcb_engine::testkit::ELAPSED_START_MS);
 }
 
 #[test]

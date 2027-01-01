@@ -180,13 +180,13 @@ fn key_object(s3: &S3Client) -> Result<Option<Vec<u8>>, CloudError> {
 }
 
 /// `repo.json` of `version` (1 for a new repository, `repair_version`'s for a repair), written (asking `live` first) and
-/// read back. A 2 goes without its raise time `r` ("just raised"): that is the bucket's own clock, which this client
-/// does not keep yet.
+/// read back. A 2 carries its raise time `r` by the bucket's own clock (the calls before this one gave it), never the
+/// phone's; none when the bucket gave no time ("just raised").
 fn put_marker(s3: &S3Client, code: &CloudCode, live: &dyn Fn() -> bool, version: i32) -> Result<Created, CloudError> {
     if !live() {
         return Ok(Created::Cancelled);
     }
-    let text = repo::repo_json_of(code.secret(), version, None).ok_or(CloudError::BadAnswer("a marker version"))?;
+    let text = repo::repo_json_of(code.secret(), version, s3.bucket_clock.now_ms()).ok_or(CloudError::BadAnswer("a marker version"))?;
     s3.put("repo.json", text, &[])?;
     let back = marker(s3)?.as_deref().and_then(repo::parse_repo);
     Ok(if back.is_some_and(|r| r.is_for(code.secret())) { Created::Done } else { Created::Failed(Some(CloudWhy::WrongCode)) })

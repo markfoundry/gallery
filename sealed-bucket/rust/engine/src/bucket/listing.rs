@@ -1,17 +1,21 @@
-//! The XML answers S3 gives (ListObjectsV2, ListMultipartUploads, ListParts, InitiateMultipartUpload): the few elements the
+//! The XML answers S3 gives (ListObjectsV2, ListObjectVersions, ListMultipartUploads, ListParts, InitiateMultipartUpload): the few elements the
 //! engine uses, read the way Kotlin's `S3Client` reads them (the first `<Tag>...</Tag>`, entities decoded, a missing number 0).
 //! Keys come back as the bucket wrote them, folder prefix included: the client takes it off.
 
 use crate::bucket::client::{Listed, OpenUpload};
+use crate::bucket::erase::ObjectVersion;
 use crate::bucket::errors::{days_from_civil, tag};
 use crate::error::CloudError;
 
-/// One page of a listing. `next` is opaque: sent back as it came.
+/// One page of a listing (Kotlin `S3Client.Page`). `next` is opaque: sent back as it came, `None` when there is no page to
+/// ask for. `unfinished`: the bucket said more names follow and gave no token for them, so the listing ended before its
+/// end; a reader that must know it saw everything checks it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ListPage {
     pub keys: Vec<Listed>,
     pub truncated: bool,
     pub next: Option<String>,
+    pub unfinished: bool,
 }
 
 /// One page of ListMultipartUploads and where the next one starts.
@@ -61,11 +65,12 @@ pub fn parse_list(xml: &[u8]) -> Result<ListPage, CloudError> {
     let xml = text(xml);
     let keys = blocks(&xml, "Contents")
         .into_iter()
-        .filter_map(|b| tag(b, "Key").map(|k| Listed { key: unescape(k), size: tag(b, "Size").and_then(|s| s.parse().ok()).unwrap_or(0) }))
+        .filter_map(|b| tag(b, "Key").map(|k| Listed { key: unescape(k), size: tag(b, "Size").and_then(|s| s.parse().ok()).unwrap_or(0), modified_ms: tag(b, "LastModified").and_then(iso_ms) }))
         .collect();
     let truncated = truncated(&xml);
     let next = if truncated { tag(&xml, "NextContinuationToken").map(unescape) } else { None };
-    Ok(ListPage { keys, truncated, next })
+    let unfinished = truncated && next.is_none();
+    Ok(ListPage { keys, truncated, next, unfinished })
 }
 
 pub fn parse_uploads(xml: &[u8]) -> Result<UploadsPage, CloudError> {
@@ -82,6 +87,55 @@ pub fn parse_uploads(xml: &[u8]) -> Result<UploadsPage, CloudError> {
     let next_key = if more { tag(&xml, "NextKeyMarker").map(unescape) } else { None };
     let next_id = if next_key.is_some() { tag(&xml, "NextUploadIdMarker").map(str::to_owned) } else { None };
     Ok(UploadsPage { uploads, next_key, next_id })
+}
+
+/// One page of ListObjectVersions: (name as the bucket wrote it, version) in the order given, and where the next page starts.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VersionsPage {
+    pub versions: Vec<(String, ObjectVersion)>,
+    pub truncated: bool,
+    pub next_key: Option<String>,
+    pub next_id: Option<String>,
+}
+
+/// Every `<Version>...</Version>` and `<DeleteMarker>...</DeleteMarker>` block in the order of the text, each with whether it
+/// is a marker (Kotlin's `<(Version|DeleteMarker)>(.*?)</\1>`: an opening with no closing of its own kind is passed over).
+fn version_blocks(xml: &str) -> Vec<(bool, &str)> {
+    const KINDS: [(&str, &str, bool); 2] = [("<Version>", "</Version>", false), ("<DeleteMarker>", "</DeleteMarker>", true)];
+    let mut out = Vec::new();
+    let mut from = 0;
+    while from < xml.len() {
+        let rest = &xml[from..];
+        let Some((at, open, close, marker)) = KINDS.iter().filter_map(|(o, c, m)| rest.find(o).map(|at| (at, *o, *c, *m))).min_by_key(|(at, ..)| *at) else { break };
+        let body = &rest[at + open.len()..];
+        match body.find(close) {
+            Some(end) => {
+                out.push((marker, &body[..end]));
+                from += at + open.len() + end + close.len();
+            }
+            // Not a block: the search goes on one character later, as the pattern does.
+            None => from += at + 1,
+        }
+    }
+    out
+}
+
+/// Kotlin `S3Client.versions`, one page: a version without a `<Key>` is passed over; one whose time cannot be read is taken
+/// as written now (`i64::MAX`), so nothing of its id is erased; the id is kept as listed, `null` included.
+pub fn parse_versions(xml: &[u8]) -> VersionsPage {
+    let xml = text(xml);
+    let versions = version_blocks(&xml)
+        .into_iter()
+        .filter_map(|(marker, b)| {
+            let key = tag(b, "Key")?;
+            let version = ObjectVersion { id: tag(b, "VersionId").map(unescape), modified_ms: tag(b, "LastModified").and_then(iso_ms).unwrap_or(i64::MAX), marker, latest: tag(b, "IsLatest") == Some("true") };
+            Some((unescape(key), version))
+        })
+        .collect();
+    let truncated = truncated(&xml);
+    let next_key = if truncated { tag(&xml, "NextKeyMarker").map(unescape) } else { None };
+    let next_id = if truncated { tag(&xml, "NextVersionIdMarker").map(unescape) } else { None };
+    VersionsPage { versions, truncated, next_key, next_id }
 }
 
 pub fn parse_parts(xml: &[u8]) -> Result<PartsPage, CloudError> {
@@ -127,10 +181,13 @@ mod tests {
     fn a_page_gives_its_keys_decoded_and_its_token_only_when_truncated() {
         let xml = b"<ListBucketResult><IsTruncated>true</IsTruncated><NextContinuationToken>a&amp;b</NextContinuationToken><Contents><Key>o/a&amp;b&lt;c&gt;</Key><Size>3</Size></Contents><Contents><Key>o/z</Key><Size>x</Size></Contents><Contents><Size>9</Size></Contents></ListBucketResult>";
         let page = parse_list(xml).unwrap();
-        assert_eq!(page.keys, vec![Listed { key: "o/a&b<c>".to_owned(), size: 3 }, Listed { key: "o/z".to_owned(), size: 0 }]);
-        assert_eq!(page.next.as_deref(), Some("a&b"));
+        assert_eq!(page.keys, vec![Listed { key: "o/a&b<c>".to_owned(), size: 3, modified_ms: None }, Listed { key: "o/z".to_owned(), size: 0, modified_ms: None }]);
+        assert_eq!((page.next.as_deref(), page.unfinished), (Some("a&b"), false));
         let done = parse_list(b"<ListBucketResult><IsTruncated>false</IsTruncated><NextContinuationToken>t</NextContinuationToken></ListBucketResult>").unwrap();
-        assert_eq!((done.truncated, done.next), (false, None));
+        assert_eq!((done.truncated, done.next, done.unfinished), (false, None, false));
+        let cut = parse_list(b"<ListBucketResult><IsTruncated>true</IsTruncated><Contents><Key>o/a</Key><LastModified> 2023-11-14T22:13:20.456Z </LastModified></Contents><Contents><Key>o/b</Key><LastModified>lately</LastModified></Contents></ListBucketResult>").unwrap();
+        assert_eq!((cut.keys.len(), cut.next, cut.unfinished), (2, None, true), "more follow and nothing to ask for them with");
+        assert_eq!((cut.keys[0].modified_ms, cut.keys[1].modified_ms), (Some(1_700_000_000_456), None));
         assert_eq!(parse_list(b"<ListBucketResult></ListBucketResult>").unwrap().keys, vec![]);
     }
 
@@ -145,6 +202,33 @@ mod tests {
         assert_eq!(p.next_marker, None);
         assert_eq!(parse_upload_id(b"<InitiateMultipartUploadResult><UploadId>u-1</UploadId></InitiateMultipartUploadResult>").unwrap(), "u-1");
         assert_eq!(parse_upload_id(b"<InitiateMultipartUploadResult/>"), Err(CloudError::BadAnswer("no upload id")));
+    }
+
+    #[test]
+    fn a_page_of_versions_gives_versions_and_markers_in_the_order_of_the_text() {
+        let xml = b"<ListVersionsResult><IsTruncated>true</IsTruncated><NextKeyMarker>o/b&amp;c</NextKeyMarker><NextVersionIdMarker>v&lt;9</NextVersionIdMarker>\
+            <DeleteMarker><Key>o/a</Key><VersionId>m1</VersionId><IsLatest>true</IsLatest><LastModified>2023-11-14T22:13:20.000Z</LastModified></DeleteMarker>\
+            <Version><Key>o/a</Key><VersionId>null</VersionId><IsLatest>false</IsLatest><LastModified>2023-11-14T22:13:19Z</LastModified></Version>\
+            <Version><Key>o/b&amp;c</Key><VersionId>v&amp;1</VersionId><LastModified>lately</LastModified></Version>\
+            <Version><VersionId>no key</VersionId></Version><Version><Key>o/d</Key></Version></ListVersionsResult>";
+        let p = parse_versions(xml);
+        let v = |id: Option<&str>, modified_ms: i64, marker: bool, latest: bool| ObjectVersion { id: id.map(str::to_owned), modified_ms, marker, latest };
+        assert_eq!(
+            p.versions,
+            vec![
+                ("o/a".to_owned(), v(Some("m1"), 1_700_000_000_000, true, true)),
+                ("o/a".to_owned(), v(Some("null"), 1_699_999_999_000, false, false)),
+                ("o/b&c".to_owned(), v(Some("v&1"), i64::MAX, false, false)),
+                ("o/d".to_owned(), v(None, i64::MAX, false, false)),
+            ],
+            "a time that cannot be read is taken as written now; the id is kept as listed"
+        );
+        assert_eq!((p.truncated, p.next_key.as_deref(), p.next_id.as_deref()), (true, Some("o/b&c"), Some("v<9")));
+        let done = parse_versions(b"<ListVersionsResult><IsTruncated>false</IsTruncated><NextKeyMarker>k</NextKeyMarker></ListVersionsResult>");
+        assert_eq!((done.versions.len(), done.truncated, done.next_key, done.next_id), (0, false, None, None));
+        // An opening with no closing of its own kind is no block, and what follows it is still read.
+        let torn = parse_versions(b"<Version><Key>o/x</Key></DeleteMarker><DeleteMarker><Key>o/y</Key></DeleteMarker><Version><Key>o/z</Key>");
+        assert_eq!(torn.versions.iter().map(|(k, v)| (k.as_str(), v.marker)).collect::<Vec<_>>(), vec![("o/y", true)]);
     }
 
     #[test]

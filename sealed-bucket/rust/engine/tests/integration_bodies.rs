@@ -119,7 +119,8 @@ fn every_call_the_client_makes_caps_the_body_the_host_reads() {
     client.list_uploads("").unwrap();
     client.head("o/video").unwrap();
     client.put("o/small", vec![1, 2, 3], &[]).unwrap();
-    client.delete("o/small").unwrap();
+    client.versions("o/").unwrap();
+    client.erase(gcb_engine::bucket::erase::ErasableKind::Original, &"ab".repeat(32), None).unwrap();
     let id = client.create_upload("o/big", &[]).unwrap();
     let part = client.put_part("o/big", &id, 1, vec![9; 1000]).unwrap();
     assert_eq!(client.list_parts("o/big", &id).unwrap().len(), 1);
@@ -128,7 +129,7 @@ fn every_call_the_client_makes_caps_the_body_the_host_reads() {
     let other = client.create_upload("o/left", &[]).unwrap();
     client.abort_upload("o/left", &other).unwrap();
     let seen = net.wire.seen();
-    assert!(seen.len() >= 13, "{}", seen.len());
+    assert!(seen.len() >= 14, "{}", seen.len());
     let open: Vec<String> = seen.iter().filter(|w| w.max_body != Some(8 * 1024 * 1024 + 1)).map(|w| format!("{:?} {}?{} {:?}", w.method, w.path, w.query, w.max_body)).collect();
     assert!(open.is_empty(), "calls whose answer the host may read whole: {open:?}");
 }

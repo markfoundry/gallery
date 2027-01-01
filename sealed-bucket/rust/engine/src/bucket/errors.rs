@@ -1,6 +1,7 @@
 //! Kotlin `CloudErrors` and `S3Error`: what a bucket or the door said, turned into the `CloudError` the caller acts on. Pure,
 //! so every mapping is tested. The bucket's message never leaves this file: only the words that decide a class are read.
 
+use crate::bucket::clock::http_date;
 use crate::error::{CloudError, CloudWhy};
 use crate::ports::{NetError, Response};
 
@@ -32,11 +33,12 @@ impl S3Error {
         S3Error { status, code: Some(code.to_owned()), detail: String::new(), server_ms: None }
     }
 
-    /// The answer as the bucket gave it: its code and message from the error text, its time from `Date`.
-    pub fn of(r: &Response) -> S3Error {
+    /// The answer as the bucket gave it: its code and message from the error text, its time from `Date` (an HTTP-date as
+    /// Kotlin `BucketClock.httpDate` reads one; `wall_ms`, the phone's time, only places a year of two digits).
+    pub fn of(r: &Response, wall_ms: i64) -> S3Error {
         let text = String::from_utf8_lossy(&r.error_body);
         let code = tag(&text, "Code").or_else(|| tag(&text, "code")).map(str::to_owned);
-        S3Error { status: r.status, code, detail: tag(&text, "Message").unwrap_or("").to_owned(), server_ms: r.header("Date").and_then(http_date_ms) }
+        S3Error { status: r.status, code, detail: tag(&text, "Message").unwrap_or("").to_owned(), server_ms: r.header("Date").and_then(|d| http_date(d, wall_ms)) }
     }
 
     /// Trying the same request again later can help.
@@ -65,8 +67,8 @@ pub fn error_code(error_body: &[u8]) -> Option<String> {
 }
 
 /// What a non-2xx answer means for a call to `key` (None for a bucket-level call).
-pub fn of_response(response: &Response, key: Option<&str>) -> CloudError {
-    of_s3(&S3Error::of(response), key.is_some())
+pub fn of_response(response: &Response, key: Option<&str>, wall_ms: i64) -> CloudError {
+    of_s3(&S3Error::of(response, wall_ms), key.is_some())
 }
 
 /// Kotlin `CloudErrors.classify` of an `S3Error`, then what the callers weighed it as: a run-ender, a missing object, a call
@@ -150,8 +152,6 @@ pub(crate) fn kind_of(e: &NetError) -> &'static str {
     }
 }
 
-const MONTHS: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
-
 /// Days from 1970-01-01 to a civil date (H. Hinnant's algorithm).
 pub(crate) fn days_from_civil(y: i64, m: u32, d: u32) -> i64 {
     let y = if m <= 2 { y - 1 } else { y };
@@ -163,49 +163,11 @@ pub(crate) fn days_from_civil(y: i64, m: u32, d: u32) -> i64 {
     era * 146_097 + doe - 719_468
 }
 
-fn digits(s: &str, min: usize, max: usize) -> Option<i64> {
-    (s.len() >= min && s.len() <= max && s.bytes().all(|c| c.is_ascii_digit())).then(|| s.parse().ok()).flatten()
-}
-
-/// An RFC 1123 `Date` header (`Tue, 3 Jun 2008 11:05:30 GMT`, the day name optional, `GMT` or `+hhmm`) as Unix ms, the way
-/// `DateTimeFormatter.RFC_1123_DATE_TIME` reads it; `None` for anything else.
-pub(crate) fn http_date_ms(text: &str) -> Option<i64> {
-    let t = text.trim();
-    let t = match t.split_once(", ") {
-        Some((day, rest)) if day.len() == 3 => rest,
-        Some(_) => return None,
-        None => t,
-    };
-    let parts: Vec<&str> = t.split(' ').collect();
-    let [d, mon, y, time, zone] = parts.as_slice() else { return None };
-    let day = digits(d, 1, 2)?;
-    let month = MONTHS.iter().position(|m| m == mon)? as u32 + 1;
-    let year = digits(y, 4, 4)?;
-    let hms: Vec<&str> = time.split(':').collect();
-    let (h, mi, s) = match hms.as_slice() {
-        [h, m] => (digits(h, 2, 2)?, digits(m, 2, 2)?, 0),
-        [h, m, s] => (digits(h, 2, 2)?, digits(m, 2, 2)?, digits(s, 2, 2)?),
-        _ => return None,
-    };
-    if !(1..=31).contains(&day) || h > 23 || mi > 59 || s > 59 {
-        return None;
-    }
-    let offset_min = match *zone {
-        "GMT" | "UT" | "Z" => 0,
-        z if z.len() == 5 && (z.starts_with('+') || z.starts_with('-')) => {
-            let v = digits(&z[1..3], 2, 2)? * 60 + digits(&z[3..], 2, 2)?;
-            if z.starts_with('-') { -v } else { v }
-        }
-        _ => return None,
-    };
-    let secs = days_from_civil(year, month, day as u32) * 86_400 + h * 3600 + mi * 60 + s - offset_min * 60;
-    Some(secs * 1000)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::testkit::http_date;
+    use crate::ports::Header;
+    use crate::testkit::http_date as written;
 
     fn s3(status: u16, code: Option<&str>, detail: &str) -> S3Error {
         S3Error { status, code: code.map(str::to_owned), detail: detail.to_owned(), server_ms: None }
@@ -302,21 +264,25 @@ mod tests {
     fn the_code_is_read_from_the_error_text_and_the_message_never_leaves() {
         let r = Response { status: 403, error_body: b"<Error><Code>AccessDenied</Code><Message>the secret is hunter2</Message></Error>".to_vec(), ..Response::default() };
         assert_eq!(error_code(&r.error_body).as_deref(), Some("AccessDenied"));
-        let e = of_response(&r, Some("o/x"));
+        let e = of_response(&r, Some("o/x"), 0);
         assert_eq!(e, CloudError::Unavailable(CloudWhy::WrongKey));
         assert!(!format!("{e:?}").contains("hunter2"));
         assert_eq!(error_code(b"<error><code>bad_auth_token</code></error>").as_deref(), Some("bad_auth_token"));
     }
 
     #[test]
-    fn a_date_header_reads_back_as_it_was_written() {
+    fn an_errors_date_is_read_as_kotlin_reads_an_http_date() {
+        let dated = |date: &str| S3Error::of(&Response { status: 403, headers: vec![Header::new("Date", date)], ..Response::default() }, 1_798_761_600_000).server_ms;
         for ms in [0, 1_700_000_000_000, 951_782_400_000, 4_102_444_799_000] {
-            assert_eq!(http_date_ms(&http_date(ms)), Some(ms), "{}", http_date(ms));
+            assert_eq!(dated(&written(ms)), Some(ms), "{}", written(ms));
         }
-        assert_eq!(http_date_ms("Tue, 3 Jun 2008 11:05:30 GMT"), Some(1_212_491_130_000));
-        assert_eq!(http_date_ms("3 Jun 2008 11:05:30 +0100"), Some(1_212_487_530_000));
-        for bad in ["", "yesterday", "Tue, 3 Jun 2008 11:05:30", "Tue, 3 Foo 2008 11:05:30 GMT", "Tue, 32 Jun 2008 11:05:30 GMT"] {
-            assert_eq!(http_date_ms(bad), None, "{bad}");
+        assert_eq!(dated("Tue, 3 Jun 2008 11:05:30 GMT"), Some(1_212_491_130_000));
+        assert_eq!(dated("Tuesday, 03-Jun-08 11:05:30 GMT"), Some(1_212_491_130_000));
+        assert_eq!(dated("Tue Jun  3 11:05:30 2008"), Some(1_212_491_130_000));
+        // What `DateTimeFormatter.RFC_1123_DATE_TIME` took and an HTTP-date is not: no day name, an offset, no seconds.
+        for bad in ["", "yesterday", "3 Jun 2008 11:05:30 +0100", "Tue, 3 Jun 2008 11:05:30 +0000", "Tue, 3 Jun 2008 11:05 GMT", "Tue, 3 Foo 2008 11:05:30 GMT", "Tue, 32 Jun 2008 11:05:30 GMT"] {
+            assert_eq!(dated(bad), None, "{bad}");
         }
+        assert_eq!(S3Error::of(&Response { status: 403, ..Response::default() }, 0).server_ms, None);
     }
 }

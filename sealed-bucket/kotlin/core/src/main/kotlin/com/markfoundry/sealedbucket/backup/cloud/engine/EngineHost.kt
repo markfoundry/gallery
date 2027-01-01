@@ -30,7 +30,7 @@ object EngineHost {
         SecretWrapPortOf(host.wrap),
         TransportsPortOf(transports),
         ConsentPortOf(host.consent),
-        SystemClock(),
+        SystemClock(host.elapsedMs),
         CoreLogPort(host.log),
         PlacesPortOf(destination),
     )

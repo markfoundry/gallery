@@ -324,7 +324,8 @@ impl KeyedUploads<'_> {
                         }
                     }
                 }
-                let now = self.clock.now_ms();
+                // How long the file took, on the clock that only goes up (Kotlin `KeyedUploads.clock`): never the wall clock.
+                let now = self.clock.elapsed_ms();
                 let seconds = ((now - started_at.remove(&e.index).unwrap_or(now)) / 1000).max(0) as u64;
                 let noted = |outcome: &str| self.notes.file_ended(u64::try_from(s.media_id).unwrap_or(0), s.size_bytes, seconds, outcome);
                 let counted = |run: &mut Run, tally: &mut Tally, sink: &mut dyn RunSink, current: &mut String, block: &mut dyn FnMut(&mut Tally, &mut dyn RunSink) -> Result<(), Fail>| {
@@ -441,7 +442,7 @@ impl KeyedUploads<'_> {
                         slots.ended(index);
                         break;
                     };
-                    started_at.insert(index, self.clock.now_ms());
+                    started_at.insert(index, self.clock.elapsed_ms());
                     if job_tx.send((index, slot)).is_err() {
                         slots.ended(index);
                         free.push_front(slot);

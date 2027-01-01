@@ -8,6 +8,7 @@
 //! `new` does not watch the door with `cancel`: the facade that owns a run does (`Cancel::watch`) when a stop must also end
 //! a call in flight. An abort is asked once, without waiting, even after a stop (through a door that is not cancelled).
 
+use crate::bucket::clock::BucketClock;
 use crate::bucket::errors::{self, CHECKSUM_MISMATCH, S3Error, SKEW_CODES, TOO_LARGE};
 use crate::bucket::listing::{self, ListPage};
 use crate::bucket::retry::{ThrottleGate, backoff_ms, retry_after_ms};
@@ -26,20 +27,45 @@ pub struct S3Head {
     pub etag: Option<String>,
     /// The `x-amz-meta-*` headers, names in lower case.
     pub meta: Vec<(String, String)>,
+    /// `x-amz-storage-class` as it came: a provider leaves it out for its standard class (and one that has no classes sends none).
+    pub storage_class: Option<String>,
+    /// `x-amz-archive-status` or `x-amz-restore` as it came: the object is, or was, in an archive tier that a read cannot
+    /// reach at once.
+    pub archive: Option<String>,
+    /// `Last-Modified` as the provider gave it (whole seconds), `None` when it gave none that can be read.
+    pub modified_ms: Option<i64>,
 }
 
 impl S3Head {
+    /// In the standard class, or of a provider that names none: a read of it is answered now. Any class named otherwise, or
+    /// an archive state, is not (Kotlin `S3Head.standard`).
+    pub fn standard(&self) -> bool {
+        self.storage_class.as_deref().is_none_or(|c| same_ignoring_case(kotlin_trim(c), "STANDARD")) && self.archive.is_none()
+    }
+
     /// The keyed tag the backup keeps in `x-amz-meta-gcb-m` (Kotlin `S3Head.tag`), when the provider kept it.
     pub fn tag(&self) -> Option<&str> {
         self.meta.iter().find(|(n, _)| n == TAG_HEADER).map(|(_, v)| v.as_str())
     }
 }
 
-/// A key a listing gave, without the folder prefix.
+/// A key a listing gave, without the folder prefix (Kotlin `S3Object`). `modified_ms`: the provider's last-modified time,
+/// `None` when the listing gave none that can be read.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Listed {
     pub key: String,
     pub size: u64,
+    pub modified_ms: Option<i64>,
+}
+
+/// Kotlin's `equals(ignoreCase = true)`: character by character, equal in upper or in lower case (so the long s is an S).
+fn same_ignoring_case(a: &str, b: &str) -> bool {
+    a.chars().count() == b.chars().count() && a.chars().zip(b.chars()).all(|(x, y)| x == y || x.to_uppercase().eq(y.to_uppercase()) || x.to_lowercase().eq(y.to_lowercase()))
+}
+
+/// Kotlin's `String.trim`: what `Char.isWhitespace` says, which counts the four ASCII separators too.
+pub(crate) fn kotlin_trim(s: &str) -> &str {
+    s.trim_matches(|c: char| c.is_whitespace() || ('\u{1c}'..='\u{1f}').contains(&c))
 }
 
 /// What a write answered.
@@ -58,13 +84,14 @@ pub struct OpenUpload {
     pub initiated_ms: i64,
 }
 
-/// What a ranged request came back with (Kotlin `RangedAnswer`): the status, the `Content-Range` header and the bytes, which
-/// are only ever taken from a 206.
+/// What a ranged request came back with (Kotlin `RangedAnswer`): the status, the `Content-Range` header, the bytes, which
+/// are only ever taken from a 206, and the `ETag` as it came (whatever the status; `None`: none).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RangedAnswer {
     pub status: u16,
     pub content_range: Option<String>,
     pub bytes: Vec<u8>,
+    pub etag: Option<String>,
 }
 
 pub const OCTETS: &str = "application/octet-stream";
@@ -87,7 +114,7 @@ const DISPUTES_KEPT: usize = 16;
 const TAG: &str = "S3Client";
 
 /// Why one call ended, before it is classified.
-enum Fail {
+pub(super) enum Fail {
     S3(S3Error),
     Net(NetError),
     Stopped,
@@ -96,18 +123,21 @@ enum Fail {
 }
 
 #[derive(Clone, Copy, Default)]
-struct How {
-    accept404: bool,
+pub(super) struct How {
+    pub(super) accept404: bool,
     /// Once, without waiting for the gate and even after a stop (an abort).
-    urgent: bool,
+    pub(super) urgent: bool,
 }
 
-type Verify<'a> = &'a mut dyn FnMut(&Response) -> Result<(), Fail>;
+pub(super) type Verify<'a> = &'a mut dyn FnMut(&Response) -> Result<(), Fail>;
 
 pub struct S3Client {
     pub door: Arc<dyn Door>,
     pub prefix: String,
     pub clock: Arc<dyn Clock>,
+    /// The bucket's own time (Kotlin `S3Client.clock`): told the `Date` of every answer, an error's too. A client's own:
+    /// `None` until this client was answered once.
+    pub bucket_clock: BucketClock,
     pub log: Arc<dyn Log>,
     pub cancel: Arc<Cancel>,
     max_tries: u32,
@@ -139,11 +169,11 @@ fn capped(body: &[u8], cap: usize) -> Result<Vec<u8>, Fail> {
     if body.len() > cap { Err(Fail::S3(S3Error::new(200, TOO_LARGE))) } else { Ok(body.to_vec()) }
 }
 
-fn no_check(_: &Response) -> Result<(), Fail> {
+pub(super) fn no_check(_: &Response) -> Result<(), Fail> {
     Ok(())
 }
 
-fn xml_capped(r: &Response) -> Result<(), Fail> {
+pub(super) fn xml_capped(r: &Response) -> Result<(), Fail> {
     capped(&r.body, MAX_XML).map(drop)
 }
 
@@ -175,6 +205,7 @@ impl S3Client {
         S3Client {
             door,
             prefix: prefix.to_owned(),
+            bucket_clock: BucketClock::new(clock.clone()),
             clock,
             log,
             cancel,
@@ -220,13 +251,13 @@ impl S3Client {
         self.halted.load(Ordering::SeqCst) || self.cancel.is_cancelled()
     }
 
-    fn key(&self, name: &str) -> String {
+    pub(super) fn key(&self, name: &str) -> String {
         format!("{}{name}", self.prefix)
     }
 
     /// A call whose answer the host reads no more of than an XML answer's cap ([`MAX_XML`] and one byte): a listing, a HEAD, a PUT or
     /// a DELETE never has the host hold a body without end. A read of an object sets its own cap ([`capped_at`]).
-    fn call(&self, method: Method, name: Option<&str>, query: &[(&str, &str)], headers: &[(&str, &str)], body: Option<Vec<u8>>) -> Call {
+    pub(super) fn call(&self, method: Method, name: Option<&str>, query: &[(&str, &str)], headers: &[(&str, &str)], body: Option<Vec<u8>>) -> Call {
         let mut c = capped_at(Call::new(method, name.map(|n| self.key(n)).as_deref()), MAX_XML);
         c.query = query.iter().map(|(k, v)| ((*k).to_owned(), (*v).to_owned())).collect();
         c.headers = headers.iter().map(|(k, v)| Header::new(k, v)).collect();
@@ -254,7 +285,7 @@ impl S3Client {
 
     /// Sends `call` until a 2xx answer that `verify` accepts (an error from it is treated like an error answer, inside the
     /// same loop, so one bad answer is asked for again), or until it fails for good.
-    fn exec(&self, call: Call, how: How, verify: Verify<'_>) -> Result<Response, Fail> {
+    pub(super) fn exec(&self, call: Call, how: How, verify: Verify<'_>) -> Result<Response, Fail> {
         let tries = if how.urgent { 1 } else { self.max_tries };
         let method = call.method.as_str();
         let plain_put = call.method == Method::Put && call.query.is_empty();
@@ -277,6 +308,9 @@ impl S3Client {
             }
             let (wait, failure) = match self.door.send(call.clone()) {
                 Ok(r) => {
+                    if let Some(date) = r.header("Date").and_then(|d| self.bucket_clock.date_of(d)) {
+                        self.bucket_clock.saw(date);
+                    }
                     if plain_put {
                         let at = self.clock.now_ms();
                         let mut puts = lock(&self.put_at);
@@ -297,7 +331,7 @@ impl S3Client {
                         self.failures.store(0, Ordering::SeqCst);
                         return Ok(r);
                     }
-                    let error = unfit.unwrap_or_else(|| S3Error::of(&r));
+                    let error = unfit.unwrap_or_else(|| S3Error::of(&r, self.clock.now_ms()));
                     // The phone's clock is off: the bucket's own time is used for the signature from now on, and the call is made
                     // once more. The code says so when the provider does; a plain 403 is compared with the time it was signed with.
                     if let Some(server) = error.server_ms
@@ -350,7 +384,7 @@ impl S3Client {
     }
 
     /// A failure as the caller sees it.
-    fn class(f: Fail, keyed: bool) -> CloudError {
+    pub(super) fn class(f: Fail, keyed: bool) -> CloudError {
         match f {
             Fail::S3(e) => errors::of_s3(&e, keyed),
             Fail::Net(e) => errors::of_net(&e),
@@ -385,8 +419,9 @@ impl S3Client {
     }
 
     /// Every key under `prefix` (after the folder prefix), following continuation to the end, ascending. A listing that
-    /// comes round to a token it gave before, or runs past `MAX_LIST_PAGES`, is `BadAnswer`: never a loop, never a list
-    /// taken for whole that is not.
+    /// comes round to a token it gave before, or runs past `MAX_LIST_PAGES`, is `BadAnswer`: never a loop. As Kotlin's
+    /// `listAll`, it ends at a page that gives no token, an unfinished one too (`ListPage::unfinished`: the bucket said more
+    /// follow and gave no token): a reader that must know it saw everything reads page by page and checks that.
     pub fn list(&self, prefix: &str) -> Result<Vec<Listed>, CloudError> {
         let mut out = Vec::new();
         let mut token: Option<String> = None;
@@ -444,7 +479,9 @@ impl S3Client {
         }
         let size = r.header("Content-Length").and_then(|v| v.trim().parse().ok()).ok_or(CloudError::BadAnswer("a HEAD without a length"))?;
         let meta = r.headers.iter().filter(|h| h.name.to_ascii_lowercase().starts_with("x-amz-meta-")).map(|h| (h.name.to_ascii_lowercase(), h.value.clone())).collect();
-        Ok(Some(S3Head { size, etag: r.header("ETag").map(str::to_owned), meta }))
+        let archive = r.header("x-amz-archive-status").or_else(|| r.header("x-amz-restore")).map(str::to_owned);
+        let modified_ms = r.header("Last-Modified").and_then(|d| self.bucket_clock.date_of(d));
+        Ok(Some(S3Head { size, etag: r.header("ETag").map(str::to_owned), meta, storage_class: r.header("x-amz-storage-class").map(str::to_owned), archive, modified_ms }))
     }
 
     /// The whole object, at most `limit` bytes (`CloudError::TooLarge` past it); `CloudError::Missing` on 404.
@@ -486,7 +523,7 @@ impl S3Client {
         }
     }
 
-    /// One ranged read, `[from, to_inclusive]` (Kotlin `getRanged`): the status, the `Content-Range` and the bytes; no byte is
+    /// One ranged read, `[from, to_inclusive]` (Kotlin `getRanged`): the status, the `Content-Range`, the bytes and the `ETag`; no byte is
     /// read from an answer that is not a 206 (a server that ignores `Range` sends the whole object); a 404 is `Missing`, a
     /// 416 `Refused { status: 416 }`, a 206 longer than asked `TooLarge`.
     pub fn get_ranged(&self, key: &str, from: u64, to_inclusive: u64) -> Result<RangedAnswer, CloudError> {
@@ -496,7 +533,7 @@ impl S3Client {
             .exec(capped_at(self.call(Method::Get, Some(key), &[], &[("Range", &range)], None), want), How::default(), &mut |r: &Response| if r.status == 206 { capped(&r.body, want).map(drop) } else { Ok(()) })
             .map_err(|f| Self::class(f, true))?;
         let bytes = if r.status == 206 { r.body.clone() } else { Vec::new() };
-        Ok(RangedAnswer { status: r.status, content_range: r.header("Content-Range").map(str::to_owned), bytes })
+        Ok(RangedAnswer { status: r.status, content_range: r.header("Content-Range").map(str::to_owned), bytes, etag: r.header("ETag").map(str::to_owned) })
     }
 
     /// `len` bytes from `from`: only from a 206 whose `Content-Range` says exactly that range (of any total) and that holds
@@ -540,10 +577,6 @@ impl S3Client {
             return Ok(None);
         }
         Ok(Some(r.body))
-    }
-
-    pub fn delete(&self, key: &str) -> Result<(), CloudError> {
-        self.exec(self.call(Method::Delete, Some(key), &[], &[], None), How { accept404: true, ..How::default() }, &mut no_check).map(drop).map_err(|f| Self::class(f, true))
     }
 
     /// Writes `bytes` as `key` with `meta` (full `x-amz-meta-*` names). The ETag that comes back is checked (`check_etag`).
