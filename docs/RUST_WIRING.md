@@ -76,7 +76,7 @@ port, so the app's own classes do not change.
   answers its safe value (consent `false`, no destination, `OFFLINE`, a lost log line, `0` free bytes, no path, a ledger with room,
   a dropped ledger write) or throws `PortFailed`: a fixed text, no stack, no cause (`PortGuard.kt`). The run's own ports, written
   by the app, go through `EngineHost.reader/thumbnails/control/notes`, which guard each such method the same way. `PhoneSidePort`,
-  `PrivateFolderPort` and `ShareDoorsPort` have no Kotlin adapter yet (no exported call takes them): theirs must use `guarded` too.
+  `PrivateFolderPort`, `ShareDoorsPort` and the ports of the table below have their adapters in the package too.
   `EngineRoundtripTest` checks it through the real library: a ledger read and a file `stat` that throw with a path and a key in
   their text end `backUp` with an `InternalException` whose message has neither, nor the exception's class.
 - One exception, on purpose: the ledger's reads (`records`, `skipped`, `removed`, `lastRun`, `lastFinish`) fail rather than read empty, so
@@ -95,6 +95,21 @@ port, so the app's own classes do not change.
   it); the transport turns a body too large to hold into `BadAnswer`, never a retried `Unreachable`. The typed errors carry no key,
   name or path; the adapters' `Failed` texts are fixed or a class's simple name.
 - `Cancel` is an engine object the host keeps and presses from any thread; it ends the doors it watches at once.
+  `EngineVideo.interrupt()` ends only the waits of the calls inside now (each answers `Closed`); the video stays open.
+- `Repository.listed()` and `isThere(record)` answer null, not known, unless a run's target is kept: nothing is marked done on null.
+
+The ports of the library, restore, share and removal calls, and what each adapter answers when the host's code throws:
+
+| Port | Safe answer | Factory (`EngineHost`) |
+|---|---|---|
+| `PrivateFolderPort` | true (blurred). Not asked yet: a row's flags carry the backup's own mark, so the host asks its rule at each draw | `privateFolders` |
+| `SavedCapPort` | the default cap, never 0. Not asked yet: saved copies are not written in Rust | `savedCap` |
+| `ProgressPort` | the line is dropped | `progress` |
+| `StopPort` | true (stop) | `stop` |
+| `RestoreStopPort` | `System` (the run pauses) | `restoreStop` |
+| `ShareDoorsPort` | no transport (no service) | `shareDoors` |
+| `RemovalSettledPort` (`deleted`, `gone`, `putBack`) | dropped: a later read of the list finds it | `removalSettled` |
+| `PrivateFilePort` (a backup's per-file rule) | none: the throw ends the call as `PortFailed`, never read as "not private" | `privateFiles` |
 
 ## 4. The facade swap: same Kotlin classes, Rust bodies
 
