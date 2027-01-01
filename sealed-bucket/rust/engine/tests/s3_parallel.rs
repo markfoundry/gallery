@@ -480,7 +480,7 @@ fn long_videos_leave_the_last_slot_to_the_photos_behind_them() {
     let engine = gcb_engine::backup::engine::BackupEngine { ledger: c.ledger.clone(), reader: Arc::new(Made { phone: c.phone.clone(), upto: 3 }), clock: c.clock.clone() };
     let control = StopFlag(stopped.clone());
     let (r, all_in) = std::thread::scope(|scope| {
-        let run = scope.spawn(|| engine.run(&target, &all, &control, &gcb_engine::backup::engine::NoNotes, &c.cancel()));
+        let run = scope.spawn(|| engine.run(&target, &all, &control, &gcb_engine::backup::engine::NoNotes, &c.cancel()).unwrap());
         let all_in = photos_in.wait(30);
         stopped.store(true, Ordering::SeqCst);
         release.count_down();

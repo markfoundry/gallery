@@ -15,7 +15,8 @@ use crate::error::{CloudError, CloudWhy};
 use crate::library::reader::{CloudReader, MakeReads, ObjectReads, Page, RangedAnswer, ReaderParts, S3Head};
 use crate::library::visit::{LibraryHost, LibraryVisit};
 use crate::ports::{
-    BackupSource, Call, Clock, Consent, Door, Ledger, LinkSource, Log, NetError, PhoneSide, Places, Response, Rng, SecretWrap, ShareDoors, SourceReader,
+    BackupSource, Call, Clock, Consent, Door, Ledger, LinkSource, Log, NetError, PhoneSide, Places, PortError, Response, Rng, SecretWrap, ShareDoors,
+    SourceReader,
     Store, ThumbnailMaker,
 };
 use crate::restore::job::RestoreJob;
@@ -160,26 +161,28 @@ impl Repository {
     /// One whole run: plan, uploads, endings (the worker's single call). One run at a time in the process, a restore's and
     /// the host's own included (Kotlin `BackupWorker.doWork` over `BackupRunning.global`): a call that finds one going has
     /// nothing to do and answers `None`, having sent nothing and saved no ending (Kotlin returns with no outcome).
-    pub fn back_up(&self, parts: BackupParts, options: BackupOptions, cancel: Arc<Cancel>) -> Option<BackupResult> {
+    /// `Err`: the ledger refused a write while the phone had room (`backup::engine::back_up_keeping`); no ending is saved.
+    pub fn back_up(&self, parts: BackupParts, options: BackupOptions, cancel: Arc<Cancel>) -> Result<Option<BackupResult>, PortError> {
         let Some(_inside) = self.try_enter_run() else {
             self.host.log.i(TAG.to_owned(), "backUp: a run is going already, this one has nothing to do".to_owned());
-            return None;
+            return Ok(None);
         };
-        Some(crate::backup::engine::back_up(self, parts, options, cancel))
+        crate::backup::engine::back_up(self, parts, options, cancel).map(Some)
     }
 
     /// `back_up`, and the run's target kept for the host's question after the run (`listed`). A call that finds a run
     /// going changes nothing. **The target of the run before is put down when this run starts**, before anything of it
-    /// can fail: a run that panics keeps none, so no later `listed` asks a target older than the journal's last writer.
-    pub fn back_up_kept(&self, parts: BackupParts, options: BackupOptions, cancel: Arc<Cancel>) -> Option<BackupResult> {
+    /// can fail: a run that panics or fails (`Err`, as `back_up`) keeps none, so no later `listed` asks a target older
+    /// than the journal's last writer.
+    pub fn back_up_kept(&self, parts: BackupParts, options: BackupOptions, cancel: Arc<Cancel>) -> Result<Option<BackupResult>, PortError> {
         let Some(_inside) = self.try_enter_run() else {
             self.host.log.i(TAG.to_owned(), "backUp: a run is going already, this one has nothing to do".to_owned());
-            return None;
+            return Ok(None);
         };
         self.release_run();
-        let (result, target) = crate::backup::engine::back_up_keeping(self, parts, options, cancel);
+        let (result, target) = crate::backup::engine::back_up_keeping(self, parts, options, cancel)?;
         *self.kept() = target;
-        Some(result)
+        Ok(Some(result))
     }
 
     fn kept(&self) -> MutexGuard<'_, Option<BucketBackupTarget>> {

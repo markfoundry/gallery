@@ -71,7 +71,7 @@ impl Kit {
     }
 
     fn back_up(&self, sources: &[BackupSource]) -> gcb_engine::backup::engine::BackupResult {
-        self.repo.back_up_kept(self.parts(sources, Arc::new(gcb_engine::backup::engine::NoControl)), BackupOptions::default(), Cancel::new()).expect("no other run is going")
+        self.repo.back_up_kept(self.parts(sources, Arc::new(gcb_engine::backup::engine::NoControl)), BackupOptions::default(), Cancel::new()).expect("the ledger took every write").expect("no other run is going")
     }
 
     /// A run whose three entries could not be stored: they wait in the journal, and the run's target is kept.
@@ -133,7 +133,7 @@ fn a_run_that_panics_keeps_no_older_target_so_the_question_after_it_wipes_nothin
     let parts = k.parts(&sources, control.clone());
     let options = BackupOptions { uploads: 1, ..BackupOptions::default() };
     let crashed = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| k.repo.back_up_kept(parts, options, Cancel::new())));
-    assert_eq!((crashed.as_ref().map(|r| r.as_ref().map(|r| (r.end, r.copied))).ok(), control.0.load(Ordering::SeqCst)), (None, 1));
+    assert!(crashed.is_err() && control.0.load(Ordering::SeqCst) == 1);
     assert_eq!(1, k.segments().len());
     let left = k.journal().filter(|j| !j.is_empty()).expect("the crashed run's entry");
     // No target is kept: the question asks nothing and the journal is as the run left it.
@@ -201,4 +201,19 @@ fn release_run_puts_the_target_down_and_a_run_that_starts_puts_down_the_one_befo
     k.no_segments.store(false, Ordering::SeqCst);
     assert_eq!(k.back_up(&[]).end, BackupEnd::Complete);
     assert!(k.repo.listed());
+}
+
+#[test]
+fn a_run_the_ledger_failed_keeps_no_target_as_kotlins_worker_releases_its_own() {
+    let k = Kit::new();
+    let sources = k.a_run_that_left_its_entries_in_the_journal();
+    // The next run fails on its ledger: the older target went when it started, and it keeps none of its own.
+    k.no_segments.store(false, Ordering::SeqCst);
+    k.ledger.refusing.store(true, Ordering::SeqCst);
+    let more: Vec<BackupSource> = sources.iter().cloned().chain([k.phone.add(4, 500)]).collect();
+    let failed = k.repo.back_up_kept(k.parts(&more, Arc::new(gcb_engine::backup::engine::NoControl)), BackupOptions::default(), Cancel::new());
+    assert!(failed.is_err());
+    k.rig.bucket.clear_requests();
+    assert!(k.repo.listed());
+    assert!(k.rig.bucket.requests().is_empty());
 }

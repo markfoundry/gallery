@@ -90,7 +90,7 @@ impl Device {
                 control,
                 notes: Arc::new(NoNotes),
             };
-            repo.back_up(parts, BackupOptions::default(), Cancel::new())
+            repo.back_up(parts, BackupOptions::default(), Cancel::new()).expect("the ledger took every write")
         }
     }
 
@@ -432,7 +432,7 @@ fn a_files_end_in_the_run_notes_names_its_media_id_not_its_place_in_the_plan() {
         control: Arc::new(NoControl),
         notes: ended.clone(),
     };
-    assert_eq!(d.repo.back_up(parts, BackupOptions::default(), Cancel::new()).map(|r| r.copied), Some(2));
+    assert_eq!(d.repo.back_up(parts, BackupOptions::default(), Cancel::new()).unwrap().map(|r| r.copied), Some(2));
     let mut ids = ended.0.lock().unwrap().clone();
     ids.sort_unstable();
     assert_eq!(ids, vec![41, 57], "Kotlin's mediaId, which the host maps back to its row");

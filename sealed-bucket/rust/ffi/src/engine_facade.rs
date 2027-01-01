@@ -198,6 +198,11 @@ impl EngineRepository {
 
     /// One whole backup run (the worker's single call): `None` when a run is going in this process, with nothing sent or
     /// saved. `uploads` files at once (kept from 1 to 4); `skip_duplicates`: bytes the bucket holds are not sent again.
+    ///
+    /// `Err(HostError::Failed)` with the fixed word "the ledger refused a write": a ledger write (`record`, `markRemoved`,
+    /// `recordRemoved`, `unremove`) failed and the phone is not full. The target was put down first; no finish is saved
+    /// and no target is kept for `listed`, as Kotlin's worker saves no ending for a run that threw. Try the run again.
+    /// A ledger with no room is the run's own ending, `PhoneFull`, never this.
     #[allow(clippy::too_many_arguments)]
     pub fn back_up(
         &self,
@@ -212,7 +217,7 @@ impl EngineRepository {
         uploads: i32,
         skip_duplicates: bool,
         cancel: Arc<m::Cancel>,
-    ) -> Option<m::BackupResult> {
+    ) -> Result<Option<m::BackupResult>, m::HostError> {
         let parts = BackupParts {
             thumbnails: Arc::new(m::ForeignThumbnailMaker(thumbnails)),
             ledger: Arc::new(m::ForeignLedger(ledger)),
@@ -224,7 +229,7 @@ impl EngineRepository {
             notes: Arc::new(m::ForeignRunNotes(notes)),
         };
         let options = BackupOptions { uploads: u32::try_from(uploads).unwrap_or(0), skip_duplicates };
-        self.repo.back_up_kept(parts, options, cancel.engine()).map(Into::into)
+        Ok(self.repo.back_up_kept(parts, options, cancel.engine())?.map(Into::into))
     }
 
     /// Asked after `back_up` (Kotlin `KeyedTarget.listed`, the worker's question once its run ended): whether every file the

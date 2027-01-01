@@ -83,7 +83,7 @@ fn a_lost_ledger_finds_every_file_by_its_id_and_uploads_nothing_twice() {
     let object_puts = puts(&c, "o/");
     let fresh = Arc::new(gcb_engine::testkit::s3::MemoryLedger::new());
     let heads = c.bucket.count(Method::Head, "o/");
-    let r = c.engine_with(fresh.clone()).run(&c.target(), &sources, &gcb_engine::backup::engine::NoControl, &gcb_engine::backup::engine::NoNotes, &c.cancel());
+    let r = c.engine_with(fresh.clone()).run(&c.target(), &sources, &gcb_engine::backup::engine::NoControl, &gcb_engine::backup::engine::NoNotes, &c.cancel()).unwrap();
     assert_eq!((r.copied, r.already_there), (0, 4));
     assert_eq!(puts(&c, "o/"), object_puts);
     assert_eq!(c.bucket.count(Method::Head, "o/"), heads, "one listing answered for all four: no HEAD");
@@ -108,7 +108,7 @@ fn an_object_of_the_wrong_length_or_with_no_opening_block_is_not_taken_for_the_c
     let c = Cloud::new();
     let a = c.phone.add(1, 2000);
     c.bucket.put(&format!("o/{}", c.id_of(&a)), &[0u8; 10]);
-    let r = c.engine_with(Arc::new(Default::default())).run(&c.target(), std::slice::from_ref(&a), &gcb_engine::backup::engine::NoControl, &gcb_engine::backup::engine::NoNotes, &c.cancel());
+    let r = c.engine_with(Arc::new(Default::default())).run(&c.target(), std::slice::from_ref(&a), &gcb_engine::backup::engine::NoControl, &gcb_engine::backup::engine::NoNotes, &c.cancel()).unwrap();
     assert_eq!(r.copied, 1);
     assert_eq!(c.open_original(&c.id_of(&a)), c.phone.content(1));
     // The right length, but bytes whose block does not open.
@@ -204,7 +204,7 @@ fn a_kill_mid_upload_leaves_an_upload_the_next_run_aborts_before_it_goes_on() {
     };
     let target = c.target();
     let killed = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        dying.run(&target, std::slice::from_ref(&v), &gcb_engine::backup::engine::NoControl, &gcb_engine::backup::engine::NoNotes, &c.cancel())
+        dying.run(&target, std::slice::from_ref(&v), &gcb_engine::backup::engine::NoControl, &gcb_engine::backup::engine::NoNotes, &c.cancel()).unwrap()
     }));
     assert!(killed.is_err(), "the process should have died");
     assert_eq!(c.bucket.open_uploads(), 1, "one part was sent and the upload is still open");
@@ -493,7 +493,7 @@ fn a_missing_bucket_is_told_from_a_missing_object() {
     let fresh = Arc::new(gcb_engine::testkit::s3::MemoryLedger::new());
     let mine = c.phone.add(2, 100);
     c.run(&c.target(), &[c.phone.add(3, 100)]);
-    let r = c.engine_with(fresh).run(&c.target(), std::slice::from_ref(&mine), &gcb_engine::backup::engine::NoControl, &gcb_engine::backup::engine::NoNotes, &c.cancel());
+    let r = c.engine_with(fresh).run(&c.target(), std::slice::from_ref(&mine), &gcb_engine::backup::engine::NoControl, &gcb_engine::backup::engine::NoNotes, &c.cancel()).unwrap();
     assert_eq!(r.copied, 1);
 }
 

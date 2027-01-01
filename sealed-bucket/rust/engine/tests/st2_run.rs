@@ -57,7 +57,7 @@ fn put_segment(c: &Cloud, lines: &[String]) -> String {
 }
 
 fn run_on(c: &Cloud, target: &dyn KeyedTarget, l: &Arc<MemoryLedger>, sources: &[BackupSource]) -> BackupResult {
-    c.engine_with(l.clone()).run(target, sources, &NoControl, &NoNotes, &c.cancel())
+    c.engine_with(l.clone()).run(target, sources, &NoControl, &NoNotes, &c.cancel()).unwrap()
 }
 
 fn copied(c: &Cloud, l: &MemoryLedger) -> HashSet<String> {
@@ -400,21 +400,27 @@ fn a_deletion_read_by_a_flush_whose_journal_rewrite_fails_is_still_told_to_the_l
 
 // ------------------------------------------------------------------------------------------------ the ledger's refusals
 
+/// What a run fails with when the ledger refused a write and the phone has room: the typed error, its word fixed.
+fn ledger_refused() -> PortError {
+    PortError::Failed { what: gcb_engine::backup::engine::LEDGER_REFUSED.to_owned() }
+}
+
 /// Kotlin ends a run `PhoneFull` only for `LedgerFull`. Any other throw of a ledger write leaves `run` as thrown, after the
-/// target was put down (`finally`): here the run fails with a fixed text and is never taken for a full phone.
+/// target was put down (`finally`): here the run fails with a typed error of a fixed word (never a panic: a host whose
+/// library aborts on one would not outlive it) and is never taken for a full phone.
 #[test]
 fn a_ledger_that_refuses_a_write_while_the_phone_has_room_fails_the_run_and_is_not_a_full_phone() {
     let c = Cloud::new();
     let a = c.phone.add(1, 400);
     c.ledger.refusing.store(true, Ordering::SeqCst);
     let target = c.target();
-    let ended = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| c.run(&target, std::slice::from_ref(&a))));
-    let text = ended.err().map(|p| p.downcast_ref::<&str>().map(|s| (*s).to_owned()).or_else(|| p.downcast_ref::<String>().cloned()).unwrap_or_default());
-    assert_eq!(text.as_deref(), Some("the ledger refused a write"), "no ending of a run says it: not PhoneFull, not Complete");
+    let ended = c.try_run(&target, std::slice::from_ref(&a), &NoControl);
+    assert_eq!(ended.err(), Some(ledger_refused()), "no ending of a run says it: not PhoneFull, not Complete, and not the ledger's own words");
     // The target was put down first, as Kotlin's `finally` does: the object's entry is in the list, not only in the journal.
     assert_eq!(c.index_entries().len(), 1);
     assert_eq!(c.index().pending_count().unwrap(), 0);
     assert!(copied(&c, &c.ledger).is_empty());
+    assert!(c.ledger.last_run(c.target_id.clone()).is_none(), "Kotlin's throw leaves `run` before `result()`: no last run is written");
     // A ledger with no room is still the run's own ending.
     c.ledger.refusing.store(false, Ordering::SeqCst);
     *c.ledger.full_after_records.lock().unwrap() = Some(0);
@@ -438,12 +444,49 @@ fn a_ledger_that_refuses_to_settle_a_deletion_fails_the_run_and_is_not_a_full_ph
     c.ledger.refusing.store(true, Ordering::SeqCst);
     let before = puts(&c);
     let target = c.target();
-    let ended = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| c.run(&target, &[a.clone(), b.clone()])));
-    assert!(ended.is_err(), "the row could not be moved and the phone is not full: {:?}", ended.ok().map(|r| r.end));
+    let ended = c.try_run(&target, &[a.clone(), b.clone()], &NoControl);
+    assert_eq!(ended.err(), Some(ledger_refused()), "the row could not be moved and the phone is not full");
     assert_eq!(puts(&c), before, "nothing was sent by a run that could not settle its ledger");
     c.ledger.refusing.store(false, Ordering::SeqCst);
     let r = c.run(&c.target(), &[a.clone(), b.clone()]);
     assert_eq!((r.end, r.copied, r.removed), (BackupEnd::Complete, 1, 1));
+}
+
+/// The late deletions are written after the run ended (Kotlin's `finally`, after `result()` wrote "last run"): a ledger
+/// that took every write of the run and refuses these fails the run all the same, with its "last run" written, and the
+/// next run's read of the list settles the row.
+#[test]
+fn a_ledger_that_takes_the_runs_writes_and_refuses_the_late_deletions_fails_the_run_after_its_last_run_was_written() {
+    let c = Cloud::new();
+    let (a, b) = (c.phone.add(1, 400), c.phone.add(2, 400));
+    let at = later(&c);
+    // Another device deletes the first file's id while this run goes on (as its object arrives).
+    let (name, sealed) = sealed_segment(&c.master, 1, &[del(&c.id_of(&a), at, at + 30 * DAY)]);
+    let (bucket, ledger, object) = (c.bucket.clone(), c.ledger.clone(), format!("o/{}", c.id_of(&a)));
+    let planted = Arc::new(AtomicBool::new(false));
+    let flag = planted.clone();
+    c.bucket.on_request(move |s| {
+        if s.method == Method::Put && s.key == object && !flag.swap(true, Ordering::SeqCst) {
+            bucket.put(&name, &sealed);
+        }
+        // The run's own segment is stored when the run ends, after every file's row was written: from here the ledger refuses.
+        if s.method == Method::Put && s.key.starts_with("x/") {
+            ledger.refusing.store(true, Ordering::SeqCst);
+        }
+    });
+    let ended = c.try_run(&c.target_with(Opts { uploads: 1, ..c.opts() }), &[a.clone(), b.clone()], &NoControl);
+    c.bucket.clear_on_request();
+    assert!(planted.load(Ordering::SeqCst));
+    assert_eq!(ended.err(), Some(ledger_refused()), "not Complete: a row names a file no list names, and the phone is not full");
+    assert_eq!(copied(&c, &c.ledger), keys(&[&a, &b]), "both rows were written by the run, and the first could not be moved");
+    let last = c.ledger.last_run(c.target_id.clone()).expect("the run's own ending was made before the refusal");
+    assert_eq!((last.copied, last.complete), (2, true));
+    assert_eq!(c.index().read().unwrap().entries.iter().map(|e| e.id.clone()).collect::<Vec<_>>(), vec![c.id_of(&b)], "the target was put down first");
+    // The next run that has a file to send reads the list and settles the row.
+    c.ledger.refusing.store(false, Ordering::SeqCst);
+    let r = c.run(&c.target(), &[a.clone(), b.clone(), c.phone.add(3, 400)]);
+    assert_eq!((r.end, r.copied, r.removed), (BackupEnd::Complete, 1, 1));
+    assert_eq!(removed(&c, &c.ledger)[&a.key], (format!("o/{}", c.id_of(&a)), at));
 }
 
 #[test]

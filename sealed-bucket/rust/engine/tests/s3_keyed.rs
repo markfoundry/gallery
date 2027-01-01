@@ -170,6 +170,70 @@ fn the_first_end_decides_and_what_halting_the_others_made_of_them_does_not() {
     assert_eq!(target.halts(), vec![true, false]);
 }
 
+/// A sink whose ledger refuses the row of file `refuses` for a reason that is not room.
+struct Refusing {
+    refuses: i64,
+}
+
+impl RunSink for Refusing {
+    fn report(&mut self, _t: &Tally, _current: &str, _in_flight: u64) {}
+    fn record(&mut self, s: &BackupSource) -> Result<(), Fail> {
+        if s.media_id == self.refuses { Err(Fail::Ledger) } else { Ok(()) }
+    }
+    fn leave_alone(&mut self, _s: &BackupSource) -> Result<(), Fail> {
+        Ok(())
+    }
+    fn record_duplicate(&mut self, _s: &BackupSource, _path: &str) -> Result<(), Fail> {
+        Ok(())
+    }
+}
+
+fn run_refusing(target: &Scripted, sources: &[BackupSource], sink: &mut Refusing, copy: &(dyn Fn(&BackupSource, &dyn Halt) -> Result<Attempt, Fail> + Sync)) -> Result<BackupEnd, Fail> {
+    let cancel = Cancel::new();
+    let clock = ManualClock::new(0);
+    let copy = |s: &BackupSource, h: &dyn Halt, _p: &dyn Fn(u64)| copy(s, h);
+    KeyedUploads { target, control: &Ctl::default(), notes: &NoNotes, cancel: &cancel, clock: &clock, copy: &copy, hasher: None, poll_ms: 20 }.run(sources, &mut Tally::default(), sink)
+}
+
+/// Kotlin's `unexpected`: a ledger that refused a write (the phone not full) is no ending of a run, and is what the run
+/// fails with whatever ended it first. The file whose row it was arrived after the bucket had already ended the run.
+#[test]
+fn a_ledger_refusal_is_passed_on_though_another_failure_ended_the_run_first() {
+    let phone = MemoryPhone::new();
+    let target = Scripted::new(2);
+    let both = Latch::new(2);
+    let r = run_refusing(&target, &files(&phone, 1..=2), &mut Refusing { refuses: 2 }, &|s, _| {
+        both.count_down();
+        assert!(both.wait(10));
+        if s.media_id == 1 {
+            return Err(Fail::Cloud(CloudWhy::NotAllowed));
+        }
+        // The second file ends only once the first one's failure halted the run.
+        assert!(target.halted.wait(10));
+        Ok(Attempt::Copied(100))
+    });
+    assert_eq!(r, Err(Fail::Ledger), "not the consent that went first");
+}
+
+/// And it stays what the run fails with: a failure that comes after it does not replace it.
+#[test]
+fn a_failure_that_comes_after_a_ledger_refusal_does_not_replace_it() {
+    let phone = MemoryPhone::new();
+    let target = Scripted::new(2);
+    let both = Latch::new(2);
+    let r = run_refusing(&target, &files(&phone, 1..=2), &mut Refusing { refuses: 1 }, &|s, _| {
+        both.count_down();
+        assert!(both.wait(10));
+        if s.media_id == 1 {
+            return Ok(Attempt::Copied(100));
+        }
+        // The second file fails only once the first one's refused row halted the run.
+        assert!(target.halted.wait(10));
+        Err(Fail::Cloud(CloudWhy::NotAllowed))
+    });
+    assert_eq!(r, Err(Fail::Ledger));
+}
+
 #[test]
 fn a_fault_that_is_no_end_of_a_run_is_passed_on_even_after_a_stop() {
     let phone = MemoryPhone::new();
