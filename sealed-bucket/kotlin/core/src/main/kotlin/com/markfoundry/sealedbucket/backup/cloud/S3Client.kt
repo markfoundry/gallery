@@ -322,11 +322,14 @@ class S3Client(
         }
     }
 
+    /** Every object under [name], or a throw: a caller decides from this list what is there and what is not, so it is whole or it is not given. */
     fun listAll(name: String): List<S3Object> {
         val out = ArrayList<S3Object>()
         var token: String? = null
         do {
             val page = list(name, 1000, token)
+            // More names follow and there is nothing to ask for them with: a short list is never handed out as the whole one.
+            if (page.unfinished) throw IOException("the listing ended before its end")
             out += page.objects
             token = page.next
         } while (token != null)

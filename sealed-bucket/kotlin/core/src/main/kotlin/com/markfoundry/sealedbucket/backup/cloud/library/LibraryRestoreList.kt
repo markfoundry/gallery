@@ -44,7 +44,8 @@ class LibraryRestoreList(
     }
 
     @Synchronized
-    override fun deleted(id: String): Boolean = read?.whole == true && index.deleted()?.containsKey(id) == true
+    // Only from a list read whole: a part that was not read may hold the entry that put the file back after the deletion.
+    override fun deleted(id: String): Boolean = read?.whole == true && index.readWhole() == true && index.deleted()?.containsKey(id) == true
 
     private fun read(): Read = when (val v = runBlocking { index.visit(allowMetered) }) {
         is LibraryIndex.Visit.Done -> when (val checked = runBlocking { index.checkObjects(allowMetered) }) {

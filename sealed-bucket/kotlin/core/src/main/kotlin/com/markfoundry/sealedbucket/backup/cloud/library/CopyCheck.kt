@@ -253,7 +253,7 @@ class CopyCheck internal constructor(
             listing@ do {
                 gate()
                 val page = reader.reads.list(X, LIST_PAGE, token)
-                if (page.objects.size > LIST_PAGE) cut = true
+                if (page.objects.size > LIST_PAGE || page.unfinished) cut = true
                 for (k in 0 until minOf(page.objects.size, LIST_PAGE)) {
                     val o = page.objects[k]
                     val name = o.key.removePrefix(X)

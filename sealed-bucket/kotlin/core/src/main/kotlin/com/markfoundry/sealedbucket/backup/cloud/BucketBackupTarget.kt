@@ -436,10 +436,12 @@ class BucketBackupTarget(
         lostIds += missing
         // Objects no entry names after this check: the ones left for the next run, and the ones looked at (now or before) and left alone.
         val unnamed = objects.keys.count { it !in named && isObjectName(it) } - adopted
+        // An object of a deleted id is named by its tombstone alone: the part of the list that cannot be read may hold the entry that put the file back.
+        val heldDeleted = read.deleted.count { it.tombstone.id in objects }
         // A segment that does not open also leaves a gap (its number is unknown), so the larger of the two is the damage, not their sum. **It is damage
         // only while a file may be missing from the list with it**: once every object the bucket holds has an entry (the list's own, or one made
         // again from its block, now or by an earlier check), nothing is, and a gap that can never be filled is not said for ever.
-        damagedSegments = if (unnamed == 0) 0 else maxOf(read.unreadable, read.gaps.size) + read.badLines
+        damagedSegments = if (unnamed == 0 && heldDeleted == 0) 0 else maxOf(read.unreadable, read.gaps.size) + read.badLines
         listing = objects
         replan = false
         // More objects than one run adopts: the check is not marked done, so the next run reads again and adopts the next ones (the index of the first is in a segment by then).

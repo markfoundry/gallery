@@ -164,7 +164,8 @@ class LibraryIndex(
             listing@ do {
                 job.ensureActive()
                 val page = reader.reads.list(X, LIST_PAGE, token)
-                if (page.objects.size > LIST_PAGE) cut = true
+                // More names than asked for, or more said to follow with no token to ask for them: the listing was not read to its end.
+                if (page.objects.size > LIST_PAGE || page.unfinished) cut = true
                 for (k in 0 until minOf(page.objects.size, LIST_PAGE)) {
                     val o = page.objects[k]
                     val name = o.key.removePrefix(X)
@@ -347,6 +348,9 @@ class LibraryIndex(
         // The listing of o/, bounded as the listing of x/ is. Only the names no entry has are kept, up to MAX_UNLISTED; more are counted.
         val unnamed = ArrayList<Pair<String, Long>>()
         var uncounted = 0
+        // Objects of ids a tombstone names, while a part of the list could not be read: that part may hold the entry that put the file back.
+        var undecided = 0
+        val listWhole = wholeRead(last)
         var whole = true
         val raw = ByteArray(CloudFormat.ID_BYTES)
         try {
@@ -356,13 +360,18 @@ class LibraryIndex(
             do {
                 job.ensureActive()
                 val page = reader.reads.list(O, LIST_PAGE, token)
-                if (page.objects.size > LIST_PAGE) whole = false
+                if (page.objects.size > LIST_PAGE || page.unfinished) whole = false
                 for (k in 0 until minOf(page.objects.size, LIST_PAGE)) {
                     val o = page.objects[k]
                     val name = o.key.removePrefix(O)
                     // A stray (no id for a name) and an object too short to be an original are not files of ours: left alone, as the backup's check leaves them.
                     // Nor is an object of an id deleted from the backup "unnamed": a tombstone names it, and it is never shown again from its own record.
-                    if (PackedRows.parseId(name, raw) == null || o.size < CloudChunks.HEAD || last.built.rows.holds(raw) || name in last.built.deleted) continue
+                    // With a list that was not read whole the tombstone may not be the last word on it: the object is counted as not shown, never as deleted.
+                    if (PackedRows.parseId(name, raw) == null || o.size < CloudChunks.HEAD || last.built.rows.holds(raw)) continue
+                    if (name in last.built.deleted) {
+                        if (!listWhole) undecided++
+                        continue
+                    }
                     if (unnamed.size < MAX_UNLISTED) unnamed += name to o.size else uncounted++
                 }
                 token = page.next
@@ -376,7 +385,7 @@ class LibraryIndex(
             log.w(TAG, "checkObjects: the listing of the objects stopped part way, ${unnamed.size + uncounted} unnamed so far")
             // What was seen unnamed before it stopped is enough for the backup's own check to be due.
             if (unnamed.size + uncounted > 0) cache.noteUnlisted(now())
-            return checked(last, emptyList(), ObjectsCheck.PARTIAL, unnamed.size + uncounted, more = true)
+            return checked(last, emptyList(), ObjectsCheck.PARTIAL, unnamed.size + uncounted + undecided, more = true)
         }
 
         // Their records: the saved ones first (no request), then the bucket's, a bounded number a visit.
@@ -427,13 +436,15 @@ class LibraryIndex(
         }
         if (reader.closed) return null
         val left = toFetch.size - done.get()
-        val hidden = left + uncounted
+        val unshown = left + uncounted
+        val hidden = unshown + undecided
         // Another look shows more only when a read failed, or when this one kept records the next need not read again. Past the names one look
         // keeps, or on a phone that keeps no record, it would read the same ones: the backup's check is what adds those.
         val more = left > 0 && (failed.get() || kept.get() > 0)
         if (whole && !failed.get()) cache.retainHeads(unnamed.mapTo(HashSet()) { it.first })
         // The backup's own check writes these entries into the list: due at its next run while any is left.
-        cache.noteUnlisted(if (found.isNotEmpty() || hidden > 0) now() else 0)
+        // (An object of a deleted id is not one of them: the check never makes an entry for it.)
+        cache.noteUnlisted(if (found.isNotEmpty() || unshown > 0) now() else 0)
         log.i(TAG, "checkObjects: ${found.size} shown from their own records, $hidden not shown, ${notOurs.get()} left alone, whole ${whole && !failed.get()}")
         return checked(last, found.toList(), if (whole && !failed.get()) ObjectsCheck.CHECKED else ObjectsCheck.PARTIAL, hidden, more) { job.ensureActive() }
     }
@@ -628,7 +639,9 @@ class LibraryIndex(
      * Whether the list read last is **all of the bucket's list**: the listing was read to its end and every segment it names was opened. A listing cut
      * short, or a segment that was not kept, not there or does not open, may hide a deletion; null before a visit finished.
      */
-    fun readWhole(): Boolean? = listed?.let { !it.cut && it.built.stats.unreadable == 0 }
+    fun readWhole(): Boolean? = listed?.let(::wholeRead)
+
+    private fun wholeRead(l: Listed): Boolean = !l.cut && l.built.stats.unreadable == 0
 
     /** The list read last counted a line of a later format or a deletion that could not be read. */
     fun format2Lines(): Boolean = listed?.built?.stats?.let { it.newer > 0 || it.damagedTombstones > 0 } == true
