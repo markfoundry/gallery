@@ -6,7 +6,7 @@ Each manifest row becomes one plain `git commit`, with the machine's gitleaks pr
 pushes and never creates a remote.
 
 The app stays in `markfoundry/gallery` with its real history (owner decision 2026-12-30). This tool makes no app repo, no
-submodule and no commit in gallery. It has one mode and no flag for it: the export root is the package repo's root, and
+submodule and no commit in gallery (the cutover to a submodule was one commit made afterwards: see "The cutover" below). It has one mode and no flag for it: the export root is the package repo's root, and
 every row belongs to `sealed-bucket`. A manifest with an `@root` line, a row for another repo or a `submodule:` row is
 refused (exit 2), so an old two-repo manifest cannot run by accident.
 
@@ -70,10 +70,21 @@ folder that is not empty, so delete a half-built repo by its exact path before b
 
 - It does not create the remote or push. Both are the owner's, in step 8.
 - It does not tag. A tag such as `v0.1.0` is made by hand after `prove` passes.
-- It does not touch gallery. The last piece is ONE normal commit in gallery, done by hand later: replace the `sealed-bucket/`
-  folder with a git submodule pinned to the new repo's head commit, with `.gitmodules` using the relative URL
-  `../sealed-bucket.git`.
-- It does not check that a fresh `git clone --recurse-submodules` of gallery builds and passes its suites (step 13).
+- It does not touch gallery, and it does not check that a fresh `git clone --recurse-submodules` of gallery builds and passes
+  its suites. Both were done once, by hand: the next section.
+
+## The cutover (done 2027-01-01, gallery commit `134f69ff`)
+
+The package repo is the home of the package. In gallery, `sealed-bucket/` is a git submodule pinned to one of its commits
+(`f02d2cc` at the cutover, whose tree was equal to the folder the commit removed), and `.gitmodules` names it by the relative
+URL `../sealed-bucket.git`, so it follows wherever gallery's own remote is. Step 13 was run offline: two bare clones side by
+side, a fresh `git clone --recurse-submodules` of the gallery one (the relative URL found its sibling), then `assembleDebug`, the
+three Kotlin suites, `cargo test --workspace` and `rust/checks/bindings.sh`, with the counts of main.
+
+`final-audit.sh` reads the package from the submodule: it refuses to run when the checkout is missing, changed or not the pinned
+commit (the "submodule state" row), and its deleted-test, wording, conflict-marker and gitleaks rows cover the package's files
+and the package commits between the base's pin and HEAD's. Day to day use is in `docs/DEVELOPING.md`, "Working with the package
+repo".
 
 ## What each gate means
 

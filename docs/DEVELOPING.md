@@ -26,6 +26,22 @@ adb install -r app/build/outputs/apk/debug/app-debug.apk
 - **Tests are JVM unit tests.** The app's (`app/src/test`) run with `./gradlew test` from the root, which runs no test of the package. The package's own (`sealed-bucket/kotlin/*/src/test`, and its Swift, JavaScript and Rust suites) run with `sealed-bucket/check.sh`, or the Kotlin ones alone with `cd sealed-bucket/kotlin && ./gradlew --offline :core:test :transport-jdk:test :rust-bridge:test :oracle:test`. From the root they are `:sealed-bucket:core:test` and so on (the included build); `tools/split/final-audit.sh` runs `:sealed-bucket:core:test` and `:sealed-bucket:transport-jdk:test` together with the app's, and `sealed-bucket/check.sh` all four. There is no `androidTest` source set yet. A change to what the package makes public needs `python3 -I -B sealed-bucket/tools/package-api/package_api.py --write` (it rewrites `sealed-bucket/PACKAGE_API.md`; `python3 -I -B sealed-bucket/tools/package-api/test_package_api.py` fails while the page is out of date).
 - Performance measurements use a speed-compiled release build: see [PERFORMANCE.md](PERFORMANCE.md) and `tools/perf/`.
 
+## Working with the package repo
+
+`sealed-bucket/` is a git submodule: the cloud backup package lives in its own repository (`markfoundry/sealed-bucket`), and this
+one pins one commit of it. `.gitmodules` names it by the relative URL `../sealed-bucket.git`, next to this repository's remote.
+
+- **Clone:** `git clone --recurse-submodules <url>`. In an existing checkout: `git submodule update --init`. Without the
+  submodule Gradle stops at `includeBuild("sealed-bucket/kotlin")`.
+- **After a pull or a merge that moved the pointer:** `git submodule update` (`git status` shows `sealed-bucket` as modified
+  until then). `git config submodule.recurse true` makes pull and checkout do it.
+- **A core change is two commits.** First commit the package files inside `sealed-bucket/`, on a branch of that repository, and
+  get it into the package's `main`. Then, here, `git add sealed-bucket` and commit: that commit only moves the pointer. Never
+  point at a commit that is not in the package's `main`.
+- **Push order:** the package repo first, then this one, so the remote never holds a pointer to a commit it cannot find.
+- **The audit** (`tools/split/final-audit.sh`) refuses to run unless `sealed-bucket/` is checked out at exactly the pinned
+  commit with nothing changed, and it reads the package's tests and commits from there.
+
 ## Model files
 
 **People (bundled).** The YuNet detector and the SFace int8 recognizer are in `app/src/main/assets/models/`, with their SHA-256 pinned in `ModelFiles` (`ml/Models.kt`). The app refuses any other file. `.onnx` files are stored uncompressed (`androidResources { noCompress += "onnx" }`). Debug builds can use fake face models behind a flag file: [models.md](models.md), section 8.
