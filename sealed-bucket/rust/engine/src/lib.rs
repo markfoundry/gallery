@@ -7,6 +7,7 @@ pub mod cancel;
 pub mod destination;
 pub mod entry;
 pub mod error;
+pub mod index_view;
 pub mod md5;
 pub mod ports;
 pub mod repository;

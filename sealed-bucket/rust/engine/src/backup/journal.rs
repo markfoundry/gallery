@@ -9,6 +9,7 @@ use crate::bucket::client::S3Client;
 use crate::backup::state::CloudState;
 use crate::entry::{self, CloudEntry};
 use crate::error::CloudError;
+use crate::index_view::{self, Deleted, IndexView};
 use crate::ports::{PortError, Rng, Store};
 use aes_gcm::aead::AeadInOut;
 use aes_gcm::{Aes256Gcm, KeyInit};
@@ -67,6 +68,17 @@ pub struct IndexRead {
     pub strays: usize,
     /// Damaged lines of the segments read, on top of the segments that did not open.
     pub bad_lines: usize,
+    /// The ids deleted from the backup (a tombstone later than every entry of the id): not in `entries`, never a loss when
+    /// their object is gone, never adopted again from an object left in the bucket.
+    pub deleted: Vec<Deleted>,
+    /// Lines of a later format or of a kind this reader does not know: skipped and counted.
+    pub newer: usize,
+    /// The damaged `del` lines among `bad_lines`: deletions that could not be read, so they delete nothing.
+    pub damaged_tombstones: usize,
+    /// A line whose `v` is an integer of 2 or more was read.
+    pub raises_marker: bool,
+    /// The bytes of the segments this read fetched.
+    pub bytes: u64,
 }
 
 /// Kotlin `Gcm.seal`: `nonce || ciphertext || tag`.
@@ -241,41 +253,9 @@ impl CloudIndex {
         Ok(written)
     }
 
-    /// Every segment of the bucket, read and merged, with what is wrong with it. A segment another one replaces is not read
-    /// for its entries, and its number is not a gap.
+    /// Every segment of the bucket, read by the format 2 rules ([`read_index`]).
     pub fn read(&self) -> Result<IndexRead, CloudError> {
-        let listed = self.client.list("x/")?;
-        let (mut segments, mut unreadable, mut strays) = (Vec::new(), 0, 0);
-        for o in &listed {
-            // A name that is not a segment's is counted and never fetched (it may be as big as anyone made it).
-            let Some(id) = segment_id_hex(o.key.strip_prefix("x/").unwrap_or(&o.key)) else {
-                strays += 1;
-                continue;
-            };
-            let bytes = match self.client.get(&o.key) {
-                Ok(b) => b,
-                Err(CloudError::Missing) => {
-                    unreadable += 1;
-                    continue;
-                }
-                Err(e) => return Err(e),
-            };
-            match gcb_core::container::open_small(&self.keys.master[..], KIND_INDEX, &id, &bytes).ok().and_then(|p| entry::parse_segment(&p)) {
-                Some(seg) => segments.push(seg),
-                None => unreadable += 1,
-            }
-        }
-        let seqs: Vec<u32> = segments.iter().map(|s| s.seq).collect();
-        let replaced: HashSet<u32> = segments.iter().flat_map(|s| s.replaces.iter().copied().filter(move |r| *r != s.seq)).collect();
-        let max = seqs.iter().copied().max().unwrap_or(0);
-        let gaps = (1..=max).filter(|n| !seqs.contains(n) && !replaced.contains(n)).collect();
-        let distinct: HashSet<u32> = seqs.iter().copied().collect();
-        let (mut entries, mut bad_lines) = (Vec::new(), 0);
-        for s in segments.into_iter().filter(|s| !replaced.contains(&s.seq)) {
-            bad_lines += s.malformed;
-            entries.extend(s.entries);
-        }
-        Ok(IndexRead { entries: entry::merge(entries), segments: listed.len(), unreadable, gaps, max_seq: max, duplicate_seqs: seqs.len() - distinct.len(), strays, bad_lines })
+        read_index(&self.client, &self.keys.master)
     }
 
     /// The ids a reader of the bucket already found: `ensure_indexed` need not read the segments again.
@@ -300,6 +280,57 @@ impl CloudIndex {
         }
         self.add_locked(&mut g, entry).map_err(local)
     }
+}
+
+/// Kotlin `CloudIndex.read`: every segment of the bucket read by the format 2 rules ([`IndexView`]), the merged entries of
+/// the live ids, the ids a tombstone decides, and what is wrong. No line is skipped without being counted. A segment
+/// another one replaces is not read for its lines, and its number is not a gap.
+pub fn read_index(client: &S3Client, master: &[u8; 32]) -> Result<IndexRead, CloudError> {
+    let listed = client.list("x/")?;
+    let (mut segments, mut unreadable, mut strays, mut fetched) = (Vec::new(), 0, 0, 0u64);
+    for o in &listed {
+        // A name that is not a segment's is counted and never fetched (it may be as big as anyone made it).
+        let Some(id) = segment_id_hex(o.key.strip_prefix("x/").unwrap_or(&o.key)) else {
+            strays += 1;
+            continue;
+        };
+        let bytes = match client.get(&o.key) {
+            Ok(b) => b,
+            Err(CloudError::Missing) => {
+                unreadable += 1;
+                continue;
+            }
+            Err(e) => return Err(e),
+        };
+        fetched += bytes.len() as u64;
+        match gcb_core::container::open_small(&master[..], KIND_INDEX, &id, &bytes).ok().and_then(|p| index_view::parse_segment(&p)) {
+            Some(seg) => segments.push(Some(seg)),
+            None => unreadable += 1,
+        }
+    }
+    let seqs: Vec<u32> = segments.iter().flatten().map(|s| s.seq).collect();
+    let replaced: HashSet<u32> = segments.iter().flatten().flat_map(|s| s.replaces.iter().copied().filter(move |r| *r != s.seq)).collect();
+    let max = seqs.iter().copied().max().unwrap_or(0);
+    let gaps = (1..=max).filter(|n| !seqs.contains(n) && !replaced.contains(n)).collect();
+    let distinct: HashSet<u32> = seqs.iter().copied().collect();
+    // The segments that did not open are part of the view (as nothing read): an id a tombstone decides is not an entry.
+    segments.resize(segments.len() + unreadable, None);
+    let view = IndexView::of(&segments);
+    Ok(IndexRead {
+        entries: view.live,
+        segments: listed.len(),
+        unreadable,
+        gaps,
+        max_seq: max,
+        duplicate_seqs: seqs.len() - distinct.len(),
+        strays,
+        bad_lines: view.bad_lines,
+        deleted: view.deleted,
+        newer: view.newer,
+        damaged_tombstones: view.damaged_tombstones,
+        raises_marker: view.raises_marker,
+        bytes: fetched,
+    })
 }
 
 #[cfg(test)]
