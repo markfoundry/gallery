@@ -25,7 +25,11 @@ import com.markfoundry.sealedbucket.backup.cloud.library.LibraryState
 import com.markfoundry.sealedbucket.net.BucketConsent
 import com.markfoundry.sealedbucket.net.BucketDoor
 import com.markfoundry.sealedbucket.net.BucketGateway
+import com.markfoundry.sealedbucket.net.BucketRequest
+import com.markfoundry.sealedbucket.net.BucketTransport
+import com.markfoundry.sealedbucket.net.HttpResponse
 import com.markfoundry.sealedbucket.net.LoopbackNet
+import com.markfoundry.sealedbucket.net.NetError
 import java.io.File
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -57,6 +61,7 @@ object DrillHarness {
     fun install(c: Context) {
         val port = portFile(c).takeIf { it.isFile }?.readText()?.trim()?.toIntOrNull()
         CloudSession.harnessDoors = port?.let { p -> { consent -> doors(consent, p) } }
+        CloudSession.harnessTransports = port?.let { p -> { DrillTransport(p) } }
     }
 
     private fun doors(consent: BucketConsent, port: Int) = BucketDoors { to, access ->
@@ -70,6 +75,22 @@ object DrillHarness {
                 override val host: String get() = to.host
             }
         }
+    }
+
+    /**
+     * The engine's network in the drill: its `https://`[HOST]`/...` sent as plain http to the computer, with [HOST] as the `Host` it signed for (Android
+     * sends the header it is given, where the JDK drops it). Any other host is refused, as [doors] gives none.
+     */
+    private class DrillTransport(private val port: Int) : BucketTransport {
+        private val net = LoopbackNet.transport()
+
+        override fun send(request: BucketRequest): HttpResponse {
+            val own = "https://$HOST/"
+            if (!request.url.startsWith(own)) throw NetError.HostNotAllowed("the drill's own")
+            return net.send(BucketRequest(request.method, "http://$EMULATOR_HOST:$port/" + request.url.removePrefix(own), request.headers + ("Host" to HOST), request.body))
+        }
+
+        override fun cancelAll() = net.cancelAll()
     }
 
     /** The fake bucket listens on [port] of the computer (0: the drill is over, the app's own doors again). */

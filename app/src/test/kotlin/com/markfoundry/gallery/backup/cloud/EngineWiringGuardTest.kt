@@ -7,14 +7,16 @@ import org.junit.Test
 
 /**
  * The Rust engine's wiring in the app, pinned (docs/RUST_WIRING.md, sections 4 and 5). Only the files in [callers] name the engine's
- * facade (`EngineHost`, `EngineRepository`, `EngineSetup`). Each `EngineHost.repository` there is built over `{ JdkTransport() }` (the
- * engine signs and checks every request itself, so never a gateway or another transport) and over a `Host(...)` whose consent is the
- * saved choices' `config().consents`. (A setup's consent is `EngineHost.setup`'s own argument, the form's: a file that makes one is in
- * [callers] too, and its review checks that.) No file names the engine yet: W2 adds `CloudStores.kt` here, with its reason.
+ * facade (`EngineHost`, `EngineRepository`, `EngineSetup`). The package's `Repository` makes it once, over the host it was given: so the one
+ * `Repository(...)` the app builds is over `CloudSession.transports`, a plain `JdkTransport` (the engine signs and checks every request
+ * itself, so never a gateway or another transport), and over a `Host(...)` whose consent is the saved choices' `config().consents`. (A setup's consent is `EngineHost.setup`'s own argument, the form's: a file that makes one is in
+ * [callers] too, and its review checks that.)
  */
 class EngineWiringGuardTest {
     /** file (under the package root) to why it names the engine. */
-    private val callers: Map<String, String> = emptyMap()
+    private val callers: Map<String, String> = mapOf(
+        "backup/cloud/Repository.kt" to "the facade: its bodies are the engine's, over the host's own folders, network, consent and destination",
+    )
 
     private val facade = Regex("""\b(EngineHost|EngineRepository|EngineSetup)\b""")
     private val savedConsent = "BucketConsent { host, bucket -> config().consents(host, bucket) }"
@@ -23,18 +25,20 @@ class EngineWiringGuardTest {
     fun onlyTheReviewedFilesNameTheEngineAndEachBuildsItOverTheJdkTransportAndTheSavedConsent() {
         val naming = SourceScan.files().filter { (path, file) -> !path.startsWith("backup/cloud/engine/") && facade.containsMatchIn(SourceScan.code(file)) }
         assertEquals("files that name the Rust engine's facade", callers.keys, naming.map { it.first }.toSet())
-        for ((path, file) in naming) {
-            val code = SourceScan.code(file)
-            for ((line, args) in SourceScan.calls(code, "EngineHost.repository")) {
-                val where = "$path:$line"
-                assertEquals("$where: the engine's network is a plain JdkTransport", "{ JdkTransport() }", args.getOrNull(1)?.removePrefix("transports = "))
-                val host = args.firstOrNull().orEmpty().removePrefix("host = ")
-                assertTrue("$where: the engine's Host is built at the call: $host", host.startsWith("Host("))
-                val consent = SourceScan.args(host, host.indexOf('(')).getOrNull(CONSENT).orEmpty().removePrefix("consent = ")
-                val bound = Regex("""val $consent = (BucketConsent \{[^}]*\})""").find(code)?.groupValues?.get(1)
-                assertTrue("$where: the Host's consent is the saved choices' ($consent = $bound)", consent == savedConsent || bound == savedConsent)
-            }
-        }
+        val made = naming.flatMap { (path, file) -> SourceScan.calls(SourceScan.code(file), "EngineHost.repository").map { path to it.second } }
+        assertEquals("made in one place, over the host it was given", listOf("backup/cloud/Repository.kt" to listOf("host", "it", "destination")), made)
+        // The app's one repository: its host's network and consent are the phone's.
+        val session = SourceScan.code(SourceScan.files().first { it.first == "backup/cloud/CloudStores.kt" }.second)
+        val host = SourceScan.calls(session, "Repository").flatMap { it.second }.single { it.startsWith("Host(") }
+        val args = SourceScan.args(host, host.indexOf('('))
+        assertEquals("transports", args[TRANSPORTS])
+        assertEquals("consent", args[CONSENT])
+        assertTrue("the saved choices' consent", "val consent = $savedConsent" in session)
+        assertTrue("the phone's network is the default", "transports: () -> BucketTransport = ::transports" in session)
+        assertTrue(
+            "a plain JdkTransport",
+            "fun transports(): BucketTransport = harnessTransports?.invoke() ?: if (harnessDoors != null) error(\"a harness with no network of its own\") else JdkTransport()" in session,
+        )
     }
 
     @Test
@@ -46,7 +50,8 @@ class EngineWiringGuardTest {
     }
 
     private companion object {
-        /** `Host(keep, cache, wrap, doors, consent, log)`. */
+        /** `Host(keep, cache, wrap, doors, consent, log, elapsedMs, transports)`. */
         const val CONSENT = 4
+        const val TRANSPORTS = 7
     }
 }
