@@ -701,8 +701,12 @@ impl S3Client {
     }
 
     /// Aborts an upload, once and without waiting (after a stop too: what cannot be aborted now the next run aborts). One
-    /// that is gone already (404) is fine.
+    /// that is gone already (404) is fine. Never sent without an id: a `DELETE` of `key?uploadId=` is, to a server that
+    /// passes an empty id over, the object's own delete.
     pub fn abort_upload(&self, key: &str, upload_id: &str) -> Result<(), CloudError> {
+        if upload_id.is_empty() {
+            return Err(listing::NO_UPLOAD_ID);
+        }
         let call = self.call(Method::Delete, Some(key), &[("uploadId", upload_id)], &[], None);
         self.exec(call, How { accept404: true, urgent: true }, &mut no_check).map(drop).map_err(|f| Self::class(f, true))
     }

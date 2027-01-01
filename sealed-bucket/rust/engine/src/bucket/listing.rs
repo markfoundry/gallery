@@ -82,7 +82,8 @@ pub fn parse_uploads(xml: &[u8]) -> Result<UploadsPage, CloudError> {
         .into_iter()
         .filter_map(|b| {
             let key = tag(b, "Key")?;
-            let id = tag(b, "UploadId")?;
+            // An upload with an empty id cannot be named: it is passed over like one with none.
+            let id = tag(b, "UploadId").filter(|id| !id.is_empty())?;
             Some(OpenUpload { key: unescape(key), upload_id: id.to_owned(), initiated_ms: tag(b, "Initiated").and_then(instant_ms).unwrap_or(0) })
         })
         .collect();
@@ -154,8 +155,11 @@ pub fn parse_parts(xml: &[u8]) -> Result<PartsPage, CloudError> {
     Ok(PartsPage { parts, next_marker })
 }
 
+/// What an upload with no id to name it by is answered with: an empty id is none (nothing is sent with `uploadId=`).
+pub const NO_UPLOAD_ID: CloudError = CloudError::BadAnswer("no upload id");
+
 pub fn parse_upload_id(xml: &[u8]) -> Result<String, CloudError> {
-    tag(&text(xml), "UploadId").map(str::to_owned).ok_or(CloudError::BadAnswer("no upload id"))
+    tag(&text(xml), "UploadId").filter(|id| !id.is_empty()).map(str::to_owned).ok_or(NO_UPLOAD_ID)
 }
 
 /// Kotlin `S3Client.instantMs`: the text without the whitespace around it (what Kotlin's `trim` takes off), read as
@@ -252,6 +256,9 @@ mod tests {
         assert_eq!(p.next_marker, None);
         assert_eq!(parse_upload_id(b"<InitiateMultipartUploadResult><UploadId>u-1</UploadId></InitiateMultipartUploadResult>").unwrap(), "u-1");
         assert_eq!(parse_upload_id(b"<InitiateMultipartUploadResult/>"), Err(CloudError::BadAnswer("no upload id")));
+        assert_eq!(parse_upload_id(b"<InitiateMultipartUploadResult><UploadId></UploadId></InitiateMultipartUploadResult>"), Err(CloudError::BadAnswer("no upload id")), "an empty id is none");
+        let unnamed = parse_uploads(b"<R><Upload><Key>o/a</Key><UploadId></UploadId><Initiated>2023-11-14T22:13:20.000Z</Initiated></Upload><Upload><Key>o/b</Key><UploadId>u2</UploadId></Upload></R>").unwrap();
+        assert_eq!(unnamed.uploads.iter().map(|u| (u.key.as_str(), u.upload_id.as_str())).collect::<Vec<_>>(), vec![("o/b", "u2")], "an upload with an empty id is passed over");
     }
 
     #[test]
