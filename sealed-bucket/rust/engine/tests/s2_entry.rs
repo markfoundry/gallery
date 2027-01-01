@@ -228,15 +228,15 @@ fn a_repository_opens_with_its_code_and_no_other_and_the_check_says_which_is_wro
 fn a_marker_that_says_it_is_newer_is_seen_as_newer_however_it_is_spelled() {
     let newer = |t: &[u8]| repo::is_newer(t);
     assert!(!newer(&repo::repo_json(&code_of(3))));
-    assert!(newer(b"{\"gcb\":2}"));
-    assert!(newer(b"\xef\xbb\xbf{\"gcb\":2}"), "a byte order mark");
-    assert!(newer(b"{\"gcb\":2,\"gcb\":2}"), "a key twice");
+    assert!(newer(b"{\"gcb\":3}"));
+    assert!(newer(b"\xef\xbb\xbf{\"gcb\":3}"), "a byte order mark");
+    assert!(newer(b"{\"gcb\":3,\"gcb\":3}"), "a key twice");
     assert!(newer(b"{'gcb' => '+3'}"));
     assert!(newer(b"{\"gcb\" = 5 \xff}"), "invalid UTF-8");
     assert!(newer(b"{\"gcb\":\"9\"}"), "a number as a text");
     assert_eq!(repo::marker_version(b"{\"gcb\":\"0000000000000000000002\"}"), Some(2));
     assert_eq!(repo::marker_version(b"{\"gcb\":\"123456789012\"}"), Some(i32::MAX));
-    for not in [&b""[..], b"garbage", b"{\"gcb\":1.5}", b"{\"gcb\":0}", b"{\"gcb\":\"1\"}", b"{\"check\":\"x\"}"] {
+    for not in [&b""[..], b"{\"gcb\":2}", b"{\"gcb\":\"2\"}", b"{'gcb' => '+2'}", b"garbage", b"{\"gcb\":1.5}", b"{\"gcb\":0}", b"{\"gcb\":\"1\"}", b"{\"check\":\"x\"}"] {
         assert!(!newer(not), "{}", String::from_utf8_lossy(not));
     }
 }

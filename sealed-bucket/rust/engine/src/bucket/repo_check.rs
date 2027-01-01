@@ -59,10 +59,10 @@ mod tests {
 
     #[test]
     fn a_marker_that_says_it_is_newer_is_refused_however_it_is_spelled() {
-        for newer in ["{\"gcb\":2}", "\u{feff}{\"gcb\":2}", "{\"gcb\":2,\"gcb\":2}", "{\"gcb\":\"2\"}", "{'gcb': 3}", "{\"gcb\"=>+2}", "{\"gcb\" :\n 99999999999999999999999999999}"] {
+        for newer in ["{\"gcb\":3}", "\u{feff}{\"gcb\":3}", "{\"gcb\":3,\"gcb\":3}", "{\"gcb\":\"3\"}", "{'gcb': 3}", "{\"gcb\"=>+3}", "{\"gcb\" :\n 99999999999999999999999999999}"] {
             assert_eq!(check_repo_json(newer.as_bytes()), Err(CloudError::Unavailable(CloudWhy::NewerFormat)), "{newer}");
         }
-        for ours in ["{\"gcb\":1,\"check\":\"x\"}", "", "garbage", "{\"gcb\":\"one\"}", "{\"check\":\"x\"}", "{\"gcb\":0}", "{\"gcb\":1.5}"] {
+        for ours in ["{\"gcb\":1,\"check\":\"x\"}", "{\"gcb\":2,\"check\":\"x\",\"r\":5}", "{\"gcb\":\"2\"}", "", "garbage", "{\"gcb\":\"one\"}", "{\"check\":\"x\"}", "{\"gcb\":0}", "{\"gcb\":1.5}"] {
             assert_eq!(check_repo_json(ours.as_bytes()), Ok(()), "{ours}");
         }
     }

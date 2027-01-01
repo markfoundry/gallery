@@ -282,9 +282,10 @@ fn put_segment(rig: &IndexRig, seq: u32, replaces: &[u32], extra: &[&str]) {
 #[test]
 fn a_line_that_is_not_an_entry_is_damage_counted_by_its_lines_and_one_of_a_newer_format_is_not() {
     let rig = IndexRig::new();
-    put_segment(&rig, 1, &[], &[r#"{"v":2,"id":"future","n":"x","s":1}"#]);
+    put_segment(&rig, 1, &[], &[r#"{"v":3,"id":"future","n":"x","s":1}"#, r#"{"v":2,"k":"later","id":"future"}"#]);
     let newer = rig.index().read().unwrap();
     assert_eq!((newer.unreadable, newer.entries.len()), (0, 1), "a line of a newer format is skipped on purpose");
+    assert_eq!((newer.bad_lines, newer.newer, newer.raises_marker), (0, 2, true), "skipped, counted apart, and it raises the marker");
     put_segment(&rig, 2, &[], &["this is not json", r#"{"id":"no-name-and-size"}"#]);
     let damaged = rig.index().read().unwrap();
     assert_eq!(damaged.unreadable, 0);

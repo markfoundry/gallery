@@ -2,6 +2,7 @@
 //! after the recovery code was confirmed, make a repository only where the folder holds nothing at all, and never over a
 //! `repo.json` or key object that is there. A host calls these through `SetupAttempt`.
 
+use crate::backup::journal::read_index;
 use crate::bucket::client::S3Client;
 use crate::entry::repo;
 use crate::error::{CloudError, CloudWhy};
@@ -113,7 +114,7 @@ pub fn create(s3: &S3Client, code: &CloudCode, master: &[u8; 32], live: &dyn Fn(
         if !opens_to(s3, code, master)? {
             return Ok(if names.is_empty() { Created::Failed(Some(CloudWhy::WrongCode)) } else { Created::Occupied });
         }
-        put_marker(s3, code, live)
+        put_marker(s3, code, live, 1)
     };
     run().unwrap_or_else(|e| Created::Failed(why_of(&e)))
 }
@@ -132,7 +133,18 @@ pub fn write_marker(s3: &S3Client, code: &CloudCode, master: &[u8; 32], live: &d
         if m.as_deref().and_then(repo::parse_repo).is_some_and(|r| r.is_for(code.secret())) {
             return Ok(Created::Done);
         }
-        put_marker(s3, code, live)
+        // Never a lower version than the bucket said: the index is read before the marker is written.
+        let raises = read_index(s3, master)?.raises_marker;
+        // The read took a while: a marker another device wrote meanwhile is looked at as it is now, and never written over.
+        let now = marker(s3)?;
+        if now != m {
+            if now.as_deref().is_some_and(repo::is_newer) {
+                return Ok(Created::Failed(Some(CloudWhy::NewerFormat)));
+            }
+            let ours = now.as_deref().and_then(repo::parse_repo).is_some_and(|r| r.is_for(code.secret()));
+            return Ok(if ours { Created::Done } else { Created::Failed(None) });
+        }
+        put_marker(s3, code, live, repo::repair_version(m.as_deref(), raises, None))
     };
     run().unwrap_or_else(|e| Created::Failed(why_of(&e)))
 }
@@ -167,12 +179,15 @@ fn key_object(s3: &S3Client) -> Result<Option<Vec<u8>>, CloudError> {
     s3.key_object()
 }
 
-/// `repo.json`, written (asking `live` first) and read back.
-fn put_marker(s3: &S3Client, code: &CloudCode, live: &dyn Fn() -> bool) -> Result<Created, CloudError> {
+/// `repo.json` of `version` (1 for a new repository, `repair_version`'s for a repair), written (asking `live` first) and
+/// read back. A 2 goes without its raise time `r` ("just raised"): that is the bucket's own clock, which this client
+/// does not keep yet.
+fn put_marker(s3: &S3Client, code: &CloudCode, live: &dyn Fn() -> bool, version: i32) -> Result<Created, CloudError> {
     if !live() {
         return Ok(Created::Cancelled);
     }
-    s3.put("repo.json", repo::repo_json(code.secret()), &[])?;
+    let text = repo::repo_json_of(code.secret(), version, None).ok_or(CloudError::BadAnswer("a marker version"))?;
+    s3.put("repo.json", text, &[])?;
     let back = marker(s3)?.as_deref().and_then(repo::parse_repo);
     Ok(if back.is_some_and(|r| r.is_for(code.secret())) { Created::Done } else { Created::Failed(Some(CloudWhy::WrongCode)) })
 }

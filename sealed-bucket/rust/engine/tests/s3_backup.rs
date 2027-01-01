@@ -322,7 +322,7 @@ fn a_bucket_that_holds_another_backup_is_refused_and_a_missing_marker_is_not_wha
 #[test]
 fn a_newer_repository_is_refused_before_anything_is_written() {
     let c = Cloud::new();
-    c.bucket.put("repo.json", br#"{"gcb":2,"check":"x"}"#);
+    c.bucket.put("repo.json", br#"{"gcb":3,"check":"x"}"#);
     let r = c.run(&c.target(), &[c.phone.add(1, 100)]);
     assert_eq!(r.end, BackupEnd::Cloud(CloudWhy::NewerFormat));
     assert!(c.bucket.requests().iter().all(|s| s.method != Method::Put));

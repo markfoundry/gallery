@@ -77,6 +77,10 @@ As landed (feat/rust-s2):
 - `CloudEntry` carries `width`/`height` as `i32` (Kotlin `Int`) and `rebuilt`; `entry::merge` leaves rebuilt entries out unless
   every entry of an id is rebuilt.
 - `entry::repo` is Kotlin's `CloudRepo`: `unwrap_master` opens a key of zeros, as Kotlin does; callers ask `usable`.
+- Format 2, read side (RUST_WIRING.md section 11, rows 1 and 2): a marker is ours at `gcb` 1 or 2 and refused above 2
+  (`gcb_core::repo::is_newer`, `MARKER_MAX`). A repair (`write_marker` in the setup and in a run) reads the index first and
+  writes `repo::repair_version(marker, raises, saved)`, never lower than the bucket or this device said; `CloudState` keeps
+  the highest version seen as `format`. A repaired 2 has no raise time `r` yet (the bucket's own clock is not ported).
 - Setup follows Kotlin's steps: `probe`, `new_keys`, `create(keys, live)`, `open(&CloudCode)`, `write_marker`, `held_before`, `keep`.
 - `Repository::ready() -> Result<Ready { to, saved, stamp }, CloudWhy>` is the head of every keyed call (why_not, load, stamp).
   `reader(link, cancel)` opens the session's first door at once; the caller's `cancel` ends every call of the session but holds
@@ -139,6 +143,11 @@ As landed (feat/rust-s3):
   (`Control::uploads_allowed`, `urgent_pause`, `big_uploads_allowed`, `list_read`, `RunNotes::uploads_limit`,
   `UploadSlots::take_within`). `MemBucket` gained `Quirks::multipart_etags_of_parts` (Kotlin `FakeS3Server.multipartEtagsOfParts`)
   and answers a read with the tag its writes answer.
+- Format 2, read side (rows 3 and the read half of 5): `journal::read_index` reads every segment through `index_view`
+  (Kotlin `IndexView`): an id a tombstone decides is in `IndexRead::deleted`, not in `entries`. The weekly check never adopts
+  the object of a deleted id and never counts it lost. Before the first upload a run asks `KeyedTarget::deletions` and leaves
+  out every file whose own object was deleted; a list that cannot be fetched ends the run. Not ported yet: the ledger's
+  removed rows, "Back up again", tombstones in the journal, the marker's raise, any format 2 write.
 
 Not ported (S3):
 
@@ -178,7 +187,7 @@ As landed (feat/rust-s4):
   `BucketReads`), implemented by S1's `S3Client`. `MakeReads` makes a client on a door of its own for each part that needs one (a
   video, a thumbnail strip), cancelled with that client's `Cancel`.
 - `CloudReader::new(ReaderParts { make, master, code, stamp, target_id, link, lost_ids, log })`, built by S2's
-  `Repository::reader`. `check()` reads `repo.json` (4,096 bytes at most; a marker newer than format 1 is `NewerFormat`), then `k`;
+  `Repository::reader`. `check()` reads `repo.json` (4,096 bytes at most; a marker above format 2 is `NewerFormat`), then `k`;
   a missing `k` is `Ok { key_object_missing: true }`. The code is wiped once the answer is final, and `close()` never waits for a
   key in use.
 - `LibraryIndex::visit(allow_metered, progress, partial) -> Visit` keeps Kotlin's listing guards (1,000 a page, 10,000 segments,
@@ -217,6 +226,10 @@ After the area B review (L1 to L12, feat/rust-s4):
   state lock, so `state()` never waits.
 - A visit lists the saved segments once. The saved copies count only what their index names with its data and map, and orphan
   files go.
+
+- Format 2: `merge::build` parses with `parse_segment2` and leaves out every id a tombstone decides (no row, no older copy,
+  no holder in `contents()`); `Built::deleted` and `LibraryIndex::deleted()` name them with the winning tombstone, and
+  `LibraryHealth::damaged_deletes` counts the deletions that could not be read.
 
 Not ported (S4):
 

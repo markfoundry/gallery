@@ -2,10 +2,12 @@
 //! `Host.keep`, nothing in it a secret): the multipart uploads this phone began and has not finished, when the index was last
 //! checked against the bucket, the number the next index segment gets, what the last check found lost or damaged, and how many
 //! runs in a row could not reach the bucket. Written as Android's `org.json` writes it (the same keys in the same order, `/`
-//! escaped), so a phone that moves from the Kotlin core keeps its file and the Kotlin core reads this one.
+//! escaped), so a phone that moves from the Kotlin core keeps its file and the Kotlin core reads this one. `format` is the
+//! highest marker version this device saw (Kotlin `sawFormat`): a repair of the marker never writes a lower one.
 
 use crate::ports::{PortError, Store};
 use gcb_core::json::{self, Value};
+use gcb_core::repo::MARKER_MAX;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 pub const FILE: &str = "cloud-state.json";
@@ -20,12 +22,14 @@ struct Inner {
     lost: Vec<String>,
     damaged: i32,
     unreachable: i32,
+    /// The highest version this device saw the repository's marker say (0: none yet).
+    format: i32,
     adopt_from: String,
 }
 
 impl Default for Inner {
     fn default() -> Inner {
-        Inner { uploads: Vec::new(), reconciled: 0, seq: 1, seq_known: false, lost: Vec::new(), damaged: 0, unreachable: 0, adopt_from: String::new() }
+        Inner { uploads: Vec::new(), reconciled: 0, seq: 1, seq_known: false, lost: Vec::new(), damaged: 0, unreachable: 0, format: 0, adopt_from: String::new() }
     }
 }
 
@@ -127,6 +131,7 @@ impl CloudState {
         s.seq_known = o.get("nextSeq").is_some();
         s.damaged = opt_int(&o, "damaged", 0);
         s.unreachable = opt_int(&o, "unreachable", 0).max(0);
+        s.format = opt_int(&o, "format", 0).clamp(0, MARKER_MAX);
         s.adopt_from = opt_string(&o, "adoptFrom");
         s
     }
@@ -142,7 +147,7 @@ impl CloudState {
         }
         out.push_str(",\"lost\":");
         push_strings(&mut out, &s.lost);
-        out.push_str(&format!(",\"damaged\":{},\"unreachable\":{},\"adoptFrom\":", s.damaged, s.unreachable));
+        out.push_str(&format!(",\"damaged\":{},\"unreachable\":{},\"format\":{},\"adoptFrom\":", s.damaged, s.unreachable, s.format));
         push_json_string(&mut out, &s.adopt_from);
         if let Some(stamp) = &self.stamp {
             out.push_str(",\"stamp\":");
@@ -310,6 +315,29 @@ impl CloudState {
         })
     }
 
+    /// The highest version this device saw the repository's marker say (0: none yet). A repair never writes a lower one
+    /// (spec/CLOUD_DELETE.md section 4).
+    pub fn format(&self) -> i32 {
+        self.with(|s| s.format)
+    }
+
+    /// Kotlin `sawFormat`: kept only when it is higher than what is kept and a version this build knows.
+    pub fn saw_format(&self, version: i32) -> Result<(), PortError> {
+        self.change(|s| {
+            if version <= s.format || version > MARKER_MAX {
+                return false;
+            }
+            s.format = version;
+            true
+        })
+    }
+
+    /// What was read is given up: the next question reads the file again. For a holder that outlives other work on the
+    /// same file, called with that work shut out, so that it never saves what it read before over what was saved since.
+    pub fn reopen(&self) {
+        self.inner.lock().unwrap_or_else(PoisonError::into_inner).take();
+    }
+
     /// Runs in a row that ended without reaching the bucket and without copying a file.
     pub fn unreachable_runs(&self) -> i32 {
         self.with(|s| s.unreachable)
@@ -356,26 +384,59 @@ mod tests {
         let k = keep();
         let s = state(&k, Some("ab12"));
         s.add("o/aa", "u1").unwrap();
-        assert_eq!(String::from_utf8(k.get(FILE).unwrap()).unwrap(), r#"{"uploads":["o\/aa u1"],"reconciledAt":0,"lost":[],"damaged":0,"unreachable":0,"adoptFrom":"","stamp":"ab12"}"#);
+        assert_eq!(String::from_utf8(k.get(FILE).unwrap()).unwrap(), r#"{"uploads":["o\/aa u1"],"reconciledAt":0,"lost":[],"damaged":0,"unreachable":0,"format":0,"adoptFrom":"","stamp":"ab12"}"#);
         s.set_reconciled(5, 3, &["x1".to_owned()], 2, false, "o9").unwrap();
         assert_eq!(
             String::from_utf8(k.get(FILE).unwrap()).unwrap(),
-            r#"{"uploads":["o\/aa u1"],"reconciledAt":0,"nextSeq":3,"lost":["x1"],"damaged":2,"unreachable":0,"adoptFrom":"o9","stamp":"ab12"}"#
+            r#"{"uploads":["o\/aa u1"],"reconciledAt":0,"nextSeq":3,"lost":["x1"],"damaged":2,"unreachable":0,"format":0,"adoptFrom":"o9","stamp":"ab12"}"#
         );
     }
 
     #[test]
     fn reads_a_file_the_kotlin_core_wrote() {
         let k = keep();
-        let kotlin = r#"{"uploads":["o\/aa u1","o\/bb u2 3"],"reconciledAt":1700000000000,"nextSeq":7,"lost":["id1"],"damaged":1,"unreachable":2,"adoptFrom":"cc","stamp":"s1"}"#;
+        let kotlin = r#"{"uploads":["o\/aa u1","o\/bb u2 3"],"reconciledAt":1700000000000,"nextSeq":7,"lost":["id1"],"damaged":1,"unreachable":2,"format":2,"adoptFrom":"cc","stamp":"s1"}"#;
         k.replace(FILE.to_owned(), kotlin.as_bytes().to_vec()).unwrap();
         let s = state(&k, Some("s1"));
         assert_eq!(s.all(), vec![("o/aa".to_owned(), "u1".to_owned()), ("o/bb".to_owned(), "u2".to_owned())]);
         assert_eq!((s.reconciled_at_ms(), s.next_seq(), s.seq_known(), s.damaged_segments(), s.unreachable_runs()), (1_700_000_000_000, 7, true, 1, 2));
-        assert_eq!((s.lost_ids(), s.adopted_up_to()), (vec!["id1".to_owned()], "cc".to_owned()));
+        assert_eq!((s.lost_ids(), s.adopted_up_to(), s.format()), (vec!["id1".to_owned()], "cc".to_owned(), 2));
         // Written back unchanged, byte for byte.
         s.set_next_seq(7).unwrap();
         assert_eq!(k.get(FILE).unwrap(), kotlin.as_bytes());
+    }
+
+    #[test]
+    fn the_highest_format_seen_is_kept_and_never_goes_down() {
+        let k = keep();
+        let s = state(&k, None);
+        assert_eq!(s.format(), 0, "none yet");
+        s.saw_format(1).unwrap();
+        s.saw_format(2).unwrap();
+        s.saw_format(1).unwrap();
+        s.saw_format(3).unwrap();
+        assert_eq!(s.format(), 2, "never lower, and never a version this build does not know");
+        assert_eq!(state(&k, None).format(), 2, "kept in the file");
+        // A file of a build before the field reads as none; one that says more than this build knows is held to it.
+        for (text, want) in [(r#"{"uploads":[],"reconciledAt":0,"lost":[],"damaged":0,"unreachable":0,"adoptFrom":""}"#, 0), (r#"{"format":9}"#, 2), (r#"{"format":-4}"#, 0)] {
+            k.replace(FILE.to_owned(), text.as_bytes().to_vec()).unwrap();
+            assert_eq!(state(&k, None).format(), want, "{text}");
+        }
+    }
+
+    #[test]
+    fn a_reopened_state_reads_what_was_saved_since() {
+        let k = keep();
+        let held = state(&k, None);
+        assert_eq!(held.next_seq(), 1);
+        let other = state(&k, None);
+        other.set_next_seq(9).unwrap();
+        other.saw_format(2).unwrap();
+        assert_eq!((held.next_seq(), held.format()), (1, 0), "what it read before");
+        held.reopen();
+        assert_eq!((held.next_seq(), held.format()), (9, 2));
+        held.add("o/aa", "u1").unwrap();
+        assert_eq!((state(&k, None).next_seq(), state(&k, None).format()), (9, 2), "its next save does not undo the other's");
     }
 
     #[test]

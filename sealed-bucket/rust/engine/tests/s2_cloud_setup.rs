@@ -98,7 +98,7 @@ fn a_key_object_without_a_usable_marker_is_partial_and_a_marker_without_a_key_ob
     assert!(r.writes().is_empty());
     r.remove("k");
     assert_eq!(cloud_setup::probe(&r.s3()), Probe::NotEmpty, "a damaged marker and no key object: not ours");
-    r.put("repo.json", b"{\"gcb\":2}");
+    r.put("repo.json", b"{\"gcb\":3}");
     assert_eq!(cloud_setup::probe(&r.s3()), Probe::Failed(Some(CloudWhy::NewerFormat)));
 }
 
@@ -148,7 +148,7 @@ fn a_repository_with_its_marker_is_existing_and_a_key_object_alone_is_partial() 
 #[test]
 fn a_repo_json_of_a_newer_format_is_refused_and_one_that_is_not_ours_is_not_empty() {
     let r = SetupRig::new("");
-    r.put("repo.json", b"{\"gcb\":2,\"check\":\"x\"}");
+    r.put("repo.json", b"{\"gcb\":3,\"check\":\"x\"}");
     assert_eq!(cloud_setup::probe(&r.s3()), Probe::Failed(Some(CloudWhy::NewerFormat)));
     r.put("repo.json", b"hello");
     assert_eq!(cloud_setup::probe(&r.s3()), Probe::NotEmpty);
@@ -229,11 +229,11 @@ fn a_marker_that_says_it_is_newer_is_refused_by_every_step_whatever_its_spelling
     let r = SetupRig::new("");
     r.write_repo();
     let spellings: [(&str, &[u8]); 5] = [
-        ("a byte-order mark", "\u{feff}{\"gcb\":2}".as_bytes()),
-        ("a key twice", b"{\"gcb\":2,\"gcb\":2}"),
+        ("a byte-order mark", "\u{feff}{\"gcb\":3}".as_bytes()),
+        ("a key twice", b"{\"gcb\":3,\"gcb\":3}"),
         ("past Int", b"{\"gcb\":3000000000}"),
         ("past Long", b"{\"gcb\":99999999999999999999}"),
-        ("a text", b"{\"gcb\":\"2\"}"),
+        ("a text", b"{\"gcb\":\"3\"}"),
     ];
     for (what, text) in spellings {
         r.put("repo.json", text);

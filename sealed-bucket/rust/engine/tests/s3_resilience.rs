@@ -430,7 +430,7 @@ fn a_new_phone_continues_the_segment_numbers_of_the_bucket_and_never_starts_from
 }
 
 #[test]
-fn the_check_is_made_every_few_days_and_not_every_run_and_an_offline_check_does_not_end_the_run() {
+fn the_check_is_made_every_few_days_and_not_every_run_and_an_offline_check_is_tried_again() {
     let c = Cloud::new();
     let lists = || c.bucket.requests().iter().filter(|s| s.method == Method::Get && s.has("list-type")).count();
     let a = c.phone.add(1, 300);
@@ -448,10 +448,11 @@ fn the_check_is_made_every_few_days_and_not_every_run_and_an_offline_check_does_
     });
     let b = c.phone.add(2, 300);
     let r = c.run(&c.target(), &[a.clone(), b.clone()]);
-    assert_eq!((r.end, r.copied), (BackupEnd::Complete, 1));
+    // The check is skipped, not fatal; the list itself must be read before a file is sent, and it cannot be: nothing is sent this time.
+    assert_eq!((r.end, r.copied), (BackupEnd::Cloud(CloudWhy::NoConnection), 0));
     assert_eq!(c.state().reconciled_at_ms(), checked, "not done, so not marked as done");
     offline.store(false, std::sync::atomic::Ordering::SeqCst);
-    c.run(&c.target(), &[a, b]);
+    assert_eq!(c.run(&c.target(), &[a, b]).copied, 1);
     assert_eq!(c.state().reconciled_at_ms(), c.clock.now_ms());
 }
 
@@ -548,7 +549,7 @@ fn a_run_that_never_looked_at_the_bucket_does_not_write_the_waiting_index_entrie
     let c = Cloud::new();
     c.index().add(waiting_entry(&c)).unwrap();
     c.state().set_reconciled(c.clock.now_ms(), 1, &[], 0, true, "").unwrap();
-    c.bucket.put("repo.json", br#"{"gcb":2,"check":"x"}"#);
+    c.bucket.put("repo.json", br#"{"gcb":3,"check":"x"}"#);
     let r = c.run(&c.target(), &[]);
     assert_eq!(r.end, BackupEnd::Complete);
     assert!(writes(&c).is_empty(), "not a single write into a bucket nobody looked at");
@@ -559,7 +560,7 @@ fn a_run_that_never_looked_at_the_bucket_does_not_write_the_waiting_index_entrie
 fn a_refused_repository_is_not_written_to_even_by_the_index_that_waits_in_the_journal() {
     let c = Cloud::new();
     c.index().add(waiting_entry(&c)).unwrap();
-    c.bucket.put("repo.json", br#"{"gcb":2,"check":"x"}"#);
+    c.bucket.put("repo.json", br#"{"gcb":3,"check":"x"}"#);
     assert_eq!(c.run(&c.target(), &[c.phone.add(1, 100)]).end, BackupEnd::Cloud(CloudWhy::NewerFormat));
     assert!(writes(&c).is_empty(), "nothing at all was written, the index segment too");
     assert_eq!(c.journal_count(), 1, "the entry waits in the journal for a version that can use it");
@@ -935,21 +936,21 @@ fn a_marker_that_reads_back_as_the_old_text_is_not_a_reason_to_stop_the_backup()
 #[test]
 fn a_marker_that_says_it_is_newer_is_never_written_over_however_it_is_spelled() {
     let mut not_utf8 = vec![b'{', b'"', b'n', b'"', b':', b'"', 0xFF, b'"', b','];
-    not_utf8.extend_from_slice(br#""gcb":2}"#);
-    let nested = format!(r#"{{"gcb":2,"x":{}{}}}"#, "[".repeat(20), "]".repeat(20));
+    not_utf8.extend_from_slice(br#""gcb":3}"#);
+    let nested = format!(r#"{{"gcb":3,"x":{}{}}}"#, "[".repeat(20), "]".repeat(20));
     let markers: Vec<(&str, Vec<u8>)> = vec![
-        ("a byte-order mark", "\u{FEFF}{\"gcb\":2}".as_bytes().to_vec()),
-        ("a key twice", br#"{"gcb":2,"gcb":2,"check":"x"}"#.to_vec()),
+        ("a byte-order mark", "\u{FEFF}{\"gcb\":3}".as_bytes().to_vec()),
+        ("a key twice", br#"{"gcb":3,"gcb":3,"check":"x"}"#.to_vec()),
         ("nested too deep", nested.into_bytes()),
         ("past Int", br#"{"gcb":3000000000}"#.to_vec()),
         ("the largest Long", br#"{"gcb":9223372036854775807}"#.to_vec()),
         ("past Long", br#"{"gcb":99999999999999999999}"#.to_vec()),
-        ("a text for the number", br#"{"gcb":"2"}"#.to_vec()),
-        ("a comment", br#"{"gcb":2} // newer"#.to_vec()),
-        ("single quotes", br#"{'gcb':2}"#.to_vec()),
-        ("an equals sign", br#"{"gcb"=2}"#.to_vec()),
-        ("an arrow", br#"{"gcb"=>2}"#.to_vec()),
-        ("a plus sign", br#"{"gcb":+2}"#.to_vec()),
+        ("a text for the number", br#"{"gcb":"3"}"#.to_vec()),
+        ("a comment", br#"{"gcb":3} // newer"#.to_vec()),
+        ("single quotes", br#"{'gcb':3}"#.to_vec()),
+        ("an equals sign", br#"{"gcb"=3}"#.to_vec()),
+        ("an arrow", br#"{"gcb"=>3}"#.to_vec()),
+        ("a plus sign", br#"{"gcb":+3}"#.to_vec()),
         ("bytes that are not UTF-8", not_utf8),
     ];
     let c = Cloud::new();
@@ -978,7 +979,7 @@ fn a_marker_that_says_nothing_newer_is_still_repaired_once_the_key_object_opens(
 fn a_repo_json_of_a_newer_version_is_refused_whatever_else_it_holds_or_lacks_and_one_with_unknown_fields_is_ours() {
     let c = Cloud::new();
     let check = gcb_engine::entry::repo::check(&c.code);
-    for text in [r#"{"gcb":2}"#.to_owned(), r#"{"gcb":9,"check":5}"#.to_owned(), format!(r#"{{"gcb":2,"check":"{check}"}}"#)] {
+    for text in [r#"{"gcb":3}"#.to_owned(), r#"{"gcb":9,"check":5}"#.to_owned(), format!(r#"{{"gcb":3,"check":"{check}"}}"#)] {
         c.bucket.put("repo.json", text.as_bytes());
         let r = c.run(&c.target(), &[c.phone.add(text.len() as i64, 200)]);
         assert_eq!(r.end, BackupEnd::Cloud(CloudWhy::NewerFormat), "{text}");

@@ -49,3 +49,9 @@ pub fn list<'a>(v: &'a Value, key: &str) -> &'a [Value] {
         other => panic!("{key} is not a list: {other:?}"),
     }
 }
+
+/// `stats.badLines` of `vectors/repo` as a format 2 reader counts it (`vectors/lines2/repo-format2.json`).
+pub fn format2_bad_lines() -> i64 {
+    let v = json::parse_bytes(&std::fs::read(vectors().join("lines2/repo-format2.json")).expect("vectors/lines2/repo-format2.json is missing")).unwrap();
+    int(v.get("stats").expect("stats"), "badLines")
+}

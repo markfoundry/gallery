@@ -12,6 +12,7 @@ use crate::backup::target::{Fail, KeyedTarget, StoredCopy};
 use crate::cancel::Cancel;
 use crate::error::BackupEnd;
 use crate::ports::{BackupRecord, BackupRun, BackupSkip, BackupSource, Clock, Ledger, SourceReader};
+use std::collections::HashSet;
 use std::sync::{Arc, Condvar, Mutex, PoisonError};
 
 /// What a run did (Kotlin `BackupResult`).
@@ -298,6 +299,12 @@ impl BackupEngine {
             // A destination that found itself wiped (no key object) was planned from rows that are not true: planned again.
             if target.needs_replan() {
                 pending = plan_jobs()?;
+                *jobs = pending.len();
+            }
+            // A bucket's list is read before anything is sent: a file whose own object was deleted from the backup, here or on
+            // another device, is left out of this run (spec/CLOUD_DELETE.md sections 3.6 and 5.3). The ledger is not settled yet.
+            if let Some(d) = target.deletions(&HashSet::new())? {
+                pending.retain(|s| !d.removed_at.contains_key(&target.path_for(s)));
                 *jobs = pending.len();
             }
             target.planned(pending.len(), records.len())?;

@@ -45,7 +45,7 @@ fn a_bucket_of_this_phone_is_read_and_nothing_is_ever_written_whatever_is_missin
 #[test]
 fn a_repository_of_a_newer_format_is_refused_and_nothing_more_is_read() {
     let rig = LibRig::new();
-    for marker in [r#"{"gcb":2,"check":"x"}"#, r#"{"gcb":"2"}"#] {
+    for marker in [r#"{"gcb":3,"check":"x"}"#, r#"{"gcb":"3"}"#] {
         rig.put("repo.json", marker.as_bytes());
         rig.bucket.clear_requests();
         assert_eq!(RepoCheck::Refused(CloudWhy::NewerFormat), rig.reader().check(), "{marker}");
@@ -57,11 +57,14 @@ fn a_repository_of_a_newer_format_is_refused_and_nothing_more_is_read() {
 
 #[test]
 fn a_marker_says_newer_however_it_is_spelled_and_only_then() {
-    for newer in [&br#"{"gcb":2}"#[..], br#"{"gcb":99999999999999999999999}"#, br#"{'gcb': '3'}"#, br#"{"gcb" => +7}"#, b"\xef\xbb\xbf{\"gcb\":2}", br#"{"gcb":2,"gcb":1}"#] {
+    for newer in [&br#"{"gcb":3}"#[..], br#"{"gcb":99999999999999999999999}"#, br#"{'gcb': '3'}"#, br#"{"gcb" => +7}"#, b"\xef\xbb\xbf{\"gcb\":3}", br#"{"gcb":3,"gcb":1}"#] {
         assert!(marker_is_newer(newer), "{}", String::from_utf8_lossy(newer));
     }
     for not in [&br#"{"gcb":1,"check":"x"}"#[..], br#"{"gcb":0}"#, br#"{"gcb":-5}"#, b"garbage", b"", br#"{"gcb":1.5}"#, br#"{"version":2}"#] {
         assert!(!marker_is_newer(not), "{}", String::from_utf8_lossy(not));
+    }
+    for two in [&br#"{"gcb":2}"#[..], br#"{"gcb":2,"check":"x","r":7}"#, br#"{'gcb': '2'}"#] {
+        assert!(!marker_is_newer(two), "a 2 is this reader's own: {}", String::from_utf8_lossy(two));
     }
 }
 
