@@ -283,15 +283,25 @@ impl CloudIndex {
     }
 
     /// Kotlin `BucketBackupTarget.flushLive`, in one step as Kotlin's `synchronized(index)`: stores the journal without the
-    /// entries of ids deleted since the list was read. With entries waiting, the segments listed since `seen` are read first
-    /// and `gone` is told the ids they delete (each with its latest tombstone's time) and how many entries were dropped for
-    /// them, before anything is stored. A look that fails stores nothing: the entries wait in the journal.
-    pub fn flush_live(&self, seen: &mut HashSet<String>, gone: &mut dyn FnMut(&HashMap<String, i64>, usize)) -> Result<u32, CloudError> {
+    /// entries of ids deleted since the list was read, whichever look of the run read the tombstone. With entries waiting,
+    /// the segments listed since `seen` are read first; `gone` is told the ids they delete (each with its latest tombstone's
+    /// time) and answers every id whose entries are to be left out (the run's, not this look's alone); `dropped` is told how
+    /// many entries went, when any id was named. `gone` is told before anything is dropped, as Kotlin fills its `late`
+    /// first: a drop that cannot be written ends the flush with the ids already kept. A look that fails stores nothing: the
+    /// entries wait in the journal.
+    pub fn flush_live(
+        &self,
+        seen: &mut HashSet<String>,
+        gone: &mut dyn FnMut(&HashMap<String, i64>) -> HashSet<String>,
+        dropped: &mut dyn FnMut(usize),
+    ) -> Result<u32, CloudError> {
         let mut g = self.lock().map_err(local)?;
         if !g.pending.is_empty() {
             let found = self.new_tombstones(seen)?;
-            let dropped = if found.is_empty() { 0 } else { self.drop_locked(&mut g, &|id| found.contains_key(id)).map_err(local)? };
-            gone(&found, dropped);
+            let dead = gone(&found);
+            if !dead.is_empty() {
+                dropped(self.drop_locked(&mut g, &|id| dead.contains(id)).map_err(local)?);
+            }
         }
         self.flush_locked(&mut g)
     }

@@ -253,6 +253,199 @@ fn an_entry_whose_id_gains_a_tombstone_while_the_run_goes_on_is_dropped_before_i
     assert!(c.log.all().iter().any(|l| l.contains("flush: entries left out for ids deleted meanwhile=1")));
 }
 
+/// Twin of Kotlin `anIdDeletedBeforeItsUploadEndsStaysDeletedThoughItsSegmentWasLookedAtAlready` (13b955bf): a flush drops
+/// the entries of every id deleted since the list was read, whichever look read the tombstone. The tombstone is dated
+/// earlier than this phone's clock, so an entry stored for the id would make it live again by time alone.
+#[test]
+fn an_id_deleted_before_its_upload_ends_stays_deleted_though_its_segment_was_looked_at_already() {
+    let c = Cloud::new();
+    // A run sends its files in their own order: the one that is deleted is the later of the two.
+    let b = c.phone.add(1, 400);
+    let a = c.phone.add(2, 400);
+    c.run(&c.target(), std::slice::from_ref(&a));
+    // Its object is lost, and a week later the check says so: this run sends it again.
+    c.bucket.remove(&format!("o/{}", c.id_of(&a)));
+    c.later(8 * DAY);
+    // The other device deletes it while the other file is sent, by a bucket clock behind this phone's. The look before the
+    // other file's segment reads the tombstone while the deleted file has no entry yet.
+    let deleted_at = c.clock.now_ms() - 1;
+    let (name, sealed) = sealed_segment(&c.master, 7, &[del(&c.id_of(&a), deleted_at, deleted_at + 30 * DAY)]);
+    let planted = Arc::new(AtomicBool::new(false));
+    let (bucket, flag, object) = (c.bucket.clone(), planted.clone(), format!("o/{}", c.id_of(&b)));
+    c.bucket.on_request(move |s| {
+        if s.method == Method::Put && s.key == object && !flag.swap(true, Ordering::SeqCst) {
+            bucket.put(&name, &sealed);
+        }
+    });
+    let r = c.run(&c.target_with(Opts { uploads: 1, flush_every: 1, ..c.opts() }), &[b.clone(), a.clone()]);
+    c.bucket.clear_on_request();
+    assert!(planted.load(Ordering::SeqCst));
+    let sent: Vec<String> = c.bucket.requests().into_iter().filter(|s| s.method == Method::Put && s.key.starts_with("o/")).map(|s| s.key).collect();
+    assert_eq!((r.copied, sent.last()), (2, Some(&format!("o/{}", c.id_of(&a)))), "both were sent, the deleted one after the look that read its tombstone");
+    let read = c.index().read().unwrap();
+    assert_eq!(read.deleted.iter().map(|d| d.tombstone.id.clone()).collect::<Vec<_>>(), vec![c.id_of(&a)], "the deleted id is not live again");
+    assert_eq!(read.entries.iter().map(|e| e.id.clone()).collect::<Vec<_>>(), vec![c.id_of(&b)]);
+    assert_eq!(c.index().pending_count().unwrap(), 0);
+    assert_eq!(removed(&c, &c.ledger)[&a.key], (format!("o/{}", c.id_of(&a)), deleted_at));
+    // The next run does not bring the row back, and sends nothing.
+    let before = puts(&c);
+    let next = c.run(&c.target(), &[a.clone(), b.clone()]);
+    assert_eq!((next.copied, next.removed, puts(&c)), (0, 1, before));
+    assert_eq!(copied(&c, &c.ledger), keys(&[&b]));
+    assert_eq!(removed(&c, &c.ledger).keys().cloned().collect::<HashSet<_>>(), keys(&[&a]));
+}
+
+/// Twin of Kotlin `aFileBackedUpAgainIsStoredThoughALookOfThisRunReadItsTombstone`: the exemption. A copy this run sent
+/// anew, later than its tombstone, is not left out for a deletion a look of the run read.
+#[test]
+fn a_file_backed_up_again_is_stored_though_a_look_of_this_run_read_its_tombstone() {
+    let c = Cloud::new();
+    let b = c.phone.add(1, 400);
+    let a = c.phone.add(2, 400);
+    c.run(&c.target(), &[a.clone(), b.clone()]);
+    let at = later(&c);
+    put_segment(&c, &[del(&c.id_of(&a), at, at + 30 * DAY)]);
+    // The run that settles the deletion cannot store its segment: the new file's entry waits in the journal.
+    let third = c.phone.add(3, 400);
+    let refusing = Arc::new(AtomicBool::new(true));
+    let on = refusing.clone();
+    c.bucket.inject(100_000, Fault::status(503, "SlowDown"), move |s| on.load(Ordering::SeqCst) && s.method == Method::Put && s.key.starts_with("x/"));
+    let all = [a.clone(), b.clone(), third.clone()];
+    c.run(&c.target(), &all);
+    refusing.store(false, Ordering::SeqCst);
+    assert_eq!(c.index().pending_count().unwrap(), 1);
+    let row = c.ledger.removed(c.target_id.clone()).into_iter().find(|g| g.key == a.key).expect("the deletion was settled");
+    c.ledger.record_removed(c.target_id.clone(), gcb_engine::ports::BackupRemoved { again: true, ..row }).unwrap();
+    // The next run's first look (for the entry that waits) reads every tombstone, this file's too, before its new copy is sent.
+    let r = c.run(&c.target(), &all);
+    assert_eq!(r.copied, 1);
+    let read = c.index().read().unwrap();
+    let listed: HashSet<String> = read.entries.iter().map(|e| e.id.clone()).collect();
+    assert_eq!(listed, [c.id_of(&a), c.id_of(&b), c.id_of(&third)].into_iter().collect(), "the new copy is listed: its entry was not left out");
+    assert!(read.deleted.is_empty());
+    assert_eq!(c.index().pending_count().unwrap(), 0);
+}
+
+/// A tombstone dated earlier than this phone's clock, as every real one is: the id is deleted or live by the times of its
+/// lines alone. An entry earlier than the tombstone leaves it deleted, one later makes it live again and brings the row back.
+#[test]
+fn with_a_tombstone_earlier_than_this_phones_clock_a_later_entry_alone_makes_the_item_live_again() {
+    let c = Cloud::new();
+    let a = c.phone.add(1, 400);
+    c.run(&c.target(), std::slice::from_ref(&a));
+    let written = c.index_entries().remove(0);
+    let line = |at: i64| String::from_utf8(entry::CloudEntry { at_ms: at, ..written.clone() }.to_line()).unwrap().trim_end().to_owned();
+    c.later(DAY);
+    // Deleted an hour ago on another device: later than the entry, earlier than now.
+    let at = c.clock.now_ms() - HOUR;
+    assert!(written.at_ms < at && at < c.clock.now_ms());
+    put_segment(&c, &[del(&c.id_of(&a), at, at + 30 * DAY)]);
+    let mut all = vec![a.clone(), c.phone.add(2, 400)];
+    let before = puts(&c);
+    let r = c.run(&c.target(), &all);
+    assert_eq!((r.copied, puts(&c)), (1, before + 1), "only the new file is sent");
+    assert_eq!(removed(&c, &c.ledger)[&a.key], (format!("o/{}", c.id_of(&a)), at));
+    assert_eq!(latest_entry(&c, &c.id_of(&a)), (None, true));
+    // Another line of the id that is earlier than the tombstone changes nothing, though it is written after it.
+    put_segment(&c, &[line(at - 1)]);
+    all.push(c.phone.add(3, 400));
+    c.run(&c.target(), &all);
+    assert_eq!(latest_entry(&c, &c.id_of(&a)), (None, true));
+    assert_eq!(removed(&c, &c.ledger).len(), 1);
+    // A put back on the other device a minute after the delete, still in this phone's past: live again by its time alone.
+    put_segment(&c, &[line(at + 60_000)]);
+    all.push(c.phone.add(4, 400));
+    let before = puts(&c);
+    let r = c.run(&c.target(), &all);
+    assert_eq!(latest_entry(&c, &c.id_of(&a)), (Some(at + 60_000), false));
+    assert!(removed(&c, &c.ledger).is_empty(), "the row is a copied file again");
+    assert_eq!(c.ledger.row(&c.target_id, &a.key).unwrap().dest_path, format!("o/{}", c.id_of(&a)));
+    assert_eq!((puts(&c), r.removed), (before + 1, 0), "and it is not sent again");
+}
+
+/// Kotlin fills `late` before it drops: a drop the journal's file does not take ends the flush, and the run still tells the
+/// ledger of the deletion it read.
+#[test]
+fn a_deletion_read_by_a_flush_whose_journal_rewrite_fails_is_still_told_to_the_ledger() {
+    let c = Cloud::new();
+    let (a, b) = (c.phone.add(1, 400), c.phone.add(2, 400));
+    let keep = Arc::new(Shut::default());
+    let at = later(&c);
+    let (name, sealed) = sealed_segment(&c.master, 1, &[del(&c.id_of(&a), at, at + 30 * DAY)]);
+    let planted = Arc::new(AtomicBool::new(false));
+    let (bucket, flag, object, shut) = (c.bucket.clone(), planted.clone(), format!("o/{}", c.id_of(&a)), keep.clone());
+    c.bucket.on_request(move |s| {
+        if s.method == Method::Put && s.key == object && !flag.swap(true, Ordering::SeqCst) {
+            bucket.put(&name, &sealed);
+            // From here the journal's file takes no rewrite (a full disk): appends go through.
+            shut.no_replace.store(true, Ordering::SeqCst);
+        }
+    });
+    let target = target_over(&c, keep.clone());
+    let r = c.run(&target, &[a.clone(), b.clone()]);
+    c.bucket.clear_on_request();
+    assert!(planted.load(Ordering::SeqCst));
+    assert_eq!(r.copied, 2);
+    assert!(c.segments().len() == 1 && c.index().read().unwrap().entries.is_empty(), "the flush ended at the drop: nothing of this run was stored");
+    assert_eq!(target.deleted_meanwhile(), [(format!("o/{}", c.id_of(&a)), at)].into_iter().collect(), "the deletion was kept before the drop was tried");
+    assert_eq!(removed(&c, &c.ledger)[&a.key], (format!("o/{}", c.id_of(&a)), at), "and the ledger was told at the end of this run");
+    assert_eq!(copied(&c, &c.ledger), keys(&[&b]));
+    // Once the file can be written the same target stores the other file's entry and not the deleted one's.
+    keep.no_replace.store(false, Ordering::SeqCst);
+    assert!(target.listed());
+    let read = c.index().read().unwrap();
+    assert_eq!(read.entries.iter().map(|e| e.id.clone()).collect::<Vec<_>>(), vec![c.id_of(&b)]);
+    assert!(read.deleted.len() == 1 && read.deleted[0].entry.is_none());
+}
+
+// ------------------------------------------------------------------------------------------------ the ledger's refusals
+
+/// Kotlin ends a run `PhoneFull` only for `LedgerFull`. Any other throw of a ledger write leaves `run` as thrown, after the
+/// target was put down (`finally`): here the run fails with a fixed text and is never taken for a full phone.
+#[test]
+fn a_ledger_that_refuses_a_write_while_the_phone_has_room_fails_the_run_and_is_not_a_full_phone() {
+    let c = Cloud::new();
+    let a = c.phone.add(1, 400);
+    c.ledger.refusing.store(true, Ordering::SeqCst);
+    let target = c.target();
+    let ended = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| c.run(&target, std::slice::from_ref(&a))));
+    let text = ended.err().map(|p| p.downcast_ref::<&str>().map(|s| (*s).to_owned()).or_else(|| p.downcast_ref::<String>().cloned()).unwrap_or_default());
+    assert_eq!(text.as_deref(), Some("the ledger refused a write"), "no ending of a run says it: not PhoneFull, not Complete");
+    // The target was put down first, as Kotlin's `finally` does: the object's entry is in the list, not only in the journal.
+    assert_eq!(c.index_entries().len(), 1);
+    assert_eq!(c.index().pending_count().unwrap(), 0);
+    assert!(copied(&c, &c.ledger).is_empty());
+    // A ledger with no room is still the run's own ending.
+    c.ledger.refusing.store(false, Ordering::SeqCst);
+    *c.ledger.full_after_records.lock().unwrap() = Some(0);
+    let r = c.run(&c.target(), &[a.clone(), c.phone.add(2, 400)]);
+    assert_eq!(r.end, BackupEnd::PhoneFull);
+    // And once it takes writes the file is found in the bucket, not sent twice.
+    *c.ledger.full_after_records.lock().unwrap() = None;
+    let before = c.bucket.count(Method::Put, &format!("o/{}", c.id_of(&a)));
+    let r = c.run(&c.target(), std::slice::from_ref(&a));
+    assert_eq!((r.end, r.copied + r.already_there, c.bucket.count(Method::Put, &format!("o/{}", c.id_of(&a)))), (BackupEnd::Complete, 1, before));
+}
+
+/// The same for the rows settled against the list, and for the late deletions written after the run.
+#[test]
+fn a_ledger_that_refuses_to_settle_a_deletion_fails_the_run_and_is_not_a_full_phone() {
+    let c = Cloud::new();
+    let (a, b) = (c.phone.add(1, 400), c.phone.add(2, 400));
+    c.run(&c.target(), std::slice::from_ref(&a));
+    let at = later(&c);
+    put_segment(&c, &[del(&c.id_of(&a), at, at + 30 * DAY)]);
+    c.ledger.refusing.store(true, Ordering::SeqCst);
+    let before = puts(&c);
+    let target = c.target();
+    let ended = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| c.run(&target, &[a.clone(), b.clone()])));
+    assert!(ended.is_err(), "the row could not be moved and the phone is not full: {:?}", ended.ok().map(|r| r.end));
+    assert_eq!(puts(&c), before, "nothing was sent by a run that could not settle its ledger");
+    c.ledger.refusing.store(false, Ordering::SeqCst);
+    let r = c.run(&c.target(), &[a.clone(), b.clone()]);
+    assert_eq!((r.end, r.copied, r.removed), (BackupEnd::Complete, 1, 1));
+}
+
 #[test]
 fn entries_an_earlier_run_left_in_the_journal_are_looked_at_before_they_are_stored() {
     let c = Cloud::new();
@@ -509,11 +702,13 @@ fn a_marker_another_device_wrote_while_the_list_was_read_is_not_written_over_by_
 
 // ----------------------------------------------------------------------------------------------------------- the journal
 
-/// A keep whose reads fail while `unreadable` is set (a file whose mode forbids it): writes go through.
+/// A keep whose reads fail while `unreadable` is set (a file whose mode forbids it): writes go through. While `no_replace`
+/// is set a file is not written whole (appends still go through).
 #[derive(Default)]
 struct Shut {
     inner: MemStore,
     unreadable: AtomicBool,
+    no_replace: AtomicBool,
 }
 
 impl Store for Shut {
@@ -527,6 +722,9 @@ impl Store for Shut {
         self.inner.read_range(name, offset, len)
     }
     fn replace(&self, name: String, bytes: Vec<u8>) -> Result<(), PortError> {
+        if self.no_replace.load(Ordering::SeqCst) {
+            return Err(PortError::Full);
+        }
         self.inner.replace(name, bytes)
     }
     fn append(&self, name: String, bytes: Vec<u8>) -> Result<(), PortError> {
@@ -704,11 +902,17 @@ fn a_journal_that_cannot_be_read_is_not_listed_and_is_stored_whole_once_it_can_b
     assert!(!later.listed(), "an unread journal is not an empty one");
     assert!(!later.listed());
     assert!(c.segments().is_empty(), "nothing was stored from a journal that was not read");
+    // The end of a run that looked at the bucket stores the journal (`finish_run` leaves it alone otherwise, so the run has
+    // to have looked for this to say anything): over a journal it cannot read it stores nothing and drops nothing.
+    assert!(later.preflight().is_err(), "the look went through and its flush did not: the journal is not read");
     later.finish_run();
     assert!(c.segments().is_empty());
     keep.unreadable.store(false, Ordering::SeqCst);
+    assert_eq!(later.index().pending_count().unwrap(), 3, "no entry was dropped meanwhile");
+    // The same call on the same target, once the file can be read: it is the run's end that stores them.
+    later.finish_run();
+    assert_eq!(c.index_entries().len(), 3);
     assert!(later.listed());
-    assert_eq!(c.index_entries().len(), 3, "no entry was dropped meanwhile");
     assert!(later.index().pending_count().unwrap() == 0);
 }
 

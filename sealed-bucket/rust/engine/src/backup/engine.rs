@@ -11,7 +11,7 @@ use crate::backup::slots::MAX;
 use crate::backup::target::{Fail, KeyedTarget, StoredCopy};
 use crate::cancel::Cancel;
 use crate::error::BackupEnd;
-use crate::ports::{BackupRecord, BackupRemoved, BackupRun, BackupSkip, BackupSource, Clock, Ledger, SourceReader};
+use crate::ports::{BackupRecord, BackupRemoved, BackupRun, BackupSkip, BackupSource, Clock, Ledger, PortError, SourceReader};
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Condvar, Mutex, PoisonError};
 
@@ -177,6 +177,21 @@ pub struct BackupEngine {
 }
 
 /// The run's own thread's side of the uploads: the ledger, the counts and the progress.
+/// A ledger write that failed: only a ledger with no room is Kotlin's `LedgerFull` (`PortError::Full`).
+fn ledger_fail(e: PortError) -> Fail {
+    match e {
+        PortError::Full => Fail::LedgerFull,
+        _ => Fail::Ledger,
+    }
+}
+
+/// The run's end when the ledger refused a write and the phone is not full. Kotlin's `run` has no ending for it: the
+/// ledger's throw leaves it, after the target was put down, and the worker saves a crashed run that is tried again. Here it
+/// is a panic with a fixed text, which a host gets as its call's failure (docs/RUST_WIRING.md section 3).
+fn ledger_refused() -> ! {
+    panic!("the ledger refused a write");
+}
+
 struct Sink<'a> {
     engine: &'a BackupEngine,
     target: &'a dyn KeyedTarget,
@@ -190,7 +205,7 @@ impl Sink<'_> {
     fn write(&self, s: &BackupSource, path: String, stored: Option<StoredCopy>) -> Result<(), Fail> {
         let (sha256, copy_tag) = stored.map(|c| (c.sha256, c.tag)).unzip();
         let r = BackupRecord { key: s.key.clone(), size_bytes: s.size_bytes, modified_ms: s.modified_ms, dest_path: path, at_ms: self.engine.clock.now_ms(), sha256, copy_tag };
-        self.engine.ledger.record(self.target_id.clone(), r).map_err(|_| Fail::LedgerFull)
+        self.engine.ledger.record(self.target_id.clone(), r).map_err(ledger_fail)
     }
 }
 
@@ -228,9 +243,15 @@ impl BackupEngine {
         target.finish_run();
         // A file this run sent whose id another device deleted meanwhile: its entry was left out, and its row says so now, not
         // at some later run. A ledger with no room leaves it to the next run's read of the list.
+        let mut refused = false;
         for (place, at) in target.deleted_meanwhile() {
-            if self.ledger.mark_removed(target.id(), place, at).is_err() {
-                break;
+            match self.ledger.mark_removed(target.id(), place, at) {
+                Ok(_) => {}
+                Err(PortError::Full) => break,
+                Err(_) => {
+                    refused = true;
+                    break;
+                }
             }
         }
         let end = match end {
@@ -244,9 +265,13 @@ impl BackupEngine {
                 }
             }
             Err(Fail::LedgerFull) => BackupEnd::PhoneFull,
+            Err(Fail::Ledger) => ledger_refused(),
             Err(Fail::Refused { needed, free }) => return BackupResult { end: BackupEnd::Refused { needed, free }, remaining: jobs as u32, ..BackupResult::default() },
             Err(Fail::File | Fail::TooBig) => BackupEnd::Cloud(crate::error::CloudWhy::NoConnection),
         };
+        if refused {
+            ledger_refused();
+        }
         let t = &tally;
         let remaining = (jobs as i64 - i64::from(t.copied) - i64::from(t.already) - i64::from(t.failed) - i64::from(t.skipped) - i64::from(t.duplicates)).max(0) as u32;
         if t.copied > 0 || end == BackupEnd::Complete {
@@ -349,7 +374,7 @@ impl BackupEngine {
         if d.fetched_bytes > 0 {
             control.list_read(d.fetched_bytes);
         }
-        let full = |_| Fail::LedgerFull;
+        let full = ledger_fail;
         let mut changed = false;
         let mut places: Vec<&str> = records.values().map(|r| r.dest_path.as_str()).collect::<HashSet<_>>().into_iter().collect();
         places.sort_unstable();

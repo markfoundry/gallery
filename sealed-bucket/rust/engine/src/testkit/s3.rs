@@ -20,16 +20,18 @@ struct Books {
     written: usize,
 }
 
-/// The ledger in memory. `full_after_records`: writes after that many records fail like a full phone; `room`: `has_room`.
+/// The ledger in memory. `full_after_records`: writes after that many records fail like a full phone; `room`: `has_room`;
+/// `refusing`: every write with a declared error fails for a reason that is not room (a locked database).
 pub struct MemoryLedger {
     books: Mutex<Books>,
     pub full_after_records: Mutex<Option<usize>>,
     pub room: std::sync::atomic::AtomicBool,
+    pub refusing: std::sync::atomic::AtomicBool,
 }
 
 impl Default for MemoryLedger {
     fn default() -> MemoryLedger {
-        MemoryLedger { books: Mutex::new(Books::default()), full_after_records: Mutex::new(None), room: std::sync::atomic::AtomicBool::new(true) }
+        MemoryLedger { books: Mutex::new(Books::default()), full_after_records: Mutex::new(None), room: std::sync::atomic::AtomicBool::new(true), refusing: std::sync::atomic::AtomicBool::new(false) }
     }
 }
 
@@ -41,6 +43,13 @@ impl MemoryLedger {
     pub fn row(&self, target: &str, key: &str) -> Option<BackupRecord> {
         lock(&self.books).records.get(target).and_then(|r| r.get(key)).cloned()
     }
+
+    fn refused(&self) -> Result<(), PortError> {
+        if self.refusing.load(std::sync::atomic::Ordering::SeqCst) {
+            return Err(PortError::Failed { what: "locked".to_owned() });
+        }
+        Ok(())
+    }
 }
 
 impl Ledger for MemoryLedger {
@@ -49,6 +58,7 @@ impl Ledger for MemoryLedger {
     }
 
     fn record(&self, target: String, record: BackupRecord) -> Result<(), PortError> {
+        self.refused()?;
         let mut b = lock(&self.books);
         if lock(&self.full_after_records).is_some_and(|n| b.written >= n) {
             return Err(PortError::Full);
@@ -118,6 +128,7 @@ impl Ledger for MemoryLedger {
     }
 
     fn mark_removed(&self, target: String, dest: String, at_ms: i64) -> Result<u32, PortError> {
+        self.refused()?;
         let mut b = lock(&self.books);
         let rows: Vec<BackupRecord> = b.records.get(&target).map(|r| r.values().filter(|r| r.dest_path == dest).cloned().collect()).unwrap_or_default();
         for r in &rows {
@@ -129,11 +140,13 @@ impl Ledger for MemoryLedger {
     }
 
     fn record_removed(&self, target: String, removed: BackupRemoved) -> Result<(), PortError> {
+        self.refused()?;
         lock(&self.books).gone.entry(target).or_default().insert(removed.key.clone(), removed);
         Ok(())
     }
 
     fn unremove(&self, target: String, dest: String) -> Result<u32, PortError> {
+        self.refused()?;
         let mut b = lock(&self.books);
         let rows: Vec<BackupRemoved> = b.gone.get(&target).map(|r| r.values().filter(|r| r.dest_path == dest).cloned().collect()).unwrap_or_default();
         for r in &rows {

@@ -226,9 +226,12 @@ impl Run<'_> {
         self.stop_all(target);
     }
 
-    /// The first end decides: a later one is mostly what halting the others made of them.
+    /// The first end decides: a later one is mostly what halting the others made of them. A fault that is not one of the
+    /// run's endings (Kotlin `unexpected`: here a ledger that refused a write, the phone not full) is passed on whatever
+    /// came first.
     fn fail(&mut self, f: Fail, target: &dyn KeyedTarget) {
-        if self.end.is_none() && self.failure.is_none() {
+        let unexpected = |f: &Fail| matches!(f, Fail::Ledger);
+        if self.end.is_none() && self.failure.is_none() || unexpected(&f) && !self.failure.as_ref().is_some_and(unexpected) {
             self.failure = Some(f);
         }
         self.stop_all(target);
