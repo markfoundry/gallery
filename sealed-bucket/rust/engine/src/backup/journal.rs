@@ -6,14 +6,14 @@
 //! authenticated data `gcb1/journal/<stamp>`.
 //!
 //! A record is an entry or a tombstone (spec/CLOUD_DELETE.md section 3.7). Tombstones only wait here: the removal writer puts
-//! them in and its own flush stores them. A backup's `flush` stores entries alone and keeps every tombstone in the journal
+//! them in (`bury`) and its own flush stores them (`flush_removal`). A backup's `flush` stores entries alone and keeps every tombstone in the journal
 //! it writes again. A journal that cannot be read is never taken for an empty one: every question fails until it can be.
 
 use crate::bucket::client::S3Client;
 use crate::backup::state::CloudState;
 use crate::entry::{self, CloudEntry};
 use crate::error::CloudError;
-use crate::index_view::{self, Deleted, IndexView, Tombstone};
+use crate::index_view::{self, Deleted, IndexView, SegmentAt, Tombstone};
 use crate::ports::{PortError, Rng, Store};
 use aes_gcm::aead::AeadInOut;
 use aes_gcm::{Aes256Gcm, KeyInit};
@@ -85,6 +85,28 @@ pub struct IndexRead {
     pub names: HashSet<String>,
     /// The bytes of the segments this read fetched.
     pub bytes: u64,
+}
+
+/// What a writer of deletions and the purge decide from (the `view` and `segmentsAt` of Kotlin's `IndexRead`): the read's
+/// counts, every line of every id as the read merged them, and each segment that was read with the provider's
+/// last-modified time of its object (one with no time that can be read is given the earliest time there is: everything of
+/// its ids then counts as written after it, and nothing of them is erased).
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct WholeRead {
+    pub read: IndexRead,
+    pub view: IndexView,
+    pub segments_at: Vec<SegmentAt>,
+}
+
+/// A segment's plaintext: the first line, the entries, then the tombstones, one line each (Kotlin `segmentOf`: with a
+/// tombstone, one `\n` between two lines and none after the last).
+pub fn segment_of(seq: u32, entries: &[CloudEntry], dead: &[Tombstone]) -> Vec<u8> {
+    if dead.is_empty() {
+        return entry::segment(seq, entries, &[]);
+    }
+    let first = String::from_utf8(entry::segment(seq, &[], &[])).unwrap_or_default();
+    let lines: Vec<String> = entries.iter().map(|e| e.to_json(true)).chain(dead.iter().map(tombstone_line)).collect();
+    format!("{}\n{}", first.trim_end_matches('\n'), lines.join("\n")).into_bytes()
 }
 
 /// A tombstone's line as a writer writes it: these five fields and no other (Kotlin `Tombstone.toJson`).
@@ -310,6 +332,20 @@ impl CloudIndex {
         if g.pending.is_empty() {
             return Ok(0);
         }
+        self.numbers(g)?;
+        let mut written = 0;
+        while !g.pending.is_empty() {
+            let take = g.pending.len().min(SEGMENT);
+            self.store(&g.pending[..take], &[])?;
+            g.pending.drain(..take);
+            self.rewrite(g).map_err(local)?;
+            written += 1;
+        }
+        Ok(written)
+    }
+
+    /// The number the next segment gets is known, and is this bucket's.
+    fn numbers(&self, g: &mut Inner) -> Result<(), CloudError> {
         // A folder whose segments were deleted while its key object was kept has no segment to number from: looked at once per index.
         if !g.numbers_checked {
             g.numbers_checked = true;
@@ -322,26 +358,67 @@ impl CloudIndex {
             let max = self.read()?.max_seq;
             self.state.set_next_seq(i32::try_from(max).unwrap_or(i32::MAX - 1) + 1).map_err(local)?;
         }
-        let mut written = 0;
-        while !g.pending.is_empty() {
-            let take = g.pending.len().min(SEGMENT);
-            let seq = self.state.next_seq();
-            let name: [u8; 16] = self.rng.bytes(16).map_err(local)?.try_into().map_err(|_| CloudError::BadAnswer("random bytes"))?;
-            // The segment's own name goes into its key and authentication: a segment moved to another name does not open.
-            let sealed = gcb_core::container::seal(&self.keys.master[..], KIND_INDEX, &segment_id(&name), &entry::segment(u32::try_from(seq).unwrap_or(1), &g.pending[..take], &[]), None)?;
-            self.client.put(&format!("x/{}", gcb_core::to_hex(&name)), sealed, &[])?;
-            // The number is spent only once the segment is stored: a failed upload leaves no gap.
-            self.state.set_next_seq(seq + 1).map_err(local)?;
-            g.pending.drain(..take);
-            self.rewrite(g).map_err(local)?;
-            written += 1;
+        Ok(())
+    }
+
+    /// One segment of `batch` and `dead`, sealed under a new name and stored; its number is spent only once it is.
+    fn store(&self, batch: &[CloudEntry], dead: &[Tombstone]) -> Result<(), CloudError> {
+        let seq = self.state.next_seq();
+        let name: [u8; 16] = self.rng.bytes(16).map_err(local)?.try_into().map_err(|_| CloudError::BadAnswer("random bytes"))?;
+        // The segment's own name goes into its key and authentication: a segment moved to another name does not open.
+        let sealed = gcb_core::container::seal(&self.keys.master[..], KIND_INDEX, &segment_id(&name), &segment_of(u32::try_from(seq).unwrap_or(1), batch, dead), None)?;
+        self.client.put(&format!("x/{}", gcb_core::to_hex(&name)), sealed, &[])?;
+        // The number is spent only once the segment is stored: a failed upload leaves no gap.
+        self.state.set_next_seq(seq + 1).map_err(local)
+    }
+
+    /// Puts a tombstone in the journal (appended whole, durable): its id is deleted from the backup once its segment is
+    /// stored (`flush_removal`). **Called by the writer of deletions alone** (a source scan holds that), after the request
+    /// was saved in its own queue and the marker read back as 2. A tombstone no writer may write is refused.
+    pub fn bury(&self, t: &Tombstone) -> Result<(), CloudError> {
+        let mut g = self.lock().map_err(local)?;
+        let id_ok = t.id.len() == 2 * ID && t.id.bytes().all(|c| c.is_ascii_digit() || (b'a'..=b'f').contains(&c));
+        if !(id_ok && t.at_ms >= 0 && t.purge_after_ms >= t.at_ms && t.at_ms < i64::MAX - 1) {
+            return Err(CloudError::BadAnswer("not a tombstone a writer may write"));
         }
-        Ok(written)
+        if let Some(keep) = &self.keep {
+            keep.append(FILE.to_owned(), self.record(tombstone_line(t).as_bytes()).map_err(local)?).map_err(local)?;
+        }
+        g.graves.push(t.clone());
+        Ok(())
+    }
+
+    /// The removal writer's own flush, **at once** and not at the next 200 files: `put_backs` (entries written again, later
+    /// than their tombstones) and every tombstone the journal holds, as numbered segments. The caller read the marker
+    /// back as 2 in this run. The backup's own waiting entries are not stored here: they wait for the backup's flush, which
+    /// first looks for ids deleted since (`new_tombstones`). A failure is an error; the tombstones not yet stored stay in
+    /// the journal.
+    pub fn flush_removal(&self, put_backs: &[CloudEntry]) -> Result<(), CloudError> {
+        let mut g = self.lock().map_err(local)?;
+        if put_backs.is_empty() && g.graves.is_empty() {
+            return Ok(());
+        }
+        self.numbers(&mut g)?;
+        let mut entries = put_backs;
+        while !entries.is_empty() || !g.graves.is_empty() {
+            let batch = entries.len().min(SEGMENT);
+            let dead = g.graves.len().min(SEGMENT - batch);
+            self.store(&entries[..batch], &g.graves[..dead])?;
+            entries = &entries[batch..];
+            g.graves.drain(..dead);
+            self.rewrite(&g).map_err(local)?;
+        }
+        Ok(())
     }
 
     /// Every segment of the bucket, read by the format 2 rules ([`read_index`]).
     pub fn read(&self) -> Result<IndexRead, CloudError> {
         read_index(&self.client, &self.keys.master)
+    }
+
+    /// The same read, with every line of every id and each segment's time ([`read_index_whole`]).
+    pub fn read_whole(&self) -> Result<WholeRead, CloudError> {
+        read_index_whole(&self.client, &self.keys.master)
     }
 
     /// The ids a reader of the bucket already found: `ensure_indexed` need not read the segments again.
@@ -418,8 +495,13 @@ impl CloudIndex {
 /// the live ids, the ids a tombstone decides, and what is wrong. No line is skipped without being counted. A segment
 /// another one replaces is not read for its lines, and its number is not a gap.
 pub fn read_index(client: &S3Client, master: &[u8; 32]) -> Result<IndexRead, CloudError> {
+    read_index_whole(client, master).map(|w| w.read)
+}
+
+/// [`read_index`] with its view and the time of each segment read.
+pub fn read_index_whole(client: &S3Client, master: &[u8; 32]) -> Result<WholeRead, CloudError> {
     let listed = client.list("x/")?;
-    let (mut segments, mut unreadable, mut strays, mut fetched) = (Vec::new(), 0, 0, 0u64);
+    let (mut segments, mut segments_at, mut unreadable, mut strays, mut fetched) = (Vec::new(), Vec::new(), 0, 0, 0u64);
     for o in &listed {
         // A name that is not a segment's is counted and never fetched (it may be as big as anyone made it).
         let Some(id) = segment_id_hex(o.key.strip_prefix("x/").unwrap_or(&o.key)) else {
@@ -436,7 +518,10 @@ pub fn read_index(client: &S3Client, master: &[u8; 32]) -> Result<IndexRead, Clo
         };
         fetched += bytes.len() as u64;
         match gcb_core::container::open_small(&master[..], KIND_INDEX, &id, &bytes).ok().and_then(|p| index_view::parse_segment(&p)) {
-            Some(seg) => segments.push(Some(seg)),
+            Some(seg) => {
+                segments_at.push(SegmentAt { segment: seg.clone(), modified_ms: o.modified_ms.unwrap_or(i64::MIN) });
+                segments.push(Some(seg));
+            }
             None => unreadable += 1,
         }
     }
@@ -445,11 +530,12 @@ pub fn read_index(client: &S3Client, master: &[u8; 32]) -> Result<IndexRead, Clo
     let max = seqs.iter().copied().max().unwrap_or(0);
     let gaps = (1..=max).filter(|n| !seqs.contains(n) && !replaced.contains(n)).collect();
     let distinct: HashSet<u32> = seqs.iter().copied().collect();
-    // The segments that did not open are part of the view (as nothing read): an id a tombstone decides is not an entry.
+    // The segments that did not open are part of the view (as nothing read): an id a tombstone decides is not an entry,
+    // and what a purge decides from must know of them.
     segments.resize(segments.len() + unreadable, None);
     let view = IndexView::of(&segments);
-    Ok(IndexRead {
-        entries: view.live,
+    let read = IndexRead {
+        entries: view.live.clone(),
         segments: listed.len(),
         unreadable,
         gaps,
@@ -457,13 +543,14 @@ pub fn read_index(client: &S3Client, master: &[u8; 32]) -> Result<IndexRead, Clo
         duplicate_seqs: seqs.len() - distinct.len(),
         strays,
         bad_lines: view.bad_lines,
-        deleted: view.deleted,
+        deleted: view.deleted.clone(),
         newer: view.newer,
         damaged_tombstones: view.damaged_tombstones,
         raises_marker: view.raises_marker,
         names: listed.iter().map(|o| o.key.strip_prefix("x/").unwrap_or(&o.key)).filter(|n| segment_id_hex(n).is_some()).map(str::to_owned).collect(),
         bytes: fetched,
-    })
+    };
+    Ok(WholeRead { read, view, segments_at })
 }
 
 #[cfg(test)]
