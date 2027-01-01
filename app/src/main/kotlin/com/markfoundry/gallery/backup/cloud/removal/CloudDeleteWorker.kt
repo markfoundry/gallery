@@ -133,7 +133,8 @@ internal object CloudDeleteGate {
 /**
  * What a settled removal tells this phone (the package's port): a restore that waits for a deleted item ends it as deleted and never fetches it,
  * and the saved thumbnail and copy of an item whose time has come go now. Both are also found out by the next read of the cloud's list; neither
- * waits for it here. What either throws is logged by its kind and does not undo the removal. The ids are kept for the run's result.
+ * waits for it here. What either throws is logged by its kind and does not undo the removal. Told after the writer's run ended, also one that
+ * failed: both answers ask the package again, which nothing may do from inside a run. The ids are kept for the run's result.
  */
 internal class DeleteSettled(private val endRestores: (Set<String>) -> Unit, private val forgetSaved: (Set<String>) -> Unit) : RemovalSettled {
     val deleted = LinkedHashSet<String>()
@@ -243,7 +244,7 @@ class CloudDeleteWorker(context: Context, params: WorkerParameters) : CoroutineW
 /**
  * One run of the package's writer over [repository], and what it did noted for the card: the body of the work, over nothing of Android, so the
  * app's tests run it against a fake cloud. [sawFormat]: the marker version this phone saw the cloud hold (read when the writer is open);
- * [stop] is asked between two items and before each request. The caller is inside [CloudDeleteScheduler.gate], so the notes are
+ * [stop] is asked all through the run, and ends the request in flight. The caller is inside [CloudDeleteScheduler.gate], so the notes are
  * written before a forget of the destination clears them, never after.
  */
 internal object CloudDeleteRun {
