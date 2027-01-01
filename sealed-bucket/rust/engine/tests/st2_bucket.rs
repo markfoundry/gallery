@@ -13,9 +13,9 @@ use gcb_engine::cancel::Cancel;
 use gcb_engine::destination::Destination;
 use gcb_engine::error::CloudError;
 use gcb_engine::md5;
-use gcb_engine::ports::{Call, Door, Header, Method, NetError, NoLog};
+use gcb_engine::ports::{Call, Door, Header, Method, NetError, NoLog, Response};
 use gcb_engine::testkit::{Allow, Fault, ManualClock, MemBucket, Seen, SignedBucket};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 fn id() -> String {
     "ab".repeat(32)
@@ -132,6 +132,68 @@ fn a_version_listing_in_pages_is_read_to_its_end_and_one_cut_short_decides_nothi
     bucket.quirks(|q| q.versions_drop_marker = true);
     assert_eq!(s3.versions("t/"), Err(CloudError::BadAnswer("the version listing ended before its end")));
     assert!(MAX_VERSION_PAGES >= 100_000);
+}
+
+/// A bucket whose version listing never ends: every page names one more version of a name and says where the next one starts. `ends_after`:
+/// the page at which it ends after all, so a client without a bound comes back (with a listing) and the test can fail.
+struct EndlessVersions {
+    seen: Mutex<Vec<(Method, Option<String>)>>,
+    ends_after: usize,
+}
+
+impl Door for EndlessVersions {
+    fn host(&self) -> String {
+        "s3.example.test".to_owned()
+    }
+    fn bucket(&self) -> String {
+        "photos-test".to_owned()
+    }
+    fn send(&self, call: Call) -> Result<Response, NetError> {
+        let mut seen = self.seen.lock().unwrap();
+        seen.push((call.method, call.key.clone()));
+        let n = seen.len();
+        let more = n < self.ends_after;
+        let body = format!("<ListVersionsResult><IsTruncated>{more}</IsTruncated><NextKeyMarker>o/{n}</NextKeyMarker><NextVersionIdMarker>v{n}</NextVersionIdMarker><Version><Key>o/a</Key><VersionId>v{n}</VersionId><IsLatest>true</IsLatest><LastModified>2023-11-14T22:13:20.000Z</LastModified></Version></ListVersionsResult>");
+        Ok(Response { status: 200, body: body.into_bytes(), ..Response::default() })
+    }
+    fn now_ms(&self) -> i64 {
+        1_700_000_000_000
+    }
+    fn adjust_clock(&self, _server_ms: i64) {}
+    fn cancel(&self) {}
+}
+
+#[test]
+fn a_version_listing_that_never_ends_stops_at_the_bound_and_nothing_is_decided_or_erased() {
+    let door = Arc::new(EndlessVersions { seen: Mutex::new(Vec::new()), ends_after: MAX_VERSION_PAGES + 3 });
+    let s3 = S3Client::new(door.clone(), "", Arc::new(ManualClock::new(1_700_000_000_000)), Arc::new(NoLog), Cancel::new());
+    // No list of versions comes back, not even the part that was read: there is nothing to pick a version to erase from.
+    assert_eq!(s3.versions("o/").map(|all| all.is_some()), Err(CloudError::BadAnswer("the version listing does not end")));
+    let seen = door.seen.lock().unwrap();
+    assert_eq!(seen.len(), MAX_VERSION_PAGES + 1, "the bound, and not one page past it");
+    assert!(seen.iter().all(|(method, key)| *method == Method::Get && key.is_none()), "pages of the listing were asked for and nothing else: no object was named, none erased");
+    // A listing of exactly the bound is read to its end.
+    drop(seen);
+    let full = Arc::new(EndlessVersions { seen: Mutex::new(Vec::new()), ends_after: MAX_VERSION_PAGES });
+    let s3 = S3Client::new(full.clone(), "", Arc::new(ManualClock::new(1_700_000_000_000)), Arc::new(NoLog), Cancel::new());
+    assert_eq!(s3.versions("o/").unwrap().unwrap().get("o/a").unwrap().len(), MAX_VERSION_PAGES);
+}
+
+#[test]
+fn an_abort_is_never_sent_without_an_upload_id() {
+    let rig = ClientRig::new("pre/");
+    let s3 = rig.s3();
+    s3.put("o/kept", vec![7; 30], &[]).unwrap();
+    rig.bucket.clear_requests();
+    // `DELETE o/kept?uploadId=` is the object's own delete to a server that passes an empty id over: it is not sent.
+    assert_eq!(s3.abort_upload("o/kept", ""), Err(CloudError::BadAnswer("no upload id")));
+    assert_eq!(rig.bucket.requests().len(), 0, "no request at all");
+    assert_eq!(rig.bucket.get("pre/o/kept"), Some(vec![7; 30]));
+    // One with an id is sent as before.
+    let id = s3.create_upload("o/kept", &[]).unwrap();
+    s3.abort_upload("o/kept", &id).unwrap();
+    assert_eq!((rig.bucket.count(Method::Delete, "pre/o/kept"), rig.bucket.open_uploads()), (1, 0));
+    assert_eq!(rig.bucket.get("pre/o/kept"), Some(vec![7; 30]));
 }
 
 #[test]

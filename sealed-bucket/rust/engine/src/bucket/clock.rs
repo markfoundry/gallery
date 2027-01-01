@@ -80,7 +80,7 @@ impl<'a> Cursor<'a> {
     }
 }
 
-fn days_in(year: i64, month: u32) -> i64 {
+pub(crate) fn days_in(year: i64, month: u32) -> i64 {
     match month {
         4 | 6 | 9 | 11 => 30,
         2 if year % 4 == 0 && (year % 100 != 0 || year % 400 == 0) => 29,
