@@ -8,7 +8,7 @@
 use crate::backup::content_ids::{ContentIds, ContentSource};
 use crate::backup::engine::BackupResult;
 use crate::backup::endings;
-use crate::backup::journal::{CloudIndex, RunKeys, FLUSH_EVERY};
+use crate::backup::journal::{CloudIndex, IndexRead, RunKeys, FLUSH_EVERY};
 use crate::backup::keyed_uploads::{Attempt, Halt};
 use crate::backup::slots::MAX;
 use crate::backup::state::CloudState;
@@ -40,6 +40,22 @@ pub enum Fail {
     Refused { needed: u64, free: u64 },
 }
 
+/// Kotlin `Deletions`: what a destination's list says of deleted items, by the place a ledger row names (`o/<id>`).
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Deletions {
+    /// Every place deleted from the backup, with the time of the tombstone that decides it.
+    pub removed_at: HashMap<String, i64>,
+    /// The places asked about that are live, with the time of the entry shown.
+    pub live_at: HashMap<String, i64>,
+    /// The bytes the destination fetched to say this (0 when it read nothing new).
+    pub fetched_bytes: u64,
+}
+
+/// The places a read of the index says were deleted, each with the time of the tombstone that decides it.
+fn removed_at(read: &IndexRead) -> HashMap<String, i64> {
+    read.deleted.iter().map(|d| (format!("o/{}", d.tombstone.id), d.tombstone.at_ms)).collect()
+}
+
 /// Kotlin `KeyedTarget`: a target that names each file by what it is. Called from the run's thread and, for `already_has`,
 /// `holder_of` and `copy`, from the uploads' threads (one file each).
 pub trait KeyedTarget: Send + Sync {
@@ -61,6 +77,12 @@ pub trait KeyedTarget: Send + Sync {
     }
     fn planned(&self, _pending: usize, _ledger_rows: usize) -> Result<(), Fail> {
         Ok(())
+    }
+    /// What the destination's list says was deleted from the backup, read once a run before the first upload; `asked` are
+    /// places (`o/<id>`) whose live entry's time is wanted too. `None`: a destination that keeps no such list. A list that
+    /// cannot be fetched is an `Err` that ends the run, so nothing is uploaded on a guess.
+    fn deletions(&self, _asked: &HashSet<String>) -> Result<Option<Deletions>, Fail> {
+        Ok(None)
     }
     fn lost_count(&self) -> u32 {
         0
@@ -191,6 +213,8 @@ pub struct BucketBackupTarget {
     verified: AtomicBool,
     refused: AtomicBool,
     strays: Mutex<Strays>,
+    /// What this run's own check of the index (`reconcile`) found deleted, by place; `None` when no check ran in this run.
+    deleted_at_check: Mutex<Option<HashMap<String, i64>>>,
     by_content: Mutex<Option<Arc<ContentIds>>>,
     /// The objects this run uploaded, by the SHA-256 of what was sent, with their size.
     uploaded: Mutex<HashMap<String, (String, u64)>>,
@@ -229,6 +253,7 @@ impl BucketBackupTarget {
             verified: AtomicBool::new(false),
             refused: AtomicBool::new(false),
             strays: Mutex::new(Strays::default()),
+            deleted_at_check: Mutex::new(None),
             by_content: Mutex::new(None),
             uploaded: Mutex::new(HashMap::new()),
             written: Mutex::new(HashSet::new()),
@@ -328,16 +353,31 @@ impl BucketBackupTarget {
             return Err(Fail::Cloud(CloudWhy::NewerFormat));
         }
         self.check_key_object()?;
-        // The key object opens to this phone's key: a marker that is missing or damaged is written again.
-        if !marker.as_deref().and_then(repo::parse_repo).is_some_and(|r| r.is_for(&self.code)) {
-            self.write_marker()?;
+        // The key object opens to this phone's key: a marker that is missing or damaged is written again. The version written
+        // is never lower than the bucket said (its marker's text, or a line of format 2 in its index), so the index is read first.
+        match marker.as_deref().and_then(repo::parse_repo).filter(|r| r.is_for(&self.code)) {
+            None => {
+                let raises = self.index.read().map_err(|e| self.guard::<()>(Err(e)).unwrap_err())?.raises_marker;
+                let version = repo::repair_version(marker.as_deref(), raises, Some(self.state.format()));
+                // The read took a while: a marker another device wrote meanwhile is not written over. This run goes on (the key
+                // object opened), and the next one looks again.
+                if self.guard(self.client.marker())? == marker {
+                    self.write_marker(version)?;
+                } else {
+                    self.w("verify: the marker changed while the list was read, left as it is");
+                }
+            }
+            Some(r) => self.state.saw_format(r.version).map_err(|_| Fail::File)?,
         }
         Ok(())
     }
 
-    /// The marker is informational: written again and read back; a read-back that differs is logged and no more.
-    fn write_marker(&self) -> Result<(), Fail> {
-        self.guard(self.client.put("repo.json", repo::repo_json(&self.code), &[]))?;
+    /// The marker is informational: written again and read back; a read-back that differs is logged and no more. A 2 goes
+    /// without its raise time (`r` is the bucket's own clock, which this client does not keep yet: "just raised").
+    fn write_marker(&self, version: i32) -> Result<(), Fail> {
+        let text = repo::repo_json_of(&self.code, version, None).ok_or(Fail::File)?;
+        self.guard(self.client.put("repo.json", text, &[]))?;
+        self.state.saw_format(version).map_err(|_| Fail::File)?;
         match self.client.marker() {
             Ok(Some(b)) if repo::parse_repo(&b).is_some_and(|r| r.is_for(&self.code)) => {}
             Ok(_) => self.w("writeMarker: the marker read back is not the one written, the run goes on"),
@@ -432,7 +472,11 @@ impl BucketBackupTarget {
         if read.duplicate_seqs > 0 || read.strays > 0 || stray_objects > 0 || stray_thumbs > 0 {
             self.w(&format!("reconcile: index segments sharing a number={}, strays under x/={}, under o/={stray_objects}, under t/={stray_thumbs}", read.duplicate_seqs, read.strays));
         }
-        let named: HashSet<&str> = read.entries.iter().map(|e| e.id.as_str()).collect();
+        // An id deleted from the backup is named too: an object of it still in the bucket (held, or not erased yet) is never
+        // made into an entry again, and one that is gone is no loss, because only the entries of live ids are set beside the
+        // listing (spec/CLOUD_DELETE.md section 3.6).
+        let named: HashSet<&str> = read.entries.iter().map(|e| e.id.as_str()).chain(read.deleted.iter().map(|d| d.tombstone.id.as_str())).collect();
+        *lock(&self.deleted_at_check) = Some(removed_at(&read));
         let mut missing: Vec<String> = Vec::new();
         for e in &read.entries {
             let want = object_length(KIND_ORIGINAL, e.size).ok();
@@ -815,6 +859,7 @@ impl KeyedTarget for BucketBackupTarget {
         *lock(&self.lost) = self.state.lost_ids().into_iter().collect();
         self.damaged.store(self.state.damaged_segments().max(0) as u32, Ordering::SeqCst);
         *lock(&self.listing) = None;
+        *lock(&self.deleted_at_check) = None;
         let last = self.state.reconciled_at_ms();
         let age = self.clock.now_ms() - last;
         if last != 0 && (0..RECONCILE_EVERY_MS).contains(&age) {
@@ -853,6 +898,20 @@ impl KeyedTarget for BucketBackupTarget {
         let objects = self.start_of_run(self.list_objects())?;
         *lock(&self.listing) = Some(Arc::new(objects));
         Ok(())
+    }
+
+    /// Kotlin `deletions`, without the library's saved list: every segment is read, unless this run's own check read them a
+    /// moment ago and nothing more is asked. Damage in the list does not stop the run; a list that cannot be fetched does.
+    fn deletions(&self, asked: &HashSet<String>) -> Result<Option<Deletions>, Fail> {
+        if asked.is_empty() {
+            if let Some(removed_at) = lock(&self.deleted_at_check).clone() {
+                return Ok(Some(Deletions { removed_at, ..Deletions::default() }));
+            }
+        }
+        let ids: HashSet<&str> = asked.iter().filter_map(|place| place.strip_prefix("o/").filter(|id| is_object_name(id))).collect();
+        let read = self.start_of_run(self.index.read().map_err(|e| self.guard::<()>(Err(e)).unwrap_err()))?;
+        let live_at = read.entries.iter().filter(|e| ids.contains(e.id.as_str())).map(|e| (format!("o/{}", e.id), e.at_ms)).collect();
+        Ok(Some(Deletions { removed_at: removed_at(&read), live_at, fetched_bytes: read.bytes }))
     }
 
     /// Its object is in the bucket with the length this file makes, and its own block opens to this file's id, size and time.

@@ -8,7 +8,7 @@ mod common;
 use common::s3::{Cloud, Latch, Opts};
 use gcb_engine::backup::engine::{BackupEngine, BackupResult, Control, NoControl, NoNotes};
 use gcb_engine::backup::target::BucketBackupTarget;
-use gcb_engine::error::BackupEnd;
+use gcb_engine::error::{BackupEnd, CloudWhy};
 use gcb_engine::ports::{BackupSource, FileStat, Ledger, Method, PortError, SourceReader};
 use gcb_engine::testkit::s3::{MemoryLedger, MemoryPhone};
 use gcb_engine::testkit::Fault;
@@ -628,7 +628,7 @@ fn a_stop_while_a_file_is_hashed_leaves_nothing_of_it_recorded() {
 // ------------------------------------------------------------------------------------------------------------ as before
 
 #[test]
-fn a_list_that_cannot_be_read_now_uploads_every_file_as_before_and_hashes_none() {
+fn a_list_that_cannot_be_read_through_its_saved_copies_hashes_no_file_and_one_that_cannot_be_fetched_at_all_sends_none() {
     for offline in [true, false] {
         let c = Cloud::new();
         let a = c.phone.add(1, 1200);
@@ -644,10 +644,20 @@ fn a_list_that_cannot_be_read_now_uploads_every_file_as_before_and_hashes_none()
         let l = Arc::new(MemoryLedger::new());
         let before = c.phone.opens.lock().unwrap().len();
         let r = run_on(&c, &c.target_with(Opts { contents: Some(contents), ..c.opts() }), &l, std::slice::from_ref(&b));
-        assert_eq!(r.end, BackupEnd::Complete, "offline={offline}");
-        assert_eq!((r.copied, r.duplicates), (1, 0));
-        assert_eq!(c.object_keys().len(), 3);
-        assert_eq!(c.phone.opens.lock().unwrap().len(), before + 1, "read once, for the upload: none hashed");
+        assert_eq!(r.duplicates, 0);
+        if offline {
+            // The library's list cannot be read; the run's own client reads the list for what was deleted, and uploads as before.
+            assert_eq!(r.end, BackupEnd::Complete);
+            assert_eq!(r.copied, 1);
+            assert_eq!(c.object_keys().len(), 3);
+            assert_eq!(c.phone.opens.lock().unwrap().len(), before + 1, "read once, for the upload: none hashed");
+        } else {
+            // No part of the list can be downloaded: a file deleted on another device could be sent again, so nothing is.
+            assert_eq!(r.end, BackupEnd::Cloud(CloudWhy::NoConnection));
+            assert_eq!(r.copied, 0);
+            assert_eq!(c.object_keys().len(), 2);
+            assert_eq!(c.phone.opens.lock().unwrap().len(), before, "not opened at all");
+        }
     }
 }
 
@@ -674,7 +684,7 @@ fn an_entry_without_a_hash_never_matches() {
 }
 
 #[test]
-fn with_the_switch_off_nothing_is_read_or_hashed_and_every_file_is_uploaded() {
+fn with_the_switch_off_nothing_is_hashed_and_every_file_is_uploaded() {
     let c = Cloud::new();
     let a = c.phone.add(1, 1300);
     c.run(&c.target(), std::slice::from_ref(&a));
@@ -683,7 +693,8 @@ fn with_the_switch_off_nothing_is_read_or_hashed_and_every_file_is_uploaded() {
     assert_eq!((r.copied, r.duplicates), (1, 0));
     assert_eq!(c.object_keys().len(), 2);
     assert_eq!(*c.phone.opens.lock().unwrap(), vec![1, 2], "each file read once, for its upload");
-    assert!(c.bucket.requests().iter().filter(|s| s.method == Method::Get).all(|s| !(s.key.starts_with("x/") && !s.has("list-type"))), "the list is not read for it");
+    // The list is read all the same, for what was deleted from the backup: never to look for copies.
+    assert!(c.bucket.requests().iter().any(|s| s.method == Method::Get && s.key.starts_with("x/") && !s.has("list-type")));
 }
 
 #[test]

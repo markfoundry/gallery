@@ -373,7 +373,7 @@ fn another_backup_or_a_newer_format_says_so_before_any_original_is_asked() {
     let other_code: [u8; 16] = core::array::from_fn(|i| i as u8 + 90);
     let cases: [(CloudWhy, Box<dyn Fn()>); 2] = [
         (CloudWhy::WrongCode, Box::new(|| t.rig.put("k", &gcb_core::container::seal_key_object(&other_code, &t.rig.master).unwrap()))),
-        (CloudWhy::NewerFormat, Box::new(|| t.rig.put("repo.json", br#"{"gcb":2}"#))),
+        (CloudWhy::NewerFormat, Box::new(|| t.rig.put("repo.json", br#"{"gcb":3}"#))),
     ];
     for (why, make) in cases {
         t.rig.write_repo();

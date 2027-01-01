@@ -8,7 +8,6 @@ pub use crate::bucket::client::RangedAnswer;
 use crate::cancel::Cancel;
 use crate::error::{CloudError, CloudWhy, OpenWhy};
 use crate::ports::{Link, LinkSource, Log};
-use gcb_core::json::{self, Value};
 use std::collections::HashSet;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError, RwLock};
@@ -326,63 +325,8 @@ pub fn reason_of(e: &CloudError, closed: bool) -> (OpenWhy, Option<CloudWhy>) {
     }
 }
 
-/// Whether a marker says it is of a format newer than version 1 (Kotlin `CloudRepo.isNewer`): as strict JSON first, then by
-/// looking for the field itself, so a newer marker this reader cannot parse is still seen as newer.
+/// Whether a marker says it is of a format newer than this reader's, above 2 (Kotlin `CloudRepo.isNewer`): as strict JSON
+/// first, then by looking for the field itself, so a newer marker this reader cannot parse is still seen as newer.
 pub fn marker_is_newer(bytes: &[u8]) -> bool {
-    marker_version(bytes).unwrap_or(0) > 1
-}
-
-fn marker_version(bytes: &[u8]) -> Option<u64> {
-    if let Ok(o @ Value::Obj(_)) = json::parse_bytes(bytes) {
-        match o.get("gcb") {
-            Some(Value::Int(n)) if *n >= 0 => return Some((*n).min(i64::from(i32::MAX)) as u64),
-            Some(Value::Int(n)) if *n >= i64::from(i32::MIN) => return Some(0),
-            // A whole number past i64 (Kotlin's BigInteger): newer when positive.
-            Some(Value::Num(s)) if !s.starts_with('-') && s.bytes().all(|c| c.is_ascii_digit()) => return Some(i32::MAX as u64),
-            _ => {}
-        }
-    }
-    gcb_field(&String::from_utf8_lossy(bytes))
-}
-
-/// `["']gcb["']\s*[:=]>?\s*["']?\+?(\d{1,64})`, the first match, its number clamped to `i32::MAX`.
-fn gcb_field(text: &str) -> Option<u64> {
-    let b = text.as_bytes();
-    let quote = |c: u8| c == b'"' || c == b'\'';
-    let space = |c: u8| matches!(c, b' ' | b'\t' | b'\n' | 0x0b | 0x0c | b'\r');
-    let mut start = 0;
-    while let Some(rel) = text.get(start..).and_then(|t| t.find("gcb")) {
-        let at = start + rel;
-        start = at + 1;
-        if at == 0 || !quote(b[at - 1]) || !b.get(at + 3).is_some_and(|c| quote(*c)) {
-            continue;
-        }
-        let mut i = at + 4;
-        while b.get(i).is_some_and(|c| space(*c)) {
-            i += 1;
-        }
-        if !b.get(i).is_some_and(|c| *c == b':' || *c == b'=') {
-            continue;
-        }
-        i += 1;
-        if b.get(i) == Some(&b'>') {
-            i += 1;
-        }
-        while b.get(i).is_some_and(|c| space(*c)) {
-            i += 1;
-        }
-        if b.get(i).is_some_and(|c| quote(*c)) {
-            i += 1;
-        }
-        if b.get(i) == Some(&b'+') {
-            i += 1;
-        }
-        let digits: String = b[i..].iter().take(64).take_while(|c| c.is_ascii_digit()).map(|c| *c as char).collect();
-        if digits.is_empty() {
-            continue;
-        }
-        let n = digits.trim_start_matches('0');
-        return Some(if n.len() > 10 { i32::MAX as u64 } else { n.parse::<u64>().unwrap_or(0).min(i32::MAX as u64) });
-    }
-    None
+    gcb_core::repo::is_newer(bytes)
 }

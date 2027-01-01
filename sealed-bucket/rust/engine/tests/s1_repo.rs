@@ -54,7 +54,7 @@ fn a_folder_is_empty_partial_not_empty_or_newer() {
     rig.bucket.remove("phone/repo.json");
     rig.bucket.put("phone/photo.jpg", b"1");
     assert_eq!(read_folder(&s3).unwrap(), Folder::NotEmpty, "someone's files");
-    rig.bucket.put("phone/repo.json", b"{\"gcb\":2,\"check\":\"x\"}");
+    rig.bucket.put("phone/repo.json", b"{\"gcb\":3,\"check\":\"x\"}");
     assert_eq!(read_folder(&s3), Err(CloudError::Unavailable(CloudWhy::NewerFormat)));
     rig.bucket.put("phone/repo.json", &repo_json(&[3; 16]));
     assert!(matches!(read_folder(&s3).unwrap(), Folder::Existing { .. }));

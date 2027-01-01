@@ -311,6 +311,7 @@ impl Fingerprint {
 pub mod repo {
     use super::{JsonObject, VERSION};
     use crate::ports::{PortError, Rng};
+    pub use gcb_core::repo::MARKER_MAX;
     use gcb_core::format::{KIND_KEY, NO_ID};
     use gcb_core::json::{self, Value};
     use zeroize::Zeroizing;
@@ -341,6 +342,21 @@ pub mod repo {
         JsonObject::new().int("gcb", VERSION).text("check", &check(code)).finish().into_bytes()
     }
 
+    /// The marker a repair writes (Kotlin `repoJson(code, version, raisedMs)`): `version` is [`repair_version`]'s, 1 or 2.
+    /// `r` is when the marker was raised to 2, by the bucket's clock; a 2 without it is "just raised". `None` for a
+    /// version this build never writes.
+    pub fn repo_json_of(code: &[u8; 16], version: i32, raised_ms: Option<i64>) -> Option<Vec<u8>> {
+        if !(VERSION..=i64::from(MARKER_MAX)).contains(&i64::from(version)) {
+            return None;
+        }
+        let mut o = JsonObject::new();
+        o.int("gcb", i64::from(version)).text("check", &check(code));
+        if let Some(r) = raised_ms.filter(|r| version == MARKER_MAX && *r >= 0) {
+            o.int("r", r);
+        }
+        Some(o.finish().into_bytes())
+    }
+
     /// What `repo.json` says: the version, and the check when it has one.
     #[derive(Debug, Clone, PartialEq, Eq)]
     pub struct Repo {
@@ -351,7 +367,12 @@ pub mod repo {
     impl Repo {
         /// It is the marker `code` writes.
         pub fn is_for(&self, code: &[u8; 16]) -> bool {
-            i64::from(self.version) == VERSION && self.check.as_deref().is_some_and(|c| c == check(code))
+            self.accepted() && self.check.as_deref().is_some_and(|c| c == check(code))
+        }
+
+        /// A version this reader reads: 1, or 2 (a bucket that holds a deletion).
+        pub fn accepted(&self) -> bool {
+            (VERSION..=i64::from(MARKER_MAX)).contains(&i64::from(self.version))
         }
     }
 
@@ -378,60 +399,23 @@ pub mod repo {
         !n.is_empty() && n.bytes().all(|c| c.is_ascii_digit())
     }
 
-    /// The version a marker's bytes say, or `None`: first as strict JSON, then by looking for the field itself, so a
-    /// marker of a newer format that this reader cannot parse is still seen as newer.
+    /// The version a marker's bytes say, or `None` (`gcb_core::repo::marker_version`): first as strict JSON, then by looking
+    /// for the field itself, so a marker of a newer format that this reader cannot parse is still seen as newer.
     pub fn marker_version(bytes: &[u8]) -> Option<i32> {
-        if let Some(r) = parse_repo(bytes) {
-            return Some(r.version);
-        }
-        let digits = find_gcb_digits(&String::from_utf8_lossy(bytes))?;
-        let trimmed = digits.trim_start_matches('0');
-        Some(if trimmed.len() > 10 { i32::MAX } else { trimmed.parse::<i64>().map_or(0, |n| n.min(i64::from(i32::MAX)) as i32) })
+        gcb_core::repo::marker_version(bytes)
     }
 
-    /// Kotlin's `["']gcb["']\s*[:=]>?\s*["']?\+?(\d{1,64})`: the first match's digits.
-    fn find_gcb_digits(text: &str) -> Option<String> {
-        let b = text.as_bytes();
-        let ws = |c: u8| matches!(c, b' ' | b'\t' | b'\n' | 0x0b | 0x0c | b'\r');
-        let quote = |c: u8| c == b'"' || c == b'\'';
-        let mut i = 0;
-        while i + 5 <= b.len() {
-            if quote(b[i]) && &b[i + 1..i + 4] == b"gcb" && quote(b[i + 4]) {
-                let mut j = i + 5;
-                while j < b.len() && ws(b[j]) {
-                    j += 1;
-                }
-                if j < b.len() && (b[j] == b':' || b[j] == b'=') {
-                    j += 1;
-                    if j < b.len() && b[j] == b'>' {
-                        j += 1;
-                    }
-                    while j < b.len() && ws(b[j]) {
-                        j += 1;
-                    }
-                    if j < b.len() && quote(b[j]) {
-                        j += 1;
-                    }
-                    if j < b.len() && b[j] == b'+' {
-                        j += 1;
-                    }
-                    let start = j;
-                    while j < b.len() && j - start < 64 && b[j].is_ascii_digit() {
-                        j += 1;
-                    }
-                    if j > start {
-                        return Some(text[start..j].to_owned());
-                    }
-                }
-            }
-            i += 1;
-        }
-        None
-    }
-
-    /// Whether a marker is of a format newer than this reader's: such a marker is never written over.
+    /// Whether a marker is of a format newer than this reader's (above [`MARKER_MAX`]): such a marker is never written over.
     pub fn is_newer(bytes: &[u8]) -> bool {
-        i64::from(marker_version(bytes).unwrap_or(0)) > VERSION
+        gcb_core::repo::is_newer(bytes)
+    }
+
+    /// Kotlin `repairVersion`: the version a repair of a missing or damaged `marker` writes, never lower than the bucket
+    /// said. What the marker's text says when that is 1 or 2, 2 when the index holds a line of format 2 or later (`raises`,
+    /// so the index is read first), and the version this device `saved` when it last saw the marker say 2.
+    pub fn repair_version(marker: Option<&[u8]>, raises: bool, saved: Option<i32>) -> i32 {
+        let ours = |v: &i32| (VERSION..=i64::from(MARKER_MAX)).contains(&i64::from(*v));
+        gcb_core::repo::repair_version(marker.and_then(marker_version).filter(ours), saved.filter(ours), raises)
     }
 
     /// The key object: `master` wrapped by a key made from `code`.

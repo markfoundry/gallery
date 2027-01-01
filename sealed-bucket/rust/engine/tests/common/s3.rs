@@ -387,6 +387,9 @@ impl KeyedTarget for Watched<'_> {
     fn planned(&self, p: usize, rows: usize) -> Result<(), Fail> {
         self.inner.planned(p, rows)
     }
+    fn deletions(&self, asked: &std::collections::HashSet<String>) -> Result<Option<gcb_engine::backup::target::Deletions>, Fail> {
+        self.inner.deletions(asked)
+    }
     fn lost_count(&self) -> u32 {
         self.inner.lost_count()
     }
