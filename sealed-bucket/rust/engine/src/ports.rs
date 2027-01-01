@@ -300,7 +300,10 @@ pub trait Store: Send + Sync {
     /// beside, synced, then renamed over): a crash after it leaves the new bytes, before it the old ones, never a mix. The
     /// restore queue's steps rely on it.
     fn replace(&self, name: String, bytes: Vec<u8>) -> Result<(), PortError>;
-    /// Adds to the end (the journal): one call is written whole or not at all.
+    /// Adds to the end (the journal, the restore queue's log): one call is written whole or not at all.
+    /// **Contract:** durable once this answers `Ok`, as `replace` is (written, then synced to the disk before the answer): a
+    /// crash after it keeps the bytes. The restore queue's steps rely on it (a step answered and then lost would write a
+    /// restored file twice), and so does the journal (an entry answered and then lost is an object no list names).
     fn append(&self, name: String, bytes: Vec<u8>) -> Result<(), PortError>;
     /// A name that is not there is no error.
     fn delete(&self, name: String) -> Result<(), PortError>;

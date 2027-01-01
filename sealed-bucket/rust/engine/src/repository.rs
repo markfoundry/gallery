@@ -166,6 +166,16 @@ impl Repository {
         Some(crate::backup::engine::back_up(self, parts, options, cancel))
     }
 
+    /// `back_up`, and the run's target kept for the host's questions after the run (`KeyedTarget::listed`, asked inside
+    /// `try_enter_run`): `None` in the second place when the target could not be made. Dropping it wipes its keys.
+    pub fn back_up_keeping(&self, parts: BackupParts, options: BackupOptions, cancel: Arc<Cancel>) -> Option<(BackupResult, Option<BucketBackupTarget>)> {
+        let Some(_inside) = self.try_enter_run() else {
+            self.host.log.i(TAG.to_owned(), "backUp: a run is going already, this one has nothing to do".to_owned());
+            return None;
+        };
+        Some(crate::backup::engine::back_up_keeping(self, parts, options, cancel))
+    }
+
     /// The process's one run flag for a run the engine does not make itself (Kotlin `BackupRunning.global.tryEnter`: an
     /// album's move, a drive run): `None` while a backup, a restore or another such run is inside. The run is inside until
     /// `RunGuard::leave` (or the guard's drop). `back_up` and `RestoreJob::run` take the flag themselves.

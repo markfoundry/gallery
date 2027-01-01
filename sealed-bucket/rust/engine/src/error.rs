@@ -90,11 +90,17 @@ pub enum OpenWhy {
     Closed,
 }
 
-/// Why one restore item did not land (Kotlin `RestoreWhy`).
+/// Why one restore item did not land (Kotlin `RestoreWhy`, its four values in its order; the queue file spells them as
+/// Kotlin names them).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum RestoreWhy {
+    /// A chunk or the file's hash did not pass its check: the row was deleted.
     Damaged,
+    /// Not in the bucket any more.
     Missing,
+    /// Deleted from the backup on purpose, on this or another device: not restored and never tried again.
+    DeletedFromBackup,
+    /// The phone did not let the file be written (or published), or showed it with another size than its own.
     NotWritten,
 }
 

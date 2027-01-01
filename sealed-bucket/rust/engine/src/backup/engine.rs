@@ -432,6 +432,17 @@ pub fn open_target(
 /// in the ledger). A target that cannot be made ends `Cloud(why)` with nothing copied, and that is the finish. A run
 /// stopped while it ended without the bucket is not one more that could not reach it.
 pub fn back_up(repo: &crate::repository::Repository, parts: crate::repository::BackupParts, options: crate::repository::BackupOptions, cancel: Arc<Cancel>) -> BackupResult {
+    back_up_keeping(repo, parts, options, cancel).0
+}
+
+/// `back_up`, and the run's target with it (none when it could not be made): the host asks it `listed()` once the run ended
+/// (Kotlin's worker keeps its target until `release`).
+pub fn back_up_keeping(
+    repo: &crate::repository::Repository,
+    parts: crate::repository::BackupParts,
+    options: crate::repository::BackupOptions,
+    cancel: Arc<Cancel>,
+) -> (BackupResult, Option<crate::backup::target::BucketBackupTarget>) {
     let (ledger, reader, sources) = (parts.ledger.clone(), parts.reader.clone(), parts.sources.clone());
     let (control, notes) = (parts.control.clone(), parts.notes.clone());
     let clock = repo.host.clock.clone();
@@ -443,7 +454,7 @@ pub fn back_up(repo: &crate::repository::Repository, parts: crate::repository::B
                 let id = to.target_id();
                 ledger.set_finish(id.clone(), endings::encode(&finish_of(&result, clock.now_ms(), &id)));
             }
-            return result;
+            return (result, None);
         }
     };
     let engine = BackupEngine { ledger: ledger.clone(), reader, clock: clock.clone() };
@@ -455,7 +466,7 @@ pub fn back_up(repo: &crate::repository::Repository, parts: crate::repository::B
     };
     target.note_end(&counted);
     ledger.set_finish(target.id(), endings::encode(&finish_of(&result, clock.now_ms(), &target.id())));
-    result
+    (result, Some(target))
 }
 
 /// The count `note_end` keeps, then the finish: what a worker writes once its run ended.

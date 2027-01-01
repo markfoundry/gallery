@@ -365,8 +365,9 @@ mirror!(
     OpenWhy ~ gcb_engine::error::OpenWhy { Damaged, Missing, NoRoom, Offline, NeedsMetered, Unreachable, BadAnswers, Refused, Closed }
 );
 mirror!(
-    /// Why one restore item did not land (Kotlin `RestoreWhy`).
-    RestoreWhy ~ gcb_engine::error::RestoreWhy { Damaged, Missing, NotWritten }
+    /// Why one restore item did not land (Kotlin `RestoreWhy`, its four values in its order). `DeletedFromBackup`: deleted
+    /// from the backup on purpose, on this or another device; never tried again.
+    RestoreWhy ~ gcb_engine::error::RestoreWhy { Damaged, Missing, DeletedFromBackup, NotWritten }
 );
 mirror!(
     /// Why a restore cannot start (Kotlin `RestoreRefusal`).
@@ -618,7 +619,7 @@ record!(
 );
 
 /// Named files in one folder of the device (Kotlin `Host.keep` or `Host.cache`): names flat or `dir/name`; `replace` is
-/// atomic; `append` writes one call whole or not at all.
+/// atomic and durable; `append` writes one call whole or not at all, durably.
 #[cfg_attr(feature = "uniffi", uniffi::export(with_foreign))]
 pub trait StorePort: Send + Sync {
     fn read(&self, name: String) -> Result<Option<Vec<u8>>, HostError>;
@@ -626,6 +627,8 @@ pub trait StorePort: Send + Sync {
     /// **Contract:** `name` holds `bytes` whole, atomically and durably once this answers (written beside, synced, then
     /// renamed over): a crash after it leaves the new bytes, before it the old ones, never a mix. The restore queue relies on it.
     fn replace(&self, name: String, bytes: Vec<u8>) -> Result<(), HostError>;
+    /// **Contract:** one call is added whole or not at all, and is durable once this answers, as `replace` is (written, then
+    /// synced to the disk before the answer). The restore queue's steps and the journal rely on it.
     fn append(&self, name: String, bytes: Vec<u8>) -> Result<(), HostError>;
     /// A name that is not there is no error.
     fn delete(&self, name: String) -> Result<(), HostError>;
