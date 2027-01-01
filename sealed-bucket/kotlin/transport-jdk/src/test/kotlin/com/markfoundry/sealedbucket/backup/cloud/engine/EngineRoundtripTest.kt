@@ -65,6 +65,7 @@ import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -248,6 +249,40 @@ class EngineRoundtripTest {
     }
 
     @Test
+    fun afterARunTheEngineSaysWhetherTheListNamesWhatItSent() {
+        // The bucket refuses the run's segment (a 400 is not tried again): the file is in the bucket, its entry only in this device's journal.
+        var refusing = false
+        val engine = engine(transports = { Refusing(Loopback(server.port, sentNames)) { refusing && it.method == "PUT" && "/${PREFIX}x/" in it.url } })
+        assertTrue("no run yet: nothing was sent that a list could miss", engine.listed())
+        val attempt = checkNotNull(EngineHost.setup(engine, form).attempt(to.engine(), server.credentials.keyId, server.credentials.secret))
+        val keys = attempt.newKeys()
+        assertEquals(SetupCreated.Done, attempt.create(keys))
+        attempt.keep(keys)
+        keys.discard()
+        val photo = ByteArray(2_000) { (it * 7).toByte() }
+        val source = BackupSource("DCIM/d.jpg", "d.jpg", "DCIM/", photo.size.toLong(), 1_700_000_000_000, 1_700_000_000_000, "image/jpeg", 10, 10, "content://media/4", 4, false)
+        refusing = true
+        val result = checkNotNull(backUp(engine, MemoryLedger(), source, photo))
+        assertEquals("the run's ending does not say it", listOf(BackupEnd.Complete, 1), listOf(result.end, result.copied))
+        assertTrue(server.objects.keys.none { it.startsWith(PREFIX + "x/") })
+        assertFalse("the file is in no list a restore reads", engine.listed())
+        refusing = false
+        // A run of the host's own is inside the flag: the bucket is not asked beside it.
+        val guard = checkNotNull(engine.tryEnterRun())
+        assertFalse(engine.listed())
+        assertTrue(server.objects.keys.none { it.startsWith(PREFIX + "x/") })
+        guard.leave()
+        assertTrue("asked again once the bucket takes the segment: the question stores it", engine.listed())
+        assertEquals(1, server.objects.keys.count { it.startsWith(PREFIX + "x/") })
+        assertTrue("the flag is free after the question", com.markfoundry.sealedbucket.ffi.runIdle(0))
+        // The host is done with the run: its target is put down, and no question reaches the bucket after that.
+        engine.releaseRun()
+        val before = server.requests.size
+        assertTrue(engine.listed())
+        assertEquals(before, server.requests.size)
+    }
+
+    @Test
     fun withdrawnConsentEndsTheRunBeforeAnyRequest() {
         var allowed = true
         val engine = engine(BucketConsent { _, _ -> allowed })
@@ -418,6 +453,14 @@ class EngineRoundtripTest {
             if (sealed.size < ad.size || !sealed.copyOf(ad.size).contentEquals(ad)) throw java.security.GeneralSecurityException("changed")
             return sealed.copyOfRange(ad.size, sealed.size).map { (it - 1).toByte() }.toByteArray()
         }
+    }
+
+    /** Answers a 400 of the bucket's own to each request [refused] picks, without sending it; every other request goes on. */
+    private class Refusing(private val next: BucketTransport, private val refused: (BucketRequest) -> Boolean) : BucketTransport {
+        override fun send(request: BucketRequest): HttpResponse =
+            if (refused(request)) HttpResponse(400, emptyMap(), null, "<Error><Code>InvalidRequest</Code></Error>".toByteArray()) else next.send(request)
+
+        override fun cancelAll() = next.cancelAll()
     }
 
     /** The app's [JdkTransport] (the tests' cleartext one) to the fake bucket on this machine: the engine's `https://<destination>` becomes `http://127.0.0.1:<port>`. */
