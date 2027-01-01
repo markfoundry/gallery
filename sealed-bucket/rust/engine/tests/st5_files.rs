@@ -24,7 +24,7 @@ use gcb_engine::setup::secrets::CloudSecrets;
 use gcb_engine::testkit::s3::MemoryLedger;
 use gcb_engine::testkit::{MemBucket, MemStore, Rig, SeqRng};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
 const NAME: &str = "cloud-removals-test.json";
@@ -204,6 +204,63 @@ fn every_change_is_one_step_on_the_file_as_it_is_now() {
     assert_eq!(screen.cancel(back.row_id).unwrap(), 0);
     run.release(back.row_id, &id(4)).unwrap();
     assert_eq!(screen.cancel(back.row_id).unwrap(), 1);
+}
+
+/// A store whose reads fail while `fails` is set (a disk that gives an error, not "no such file"); the rest is the store's.
+struct Unreadable {
+    inner: Arc<MemStore>,
+    fails: AtomicBool,
+}
+
+impl Store for Unreadable {
+    fn read(&self, name: String) -> Result<Option<Vec<u8>>, PortError> {
+        if self.fails.load(Ordering::SeqCst) {
+            return Err(PortError::Failed { what: "read".to_owned() });
+        }
+        self.inner.read(name)
+    }
+    fn read_range(&self, name: String, offset: u64, len: u64) -> Result<Option<Vec<u8>>, PortError> {
+        self.inner.read_range(name, offset, len)
+    }
+    fn replace(&self, name: String, bytes: Vec<u8>) -> Result<(), PortError> {
+        self.inner.replace(name, bytes)
+    }
+    fn append(&self, name: String, bytes: Vec<u8>) -> Result<(), PortError> {
+        self.inner.append(name, bytes)
+    }
+    fn delete(&self, name: String) -> Result<(), PortError> {
+        self.inner.delete(name)
+    }
+    fn list(&self, prefix: String) -> Result<Vec<gcb_engine::ports::StoreEntry>, PortError> {
+        self.inner.list(prefix)
+    }
+    fn touch(&self, name: String) -> Result<(), PortError> {
+        self.inner.touch(name)
+    }
+    fn free_bytes(&self) -> u64 {
+        self.inner.free_bytes()
+    }
+    fn locate(&self, name: String) -> Option<String> {
+        self.inner.locate(name)
+    }
+}
+
+#[test]
+fn a_queue_file_that_cannot_be_read_is_not_an_empty_queue() {
+    let f = Files::new();
+    let keep = Arc::new(Unreadable { inner: f.keep.clone(), fails: AtomicBool::new(false) });
+    let queue = RemovalQueue::new(keep.clone() as Arc<dyn Store>, NAME, f.keys.clone(), Arc::new(SeqRng::default()), "stamp-a");
+    let back = queue.add(RemovalAction::PutBack, 0, vec![RemovalItem::new(&id(4), Some(t(4, 1, 2)), false)], 100).unwrap().unwrap();
+    let saved = f.keep.get(NAME).unwrap();
+    keep.fails.store(true, Ordering::SeqCst);
+    // No question is answered from a queue that was not read, and no change is written over the one that waits.
+    assert!(queue.rows().is_err() && queue.asked(&[id(4)]).is_err());
+    assert!(queue.add(RemovalAction::Remove, 30, vec![item(1)], 100).is_err(), "a request would save a queue without the put back");
+    assert!(queue.cancel(back.row_id).is_err() && queue.claim(back.row_id, &id(4), None).is_err());
+    assert!(queue.release(back.row_id, &id(4)).is_err() && queue.settle(&[], &[(back.row_id, id(4))]).is_err());
+    assert_eq!(f.keep.get(NAME).unwrap(), saved, "the file is as it was");
+    keep.fails.store(false, Ordering::SeqCst);
+    assert_eq!(queue.rows().unwrap(), vec![back]);
 }
 
 #[test]
