@@ -78,7 +78,7 @@ class CloudStoresForgetTest {
         // The hidden rows go only through the phone port, which deletes a row only when it is this app's own and still hidden.
         assertFalse(local.contains("contentResolver") || local.contains(".delete(Uri"))
         assertInOrder(
-            body(repository, "fun forgetLocal(phone: PhoneSide)"),
+            body(repository, "private fun forgetLocalOnKotlin(phone: PhoneSide)"),
             listOf(
                 "File(host.keep, RepoFiles.LIBRARY).deleteRecursively()",
                 "forgetQueue(File(host.keep, RepoFiles.RESTORE_QUEUE), phone)",
@@ -90,7 +90,12 @@ class CloudStoresForgetTest {
             ),
         )
         // With a network for the engine (the app's repository) the engine does all of the above; RepositoryForgetRustTest pins its order.
-        assertEquals(1, count(body(repository, "fun forgetLocal(phone: PhoneSide)"), "if (onEngine()) return forgetLocalOnEngine(phone)"))
+        // Before the first file goes and after the last, whatever engine is still at work writes nothing more.
+        assertEquals(
+            "{ shutStores() try { if (onEngine()) forgetLocalOnEngine(phone) else forgetLocalOnKotlin(phone) } finally { shutStores() } }",
+            body(repository, "fun forgetLocal(phone: PhoneSide)").trim().replace(Regex("""\s+"""), " ").let { it.substring(it.indexOf('{')) },
+        )
+        assertInOrder(body(repository, "private fun shutStores()"), listOf("FolderStore.forget(host.keep)", "FolderStore.forget(host.cache)"))
         assertInOrder(
             body(repository, "private fun forgetLocalOnEngine(phone: PhoneSide)"),
             listOf("checkNotNull(engine).forgetLocal(it)", "caches.forget()", "ShareLinks(host, destination, load) { _, _, _ -> null }.forget()"),

@@ -104,7 +104,7 @@ The ports of the library, restore, share and removal calls, and what each adapte
 | Port | Safe answer | Factory (`EngineHost`) |
 |---|---|---|
 | `PrivateFolderPort` | true (blurred). Not asked yet: a row's flags carry the backup's own mark, so the host asks its rule at each draw | `privateFolders` |
-| `SavedCapPort` | the default cap, never 0. Not asked yet: saved copies are not written in Rust | `savedCap` |
+| `SavedCapPort` | the default cap, never 0. Asked at every write of a saved copy, which the engine makes in Kotlin's names and bytes | `savedCap` |
 | `ProgressPort` | the line is dropped | `progress` |
 | `StopPort` | true (stop) | `stop` |
 | `RestoreStopPort` | `System` (the run pauses) | `restoreStop` |
@@ -132,9 +132,19 @@ Where "unchanged" cannot fully hold (each is an owner question, section 10):
 | `RestoreQueue.state: StateFlow` | `RestoreJob` state read from a `Mutex` | Kotlin polls or the ffi adds a listener port (W3) |
 | `BucketSetup(Host(..., consent))`, the form's consent (`CloudSession.setup(context, consent)`) | the engine's setup asked the repository's `Host.consent` | **Decided and done (W1):** the setup's consent is its own argument, `EngineHost.setup(repository, consent)` (ffi `EngineRepository.setup(consent)`). Its doors and every request ask only that consent, never the saved `config().consents`, so a setup reaches no host the user has not typed in the form, even one consented before (`EngineRoundtripTest`) |
 
-`EngineWiringGuardTest` (app) pins the wiring: only its reviewed files name `EngineHost`, `EngineRepository` or `EngineSetup` (none
-yet), each `EngineHost.repository` is built over `{ JdkTransport() }` and over a `Host(...)` whose consent is
-`BucketConsent { host, bucket -> config().consents(host, bucket) }`. W2 adds `CloudStores.kt` to its list.
+`EngineWiringGuardTest` (app) pins the wiring: only its reviewed files name `EngineHost`, `EngineRepository` or `EngineSetup`, the one engine
+is made over `{ JdkTransport() }` and over a `Host(...)` whose consent is `BucketConsent { host, bucket -> config().consents(host, bucket) }`, and
+**nothing that ships runs the Kotlin engine** for a backup to a bucket, a restore, the library, share links or a delete.
+
+What stays Kotlin, each listed in that test with its reason: the setup of a bucket (`BucketSetup`), the key file (`CloudSecrets`: the recovery code's
+check, `stamp`, `cannotStart`, `forgetKeys`), the reads of `cloud-state.json` (lost files, the list's format), the share service's ping, cancel and
+"cancel all" and the links' `forget` (plain deletes), and the backup to a drive (`BackupEngine`).
+
+**When the Rust library cannot be loaded** (`RustFormat.usable()` false; no engine object exists in the process then, so nothing is written from
+two sides): a backup, a delete, the library, its thumbnails and originals, Free up space's check and a restore's run do not start, and say
+`FORMAT_UNAVAILABLE`. In Kotlin still go: the restore card's own taps on its queue (stop, continue, clear), `forgetLocal`, the count, the sweeps
+and the clear of saved copies, and the share site (`EngineShareLinksOf`; the list of links needs keys the library makes, so it cannot be read).
+`ProcessRunFlag` then says that no engine run is inside, and the host's own count of `BackupRunning` still holds.
 
 ## 5. The run flag and the restore queue lock
 
@@ -159,7 +169,8 @@ Both live only in Rust once the engine runs (`restore::engine::process_running()
 - What the host's ports are told after `fileEnded`: the reader's stream of that file is closed, so a failed file's stream never puts down
   that of an upload that goes on. A name with half a surrogate pair crosses as a question mark, as Kotlin's UTF-8 writes it (the same
   object id), and the facade gives the host's ports and the ledger the file's own name back. `loss_changes()` is bridged to
-  `CloudState.lossChanges` after each run; W3's and W5's runs that write the lost list must do the same.
+  `CloudState.lossChanges` after each run. Only a backup run writes the list of lost files (a restore and a delete never do:
+  `LostListWriterTest`), so no other run bridges it.
 - The queue file: after W3 every reader and writer of `cloud-restore.json` is the Rust job (`PhoneRestoreQueue`, `RestoreWorker`,
   `CloudStores.forgetNow`/`forgetLocal`, `clearNow`). A source guard (like `NetworkOnlyInNetTest`) pins that no app main file
   names `RestoreQueueFile` or the Kotlin `RestoreJob`.
@@ -167,6 +178,15 @@ Both live only in Rust once the engine runs (`restore::engine::process_running()
   reads the same folder through `SegmentCache`. Rust writes through `Store::replace`, whole and atomic by the port's contract (so W1's
   `FolderStore` must rename); Kotlin's `SegmentCache` write is UNVERIFIED. With both atomic the last writer wins with a whole file. W2 ships alone only if a test runs a Kotlin restore read during a Rust visit write; else W2
   ships with W3+W4.
+
+- **Who holds what.** A backup to a bucket, a restore and a delete each hold the host's half (`tryEnterHost`) from before their engine run
+  until after the phone was told, and the engine takes its own flag inside: so each keeps the other two out also between the two flags. A restore
+  that finds it held saves its queue as `PAUSED_BACKUP`; a delete answers `BUSY` (`RestoreJobRunTest`, `RemovalsOnEngineTest`).
+- **Stop using with the engine at work.** `Repository.forgetLocal` first ends the writes of every `FolderStore` this process made over the two
+  folders (`FolderStore.forget`: it waits for a write in flight, and a store made before refuses each one after), then lets the engine clear them,
+  then ends the writes of what was made meanwhile. Without it a list still being read, or a delete still running, made `cloud-library/`,
+  `cloud-state.json` and the queue again. A `Repository` or a visit that is kept makes itself a new engine at its next use
+  (`RepositoryLibraryRustTest`, `RemovalsOnEngineTest`, `FolderStoreTest`).
 
 **W3 as built (restore).** `RestoreJob` keeps its Kotlin API. Where the host gives `Host.transports`, `Repository.restore` answers a job whose
 queue and runs are the engine's (`backup/cloud/engine/EngineRestoreOps.kt`), and `forgetLocal` is the engine's `forget_local`; without
