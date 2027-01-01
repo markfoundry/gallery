@@ -38,6 +38,38 @@ pub mod files {
     pub const RESTORE_QUEUE: &str = "cloud-restore.json";
     pub const SHARES: &str = "cloud-shares.json";
     pub const SHARE_SITE: &str = "share-site.bin";
+
+    // The removal writer's two files are one pair for each place (`cloud-removals-<place>.json`, `cloud-removed-<place>.json`):
+    // a request that waits, a put back above all, is never written over or lost because another place was used meanwhile,
+    // and a Forget takes its own place's only.
+    const REMOVALS: &str = "cloud-removals";
+    const REMOVED: &str = "cloud-removed";
+
+    /// The queue of requests of the place `target_id`.
+    pub fn removal_queue(target_id: &str) -> String {
+        format!("{REMOVALS}-{}.json", place_tag(target_id))
+    }
+
+    /// The purge's and the put backs' records of the place `target_id`.
+    pub fn removal_records(target_id: &str) -> String {
+        format!("{REMOVED}-{}.json", place_tag(target_id))
+    }
+
+    /// A removal file of any place, or one of the names a build before the files were kept for each place used: what a
+    /// Forget with no place known takes.
+    pub fn is_removal_file(name: &str) -> bool {
+        let name = name.strip_suffix(".tmp").unwrap_or(name);
+        let Some(rest) = name.strip_suffix(".json") else { return false };
+        let Some(tag) = rest.strip_prefix(REMOVALS).or_else(|| rest.strip_prefix(REMOVED)) else { return false };
+        tag.is_empty() || tag.strip_prefix('-').is_some_and(|t| t.len() == 16 && t.bytes().all(|c| c.is_ascii_digit() || (b'a'..=b'f').contains(&c)))
+    }
+
+    /// A place in a file name: the first 16 hex characters of the SHA-256 of its target id (no key is needed to find a
+    /// place's files again).
+    fn place_tag(target_id: &str) -> String {
+        gcb_core::hash::sha256_hex(target_id.as_bytes())[..16].to_owned()
+    }
+
     // In Host.cache.
     pub const THUMBS: &str = "cloud-thumbs";
     pub const OPEN: &str = "cloud-open";
@@ -327,7 +359,10 @@ impl Repository {
 
     /// What the device keeps for the destination besides its keys, in this order: the last run's target; the library's saved list; the restore's
     /// queue (first the hidden rows it names, through `phone`, then the file); the caches; the links and the share site;
-    /// then the index journal and the state. No key is read. Call with no restore running.
+    /// then the index journal and the state; then the removal writer's queue and records **of this place** (left behind,
+    /// the same place set up again with the same key would apply the old requests and look at the old put backs again).
+    /// Another place's are not touched; with no destination known, every place's go. No key is read. Call with no
+    /// restore running, and with no removal run going.
     pub fn forget_local(&self, phone: Arc<dyn PhoneSide>) {
         // First the last run's target: kept, its `listed` would store the journal it read in the bucket that is being
         // left, and write the journal and the state again.
@@ -346,6 +381,20 @@ impl Repository {
         let _ = keep.delete(files::JOURNAL.to_owned());
         let _ = keep.delete(files::STATE.to_owned());
         let _ = keep.delete(format!("{}.tmp", files::STATE));
+        self.forget_removal_files();
+    }
+
+    /// The requests that wait and the purge's records of the place in use go; with no place in use, those of every place.
+    fn forget_removal_files(&self) {
+        let keep = &*self.host.keep;
+        let names: Vec<String> = match self.destination() {
+            Some(to) => [files::removal_queue(&to.target_id()), files::removal_records(&to.target_id())].into_iter().flat_map(|n| [format!("{n}.tmp"), n]).collect(),
+            None => keep.list("cloud-remov".to_owned()).map(|all| all.into_iter().map(|e| e.name).filter(|n| files::is_removal_file(n)).collect()).unwrap_or_default(),
+        };
+        let stayed = names.into_iter().filter(|n| keep.delete(n.clone()).is_err()).count();
+        if stayed > 0 {
+            self.host.log.w(TAG.to_owned(), format!("forgetLocal: {stayed} removal files could not be removed"));
+        }
     }
 }
 
