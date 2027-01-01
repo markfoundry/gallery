@@ -14,7 +14,7 @@ use crate::library::rows::{LibraryHealth, LibraryRows, Marks, Where};
 use crate::library::segments::{self, Manifest, SegmentCache, MAX_SEGMENT};
 use crate::ports::{Clock, Log};
 use gcb_core::format::{plain_length, KIND_INDEX};
-use gcb_core::index::{parse_segment, Entry};
+use gcb_core::index::{parse_segment, Entry, Tombstone};
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError, RwLock};
@@ -123,6 +123,8 @@ pub struct LibraryIndex {
     in_memory_max: u64,
     log: Arc<dyn Log>,
     current: Mutex<Option<Arc<Snapshot>>>,
+    /// What the last whole read of the list says was deleted from the backup; `None` before one.
+    deleted: Mutex<Option<Arc<HashMap<String, Tombstone>>>>,
     /// Segments opened and parsed for a name since this index was made (tests).
     segments_parsed: AtomicU32,
     /// Bumped by `stop_read`: a visit that started before it ends at its next look (Kotlin's `cancelAndJoin`).
@@ -135,7 +137,7 @@ impl LibraryIndex {
     }
 
     pub fn with_memory(reader: Arc<CloudReader>, cache: Arc<SegmentCache>, marks: Marks, clock: Arc<dyn Clock>, log: Arc<dyn Log>, in_memory_max: u64) -> LibraryIndex {
-        LibraryIndex { reader, cache, marks, clock, in_memory_max, log, current: Mutex::new(None), segments_parsed: AtomicU32::new(0), stops: AtomicU64::new(0) }
+        LibraryIndex { reader, cache, marks, clock, in_memory_max, log, current: Mutex::new(None), deleted: Mutex::new(None), segments_parsed: AtomicU32::new(0), stops: AtomicU64::new(0) }
     }
 
     pub fn reader(&self) -> &Arc<CloudReader> {
@@ -260,6 +262,7 @@ impl LibraryIndex {
             self.cache.retain(&sizes);
         }
         *lock(&self.current) = Some(Snapshot::new(built.rows.clone(), memory));
+        *lock(&self.deleted) = Some(Arc::new(built.deleted.clone()));
         self.log.i(
             TAG.to_owned(),
             format!("visit: {} segments, {fetched} fetched, {} unreadable, {} rows, cut {cut}", names.len(), built.stats.unreadable, built.rows.size()),
@@ -499,10 +502,17 @@ impl LibraryIndex {
         Some(out.build())
     }
 
+    /// The ids the list read last says were deleted from the backup, each with the tombstone that decides it; `None`
+    /// before a whole read. None of them is a row, a copy or a holder.
+    pub fn deleted(&self) -> Option<Arc<HashMap<String, Tombstone>>> {
+        lock(&self.deleted).clone()
+    }
+
     /// "Clear saved copies": the saved list goes (the bucket is not touched); the next visit reads it again.
     pub fn clear(&self) {
         self.cache.clear();
         lock(&self.current).take();
+        lock(&self.deleted).take();
     }
 }
 
@@ -514,6 +524,7 @@ fn health(built: &Built, key_object_missing: bool, cut: bool) -> LibraryHealth {
         bad_lines: built.stats.bad_lines,
         lost: built.lost,
         key_object_missing,
+        damaged_deletes: built.stats.damaged_tombstones,
     }
 }
 

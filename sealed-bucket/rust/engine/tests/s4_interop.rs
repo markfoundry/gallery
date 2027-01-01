@@ -3,7 +3,7 @@
 
 mod common;
 
-use common::s4::{int, kotlin_master, kotlin_repo, list, text};
+use common::s4::{format2_bad_lines, int, kotlin_master, kotlin_repo, list, text};
 use gcb_engine::library::merge::build;
 use gcb_engine::library::rows::Marks;
 use std::collections::HashSet;
@@ -32,7 +32,10 @@ fn the_kotlin_buckets_segments_merge_to_the_rows_and_stats_kotlin_found() {
     assert_eq!(int(stats, "maxSeq"), i64::from(built.stats.max_seq));
     assert_eq!(int(stats, "duplicateSeqs"), i64::from(built.stats.duplicate_seqs));
     assert_eq!(int(stats, "strays"), i64::from(built.stats.strays));
-    assert_eq!(int(stats, "badLines"), i64::from(built.stats.bad_lines));
+    // By the format 2 rules (`vectors/lines2/repo-format2.json`): the `v` 2 line with no kind is damage, where version 1 skipped it.
+    assert_eq!(int(stats, "badLines") + 1, format2_bad_lines());
+    assert_eq!(format2_bad_lines(), i64::from(built.stats.bad_lines));
+    assert_eq!((built.stats.newer, built.stats.damaged_tombstones, built.deleted.len()), (0, 0, 0));
     let rows = built.rows;
     let want = list(&expected, "entries");
     assert_eq!(want.len() as u32, rows.size());

@@ -1,13 +1,15 @@
-//! Kotlin `IndexMerge` and `IndexStats`: the bucket's index segments merged by the rules of version 1 (docs/CLOUD_BACKUP.md
-//! section 5) into `LibraryRows`, without keeping an entry per file. The segments are read one at a time in the order the
-//! bucket listed them (a tie on `at` goes to the entry listed first), each parsed by `gcb_core::index::parse_segment`:
+//! Kotlin `IndexMerge` and `IndexStats`: the bucket's index segments merged by the rules of version 1 among entries
+//! (docs/CLOUD_BACKUP.md section 5), with the ids a format 2 tombstone decides left out (spec/CLOUD_DELETE.md sections 3.3 and
+//! 3.6: a deleted id is no row, no copy and no holder), into `LibraryRows`, without keeping an entry per file. The segments
+//! are read one at a time in the order the bucket listed them (a tie on `at` goes to the entry listed first), each parsed by
+//! `gcb_core::index::parse_segment2`:
 //! - an entry of the same id replaces the one kept when it is later (`at`), a full entry always beats a rebuilt one, and the
 //!   first of equal ones stays;
 //! - the plaintext hash is the one of the latest write that has one (its segment is remembered, for `LibraryIndex::entry`);
 //! - a segment whose number another segment lists in `replaces` is not read for its entries.
 
 use crate::library::rows::{parse_id, Columns, FolderMarks, LibraryRows, Marks, Older, Row, ID, LOST, PRIVATE, THUMB, VIDEO};
-use gcb_core::index::{parse_segment, Entry};
+use gcb_core::index::{parse_segment2, Entry, Tombstone};
 use std::collections::{HashMap, HashSet};
 
 /// What reading the index found (Kotlin `IndexStats`).
@@ -25,6 +27,10 @@ pub struct IndexStats {
     pub strays: u32,
     /// Damaged lines of the segments that were read (not of the ones another segment replaces).
     pub bad_lines: u32,
+    /// Lines of a later format or of a kind this reader does not know, in the segments that were read: skipped, counted.
+    pub newer: u32,
+    /// The damaged `del` lines among `bad_lines`: deletions that could not be read.
+    pub damaged_tombstones: u32,
 }
 
 /// The merge's result: the rows, the stats and the entries (any copy) whose id the last backup check found missing.
@@ -32,6 +38,9 @@ pub struct Built {
     pub rows: LibraryRows,
     pub stats: IndexStats,
     pub lost: u32,
+    /// The ids deleted from the backup (a tombstone later than every entry of the id), each with the tombstone that decides
+    /// it. None of them is a row.
+    pub deleted: HashMap<String, Tombstone>,
 }
 
 /// The merge was stopped by its `check` (a closed reader).
@@ -51,6 +60,9 @@ pub fn build(
     let n = names.len();
     let mut seq_of = vec![0u32; n];
     let mut malformed = vec![0u32; n];
+    let mut newer = vec![0u32; n];
+    let mut damaged_tombstones = vec![0u32; n];
+    let mut tombstones_of: Vec<Vec<Tombstone>> = vec![Vec::new(); n];
     let mut replaces_of: Vec<Option<Vec<u32>>> = vec![None; n];
     let mut unreadable = 0u32;
     let mut acc = Acc::default();
@@ -58,12 +70,15 @@ pub fn build(
         if !check() {
             return Err(Stopped);
         }
-        let Some(seg) = plain(name).and_then(|p| parse_segment(&p).ok()) else {
+        let Some(seg) = plain(name).and_then(|p| parse_segment2(&p).ok()) else {
             unreadable += 1;
             continue;
         };
         seq_of[si] = seg.seq;
         malformed[si] = seg.damaged as u32;
+        newer[si] = seg.newer as u32;
+        damaged_tombstones[si] = seg.damaged_tombstones as u32;
+        tombstones_of[si] = seg.tombstones;
         replaces_of[si] = Some(seg.replaces);
         for e in seg.entries {
             acc.fold(e, si as u32);
@@ -81,18 +96,42 @@ pub fn build(
     }
     let max = seqs.iter().copied().max().unwrap_or(0);
     let kept: Vec<usize> = read.iter().copied().filter(|si| !replaced.contains(&seq_of[*si])).collect();
-    // The common case folded every segment once; a segment another one replaces must not have contributed, so merge again without it.
-    if kept.len() != read.len() {
-        acc = Acc::default();
+    // The entries of `kept` folded again, without those of the ids in `without`.
+    let again = |without: &HashMap<String, Tombstone>| -> Result<Acc, Stopped> {
+        let mut fresh = Acc::default();
         for si in &kept {
             if !check() {
                 return Err(Stopped);
             }
-            let Some(seg) = plain(&names[*si]).and_then(|p| parse_segment(&p).ok()) else { continue };
+            let Some(seg) = plain(&names[*si]).and_then(|p| parse_segment2(&p).ok()) else { continue };
             for e in seg.entries {
-                acc.fold(e, *si as u32);
+                if !without.contains_key(&e.id) {
+                    fresh.fold(e, *si as u32);
+                }
             }
         }
+        Ok(fresh)
+    };
+    // The common case folded every segment once; a segment another one replaces must not have contributed, so merge again without it.
+    if kept.len() != read.len() {
+        acc = again(&HashMap::new())?;
+    }
+    // The tombstones of the segments that are read (one in a replaced segment is not): the greatest `at` of each id, then the
+    // later purge, decides against G, the greatest `at` of every entry of the id, rebuilt ones included. Only a tombstone
+    // strictly later deletes; a tie goes to the entry.
+    let mut deleted: HashMap<String, Tombstone> = HashMap::new();
+    for t in kept.iter().flat_map(|si| &tombstones_of[*si]) {
+        match deleted.get_mut(&t.id) {
+            Some(w) if (t.at_ms, t.purge_after_ms) > (w.at_ms, w.purge_after_ms) => *w = t.clone(),
+            Some(_) => {}
+            None => {
+                deleted.insert(t.id.clone(), t.clone());
+            }
+        }
+    }
+    deleted.retain(|id, t| acc.latest(id).is_none_or(|g| t.at_ms > g));
+    if !deleted.is_empty() {
+        acc = again(&deleted)?;
     }
     let mut numbers: HashSet<u32> = seqs.iter().copied().collect();
     let distinct = numbers.len();
@@ -106,8 +145,10 @@ pub fn build(
         duplicate_seqs: (seqs.len() - distinct) as u32,
         strays,
         bad_lines: kept.iter().map(|si| malformed[*si]).sum(),
+        newer: kept.iter().map(|si| newer[*si]).sum(),
+        damaged_tombstones: kept.iter().map(|si| damaged_tombstones[*si]).sum(),
     };
-    Ok(acc.finish(names, stats, lost_ids, marks))
+    Ok(acc.finish(names, stats, lost_ids, marks, deleted))
 }
 
 #[cfg(test)]
@@ -132,6 +173,8 @@ struct Slot {
     seg: u32,
     hash_seg: i32,
     hash_at: i64,
+    /// The greatest `at` of every entry folded for the id, whichever of them is the one shown.
+    latest_at: i64,
 }
 
 #[derive(Default)]
@@ -153,6 +196,12 @@ impl Acc {
         i
     }
 
+    /// The greatest `at` of the entries folded for `id`, or `None` when none names it (or it is no id).
+    fn latest(&self, id: &str) -> Option<i64> {
+        let slot = self.by_id.get(&parse_id(id)?)?;
+        Some(self.slots[*slot as usize].latest_at)
+    }
+
     fn fold(&mut self, e: Entry, si: u32) {
         // gcb_core's parser takes only an id of 64 lower-case hex.
         let Some(id) = parse_id(&e.id) else { return };
@@ -165,14 +214,16 @@ impl Acc {
             return;
         };
         let f = found as usize;
+        self.slots[f].latest_at = self.slots[f].latest_at.max(e.at_ms);
         let best_rebuilt = self.slots[f].flags & REBUILT != 0;
         // A full entry always beats a rebuilt one; between the same kind the later `at` wins and the first listed of equal ones stays.
         let better = if best_rebuilt != e.rebuilt { best_rebuilt } else { e.at_ms > self.slots[f].at };
         let has_hash = e.sha256.is_some();
         let at = e.at_ms;
         if better {
-            let (hash_seg, hash_at) = (self.slots[f].hash_seg, self.slots[f].hash_at);
+            let (hash_seg, hash_at, latest_at) = (self.slots[f].hash_seg, self.slots[f].hash_at, self.slots[f].latest_at);
             self.slots[f] = self.slot_of(id, e, si, hash_seg, hash_at);
+            self.slots[f].latest_at = latest_at;
         }
         let s = &mut self.slots[f];
         if has_hash && (s.hash_seg < 0 || at > s.hash_at) {
@@ -189,6 +240,7 @@ impl Acc {
             size: e.size,
             modified: e.modified_ms,
             at: e.at_ms,
+            latest_at: e.at_ms,
             width: u32::try_from(e.width).unwrap_or(0),
             height: u32::try_from(e.height).unwrap_or(0),
             mime: self.intern(e.mime),
@@ -223,7 +275,7 @@ impl Acc {
         y.taken.cmp(&x.taken).then_with(|| x.id.cmp(&y.id))
     }
 
-    fn finish(self, names: &[String], stats: IndexStats, lost_ids: &HashSet<String>, marks: Marks) -> Built {
+    fn finish(self, names: &[String], stats: IndexStats, lost_ids: &HashSet<String>, marks: Marks, deleted: HashMap<String, Tombstone>) -> Built {
         let n = self.slots.len();
         // One copy of each file (the same folder and name) is a row, the others are its older copies.
         let group = |s: usize| (self.slots[s].folder, self.slots[s].name);
@@ -314,6 +366,6 @@ impl Acc {
             older,
             marks: FolderMarks::new(folders, marks),
         };
-        Built { rows: LibraryRows::new(cols, flags), stats, lost }
+        Built { rows: LibraryRows::new(cols, flags), stats, lost, deleted }
     }
 }

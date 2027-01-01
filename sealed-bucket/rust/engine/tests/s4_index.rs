@@ -595,7 +595,7 @@ fn a_bucket_that_is_another_backup_or_a_newer_format_gives_no_list_and_asks_for_
     assert!(matches!(v, Visit::Refused(CloudWhy::WrongCode)), "{v:?}");
     assert_eq!(0, t.rig.bucket.requests().iter().filter(|s| s.key.starts_with("x/") || s.key.is_empty()).count(), "nothing under x/ was asked for");
     t.rig.write_repo();
-    t.rig.put("repo.json", br#"{"gcb":2}"#);
+    t.rig.put("repo.json", br#"{"gcb":3}"#);
     assert!(matches!(visit(&t.index_of(t.rig.reader(), Marks::None)), Visit::Refused(CloudWhy::NewerFormat)));
 }
 
@@ -840,7 +840,7 @@ fn the_kotlin_bucket_is_read_through_a_whole_visit() {
     let (rows, health, _, stats) = done(visit(&idx));
     let st = expected.get("stats").unwrap();
     assert_eq!(common_int(st, "gaps"), i64::from(stats.gaps));
-    assert_eq!(common_int(st, "badLines"), i64::from(health.bad_lines));
+    assert_eq!(common::s4::format2_bad_lines(), i64::from(health.bad_lines), "read by the format 2 rules");
     let want = match expected.get("entries") {
         Some(gcb_core::json::Value::Arr(a)) => a.clone(),
         _ => panic!(),

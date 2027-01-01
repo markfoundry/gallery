@@ -28,6 +28,9 @@ pub struct LibraryHealth {
     pub lost: u32,
     /// The bucket's key object is missing: the list was read with this phone's key.
     pub key_object_missing: bool,
+    /// Deletions in the list that could not be read (they are among `bad_lines`): an item deleted from the backup may
+    /// still be shown.
+    pub damaged_deletes: u32,
 }
 
 impl LibraryHealth {
