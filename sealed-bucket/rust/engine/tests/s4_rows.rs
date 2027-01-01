@@ -106,6 +106,19 @@ fn a_second_run_fetches_only_the_segments_that_are_new_and_each_read_closes_its_
 }
 
 #[test]
+fn a_rebuilt_entry_that_carries_a_hash_is_never_a_holder_a_file_is_skipped_against() {
+    let t = T::new();
+    // An entry made again from an object's block, whose line carries a hash all the same: nothing read those bytes.
+    let mut again = e(2, 5, Some("two"));
+    again.rebuilt = true;
+    t.rig.put_segment(&name(1), &plain(1, &[e(1, 5, Some("one")), again], &[], &[]));
+    let map = t.contents().read().unwrap();
+    assert_eq!(1, map.len());
+    assert!(map.holders(&sha("two")).is_empty(), "no file is skipped against it");
+    assert_eq!(vec![(id(1), entry(1).size)], map.holders(&sha("one")));
+}
+
+#[test]
 fn a_closed_session_or_a_bucket_that_refuses_gives_no_map() {
     let t = T::new();
     t.rig.put_segment(&name(1), &plain(1, &[entry(1)], &[], &[]));
@@ -136,18 +149,40 @@ fn a_list_read_whole_names_what_it_holds_and_says_missing_for_the_rest() {
     let list = LibraryRestoreList::new(t.index(), false);
     assert_eq!("IMG_4.jpg", list.entry(&id(4)).unwrap().unwrap().name);
     assert_eq!(Ok(None), list.entry(&id(99)), "not in a whole list: missing");
-    assert_eq!(1, t.rig.lists(), "the bucket's list is read once a run");
+    assert_eq!(1, t.rig.lists_of("x/"), "the bucket's list is read once a run");
+    assert_eq!(1, t.rig.lists_of("o/"), "and its objects are listed once, to compare");
     assert_eq!(0, t.rig.writes());
 }
 
 #[test]
-fn a_list_with_a_part_that_does_not_open_never_says_missing() {
+fn a_file_of_a_part_that_does_not_open_is_named_from_its_own_record_and_never_said_missing() {
+    let t = T::new();
+    fill(&t);
+    // Part 2 (files 4 to 6) does not open; their objects are in the bucket.
+    t.rig.put(&format!("x/{}", name(2)), &[7; 64]);
+    for n in 4..=6 {
+        t.rig.put_object(&entry(n));
+    }
+    let list = LibraryRestoreList::new(t.index(), false);
+    assert_eq!("IMG_1.jpg", list.entry(&id(1)).unwrap().unwrap().name);
+    assert_eq!("IMG_4.jpg", list.entry(&id(4)).unwrap().unwrap().name, "from the object's own block");
+    assert_eq!(Ok(None), list.entry(&id(99)), "every object was compared and none has this id: it is missing, whatever the damaged part named");
+}
+
+#[test]
+fn while_the_buckets_objects_cannot_be_compared_nothing_is_said_missing() {
     let t = T::new();
     fill(&t);
     t.rig.put(&format!("x/{}", name(2)), &[7; 64]);
+    for n in 4..=6 {
+        t.rig.put_object(&entry(n));
+    }
+    // The listing of o/ does not come: what the damaged part named cannot be told from what is gone.
+    t.rig.bucket.inject(100, Fault::status(503, "SlowDown"), |s| s.method == Method::Get && s.key.is_empty() && s.param("prefix").is_some_and(|p| p.starts_with('o')));
     let list = LibraryRestoreList::new(t.index(), false);
     assert_eq!("IMG_1.jpg", list.entry(&id(1)).unwrap().unwrap().name);
     not_decided(&list, &id(4));
+    not_decided(&list, &id(99));
 }
 
 #[test]
@@ -273,11 +308,21 @@ fn a_selections_look_ups_open_each_segment_once() {
 }
 
 #[test]
-fn a_list_is_complete_only_without_unreadable_parts_gaps_or_bad_lines() {
-    assert!(LibraryHealth { lost: 3, key_object_missing: true, ..LibraryHealth::default() }.complete());
-    assert!(!LibraryHealth { unreadable: 1, ..LibraryHealth::default() }.complete());
-    assert!(!LibraryHealth { gaps: 1, ..LibraryHealth::default() }.complete());
-    assert!(!LibraryHealth { bad_lines: 1, ..LibraryHealth::default() }.complete());
+fn a_list_is_complete_only_once_every_object_was_compared_and_none_is_left_out() {
+    use gcb_engine::library::rows::ObjectsCheck;
+    let checked = LibraryHealth { objects: ObjectsCheck::Checked, ..LibraryHealth::default() };
+    assert!(checked.complete());
+    // A damaged part of the list does not take it away once every object is named.
+    assert!(LibraryHealth { unreadable: 1, gaps: 1, bad_lines: 1, lost: 3, key_object_missing: true, ..checked }.complete());
+    assert!(LibraryHealth { unreadable: 1, ..checked }.damaged() && LibraryHealth { gaps: 1, ..checked }.damaged() && LibraryHealth { bad_lines: 1, ..checked }.damaged());
+    assert!(!checked.damaged() && !LibraryHealth { lost: 3, key_object_missing: true, damaged_deletes: 1, ..checked }.damaged());
+    // A look that was not made, is going on, or was not finished, or that left files out, always does.
+    for objects in [ObjectsCheck::NotChecked, ObjectsCheck::Checking, ObjectsCheck::Partial] {
+        assert!(!LibraryHealth { objects, ..LibraryHealth::default() }.complete(), "{objects:?}");
+    }
+    assert!(!LibraryHealth { hidden: 1, ..checked }.complete());
+    assert!(LibraryHealth { unlisted: 4, ..checked }.complete());
+    assert_eq!(ObjectsCheck::NotChecked, LibraryHealth::default().objects);
     assert_eq!((0, 0, 0), (LibraryRows::empty().size(), LibraryRows::empty().entry_count(), LibraryRows::empty().entry_bytes()));
 }
 

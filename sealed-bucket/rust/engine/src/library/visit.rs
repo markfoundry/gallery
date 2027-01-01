@@ -18,7 +18,7 @@ use crate::library::index::{LibraryIndex, Visit};
 use crate::library::chunks::{ChunkError, ChunkSource};
 use crate::library::originals::{CloudOriginals, OpenResult, VideoHandle, SCHEME};
 use crate::library::reader::CloudReader;
-use crate::library::rows::{LibraryRows, LibraryState, Marks, PhonePlace};
+use crate::library::rows::{LibraryHealth, LibraryRows, LibraryState, Marks, ObjectsCheck, PhonePlace};
 use crate::library::segments::SegmentCache;
 use crate::library::thumbs::{ThumbResult, ThumbStore};
 use crate::ports::{Clock, Ledger, LinkSource, Log, PhoneSide};
@@ -437,10 +437,19 @@ impl LibraryVisit {
         if allow_metered {
             self.metered_allowed.store(true, Ordering::SeqCst);
         }
+        // Asked before the state's lock is taken: `settle` and a new read hold this one alone.
+        let reading_now = lock(&self.reading).as_ref().is_some_and(|h| !h.is_finished());
         let round = {
             let mut i = lock(&self.inner);
-            // A list checked against the bucket a moment ago in this visit is not listed again because a screen came back on.
-            if !allow_metered && matches!(i.state, Some(LibraryState::Ready { fresh: true, .. })) && self.clock.now_ms() - i.fresh_at_ms < RECHECK_MS {
+            // A list checked against the bucket a moment ago in this visit is not listed again because a screen came back on
+            // (the viewer closed, a turn). One whose look at the bucket's objects could not be finished is: its Try again
+            // must ask again. "Checking" counts only while the comparison is running: one the screen's stop cut short left
+            // that state behind, and nothing ends it but a new read.
+            let settled = match &i.state {
+                Some(LibraryState::Ready { fresh: true, health, .. }) => health.complete() || (health.objects == ObjectsCheck::Checking && reading_now),
+                _ => false,
+            };
+            if !allow_metered && settled && self.clock.now_ms() - i.fresh_at_ms < RECHECK_MS {
                 return;
             }
             i.generation += 1;
@@ -530,6 +539,8 @@ impl LibraryVisit {
             g.2 = Some(marked_or_pending(&rows, &matched));
             self.emit(round, reading(&g));
         };
+        // The look at the bucket's own objects is a part of this read: a stop of the read ends it too.
+        let mark = s.index.stop_mark();
         let v = s.index.visit(allow, &progress, if first { Some(&partial) } else { None });
         let saved = match &v {
             Visit::Offline(s) | Visit::Unreachable(s) | Visit::NeedsMetered { saved: s, .. } => s.clone(),
@@ -540,20 +551,12 @@ impl LibraryVisit {
         }
         let saved_rows = saved.as_ref().map(|x| marked(&x.rows, &matched.wait()));
         let saved_ms = saved.as_ref().map_or(0, |x| x.saved_at_ms);
+        let was_done = matches!(v, Visit::Done { .. });
         let end = match v {
             Visit::Done { rows, health, saved_at_ms, .. } => {
-                // An item deleted from the backup keeps its saved thumbnail and copy while it is held; once its purge time
-                // has come they go from this phone too (spec/CLOUD_DELETE.md section 9), at every read of the list.
-                let now = self.clock.now_ms();
-                let due: Vec<String> = s.index.deleted().map(|d| d.values().filter(|t| t.purge_after_ms <= now).map(|t| t.id.clone()).collect()).unwrap_or_default();
-                for id in &due {
-                    s.thumbs.forget(id);
-                    s.originals.forget(id);
-                }
-                if !due.is_empty() {
-                    self.log.i(TAG.to_owned(), format!("visit: saved copies dropped for due ids={}", due.len()));
-                }
                 lock(&self.inner).fresh_at_ms = self.clock.now_ms();
+                // The list is shown at once; the look at the bucket's own objects goes on behind it ("Checking your library").
+                let health = LibraryHealth { objects: ObjectsCheck::Checking, ..health };
                 Some(LibraryState::Ready { rows: marked(&rows, &matched.wait()), health, saved_at_ms, fresh: true })
             }
             Visit::Offline(_) => Some(LibraryState::Offline { rows: saved_rows, saved_at_ms: saved_ms }),
@@ -568,6 +571,26 @@ impl LibraryVisit {
         let count = end.as_ref().and_then(|e| e.rows().map(LibraryRows::size)).unwrap_or(0);
         if let Some(e) = end {
             self.emit(round, e);
+        }
+        if was_done {
+            // An item deleted from the backup keeps its saved thumbnail and copy while it is held; once its purge time has
+            // come they go from this phone too (spec/CLOUD_DELETE.md section 9), at every read of the list. As in Kotlin
+            // this runs after any read that ended, whole or not: what goes is a saved copy, never the bucket's, and an
+            // item a part not read now puts back is fetched again when it is opened.
+            let now = self.clock.now_ms();
+            let due: Vec<String> = s.index.deleted().map(|d| d.values().filter(|t| t.purge_after_ms <= now).map(|t| t.id.clone()).collect()).unwrap_or_default();
+            for id in &due {
+                s.thumbs.forget(id);
+                s.originals.forget(id);
+            }
+            if !due.is_empty() {
+                self.log.i(TAG.to_owned(), format!("visit: saved copies dropped for due ids={}", due.len()));
+            }
+            // Files the list does not name yet are added from their own records; a look that could not be finished says
+            // so, and the list is not called complete.
+            if let Some(checked) = s.index.check_objects_since(mark, allow, &|_, _| {}) {
+                self.emit(round, LibraryState::Ready { rows: marked(&checked.rows, &matched.wait()), health: checked.health, saved_at_ms: checked.saved_at_ms, fresh: true });
+            }
         }
         self.log.i(TAG.to_owned(), format!("visit: rows {count}"));
     }
@@ -609,6 +632,15 @@ impl LibraryVisit {
             Some(m) => m.place(&entry),
             None => PhonePlace::NotChecked,
         }
+    }
+
+    /// What the list says was deleted from the backup, each id with the line that decides it (Kotlin `deleted`): for the
+    /// screen that lists them. `None` when no list was read whole in this visit (a part that was not read may hold a later
+    /// line), so a screen never offers a put back from a guess. Reads nothing from the bucket.
+    pub fn deleted(&self) -> Option<Arc<HashMap<String, gcb_core::index::Tombstone>>> {
+        let s = self.session()?;
+        self.prime(&s);
+        if s.index.read_whole() == Some(true) { s.index.deleted() } else { None }
     }
 
     /// A session that read no list yet reads the saved one first, so names can be had.
