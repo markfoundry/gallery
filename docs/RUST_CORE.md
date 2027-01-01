@@ -289,8 +289,8 @@ As landed (feat/rust-s5):
     the host's `Rng` (`RestoreQueueFile::stepping`; the job gives it): without one every save is whole, in version 1.
   - Kotlin knows its files are as it left them by their length and time. The `Store` port has neither, so before a step the
     file's first 32 bytes (its generation) and the log's last byte are read back instead.
-  - `restore::queue::RestoreWhy` has Kotlin's four values; `error::RestoreWhy` still has three, for the ffi (RUST_WIRING.md
-    section 11, row 13's port ask).
+  - `error::RestoreWhy` has Kotlin's four values in its order (`DeletedFromBackup` the third) and the ffi mirrors all four;
+    `restore::queue::RestoreWhy` is a re-export of it (RUST_WIRING.md section 11, row 13).
 - The backup flag:
   - `restore::engine::process_running()` is S3's `BackupRunning`, one per process.
   - A backup run must enter it for its length.
@@ -367,7 +367,7 @@ traits need: the `ffi` crate declares a mirror trait per port with `#[uniffi::ex
 | `Clock` | (System.currentTimeMillis, Thread.sleep) | `now_ms`, `sleep_ms(ms, Arc<Cancel>)`. Waiting is a port so a back-off costs a test nothing. |
 | `Rng` | SecureRandom | `bytes(len) -> Vec<u8>`. The engine's only source of randomness; tests use `SeqRng`. |
 | `Log` | CoreLog | `d`, `i`, `w` with a tag and a message: ids, counts and kinds, never a key, a path or a name. |
-| `Store` | `Host.keep`, `Host.cache` + RepoFiles | `read`, `read_range`, `replace` (atomic), `append` (the journal), `delete`, `list(prefix) -> [name, size, modified]`, `touch`, `free_bytes`, `locate`. Two instances: keep and cache. |
+| `Store` | `Host.keep`, `Host.cache` + RepoFiles | `read`, `read_range`, `replace` (atomic), `append` (the journal, the restore queue's log; durable once it answers, as `replace` is), `delete`, `list(prefix) -> [name, size, modified]`, `touch`, `free_bytes`, `locate`. Two instances: keep and cache. |
 | `SecretWrap` | SecretWrap | `seal(plain, ad)`, `open(sealed, ad)`. |
 | `SourceReader` | SourceReader | `read(source, offset, len)`, `stat(source)`. By range: a stream cannot cross UniFFI. |
 | `ThumbnailMaker` | ThumbnailMaker | `thumbnail(source) -> Option<jpeg>`. |
@@ -396,7 +396,7 @@ byte past what it takes; the `Transport` stops reading there, and the gateway re
 `CloudWhy` (13 variants, Kotlin `CloudWhy`), `CloudError` (what a bucket call ends in: `Unavailable(CloudWhy)`, `Transient`,
 `Missing`, `BadAnswer`, `Stopped`, `Format(gcb_core::Error)`), `BackupEnd` (with `Cloud(CloudWhy)` and `Refused { needed, free }`),
 `OpenWhy`, `RestoreWhy`, `RestoreRefusal`, `RestoreStatus`, `RestoreNetwork`, plus `ports::NetError` and `ports::PortError`.
-A stream that needs another variant adds it in its own commit with a line here. S3 added `BackupEnd::NoLibraryAccess` (Kotlin has it; a saved ending of it must read back).
+A stream that needs another variant adds it in its own commit with a line here. S3 added `BackupEnd::NoLibraryAccess` (Kotlin has it; a saved ending of it must read back). Stage 3 added `RestoreWhy::DeletedFromBackup` (Kotlin `DELETED_FROM_BACKUP`, in Kotlin's place) and, in `backup::target`, `Fail::Ledger`: a ledger write refused for another reason than room, which is no ending of a run (Kotlin lets the ledger's throw leave `run`): the run puts its target down and panics with a fixed text, and only `PortError::Full` is `PhoneFull`.
 
 - S1 added `CloudError::Refused { status, code }` (a 4xx or 501 that ends neither the run nor the page: `refused()`, the 416 of
   a ranged read, `NoSuchUpload`) and `CloudError::TooLarge` (an answer past the call's limit, Kotlin code `TooLarge`).
