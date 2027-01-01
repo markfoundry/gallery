@@ -354,7 +354,7 @@ class S3ClientTest {
         rig.server.listEmptyForever = true
         rig.server.requests.clear()
         noWholeList()
-        assertEquals(S3Client.MAX_LIST_PAGES, rig.server.requests.size)
+        assertEquals(CoreKit.MAX_WHOLE_LIST_PAGES, rig.server.requests.size)
     }
 
     @Test

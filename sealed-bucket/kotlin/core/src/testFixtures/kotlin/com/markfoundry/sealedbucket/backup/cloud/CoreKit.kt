@@ -80,6 +80,9 @@ object CoreKit {
     const val MAX_OBJECT_PAGES = LibraryIndex.MAX_OBJECT_PAGES
     const val MAX_UNLISTED = LibraryIndex.MAX_UNLISTED
 
+    /** [S3Client.MAX_LIST_PAGES]: the pages a whole listing is read for before it is given up. */
+    const val MAX_WHOLE_LIST_PAGES = S3Client.MAX_LIST_PAGES
+
     /** [LibraryIndex.segmentsParsed]: the segments [index] has parsed so far (a look-up opens each one once). */
     fun segmentsParsed(index: LibraryIndex): Int = index.segmentsParsed
 

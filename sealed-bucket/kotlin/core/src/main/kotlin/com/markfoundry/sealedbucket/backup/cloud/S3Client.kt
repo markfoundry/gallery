@@ -675,7 +675,7 @@ class S3Client(
         private const val MAX_VERSION_PAGES = 100_000
 
         /** The pages one whole listing is read for: ten million names at 1,000 a page, past anything a bucket of ours holds. */
-        const val MAX_LIST_PAGES = 10_000
+        internal const val MAX_LIST_PAGES = 10_000
         private const val MAX_OBJECT = 64 * 1024 * 1024
 
         /** Disputed writes remembered at once: more than the uploads that run at once. */
