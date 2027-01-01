@@ -25,7 +25,9 @@ After a visit has read the list (`LibraryIndex.visit`: unchanged, the same reque
 
 1. **`o/` is listed**, a page of 1,000 names a request (20 requests for 20,000 files). The listing is bounded as the listing of `x/` is: a
    page's entries past the 1,000 asked for are not read, a token given twice or over 1,024 characters ends it, and so do 1,000 pages. A
-   listing that was not read to its end is **partial**.
+   listing that was not read to its end is **partial**. **An unfinished page is not a whole list**: a page that says more names follow and
+   gives no token for them ends the listing before its end, here, in the listing of `x/` (the list is then not whole) and in every listing
+   the backup decides from (`S3Client.listAll` throws: the check is not made that run, and what was said lost or damaged before stays).
 2. A name that is not an id (a stray) and an object shorter than 2,088 bytes are passed over, as the backup's check passes them over.
 3. **Each object no entry names gets its entry from its own record**: the first 2,088 bytes (the header and the sealed metadata block), one
    ranged read, four at a time. The answer must be a `206` whose `Content-Range` says bytes 0 to 2,087 of the length the listing gave. The block
@@ -60,7 +62,7 @@ After a visit has read the list (`LibraryIndex.visit`: unchanged, the same reque
 |---|---|
 | `objects` | `NOT_CHECKED` (a saved list, or before the look), `CHECKING`, `CHECKED` (the listing was read to its end and every record asked for came), `PARTIAL` (the network, mobile data not allowed, a listing or a read that failed part way) |
 | `unlisted` | Files shown from their own records |
-| `hidden` | Files the bucket holds that are not shown: their record could not be read, or there were more than one look reads |
+| `hidden` | Files the bucket holds that are not shown: their record could not be read, or there were more than one look reads; also the objects of ids the list says were deleted while a part of the list could not be read (that part may hold the entry that put the file back) |
 | `damaged` | A part of the list cannot be read (the old meaning of "not complete") |
 | `complete` | `objects == CHECKED` and `hidden == 0` |
 
@@ -91,7 +93,8 @@ be finished, an id the list does not name pauses the run; nothing is decided.
 replace them. It now counts them **only while an object no entry names is left** after the check. Once every object in `o/` has an entry (the
 list's own, or one made from its block by this check or an earlier one), nothing is missing from the list and the run says no damage. An
 object that cannot be given an entry (it does not open) keeps the damage said while a part of the list is unreadable, since it may be the
-file that part named. No segment with a non-empty `replaces` is written: that would be the first one any version 1 writer wrote, and it is
+file that part named. So does an object of an id the list says was deleted: a tombstone alone names it, and the part that cannot be read
+may hold the entry that put the file back; once the object is erased the damage is no longer said. No segment with a non-empty `replaces` is written: that would be the first one any version 1 writer wrote, and it is
 left for a format review.
 
 ## 4. Entries with no hash, and "skip duplicates" (drill 3, decision)
