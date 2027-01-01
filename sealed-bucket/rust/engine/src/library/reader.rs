@@ -34,6 +34,12 @@ pub trait ObjectReads: Send + Sync {
     fn get_limited(&self, key: &str, limit: u64) -> Result<Option<Vec<u8>>, CloudError>;
     /// One ranged read; a missing object is `Err(Missing)` here.
     fn get_ranged(&self, key: &str, from: u64, to_inclusive: u64) -> Result<RangedAnswer, CloudError>;
+    /// `get_ranged` that answers `Ok(None)` **only** for the bucket's own word that the key is not there (`NoSuchKey`): an
+    /// object that went since it was listed. Reads that cannot tell that from another 404 answer every one as the failed
+    /// read it may be (this default): nothing is then decided about the object.
+    fn get_ranged_if_there(&self, key: &str, from: u64, to_inclusive: u64) -> Result<Option<RangedAnswer>, CloudError> {
+        self.get_ranged(key, from, to_inclusive).map(Some)
+    }
 }
 
 /// Over S1's client (its tries, its error map, its 206 rules).
@@ -53,6 +59,10 @@ impl ObjectReads for S3Client {
 
     fn get_ranged(&self, key: &str, from: u64, to_inclusive: u64) -> Result<RangedAnswer, CloudError> {
         S3Client::get_ranged(self, key, from, to_inclusive)
+    }
+
+    fn get_ranged_if_there(&self, key: &str, from: u64, to_inclusive: u64) -> Result<Option<RangedAnswer>, CloudError> {
+        S3Client::get_ranged_if_there(self, key, from, to_inclusive)
     }
 }
 

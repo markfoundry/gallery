@@ -4,7 +4,9 @@
 //! name **with the same size** (`retain`). `cloud-library/list.json` remembers the last listing in the bucket's own order and
 //! when it was complete; it and `cloud-library/stamp` hold the destination's stamp: another stamp drops everything at first
 //! use, so one key's copies are never read with another's. The names and the JSON are Kotlin's, so a phone that updates keeps
-//! its cache. `Store::replace` is atomic, so there is no written-beside file to sweep.
+//! its cache. `cloud-library/h/<id>` holds the first 2,088 bytes (the header and the sealed metadata block) of each object
+//! that no segment names yet (`head`), as the bucket sent them, so a later visit shows those files without asking again.
+//! `Store::replace` is atomic, so there is no written-beside file to sweep.
 
 use crate::ports::{Log, Store};
 use gcb_core::json::{self, Value};
@@ -15,6 +17,12 @@ use std::sync::{Arc, Mutex, PoisonError};
 /// The folder of `Host.keep` that holds the saved list.
 pub const ROOT: &str = "cloud-library";
 const DIR: &str = "cloud-library/x/";
+const HEADS: &str = "cloud-library/h/";
+/// A head is the 24-byte header and the 2,064-byte sealed block; a file over this is not one.
+const MAX_HEAD: usize = 4096;
+/// Heads kept at most (about 42 MB, only while that many objects are in no part of the list): as many as the names one look
+/// keeps, so every look goes on from the last.
+pub const MAX_HEADS: usize = 20_000;
 const MANIFEST: &str = "cloud-library/list.json";
 const STAMP: &str = "cloud-library/stamp";
 const TAG: &str = "SegmentCache";
@@ -38,11 +46,19 @@ pub struct Manifest {
     pub cut: bool,
     /// Names whose body came bigger than a segment can be although the listing gave that size.
     pub too_big: BTreeMap<String, u64>,
+    /// When the last look at the bucket's own objects found files that no segment names (0: none were found, or no look was
+    /// made). A backup run reads it: its check of the list against the bucket, which writes their entries, is due at once
+    /// when this is later than its last one.
+    pub unlisted_at_ms: i64,
 }
 
 /// A segment's name is 32 lower-case hex characters, and nothing else is ever used as a name here.
 pub fn valid(name: &str) -> bool {
     name.len() == 32 && name.bytes().all(|c| matches!(c, b'0'..=b'9' | b'a'..=b'f'))
+}
+
+fn valid_id(id: &str) -> bool {
+    id.len() == 64 && id.bytes().all(|c| matches!(c, b'0'..=b'9' | b'a'..=b'f'))
 }
 
 pub struct SegmentCache {
@@ -51,11 +67,13 @@ pub struct SegmentCache {
     log: Arc<dyn Log>,
     prepared: AtomicBool,
     preparing: Mutex<()>,
+    /// How many heads are kept; `None` when not counted yet (or changed by something other than a save).
+    head_count: Mutex<Option<usize>>,
 }
 
 impl SegmentCache {
     pub fn new(keep: Arc<dyn Store>, stamp: &str, log: Arc<dyn Log>) -> SegmentCache {
-        SegmentCache { keep, stamp: stamp.to_owned(), log, prepared: AtomicBool::new(false), preparing: Mutex::new(()) }
+        SegmentCache { keep, stamp: stamp.to_owned(), log, prepared: AtomicBool::new(false), preparing: Mutex::new(()), head_count: Mutex::new(None) }
     }
 
     /// The first use drops what another stamp (or a damaged stamp with a damaged list) left.
@@ -169,6 +187,61 @@ impl SegmentCache {
         let _ = self.keep.delete(format!("{DIR}{name}"));
     }
 
+    // ------------------------------------------------------------------------------------------ heads of unlisted objects
+
+    /// The head saved for the object `id` (64 lower-case hex), exactly as the bucket sent it, or `None` when none is.
+    pub fn head(&self, id: &str) -> Option<Vec<u8>> {
+        if !valid_id(id) {
+            return None;
+        }
+        self.prepare();
+        self.keep.read(format!("{HEADS}{id}")).ok().flatten().filter(|b| b.len() <= MAX_HEAD)
+    }
+
+    /// Saves `bytes` as the head of `id`. False when it was not kept (the phone is low on room, `MAX_HEADS` are kept
+    /// already, or the write failed): it is then read again next time.
+    pub fn save_head(&self, id: &str, bytes: &[u8]) -> bool {
+        if !valid_id(id) || bytes.len() > MAX_HEAD {
+            return false;
+        }
+        self.prepare();
+        if self.keep.free_bytes() < MIN_FREE_BYTES {
+            return false;
+        }
+        // Counted once, then kept: a look saves up to 2,000, and a folder of thousands is not listed for each.
+        let mut count = self.head_count.lock().unwrap_or_else(PoisonError::into_inner);
+        let have = match *count {
+            Some(n) => n,
+            None => self.keep.list(HEADS.to_owned()).unwrap_or_default().len(),
+        };
+        *count = Some(have);
+        if have >= MAX_HEADS || self.keep.replace(format!("{HEADS}{id}"), bytes.to_vec()).is_err() {
+            return false;
+        }
+        *count = Some(have + 1);
+        true
+    }
+
+    /// Keeps only the heads of `ids` (the objects a whole listing still finds unnamed); a head of an object the list names
+    /// now, or that is gone, is removed.
+    pub fn retain_heads(&self, ids: &HashSet<String>) {
+        self.prepare();
+        *self.head_count.lock().unwrap_or_else(PoisonError::into_inner) = None;
+        for e in self.keep.list(HEADS.to_owned()).unwrap_or_default() {
+            if !ids.contains(e.name.strip_prefix(HEADS).unwrap_or_default()) {
+                let _ = self.keep.delete(e.name.clone());
+            }
+        }
+    }
+
+    /// Remembers when a look at the bucket's objects found files no segment names (`Manifest::unlisted_at_ms`; 0: it found
+    /// none), keeping the rest of what the last listing said.
+    pub fn note_unlisted(&self, at_ms: i64) -> bool {
+        self.prepare();
+        let Some((_, m)) = self.read_manifest() else { return false };
+        m.unlisted_at_ms == at_ms || self.write_manifest(&Manifest { unlisted_at_ms: at_ms, ..m })
+    }
+
     /// What the last listing said, or `None` when there is none for this destination on this phone.
     pub fn manifest(&self) -> Option<Manifest> {
         self.prepare();
@@ -184,6 +257,7 @@ impl SegmentCache {
     /// "Clear saved copies": every saved segment and the listing go; the next visit reads the list again.
     pub fn clear(&self) {
         let _once = self.preparing.lock().unwrap_or_else(PoisonError::into_inner);
+        *self.head_count.lock().unwrap_or_else(PoisonError::into_inner) = None;
         Self::forget(&*self.keep);
         self.prepared.store(false, Ordering::SeqCst);
     }
@@ -224,10 +298,15 @@ impl SegmentCache {
         let Some(Value::Int(strays)) = o.get("strays") else { return None };
         let Some(Value::Int(at)) = o.get("at") else { return None };
         let cut = matches!(o.get("cut"), Some(Value::Bool(true)));
-        Some((stamp.clone(), Manifest { names, strays: u32::try_from(*strays).ok()?, saved_at_ms: *at, cut, too_big }))
+        // Kotlin's `optLong`: anything but a number is 0.
+        let unlisted_at_ms = match o.get("unlisted") {
+            Some(Value::Int(n)) => *n,
+            _ => 0,
+        };
+        Some((stamp.clone(), Manifest { names, strays: u32::try_from(*strays).ok()?, saved_at_ms: *at, cut, too_big, unlisted_at_ms }))
     }
 
-    /// Kotlin's field order (Android's `JSONObject` keeps insertion order): v, stamp, at, strays, names, then cut and big.
+    /// Kotlin's field order (Android's `JSONObject` keeps insertion order): v, stamp, at, strays, names, then cut, unlisted and big.
     fn write_manifest(&self, m: &Manifest) -> bool {
         let pairs = |v: &mut String, list: &mut dyn Iterator<Item = (&String, &u64)>| {
             v.push('[');
@@ -247,6 +326,9 @@ impl SegmentCache {
         pairs(&mut o, &mut m.names.iter().map(|(n, s)| (n, s)));
         if m.cut {
             o.push_str(",\"cut\":true");
+        }
+        if m.unlisted_at_ms != 0 {
+            o.push_str(&format!(",\"unlisted\":{}", m.unlisted_at_ms));
         }
         if !m.too_big.is_empty() {
             o.push_str(",\"big\":");

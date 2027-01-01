@@ -364,9 +364,60 @@ fn a_segment_that_is_gone_shows_as_a_gap_and_one_that_does_not_open_is_counted_a
     assert_eq!(read.gaps, vec![2, 3], "2 is gone, and 3 cannot be read so its number is not seen either");
     assert_eq!((read.unreadable, read.max_seq), (1, 4));
     let r = c.run(&c.target(), &sources);
-    assert_eq!((r.lost, r.damaged, r.copied), (0, 2, 0), "no file is missing, only the list has a hole");
-    assert_eq!(c.run_with(&c.target(), &sources, &Always { stop: true }).damaged, 2, "a run that ends before it looks still says so");
+    assert_eq!((r.lost, r.copied), (0, 0), "no file is missing, only the list has a hole");
     assert_eq!(c.index_entries().len(), 4, "every file is in the list again");
+    // The holes stay in the numbers for good, and nothing is missing with them: every object the bucket holds has an
+    // entry, so no run calls the list damaged.
+    assert_eq!(c.index().read().unwrap().gaps, vec![2, 3]);
+    assert_eq!(r.damaged, 0);
+    assert_eq!(c.run_with(&c.target(), &sources, &Always { stop: true }).damaged, 0, "a run that ends before it looks says the same");
+}
+
+#[test]
+fn a_hole_in_the_list_is_damage_while_an_object_no_entry_names_is_left() {
+    let c = Cloud::new();
+    let sources: Vec<BackupSource> = (1..=3).map(|i| c.phone.add(i, 300)).collect();
+    c.run(&c.target_with(Opts { flush_every: 1, uploads: 1, ..c.opts() }), &sources);
+    let numbers: std::collections::HashMap<u32, String> = c.segments().into_iter().map(|k| (seq_of(&c, &k), k)).collect();
+    c.bucket.remove(&numbers[&2]);
+    // The object the lost segment named no longer opens (its block is damaged): it cannot be given an entry, so a file may
+    // be missing from the list.
+    let named: Vec<String> = c.index_entries().into_iter().map(|e| e.id).collect();
+    let orphans: Vec<String> = c.object_keys().into_iter().filter(|k| !named.iter().any(|id| k.ends_with(id.as_str()))).collect();
+    assert_eq!(orphans.len(), 1);
+    let mut bytes = c.object(&orphans[0]);
+    bytes[gcb_core::format::HEADER + 5] = bytes[gcb_core::format::HEADER + 5].wrapping_add(1);
+    c.bucket.put(&orphans[0], &bytes);
+    c.later(8 * DAY);
+    let r = c.run(&c.target(), &sources);
+    assert_eq!(r.damaged, 1, "the gap is said while that object has no entry");
+    assert_eq!(c.index_entries().len(), 2);
+    assert_eq!(c.state().damaged_segments(), 1, "what the next run's words say is what the check wrote down");
+}
+
+#[test]
+fn damaged_lines_are_counted_only_while_an_object_nothing_names_is_there() {
+    // Kotlin `CloudReaderChecksTest.everyDamagedLineOfASegmentThatOpens...`: three lines that are no entries.
+    let c = Cloud::new();
+    let a = c.phone.add(1, 300);
+    c.run(&c.target(), std::slice::from_ref(&a));
+    let key = c.segments().remove(0);
+    let name = key.strip_prefix("x/").unwrap();
+    let id = gcb_engine::backup::journal::segment_id_hex(name).unwrap();
+    let mut plain = gcb_core::container::open_small(&c.master, gcb_core::format::KIND_INDEX, &id, &c.object(&key)).unwrap();
+    plain.extend_from_slice("\nnot json\n{\"id\":5}\n\u{a0}".as_bytes());
+    c.bucket.put(&key, &gcb_core::container::seal(&c.master, gcb_core::format::KIND_INDEX, &id, &plain, None).unwrap());
+    // Every object has its entry: the lines are counted by the read and are no damage a file could be missing with.
+    c.later(8 * DAY);
+    assert_eq!(c.index().read().unwrap().bad_lines, 3);
+    assert_eq!(c.run(&c.target(), std::slice::from_ref(&a)).damaged, 0);
+    // An object nothing names and that does not open (it may be the file of a damaged line): while there is one, the
+    // damage is said.
+    c.bucket.put(&format!("o/{:064x}", 77), &[3u8; 5000]);
+    c.later(8 * DAY);
+    let target = c.target();
+    assert_eq!(c.run(&target, std::slice::from_ref(&a)).damaged, 3);
+    assert_eq!(c.state().damaged_segments(), 3);
 }
 
 #[test]

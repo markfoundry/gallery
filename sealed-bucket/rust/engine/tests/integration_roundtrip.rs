@@ -181,7 +181,8 @@ fn the_bucket_kotlin_wrote_is_joined_read_added_to_and_read_again() {
     let _one = ONE_AT_A_TIME.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     let (bucket, expected) = common::s4::kotlin_repo();
     let d = Device::over(&bucket);
-    let kotlin: Vec<String> = common::s4::list(&expected, "entries").iter().map(|e| common::s4::text(e, "id")).collect();
+    // The library's own rows of Kotlin's bucket: a copy with other bytes is a row (`app_rows`).
+    let kotlin: Vec<String> = common::s4::app_rows(&expected).iter().map(|(e, _)| common::s4::text(e, "id")).collect();
     // Setup: the folder holds a backup; its code opens the key object and the keys are kept.
     let a = d.attempt();
     assert!(matches!(a.probe(), Probe::Existing { .. }));
@@ -222,6 +223,37 @@ fn the_bucket_kotlin_wrote_is_joined_read_added_to_and_read_again() {
     assert_eq!(d.restored(&d.camera.content(7)), 1);
     let sha = common::s4::text(original, "sha256");
     assert!(d.new_phone.with(|p| p.items.values().any(|i| gcb_core::hash::sha256_hex(&i.bytes) == sha)), "the bytes Kotlin sealed");
+}
+
+/// The library's note reaches the run through the facade alone: the visit's look writes it into the saved list of
+/// `Host.keep`, and the target `Repository::back_up` opens reads it there (Kotlin `Repository.target`'s `unlistedAt`).
+#[test]
+fn a_segment_lost_from_the_bucket_is_written_back_by_the_next_run_once_the_library_has_seen_it() {
+    let _one = ONE_AT_A_TIME.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let d = Device::over(&MemBucket::new("s3.example.test", "photos-drill"));
+    d.set_up();
+    let sources = vec![d.camera.add(1, 3000), d.camera.add(2, 4000)];
+    assert_eq!(d.back_up(&sources).copied, 2);
+    let prefix = d.place().prefix;
+    let segments = |d: &Device| d.rig.bucket.keys().into_iter().filter(|k| k.starts_with(&format!("{prefix}x/"))).collect::<Vec<_>>();
+    for k in segments(&d) {
+        d.rig.bucket.remove(&k);
+    }
+    // Inside the week, with no note: the run makes no check and the list stays empty.
+    d.rig.clock.advance(60_000);
+    assert_eq!(d.back_up(&sources).copied, 0);
+    assert!(segments(&d).is_empty(), "no check was due");
+    // The library sees the two files from their own records, and says the list is complete with them.
+    let (visit, rows) = d.visit();
+    assert_eq!(ids(&rows).len(), 2, "shown from the objects' own records");
+    let gcb_engine::library::rows::LibraryState::Ready { health, .. } = visit.state() else { panic!("not ready") };
+    assert_eq!((health.unlisted, health.complete()), (2, true));
+    visit.end();
+    // The next run, still inside the week: its check is due now, and the entries are written back.
+    d.rig.clock.advance(60_000);
+    let r = d.back_up(&sources);
+    assert_eq!((r.copied, r.damaged), (0, 0));
+    assert_eq!(segments(&d).len(), 1, "the entries are in the list again");
 }
 
 /// A worker's control that runs the restore queue once, from inside the backup run's progress.

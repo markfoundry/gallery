@@ -31,11 +31,47 @@ pub struct LibraryHealth {
     /// Deletions in the list that could not be read (they are among `bad_lines`): an item deleted from the backup may
     /// still be shown.
     pub damaged_deletes: u32,
+    /// Whether the bucket's own objects were compared with the list in this visit.
+    pub objects: ObjectsCheck,
+    /// Files in the bucket that no part of the list names, shown here from their own records (the next backup writes
+    /// them into the list).
+    pub unlisted: u32,
+    /// Files in the bucket that no part of the list names and that are **not** shown: their records could not be read in
+    /// this visit.
+    pub hidden: u32,
+    /// Whether another look could show some of `hidden` (a read failed, or records were kept for the next). False: only
+    /// the backup's own check adds them.
+    pub more_to_read: bool,
+}
+
+/// How far a visit has set the list beside the bucket's own objects (Kotlin `ObjectsCheck`): one listing of `o/`, a page of
+/// 1,000 names a request.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ObjectsCheck {
+    /// Not looked at: a saved list, or a visit that has not come to it yet.
+    #[default]
+    NotChecked,
+    /// Being looked at now ("Checking your library"); the rows are what the list names so far.
+    Checking,
+    /// Every object was listed and compared with the list.
+    Checked,
+    /// The look could not be finished (the network, mobile data not allowed, a listing that does not end): files may be in
+    /// the bucket and not here.
+    Partial,
 }
 
 impl LibraryHealth {
+    /// A part of the list cannot be read (a segment, a number no segment carries, a line). What it named may still be
+    /// shown: `complete` says.
+    pub fn damaged(&self) -> bool {
+        self.unreadable != 0 || self.gaps != 0 || self.bad_lines != 0
+    }
+
+    /// **Everything the bucket holds is in the rows**: its objects were listed in this visit and each one is named, by the
+    /// list or by its own record. A damaged part of the list does not take this away once that is so (what it named is
+    /// shown from the objects themselves); a look that was not made, or not finished, or that left files out, always does.
     pub fn complete(&self) -> bool {
-        self.unreadable == 0 && self.gaps == 0 && self.bad_lines == 0
+        self.objects == ObjectsCheck::Checked && self.hidden == 0
     }
 }
 
@@ -149,7 +185,7 @@ pub(crate) struct Row {
     pub hash_seg: i32,
 }
 
-/// An older copy of a row's file (the same folder and name).
+/// An older copy of a row's file (the same folder, name and bytes).
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Older {
     pub owner: u32,
@@ -181,7 +217,7 @@ pub(crate) struct Columns {
 }
 
 /// The list of the bucket (Kotlin `PackedRows` behind `LibraryRows`): sorted by date taken, newest first, rows without a date
-/// last, by id inside a date. One row per file; the entries that share a folder and a name are folded under the newest. No
+/// last, by id inside a date. One row per file; copies with the same folder, name and bytes are folded under the newest. No
 /// names: the index reads them from the saved segment when asked. Cheap to clone (the columns are shared).
 #[derive(Clone)]
 pub struct LibraryRows {
@@ -349,6 +385,17 @@ impl LibraryRows {
         self.cols.older.iter().find(|o| o.id == raw).map(|o| Where { id: id.to_owned(), seg: o.seg, hash_seg: o.hash_seg })
     }
 
+    /// Whether the list names `id`, as a row or as an older copy.
+    pub(crate) fn holds(&self, raw: &[u8; ID]) -> bool {
+        self.find(raw).is_some() || self.cols.older.iter().any(|o| o.id == *raw)
+    }
+
+    /// Whether every id `other` names (its rows and their older copies) is named here too.
+    pub(crate) fn holds_all(&self, other: &LibraryRows) -> bool {
+        let mine: HashSet<&[u8; ID]> = self.cols.rows.iter().map(|r| &r.id).chain(self.cols.older.iter().map(|o| &o.id)).collect();
+        other.cols.rows.iter().map(|r| &r.id).chain(other.cols.older.iter().map(|o| &o.id)).all(|id| mine.contains(id))
+    }
+
     /// Where the entry of every id of these rows can be read: each row's, then each older copy's.
     pub(crate) fn every_where(&self) -> Vec<Where> {
         let rows = self.cols.rows.iter().map(|r| Where { id: hex(&r.id), seg: r.seg, hash_seg: r.hash_seg });
@@ -442,7 +489,9 @@ struct ReadState {
 }
 
 /// The restore's list (Kotlin `LibraryRestoreList`): the bucket's index read once per run over the run's own session, so a run
-/// names files only from the bucket's own list. `entry` is `Ok(None)` **only when a list read whole now does not name the id**.
+/// names files only from the bucket's own list. `entry` is `Ok(None)` **only when a list that is complete now does not name
+/// the id**: the list was read, the bucket's own objects were listed and compared with it (`LibraryIndex::check_objects`),
+/// and every object is named, by a segment or by its own record.
 pub struct LibraryRestoreList {
     index: LibraryIndex,
     allow_metered: bool,
@@ -480,7 +529,12 @@ impl LibraryRestoreList {
         // What is saved still names files truly (its parts are sealed with this key); only an id it does not name proves nothing.
         let saved = |s: Option<_>, why| s.map(|_| ReadState { whole: false, network: Some(why) }).ok_or(ListError::Network(why));
         match self.index.visit(self.allow_metered, &|_, _| {}, None) {
-            Visit::Done { health, .. } => Ok(ReadState { whole: health.complete(), network: None }),
+            // The bucket's own objects are listed and compared with the list: a file whose entry is in no segment is
+            // named from its own record, and only a look that ended whole lets an id be called missing.
+            Visit::Done { .. } => match self.index.check_objects(self.allow_metered, &|_, _| {}) {
+                Some(checked) => Ok(ReadState { whole: checked.health.complete(), network: None }),
+                None => Err(ListError::Closed),
+            },
             Visit::Unreachable(s) => saved(s, OpenWhy::Unreachable),
             Visit::Offline(s) => saved(s, OpenWhy::Offline),
             Visit::NeedsMetered { saved: s, .. } => saved(s, OpenWhy::NeedsMetered),

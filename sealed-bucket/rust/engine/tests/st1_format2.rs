@@ -147,7 +147,7 @@ fn the_library_has_no_row_copy_or_holder_for_a_deleted_id() {
     let mut want = vec![copy.id.clone(), t.gone_id.clone()];
     want.sort();
     assert_eq!(ids, want, "the list says which ids were deleted");
-    assert!(health.complete() && health.damaged_deletes == 0);
+    assert!(!health.damaged() && health.damaged_deletes == 0);
     // Offline, from the saved copies alone: the same rows.
     let saved = idx.saved().unwrap();
     assert_eq!((saved.rows.size(), saved.rows.index_of(&t.gone_id), saved.rows.index_of(&copy.id)), (2, -1, -1));

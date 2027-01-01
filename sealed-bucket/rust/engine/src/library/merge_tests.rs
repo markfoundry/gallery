@@ -7,6 +7,7 @@ use std::collections::{BTreeMap, HashSet};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
+#[derive(Clone)]
 struct E(Entry);
 
 /// Kotlin's `e(n, ...)`: taken 100 + n, mod 10, at 1 unless changed.
@@ -42,6 +43,10 @@ impl E {
     }
     fn sha(mut self, v: Option<String>) -> E {
         self.0.sha256 = v;
+        self
+    }
+    fn size(mut self, v: u64) -> E {
+        self.0.size = v;
         self
     }
     fn rebuilt(mut self) -> E {
@@ -108,13 +113,16 @@ fn rows_are_newest_first_with_no_date_last_and_the_id_breaks_a_tie() {
 }
 
 #[test]
-fn the_same_folder_and_name_is_one_row_with_the_newest_copy_shown_and_the_others_older() {
-    let a1 = e(1).name("A.jpg").modified(5).at(9);
-    let a2 = e(2).name("A.jpg").modified(30).at(1);
-    let a3 = e(3).name("A.jpg").modified(30).at(2);
-    let a4 = e(4).name("A.jpg").modified(30).at(2);
-    let other = e(5).name("A.jpg").folder("Pictures/");
-    let same = e(6).name("B.jpg");
+fn the_same_folder_name_and_bytes_are_one_row_with_the_newest_copy_shown_and_the_others_older() {
+    // Four writes of the same bytes as A.jpg in DCIM/ (its time changed and it was sent again); the same name in another
+    // folder, and another name in the same folder, are other files even with those bytes.
+    let bytes = Some(sha("the same bytes"));
+    let a1 = e(1).name("A.jpg").modified(5).at(9).sha(bytes.clone()).size(777);
+    let a2 = e(2).name("A.jpg").modified(30).at(1).sha(bytes.clone()).size(777);
+    let a3 = e(3).name("A.jpg").modified(30).at(2).sha(bytes.clone()).size(777);
+    let a4 = e(4).name("A.jpg").modified(30).at(2).sha(bytes.clone()).size(777);
+    let other = e(5).name("A.jpg").folder("Pictures/").sha(bytes.clone()).size(777);
+    let same = e(6).name("B.jpg").sha(bytes).size(777);
     let b = bucket(&[seg(1, &[&a1, &a2, &a3]), seg(2, &[&a4, &other, &same])]);
     let rows = b.merge().rows;
     assert_eq!(3, rows.size());
@@ -131,6 +139,59 @@ fn the_same_folder_and_name_is_one_row_with_the_newest_copy_shown_and_the_others
     let older: Vec<String> = rows.older_where(row as u32).into_iter().map(|w| w.id).collect();
     assert_eq!(vec![twin, a2.0.id.clone(), a1.0.id.clone()], older);
     assert_eq!([&a1, &a2, &a3, &a4, &other, &same].iter().map(|x| x.0.size).sum::<u64>(), rows.entry_bytes());
+}
+
+#[test]
+fn two_different_photos_with_one_folder_and_name_are_two_rows_and_never_one_behind_the_other() {
+    // IMG_0001.jpg twice in DCIM/Camera/, uploaded at different times (two phones, or a counter that started again): other
+    // bytes, so other photos.
+    let first = e(1).name("IMG_0001.jpg").taken(1_000).modified(1_000).at(5);
+    let second = e(2).name("IMG_0001.jpg").taken(9_000).modified(9_000).at(50);
+    let rows = bucket(&[seg(1, &[&first]), seg(2, &[&second])]).merge().rows;
+    assert_eq!(vec![second.0.id.clone(), first.0.id.clone()], ids(&rows), "each photo is a row of its own");
+    assert_eq!((0, 0), (rows.older_count(0), rows.older_count(1)));
+    // Exactly the same size too (two shots of one scene): the size says nothing, only the bytes do.
+    let same_size = bucket(&[seg(1, &[&first.clone().size(4_000), &second.clone().size(4_000)])]).merge().rows;
+    assert_eq!(2, same_size.size(), "the same folder, name and size and other bytes: two photos");
+    // The same bytes at another size cannot be (a hash names one length), and is never folded on the hash alone.
+    let odd = bucket(&[seg(1, &[&first, &second.clone().sha(first.0.sha256.clone())])]).merge().rows;
+    assert_eq!(2, odd.size());
+}
+
+#[test]
+fn an_entry_with_no_hash_is_never_taken_for_a_copy_of_another() {
+    // No hash says what its bytes are (rebuilt from the object's block, or found again after a lost ledger): the same
+    // folder, name and size prove nothing.
+    let full = e(1).name("A.jpg").modified(30).size(500);
+    let rebuilt = e(2).name("A.jpg").modified(20).sha(None).rebuilt().size(500);
+    let found = e(3).name("A.jpg").modified(10).sha(None).size(500);
+    let rows = bucket(&[seg(1, &[&full, &rebuilt, &found])]).merge().rows;
+    assert_eq!(3, rows.size());
+    assert_eq!(HashSet::from([full.0.id.clone(), rebuilt.0.id.clone(), found.0.id.clone()]), ids(&rows).into_iter().collect());
+    // A hash that is no hash (not 64 lower-case hex) is none.
+    let bad = bucket(&[seg(1, &[&full.clone().sha(Some("zz".to_owned())), &e(4).name("A.jpg").sha(Some("zz".to_owned())).size(500)])]).merge().rows;
+    assert_eq!(2, bad.size());
+    // A later write of the same id with a real hash makes it a copy again: the hash kept is the latest write's.
+    let later = bucket(&[seg(1, &[&full, &found.clone().at(1)]), seg(2, &[&found.clone().at(2).sha(full.0.sha256.clone())])]).merge().rows;
+    assert_eq!((1, 1), (later.size(), later.older_count(0)));
+}
+
+#[test]
+fn an_entry_made_from_an_objects_own_record_is_filed_under_its_own_name_and_never_brings_a_deleted_id_back() {
+    let a = e(1).at(10);
+    let del = format!(r#"{{"v":2,"k":"del","id":"{}","at":50,"pa":90}}"#, a.0.id);
+    let plains = Plains([(name(1), plain(1, &[a.get(), e(2).get()], &[], &[&del]))].into());
+    let record = e(1).name("IMG_").sha(None).at(60).rebuilt();
+    let third = e(3).sha(None).rebuilt();
+    let built = build_with(&plains.names(), &|n| plains.0.get(n).cloned(), 0, &HashSet::new(), Marks::None, &[record.get(), third.get()], &|| true).unwrap();
+    assert_eq!(HashSet::from([id(2), id(3)]), built.rows.every_where().into_iter().map(|w| w.id).collect());
+    assert_eq!(vec![name(1), UNLISTED.to_owned()], built.rows.seg_names().to_vec());
+    let at = built.rows.where_of(&id(3)).unwrap();
+    assert_eq!((1, -1), (at.seg, at.hash_seg), "its segment is the one no bucket holds");
+    // A full entry of the same id always beats the record, whatever the times; with no extra there is no such name.
+    let full = build_with(&plains.names(), &|n| plains.0.get(n).cloned(), 0, &HashSet::new(), Marks::None, &[e(2).name("cut").sha(None).at(999).rebuilt().get()], &|| true).unwrap();
+    assert_eq!(0, full.rows.where_of(&id(2)).unwrap().seg);
+    assert_eq!(vec![name(1)], plains.merge().rows.seg_names().to_vec());
 }
 
 #[test]

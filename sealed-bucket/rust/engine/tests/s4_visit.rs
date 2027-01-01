@@ -228,7 +228,7 @@ fn a_first_visit_reads_the_bucket_and_is_ready_with_the_files_on_this_phone_mark
     library.refresh(false);
     let (rows, health, _) = ready(settled(&library));
     assert_eq!(9, rows.size());
-    assert!(health.complete());
+    assert!(!health.damaged());
     let marked: Vec<String> = (0..rows.size()).filter(|i| rows.on_phone(*i)).map(|i| rows.id(i)).collect();
     assert_eq!(vec![id(2)], marked, "the cheap tiers mark the one file the phone has");
     assert!(rows.is_private(rows.index_of(&id(4)) as u32), "a private folder now blurs its tiles");
@@ -457,14 +457,16 @@ fn a_list_checked_a_moment_ago_is_not_listed_again_when_a_screen_comes_back() {
     let library = t.visit(&t.plain_parts());
     library.refresh(false);
     ready(settled(&library));
-    let lists = t.rig.lists();
+    // A visit lists the segments once and the objects once (to compare them with the list).
+    let lists = || (t.rig.lists_of("x/"), t.rig.lists_of("o/"));
+    assert_eq!((1, 1), lists());
     library.refresh(false);
     library.settle();
-    assert_eq!(lists, t.rig.lists());
+    assert_eq!((1, 1), lists());
     t.clock.advance(RECHECK_MS + 1);
     library.refresh(false);
     library.settle();
-    assert_eq!(lists + 1, t.rig.lists());
+    assert_eq!((2, 2), lists());
 }
 
 #[test]
@@ -651,4 +653,181 @@ fn the_saved_thumbnail_and_copy_of_a_deleted_item_go_once_its_hold_is_over_and_s
     let mut both = vec![id(1), id(2)];
     both.sort();
     assert_eq!(gone, both);
+}
+
+fn is_object_list(s: &gcb_engine::testkit::Seen) -> bool {
+    s.method == Method::Get && s.key.is_empty() && s.has("list-type") && s.param("prefix").is_some_and(|p| p.starts_with('o'))
+}
+
+fn health_of(s: &LibraryState) -> gcb_engine::library::rows::LibraryHealth {
+    match s {
+        LibraryState::Ready { health, .. } => *health,
+        other => panic!("not ready: {other:?}"),
+    }
+}
+
+#[test]
+fn the_list_is_shown_at_once_as_being_checked_and_then_with_the_files_only_the_bucket_holds() {
+    use gcb_engine::library::rows::ObjectsCheck;
+    let t = T::new();
+    t.fill(1);
+    // A file whose object is stored and whose entry is in no segment (a run killed before it stored one).
+    let unnamed = t.rig.put_object(&entry(40));
+    t.rig.bucket.inject(1, Fault::Slow { ms: 400 }, is_object_list);
+    let library = t.visit(&t.parts(Some(HashSet::from([unnamed.clone()])), HashMap::new()));
+    library.refresh(false);
+    // The rows of the list are out while the bucket's own objects are still being listed.
+    let end = Instant::now() + Duration::from_secs(10);
+    while !matches!(library.state(), LibraryState::Ready { .. }) {
+        assert!(Instant::now() < end, "the list was not shown");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let first = library.state();
+    assert_eq!(ObjectsCheck::Checking, health_of(&first).objects, "Checking your library");
+    assert!(!health_of(&first).complete());
+    assert_eq!(3, first.rows().unwrap().size());
+    // Then the look ends: the file is a row, from its own record, and marked as the others are.
+    let (rows, health, _) = ready(settled(&library));
+    assert_eq!(4, rows.size());
+    assert_eq!((ObjectsCheck::Checked, 1, 0), (health.objects, health.unlisted, health.hidden));
+    assert!(health.complete());
+    assert!(rows.on_phone(rows.index_of(&unnamed) as u32), "the rows of the look are marked by the same look at the phone");
+    assert_eq!(Some("IMG_40.jpg".to_owned()), library.details(&unnamed).map(|e| e.name));
+    assert_eq!(0, t.rig.writes());
+}
+
+#[test]
+fn a_look_at_the_objects_that_cannot_be_finished_is_said_and_one_the_screen_left_changes_nothing() {
+    use gcb_engine::library::rows::ObjectsCheck;
+    let t = T::new();
+    t.fill(1);
+    t.rig.put_object(&entry(40));
+    t.rig.bucket.inject(100, Fault::status(503, "SlowDown"), is_object_list);
+    let library = t.visit(&t.plain_parts());
+    library.refresh(false);
+    let (rows, health, _) = ready(settled(&library));
+    assert_eq!(3, rows.size());
+    assert_eq!(ObjectsCheck::Partial, health.objects);
+    assert!(!health.complete(), "files may be in the bucket and not here");
+    library.end();
+    // The screen is left while the objects are listed: what was shown stays, and nothing of the look is.
+    let t = T::new();
+    t.fill(1);
+    t.rig.put_object(&entry(40));
+    t.rig.bucket.inject(1, Fault::Slow { ms: 300 }, is_object_list);
+    let library = t.visit(&t.plain_parts());
+    library.refresh(false);
+    let end = Instant::now() + Duration::from_secs(10);
+    while !t.rig.bucket.requests().iter().any(is_object_list) {
+        assert!(Instant::now() < end, "the objects were not listed");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    library.end();
+    library.settle();
+    assert_eq!(ObjectsCheck::Checking, health_of(&library.state()).objects);
+    assert_eq!(3, library.state().rows().unwrap().size());
+}
+
+/// The row 3 leftover of stage 2: Kotlin drops the saved thumbnail and copy of a due id after **any** read of the list that
+/// ended, whole or not (`LibraryVisit.visit`: `s.index.deleted()` with no `readWhole`), and so does this visit. What goes is
+/// a saved copy on this phone, never the bucket's; the list of deleted items, which offers a put back, is the part that
+/// needs a whole read, and `deleted()` gives none without one.
+#[test]
+fn the_saved_copies_of_a_due_id_go_after_a_read_that_is_not_whole_too_and_the_deleted_list_needs_a_whole_one() {
+    let t = T::new();
+    t.fill(1);
+    let now = gcb_engine::ports::Clock::now_ms(&*t.clock);
+    let due = format!("{{\"v\":2,\"k\":\"del\",\"id\":\"{}\",\"at\":1000,\"pa\":{now}}}", id(1));
+    t.rig.put_segment(&name(2), &plain(2, &[], &[], &[&due]));
+    // A part that does not open: it may hold a later line.
+    t.rig.put(&format!("x/{}", name(3)), &[7; 64]);
+    let parts = t.plain_parts();
+    let library = t.visit(&parts);
+    library.refresh(false);
+    let (rows, health, _) = ready(settled(&library));
+    assert_eq!(1, health.unreadable);
+    assert_eq!(2, rows.size());
+    assert_eq!(*parts.seen.thumbs_forgotten.lock().unwrap(), vec![id(1)], "as Kotlin: after any read that ended");
+    assert_eq!(*parts.seen.copies_forgotten.lock().unwrap(), vec![id(1)]);
+    assert!(library.deleted().is_none(), "no put back is offered from a list that was not read whole");
+    // Read whole, the same line is listed for the screen.
+    t.rig.remove(&format!("x/{}", name(3)));
+    t.clock.advance(RECHECK_MS + 1);
+    library.refresh(false);
+    ready(settled(&library));
+    let deleted = library.deleted().expect("a whole read");
+    assert_eq!(vec![&id(1)], deleted.keys().collect::<Vec<_>>());
+    // A read that did not end (the bucket did not answer) drops nothing.
+    let t = T::new();
+    t.fill(1);
+    t.rig.put_segment(&name(2), &plain(2, &[], &[], &[&due]));
+    let parts = t.plain_parts();
+    let library = t.visit(&parts);
+    t.rig.bucket.inject(100, Fault::status(503, "SlowDown"), |s| s.method == Method::Get && s.key.starts_with("x/"));
+    library.refresh(false);
+    library.settle();
+    assert!(parts.seen.thumbs_forgotten.lock().unwrap().is_empty());
+}
+
+#[test]
+fn a_comparison_the_screen_stop_cut_short_is_started_again_when_the_screen_comes_back_at_once() {
+    use gcb_engine::library::rows::ObjectsCheck;
+    let t = T::new();
+    t.fill(3);
+    t.rig.put_object(&gcb_core::index::Entry { sha256: None, ..entry(101) });
+    let object_lists = || t.rig.bucket.requests().iter().filter(|s| is_object_list(s)).count();
+    // The comparison is slow: the list is on the screen, "Checking your library", when the app is left.
+    t.rig.bucket.inject(1, Fault::Slow { ms: 4_000 }, is_object_list);
+    let library = t.visit(&t.plain_parts());
+    library.refresh(false);
+    let end = Instant::now() + Duration::from_secs(10);
+    while object_lists() == 0 {
+        assert!(Instant::now() < end, "the comparison did not start");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(ObjectsCheck::Checking, health_of(&library.state()).objects);
+    library.screen_stopped();
+    // Back within the minute: nothing compares any more, so "Checking" must not count as a list that was just checked.
+    library.screen_started();
+    let until = Instant::now() + Duration::from_secs(12);
+    let mut s = library.state();
+    while Instant::now() < until {
+        library.refresh(false);
+        std::thread::sleep(Duration::from_millis(200));
+        s = library.state();
+        if matches!(&s, LibraryState::Ready { health, .. } if health.objects != ObjectsCheck::Checking) {
+            break;
+        }
+    }
+    let (rows, health, _) = ready(s);
+    assert_eq!((ObjectsCheck::Checked, 1), (health.objects, health.unlisted), "the comparison ran again and ended");
+    assert_eq!(10, rows.size());
+    assert!(object_lists() >= 2, "the bucket's objects were listed again");
+}
+
+#[test]
+fn a_look_that_could_not_be_finished_is_not_complete_and_try_again_asks_again_at_once() {
+    use gcb_engine::library::rows::ObjectsCheck;
+    let t = T::new();
+    t.fill(3);
+    t.rig.put_object(&gcb_core::index::Entry { sha256: None, ..entry(101) });
+    let broken = Arc::new(std::sync::atomic::AtomicBool::new(true));
+    let b = broken.clone();
+    t.rig.bucket.inject(100, Fault::status(503, "SlowDown"), move |s| b.load(Ordering::SeqCst) && is_object_list(s));
+    let library = t.visit(&t.plain_parts());
+    library.refresh(false);
+    let (rows, health, _) = ready(settled(&library));
+    assert_eq!((9, ObjectsCheck::Partial), (rows.size(), health.objects));
+    assert!(!health.complete());
+    // Try again, within the minute: a list whose look was not finished is read again at once.
+    broken.store(false, Ordering::SeqCst);
+    let lists = t.rig.lists_of("x/");
+    library.refresh(false);
+    let (rows, health, _) = ready(settled(&library));
+    assert_eq!(lists + 1, t.rig.lists_of("x/"));
+    assert_eq!((10, ObjectsCheck::Checked, true), (rows.size(), health.objects, health.complete()));
+    // And that one, complete, is not read again inside the minute.
+    library.refresh(false);
+    library.settle();
+    assert_eq!(lists + 1, t.rig.lists_of("x/"));
 }

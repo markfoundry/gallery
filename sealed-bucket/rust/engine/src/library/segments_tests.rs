@@ -123,10 +123,10 @@ fn the_list_and_the_new_fields_are_remembered_and_an_unknown_name_in_them_is_no_
 fn the_list_file_is_the_one_kotlin_writes_and_kotlins_is_read() {
     let keep = store();
     let c = cache(&keep, "s1");
-    c.remember(&Manifest { names: vec![(name(30), 10), (name(2), 20)], strays: 4, saved_at_ms: 1_800_000_000_123, cut: true, too_big: [(name(7), 99)].into() });
+    c.remember(&Manifest { names: vec![(name(30), 10), (name(2), 20)], strays: 4, saved_at_ms: 1_800_000_000_123, cut: true, too_big: [(name(7), 99)].into(), unlisted_at_ms: 1_800_000_000_456 });
     let written = String::from_utf8(keep.get(MANIFEST).unwrap()).unwrap();
     let want = format!(
-        r#"{{"v":1,"stamp":"s1","at":1800000000123,"strays":4,"names":[["{}",10],["{}",20]],"cut":true,"big":[["{}",99]]}}"#,
+        r#"{{"v":1,"stamp":"s1","at":1800000000123,"strays":4,"names":[["{}",10],["{}",20]],"cut":true,"unlisted":1800000000456,"big":[["{}",99]]}}"#,
         name(30),
         name(2),
         name(7)
@@ -137,7 +137,80 @@ fn the_list_file_is_the_one_kotlin_writes_and_kotlins_is_read() {
     let kotlin = format!(r#"{{"v":1,"stamp":"s1","at":77,"strays":0,"names":[["{}",3000]]}}"#, name(1));
     keep.replace(MANIFEST.to_owned(), kotlin.into_bytes()).unwrap();
     let m = cache(&keep, "s1").manifest().unwrap();
-    assert_eq!((vec![(name(1), 3000)], 77, false), (m.names, m.saved_at_ms, m.cut));
+    assert_eq!((vec![(name(1), 3000)], 77, false, 0), (m.names, m.saved_at_ms, m.cut, m.unlisted_at_ms));
+}
+
+fn oid(n: u32) -> String {
+    format!("{n:064x}")
+}
+
+#[test]
+fn the_time_unnamed_files_were_seen_is_kept_with_the_listing_and_a_rewrite_of_kotlins_file_keeps_it() {
+    let keep = store();
+    let c = cache(&keep, "s1");
+    assert!(c.remember(&Manifest { names: vec![(name(1), 3000)], strays: 2, saved_at_ms: 9, cut: true, ..Manifest::default() }));
+    assert!(c.note_unlisted(500));
+    let m = cache(&keep, "s1").manifest().unwrap();
+    assert_eq!((vec![(name(1), 3000)], 2, 9, true, 500), (m.names.clone(), m.strays, m.saved_at_ms, m.cut, m.unlisted_at_ms));
+    assert!(c.note_unlisted(500), "the same time again");
+    assert!(c.note_unlisted(0));
+    assert!(!String::from_utf8(keep.get(MANIFEST).unwrap()).unwrap().contains("unlisted"), "0 is not written, as Kotlin");
+    // Kotlin's file with the field: read, and anything but a number is 0.
+    let kotlin = format!(r#"{{"v":1,"stamp":"s1","at":77,"strays":0,"names":[["{}",3000]],"unlisted":1234}}"#, name(1));
+    keep.replace(MANIFEST.to_owned(), kotlin.into_bytes()).unwrap();
+    assert_eq!(1234, cache(&keep, "s1").manifest().unwrap().unlisted_at_ms);
+    keep.replace(MANIFEST.to_owned(), br#"{"v":1,"stamp":"s1","at":77,"strays":0,"names":[],"unlisted":"x"}"#.to_vec()).unwrap();
+    assert_eq!(0, cache(&keep, "s1").manifest().unwrap().unlisted_at_ms);
+}
+
+#[test]
+fn a_head_is_kept_as_it_came_under_its_id_and_only_an_id_ever_names_one() {
+    let keep = store();
+    let c = cache(&keep, "s1");
+    let head = bytes(3, 2088);
+    assert!(c.head(&oid(1)).is_none());
+    assert!(c.save_head(&oid(1), &head));
+    assert_eq!(Some(head.clone()), keep.get(&format!("cloud-library/h/{}", oid(1))));
+    assert_eq!(Some(head.clone()), cache(&keep, "s1").head(&oid(1)), "a new cache (a later visit) reads it");
+    for bad in ["", "../x", &name(1), &oid(0xabc).to_uppercase(), &format!("{}0", oid(1))] {
+        assert!(!c.save_head(bad, &head), "{bad}");
+        assert!(c.head(bad).is_none());
+    }
+    assert!(!c.save_head(&oid(2), &bytes(1, 4097)), "over a head's size");
+    *keep.room.lock().unwrap() = Some(1 << 20);
+    assert!(!c.save_head(&oid(2), &head), "the phone is low on room");
+    *keep.room.lock().unwrap() = None;
+    // Another stamp drops the heads with the rest.
+    assert!(cache(&keep, "s2").head(&oid(1)).is_none());
+}
+
+#[test]
+fn only_the_heads_of_the_objects_still_unnamed_stay_and_clear_takes_them_all() {
+    let keep = store();
+    let c = cache(&keep, "s1");
+    for n in 1..=4 {
+        assert!(c.save_head(&oid(n), &bytes(n, 2088)));
+    }
+    c.retain_heads(&HashSet::from([oid(2), oid(4), oid(9)]));
+    assert_eq!((false, true, false, true), (c.head(&oid(1)).is_some(), c.head(&oid(2)).is_some(), c.head(&oid(3)).is_some(), c.head(&oid(4)).is_some()));
+    c.save(&name(1), &bytes(1, 3000));
+    c.retain(&HashMap::new());
+    assert!(c.head(&oid(2)).is_some(), "the listing of x/ does not judge the heads");
+    c.clear();
+    assert!(c.head(&oid(2)).is_none() && c.head(&oid(4)).is_none());
+}
+
+#[test]
+fn no_more_heads_are_kept_than_one_look_keeps_names() {
+    let keep = store();
+    let c = cache(&keep, "s1");
+    assert!(c.saved().is_empty());
+    for n in 0..MAX_HEADS as u32 {
+        keep.replace(format!("cloud-library/h/{}", oid(n)), vec![1]).unwrap();
+    }
+    assert!(!c.save_head(&oid(90_000), &bytes(1, 2088)), "the folder is full");
+    c.retain_heads(&(0..10).map(oid).collect());
+    assert!(c.save_head(&oid(90_000), &bytes(1, 2088)), "counted again after a retain");
 }
 
 #[test]

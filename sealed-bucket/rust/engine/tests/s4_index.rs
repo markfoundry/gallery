@@ -158,7 +158,7 @@ fn a_damaged_segment_is_counted_kept_as_fetched_and_not_asked_for_again() {
     let (rows, health, ..) = done(visit(&t.index()));
     assert_eq!(9, rows.size());
     assert_eq!(LibraryHealth { unreadable: 1, gaps: 1, ..LibraryHealth::default() }, health);
-    assert!(!health.complete());
+    assert!(health.damaged());
     assert_eq!(Some(damaged), t.keep.get(&format!("cloud-library/x/{}", name(2))), "kept exactly as it came");
     t.rig.bucket.clear_requests();
     let (again, h2, ..) = done(visit(&t.index()));
@@ -226,12 +226,12 @@ fn a_listing_that_goes_round_is_cut_the_list_is_not_whole_and_no_saved_copy_is_d
     t.rig.bucket.clear_requests();
     let (rows, health, ..) = done(visit(&t.index()));
     assert_eq!(2, t.rig.lists(), "cut at the token it gave before");
-    assert!(!health.complete(), "not whole");
+    assert!(health.damaged(), "not whole");
     assert_eq!(9, rows.size());
     assert!(t.on_disk().contains(&name(4)), "a listing cut short drops no saved copy");
     t.rig.link.set(Link::Offline);
     let Visit::Offline(Some(saved)) = visit(&t.index()) else { panic!("no saved list offline") };
-    assert!(!saved.health.complete(), "offline, the saved list says the same");
+    assert!(saved.health.damaged(), "offline, the saved list says the same");
 }
 
 #[test]
@@ -256,7 +256,7 @@ fn a_listing_of_more_objects_than_a_list_of_ours_can_have_is_not_read_to_its_end
     }
     let (rows, health, ..) = done(visit(&t.index()));
     assert_eq!(MAX_LISTED / 1000, t.rig.lists());
-    assert!(!health.complete(), "not whole");
+    assert!(health.damaged(), "not whole");
     assert_eq!(6, rows.size());
 }
 
@@ -270,7 +270,7 @@ fn a_server_that_sends_more_than_asked_is_read_only_as_far_as_asked() {
     t.rig.bucket.quirks(|q| q.list_page_size = Some(5_000));
     let (rows, health, _, stats) = done(visit(&t.index()));
     assert_eq!(1, t.rig.lists());
-    assert!(!health.complete(), "what was past the 1,000 asked for was not read: not whole");
+    assert!(health.damaged(), "what was past the 1,000 asked for was not read: not whole");
     assert_eq!(998, stats.strays, "strays are only counted, and only the ones read");
     assert_eq!(6, rows.size());
 }
@@ -299,7 +299,7 @@ fn a_token_too_long_to_be_one_ends_the_listing() {
     }
     let (rows, health, ..) = done(visit(&t.index()));
     assert_eq!(1, t.rig.lists(), "not sent back");
-    assert!(!health.complete());
+    assert!(health.damaged());
     assert_eq!(6, rows.size());
 }
 
@@ -579,7 +579,11 @@ fn on_mobile_data_nothing_is_asked_until_it_is_allowed_for_the_visit() {
     t.rig.bucket.clear_requests();
     let Visit::NeedsMetered { estimate_bytes, saved } = visit(&t.index()) else { panic!("not metered") };
     assert_eq!(12, saved.unwrap().rows.size());
-    assert_eq!((1..=4).map(|n| t.sealed(n).len() as u64).sum::<u64>(), estimate_bytes, "about what the list weighs: what is saved of it");
+    assert_eq!(
+        (1..=4).map(|n| t.sealed(n).len() as u64).sum::<u64>() + 300_000,
+        estimate_bytes,
+        "about what the visit weighs: what is saved of the list, and one page of the bucket's own listing for its few files"
+    );
     assert!(t.rig.bucket.requests().is_empty());
 }
 
@@ -664,11 +668,13 @@ fn what_is_on_the_phone_is_the_buckets_own_sealed_bytes_and_nothing_of_a_photo_i
 fn names_and_folders_are_read_on_demand_and_the_older_copies_are_listed_newest_first() {
     let t = T::new();
     let mut a1 = entry(1);
-    (a1.name, a1.modified_ms, a1.at_ms, a1.sha256) = ("A.jpg".into(), 5, 1, None);
+    // The same bytes written three times (the file's time changed and it was sent again): one file, two older copies.
+    let bytes = Some(gcb_engine::testkit::s4::sha("A"));
+    (a1.name, a1.modified_ms, a1.at_ms, a1.sha256, a1.size) = ("A.jpg".into(), 5, 1, bytes.clone(), 700);
     let mut a2 = entry(2);
-    (a2.name, a2.modified_ms, a2.at_ms) = ("A.jpg".into(), 9, 2);
+    (a2.name, a2.modified_ms, a2.at_ms, a2.sha256, a2.size) = ("A.jpg".into(), 9, 2, bytes.clone(), 700);
     let mut a3 = entry(3);
-    (a3.name, a3.modified_ms, a3.at_ms) = ("A.jpg".into(), 7, 3);
+    (a3.name, a3.modified_ms, a3.at_ms, a3.sha256, a3.size) = ("A.jpg".into(), 7, 3, bytes, 700);
     let mut b = entry(4);
     (b.name, b.folder, b.taken_ms) = ("B.jpg".into(), "Pictures/".into(), 0);
     t.rig.put_segment(&name(1), &plain(1, &[a1.clone(), b.clone()], &[], &[]));
@@ -702,7 +708,7 @@ fn the_marks_the_list_carries_are_the_backup_checks_lost_ids_the_missing_key_obj
     let mut e1 = entry(1);
     e1.folder = "Secret/".into();
     let mut e3 = entry(3);
-    (e3.name, e3.modified_ms) = ("IMG_2.jpg".into(), 1);
+    (e3.name, e3.modified_ms, e3.sha256, e3.size) = ("IMG_2.jpg".into(), 1, entry(2).sha256, entry(2).size);
     t.rig.put_segment(&name(1), &plain(1, &[e1, entry(2), e3], &[], &[]));
     t.rig.remove("k");
     let lost: HashSet<String> = [id(2), id(3), id(50)].into();
@@ -716,7 +722,7 @@ fn the_marks_the_list_carries_are_the_backup_checks_lost_ids_the_missing_key_obj
     assert!(!rows.lost(rows.index_of(&id(1)) as u32));
     assert_eq!(2, health.lost, "two of the three ids are in the list (one is an older copy)");
     assert!(health.key_object_missing, "the next backup writes k again");
-    assert!(health.complete());
+    assert!(!health.damaged());
 }
 
 #[test]
@@ -841,22 +847,15 @@ fn the_kotlin_bucket_is_read_through_a_whole_visit() {
     let st = expected.get("stats").unwrap();
     assert_eq!(common_int(st, "gaps"), i64::from(stats.gaps));
     assert_eq!(common::s4::format2_bad_lines(), i64::from(health.bad_lines), "read by the format 2 rules");
-    let want = match expected.get("entries") {
-        Some(gcb_core::json::Value::Arr(a)) => a.clone(),
-        _ => panic!(),
-    };
+    // The vectors pin version 1's rows; the library's own fold only the same bytes (`app_rows`).
+    let want = common::s4::app_rows(&expected);
     assert_eq!(want.len() as u32, rows.size());
-    for (i, w) in want.iter().enumerate() {
-        let Some(gcb_core::json::Value::Str(wid)) = w.get("id") else { panic!() };
-        assert_eq!(*wid, rows.id(i as u32));
-        let e = idx.entry(wid).unwrap();
-        let Some(gcb_core::json::Value::Str(wname)) = w.get("name") else { panic!() };
-        assert_eq!(*wname, e.name, "the name Kotlin's merge gave");
-        let older: Vec<String> = match w.get("older") {
-            Some(gcb_core::json::Value::Arr(o)) => o.iter().map(|x| match x.get("id") { Some(gcb_core::json::Value::Str(s)) => s.clone(), _ => panic!() }).collect(),
-            _ => panic!(),
-        };
-        assert_eq!(older, idx.older_copies(wid).into_iter().map(|e| e.id).collect::<Vec<_>>(), "older copies newest first");
+    for (i, (w, older)) in want.iter().enumerate() {
+        let wid = common::s4::text(w, "id");
+        assert_eq!(wid, rows.id(i as u32));
+        let e = idx.entry(&wid).unwrap();
+        assert_eq!(common::s4::text(w, "name"), e.name, "the name Kotlin's merge gave");
+        assert_eq!(*older, idx.older_copies(&wid).into_iter().map(|e| e.id).collect::<Vec<_>>(), "older copies newest first");
     }
 }
 

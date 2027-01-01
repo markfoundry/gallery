@@ -228,6 +228,27 @@ impl LibRig {
         self.bucket.requests().iter().filter(|s| s.method == Method::Get && s.key.is_empty() && s.has("list-type")).count()
     }
 
+    /// The listing requests of one folder (`x/`, `o/`).
+    pub fn lists_of(&self, folder: &str) -> usize {
+        let (plain, escaped) = (format!("{}{folder}", self.prefix), format!("{}{folder}", self.prefix).replace('/', "%2F"));
+        self.bucket.requests().iter().filter(|s| s.method == Method::Get && s.key.is_empty() && s.has("list-type") && s.param("prefix").is_some_and(|p| p == plain || p == escaped)).count()
+    }
+
+    /// The ranged reads of an original's first bytes (its own record).
+    pub fn head_reads(&self) -> Vec<String> {
+        let o = format!("{}o/", self.prefix);
+        self.bucket.requests().iter().filter(|s| s.method == Method::Get && s.key.starts_with(&o)).map(|s| s.key[self.prefix.len()..].to_owned()).collect()
+    }
+
+    /// Puts `o/<id>` as a backup writes it for `e` (not a request): its block is `e`'s line, its body `e.size` bytes. Its id.
+    pub fn put_object(&self, e: &Entry) -> String {
+        let id = gcb_core::hex_array::<32>(&e.id).unwrap();
+        let body = noise(e.size as usize, e.size);
+        let sealed = gcb_core::container::seal(&self.master, gcb_core::format::KIND_ORIGINAL, &id, &body, Some(line(e).as_bytes())).unwrap();
+        self.put(&format!("o/{}", e.id), &sealed);
+        e.id.clone()
+    }
+
     /// The reads of a segment.
     pub fn segment_gets(&self) -> usize {
         self.bucket.count(Method::Get, &format!("{}x/", self.prefix))

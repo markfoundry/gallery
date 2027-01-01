@@ -11,4 +11,5 @@ pub mod reader;
 pub mod rows;
 pub mod segments;
 pub mod thumbs;
+pub mod user_data;
 pub mod visit;

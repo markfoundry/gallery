@@ -37,16 +37,19 @@ fn the_kotlin_buckets_segments_merge_to_the_rows_and_stats_kotlin_found() {
     assert_eq!(format2_bad_lines(), i64::from(built.stats.bad_lines));
     assert_eq!((built.stats.newer, built.stats.damaged_tombstones, built.deleted.len()), (0, 0, 0));
     let rows = built.rows;
-    let want = list(&expected, "entries");
+    // The vectors pin version 1's rows; the library's own fold only the same bytes (`app_rows`).
+    let v1 = list(&expected, "entries");
+    let want = common::s4::app_rows(&expected);
+    assert_eq!(v1.len() + 1, want.len(), "the two IMG_0005.jpg have other bytes: two rows here, one file in version 1");
     assert_eq!(want.len() as u32, rows.size());
-    for (i, w) in want.iter().enumerate() {
+    for (i, (w, older)) in want.iter().enumerate() {
         let i = i as u32;
         assert_eq!(text(w, "id"), rows.id(i), "row {i} in Kotlin's order");
         assert_eq!(int(w, "takenMs"), rows.taken_ms(i));
         assert_eq!(int(w, "size") as u64, rows.size_bytes(i));
         assert_eq!(text(w, "mime"), rows.mime(i));
-        assert_eq!(list(w, "older").len() as u32, rows.older_count(i));
+        assert_eq!(older.len() as u32, rows.older_count(i));
     }
-    let all: u32 = want.iter().map(|w| 1 + list(w, "older").len() as u32).sum();
+    let all: u32 = v1.iter().map(|w| 1 + list(w, "older").len() as u32).sum();
     assert_eq!(all, rows.entry_count());
 }
