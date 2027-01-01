@@ -6,6 +6,9 @@
 //! - an entry of the same id replaces the one kept when it is later (`at`), a full entry always beats a rebuilt one, and the
 //!   first of equal ones stays;
 //! - the plaintext hash is the one of the latest write that has one (its segment is remembered, for `LibraryIndex::entry`);
+//! - entries are one row only when they are **the same file with the same bytes**: the same folder, name and size and the
+//!   same plaintext hash. Two photos that share a folder and a name and differ in content are two rows, and an entry with
+//!   no hash is always a row of its own;
 //! - a segment whose number another segment lists in `replaces` is not read for its entries.
 
 use crate::library::rows::{parse_id, Columns, FolderMarks, LibraryRows, Marks, Older, Row, ID, LOST, PRIVATE, THUMB, VIDEO};
@@ -47,6 +50,10 @@ pub struct Built {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Stopped;
 
+/// The name the entries of `build_with`'s `extra` are filed under among the rows' segments: no segment's name (those are 32
+/// hex characters), and never read from the saved copies.
+pub const UNLISTED: &str = "o";
+
 /// Merges the segments `names` (32 hex each, in the bucket's order); `plain` opens one (`None`: not there or does not open).
 /// `strays` are the objects under `x/` that are no segment's (counted, never read). `check` is asked before each segment.
 pub fn build(
@@ -55,6 +62,21 @@ pub fn build(
     strays: u32,
     lost_ids: &HashSet<String>,
     marks: Marks,
+    check: &dyn Fn() -> bool,
+) -> Result<Built, Stopped> {
+    build_with(names, plain, strays, lost_ids, marks, &[], check)
+}
+
+/// `build` with `extra`: entries no segment holds, made from the own records of objects the list does not name
+/// (`LibraryIndex::check_objects`). They are folded last, as the entries of one more segment called `UNLISTED`, so the same
+/// rules decide (a full entry of the same id always beats them).
+pub fn build_with(
+    names: &[String],
+    plain: &dyn Fn(&str) -> Option<Vec<u8>>,
+    strays: u32,
+    lost_ids: &HashSet<String>,
+    marks: Marks,
+    extra: &[Entry],
     check: &dyn Fn() -> bool,
 ) -> Result<Built, Stopped> {
     let n = names.len();
@@ -133,6 +155,12 @@ pub fn build(
     if !deleted.is_empty() {
         acc = again(&deleted)?;
     }
+    // An entry made from an object's own record is no index line: it never brings back an id a tombstone decides.
+    for e in extra {
+        if !deleted.contains_key(&e.id) {
+            acc.fold(e.clone(), n as u32);
+        }
+    }
     let mut numbers: HashSet<u32> = seqs.iter().copied().collect();
     let distinct = numbers.len();
     numbers.extend(replaced.iter().copied());
@@ -148,7 +176,11 @@ pub fn build(
         newer: kept.iter().map(|si| newer[*si]).sum(),
         damaged_tombstones: kept.iter().map(|si| damaged_tombstones[*si]).sum(),
     };
-    Ok(acc.finish(names, stats, lost_ids, marks, deleted))
+    let mut seg_names = names.to_vec();
+    if !extra.is_empty() {
+        seg_names.push(UNLISTED.to_owned());
+    }
+    Ok(acc.finish(seg_names, stats, lost_ids, marks, deleted))
 }
 
 #[cfg(test)]
@@ -175,6 +207,9 @@ struct Slot {
     hash_at: i64,
     /// The greatest `at` of every entry folded for the id, whichever of them is the one shown.
     latest_at: i64,
+    /// The plaintext hash kept for the id: the one of the latest write that has one, when it is 64 lower-case hex
+    /// characters. Anything else says nothing about the bytes: the entry is then never taken for a copy of another.
+    hash: Option<[u8; ID]>,
 }
 
 #[derive(Default)]
@@ -218,23 +253,28 @@ impl Acc {
         let best_rebuilt = self.slots[f].flags & REBUILT != 0;
         // A full entry always beats a rebuilt one; between the same kind the later `at` wins and the first listed of equal ones stays.
         let better = if best_rebuilt != e.rebuilt { best_rebuilt } else { e.at_ms > self.slots[f].at };
-        let has_hash = e.sha256.is_some();
+        let sha = e.sha256.clone();
         let at = e.at_ms;
         if better {
-            let (hash_seg, hash_at, latest_at) = (self.slots[f].hash_seg, self.slots[f].hash_at, self.slots[f].latest_at);
+            let (hash_seg, hash_at, latest_at, hash) = (self.slots[f].hash_seg, self.slots[f].hash_at, self.slots[f].latest_at, self.slots[f].hash);
             self.slots[f] = self.slot_of(id, e, si, hash_seg, hash_at);
             self.slots[f].latest_at = latest_at;
+            self.slots[f].hash = hash;
         }
         let s = &mut self.slots[f];
-        if has_hash && (s.hash_seg < 0 || at > s.hash_at) {
+        if let Some(sha) = sha
+            && (s.hash_seg < 0 || at > s.hash_at)
+        {
             s.hash_seg = si as i32;
             s.hash_at = at;
+            s.hash = parse_id(&sha);
         }
     }
 
     fn slot_of(&mut self, id: [u8; ID], e: Entry, si: u32, hash_seg: i32, hash_at: i64) -> Slot {
         let flags = (if e.private_folder { PRIVATE } else { 0 }) | (if e.thumbnail { THUMB } else { 0 }) | (if e.rebuilt { REBUILT } else { 0 });
         Slot {
+            hash: e.sha256.as_deref().and_then(parse_id),
             id,
             taken: e.taken_ms,
             size: e.size,
@@ -275,24 +315,28 @@ impl Acc {
         y.taken.cmp(&x.taken).then_with(|| x.id.cmp(&y.id))
     }
 
-    fn finish(self, names: &[String], stats: IndexStats, lost_ids: &HashSet<String>, marks: Marks, deleted: HashMap<String, Tombstone>) -> Built {
+    fn finish(self, names: Vec<String>, stats: IndexStats, lost_ids: &HashSet<String>, marks: Marks, deleted: HashMap<String, Tombstone>) -> Built {
         let n = self.slots.len();
-        // One copy of each file (the same folder and name) is a row, the others are its older copies.
-        let group = |s: usize| (self.slots[s].folder, self.slots[s].name);
-        let mut leader_of: HashMap<(u32, u32), usize> = HashMap::new();
+        // One copy of each file (the same folder, name, size and bytes) is a row, the others are its older copies. With
+        // another hash they are two photos that share a name (two phones, a counter that started again), and each is a
+        // row; an entry with no hash is the one shown for itself (nothing proves it is a copy of another).
+        let group = |s: usize| self.slots[s].hash.map(|h| (self.slots[s].folder, self.slots[s].name, self.slots[s].size, h));
+        let mut best: HashMap<(u32, u32, u64, [u8; ID]), usize> = HashMap::new();
         for s in 0..n {
-            let cur = leader_of.get(&group(s)).copied();
+            let Some(key) = group(s) else { continue };
+            let cur = best.get(&key).copied();
             if cur.is_none_or(|c| self.newer(s, c)) {
-                leader_of.insert(group(s), s);
+                best.insert(key, s);
             }
         }
-        let mut leaders: Vec<usize> = leader_of.values().copied().collect();
+        let leader_of: Vec<usize> = (0..n).map(|s| group(s).map_or(s, |key| best[&key])).collect();
+        let mut leaders: Vec<usize> = (0..n).filter(|s| leader_of[*s] == *s).collect();
         leaders.sort_by(|a, b| self.before(*a, *b));
         let mut row_of_slot = vec![-1i64; n];
         for (row, s) in leaders.iter().enumerate() {
             row_of_slot[*s] = row as i64;
         }
-        let owner = |s: usize| row_of_slot[leader_of[&group(s)]] as u32;
+        let owner = |s: usize| row_of_slot[leader_of[s]] as u32;
         let mut older_count = vec![0u32; leaders.len()];
         let mut older_slots = Vec::new();
         for s in 0..n {
@@ -362,7 +406,7 @@ impl Acc {
             entry_bytes,
             mimes,
             by_id,
-            seg_names: names.to_vec(),
+            seg_names: names,
             older,
             marks: FolderMarks::new(folders, marks),
         };
