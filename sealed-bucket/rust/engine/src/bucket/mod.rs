@@ -3,6 +3,7 @@
 //! ThrottleGate, net/BucketGateway, net/BucketPolicy, net/BucketEndpoint (in `crate::destination`).
 
 pub mod client;
+pub mod clock;
 pub mod errors;
 pub mod gateway;
 pub mod listing;

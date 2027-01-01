@@ -8,6 +8,7 @@
 //! `new` does not watch the door with `cancel`: the facade that owns a run does (`Cancel::watch`) when a stop must also end
 //! a call in flight. An abort is asked once, without waiting, even after a stop (through a door that is not cancelled).
 
+use crate::bucket::clock::BucketClock;
 use crate::bucket::errors::{self, CHECKSUM_MISMATCH, S3Error, SKEW_CODES, TOO_LARGE};
 use crate::bucket::listing::{self, ListPage};
 use crate::bucket::retry::{ThrottleGate, backoff_ms, retry_after_ms};
@@ -108,6 +109,9 @@ pub struct S3Client {
     pub door: Arc<dyn Door>,
     pub prefix: String,
     pub clock: Arc<dyn Clock>,
+    /// The bucket's own time (Kotlin `S3Client.clock`): told the `Date` of every answer, an error's too. A client's own:
+    /// `None` until this client was answered once.
+    pub bucket_clock: BucketClock,
     pub log: Arc<dyn Log>,
     pub cancel: Arc<Cancel>,
     max_tries: u32,
@@ -175,6 +179,7 @@ impl S3Client {
         S3Client {
             door,
             prefix: prefix.to_owned(),
+            bucket_clock: BucketClock::new(clock.clone()),
             clock,
             log,
             cancel,
@@ -277,6 +282,9 @@ impl S3Client {
             }
             let (wait, failure) = match self.door.send(call.clone()) {
                 Ok(r) => {
+                    if let Some(date) = r.header("Date").and_then(|d| self.bucket_clock.date_of(d)) {
+                        self.bucket_clock.saw(date);
+                    }
                     if plain_put {
                         let at = self.clock.now_ms();
                         let mut puts = lock(&self.put_at);
@@ -297,7 +305,7 @@ impl S3Client {
                         self.failures.store(0, Ordering::SeqCst);
                         return Ok(r);
                     }
-                    let error = unfit.unwrap_or_else(|| S3Error::of(&r));
+                    let error = unfit.unwrap_or_else(|| S3Error::of(&r, self.clock.now_ms()));
                     // The phone's clock is off: the bucket's own time is used for the signature from now on, and the call is made
                     // once more. The code says so when the provider does; a plain 403 is compared with the time it was signed with.
                     if let Some(server) = error.server_ms
