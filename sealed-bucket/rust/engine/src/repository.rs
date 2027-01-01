@@ -12,7 +12,7 @@ use crate::cancel::Cancel;
 use crate::destination::Destination;
 use crate::entry::repo;
 use crate::error::{CloudError, CloudWhy};
-use crate::library::reader::{CloudReader, MakeReads, ObjectReads, Page, RangedAnswer, ReaderParts};
+use crate::library::reader::{CloudReader, MakeReads, ObjectReads, Page, RangedAnswer, ReaderParts, S3Head};
 use crate::library::visit::{LibraryHost, LibraryVisit};
 use crate::ports::{
     BackupSource, Call, Clock, Consent, Door, Ledger, LinkSource, Log, NetError, PhoneSide, Places, Response, Rng, SecretWrap, ShareDoors, SourceReader,
@@ -244,6 +244,12 @@ impl Repository {
         }))
     }
 
+    /// Free up space's session (Kotlin `checkReader`, for `library::copy_check::CopyCheck`): the same session as `reader`
+    /// and only its `CloudReader`, whose reads cannot put, hide or delete anything.
+    pub fn check_reader(&self, link: Arc<dyn LinkSource>, cancel: Arc<Cancel>) -> Result<Arc<CloudReader>, CloudWhy> {
+        self.reader(link, cancel)
+    }
+
     pub fn sweep_open(&self, cap: u64) {
         crate::setup::caches::LibraryCaches::new(self.host.clone()).sweep_open(cap);
     }
@@ -418,6 +424,10 @@ impl ObjectReads for NoReads {
     }
 
     fn get_ranged(&self, _key: &str, _from: u64, _to_inclusive: u64) -> Result<RangedAnswer, CloudError> {
+        Err(CloudError::Unavailable(CloudWhy::WrongEndpoint))
+    }
+
+    fn head(&self, _key: &str) -> Result<Option<S3Head>, CloudError> {
         Err(CloudError::Unavailable(CloudWhy::WrongEndpoint))
     }
 }

@@ -186,6 +186,7 @@ Not ported (S3):
 | library/CloudOriginals.kt | 405 | `library/originals.rs` |
 | library/CloudLibraryApi.kt, LibraryContents.kt, PackedRows.kt, LibraryRestoreList.kt | 764 | `library/rows.rs` (the restore half of CloudLibraryApi to S5) |
 | library/LibraryVisit.kt | 546 | `library/visit.rs` |
+| library/CopyCheck.kt | 628 | `library/copy_check.rs` (stage 3; engine only, not yet in the ffi: RUST_WIRING.md section 11 row 18) |
 
 Port order: `segments.rs`, `index.rs`, `merge.rs`, `rows.rs`, `thumbs.rs`, `chunks.rs`, `originals.rs`, `reader.rs`, `visit.rs`.
 

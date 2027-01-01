@@ -4,7 +4,7 @@
 use gcb_engine::error::{CloudError, CloudWhy};
 use gcb_engine::library::index::{LibraryIndex, Visit, LANES, MAX_LISTED, MAX_SEGMENTS, MAX_TOKEN};
 use gcb_engine::library::merge::IndexStats;
-use gcb_engine::library::reader::{CloudReader, MakeReads, ObjectReads, Page, RangedAnswer};
+use gcb_engine::library::reader::{CloudReader, MakeReads, ObjectReads, Page, RangedAnswer, S3Head};
 use gcb_engine::library::rows::{LibraryHealth, LibraryRows, Marks};
 use gcb_engine::library::segments::{SegmentCache, MAX_SEGMENT, MIN_FREE_BYTES};
 use gcb_engine::ports::{Link, Method, NoLog, Store};
@@ -376,6 +376,9 @@ impl ObjectReads for Lying {
     }
     fn get_ranged(&self, key: &str, from: u64, to: u64) -> Result<RangedAnswer, CloudError> {
         self.inner.get_ranged(key, from, to)
+    }
+    fn head(&self, key: &str) -> Result<Option<S3Head>, CloudError> {
+        self.inner.head(key)
     }
 }
 
