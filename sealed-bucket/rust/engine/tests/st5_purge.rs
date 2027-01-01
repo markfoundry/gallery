@@ -893,6 +893,11 @@ fn a_line_of_a_later_format_a_segment_that_does_not_open_or_a_list_that_is_not_w
     assert!(w.both(&ids[0]) && w.erases().is_empty());
 }
 
+/// NOTE for the review of the writer (row 9): the earlier of the two clocks is NOT taken in the purge. The writer's step 6
+/// takes it and hands it over as `PurgeAsk::clock_ms`; here `World::try_purge` takes it in the writer's place, so this
+/// test proves only what the purge does with the clock it is given (an earlier clock erases nothing, no clock is a
+/// pause that asks the bucket nothing). That the real min is taken, and never the phone's clock alone, must be held by
+/// a test of `removals/writer.rs` (Kotlin `RemovalsTest.thePurgeGoesByTheEarlierOfTheTwoClocks`).
 #[test]
 fn the_purge_goes_by_the_earlier_of_the_two_clocks_and_waits_without_a_time_from_the_bucket() {
     for behind in ["phone", "bucket"] {
@@ -1242,6 +1247,40 @@ fn a_name_whose_time_cannot_be_read_or_that_no_version_listing_shows_is_kept() {
     let purge = w.purged();
     assert_eq!(purge.erased, vec![ids[1].clone()]);
     assert!(purge.kept.contains_key(&ids[0]) && w.both(&ids[0]));
+}
+
+#[test]
+fn an_original_with_no_readable_time_in_the_plain_listing_of_everything_is_kept() {
+    // No versions are listed and more ids than are asked about one by one: each folder is listed whole, once (Kotlin
+    // `BucketPurge.preload`, `o.modifiedMs ?: Long.MAX_VALUE`).
+    let mut w = World::new(Versioning::NotImplemented);
+    let ids = w.backup(PER_ID_AT_MOST + 2);
+    w.pass(HOUR);
+    w.delete(&ids.iter().collect::<Vec<_>>(), 0);
+    // One original is written again after the deletion, and the listing of `o/` gives no time for it that can be read.
+    w.pass(HOUR);
+    let name = format!("o/{}", ids[5]);
+    w.s3().put(&name, w.c.object(&name), &[]).unwrap();
+    w.pass(3 * DAY);
+    let key = format!("<Key>{name}</Key>");
+    let whole = Arc::new(AtomicUsize::new(0));
+    let seen = whole.clone();
+    w.change = Some(Arc::new(move |call: &Call, r: &mut Response| {
+        if call.param("list-type").is_some() && call.param("prefix") == Some("o/") {
+            seen.fetch_add(1, Ordering::SeqCst);
+            let text = String::from_utf8(std::mem::take(&mut r.body)).unwrap();
+            let at = text.find(&key).expect("the listing of everything names it") + key.len();
+            let end = at + text[at..].find("</LastModified>").unwrap() + "</LastModified>".len();
+            assert!(text[at..].starts_with("<LastModified>"));
+            r.body = format!("{}<LastModified>not a time</LastModified>{}", &text[..at], &text[end..]).into_bytes();
+        }
+    }));
+    let purge = w.purged();
+    assert_eq!(whole.load(Ordering::SeqCst), 1, "the folder was listed whole, and its answer is what was weighed");
+    assert_eq!(purge.kept.keys().collect::<Vec<_>>(), vec![&ids[5]], "a time that cannot be read is written now");
+    assert_eq!(purge.erased.len(), PER_ID_AT_MOST + 1);
+    assert!(w.both(&ids[5]), "nothing of it went, the thumbnail neither");
+    assert!(w.erased_names().iter().all(|n| !n.ends_with(ids[5].as_str())));
 }
 
 #[test]

@@ -1,8 +1,8 @@
 //! Who may take anything out of a bucket (spec/CLOUD_DELETE.md section 12.2; Kotlin `OneWriterOfDeletionsTest` and its
 //! `@SealedBucketInternal` rule): one call erases, and nothing of a backup run, a restore, the library, a setup or the host's
 //! facade can name it, the listing of versions or the copy back. This reads the sources of the engine and of the ffi crate,
-//! comments left out, and fails for a use from anywhere but the purge and the writer of deletions (neither is ported yet:
-//! until then nothing calls them). A rule whose subject is gone fails too, so a rename cannot empty it.
+//! comments left out, and fails for a use from anywhere but the purge and the writer of deletions, each one file named below.
+//! A rule whose subject is gone fails too, so a rename cannot empty it.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -146,7 +146,7 @@ const LISTING: &str = "engine/src/bucket/listing.rs";
 const BUCKET_MOD: &str = "engine/src/bucket/mod.rs";
 
 /// The purge's file (the twin of Kotlin `Purge.kt`) and the file of the writer of deletions (the twin of `Removals.kt`), each
-/// by its exact path. Neither is ported, so no file is named: row 9 names the purge's here and row 10 the writer's, one file
+/// by its exact path: row 10 of docs/RUST_WIRING.md section 11 names the purge's here and row 9 the writer's, one file
 /// each. A path is matched whole: no `purge_x.rs`, no `purgeable.rs`, no folder.
 const PURGE: &[&str] = &["engine/src/purge/run.rs"];
 const REMOVALS: &[&str] = &[];
@@ -179,6 +179,9 @@ fn rules() -> Vec<(Form, Vec<&'static str>, &'static str)> {
         (Form::Text("purge::"), writer(), "the purge is run by the writer, after its guards"),
         (Form::Word("Removals"), writer(), "the writer is named by its own file until a place makes it"),
         (Form::Text("removals::"), vec![], "the writer is named by its own file until a place makes it"),
+        // Under another name the two rules above would see nothing: `use crate::purge as p; p::step()`.
+        (Form::Text("purgeas"), vec![], "the purge's module is given no other name"),
+        (Form::Text("removalsas"), vec![], "the writer's module is given no other name"),
     ]
 }
 
@@ -305,6 +308,9 @@ fn every_form_of_the_three_calls_is_caught_wherever_it_is() {
         "crate::purge::run(bucket)",
         "Removals::new(files)",
         "crate::removals::open(files)",
+        "use crate::purge as p; p::step()",
+        "use gcb_engine::{purge as quiet}; quiet::step()",
+        "use crate::removals\n    as w; w::open(files)",
     ] {
         assert!(caught(reader, call), "in the library: {call}");
         assert!(caught("ffi/src/engine_facade.rs", call), "in the facade: {call}");
