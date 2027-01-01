@@ -406,24 +406,23 @@ class LibraryObjectsCheckTest {
     }
 
     @Test
-    fun aHeldObjectOfADeletedIdKeepsTheDamageSaidWhileAPartOfTheListCannotBeRead() {
+    fun aHeldObjectOfADeletedIdIsNeverWhatKeepsTheListIncomplete() {
         val sources = (1L..4L).map { phone.add(it, size = 2000 + it.toInt()) }
         engine(rig.target(contents = null)).run(sources)
-        val id = rig.idOf(sources[0])
         val late = 4_000_000_000_000L
-        LibraryBucket.put(rig, LibraryKit.name(2), ("""{"seg":1,"seq":2,"replaces":[]}""" + "\n" + rig.tombstone(id, late, late)).toByteArray())
-        // A part that does not open: it may hold the entry that put the file back, and the file's object is still in the bucket.
+        LibraryBucket.put(rig, LibraryKit.name(2), ("""{"seg":1,"seq":2,"replaces":[]}""" + "\n" + rig.tombstone(rig.idOf(sources[0]), late, late)).toByteArray())
+        // A part that does not open, and the deleted file's object still held: nothing erases it while the list is damaged, so it must not count for ever.
         rig.server.objects[rig.prefix + "x/" + LibraryKit.name(3)] = Stored(ByteArray(64) { 7 }, emptyMap())
         rig.nowMs += 60_000
         val target = rig.target(contents = null, unlistedAt = { rig.nowMs })
         engine(target).run(sources.drop(1))
-        assertEquals("named by a tombstone alone: a file may be missing from the list", 1, target.damagedCount())
-        // The object is gone (erased): every object the bucket holds has an entry, and the part that cannot be read is not said for ever.
-        rig.server.objects.remove(rig.prefix + "o/" + id)
-        rig.nowMs += 60_000
-        val after = rig.target(contents = null, unlistedAt = { rig.nowMs })
-        engine(after).run(sources.drop(1))
-        assertEquals(0, after.damagedCount())
+        assertEquals("every object is named, by an entry or by a tombstone: no damage is said", 0, target.damagedCount())
+        val lib = library()
+        visited(lib)
+        val c = checked(lib)
+        assertEquals(0, c.health.hidden)
+        assertTrue("the library is not left incomplete by it", c.health.complete)
+        assertEquals(3, c.rows.size)
     }
 
     @Test

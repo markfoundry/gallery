@@ -312,13 +312,49 @@ class S3ClientTest {
         rig.server.listPageSize = 2
         assertEquals("small pages with their tokens are read to the end", 5, rig.s3().listAll("q/").size)
         rig.server.listDropsToken = true
+        noWholeList()
+    }
+
+    private fun noWholeList() {
         try {
             rig.s3().listAll("q/")
             fail("a short list was handed out as the whole one")
         } catch (e: InterruptedIOException) {
             throw AssertionError("a failure of the listing, not a stop", e)
+        } catch (e: S3Error) {
+            throw AssertionError("the bucket answered: the listing itself is what failed", e)
         } catch (_: java.io.IOException) {
         }
+    }
+
+    @Test
+    fun anEmptyTokenIsNoTokenAndIsNeverSentBack() {
+        for (n in 1..5) rig.server.objects["pre/q/$n"] = com.markfoundry.sealedbucket.net.FakeS3Server.Stored(ByteArray(1), emptyMap())
+        rig.server.listPageSize = 2
+        rig.server.listEmptyToken = true
+        val page = rig.s3().list("q/")
+        assertEquals(null, page.next)
+        assertEquals(true, page.unfinished)
+        rig.server.requests.clear()
+        noWholeList()
+        assertEquals("one page asked, and no empty token sent back", 1, rig.server.requests.size)
+    }
+
+    @Test
+    fun aWholeListingThatGoesRoundOrNeverEndsIsGivenUp() {
+        for (n in 1..5) rig.server.objects["pre/q/$n"] = com.markfoundry.sealedbucket.net.FakeS3Server.Stored(ByteArray(1), emptyMap())
+        // Every page is the first one, with the same token: the second time the token comes the listing is given up.
+        rig.server.listPageSize = 2
+        rig.server.listGoesRound = true
+        rig.server.requests.clear()
+        noWholeList()
+        assertEquals(2, rig.server.requests.size)
+        // Empty pages, each with a new token: given up at the cap.
+        rig.server.listGoesRound = false
+        rig.server.listEmptyForever = true
+        rig.server.requests.clear()
+        noWholeList()
+        assertEquals(S3Client.MAX_LIST_PAGES, rig.server.requests.size)
     }
 
     @Test

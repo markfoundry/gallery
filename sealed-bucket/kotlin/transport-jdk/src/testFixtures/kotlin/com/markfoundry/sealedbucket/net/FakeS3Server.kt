@@ -181,6 +181,9 @@ class FakeS3Server(
     /** A server that says more names follow and gives no token to ask for them with. */
     @Volatile var listDropsToken = false
 
+    /** A page that says more follow gives an empty token (sent back, it asks for the first page again). */
+    @Volatile var listEmptyToken = false
+
     /** Characters added to every continuation token (a token of kilobytes, sent back in the next request's address). */
     @Volatile var listTokenPadding = 0
 
@@ -551,7 +554,8 @@ class FakeS3Server(
         val truncated = keys.size > page.size
         val xml = buildString {
             append("<?xml version=\"1.0\" encoding=\"UTF-8\"?><ListBucketResult><Name>$bucket</Name><Prefix>${escape(prefix)}</Prefix><KeyCount>${page.size}</KeyCount><MaxKeys>$max</MaxKeys><IsTruncated>$truncated</IsTruncated>")
-            if (truncated && !listDropsToken) append("<NextContinuationToken>${escape(page.last() + (if (listTokenPadding > 0) "~" + "t".repeat(listTokenPadding) else ""))}</NextContinuationToken>")
+            if (truncated && listEmptyToken) append("<NextContinuationToken></NextContinuationToken>")
+            else if (truncated && !listDropsToken) append("<NextContinuationToken>${escape(page.last() + (if (listTokenPadding > 0) "~" + "t".repeat(listTokenPadding) else ""))}</NextContinuationToken>")
             for (k in page) append("<Contents><Key>${escape(k)}</Key><LastModified>${java.time.Instant.ofEpochMilli(modified[k] ?: modifiedDefaultMs)}</LastModified><Size>${listedSize(k) ?: objects.getValue(k).bytes.size}</Size></Contents>")
             append("</ListBucketResult>")
         }

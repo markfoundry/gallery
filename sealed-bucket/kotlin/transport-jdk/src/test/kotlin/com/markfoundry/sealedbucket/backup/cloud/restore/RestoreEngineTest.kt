@@ -596,6 +596,37 @@ class RestoreEngineTest {
     }
 
     @Test
+    fun aDeletedFileBehindAPartThatCannotBeReadFailsAsMissingAndTheRunGoesOnToTheNext() {
+        val a = put(1, plain(500, 1))
+        val b = put(2, plain(700, 2))
+        val late = 4_000_000_000_000L
+        LibraryBucket.put(rig, LibraryKit.name(1), 1, listOf(a, b))
+        LibraryBucket.put(rig, LibraryKit.name(2), ("""{"seg":1,"seq":2,"replaces":[]}""" + "\n" + rig.tombstone(a.id, late, late)).toByteArray())
+        val root = File(tmp.newFolder(), SegmentCache.ROOT)
+        fun run(): RestoreState {
+            val list = LibraryRestoreList(LibraryIndex(reader, SegmentCache(root, reader.stamp) { 1L shl 40 }), allowMetered = false)
+            return RestoreEngine(queue(), bucket, phone, ledgerSide(), list::entry, bucket::idOf, { stopWith }, running, { clock++ }, window = 1, syncEvery = c.toLong(), deletedOnPurpose = list::deleted).run()
+        }
+        // The list read whole: the tombstone is the last word.
+        begin(a, b)
+        val whole = run()
+        assertEquals(RestoreStatus.DONE, whole.status)
+        assertEquals(mapOf(RestoreWhy.DELETED_FROM_BACKUP to 1), whole.failed)
+        assertEquals(1, whole.restored)
+        // A later part does not open (it may hold the entry that put a back), a's object still held: a is missing, never "deleted", and the run is not paused at it.
+        rig.server.objects["x/" + LibraryKit.name(3)] = Stored(ByteArray(64) { 7 }, emptyMap())
+        dir = null
+        phone = FakeRestorePhone()
+        ledger = MemoryLedger()
+        begin(a, b)
+        val damaged = run()
+        assertEquals("the run ends, it does not stop at the item for every Continue", RestoreStatus.DONE, damaged.status)
+        assertEquals(mapOf(RestoreWhy.MISSING to 1), damaged.failed)
+        assertEquals(listOf(a.id), damaged.failedIds)
+        assertEquals("the file after it is restored", 1, damaged.restored)
+    }
+
+    @Test
     fun aStopThatCameDuringALongLookWritesNoLedgerRowAndContinueWritesIt() {
         val a = put(1, plain(500, 1))
         begin(a)
