@@ -1,0 +1,3 @@
+[submodule "sealed-bucket"]
+	path = sealed-bucket
+	url = ../sealed-bucket.git
