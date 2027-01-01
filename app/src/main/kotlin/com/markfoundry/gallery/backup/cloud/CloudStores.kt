@@ -108,7 +108,7 @@ object CloudStores {
      * which the phone port deletes only when they are this app's own and still hidden, then the file), both cache folders and the links; then the
      * index journal and the state. A published file is never touched. A new destination calls this after its point of no return, so a restore that did not stop
      * is not waited for again and the files go all the same: that run saves no queue that is gone and writes no ledger row once stopped
-     * ([RestoreQueueFile.save], the engine's write). **The work that applies deletes is stopped and waited for too, and kept out until the
+     * (the restore engine's rule). **The work that applies deletes is stopped and waited for too, and kept out until the
      * files are gone** ([CloudDeleteScheduler.stopAndHold]): a run in flight would go on writing to the old cloud and make its journal, state
      * and records again. Blocking: off the main thread.
      */
