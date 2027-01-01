@@ -46,9 +46,7 @@ import com.markfoundry.sealedbucket.backup.cloud.library.RestoreStatus
 import com.markfoundry.sealedbucket.backup.cloud.restore.PhoneSide
 import com.markfoundry.sealedbucket.backup.cloud.restore.RestoreJob
 import com.markfoundry.sealedbucket.backup.cloud.restore.RestoreOpen
-import com.markfoundry.sealedbucket.backup.cloud.restore.RestoreQueueFile
 import com.markfoundry.sealedbucket.backup.cloud.restore.RestoreStop
-import java.io.File
 import java.io.IOException
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicLong
@@ -333,8 +331,6 @@ object RestoreScheduler {
 
     private val flow = MutableStateFlow(RestoreState())
     val state: StateFlow<RestoreState> = flow.asStateFlow()
-
-    fun queueFile(context: Context): File = File(context.applicationContext.noBackupFilesDir, RestoreQueueFile.FILE_NAME)
 
     /** The restore job every queue edit here goes through (the queue's own operations need no key). */
     private fun job(app: Context): RestoreJob = RestoreWiring.job(app)
