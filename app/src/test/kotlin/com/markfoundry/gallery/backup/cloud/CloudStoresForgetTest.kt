@@ -89,6 +89,12 @@ class CloudStoresForgetTest {
                 "File(host.keep, \"\${RepoFiles.STATE}.tmp\").delete()",
             ),
         )
+        // With a network for the engine (the app's repository) the engine does all of the above; RepositoryForgetRustTest pins its order.
+        assertEquals(1, count(body(repository, "fun forgetLocal(phone: PhoneSide)"), "if (onEngine()) return forgetLocalOnEngine(phone)"))
+        assertInOrder(
+            body(repository, "private fun forgetLocalOnEngine(phone: PhoneSide)"),
+            listOf("checkNotNull(engine).forgetLocal(it)", "caches.forget()", "ShareLinks(host, destination, load) { _, _, _ -> null }.forget()"),
+        )
         assertTrue(stores.contains("const val LIBRARY_DIR = \"cloud-library\""))
     }
 
