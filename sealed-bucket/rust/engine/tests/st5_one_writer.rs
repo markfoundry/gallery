@@ -56,14 +56,17 @@ const RUN: &str = "engine/src/backup/engine.rs";
 const FFI_PORTS: &str = "ffi/src/engine_ports.rs";
 const FACADE: &str = "ffi/src/engine_facade.rs";
 
-/// What may be called, the only files that may call it, and why. The file that declares a call is not its caller.
-fn rules() -> Vec<(&'static str, Vec<&'static str>, &'static str)> {
+const LEDGER: &[&str] = &["engine/src/ports.rs", "engine/src/testkit/s3.rs"];
+
+/// What may be called, the files that declare it (a declaring file is not its caller, for that call only), the only files
+/// that may call it, and why.
+fn rules() -> Vec<(&'static str, &'static [&'static str], Vec<&'static str>, &'static str)> {
     vec![
-        ("bury", vec![WRITER], "only the writer puts a tombstone in the journal"),
-        ("flush_removal", vec![WRITER], "only the writer stores a tombstone"),
+        ("bury", &[JOURNAL], vec![WRITER], "only the writer puts a tombstone in the journal"),
+        ("flush_removal", &[JOURNAL], vec![WRITER], "only the writer stores a tombstone"),
         // The ffi's ledger port passes on the engine's own calls and decides nothing itself.
-        ("mark_removed", vec![WRITER, RUN, FFI_PORTS], "a ledger row is called deleted by the writer, or by a run that read it in the list"),
-        ("unremove", vec![WRITER, RUN, FFI_PORTS], "a ledger row is called live again by the writer, or by a run that read it in the list"),
+        ("mark_removed", LEDGER, vec![WRITER, RUN, FFI_PORTS], "a ledger row is called deleted by the writer, or by a run that read it in the list"),
+        ("unremove", LEDGER, vec![WRITER, RUN, FFI_PORTS], "a ledger row is called live again by the writer, or by a run that read it in the list"),
     ]
 }
 
@@ -77,10 +80,8 @@ fn every_deletion_goes_through_the_one_writer() {
     for must in [WRITER, FILES, JOURNAL, RUN, FACADE, FFI_PORTS, "engine/src/repository.rs", "engine/src/testkit/s3.rs", "engine/src/purge/types.rs"] {
         assert!(all.contains_key(must), "{must} is not read");
     }
-    // Where each is declared: the journal, the queue, and the ledger port with its fake.
-    let declared = [JOURNAL, FILES, "engine/src/ports.rs", "engine/src/testkit/s3.rs"];
-    for (call, allowed, why) in rules() {
-        let used = callers(&all, call, &declared);
+    for (call, declared, allowed, why) in rules() {
+        let used = callers(&all, call, declared);
         let allowed: BTreeSet<String> = allowed.into_iter().map(str::to_owned).collect();
         assert_eq!(used.difference(&allowed).collect::<Vec<_>>(), Vec::<&String>::new(), "{why} ({call})");
         assert_eq!(used, allowed, "a rule that matches nothing any more: {call}");
