@@ -2477,7 +2477,7 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_gcb_ffi_checksum_func_repair_version() and 0xFFFF) != 28384) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_gcb_ffi_checksum_method_enginerepository_back_up() and 0xFFFF) != 25534) {
+    if ((lib.uniffi_gcb_ffi_checksum_method_enginerepository_back_up() and 0xFFFF) != 1797) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_gcb_ffi_checksum_method_enginerepository_cannot_start() and 0xFFFF) != 7302) {
@@ -2486,7 +2486,7 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_gcb_ffi_checksum_method_enginerepository_destination() and 0xFFFF) != 50194) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_gcb_ffi_checksum_method_enginerepository_listed() and 0xFFFF) != 27035) {
+    if ((lib.uniffi_gcb_ffi_checksum_method_enginerepository_listed() and 0xFFFF) != 51050) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_gcb_ffi_checksum_method_enginerepository_release_run() and 0xFFFF) != 14951) {
@@ -4966,6 +4966,11 @@ public interface EngineRepositoryInterface {
     /**
      * One whole backup run (the worker's single call): `None` when a run is going in this process, with nothing sent or
      * saved. `uploads` files at once (kept from 1 to 4); `skip_duplicates`: bytes the bucket holds are not sent again.
+     *
+     * `Err(HostError::Failed)` with the fixed word "the ledger refused a write": a ledger write (`record`, `markRemoved`,
+     * `recordRemoved`, `unremove`) failed and the phone is not full. The target was put down first; no finish is saved
+     * and no target is kept for `listed`, as Kotlin's worker saves no ending for a run that threw. Try the run again.
+     * A ledger with no room is the run's own ending, `PhoneFull`, never this.
      */
     fun `backUp`(`thumbnails`: ThumbnailMakerPort, `ledger`: LedgerPort, `reader`: SourceReaderPort, `sources`: List<BackupSource>, `privateFolders`: List<kotlin.String>, `link`: LinkSourcePort, `control`: BackupControlPort, `notes`: RunNotesPort, `uploads`: kotlin.Int, `skipDuplicates`: kotlin.Boolean, `cancel`: Cancel): BackupResult?
     
@@ -4983,9 +4988,13 @@ public interface EngineRepositoryInterface {
      * Asked after `back_up` (Kotlin `KeyedTarget.listed`, the worker's question once its run ended): whether every file the
      * last run sent is in the list a restore reads. Entries still only in this device's journal are tried once more (the
      * bucket is looked at first), and the answer is false while any is left: such a file is in the bucket and no other
-     * device can find it. True when no run's target is kept (none ran, it could not be made so nothing was sent, or
-     * `release_run` put it down). False while another run is going: nothing is asked of the bucket beside it. The run's own
-     * stop still ends it. Never fails.
+     * device can find it. True when no run's target is kept (none ran, it could not be made so nothing was sent, the run
+     * panicked or failed, a later run started, or `release_run` or a forget put it down). False while another run is going:
+     * nothing is asked of the bucket beside it. The run's own stop still ends it. Never fails.
+     *
+     * The host's side of the contract (Kotlin's worker keeps it by asking inside its hold of the run flag and releasing
+     * in `finally`): ask once the run ended, then call `release_run`. The engine's side: the journal and the state are
+     * read again before the question, inside the run flag (`Repository::listed`).
      */
     fun `listed`(): kotlin.Boolean
     
@@ -5150,10 +5159,16 @@ open class EngineRepository: Disposable, AutoCloseable, EngineRepositoryInterfac
     /**
      * One whole backup run (the worker's single call): `None` when a run is going in this process, with nothing sent or
      * saved. `uploads` files at once (kept from 1 to 4); `skip_duplicates`: bytes the bucket holds are not sent again.
-     */override fun `backUp`(`thumbnails`: ThumbnailMakerPort, `ledger`: LedgerPort, `reader`: SourceReaderPort, `sources`: List<BackupSource>, `privateFolders`: List<kotlin.String>, `link`: LinkSourcePort, `control`: BackupControlPort, `notes`: RunNotesPort, `uploads`: kotlin.Int, `skipDuplicates`: kotlin.Boolean, `cancel`: Cancel): BackupResult? {
+     *
+     * `Err(HostError::Failed)` with the fixed word "the ledger refused a write": a ledger write (`record`, `markRemoved`,
+     * `recordRemoved`, `unremove`) failed and the phone is not full. The target was put down first; no finish is saved
+     * and no target is kept for `listed`, as Kotlin's worker saves no ending for a run that threw. Try the run again.
+     * A ledger with no room is the run's own ending, `PhoneFull`, never this.
+     */
+    @Throws(HostException::class)override fun `backUp`(`thumbnails`: ThumbnailMakerPort, `ledger`: LedgerPort, `reader`: SourceReaderPort, `sources`: List<BackupSource>, `privateFolders`: List<kotlin.String>, `link`: LinkSourcePort, `control`: BackupControlPort, `notes`: RunNotesPort, `uploads`: kotlin.Int, `skipDuplicates`: kotlin.Boolean, `cancel`: Cancel): BackupResult? {
             return FfiConverterOptionalTypeBackupResult.lift(
     callWithHandle {
-    uniffiRustCall() { _status ->
+    uniffiRustCallWithError(HostException) { _status ->
     UniffiLib.uniffi_gcb_ffi_fn_method_enginerepository_back_up(
         it,
         
@@ -5211,9 +5226,13 @@ open class EngineRepository: Disposable, AutoCloseable, EngineRepositoryInterfac
      * Asked after `back_up` (Kotlin `KeyedTarget.listed`, the worker's question once its run ended): whether every file the
      * last run sent is in the list a restore reads. Entries still only in this device's journal are tried once more (the
      * bucket is looked at first), and the answer is false while any is left: such a file is in the bucket and no other
-     * device can find it. True when no run's target is kept (none ran, it could not be made so nothing was sent, or
-     * `release_run` put it down). False while another run is going: nothing is asked of the bucket beside it. The run's own
-     * stop still ends it. Never fails.
+     * device can find it. True when no run's target is kept (none ran, it could not be made so nothing was sent, the run
+     * panicked or failed, a later run started, or `release_run` or a forget put it down). False while another run is going:
+     * nothing is asked of the bucket beside it. The run's own stop still ends it. Never fails.
+     *
+     * The host's side of the contract (Kotlin's worker keeps it by asking inside its hold of the run flag and releasing
+     * in `finally`): ask once the run ended, then call `release_run`. The engine's side: the journal and the state are
+     * read again before the question, inside the run flag (`Repository::listed`).
      */override fun `listed`(): kotlin.Boolean {
             return FfiConverterBoolean.lift(
     callWithHandle {

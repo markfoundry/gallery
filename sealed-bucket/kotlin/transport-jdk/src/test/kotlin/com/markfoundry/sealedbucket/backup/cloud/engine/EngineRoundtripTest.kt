@@ -358,6 +358,38 @@ class EngineRoundtripTest {
         assertEquals(setOf("DCIM/b.jpg"), ledger.records(targetId).keys)
     }
 
+    @Test
+    fun aLedgerWriteThatFailsWhileThePhoneHasRoomEndsTheRunWithATypedErrorAndTheNextRunGoes() {
+        val engine = engine()
+        val attempt = checkNotNull(EngineHost.setup(engine, form).attempt(to.engine(), server.credentials.keyId, server.credentials.secret))
+        val keys = attempt.newKeys()
+        assertEquals(SetupCreated.Done, attempt.create(keys))
+        attempt.keep(keys)
+        keys.discard()
+        val photo = ByteArray(1_000) { (it * 3).toByte() }
+        val source = BackupSource("DCIM/e.jpg", "e.jpg", "DCIM/", photo.size.toLong(), 1_700_000_000_000, 1_700_000_000_000, "image/jpeg", 10, 10, "content://media/5", 5, false)
+        // The file's row cannot be written (a locked database, the phone not full): no ending of a run says that.
+        val locked = object : com.markfoundry.sealedbucket.backup.BackupLedger by MemoryLedger() {
+            override fun record(target: String, record: com.markfoundry.sealedbucket.domain.BackupRecord) = throw IllegalStateException("locked: $PRIVATE_PATH $PRIVATE_WORD")
+        }
+        val thrown = runCatching { backUp(engine, locked, source, photo) }.exceptionOrNull()
+        assertTrue("a typed error, not a panic of the library: $thrown", thrown is com.markfoundry.sealedbucket.ffi.HostException.Failed)
+        assertEquals("the ledger refused a write", (thrown as com.markfoundry.sealedbucket.ffi.HostException.Failed).what)
+        assertCarriesNothingPrivate(thrown)
+        assertTrue("the run left the process's run flag", com.markfoundry.sealedbucket.ffi.runIdle(0))
+        // The target was put down before the call failed (the file's entry is in the list), and none is kept for the question.
+        assertEquals(1, server.objects.keys.count { it.startsWith(PREFIX + "x/") })
+        val before = server.requests.size
+        assertTrue(engine.listed())
+        assertEquals("no target is kept by a run that failed", before, server.requests.size)
+        // The next run finds the file in the bucket and writes its row: nothing is sent twice.
+        val ledger = MemoryLedger()
+        val next = checkNotNull(backUp(engine, ledger, source, photo))
+        assertEquals(listOf(BackupEnd.Complete, 1), listOf(next.end, next.copied + next.alreadyThere))
+        assertEquals(1, server.objects.keys.count { it.startsWith(PREFIX + "o/") })
+        assertEquals(setOf("DCIM/e.jpg"), ledger.records(targetId).keys)
+    }
+
     /** What a throw in a port says must not come back across: not its text, not its stack (the generated code sends `stackTraceToString()`). */
     private fun assertCarriesNothingPrivate(thrown: Throwable?) {
         val text = thrown?.message.orEmpty()
