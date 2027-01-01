@@ -120,26 +120,36 @@ class CloudCachesTest {
         saved(media, 1)
         lastOpened(media, 1, System.currentTimeMillis() - CachePolicy.DAY_MS - CachePolicy.HOUR_MS)
         val old = File(media, "$stamp/${id(1)}")
-        // The store's lock held (a first load, a write): the sweep waits on its thread, and the calls made meanwhile start no other.
-        val store = SealedStore.of(media, stamp, { CachePolicy.DEFAULT_CAP }, { Long.MAX_VALUE / 4 })
+        // The sweep held on its own thread, where the phone's repository is made (the store's own lock is the engine's now, out of a test's reach):
+        // it waits there, and the calls made meanwhile start no other.
         val held = java.util.concurrent.CountDownLatch(1)
         val go = java.util.concurrent.CountDownLatch(1)
-        val holder = Thread {
-            synchronized(store) {
-                held.countDown()
-                go.await(10, java.util.concurrent.TimeUnit.SECONDS)
+        // The stub jar's wrapper hands nothing on to its base: every folder is given here.
+        val slow = object : ContextWrapper(null) {
+            override fun getApplicationContext(): Context = this
+
+            override fun getFilesDir(): File = c.filesDir
+
+            override fun getNoBackupFilesDir(): File = c.noBackupFilesDir
+
+            override fun getCacheDir(): File {
+                if (Thread.currentThread().name == "cloud-cache-sweep") {
+                    held.countDown()
+                    go.await(10, java.util.concurrent.TimeUnit.SECONDS)
+                }
+                return c.cacheDir
             }
-        }.apply { start() }
+        }
         val started = CloudCaches.sweepsStarted.get()
         try {
+            CloudCaches.sweepNow(slow)
             assertTrue(held.await(5, java.util.concurrent.TimeUnit.SECONDS))
-            repeat(3) { CloudCaches.sweepNow(c) }
+            repeat(2) { CloudCaches.sweepNow(slow) }
             assertEquals("one sweep at a time", 1, CloudCaches.sweepsStarted.get() - started)
             assertFalse("it waits, off the caller's thread", CloudCaches.awaitSweep(200))
             assertTrue(old.exists())
         } finally {
             go.countDown()
-            holder.join(5_000)
         }
         assertTrue(CloudCaches.awaitSweep(5_000))
         assertFalse("past its day", old.exists())
