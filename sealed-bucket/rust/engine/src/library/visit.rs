@@ -80,6 +80,8 @@ pub trait ThumbSource: Send + Sync {
     }
     /// "Clear saved copies": the kept thumbnails go.
     fn clear(&self) {}
+    /// The kept thumbnail of `id` goes (deleted from the backup, its hold over).
+    fn forget(&self, _id: &str) {}
 }
 
 /// Originals, opened by decrypting only the chunks needed (Kotlin `OriginalOpener`).
@@ -97,6 +99,8 @@ pub trait OriginalOpener: Send + Sync {
     fn on_phone(&self, _id: &str) -> Option<String> {
         None
     }
+    /// The saved copy of `id` goes (deleted from the backup, its hold over).
+    fn forget(&self, _id: &str) {}
 }
 
 impl ThumbSource for ThumbStore {
@@ -111,6 +115,10 @@ impl ThumbSource for ThumbStore {
     fn clear(&self) {
         ThumbStore::clear(self);
     }
+
+    fn forget(&self, id: &str) {
+        ThumbStore::forget_id(self, id);
+    }
 }
 
 impl OriginalOpener for CloudOriginals {
@@ -124,6 +132,10 @@ impl OriginalOpener for CloudOriginals {
 
     fn video(&self, id: &str, allow_metered: bool) -> Option<VideoHandle> {
         Some(CloudOriginals::video(self, id, allow_metered))
+    }
+
+    fn forget(&self, id: &str) {
+        CloudOriginals::forget(self, id);
     }
 }
 
@@ -530,6 +542,17 @@ impl LibraryVisit {
         let saved_ms = saved.as_ref().map_or(0, |x| x.saved_at_ms);
         let end = match v {
             Visit::Done { rows, health, saved_at_ms, .. } => {
+                // An item deleted from the backup keeps its saved thumbnail and copy while it is held; once its purge time
+                // has come they go from this phone too (spec/CLOUD_DELETE.md section 9), at every read of the list.
+                let now = self.clock.now_ms();
+                let due: Vec<String> = s.index.deleted().map(|d| d.values().filter(|t| t.purge_after_ms <= now).map(|t| t.id.clone()).collect()).unwrap_or_default();
+                for id in &due {
+                    s.thumbs.forget(id);
+                    s.originals.forget(id);
+                }
+                if !due.is_empty() {
+                    self.log.i(TAG.to_owned(), format!("visit: saved copies dropped for due ids={}", due.len()));
+                }
                 lock(&self.inner).fresh_at_ms = self.clock.now_ms();
                 Some(LibraryState::Ready { rows: marked(&rows, &matched.wait()), health, saved_at_ms, fresh: true })
             }
@@ -872,6 +895,10 @@ impl ThumbSource for PhoneThumbs {
     fn clear(&self) {
         self.store.clear();
     }
+
+    fn forget(&self, id: &str) {
+        self.store.forget_id(id);
+    }
 }
 
 /// The session's originals, with the phone's own file of each (Kotlin `CloudOriginals(phone = ...)`).
@@ -895,6 +922,10 @@ impl OriginalOpener for PhoneOriginals {
 
     fn on_phone(&self, id: &str) -> Option<String> {
         self.phone.uri_of(id)
+    }
+
+    fn forget(&self, id: &str) {
+        self.originals.forget(id);
     }
 }
 

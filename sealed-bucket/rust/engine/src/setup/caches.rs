@@ -231,7 +231,7 @@ impl LibraryCaches {
     /// objects that stay. Nothing is open here (the per-object store with its leases is not ported yet).
     fn sweep_stamp(&self, stamp: &str, cap: u64) -> Vec<policy::Kept> {
         let dir = format!("{}/{stamp}", files::MEDIA);
-        let (kept, dirty) = self.index_of(&dir);
+        let (kept, dirty) = index_of(&*self.host.cache, &dir);
         let now = self.host.clock.now_ms();
         let saved: u64 = kept.iter().map(|(k, _)| k.bytes).sum();
         let plain: Vec<policy::Kept> = kept.iter().map(|(k, _)| k.clone()).collect();
@@ -244,55 +244,23 @@ impl LibraryCaches {
             let _ = self.host.cache.delete(format!("{dir}/{id}.map"));
         }
         let stay: Vec<(policy::Kept, u64)> = kept.into_iter().filter(|(k, _)| !gone.contains(&k.id)).collect();
-        let mut text = format!("{SEALED_INDEX_VERSION}\n");
-        for (k, length) in &stay {
-            text.push_str(&format!("{} {} {} {} {length}\n", k.id, k.taken_ms, k.last_access_ms, k.bytes));
-        }
-        let _ = self.host.cache.replace(format!("{dir}/{SEALED_INDEX}"), text.into_bytes());
+        write_index(&*self.host.cache, &dir, &stay);
         stay.into_iter().map(|(k, _)| k).collect()
-    }
-
-    /// The index of a stamp's folder (Kotlin `SealedStore.load`): each line's object and its object length, only when its
-    /// data and map files are both there; a line that is not one is skipped. Files no kept line names go. `true` beside:
-    /// the index named what is not kept, so it is written again.
-    fn index_of(&self, dir: &str) -> (Vec<(policy::Kept, u64)>, bool) {
-        let files: HashSet<String> = self.host.cache.list(format!("{dir}/")).unwrap_or_default().into_iter().map(|e| e.name).collect();
-        let index = format!("{dir}/{SEALED_INDEX}");
-        let text = match self.host.cache.read(index.clone()) {
-            Ok(Some(bytes)) => String::from_utf8(bytes).unwrap_or_default(),
-            _ => String::new(),
-        };
-        let mut lines = text.split('\n');
-        let mut listed = 0;
-        let mut kept = Vec::new();
-        if lines.next() == Some(SEALED_INDEX_VERSION) {
-            for line in lines {
-                if !line.is_empty() {
-                    listed += 1;
-                }
-                let [id, taken, access, bytes, length] = line.split(' ').collect::<Vec<_>>()[..] else { continue };
-                if !gcb_core::index::is_id(id) || !files.contains(&format!("{dir}/{id}")) || !files.contains(&format!("{dir}/{id}.map")) {
-                    continue;
-                }
-                let (Ok(taken_ms), Ok(last_access_ms), Ok(bytes), Ok(length)) = (taken.parse(), access.parse(), bytes.parse(), length.parse()) else { continue };
-                kept.push((policy::Kept { id: id.to_owned(), taken_ms, last_access_ms, bytes }, length));
-            }
-        }
-        let ids: HashSet<&str> = kept.iter().map(|(k, _)| k.id.as_str()).collect();
-        for f in &files {
-            let id = f.strip_prefix(&format!("{dir}/")).unwrap_or(f);
-            if *f != index && !ids.contains(id.strip_suffix(".map").unwrap_or(id)) {
-                let _ = self.host.cache.delete(f.clone());
-            }
-        }
-        let dirty = listed != kept.len();
-        (kept, dirty)
     }
 
     /// What a killed process left open goes (once a process), and every saved copy past its time.
     pub fn sweep_open(&self, cap: u64) {
         ChunkCache::sweep_once(&*self.host.cache, files::OPEN);
         self.sweep_saved(cap);
+    }
+
+    /// The saved thumbnail and the saved copy of each of `ids` under `stamp` go now (Kotlin `forgetIds`; its `cap` only
+    /// makes the store there). A name that is no id is never joined to a folder.
+    pub fn forget_ids(&self, stamp: &str, ids: &HashSet<String>) {
+        for id in ids.iter().filter(|id| gcb_core::index::is_id(id)) {
+            let _ = self.host.cache.delete(format!("{}/{stamp}/{id}", files::THUMBS));
+        }
+        forget_copies(&*self.host.cache, stamp, ids.iter().map(String::as_str));
     }
 
     /// "Clear saved copies": every kept original goes.
@@ -311,5 +279,70 @@ impl LibraryCaches {
         delete_tree(&*self.host.cache, files::THUMBS);
         delete_tree(&*self.host.cache, files::MEDIA);
         ChunkCache::sweep(&*self.host.cache, files::OPEN);
+    }
+}
+
+/// The index of a stamp's folder (Kotlin `SealedStore.load`): each line's object and its object length, only when its
+/// data and map files are both there; a line that is not one is skipped. Files no kept line names go. `true` beside:
+/// the index named what is not kept, so it is written again.
+fn index_of(cache: &dyn Store, dir: &str) -> (Vec<(policy::Kept, u64)>, bool) {
+    let files: HashSet<String> = cache.list(format!("{dir}/")).unwrap_or_default().into_iter().map(|e| e.name).collect();
+    let index = format!("{dir}/{SEALED_INDEX}");
+    let text = match cache.read(index.clone()) {
+        Ok(Some(bytes)) => String::from_utf8(bytes).unwrap_or_default(),
+        _ => String::new(),
+    };
+    let mut lines = text.split('\n');
+    let mut listed = 0;
+    let mut kept = Vec::new();
+    if lines.next() == Some(SEALED_INDEX_VERSION) {
+        for line in lines {
+            if !line.is_empty() {
+                listed += 1;
+            }
+            let [id, taken, access, bytes, length] = line.split(' ').collect::<Vec<_>>()[..] else { continue };
+            if !gcb_core::index::is_id(id) || !files.contains(&format!("{dir}/{id}")) || !files.contains(&format!("{dir}/{id}.map")) {
+                continue;
+            }
+            let (Ok(taken_ms), Ok(last_access_ms), Ok(bytes), Ok(length)) = (taken.parse(), access.parse(), bytes.parse(), length.parse()) else { continue };
+            kept.push((policy::Kept { id: id.to_owned(), taken_ms, last_access_ms, bytes }, length));
+        }
+    }
+    let ids: HashSet<&str> = kept.iter().map(|(k, _)| k.id.as_str()).collect();
+    for f in &files {
+        let id = f.strip_prefix(&format!("{dir}/")).unwrap_or(f);
+        if *f != index && !ids.contains(id.strip_suffix(".map").unwrap_or(id)) {
+            let _ = cache.delete(f.clone());
+        }
+    }
+    let dirty = listed != kept.len();
+    (kept, dirty)
+}
+
+/// The index of `dir` written again with the objects in `stay`.
+fn write_index(cache: &dyn Store, dir: &str, stay: &[(policy::Kept, u64)]) {
+    let mut text = format!("{SEALED_INDEX_VERSION}\n");
+    for (k, length) in stay {
+        text.push_str(&format!("{} {} {} {} {length}\n", k.id, k.taken_ms, k.last_access_ms, k.bytes));
+    }
+    let _ = cache.replace(format!("{dir}/{SEALED_INDEX}"), text.into_bytes());
+}
+
+/// Kotlin `SealedStore.forget` for each of `ids`: everything kept of it under `stamp` goes (its data and its map), and
+/// the index is written again when it named one. A name that is no id is never joined to the folder.
+pub(crate) fn forget_copies<'a>(cache: &dyn Store, stamp: &str, ids: impl IntoIterator<Item = &'a str>) {
+    let ids: HashSet<&str> = ids.into_iter().filter(|id| gcb_core::index::is_id(id)).collect();
+    if ids.is_empty() {
+        return;
+    }
+    let dir = format!("{}/{stamp}", files::MEDIA);
+    let (kept, _) = index_of(cache, &dir);
+    for id in &ids {
+        let _ = cache.delete(format!("{dir}/{id}"));
+        let _ = cache.delete(format!("{dir}/{id}.map"));
+    }
+    let stay: Vec<(policy::Kept, u64)> = kept.iter().filter(|(k, _)| !ids.contains(k.id.as_str())).cloned().collect();
+    if stay.len() != kept.len() {
+        write_index(cache, &dir, &stay);
     }
 }

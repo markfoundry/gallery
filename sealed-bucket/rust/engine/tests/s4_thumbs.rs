@@ -447,3 +447,26 @@ fn a_tile_that_scrolled_away_while_it_waited_for_a_lane_asks_for_nothing() {
     assert_eq!(ThumbResult::Unavailable { why: OpenWhy::Closed, refused: None }, waiting.join().unwrap());
     assert_eq!(0, t.rig.bucket.count(Method::Get, &format!("t/{}", orig_id(LANES as u32 + 1))), "the scrolled-away tile asked for nothing");
 }
+
+#[test]
+fn the_kept_copy_of_an_id_deleted_from_the_backup_goes_and_no_other_file_does() {
+    let t = T::new();
+    let s = t.store();
+    for n in 1..=3 {
+        t.rig.put_thumb(n, 3000);
+        jpeg(s.jpeg(&orig_id(n), false));
+    }
+    assert_eq!(ids(1..=3), t.kept());
+    let names = t.cache.names().len();
+    s.forget_id(&orig_id(2));
+    assert_eq!(ids([1, 3]), t.kept());
+    // A name that is not an id is never joined to the folder; an id nothing is kept of changes nothing.
+    for not in [RECENT.to_owned(), format!("../{}", orig_id(1)), format!("{}/", orig_id(1)), orig_id(2), orig_id(9)] {
+        s.forget_id(&not);
+    }
+    assert_eq!(ids([1, 3]), t.kept());
+    assert_eq!(t.cache.names().len(), names - 1);
+    let asked = t.gets();
+    jpeg(s.jpeg(&orig_id(1), false));
+    assert_eq!(asked, t.gets(), "what stays still opens with no request");
+}

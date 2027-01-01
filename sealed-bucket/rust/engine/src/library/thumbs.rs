@@ -328,6 +328,14 @@ impl ThumbStore {
         }
     }
 
+    /// The kept copy of `id` goes (the item was deleted from the backup and its hold is over). A name that is no id is
+    /// never joined to the folder.
+    pub fn forget_id(&self, id: &str) {
+        if gcb_core::index::is_id(id) && matches!(self.cache.read_range(self.name(id), 0, 1), Ok(Some(_))) {
+            self.forget(id);
+        }
+    }
+
     fn forget(&self, id: &str) {
         let name = self.name(id);
         let n = self.size_of(&name);

@@ -250,6 +250,15 @@ impl Repository {
         crate::setup::caches::LibraryCaches::new(self.host.clone()).sweep_saved(cap);
     }
 
+    /// A removal settled and the purge time of `ids` has come: their saved thumbnails and copies go from this device now.
+    /// The next read of the list would sweep them too; this does not wait for one. No file is touched when nothing could start from
+    /// what is saved.
+    pub fn forget_gone(&self, ids: &std::collections::HashSet<String>) {
+        if let Some(stamp) = self.stamp() {
+            crate::setup::caches::LibraryCaches::new(self.host.clone()).forget_ids(&stamp, ids);
+        }
+    }
+
     pub fn clear_saved_copies(&self) {
         crate::setup::caches::LibraryCaches::new(self.host.clone()).clear_saved();
     }
