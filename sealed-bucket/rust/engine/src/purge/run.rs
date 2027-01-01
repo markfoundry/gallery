@@ -4,12 +4,12 @@
 //! day, and whose every data version was written before the segment that holds the tombstone. Any doubt keeps the object:
 //! a time that cannot be read is "written now", a listing that is not whole ends the purge, a failed request ends it too.
 
-use super::types::{PurgeAsk, PurgeFailed, PurgePause, PurgeResult, PurgeStep};
+use super::types::{PurgeAsk, PurgePause, PurgeResult, PurgeStep};
 use crate::bucket::client::S3Client;
 use crate::bucket::erase::{ErasableKind, ObjectVersion, erasable_name, is_id};
 use crate::error::CloudError;
-use crate::index_view::{DAY_MS, IndexView, SegmentAt, Tombstone};
-use gcb_core::repo::{MARKER_MAX, Marker, read_marker};
+use crate::index_view::{DAY_MS, SegmentAt, Tombstone};
+use gcb_core::repo::{MARKER_MAX, Marker};
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 /// What the bucket did with one erase (Kotlin `Erased`).
@@ -41,28 +41,22 @@ pub trait PurgeBucket {
     fn hide(&mut self, kind: ErasableKind, id: &str) -> Result<Erased, CloudError>;
 }
 
-/// What a purge decides from (the arguments of Kotlin `Purge.run`).
-pub struct Facts<'a> {
-    /// The purge clock, the earlier of the phone's and the bucket's; `None`: the bucket has given no time yet.
-    pub clock_ms: Option<i64>,
-    /// `repo.json` as read in this run.
-    pub marker: Option<Marker>,
-    /// The index read whole from the bucket in this run, and its segments with their times.
-    pub view: &'a IndexView,
-    pub segments: &'a [SegmentAt],
-    /// Ids nothing is asked about.
-    pub already: &'a HashSet<String>,
-    /// This key is known to be unable to erase a version.
-    pub cannot_erase: bool,
+/// A purge that a failed request ended. `so_far` is what it had done by then: the ids wholly gone, the ids kept, the
+/// requests answered. The id it was at is in none of its lists (part of it may be gone): the next purge lists it again and
+/// takes out what is left. The writer's step hands on the error alone, as Kotlin's throw does.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PurgeFailed {
+    pub error: CloudError,
+    pub so_far: PurgeResult,
 }
 
 /// What a purge has done so far.
 struct Tally {
     erased: Vec<String>,
     kept: BTreeMap<String, Tombstone>,
-    hidden: usize,
+    hidden: u32,
     refused: bool,
-    requests: usize,
+    requests: u32,
 }
 
 impl Tally {
@@ -75,13 +69,14 @@ fn paused(why: PurgePause) -> Result<PurgeResult, PurgeFailed> {
     Ok(PurgeResult { paused: Some(why), ..PurgeResult::default() })
 }
 
-/// Kotlin `Purge.run`. `stop` is asked before each id; a purge that stops answers what it did, as one that ends. A request
-/// that fails ends it with what it had done ([`PurgeFailed`]): nothing more is asked, nothing more is erased.
-pub fn run(facts: &Facts<'_>, bucket: &mut dyn PurgeBucket, stop: &dyn Fn() -> bool) -> Result<PurgeResult, PurgeFailed> {
-    let Some(clock) = facts.clock_ms else {
+/// Kotlin `Purge.run`, over what the writer hands it. `ask.stop` is asked before each id; a purge that stops answers what
+/// it did, as one that ends. A request that fails ends it with what it had done ([`PurgeFailed`]): nothing more is asked,
+/// nothing more is erased. (`ask.preload` is the step's: this only asks `bucket`.)
+pub fn run(ask: &PurgeAsk<'_>, bucket: &mut dyn PurgeBucket) -> Result<PurgeResult, PurgeFailed> {
+    let Some(clock) = ask.clock_ms else {
         return paused(PurgePause::Clock);
     };
-    let raised = match facts.marker {
+    let raised = match ask.marker {
         Some(Marker::Accepted { version, raised_ms }) if version == MARKER_MAX => raised_ms,
         _ => None,
     };
@@ -90,25 +85,25 @@ pub fn run(facts: &Facts<'_>, bucket: &mut dyn PurgeBucket, stop: &dyn Fn() -> b
     if !raised.is_some_and(|r| clock >= r && clock.wrapping_sub(r) >= DAY_MS) {
         return paused(PurgePause::Marker);
     }
-    if facts.view.paused() {
+    if ask.view.paused() {
         return paused(PurgePause::Index);
     }
-    let replaced: HashSet<u32> = facts.segments.iter().flat_map(|s| s.replaces.iter().copied().filter(move |r| *r != s.seq)).collect();
-    let read: Vec<&SegmentAt> = facts.segments.iter().filter(|s| !replaced.contains(&s.seq)).collect();
-    let mut tally = Tally { erased: Vec::new(), kept: BTreeMap::new(), hidden: 0, refused: facts.cannot_erase, requests: 0 };
-    let mut ids = facts.view.purgeable(clock);
+    let replaced: HashSet<u32> = ask.segments.iter().flat_map(|s| s.segment.replaces.iter().copied().filter(move |r| *r != s.segment.seq)).collect();
+    let read: Vec<&SegmentAt> = ask.segments.iter().filter(|s| !replaced.contains(&s.segment.seq)).collect();
+    let mut tally = Tally { erased: Vec::new(), kept: BTreeMap::new(), hidden: 0, refused: ask.cannot_erase, requests: 0 };
+    let mut ids = ask.view.purgeable(clock);
     ids.sort_unstable();
     for id in ids {
-        if facts.already.contains(id) {
+        if ask.already.contains(id) {
             continue;
         }
-        if stop() {
+        if (ask.stop)() {
             break;
         }
         if !is_id(id) {
             continue;
         }
-        let Some(tombstone) = facts.view.of_id(id).tombstone else {
+        let Some(tombstone) = ask.view.of_id(id).tombstone else {
             continue;
         };
         if let Err(error) = one(id, tombstone, &read, bucket, &mut tally) {
@@ -121,7 +116,7 @@ pub fn run(facts: &Facts<'_>, bucket: &mut dyn PurgeBucket, stop: &dyn Fn() -> b
 /// One id, in the order of section 6.1: kept, hidden, or its thumbnail's versions erased and then its original's.
 fn one(id: &str, t: Tombstone, read: &[&SegmentAt], bucket: &mut dyn PurgeBucket, tally: &mut Tally) -> Result<(), CloudError> {
     // The earliest segment that holds this very line: nothing of the id written as late as it is erased.
-    let holds = |s: &&&SegmentAt| s.tombstones.iter().any(|x| x.id == id && x.at_ms == t.at_ms && x.purge_after_ms == t.purge_after_ms);
+    let holds = |s: &&&SegmentAt| s.segment.tombstones.iter().any(|x| x.id == id && x.at_ms == t.at_ms && x.purge_after_ms == t.purge_after_ms);
     let Some(since) = read.iter().filter(holds).map(|s| s.modified_ms).min() else {
         tally.kept.insert(id.to_owned(), t);
         return Ok(());
@@ -202,10 +197,6 @@ fn hidden_already(versions: &[ObjectVersion]) -> bool {
 fn erase_one(bucket: &mut dyn PurgeBucket, kind: ErasableKind, id: &str, v: &ObjectVersion, hide_only: bool) -> Result<Erased, CloudError> {
     if hide_only && v.id.is_some() { bucket.hide(kind, id) } else { bucket.erase(kind, id, v.id.as_deref()) }
 }
-
-/// Up to this many ids are asked about one by one; past it the versions are listed whole (section 6.2; Kotlin
-/// `Removals.PER_ID_AT_MOST`).
-pub const PER_ID_AT_MOST: usize = 50;
 
 const NOT_AN_ID: CloudError = CloudError::BadAnswer("not an object id");
 
@@ -303,20 +294,21 @@ impl PurgeBucket for BucketPurge<'_> {
     }
 }
 
-/// Step 6 of the writer's run (Kotlin `Removals.run`, "Step 6: the purge"): by the earlier of the two clocks, over the list
-/// as the writer read it, in a bucket made for this one purge.
+/// Step 6 of the writer's run (Kotlin `Removals.run`, "Step 6: the purge"): by the clock and over the list the writer hands
+/// it, in a bucket made for this one purge from the writer's own client.
 pub struct Purge;
 
 impl PurgeStep for Purge {
-    fn purge(&self, s3: &S3Client, ask: &PurgeAsk<'_>, stop: &dyn Fn() -> bool) -> Result<PurgeResult, PurgeFailed> {
-        // Never the phone's clock alone: with no time from the bucket there is no purge clock, and the purge waits.
-        let clock_ms = s3.bucket_clock.now_ms().map(|bucket| bucket.min(ask.phone_now_ms));
-        let mut bucket = BucketPurge::new(s3);
-        if clock_ms.is_some_and(|c| ask.view.purgeable(c).into_iter().filter(|id| !ask.already.contains(*id)).count() > PER_ID_AT_MOST) {
-            bucket.preload().map_err(|error| PurgeFailed { error, so_far: PurgeResult::default() })?;
+    fn run(&self, client: &S3Client, ask: &PurgeAsk<'_>) -> Result<PurgeResult, CloudError> {
+        let mut bucket = BucketPurge::new(client);
+        if ask.preload {
+            bucket.preload()?;
         }
-        let marker = ask.marker.and_then(|bytes| read_marker(bytes).ok());
-        let facts = Facts { clock_ms, marker, view: ask.view, segments: ask.segments, already: ask.already, cannot_erase: ask.cannot_erase };
-        run(&facts, &mut bucket, stop)
+        run(ask, &mut bucket).map_err(|failed| failed.error)
     }
+}
+
+/// The purge the writer of deletions runs (`purge::step`).
+pub fn step() -> Box<dyn PurgeStep> {
+    Box::new(Purge)
 }

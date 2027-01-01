@@ -1,12 +1,16 @@
-//! What the writer of deletions and the purge hand each other (Kotlin `PurgePause`, `PurgeResult` and the call of step 6
-//! in `Removals.run`). No bucket call is named here: the one file that may take an object out is `run.rs`.
+//! What the writer of deletions and the purge share (Kotlin `Purge.run(...)`'s call and `PurgeResult`, `PurgePause`,
+//! `SegmentAt`; spec/CLOUD_DELETE.md section 6): the writer runs the purge as its step 6, after its own guards, through
+//! [`PurgeStep`], and keeps what the purge found in its records. Nothing here reaches a bucket.
 
 use crate::bucket::client::S3Client;
 use crate::error::CloudError;
-use crate::index_view::{IndexView, SegmentAt, Tombstone};
+use crate::index_view::{IndexView, Tombstone};
+use gcb_core::repo::Marker;
 use std::collections::{BTreeMap, HashSet};
 
-/// Why nothing was looked at (Kotlin `PurgePause`).
+pub use crate::index_view::SegmentAt;
+
+/// Why a purge did not look at any id (Kotlin `PurgePause`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PurgePause {
     /// No valid time from the bucket yet in this process.
@@ -20,46 +24,53 @@ pub enum PurgePause {
 /// What one purge did (Kotlin `PurgeResult`).
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct PurgeResult {
-    /// Ids whose objects are gone now: taken out here, or found with nothing left.
+    /// Ids whose objects are gone now: erased here, or found with nothing left to erase.
     pub erased: Vec<String>,
     /// Ids left alone because something of theirs was written as late as the tombstone's segment, each with the tombstone
-    /// it was kept under.
+    /// it was kept under (by id, in order).
     pub kept: BTreeMap<String, Tombstone>,
     pub paused: Option<PurgePause>,
     /// Ids whose names could only be hidden, or were found hidden: still stored.
-    pub hidden: usize,
-    /// This key cannot take out a version: known before this run, or found in it.
+    pub hidden: u32,
+    /// This key cannot erase a version: known before this run, or found in it.
     pub cannot_erase: bool,
-    /// Requests that took out or hid a version and were answered, `t/<id>` before `o/<id>` for each id.
-    pub requests: usize,
+    /// Versions erased, in the order they went: `t/<id>` before `o/<id>` for each id.
+    pub requests: u32,
 }
 
-/// A purge that a failed request ended. `so_far` is what it had done by then: the ids wholly gone, the ids kept, the
-/// requests answered. The id it was at is in none of its lists (part of it may be gone): the next purge lists it again and
-/// takes out what is left. Kotlin throws here and the result is lost; nothing in `so_far` can cause an erase.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct PurgeFailed {
-    pub error: CloudError,
-    pub so_far: PurgeResult,
-}
-
-/// What step 6 of the writer's run hands the purge (Kotlin `Removals.run`, the arguments of `Purge.run`).
+/// What the writer hands the purge (the arguments of Kotlin `Purge.run`, and the writer's own choice to list everything
+/// first).
 pub struct PurgeAsk<'a> {
-    /// The phone's own clock now. The purge goes by the earlier of it and the bucket's clock, which it asks the client for.
-    pub phone_now_ms: i64,
-    /// `repo.json` as this run read it back (after any raise); `None` when there is none.
-    pub marker: Option<&'a [u8]>,
-    /// The index read whole from the bucket in this run, after every line this run stored.
+    /// The purge clock: the earlier of the phone's and the bucket's. `None`: the bucket has given no time yet.
+    pub clock_ms: Option<i64>,
+    /// `repo.json` as read in this run. `None`: none, or one of a newer format.
+    pub marker: Option<Marker>,
+    /// The index read whole from the bucket in this run, and each segment read with its time.
     pub view: &'a IndexView,
     pub segments: &'a [SegmentAt],
-    /// Ids nothing is asked about: recorded as gone on this phone, or with a put back waiting in the queue.
+    /// Ids nothing is asked about and nothing is erased of: recorded as erased on this phone, or with a put back in the queue.
     pub already: &'a HashSet<String>,
-    /// This access key is on record as unable to take out a version.
+    /// This key is known to be unable to erase a version.
     pub cannot_erase: bool,
+    /// Asked before each id.
+    pub stop: &'a dyn Fn() -> bool,
+    /// Kotlin `BucketPurge.preload`: more than `PER_ID_AT_MOST` ids are to be looked at, so the versions under `o/` and
+    /// `t/` are listed whole first, in place of two requests an id.
+    pub preload: bool,
 }
 
-/// Step 6 as the writer calls it: the real one is in `run.rs`; a test of the writer hands in its own.
+/// The purge as the writer runs it: Kotlin `Purge.run` over a `BucketPurge` of the writer's own client. **The only code
+/// that takes anything out of a bucket.** An error is a request that failed (the writer ends its run on it as on any
+/// other); nothing that was erased before it is told, which costs one more look at those ids in the next run.
 pub trait PurgeStep: Send + Sync {
-    /// `stop` is asked before each id. A pause is an answer (`paused`), never an error.
-    fn purge(&self, s3: &S3Client, ask: &PurgeAsk<'_>, stop: &dyn Fn() -> bool) -> Result<PurgeResult, PurgeFailed>;
+    fn run(&self, client: &S3Client, ask: &PurgeAsk<'_>) -> Result<PurgeResult, CloudError>;
+}
+
+/// The step of a build that has no purge: it erases nothing and fails, so a run that asked for a purge cannot end as done.
+pub struct NoPurge;
+
+impl PurgeStep for NoPurge {
+    fn run(&self, _: &S3Client, _: &PurgeAsk<'_>) -> Result<PurgeResult, CloudError> {
+        Err(CloudError::BadAnswer("no purge in this build"))
+    }
 }

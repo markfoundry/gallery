@@ -2,7 +2,7 @@
 //! index. For each id, whether it is live (its entry is shown) or deleted (a tombstone later than every one of its entries
 //! decides it: hidden everywhere, held or due by the reader's clock), and what could not be read. A tie between an entry and
 //! a tombstone goes to the entry; a damaged tombstone deletes nothing. The lines are read by `gcb_core::index::parse_segment2`
-//! and nothing here parses; this side only reads (no tombstone is written by this engine yet).
+//! and nothing here parses; this side only reads (the writer of deletions is `removals`).
 
 use crate::entry::{self, CloudEntry};
 use std::collections::{HashMap, HashSet};
@@ -59,21 +59,13 @@ pub struct Segment2 {
     pub raises_marker: bool,
 }
 
-/// A segment of the index as a purge needs it (Kotlin `SegmentAt`): its number, what it replaces, the tombstones it holds,
-/// and when the provider says its object was written. `modified_ms` is `i64::MIN` when the listing gave no time that can
-/// be read: every object then counts as written as late as it, and a purge keeps the ids it names.
+/// A segment of the index as a purge needs it (Kotlin `SegmentAt`): what it holds, and when the provider says it was
+/// written. One with no time that can be read is given the earliest time there is (`i64::MIN`): everything of its ids then
+/// counts as written after it, and nothing of them is erased.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SegmentAt {
-    pub seq: u32,
-    pub replaces: Vec<u32>,
-    pub tombstones: Vec<Tombstone>,
+    pub segment: Segment2,
     pub modified_ms: i64,
-}
-
-impl SegmentAt {
-    pub fn of(segment: &Segment2, modified_ms: Option<i64>) -> SegmentAt {
-        SegmentAt { seq: segment.seq, replaces: segment.replaces.clone(), tombstones: segment.tombstones.clone(), modified_ms: modified_ms.unwrap_or(i64::MIN) }
-    }
 }
 
 /// A segment's plaintext by the format 2 rules, or `None` when it is unreadable (as `entry::parse_segment` says).
