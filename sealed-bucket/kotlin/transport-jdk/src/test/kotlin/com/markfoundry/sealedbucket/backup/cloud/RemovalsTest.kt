@@ -1453,6 +1453,28 @@ class RemovalsTest {
         assertTrue("nothing is erased by this run", w.both(ids[0]))
     }
 
+    /** `Date` has whole seconds: the answer to the list read again sets the bucket clock back behind the line this run wrote a moment into that second. */
+    @Test
+    fun anEraseNowIsDueInItsOwnRunThoughALaterAnswerSetsTheClockBack() {
+        val w = World()
+        val ids = w.backup(1)
+        w.pass(HOUR)
+        w.delete(ids)
+        val seen = w.winner(ids[0])
+        w.pass(HOUR)
+        assertTrue(w.removals().request(ids, RemovalMode.EraseNow, mapOf(ids[0] to seen)) is Asked.Queued)
+        // 300 ms pass before each queued id (where a run asks whether to stop), and none between the last answer and the settling.
+        var elapsed = 0L
+        val removals = w.rig.removals(w.ledger, { w.phoneNow }, w.running, w.settled, s3 = w.rig.s3(clock = BucketClock { elapsed }))
+        val run = removals.run(purge = false) {
+            elapsed += 300
+            false
+        }
+        assertEquals(RemovalEnd.DONE, run.end)
+        assertEquals("written 300 ms after the answer it took the time from", w.bucketNow + 300, w.winner(ids[0]).atMs)
+        assertEquals("due by the clock it was written by", ids, w.gone)
+    }
+
     @Test
     fun aPutBackIsSettledByARunThatDoesNotPurge() {
         val w = World()

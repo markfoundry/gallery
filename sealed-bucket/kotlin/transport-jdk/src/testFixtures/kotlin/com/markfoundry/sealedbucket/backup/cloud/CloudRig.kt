@@ -50,8 +50,8 @@ class CloudRig(val dir: File, val server: FakeS3Server = FakeS3Server(), val pre
     }
 
     /** The client's time is the real one plus every wait it asked for: a retry that waits does not make a second request "quick". */
-    fun s3(credentials: com.markfoundry.sealedbucket.net.BucketCredentials = server.credentials, log: CoreLog = CoreLog.None) =
-        S3Client(gateway(credentials), prefix, stop = { stopped }, sleep = { sleeps += it }, now = { System.currentTimeMillis() + sleeps.sum() }, log = log)
+    fun s3(credentials: com.markfoundry.sealedbucket.net.BucketCredentials = server.credentials, log: CoreLog = CoreLog.None, clock: BucketClock = BucketClock()) =
+        S3Client(gateway(credentials), prefix, stop = { stopped }, sleep = { sleeps += it }, now = { System.currentTimeMillis() + sleeps.sum() }, log = log, clock = clock)
 
     /** What a run's state file holds, read fresh (a "restart" reads it again). */
     fun state() = CloudState(stateFile)

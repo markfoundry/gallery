@@ -326,6 +326,8 @@ A removal is applied by one function, run by a worker on an unmetered network (D
 5. For each `MARKED` row: settle the ledger for the ids that are **held or due in the view read again after step 4** (read again whenever step 4 stored a line,
    also in a run that skips step 6: against the view of step 3 a delete of this run would read as put back elsewhere) (`markRemoved` for every row whose `dest` is `o/<id>`;
    `unremove` for a put back), end the restore queue's rows of those ids (section 9), drop the caches of ids that are due, then drop the row.
+   "Due" here is judged by the later of the bucket clock and the clock step 4 wrote by: `Date` has whole seconds, so the answer to the read can set the
+   bucket clock back by up to a second, and an "Erase now" written a moment into that second would read as still held.
 6. Read the new segments again and purge what is due (section 6).
 
 Each step is safe to repeat (section 3.7: a row knows what it wrote).
