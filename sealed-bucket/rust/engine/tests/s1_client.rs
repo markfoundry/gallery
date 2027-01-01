@@ -1,5 +1,5 @@
-//! S3Client on MemBucket: the happy path every stream builds on (put, get, ranges, head, listing with continuation, delete,
-//! multipart) and the ports of the Kotlin S3ClientTest.
+//! S3Client on MemBucket: the happy path every stream builds on (put, get, ranges, head, listing with continuation,
+//! multipart) and the ports of the Kotlin S3ClientTest. No delete by a name: the one erase is in `st2_bucket.rs`.
 
 mod common;
 
@@ -30,18 +30,8 @@ fn a_put_is_read_back_whole_by_range_and_by_head_under_the_folder() {
     assert_eq!(s3.get("o/none"), Err(CloudError::Missing));
     assert_eq!(s3.first_bytes("o/a", 24, Some(5000)).unwrap(), Some(bytes[..24].to_vec()));
     let a = s3.get_ranged("o/a", 10, 19).unwrap();
-    assert_eq!(a, RangedAnswer { status: 206, content_range: Some("bytes 10-19/5000".to_owned()), bytes: bytes[10..20].to_vec() });
+    assert_eq!(a, RangedAnswer { status: 206, content_range: Some("bytes 10-19/5000".to_owned()), bytes: bytes[10..20].to_vec(), etag: Some(md5::etag(&bytes)) });
     s3.check_bucket().unwrap();
-}
-
-#[test]
-fn a_delete_removes_and_a_missing_one_is_fine() {
-    let rig = ClientRig::new("");
-    let s3 = rig.s3();
-    s3.put("o/x", b"abc".to_vec(), &[]).unwrap();
-    s3.delete("o/x").unwrap();
-    assert_eq!(rig.bucket.get("o/x"), None);
-    s3.delete("o/x").unwrap();
 }
 
 #[test]
@@ -55,12 +45,12 @@ fn a_listing_pages_through_every_object_under_a_prefix_and_hands_back_keys_witho
     let s3 = rig.s3();
     let page = s3.list_page("o/", 10, None).unwrap();
     assert_eq!(page.keys.len(), 10);
-    assert_eq!(page.keys[0], Listed { key: "o/001".to_owned(), size: 1 });
+    assert_eq!(page.keys[0], Listed { key: "o/001".to_owned(), size: 1, modified_ms: Some(rig.bucket.now_ms()) });
     assert!(page.next.is_some());
     rig.bucket.quirks(|q| q.list_page_size = Some(7));
     let all = s3.list("o/").unwrap();
     assert_eq!(all.len(), 25);
-    assert_eq!(all.last().unwrap(), &Listed { key: "o/025".to_owned(), size: 25 });
+    assert_eq!(all.last().unwrap(), &Listed { key: "o/025".to_owned(), size: 25, modified_ms: Some(rig.bucket.now_ms()) });
     assert_eq!(rig.bucket.count(Method::Get, ""), 1 + 4, "one page of ten, then four of seven");
 }
 
@@ -68,7 +58,7 @@ fn a_listing_pages_through_every_object_under_a_prefix_and_hands_back_keys_witho
 fn a_key_with_symbols_in_it_survives_the_xml_of_a_listing() {
     let rig = ClientRig::new("pre/");
     rig.bucket.put("pre/o/a&b<c>", b"abc");
-    assert_eq!(rig.s3().list("o/").unwrap(), vec![Listed { key: "o/a&b<c>".to_owned(), size: 3 }]);
+    assert_eq!(rig.s3().list("o/").unwrap(), vec![Listed { key: "o/a&b<c>".to_owned(), size: 3, modified_ms: Some(rig.bucket.now_ms()) }]);
 }
 
 #[test]

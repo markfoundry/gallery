@@ -4,7 +4,8 @@
 //!  1. No consent for this host and bucket, no request (`NetError::ConsentRequired`), asked before every call.
 //!  2. The address is built from the destination's own host and bucket, path style (`https://host/bucket/key`), and must pass
 //!     `check_url`: https, port 443, exactly that host, no user name, a path in that bucket.
-//!  3. The caller may add only `Content-Type`, `Range` and `x-amz-meta-*`; the gateway adds `Authorization`, `x-amz-date`,
+//!  3. The caller may add only `Content-Type`, `Range`, `x-amz-meta-*` and a copy source inside this very bucket
+//!     (`copies_inside`); the gateway adds `Authorization`, `x-amz-date`,
 //!     `x-amz-content-sha256` and a fixed `User-Agent`. No cookie, referer or identifier can be sent. The transport sends
 //!     `Host` from the address.
 //!  4. The request is signed with Signature Version 4 (`gcb_core::sigv4`) over the real payload hash, on the gateway's own
@@ -38,6 +39,13 @@ impl core::fmt::Debug for AccessKeys {
 pub fn allowed(name: &str) -> bool {
     let n = name.to_ascii_lowercase();
     n == "content-type" || n == "range" || n.starts_with("x-amz-meta-")
+}
+
+/// Kotlin `BucketGateway.copiesInside`: a copy of an object is allowed only **from this very bucket** (a put back of an item
+/// whose name was only hidden copies its own older version back): the source is `/<bucket>/<key>`, so nothing of another
+/// bucket can be asked for with this key.
+pub fn copies_inside(name: &str, value: &str, bucket: &str) -> bool {
+    name.to_lowercase() == "x-amz-copy-source" && value.strip_prefix('/').and_then(|v| v.strip_prefix(bucket)).is_some_and(|v| v.starts_with('/'))
 }
 
 /// A header value a request can carry as it is: printable ASCII and tabs (what Android's HTTP stack sends unchanged).
@@ -123,7 +131,7 @@ impl Gateway {
     /// The request `call` becomes: its address and every header, signed.
     fn request(&self, call: Call) -> Result<HttpRequest, NetError> {
         for h in &call.headers {
-            if !allowed(&h.name) || !sendable_name(&h.name) || !sendable(&h.value) {
+            if !(allowed(&h.name) || copies_inside(&h.name, &h.value, &self.to.bucket)) || !sendable_name(&h.name) || !sendable(&h.value) {
                 return Err(NetError::BadRequestHeader { header: h.name.clone() });
             }
         }
@@ -282,6 +290,13 @@ mod tests {
             assert!(!allowed(name), "{name}");
         }
         assert!(!sendable("a\nb") && !sendable("é") && sendable("bytes=0-9\t"));
+        // A copy source is the one more, and only from this very bucket.
+        assert!(!allowed("x-amz-copy-source"));
+        assert!(copies_inside("x-amz-copy-source", "/photos/o/a?versionId=v1", "photos") && copies_inside("X-Amz-Copy-Source", "/photos/", "photos"));
+        for value in ["/photosx/o/a", "photos/o/a", "/other/o/a", "/photos", "", "//photos/o/a", "/Photos/o/a"] {
+            assert!(!copies_inside("x-amz-copy-source", value, "photos"), "{value}");
+        }
+        assert!(!copies_inside("x-amz-copy-source-range", "/photos/o/a", "photos") && !copies_inside("x-amz-meta-copy-source", "/photos/o/a", "photos"));
         assert!(!sendable_name("x-amz-meta-\u{3a9}") && !sendable_name("x-amz-meta-a b") && sendable_name("x-amz-meta-a"));
     }
 }

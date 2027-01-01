@@ -240,12 +240,11 @@ fn every_call_of_the_client_is_signed_the_way_s3_checks_it() {
     assert_eq!(s3.list_parts("o/big", &id).unwrap().len(), 2);
     assert_eq!(s3.list_uploads("o/").unwrap().len(), 1);
     s3.complete_upload("o/big", &id, &[(1, e1), (2, e2)]).unwrap();
-    s3.delete("o/a+b c").unwrap();
     let other = s3.create_upload("o/x", &[]).unwrap();
     s3.abort_upload("o/x", &other).unwrap();
     s3.check_bucket().unwrap();
     let seen = net.wire.seen();
-    assert_eq!(seen.len(), 15);
+    assert_eq!(seen.len(), 14);
     for w in &seen {
         assert!(w.signature_ok(), "{} {}?{}: {:?}", w.method.as_str(), w.path, w.query, w.problem);
     }

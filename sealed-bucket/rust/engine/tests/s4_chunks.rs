@@ -246,7 +246,7 @@ fn a_missing_object_is_missing_and_a_closed_reader_closed() {
     let obj = head_of(&r, &id, 10).unwrap();
     r.close();
     assert_eq!(Err(ChunkError::Closed), window(&r, &obj, 0, 1, &fetch_of(&r, &id), &mut |_, _| {}));
-    assert_eq!(Err(ChunkError::BadAnswers), check(&RangedAnswer { status: 206, content_range: None, bytes: Vec::new() }, 0, 0, 1));
+    assert_eq!(Err(ChunkError::BadAnswers), check(&RangedAnswer { status: 206, content_range: None, bytes: Vec::new(), etag: None }, 0, 0, 1));
     let _ = chunks::VIDEO_WINDOW;
 }
 
