@@ -198,8 +198,13 @@ class LedgerSqlTest {
         // The writer of deletions (cloud/Removals.kt) reads one to mark it for "Back up again": it counts nothing as backed up either.
         // The screens' entry point (cloud/removal/PhoneCloudDeletes.kt) reads them for the list of deleted items only: which phone file a deleted
         // item was, and whether "Back up again" was asked for it. It shows them as deleted and counts nothing as backed up.
+        // The Rust engine's ledger port (cloud/engine/LedgerPortOf.kt) hands them to that engine's planner, which leaves such a file out as the
+        // Kotlin one does: it counts nothing as backed up, and no production path calls it yet (docs/RUST_WIRING.md section 11, row 8).
         assertEquals(
-            listOf("backup/BackupEngine.kt", "backup/BackupTarget.kt", "backup/LedgerOnUse.kt", "backup/LedgerSql.kt", "backup/SqliteBackupLedger.kt", "backup/cloud/Removals.kt", "backup/cloud/removal/PhoneCloudDeletes.kt"),
+            listOf(
+                "backup/BackupEngine.kt", "backup/BackupTarget.kt", "backup/LedgerOnUse.kt", "backup/LedgerSql.kt", "backup/SqliteBackupLedger.kt", "backup/cloud/Removals.kt",
+                "backup/cloud/engine/LedgerPortOf.kt", "backup/cloud/removal/PhoneCloudDeletes.kt",
+            ),
             asking.sorted(),
         )
     }

@@ -41,7 +41,9 @@ class OneWriterOfDeletionsTest {
         Regex("""\.copyBack\(""") to (setOf("core/main/Removals.kt") to "only a put back copies a version back"),
         Regex("""(?<![A-Za-z])(?<!class )Removals\(""") to (setOf("core/main/Repository.kt") to "the writer is made in one place, with stamped files"),
         Regex("""(?<![A-Za-z])(?<!class )RemovalQueue\(""") to (setOf("core/main/Repository.kt") to "the queue is made in one place, stamped"),
-        Regex("""\.markRemoved\(""") to (setOf("core/main/Removals.kt", "core/main/BackupEngine.kt") to "a ledger row is called deleted by the writer, or by a run that read it in the list"),
+        // LedgerPortOf is the Rust engine's ledger port: it passes on that engine's run, which reads the list as the Kotlin run does, and decides nothing itself.
+        Regex("""\.markRemoved\(""") to
+            (setOf("core/main/Removals.kt", "core/main/BackupEngine.kt", "core/main/LedgerPortOf.kt") to "a ledger row is called deleted by the writer, or by a run that read it in the list"),
     )
 
     @Test
