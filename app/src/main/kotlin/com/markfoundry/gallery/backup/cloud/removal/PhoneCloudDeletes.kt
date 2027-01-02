@@ -17,6 +17,7 @@ import com.markfoundry.sealedbucket.backup.cloud.SealedBucketInternal
 import com.markfoundry.sealedbucket.backup.cloud.Tombstone
 import com.markfoundry.sealedbucket.backup.cloud.library.LibraryVisit
 import java.io.IOException
+import kotlin.coroutines.cancellation.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.withContext
@@ -133,11 +134,7 @@ class PhoneCloudDeletes(context: Context, private val library: LibraryVisit) : C
         CloudStores.state(app, stamp).format() < CloudDeleteGate.FORMAT_WITH_DELETES
     }
 
-    override suspend fun delete(items: List<DeleteItem>): DeleteAsked = withContext(Dispatchers.IO) { requests.saveDelete(items.map { foldered(it) }) }
-
-    /** [item] with its folder's mark, which only the list names and only until the delete is applied. A private one stays blurred without it. */
-    private suspend fun foldered(item: DeleteItem): DeleteItem =
-        if (item.isPrivate != false) item else item.copy(folderPrint = library.details(item.id)?.folder?.let(::folderPrint))
+    override suspend fun delete(items: List<DeleteItem>): DeleteAsked = withContext(Dispatchers.IO) { requests.saveDelete(foldered(items, { library.details(it)?.folder })) }
 
     override suspend fun held(): HeldList {
         val lines = library.deleted() ?: return HeldList(known = false)
@@ -184,6 +181,33 @@ class PhoneCloudDeletes(context: Context, private val library: LibraryVisit) : C
         const val OBJECTS = "o/"
     }
 }
+
+/**
+ * [items], each not private one with its folder's mark ([folderOf], which only the list names and only until the delete is applied). Best effort:
+ * once [budgetMs] is spent, or where the folder cannot be read, an item goes without; the delete is never held back or lost for a mark.
+ */
+internal suspend fun foldered(
+    items: List<DeleteItem>,
+    folderOf: suspend (id: String) -> String?,
+    budgetMs: Long = FOLDER_BUDGET_MS,
+    nowMs: () -> Long = { System.nanoTime() / 1_000_000 },
+): List<DeleteItem> {
+    val until = nowMs() + budgetMs
+    return items.map { item ->
+        if (item.isPrivate != false || nowMs() >= until) return@map item
+        val folder = try {
+            folderOf(item.id)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.w("CloudDelete", "foldered: a folder could not be read, ${e.javaClass.simpleName}")
+            null
+        }
+        item.copy(folderPrint = folder?.let(::folderPrint))
+    }
+}
+
+private const val FOLDER_BUDGET_MS = 1_500L
 
 /** The ids of deleted items that had a file on this phone: the list still shows them after an erase, so their notes are kept. */
 internal fun filedDeletes(ledger: BackupLedger, target: String): Set<String> = ledger.removed(target).values.mapTo(HashSet()) { it.destPath.removePrefix("o/") }

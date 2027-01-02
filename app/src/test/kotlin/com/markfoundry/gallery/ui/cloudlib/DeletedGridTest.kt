@@ -3,12 +3,15 @@ package com.markfoundry.gallery.ui.cloudlib
 import com.markfoundry.gallery.SourceScan
 import com.markfoundry.gallery.backup.cloud.removal.CloudDeleteRun
 import com.markfoundry.gallery.backup.cloud.removal.folderPrint
+import com.markfoundry.gallery.backup.cloud.removal.foldered
 import com.markfoundry.gallery.backup.cloud.removal.DeleteItem
+import com.markfoundry.gallery.backup.cloud.removal.DeleteLook
 import com.markfoundry.gallery.backup.cloud.removal.DeleteNotes
 import com.markfoundry.gallery.backup.cloud.removal.HeldItem
 import com.markfoundry.gallery.backup.cloud.removal.HeldKind
 import com.markfoundry.gallery.backup.cloud.removal.noted
 import java.io.File
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -64,11 +67,12 @@ class DeletedGridTest {
     @Test
     fun whatWasNotedAtTheDeleteComesBackWithTheHeldItem() {
         val file = File(tmp.newFolder(), DeleteNotes.FILE_NAME)
-        DeleteNotes(file, "s").remember(listOf(DeleteItem(id(1), 1, false, false, takenMs = 77, isPrivate = false), DeleteItem(id(2), 1, false, false)))
+        DeleteNotes(file, "s").remember(listOf(DeleteItem(id(1), 1, false, false, takenMs = 77, isPrivate = false, folderPrint = folderPrint("DCIM/Family/")), DeleteItem(id(2), 1, false, false)))
         val looks = DeleteNotes(file, "s").looks()
         val back = noted(listOf(held(1, private = null), held(2, private = null)), looks)
         assertEquals(77L, back[0].dateTakenMs)
         assertEquals(false, back[0].isPrivate)
+        assertEquals("the folder mark is kept in the file", folderPrint("DCIM/Family/"), back[0].folderPrint)
         assertEquals("nothing noted: not known", null, back[1].isPrivate)
         DeleteNotes(file, "s").forget(listOf(id(1)))
         assertTrue(DeleteNotes(file, "s").looks().isEmpty())
@@ -76,6 +80,26 @@ class DeletedGridTest {
         file.writeText("""{"stamp":"s","sizes":{"${id(3)}":[5,0]}}""")
         assertEquals(5L to false, DeleteNotes(file, "s").sizeOf(id(3)))
         assertTrue(DeleteNotes(file, "s").looks().isEmpty())
+        file.writeText("""{"stamp":"s","looks":{"${id(3)}":[5,1]}}""")
+        assertEquals("a note with no folder mark", DeleteLook(5, true, null), DeleteNotes(file, "s").looks()[id(3)])
+    }
+
+    @Test
+    fun theFolderMarkNeverHoldsBackOrLosesADelete() = runBlocking {
+        val items = (1..4).map { DeleteItem(id(it), 1, false, false, isPrivate = false) }
+        var now = 0L
+        val slow = foldered(items, { now += 600; "a/" }, budgetMs = 1_000) { now }
+        assertEquals(items.map { it.id }, slow.map { it.id })
+        assertEquals("only what fitted in the time", listOf(true, true, false, false), slow.map { it.folderPrint != null })
+        val failing = foldered(items, { if (it == id(2)) error("no segment") else "a/" })
+        assertEquals(items.map { it.id }, failing.map { it.id })
+        assertEquals(listOf(true, false, true, true), failing.map { it.folderPrint != null })
+    }
+
+    @Test
+    fun bothOneTapConfirmsWaitForTheSheet() {
+        val sheets = SourceScan.code(File("src/main/kotlin/com/markfoundry/gallery/ui/cloudlib/DeleteSheets.kt"))
+        assertEquals(2, Regex(Regex.escape("RedButton(page.button, enabled = page.mayConfirm(typed) && (page.asksCount || settled) && !asking.value)")).findAll(sheets).count())
     }
 
     /** A PIN-only Vault is unlocked on its own screen: the grid and the item shown larger are still there on the way back. */
