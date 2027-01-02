@@ -112,7 +112,7 @@ class DeleteRunGateTest {
         assertInOrder(hold, listOf("gate.hold(STOP_WAIT_MS)", "WorkManager.getInstance(app).cancelUniqueWork(UNIQUE).result.get()"))
         // The work goes in through the gate before it opens anything of the destination, and a run inside stops when the gate is held.
         val run = body(worker, "private fun run(app: Context)")
-        assertInOrder(run, listOf("gate.within(", "CloudSession.phoneRepository(app)", "CloudDeleteStatus.notes(app, repository)", "isStopped || gate.closing", "CloudDeleteRun.once("))
+        assertInOrder(run, listOf("gate.within(", "val repository = CloudSession.phoneRepository(app)", "CloudDeleteStatus.notes(app, repository)", "isStopped || gate.closing", "CloudDeleteRun.once("))
         // And so does every request of a screen.
         val phone = code("backup/cloud/removal/PhoneCloudDeletes.kt")
         assertTrue(phone.contains("gate = CloudDeleteScheduler.gate,"))

@@ -35,6 +35,7 @@ import com.markfoundry.sealedbucket.backup.cloud.BucketDoors
 import com.markfoundry.sealedbucket.backup.cloud.CloudCode
 import com.markfoundry.sealedbucket.backup.cloud.CloudEntry
 import com.markfoundry.sealedbucket.backup.cloud.CloudFormat
+import com.markfoundry.sealedbucket.backup.cloud.CloudSecrets
 import com.markfoundry.sealedbucket.backup.cloud.HarnessKit
 import com.markfoundry.sealedbucket.backup.cloud.LibraryHost
 import com.markfoundry.sealedbucket.backup.cloud.library.Link
@@ -48,6 +49,9 @@ import java.io.File
 import java.io.RandomAccessFile
 import java.security.MessageDigest
 import kotlin.random.Random
+
+/** The phone's sealed key file, as an older build kept it: the harnesses write one and look at it. */
+internal fun secretsFileOf(app: Context) = CloudSecrets(File(app.noBackupFilesDir, CloudStores.SECRETS_FILE), KeystoreDeviceKey(CloudStores.KEY_ALIAS))
 
 /**
  * The integration harness (cloud phase 2, docs/CLOUD_BACKUP.md 13.6): the **real** Cloud library ([com.markfoundry.sealedbucket.backup.cloud.library.LibraryVisit]
@@ -205,7 +209,7 @@ object IntegHarness {
         }
 
         // The destination, as setup keeps it: the secrets (a key made now, never a real one), the choices with the consent given.
-        CloudStores.secrets(app).save(hex(Rng.bytes(12)), hex(Rng.bytes(20)), code, master, targetId)
+        secretsFileOf(app).save(hex(Rng.bytes(12)), hex(Rng.bytes(20)), code, master, targetId)
         CloudStores.keepNewDestination(app, CloudConfig(provider = CloudProvider.CUSTOM, host = HOST, region = REGION, bucket = BUCKET).withConsent(true))
         master.fill(0)
         code.wipe()
@@ -241,7 +245,7 @@ object IntegHarness {
         fun size(f: File) = if (f.exists()) f.walkTopDown().filter { it.isFile }.sumOf { it.length() } else -1L
         val queue = RestoreScheduler.queueFile(app)
         RestoreScheduler.refresh(app)
-        Log.i(TAG, "report: mark ${on(app)}, cloud ${BackupStores.config(app).flow.value.isCloud}, key ${CloudStores.secrets(app).exists()}, served ${MemBucket.served.get()}")
+        Log.i(TAG, "report: mark ${on(app)}, cloud ${BackupStores.config(app).flow.value.isCloud}, key ${secretsFileOf(app).exists()}, served ${MemBucket.served.get()}")
         Log.i(TAG, "report: saved list ${size(File(app.noBackupFilesDir, CloudStores.LIBRARY_DIR))} B, thumbs ${size(File(app.cacheDir, "cloud-thumbs"))} B, media ${size(File(app.cacheDir, "cloud-media"))} B (${CloudCaches.savedCopies(app).items} items), open ${size(File(app.cacheDir, "cloud-open"))} B, queue ${if (queue.isFile) queue.length() else -1} B")
         Log.i(TAG, "report: restore ${RestoreScheduler.state.value.status}, ${RestoreScheduler.state.value.restored} of ${RestoreScheduler.state.value.total}")
         for ((folder, rows) in rows(app).groupBy { it.first }) Log.i(TAG, "report: $folder ${rows.count { !it.second }} shown, ${rows.count { it.second }} hidden")

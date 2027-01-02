@@ -54,7 +54,7 @@ class CloudSessionWiringTest {
     fun theAppGivesTheRunItsNoBackupFolderTheSecretsKeyAndOneConsentForTheCheckAndTheDoors() {
         assertEquals(1, count(body(session, "target"), "phoneRepository(app).backup(parts, options, stop)"))
         assertEquals(1, count(body(session, "phoneRepository"), "repository({ CloudStores.config(app).flow.value }, app.noBackupFilesDir, app.cacheDir, KeystoreDeviceKey(CloudStores.KEY_ALIAS))"))
-        assertEquals("the key the secrets are sealed with", 1, count(session, "CloudSecrets(File(context.applicationContext.noBackupFilesDir, SECRETS_FILE), KeystoreDeviceKey(KEY_ALIAS))"))
+        assertEquals("the app opens neither the key file nor the state itself", 0, count(session, "CloudSecrets") + count(session, "CloudState("))
         val made = body(session, "repository")
         assertEquals("the consent the doors ask before every request is the one a run is checked against", 1, count(made, "Host(keep, cache, wrap, doors(consent), consent, AppLog, android.os.SystemClock::elapsedRealtime, transports)"))
         // `doors` there is the parameter (the debug harness gives its own); the phone's are the app's own, CloudSession.doors.

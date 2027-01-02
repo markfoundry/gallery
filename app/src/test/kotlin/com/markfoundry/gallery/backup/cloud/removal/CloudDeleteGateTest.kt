@@ -50,6 +50,7 @@ class CloudDeleteGateTest {
     fun theCloudIsLookedAtForItemsToEraseOnlyWhereDeletesWereSeenAndOnceADay() {
         assertFalse("a cloud nobody deleted from is never read for it", CloudDeleteGate.looks(sawFormat = 1, lookedAtMs = 0, nowMs = now))
         assertFalse(CloudDeleteGate.looks(0, 0, now))
+        assertTrue("not known is not none", CloudDeleteGate.looks(null, 0, now))
         assertTrue(CloudDeleteGate.looks(2, 0, now))
         assertFalse(CloudDeleteGate.looks(2, now - day + 1, now))
         assertTrue(CloudDeleteGate.looks(2, now - day, now))

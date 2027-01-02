@@ -155,7 +155,7 @@ object DrillHarness {
             is CloudSetupFlow.Finished.Done -> {
                 CloudStores.config(app).update { it.copy(chargingOnly = false) }
                 BackupStores.config(app).update { it.copy(albums = setOf(FOLDER)) }
-                Log.i(TAG, "setup: done, the destination is kept (cloud ${BackupStores.config(app).flow.value.isCloud}, key ${CloudStores.secrets(app).exists()})")
+                Log.i(TAG, "setup: done, the destination is kept (cloud ${BackupStores.config(app).flow.value.isCloud}, key ${secretsFileOf(app).exists()})")
             }
             is CloudSetupFlow.Finished.Problem -> Log.w(TAG, "setup: problem, \"${finished.title}\": ${finished.body}")
             is CloudSetupFlow.Finished.WrongCode -> Log.w(TAG, "setup: wrong code, ${finished.message}")
@@ -220,7 +220,7 @@ object DrillHarness {
         val store = java.security.KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
         val had = store.containsAlias(CloudStores.KEY_ALIAS)
         if (had) store.deleteEntry(CloudStores.KEY_ALIAS)
-        Log.i(TAG, "dropDeviceKey: the key was ${if (had) "there and is deleted" else "not there"}, the secrets file ${if (CloudStores.secrets(c.applicationContext).exists()) "is still there" else "is not there"}")
+        Log.i(TAG, "dropDeviceKey: the key was ${if (had) "there and is deleted" else "not there"}, the secrets file ${if (secretsFileOf(c.applicationContext).exists()) "is still there" else "is not there"}")
     }
 
     /** What is on the phone now, counts and sizes only. */
@@ -231,7 +231,7 @@ object DrillHarness {
         val config = BackupStores.config(app).flow.value
         val cloud = CloudStores.config(app).flow.value
         val target = config.cloudTarget
-        Log.i(TAG, "report: armed ${CloudSession.harnessDoors != null}, cloud ${config.isCloud}, the drill's ${target == BackupTargetIds.cloud(HOST, cloud.bucket, cloud.prefix)}, key file ${CloudStores.secrets(app).exists()}")
+        Log.i(TAG, "report: armed ${CloudSession.harnessDoors != null}, cloud ${config.isCloud}, the drill's ${target == BackupTargetIds.cloud(HOST, cloud.bucket, cloud.prefix)}, key file ${secretsFileOf(app).exists()}")
         if (target != null) {
             val ledger = BackupStores.ledger(app)
             Log.i(TAG, "report: ledger ${ledger.records(target).size} rows, ${ledger.skipped(target).size} skipped, last run ${ledger.lastRun(target) != null}")

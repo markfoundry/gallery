@@ -44,8 +44,6 @@ import com.markfoundry.sealedbucket.backup.cloud.BackupParts
 import com.markfoundry.sealedbucket.backup.cloud.BucketDoors
 import com.markfoundry.sealedbucket.backup.cloud.BucketSetup
 import com.markfoundry.sealedbucket.backup.cloud.CloudBackup
-import com.markfoundry.sealedbucket.backup.cloud.CloudSecrets
-import com.markfoundry.sealedbucket.backup.cloud.CloudState
 import com.markfoundry.sealedbucket.backup.cloud.CloudWhy
 import com.markfoundry.sealedbucket.backup.cloud.Destination
 import com.markfoundry.sealedbucket.backup.cloud.Host
@@ -67,10 +65,6 @@ object CloudStores {
 
     internal fun configAt(file: File, writer: Executor = JsonFileState.SHARED_WRITER): JsonFileState<CloudConfig> =
         JsonFileState.ofObject(file, CloudConfig::fromJsonObject, CloudConfig::toJson, "version", CloudConfig.VERSION, writer)
-
-    fun secrets(context: Context): CloudSecrets = CloudSecrets(File(context.applicationContext.noBackupFilesDir, SECRETS_FILE), KeystoreDeviceKey(KEY_ALIAS))
-
-    fun state(context: Context, stamp: String? = null): CloudState = CloudState(File(context.applicationContext.noBackupFilesDir, STATE_FILE), stamp)
 
     /** The ledger id of the bucket that is the backup's destination now, or null (a drive, or none). Opens a store: off the main thread. */
     fun currentBucket(context: Context): String? = BackupStores.config(context.applicationContext).flow.value.cloudTarget
@@ -145,9 +139,10 @@ object CloudStores {
     /**
      * How Stop using ended: [DONE]; [NO_ROOM], the phone had no room to clear the ledger; [RESTORE_RUNNING], the restore did not stop;
      * [DELETE_RUNNING], a run that applies deletes did not stop; [UNAVAILABLE], the format layer cannot be used, so the saved key would only
-     * look lost; [KEPT], what was asked about is not so any more ([forgetLeftKey]). Nothing is forgotten but on [DONE].
+     * look lost; [KEPT], what was asked about is not so any more ([forgetLeftKey]); [KEY_STAYED], the key's file did not go, so what belongs to it stays
+     * too (the ledger's rows went before it: asking again goes on from there). Nothing is called forgotten but on [DONE].
      */
-    enum class ForgetEnd { DONE, NO_ROOM, RESTORE_RUNNING, UNAVAILABLE, DELETE_RUNNING, KEPT }
+    enum class ForgetEnd { DONE, NO_ROOM, RESTORE_RUNNING, UNAVAILABLE, DELETE_RUNNING, KEPT, KEY_STAYED }
 
     /**
      * Everything this phone keeps for a cloud destination except the choices in `files/cloud.json` (the caller resets those): the key, the code
@@ -178,7 +173,7 @@ object CloudStores {
             // The selections that waited for this bucket go with its rows, before its journal does (clearLocal): a kill in between must not leave files
             // marked as sent with no journal, which would read as "listed" if the same place is set up later.
             targetId?.let { SelectedBackups.forgetDestination(app, it) }
-            CloudSession.phoneRepository(app).forgetKeys()
+            if (!CloudSession.phoneRepository(app).forgetKeys()) return ForgetEnd.KEY_STAYED
             clearLocal(app)
             return ForgetEnd.DONE
         } finally {
@@ -198,7 +193,7 @@ object CloudStores {
         try {
             if (!CloudDeleteScheduler.stopAndHold(app)) return ForgetEnd.DELETE_RUNNING
             if (!stillAsked()) return ForgetEnd.KEPT
-            CloudSession.phoneRepository(app).forgetKeys()
+            if (!CloudSession.phoneRepository(app).forgetKeys()) return ForgetEnd.KEY_STAYED
             clearLocal(app)
             // Choices that a setup cut short may have left go as with the Back up page's Stop using.
             config(app).update { CloudConfig() }

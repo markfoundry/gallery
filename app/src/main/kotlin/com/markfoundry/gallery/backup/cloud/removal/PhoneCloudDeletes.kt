@@ -15,6 +15,7 @@ import com.markfoundry.sealedbucket.backup.cloud.Removals
 import com.markfoundry.sealedbucket.backup.cloud.Repository
 import com.markfoundry.sealedbucket.backup.cloud.SealedBucketInternal
 import com.markfoundry.sealedbucket.backup.cloud.Tombstone
+import com.markfoundry.sealedbucket.backup.cloud.engine.seenFormat
 import com.markfoundry.sealedbucket.backup.cloud.library.LibraryVisit
 import java.io.IOException
 import kotlin.coroutines.cancellation.CancellationException
@@ -130,8 +131,8 @@ class PhoneCloudDeletes(context: Context, private val library: LibraryVisit) : C
     override fun refresh() = CloudDeleteStatus.refreshSoon(app)
 
     override suspend fun firstDelete(): Boolean = withContext(Dispatchers.IO) {
-        val stamp = CloudSession.phoneRepository(app).stamp() ?: return@withContext false
-        CloudStores.state(app, stamp).format() < CloudDeleteGate.FORMAT_WITH_DELETES
+        // Not known is not 0, so it is not called the first.
+        CloudSession.phoneRepository(app).seenFormat()?.let { it < CloudDeleteGate.FORMAT_WITH_DELETES } ?: false
     }
 
     override suspend fun delete(items: List<DeleteItem>): DeleteAsked = withContext(Dispatchers.IO) { requests.saveDelete(foldered(items, { library.details(it)?.folder })) }

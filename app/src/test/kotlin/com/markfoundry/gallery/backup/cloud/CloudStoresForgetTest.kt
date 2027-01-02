@@ -49,7 +49,7 @@ class CloudStoresForgetTest {
                 "if (!CloudSession.phoneRepository(app).canForgetKeys()) return ForgetEnd.UNAVAILABLE",
                 "if (!RestoreScheduler.stopAndWait(app)) return ForgetEnd.RESTORE_RUNNING",
                 "BackupStores.ledger(app).clear(it)",
-                "CloudSession.phoneRepository(app).forgetKeys()",
+                "if (!CloudSession.phoneRepository(app).forgetKeys()) return ForgetEnd.KEY_STAYED",
                 "clearLocal(app)",
             ),
         )
@@ -76,7 +76,7 @@ class CloudStoresForgetTest {
                 "CloudDeleteScheduler.release()",
             ),
         )
-        assertTrue(Regex("""if \(!stillAsked\(\)\) return ForgetEnd\.KEPT\s+CloudSession\.phoneRepository\(app\)\.forgetKeys\(\)""").containsMatchIn(forget))
+        assertTrue(Regex("""if \(!stillAsked\(\)\) return ForgetEnd\.KEPT\s+if \(!CloudSession\.phoneRepository\(app\)\.forgetKeys\(\)\) return ForgetEnd\.KEY_STAYED""").containsMatchIn(forget))
         val page = source("ui/backup/CloudSetupPage.kt")
         assertEquals(1, count(page, "forgetKey = { stillAsked -> CloudStores.forgetLeftKey(context, stillAsked) }"))
         // Back waits for it: a setup begun beside it would be forgotten with the old key.

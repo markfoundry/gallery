@@ -238,12 +238,13 @@ class CloudSetupFlow(
         changed(setup, asked)?.let { return it }
         return when (forgetKey { changed(setup, asked) == null }) {
             // The file may still be there: a delete that failed is not said to be done.
-            CloudStores.ForgetEnd.DONE -> if (setup.kept() == BucketSetup.Kept.NONE) KEY_FORGOTTEN else Look.Stop(NOT_FORGOTTEN_TITLE, "The phone did not delete it. Restart the phone and try again.", asked)
+            CloudStores.ForgetEnd.DONE -> if (setup.kept() == BucketSetup.Kept.NONE) KEY_FORGOTTEN else Look.Stop(NOT_FORGOTTEN_TITLE, CloudText.KEY_STAYED, asked)
             // It changed in the wait, or changed and is as it was by now: asked again either way.
             CloudStores.ForgetEnd.KEPT -> changed(setup, asked) ?: Look.Stop(NOT_FORGOTTEN_TITLE, "Try again in a moment.", asked)
             CloudStores.ForgetEnd.RESTORE_RUNNING -> Look.Stop(NOT_FORGOTTEN_TITLE, CloudText.RESTORE_DID_NOT_STOP, asked)
             CloudStores.ForgetEnd.DELETE_RUNNING -> Look.Stop(NOT_FORGOTTEN_TITLE, CloudText.DELETE_DID_NOT_STOP, asked)
             CloudStores.ForgetEnd.UNAVAILABLE -> Look.Stop(NOT_FORGOTTEN_TITLE, CloudText.FORGET_UNAVAILABLE)
+            CloudStores.ForgetEnd.KEY_STAYED -> Look.Stop(NOT_FORGOTTEN_TITLE, CloudText.KEY_STAYED, asked)
             CloudStores.ForgetEnd.NO_ROOM -> Look.Stop(NOT_FORGOTTEN_TITLE, CloudText.COULD_NOT_FORGET, asked)
         }
     }

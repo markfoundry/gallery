@@ -19,6 +19,7 @@ import androidx.navigation.NavBackStackEntry
 import androidx.navigation.NavController
 import com.markfoundry.gallery.backup.BackupScheduler
 import com.markfoundry.gallery.backup.BackupStores
+import com.markfoundry.gallery.backup.cloud.CloudSession
 import com.markfoundry.gallery.backup.cloud.CloudStores
 import com.markfoundry.gallery.backup.cloud.removal.CloudDeletes
 import com.markfoundry.gallery.backup.cloud.removal.PhoneCloudDeletes
@@ -30,6 +31,8 @@ import com.markfoundry.gallery.ui.components.ToolbarAction
 import com.markfoundry.gallery.ui.popFrom
 import androidx.lifecycle.viewModelScope
 import coil3.ImageLoader
+import com.markfoundry.sealedbucket.backup.cloud.engine.KeyPresence
+import com.markfoundry.sealedbucket.backup.cloud.engine.keyPresence
 import com.markfoundry.sealedbucket.backup.cloud.library.LibraryVisit
 import com.markfoundry.sealedbucket.backup.cloud.library.RestoreQueue
 import kotlinx.coroutines.Dispatchers
@@ -78,7 +81,9 @@ object CloudLibraryGate {
 
     /** [shown] for the files as they are now, read off the main thread. */
     suspend fun shownNow(context: Context): Boolean = withContext(Dispatchers.IO) {
-        shown(BackupStores.config(context).flow.value.isCloud, CloudStores.secrets(context).exists())
+        // The key is asked for only with a cloud set up: a phone without one never loads the library for it.
+        val isCloud = BackupStores.config(context).flow.value.isCloud
+        shown(isCloud, hasKey = isCloud && CloudSession.phoneRepository(context).keyPresence() != KeyPresence.NONE)
     }
 }
 

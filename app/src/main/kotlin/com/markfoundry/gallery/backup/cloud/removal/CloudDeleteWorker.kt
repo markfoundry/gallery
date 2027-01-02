@@ -33,6 +33,9 @@ import com.markfoundry.sealedbucket.backup.cloud.RemovalStep
 import com.markfoundry.sealedbucket.backup.cloud.Removals
 import com.markfoundry.sealedbucket.backup.cloud.Repository
 import com.markfoundry.sealedbucket.backup.cloud.SealedBucketInternal
+import com.markfoundry.sealedbucket.backup.cloud.engine.KeyPresence
+import com.markfoundry.sealedbucket.backup.cloud.engine.keyPresence
+import com.markfoundry.sealedbucket.backup.cloud.engine.seenFormat
 import com.markfoundry.sealedbucket.backup.cloud.library.Link
 import java.io.File
 import java.io.IOException
@@ -76,9 +79,9 @@ internal object CloudDeleteGate {
 
     /**
      * Whether this run also looks for items to erase: only in a cloud this phone saw hold deletes (a cloud nobody deleted from is never read for
-     * it), and at most once in [LOOK_EVERY_MS]. A clock that went back looks again.
+     * it; what was seen that cannot be read now, null, is no such answer), and at most once in [LOOK_EVERY_MS]. A clock that went back looks again.
      */
-    fun looks(sawFormat: Int, lookedAtMs: Long, nowMs: Long): Boolean = sawFormat >= FORMAT_WITH_DELETES && (nowMs - lookedAtMs >= LOOK_EVERY_MS || nowMs < lookedAtMs)
+    fun looks(sawFormat: Int?, lookedAtMs: Long, nowMs: Long): Boolean = (sawFormat == null || sawFormat >= FORMAT_WITH_DELETES) && (nowMs - lookedAtMs >= LOOK_EVERY_MS || nowMs < lookedAtMs)
 
     /** A stop asked between two items: the work was stopped, or the phone left the unmetered network. */
     fun stops(workStopped: Boolean, link: Link): Boolean = workStopped || link != Link.UNMETERED
@@ -215,7 +218,8 @@ class CloudDeleteWorker(context: Context, params: WorkerParameters) : CoroutineW
 
     /** One run, or null when there was nothing to run. */
     private fun run(app: Context): RemovalEnd? {
-        val skip = CloudDeleteGate.skip(BackupStores.config(app).flow.value.isCloud, CloudStores.secrets(app).exists(), DeviceLink.now(app))
+        val isCloud = BackupStores.config(app).flow.value.isCloud
+        val skip = CloudDeleteGate.skip(isCloud, hasKey = isCloud && CloudSession.phoneRepository(app).keyPresence() != KeyPresence.NONE, DeviceLink.now(app))
         if (skip != null) {
             Log.i(TAG, "doWork: nothing done, $skip")
             return null
@@ -236,7 +240,7 @@ class CloudDeleteWorker(context: Context, params: WorkerParameters) : CoroutineW
             val ledger = BackupStores.ledgerOnUse(app)
             // The deleted items that still have a file on this phone stay listed after an erase, so their notes stay.
             val filed = { CloudStores.currentBucket(app)?.let { filedDeletes(ledger, it) } }
-            CloudDeleteRun.once(repository, ledger, notes, settled, { CloudStores.state(app, repository.stamp()).format() }, System.currentTimeMillis(), stop, filed)
+            CloudDeleteRun.once(repository, ledger, notes, settled, repository::seenFormat, System.currentTimeMillis(), stop, filed)
         }
     }
 
@@ -277,7 +281,7 @@ internal object CloudDeleteRun {
     private fun queued(removals: Removals, only: RemovalAction? = null): Set<String> =
         removals.pending().filter { only == null || it.action == only }.flatMapTo(HashSet()) { row -> row.items.map { it.id } }
 
-    fun once(repository: Repository, ledger: BackupLedger, notes: DeleteNotes, settled: DeleteSettled, sawFormat: () -> Int, nowMs: Long, stop: () -> Boolean, filed: () -> Set<String>? = { null }): RemovalEnd =
+    fun once(repository: Repository, ledger: BackupLedger, notes: DeleteNotes, settled: DeleteSettled, sawFormat: () -> Int?, nowMs: Long, stop: () -> Boolean, filed: () -> Set<String>? = { null }): RemovalEnd =
         when (val made = repository.removals(ledger, settled, stop)) {
             is Repository.RemovalsOpen.Cannot -> {
                 Log.i(TAG, "run: the destination cannot be used, why=${made.why}")

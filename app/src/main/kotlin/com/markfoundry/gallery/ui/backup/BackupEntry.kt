@@ -86,6 +86,8 @@ import com.markfoundry.gallery.backup.BackupScheduler
 import com.markfoundry.gallery.backup.BackupStatus
 import com.markfoundry.gallery.backup.BackupStores
 import com.markfoundry.sealedbucket.backup.BackupTargetIds
+import com.markfoundry.sealedbucket.backup.cloud.engine.KeyPresence
+import com.markfoundry.sealedbucket.backup.cloud.engine.keyPresence
 import com.markfoundry.gallery.backup.BackupTruth
 import com.markfoundry.gallery.backup.BackupWatch
 import com.markfoundry.gallery.backup.BackupWatchState
@@ -97,6 +99,7 @@ import com.markfoundry.gallery.backup.SafBackupTarget
 import com.markfoundry.gallery.backup.selected.SelectedBackups
 import com.markfoundry.gallery.backup.selected.SelectedSet
 import com.markfoundry.gallery.backup.selected.SelectedText
+import com.markfoundry.gallery.backup.cloud.CloudSession
 import com.markfoundry.gallery.backup.cloud.CloudStores
 import com.markfoundry.gallery.backup.cloud.ShareStores
 import com.markfoundry.sealedbucket.backup.cloud.library.RestoreStatus
@@ -271,7 +274,7 @@ private fun BackupPage(
     LaunchedEffect(targetId) { if (targetId != null) withContext(Dispatchers.IO) { BackupOutcomes.restore(context, targetId) } }
     val finish = shown?.takeIf { targetId != null && it.target == targetId }
     // Null until read: the Cloud library row waits for it (never shown for a key that is not there); the rest reads it as there.
-    val keyRead by produceState<Boolean?>(null, isCloud, reload) { value = !isCloud || withContext(Dispatchers.IO) { CloudStores.secrets(context).exists() } }
+    val keyRead by produceState<Boolean?>(null, isCloud, reload) { value = !isCloud || withContext(Dispatchers.IO) { CloudSession.phoneRepository(context).keyPresence() != KeyPresence.NONE } }
     val hasKey = keyRead ?: true
     val libraryRow = CloudLibraryGate.shown(isCloud, keyRead == true)
     // Read only with a bucket set up (the row is shown with the library's).
@@ -979,6 +982,7 @@ private fun BackupPage(
                                     CloudStores.ForgetEnd.RESTORE_RUNNING -> CloudText.RESTORE_DID_NOT_STOP
                                     CloudStores.ForgetEnd.DELETE_RUNNING -> CloudText.DELETE_DID_NOT_STOP
                                     CloudStores.ForgetEnd.UNAVAILABLE -> CloudText.FORGET_UNAVAILABLE
+                                    CloudStores.ForgetEnd.KEY_STAYED -> CloudText.KEY_STAYED
                                     else -> CloudText.COULD_NOT_FORGET
                                 }
                                 launch { snackbar.showSnackbar(why) }

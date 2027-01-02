@@ -79,11 +79,10 @@ class EngineWiringGuardTest {
     private val staysKotlin: Map<String, Set<String>> = mapOf(
         // Setting a bucket up: its own consent, its own door, and the one writer of the key file.
         "BucketSetup" to setOf("backup/cloud/CloudSetupFlow.kt", "backup/cloud/CloudStores.kt"),
-        // The key file, read for "is there a key"; forgetKeys deletes it. The recovery code's check and show are the engine's.
-        "CloudSecrets" to setOf("backup/cloud/CloudStores.kt"),
+        // The key file and the run's state are the engine's to read and to write.
+        "CloudSecrets" to emptySet(),
+        "CloudState" to emptySet(),
         "forgetKeys" to setOf("backup/cloud/CloudStores.kt"),
-        // The run's state, read only (the list's format; the lost files are the engine's to read): the engine replaces the file whole.
-        "CloudState" to setOf("backup/cloud/CloudStores.kt"),
         // The share service: ping, cancel and "cancel all" are requests to it alone; a registration is the engine's.
         "ServiceRegistrar" to setOf("ui/backup/ShareLinksModel.kt", "ui/backup/ShareSiteModel.kt", "ui/cloudlib/ShareSheetModel.kt"),
         "ShareGateway" to setOf("backup/cloud/ShareStores.kt"),
@@ -134,9 +133,6 @@ class EngineWiringGuardTest {
         for ((name, allowed) in staysKotlin) {
             assertEquals("who names $name", allowed, app.filterValues { Regex("""\b$name\b""").containsMatchIn(it) }.keys)
         }
-        // The state is only read, whoever holds one.
-        val state = Regex("""CloudStores\.state\([^)]*\)\s*\.?(\w+)""")
-        assertEquals(setOf("format"), app.values.flatMap { text -> state.findAll(text).map { it.groupValues[1] } }.toSet())
     }
 
     @Test
