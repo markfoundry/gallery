@@ -71,7 +71,7 @@ port, so the app's own classes do not change.
   `StorePort.freeBytes`/`locate`, `SourceReaderPort.stat`, `ThumbnailMakerPort.thumbnail`, every `LedgerPort` method but `record`, `markRemoved`, `recordRemoved` and `unremove`,
   every `PhoneSidePort` method, `LinkSourcePort.link`, every `BackupControlPort` and `RunNotesPort` method, and
   `PrivateFolderPort.isPrivate`, `PrivateFilePort.isPrivate`, `SavedCapPort.savedCap`, `ProgressPort.progress`, `StopPort.stop`,
-  `RestoreStopPort.stop` and every `RemovalSettledPort` method. A throw there becomes UniFFI's `InternalException` for the whole facade call (the library is built
+  `RestoreStopPort.stop`, every `RemovalSettledPort` method, `DriveReadPort.closeRead` and `DriveFilePort.discard`. A throw there becomes UniFFI's `InternalException` for the whole facade call (the library is built
   with `panic = "unwind"`), and **its message is the throw's whole `stackTraceToString()`**: the generated callback code
   (`uniffiTraitInterfaceCall`) sends it across as the panic's text, which Rust's default panic hook also writes to stderr. So each adapter either
   answers its safe value (consent `false`, no destination, `OFFLINE`, a lost log line, `0` free bytes, no path, a ledger with room,
@@ -409,3 +409,26 @@ Tests: `tests/st4_listing.rs` (9), `st2_bucket.rs`, `listing.rs`; 7 planted bugs
 About 100 to 135 agent-hours before W2, on top of section 6's 50 to 65 for the wiring itself. Steps 2 with 4, and 3 with 5, are independent
 pairs for two builders. W1's remaining facade work (section 6) can go on beside step 1, since it changes the same `engine_ports.rs`:
 one owner for that file.
+
+## 12. R31: the calls for the rest of the Kotlin engine (contract, stage S0)
+
+The bindings of every R31 stage, generated once. Nothing that ships calls them yet.
+
+| File (`rust/ffi/src/`) | Calls | State |
+|---|---|---|
+| `facade_setup.rs` (A) | The setup objects, moved here. New: `EngineSetupKeys.groups`, `matchesLastFour`, `copy`; `keep` throws `KeepException`; `SetupHeld.UNREADABLE` | built |
+| `facade_saved_key.rs` (B) | `EngineRepository.keyState`, `forgetKeys` (now answers whether the key is gone) | built |
+| | `savedCode`, `checkCode` | not built: `Unreadable` |
+| `facade_state.rs` (B) | `lostIds` (no stamp, key or consent needed), `seenFormat` (stamped) | not built: `StateException.Unreadable` |
+| `facade_plan.rs` | `planBackup`, `retryMinutes`, `afterRun`, `endingShows`, `finishEncode`, `finishDecode`, `finishShownAt` | built; beside Kotlin's in `PlanOnEngineTest` |
+| `facade_drive.rs` (D) | The ports `DriveTargetPort`, `DriveReadPort`, `DriveFilePort`, `LocalMonthPort` and their adapters; `EngineDrive.run`, `isThere`, `plan` | ports built, the three calls not: they throw |
+
+- **A key file that does not open is `Unreadable`, never "no key"** (`CloudSecrets::look`). A setup stops on it and clears nothing.
+- `KeepException.KeyStore` is any failed seal. `Forgotten` comes from `HostException.Forgotten`, which a `FolderStore` throws for a write
+  after its folder was forgotten: the setup is made again over a new store.
+- A plan answers places in the list it was given, so the host keeps its own rows. Keys cross through `sendable()`:
+  a name with half a surrogate pair fails the whole call otherwise, and two that differ only there are one key to the engine.
+- `CloudWhy.FORMAT_UNAVAILABLE` is Kotlin's alone. `finishDecode` answers null for a saved ending of it, and no finish can be encoded
+  while the library cannot be used: the ledger keeps Kotlin's `BackupFinishCodec`, held equal by `PlanOnEngineTest`.
+- `EngineDrive.run` takes the process's run flag itself: a worker that holds `tryEnter()` gets null every time (`tryEnterHost()` instead).
+- A size or a free space a drive does not say is null, never 0.
