@@ -54,7 +54,7 @@ class TabsTest {
     fun theShellOpensUtilitiesOnItsTabAndAllAlbumsOnItsRoute() {
         val root = code("ui/AppRoot.kt")
         assertEquals(1, Regex("""screen\(Route\.ALBUMS\) \{(?:(?!screen\()[\s\S])*?UtilitiesTab\(""").findAll(root).count())
-        assertEquals(1, Regex("""screen\(Route\.ALL_ALBUMS\) \{\s*AllAlbumsScreen\(""").findAll(root).count())
+        assertEquals(1, Regex("""screen\(Route\.ALL_ALBUMS\) \{ entry ->\s*AllAlbumsScreen\(""").findAll(root).count())
         assertEquals(1, Regex("""screen\(Route\.PHOTOS\) \{\s*PhotosTab\(""").findAll(root).count())
         assertTrue(Route.ALL_ALBUMS in Route.all)
     }

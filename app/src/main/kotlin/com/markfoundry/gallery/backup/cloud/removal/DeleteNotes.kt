@@ -8,14 +8,18 @@ import org.json.JSONArray
 import org.json.JSONException
 import org.json.JSONObject
 
+/** What was noted of one item when it was deleted. */
+data class DeleteLook(val takenMs: Long, val isPrivate: Boolean, val folderPrint: String? = null)
+
 /**
  * What this phone remembers of its own deletes besides the package's sealed queue: the size and kind of each item it asked to delete (the cloud's
  * list keeps no size for a deleted item, and the screens say how much is freed), the last run's counts for the card, why the last run did not
- * finish, and when the cloud was last looked at for items to erase. Object ids, sizes and counts only: never a name or a folder. Bound to
+ * finish, and when the cloud was last looked at for items to erase. Object ids, sizes, counts, and of each item when it was taken and whether it was private: never a name or a folder (of the folder only a mark that tells a private one again). Bound to
  * [stamp], the mark of this key and this place, so nothing of it follows a change of destination. Nothing in it can cause a delete.
  */
 class DeleteNotes(private val file: File, private val stamp: String) {
     private val sizes = LinkedHashMap<String, Pair<Long, Boolean>>()
+    private val looks = LinkedHashMap<String, DeleteLook>()
     private var result: DeleteResult? = null
     private var wait = DeleteWait.NETWORK
     private var refused: CloudWhy? = null
@@ -33,6 +37,7 @@ class DeleteNotes(private val file: File, private val stamp: String) {
             val o = JSONObject(f.readText())
             if (o.optString("stamp") != stamp) return
             o.optJSONObject("sizes")?.let { s -> for (id in s.keys()) s.getJSONArray(id).let { sizes[id] = it.getLong(0) to (it.getInt(1) == 1) } }
+            o.optJSONObject("looks")?.let { l -> for (id in l.keys()) l.getJSONArray(id).let { looks[id] = DeleteLook(it.getLong(0), it.getInt(1) == 1, it.optString(2).ifEmpty { null }) } }
             result = o.optJSONObject("result")?.let(::resultOf)
             wait = DeleteWait.entries.firstOrNull { it.name == o.optString("wait") } ?: DeleteWait.NETWORK
             refused = CloudWhy.entries.firstOrNull { it.name == o.optString("refused") }
@@ -43,11 +48,13 @@ class DeleteNotes(private val file: File, private val stamp: String) {
         } catch (_: JSONException) {
             // A damaged file is no notes: the sizes are then not known, and the words leave them out.
             sizes.clear()
+            looks.clear()
             erased.clear()
             kept.clear()
             result = null
         } catch (_: IOException) {
             sizes.clear()
+            looks.clear()
         }
     }
 
@@ -70,6 +77,7 @@ class DeleteNotes(private val file: File, private val stamp: String) {
     private fun save() {
         val o = JSONObject().put("stamp", stamp).put("wait", wait.name).put("refused", refused?.name ?: "").put("looked", lookedAtMs)
         o.put("sizes", JSONObject().also { s -> for ((id, v) in sizes) s.put(id, JSONArray().put(v.first).put(if (v.second) 1 else 0)) })
+        o.put("looks", JSONObject().also { l -> for ((id, v) in looks) l.put(id, JSONArray().put(v.takenMs).put(if (v.isPrivate) 1 else 0).put(v.folderPrint ?: "")) })
         result?.let { o.put("result", json(it)) }
         o.put("erased", JSONArray(erased.toList())).put("cannotErase", cannotErase)
         o.put("kept", JSONObject().also { k -> for ((id, t) in kept) k.put(id, JSONArray().put(t.first).put(t.second)) })
@@ -90,7 +98,10 @@ class DeleteNotes(private val file: File, private val stamp: String) {
     @Synchronized
     fun remember(items: Collection<DeleteItem>) {
         load()
-        for (i in items) sizes[i.id] = i.sizeBytes to i.isVideo
+        for (i in items) {
+            sizes[i.id] = i.sizeBytes to i.isVideo
+            i.isPrivate?.let { looks[i.id] = DeleteLook(i.takenMs, it, i.folderPrint) }
+        }
         save()
     }
 
@@ -107,11 +118,20 @@ class DeleteNotes(private val file: File, private val stamp: String) {
         return HashMap(sizes)
     }
 
+    /** When each was taken and whether it was private, for the ids this phone deleted itself. */
+    @Synchronized
+    fun looks(): Map<String, DeleteLook> {
+        load()
+        return HashMap(looks)
+    }
+
     /** Ids that are live again or erased with no file here: nothing shows them any more. */
     @Synchronized
     fun forget(ids: Collection<String>) {
         load()
-        if (sizes.keys.removeAll(ids.toSet())) save()
+        val gone = ids.toSet()
+        val sized = sizes.keys.removeAll(gone)
+        if (looks.keys.removeAll(gone) || sized) save()
     }
 
     @Synchronized

@@ -27,6 +27,7 @@ import com.markfoundry.gallery.cloudgrid.CloudHiddenStore
 import com.markfoundry.gallery.settings.AppSettings
 import com.markfoundry.gallery.ui.Route
 import com.markfoundry.gallery.ui.components.ToolbarAction
+import com.markfoundry.gallery.ui.popFrom
 import androidx.lifecycle.viewModelScope
 import coil3.ImageLoader
 import com.markfoundry.sealedbucket.backup.cloud.library.LibraryVisit
@@ -103,7 +104,7 @@ fun CloudLibraryEntry(entry: NavBackStackEntry, nav: NavController, settings: Ap
     LaunchedEffect(Unit) { if (shown == null) shown = CloudLibraryGate.shownNow(context) }
     when (shown) {
         null -> Unit
-        false -> LaunchedEffect(Unit) { nav.popBackStack() }
+        false -> LaunchedEffect(Unit) { nav.popFrom(entry) }
         true -> {
             val visit: CloudVisitModel = viewModel(entry)
             CountedScreen(visit.library)
@@ -117,6 +118,7 @@ fun CloudLibraryEntry(entry: NavBackStackEntry, nav: NavController, settings: Ap
                         ids.getOrNull(index)?.let { nav.currentBackStackEntry?.savedStateHandle?.set(CLOUD_VIEWER_ID, it) }
                     },
                     stopBackup = { BackupScheduler.stopOffMain(context) },
+                    openVault = { nav.navigate(Route.VAULT) { launchSingleTop = true } },
                 )
             }
             val start = entry.savedStateHandle.get<String>(CLOUD_START_FILTER)?.let { name -> LibraryFilter.entries.firstOrNull { it.name == name } }
@@ -128,7 +130,7 @@ fun CloudLibraryEntry(entry: NavBackStackEntry, nav: NavController, settings: Ap
             }
             CloudLibraryScreen(
                 visit.library, visit.restore, screenNav,
-                onBack = { nav.popBackStack() },
+                onBack = { nav.popFrom(entry) },
                 settings = settings,
                 host = host,
                 startFilter = start,
@@ -178,13 +180,13 @@ fun CloudViewerEntry(
     val context = LocalContext.current
     val parent = remember(entry) { runCatching { nav.getBackStackEntry(parentRoute) }.getOrNull() }
     if (parent == null) {
-        LaunchedEffect(Unit) { nav.popBackStack() }
+        LaunchedEffect(Unit) { nav.popFrom(entry) }
         return
     }
     val visit: CloudVisitModel = viewModel(parent)
     val start = remember(visit) { CloudViewerStart.of(visit.viewerIds, entry.savedStateHandle.get<String>(CLOUD_VIEWER_ID)) }
     if (start == null) {
-        LaunchedEffect(Unit) { nav.popBackStack() }
+        LaunchedEffect(Unit) { nav.popFrom(entry) }
         return
     }
     // The list the viewer was opened with lives in this process only: without it the viewer came back after the process ended, on the page it had
@@ -207,7 +209,7 @@ fun CloudViewerEntry(
                 openVault = { nav.navigate(Route.VAULT) { launchSingleTop = true } },
             )
         },
-        onBack = { nav.popBackStack() },
+        onBack = { nav.popFrom(entry) },
         blurInViewer = settings.blurInViewer,
         restored = restored,
         doubleTapPercent = settings.doubleTapZoomPercent,
@@ -220,6 +222,9 @@ fun CloudViewerEntry(
         since = since,
         recheck = recheck,
         stripLocationOnShare = settings.stripLocationOnShare,
+        previewStrip = settings.previewStrip,
+        // The library's viewer only: the card of what waits, Cancel and Put back are the library's, not the Photos screen's.
+        deletes = visit.deletes.takeIf { parentRoute == Route.CLOUD_LIBRARY },
     )
 }
 

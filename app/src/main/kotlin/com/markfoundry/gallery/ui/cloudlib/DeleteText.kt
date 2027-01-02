@@ -28,8 +28,9 @@ object DeleteText {
     const val SHOW = "Show"
     const val OK = "OK"
     const val PUT_BACK = "Put back"
+    const val SHOW_ALL = "Show all"
     const val ERASE_NOW = "Erase now"
-    const val ERASE_ALL_NOW = "Erase all now"
+    const val CONFIRM = "Confirm"
     const val BACK_UP_AGAIN = "Back up again"
     const val LOADING = "Reading what was deleted"
 
@@ -285,9 +286,11 @@ data class DeleteSheetPage(
     val notOnPhone: Int,
     val typeLabel: String,
     val button: String,
+    /** False only for one item deleted from the viewer: Confirm with nothing typed. */
+    val asksCount: Boolean = true,
 ) {
-    /** The red button: something is chosen and its count was typed. */
-    fun mayConfirm(typed: String): Boolean = CloudDeleteRules.mayConfirm(count, typed)
+    /** The red button: something is chosen and, where it is asked, its count was typed. */
+    fun mayConfirm(typed: String): Boolean = if (asksCount) CloudDeleteRules.mayConfirm(count, typed) else count == 1
 
     companion object {
         /** [cannotErase]: an earlier run found that the key in use can only hide ([CloudDeleteFacts.cannotErase]); the sheet then promises no erasure. */
@@ -298,6 +301,7 @@ data class DeleteSheetPage(
             cannotErase: Boolean = false,
             days: Int = CloudDeleteRules.HOLD_DAYS,
             locale: Locale = Locale.getDefault(),
+            askCount: Boolean = true,
         ): DeleteSheetPage {
             val chosen = items.distinctBy { it.id }
             val count = chosen.size
@@ -318,7 +322,9 @@ data class DeleteSheetPage(
                 DeleteText.FIRST_DELETE.takeIf { firstDelete },
             )
             val details = listOf(DeleteText.NOTHING_YET, DeleteText.SOONER, DeleteText.NOT_BACKED_UP_AGAIN, DeleteText.LINKS)
-            return DeleteSheetPage(DeleteText.title(count, locale), facts, warnings, details, count, count - onPhone, DeleteText.typeLabel(count), DeleteText.deleteButton(count, locale))
+            val asks = askCount || count != 1
+            val button = if (asks) DeleteText.deleteButton(count, locale) else DeleteText.CONFIRM
+            return DeleteSheetPage(DeleteText.title(count, locale), facts, warnings, details, count, count - onPhone, DeleteText.typeLabel(count), button, asks)
         }
     }
 }
@@ -346,32 +352,33 @@ data class DeleteCardPage(val text: String, val tone: BannerTone, val canCancel:
 data class HeldRow(val item: HeldItem, val kind: String, val facts: String?, val label: String, val putBack: Boolean, val eraseNow: Boolean, val backUpAgain: Boolean)
 
 /** What the list of deleted items shows. [message]: said in place of the rows (not read whole, or nothing there). */
-data class HeldPage(val top: String, val message: String?, val banner: String?, val rows: List<HeldRow>, val eraseAll: List<HeldItem>) {
+data class HeldPage(val top: String, val message: String?, val banner: String?, val rows: List<HeldRow>) {
     companion object {
         /** [state]: what waits and what the last run said, for why nothing is being erased now ([DeleteText.notErasing]). */
         fun of(list: HeldList, nowMs: Long, state: DeletesState? = null, days: Int = CloudDeleteRules.HOLD_DAYS, locale: Locale = Locale.getDefault()): HeldPage {
-            if (!list.known) return HeldPage(DeleteText.heldTop(days), DeleteText.HELD_UNKNOWN, null, emptyList(), emptyList())
+            if (!list.known) return HeldPage(DeleteText.heldTop(days), DeleteText.HELD_UNKNOWN, null, emptyList())
             val stopped = DeleteText.notErasing(list.cannotErase, state)
             val rows = list.items.map {
                 HeldRow(it, DeleteText.kind(it, nowMs, stopped), DeleteText.facts(it, locale), DeleteText.rowLabel(it, nowMs, stopped, locale), it.canPutBack, it.canEraseNow, it.canBackUpAgain)
             }
             return HeldPage(
                 DeleteText.heldTop(days, list.cannotErase), DeleteText.HELD_EMPTY.takeIf { rows.isEmpty() }, DeleteText.CANNOT_ERASE.takeIf { list.cannotErase }, rows,
-                eraseAll = list.items.filter { it.canEraseNow },
             )
         }
     }
 }
 
-/** The erase confirm for [items] (one, or every one that can be erased): what is permanent, and the typed count. */
+/** The erase confirm for [items]: how many, what is permanent, how many have no copy here. One item is Confirm or Cancel; more are typed. */
 data class ErasePage(val title: String, val lines: List<String>, val count: Int, val typeLabel: String, val button: String) {
-    fun mayConfirm(typed: String): Boolean = CloudDeleteRules.mayConfirm(count, typed)
+    val asksCount: Boolean get() = count != 1
+
+    fun mayConfirm(typed: String): Boolean = if (asksCount) CloudDeleteRules.mayConfirm(count, typed) else true
 
     companion object {
         fun of(items: List<HeldItem>, cannotErase: Boolean, locale: Locale = Locale.getDefault()): ErasePage {
             val count = items.size
             val lines = listOfNotNull(DeleteText.eraseBody(count, cannotErase), DeleteText.eraseNoCopy(count, items.count { !it.onPhone }, locale))
-            return ErasePage(DeleteText.eraseTitle(count, cannotErase, locale), lines, count, DeleteText.typeLabel(count), DeleteText.eraseButton(count, cannotErase, locale))
+            return ErasePage(DeleteText.eraseTitle(count, cannotErase, locale), lines, count, DeleteText.typeLabel(count), if (count == 1) DeleteText.CONFIRM else DeleteText.eraseButton(count, cannotErase, locale))
         }
     }
 }

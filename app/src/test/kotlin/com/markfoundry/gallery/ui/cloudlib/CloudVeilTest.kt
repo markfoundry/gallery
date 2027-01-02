@@ -98,7 +98,7 @@ class CloudVeilTest {
     @Test
     fun theViewerPinsTheOpenedItemOnceAndCoversAPageBeforeAnythingIsOpenedForIt() {
         val text = source("ui/cloudlib/CloudViewer.kt")
-        assertTrue("pin it", Regex("""val pin\s*=\s*rememberSaveable\s*\{\s*mutableStateOf\(if \(restored\) null else ids\.getOrNull\(startIndex\)\)""").containsMatchIn(text))
+        assertTrue("pin it", Regex("""val pin\s*=\s*rememberSaveable\s*\{\s*mutableStateOf\(if \(restored\) null else opened\.getOrNull\(startIndex\)\)""").containsMatchIn(text))
         assertTrue("clear the saved pin when restored", text.contains("if (restored && pin.value != null) pin.value = null"))
         assertTrue("derive it from the pin", Regex("""val openedId\s*=\s*CloudVeil\.opened\(restored,\s*pin\.value\)""").containsMatchIn(text))
         val veils = SourceScan.calls(text, "rememberCloudVeil")

@@ -4,7 +4,20 @@ import com.markfoundry.sealedbucket.backup.cloud.CloudWhy
 import kotlinx.coroutines.flow.StateFlow
 
 /** One item the user chose to delete from the cloud, as the sheet showed it: an object id, never a name. */
-data class DeleteItem(val id: String, val sizeBytes: Long, val isVideo: Boolean, val onPhone: Boolean)
+data class DeleteItem(
+    val id: String,
+    val sizeBytes: Long,
+    val isVideo: Boolean,
+    val onPhone: Boolean,
+    // For the list of deleted items, which the cloud's list no longer says these of: when it was taken, and whether it was private.
+    val takenMs: Long = 0,
+    val isPrivate: Boolean? = null,
+    // The mark of the folder it was backed up from ([folderPrint]): a folder marked private later still blurs it.
+    val folderPrint: String? = null,
+)
+
+/** What this phone keeps of a deleted item's folder: enough to tell that it is one marked private now, and no name. */
+fun folderPrint(folder: String): String = java.security.MessageDigest.getInstance("SHA-256").digest(folder.toByteArray(Charsets.UTF_8)).take(16).joinToString("") { "%02x".format(it) }
 
 /** What a request was answered with. Saved means saved on this phone: nothing has reached the cloud yet. */
 sealed interface DeleteAsked {
@@ -120,6 +133,10 @@ data class HeldItem(
     val phoneKey: String? = null,
     val againAsked: Boolean = false,
     val asked: Boolean = false,
+    /** As this phone noted them when it deleted the item; null: deleted on another device or before they were noted, so not known. */
+    val dateTakenMs: Long? = null,
+    val isPrivate: Boolean? = null,
+    val folderPrint: String? = null,
 ) {
     val onPhone: Boolean get() = phoneKey != null
     val canPutBack: Boolean get() = !asked && kind in setOf(HeldKind.HELD, HeldKind.BEING_ERASED, HeldKind.KEPT)

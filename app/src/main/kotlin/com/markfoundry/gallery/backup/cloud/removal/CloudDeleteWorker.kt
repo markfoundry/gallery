@@ -30,6 +30,7 @@ import com.markfoundry.sealedbucket.backup.cloud.RemovalRow
 import com.markfoundry.sealedbucket.backup.cloud.RemovalRun
 import com.markfoundry.sealedbucket.backup.cloud.RemovalSettled
 import com.markfoundry.sealedbucket.backup.cloud.RemovalStep
+import com.markfoundry.sealedbucket.backup.cloud.Removals
 import com.markfoundry.sealedbucket.backup.cloud.Repository
 import com.markfoundry.sealedbucket.backup.cloud.SealedBucketInternal
 import com.markfoundry.sealedbucket.backup.cloud.library.Link
@@ -232,7 +233,10 @@ class CloudDeleteWorker(context: Context, params: WorkerParameters) : CoroutineW
                 forgetSaved = { ids -> repository.forgetGone(ids, CloudCaches.cap(app)) },
             )
             val stop = { CloudDeleteGate.stops(isStopped || gate.closing, DeviceLink.now(app)) }
-            CloudDeleteRun.once(repository, BackupStores.ledgerOnUse(app), notes, settled, { CloudStores.state(app, repository.stamp()).format() }, System.currentTimeMillis(), stop)
+            val ledger = BackupStores.ledgerOnUse(app)
+            // The deleted items that still have a file on this phone stay listed after an erase, so their notes stay.
+            val filed = { CloudStores.currentBucket(app)?.let { filedDeletes(ledger, it) } }
+            CloudDeleteRun.once(repository, ledger, notes, settled, { CloudStores.state(app, repository.stamp()).format() }, System.currentTimeMillis(), stop, filed)
         }
     }
 
@@ -260,7 +264,20 @@ internal object CloudDeleteRun {
         }
     }
 
-    fun once(repository: Repository, ledger: BackupLedger, notes: DeleteNotes, settled: DeleteSettled, sawFormat: () -> Int, nowMs: Long, stop: () -> Boolean): RemovalEnd =
+    /**
+     * The ids whose notes nothing shows any more: put back ([askedBack], only when the run put back every one of them), or [erased] with no file on
+     * this phone ([filed], null: not known, so none). One still queued keeps its note.
+     */
+    fun spent(askedBack: Set<String>, putBack: Int, queued: Set<String>, erased: List<String>, filed: Set<String>?): Set<String> {
+        val back = askedBack.takeIf { putBack == it.size }.orEmpty()
+        val gone = filed?.let { f -> erased.filterNot(f::contains) }.orEmpty()
+        return (back + gone) - queued
+    }
+
+    private fun queued(removals: Removals, only: RemovalAction? = null): Set<String> =
+        removals.pending().filter { only == null || it.action == only }.flatMapTo(HashSet()) { row -> row.items.map { it.id } }
+
+    fun once(repository: Repository, ledger: BackupLedger, notes: DeleteNotes, settled: DeleteSettled, sawFormat: () -> Int, nowMs: Long, stop: () -> Boolean, filed: () -> Set<String>? = { null }): RemovalEnd =
         when (val made = repository.removals(ledger, settled, stop)) {
             is Repository.RemovalsOpen.Cannot -> {
                 Log.i(TAG, "run: the destination cannot be used, why=${made.why}")
@@ -269,12 +286,16 @@ internal object CloudDeleteRun {
             }
             is Repository.RemovalsOpen.Ready -> made.use {
                 val looks = CloudDeleteGate.looks(sawFormat(), notes.lookedAtMs(), nowMs)
+                val askedBack = queued(it.removals, RemovalAction.PUT_BACK)
                 val ran = it.removals.run(purge = looks, stop = stop)
                 val result = CloudDeleteGate.result(ran, settled.deleted, settled.gone, CloudDeleteRules.HOLD_DAYS) { id -> notes.sizeOf(id)?.first }
                 // The look is counted only when it was taken: a run that could not reach the cloud looks again at the next trigger.
                 // What the look for items to erase found is noted for the list of deleted items; a look that was paused found nothing out.
                 ran.purge?.takeIf { p -> p.paused == null }?.let { p -> notes.purged(p.erased.takeUnless { p.cannotErase }.orEmpty(), p.kept.mapValues { (_, t) -> t.atMs to t.purgeAfterMs }, p.cannotErase) }
                 notes.ran(CloudDeleteGate.waitOf(ran.end), ran.why, result, nowMs.takeIf { looks && ran.end == RemovalEnd.DONE && ran.purge?.paused == null })
+                // After the result, which reads the sizes.
+                val erased = ran.purge?.takeUnless { p -> p.cannotErase }?.erased.orEmpty()
+                if (askedBack.isNotEmpty() || erased.isNotEmpty()) notes.forget(spent(askedBack, ran.putBack, queued(it.removals), erased, filed()))
                 Log.i(TAG, "run: ended ${ran.end}, held ${result.held}, erasing ${result.erasing}, erased ${result.erased}, put back ${result.putBack}, waiting ${ran.waiting}")
                 ran.end
             }

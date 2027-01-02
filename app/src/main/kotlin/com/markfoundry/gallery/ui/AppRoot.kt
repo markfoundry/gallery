@@ -396,6 +396,19 @@ fun AppRoot(
         if (nav.currentBackStackEntry?.destination?.route != Route.PHOTOS) selectTab(navItems[0])
     }
 
+    // NavPop never empties the stack. Should something else do it, the window would draw nothing and answer nothing: go to Photos.
+    LaunchedEffect(nav) {
+        var drawn = false
+        nav.visibleEntries.collect { shown ->
+            if (shown.isNotEmpty()) {
+                drawn = true
+            } else if (drawn && nav.currentBackStackEntry == null) {
+                nav.navigate(startRoute)
+                showPhotos()
+            }
+        }
+    }
+
     // The tour plays over the Photos grid (the effect below brings it there, from Settings too), and the Vault tip over the
     // Utilities tab where the Vault is; it leaves you on Photos.
     val scope = rememberCoroutineScope()
@@ -438,6 +451,8 @@ fun AppRoot(
     val top = backStack?.takeIf { route == Route.VIEWER && it.lifecycle.currentState.isAtLeast(Lifecycle.State.CREATED) }?.let { viewerOwner(it, vm) }
     // The entry the effect decides for, as this composition saw it: `backStack` is state and may be the next screen after the sort.
     val topId = backStack?.id
+    // Also what the effect may pop: never whatever is on top by the time its body runs.
+    val topEntry = backStack
     LaunchedEffect(session, topId, route, items, confirmed) {
         val saved = if (route == Route.VIEWER) runCatching { backStack?.savedStateHandle?.get<Long>(ViewerRestore.KEY) }.getOrNull() else null
         when (val step = ViewerRestore.step(route == Route.VIEWER, ViewerPop.shows(top?.held, session, vm.pendingOpening), vm.viewerOpened, saved, items, confirmed)) {
@@ -447,14 +462,14 @@ fun AppRoot(
                 val restored = withContext(Dispatchers.Default) { ViewerRestore.session(step.id, library, key, settings.gridDirection, restored = true) }
                 if (!ViewerRestore.stillFor(topId, nav.currentBackStackEntry?.id, vm.viewerOpened)) return@LaunchedEffect
                 if (restored == null) {
-                    nav.popBackStack()
+                    nav.popFrom(topEntry)
                 } else {
                     vm.openViewer(restored.items, restored.index, restored = true)
                     // Its viewer's at once, so no other route drawn in the same frame can take it.
                     top?.claim(vm.viewer.value)
                 }
             }
-            ViewerRestore.Step.Leave -> nav.popBackStack()
+            ViewerRestore.Step.Leave -> nav.popFrom(topEntry)
             ViewerRestore.Step.Stay -> Unit
         }
     }
@@ -469,8 +484,7 @@ fun AppRoot(
                 val shown = withContext(Dispatchers.Default) { ViewerRestore.session(id, library, key, settings.gridDirection) }
                 // A viewer that is already open keeps its page: close it so this one starts on the item.
                 if (nav.currentBackStackEntry?.destination?.route == Route.VIEWER) {
-                    vm.closeViewer()
-                    nav.popBackStack()
+                    nav.popFrom(nav.currentBackStackEntry) { vm.closeViewer() }
                 }
                 if (shown != null) open(shown.items, shown.index)
                 onViewerRequestHandled()
@@ -676,11 +690,11 @@ private fun Routes(
                     )
                 }
                 screen(Route.SEARCH) { SearchTab(vm, settings, actions, open, onOpenRoute = { nav.navigate(it) }) }
-                screen(Route.SETTINGS) { SettingsScreen(settings, onSettings, vm, onBack = { nav.popBackStack() }, onOpenRoute = { nav.navigate(it) }, onStartTour = onStartTour) }
+                screen(Route.SETTINGS) { entry -> SettingsScreen(settings, onSettings, vm, onBack = { nav.popFrom(entry) }, onOpenRoute = { nav.navigate(it) }, onStartTour = onStartTour) }
                 screen(Route.SETTINGS_PAGE, listOf(navArgument("page") { type = NavType.StringType })) { entry ->
                     SettingsScreen(
                         settings, onSettings, vm,
-                        onBack = { nav.popBackStack() },
+                        onBack = { nav.popFrom(entry) },
                         startPage = entry.arguments?.getString("page"),
                         onOpenRoute = { nav.navigate(it) },
                         onStartTour = onStartTour,
@@ -688,36 +702,36 @@ private fun Routes(
                 }
                 screen(Route.ALBUM, listOf(navArgument("key") { type = NavType.StringType })) { entry ->
                     val key = entry.arguments?.getString("key").orEmpty()
-                    AlbumDetailScreen(vm, settings, actions, key, open, onBack = { nav.popBackStack() })
+                    AlbumDetailScreen(vm, settings, actions, key, open, onBack = { nav.popFrom(entry) })
                 }
                 screen(Route.COLLECTION, listOf(navArgument("kind") { type = NavType.StringType })) { entry ->
                     val kind = CollectionKind.entries.firstOrNull { it.name == entry.arguments?.getString("kind") } ?: CollectionKind.FAVORITES
-                    CollectionScreen(vm, settings, actions, kind, open, onBack = { nav.popBackStack() }, onSettings = onSettings, onOpenRoute = { nav.navigate(it) })
+                    CollectionScreen(vm, settings, actions, kind, open, onBack = { nav.popFrom(entry) }, onSettings = onSettings, onOpenRoute = { nav.navigate(it) })
                 }
-                screen(Route.MAP) { MapEntry(vm, settings, actions, open, onBack = { nav.popBackStack() }, onOpenRoute = { nav.navigate(it) }) } // worldmap
+                screen(Route.MAP) { entry -> MapEntry(vm, settings, actions, open, onBack = { nav.popFrom(entry) }, onOpenRoute = { nav.navigate(it) }) } // worldmap
                 screen(Route.MAP_AT, listOf(navArgument("lat") { type = NavType.StringType }, navArgument("lon") { type = NavType.StringType })) { entry ->
                     // A place that is not one (an edited link, a bad restore) opens the whole map, as the Utilities tab's row does.
                     val focus = MapFocus.parse(entry.arguments?.getString("lat"), entry.arguments?.getString("lon"))
-                    MapEntry(vm, settings, actions, open, onBack = { nav.popBackStack() }, onOpenRoute = { nav.navigate(it) }, focus = focus)
+                    MapEntry(vm, settings, actions, open, onBack = { nav.popFrom(entry) }, onOpenRoute = { nav.navigate(it) }, focus = focus)
                 } // worldmap
-                screen(Route.TAGS) { TagsEntry(vm, settings, actions, open, onBack = { nav.popBackStack() }) } // tags
+                screen(Route.TAGS) { entry -> TagsEntry(vm, settings, actions, open, onBack = { nav.popFrom(entry) }) } // tags
                 screen(Route.TAG, listOf(navArgument("id") { type = NavType.LongType })) { entry ->
-                    TagsEntry(vm, settings, actions, open, onBack = { nav.popBackStack() }, startTagId = entry.arguments?.getLong("id"))
+                    TagsEntry(vm, settings, actions, open, onBack = { nav.popFrom(entry) }, startTagId = entry.arguments?.getLong("id"))
                 }
-                screen(Route.STATS) { StatsEntry(vm, settings, actions, open, onBack = { nav.popBackStack() }, onOpenRoute = { nav.navigate(it) }) } // statsblur
+                screen(Route.STATS) { entry -> StatsEntry(vm, settings, actions, open, onBack = { nav.popFrom(entry) }, onOpenRoute = { nav.navigate(it) }) } // statsblur
                 // usbbackup
                 screen(Route.DRIVES) { entry ->
                     // Freed up opens a drive at the folder of a copy: the place travels in the entry's own state and is used once.
                     DrivesEntry(
-                        vm, settings, onBack = { nav.popBackStack() }, onOpenBackup = { nav.navigate(Route.BACKUP) { launchSingleTop = true } },
+                        vm, settings, onBack = { nav.popFrom(entry) }, onOpenBackup = { nav.navigate(Route.BACKUP) { launchSingleTop = true } },
                         start = DriveStart.of(entry.savedStateHandle.get<ArrayList<String>>(DRIVE_START)),
                         onStartUsed = { entry.savedStateHandle.remove<ArrayList<String>>(DRIVE_START) },
                     )
                 }
-                screen(Route.BACKUP) {
+                screen(Route.BACKUP) { entry ->
                     BackupEntry(
                         vm,
-                        onBack = { nav.popBackStack() },
+                        onBack = { nav.popFrom(entry) },
                         onOpenDrives = { nav.navigate(Route.DRIVES) { launchSingleTop = true } },
                         onOpenFreeUp = { nav.navigate(Route.FREEUP) { launchSingleTop = true } },
                         onOpenCloudLibrary = { filter ->
@@ -727,10 +741,10 @@ private fun Routes(
                     )
                 }
                 // freeup: the Trash requests of Free up space go through the shell's media actions, nothing else.
-                screen(Route.FREEUP) {
+                screen(Route.FREEUP) { entry ->
                     FreeUpEntry(
                         vm, actions,
-                        onBack = { nav.popBackStack() },
+                        onBack = { nav.popFrom(entry) },
                         onOpenTrash = { nav.navigate("collection/${CollectionKind.TRASH.name}") { launchSingleTop = true } },
                         onOpenBackup = { nav.navigate(Route.BACKUP) { launchSingleTop = true } },
                         onOpenVault = { nav.navigate(Route.VAULT) { launchSingleTop = true } },
@@ -738,10 +752,10 @@ private fun Routes(
                         onOpenDrives = { nav.navigate(Route.DRIVES) { launchSingleTop = true } },
                     )
                 }
-                screen(Route.FREED) {
+                screen(Route.FREED) { entry ->
                     FreedEntry(
                         actions,
-                        onBack = { nav.popBackStack() },
+                        onBack = { nav.popFrom(entry) },
                         onOpenTrash = { nav.navigate("collection/${CollectionKind.TRASH.name}") { launchSingleTop = true } },
                         onOpenDrives = { nav.navigate(Route.DRIVES) { launchSingleTop = true } },
                         onOpenDriveAt = { start ->
@@ -754,15 +768,15 @@ private fun Routes(
                 screen(Route.CLOUD_LIBRARY) { entry -> CloudLibraryEntry(entry, nav, settings) }
                 screen(Route.CLOUD_VIEWER) { entry -> CloudViewerEntry(entry, nav, settings) }
                 screen(Route.CLOUD_GRID_VIEWER) { entry -> CloudGridViewerEntry(entry, nav, settings, vm, actions) }
-                screen(Route.HIDDEN_ALBUMS) {
-                    HiddenAlbumsScreen(vm, onOpenAlbum = { nav.navigate("album/${android.net.Uri.encode(it)}") }, onBack = { nav.popBackStack() })
+                screen(Route.HIDDEN_ALBUMS) { entry ->
+                    HiddenAlbumsScreen(vm, onOpenAlbum = { nav.navigate("album/${android.net.Uri.encode(it)}") }, onBack = { nav.popFrom(entry) })
                 }
-                screen(Route.ALL_ALBUMS) {
+                screen(Route.ALL_ALBUMS) { entry ->
                     AllAlbumsScreen(
                         vm, settings, actions,
                         onOpenAlbum = { nav.navigate("album/${android.net.Uri.encode(it)}") },
                         onOpenRoute = { nav.navigate(it) },
-                        onBack = { nav.popBackStack() },
+                        onBack = { nav.popFrom(entry) },
                     )
                 }
                 screen(Route.VIEWER) { entry ->
@@ -776,18 +790,13 @@ private fun Routes(
                         vm, settings, onSettings, actions,
                         session = ViewerPop.shows(owner.held, live, vm.pendingOpening),
                         onShown = { entry.savedStateHandle[ViewerRestore.KEY] = it },
-                        onClose = {
-                            vm.closeViewer()
-                            nav.popBackStack()
-                        },
+                        onClose = { nav.popFrom(entry) { vm.closeViewer() } },
                         onEdit = { item -> nav.navigate("editor/${item.id}") },
                         onOpenPerson = { id -> nav.navigate(personRoute(id)) { launchSingleTop = true } }, // U07: the viewer stays under the page, so Back returns to the photo (to the grid once a photo opened there took the session)
                         onOpenTag = { id -> nav.navigate(Route.tag(id)) { launchSingleTop = true } }, // U08: the same for a tag chip
                         onOpenVault = { nav.navigate(Route.VAULT) { launchSingleTop = true } }, // blurfix2: the lock for a covered page
                         onShowInFolder = { key ->
-                            vm.closeViewer()
-                            nav.popBackStack()
-                            nav.navigate("album/${android.net.Uri.encode(key)}")
+                            if (nav.popFrom(entry) { vm.closeViewer() }) nav.navigate("album/${android.net.Uri.encode(key)}")
                         },
                         // The viewer stays under the map, so Back returns to the photo (to the grid once a photo opened there took the session).
                         onShowOnMap = { at -> nav.navigate(at.path()) { launchSingleTop = true } },
@@ -800,9 +809,9 @@ private fun Routes(
                     if (target != null) {
                         EditorScreen(
                             target, settings = settings, onSettings = onSettings,
-                            onClose = { nav.popBackStack() },
+                            onClose = { nav.popFrom(entry) },
                             onSaved = { copy ->
-                                nav.popBackStack()
+                                nav.popFrom(entry)
                                 scope.launch {
                                     // blurfix2: a copy of a blurred photo that landed in a folder nothing blurs says so instead of "View".
                                     val note = BlurredCopies.note(target, copy.relativePath, PrivateBlur.current)
@@ -820,38 +829,37 @@ private fun Routes(
                         EmptyState(Icons.Outlined.Edit, "Photo not found", body = "It may have been moved or deleted.")
                     }
                 }
-                screen(Route.MEMORIES) { MemoriesEntry(vm, settings, open, onBack = { nav.popBackStack() }, actions = actions) }
+                screen(Route.MEMORIES) { entry -> MemoriesEntry(vm, settings, open, onBack = { nav.popFrom(entry) }, actions = actions) }
                 screen(Route.MEMORY, listOf(navArgument("id") { type = NavType.StringType })) { entry ->
-                    MemoriesEntry(vm, settings, open, onBack = { nav.popBackStack() }, startId = entry.arguments?.getString("id"), actions = actions)
+                    MemoriesEntry(vm, settings, open, onBack = { nav.popFrom(entry) }, startId = entry.arguments?.getString("id"), actions = actions)
                 }
-                screen(Route.CLEANUP) { CleanupScreen(vm, actions, onBack = { nav.popBackStack() }, settings = settings, onOpen = open, onOpenFreeUp = { nav.navigate(Route.FREEUP) { launchSingleTop = true } }) }
+                screen(Route.CLEANUP) { entry -> CleanupScreen(vm, actions, onBack = { nav.popFrom(entry) }, settings = settings, onOpen = open, onOpenFreeUp = { nav.navigate(Route.FREEUP) { launchSingleTop = true } }) }
                 screen(Route.CLEANUP_KIND, listOf(navArgument("kind") { type = NavType.StringType })) { entry ->
                     CleanupScreen(
-                        vm, actions, onBack = { nav.popBackStack() }, settings = settings,
+                        vm, actions, onBack = { nav.popFrom(entry) }, settings = settings,
                         startKind = CleanupKind.fromRoute(entry.arguments?.getString("kind")), onOpen = open, onOpenFreeUp = { nav.navigate(Route.FREEUP) { launchSingleTop = true } },
                     )
                 }
                 // A person's page is the entry's only page: when it closes itself the entry's host goes with it, so it says why on the shell's.
                 val sayHere: (String) -> Unit = { message -> scope.launch { messages.showSnackbar(message) } }
                 screen(Route.PERSON, listOf(navArgument("id") { type = NavType.LongType })) { entry ->
-                    PeopleEntry(vm, settings, open, onBack = { nav.popBackStack() }, initialPersonId = entry.arguments?.getLong("id"), sayOutside = sayHere)
+                    PeopleEntry(vm, settings, open, onBack = { nav.popFrom(entry) }, initialPersonId = entry.arguments?.getLong("id"), sayOutside = sayHere)
                 }
                 screen(Route.PERSON_REVIEW, listOf(navArgument("id") { type = NavType.LongType })) { entry ->
-                    PeopleEntry(vm, settings, open, onBack = { nav.popBackStack() }, initialPersonId = entry.arguments?.getLong("id"), openReview = true, sayOutside = sayHere)
+                    PeopleEntry(vm, settings, open, onBack = { nav.popFrom(entry) }, initialPersonId = entry.arguments?.getLong("id"), openReview = true, sayOutside = sayHere)
                 }
                 for (route in listOf(Route.PEOPLE, Route.PEOPLE_CONSENT)) {
-                    screen(route) { PeopleEntry(vm, settings, open, onBack = { nav.popBackStack() }) }
+                    screen(route) { entry -> PeopleEntry(vm, settings, open, onBack = { nav.popFrom(entry) }) }
                 }
                 for (route in listOf(Route.VAULT, Route.VAULT_SETUP)) {
-                    screen(route) {
+                    screen(route) { entry ->
                         val library by vm.confirmedItems.collectAsStateWithLifecycle()
                         VaultEntry(
                             library.orEmpty(),
-                            onClose = { nav.popBackStack() },
+                            onClose = { nav.popFrom(entry) },
                             settings = settings,
                             onOpenTrash = {
-                                nav.popBackStack()
-                                nav.navigate("collection/${CollectionKind.TRASH.name}")
+                                if (nav.popFrom(entry)) nav.navigate("collection/${CollectionKind.TRASH.name}")
                             },
                         )
                     }

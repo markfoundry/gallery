@@ -266,7 +266,7 @@ class DeleteTextTest {
             listOf(listOf(true, true, false), listOf(true, true, false), listOf(true, false, false), listOf(false, false, false), listOf(true, true, false), listOf(false, false, true), listOf(false, false, false), listOf(false, false, false)),
             p.rows.map { listOf(it.putBack, it.eraseNow, it.backUpAgain) },
         )
-        assertEquals("Erase all now takes exactly what can be erased now", listOf(id(1), id(2), id(5)), p.eraseAll.map { it.id })
+        assertEquals("Erase now takes exactly what can be erased now", listOf(id(1), id(2), id(5)), DeletedGrid.toErase(list.items).map { it.id })
     }
 
     @Test
@@ -356,7 +356,6 @@ class DeleteTextTest {
         val unknown = HeldPage.of(HeldList(known = false, items = listOf(held(1, HeldKind.HELD))), now, locale = uk)
         assertEquals(DeleteText.HELD_UNKNOWN, unknown.message)
         assertEquals(emptyList<HeldRow>(), unknown.rows)
-        assertEquals(emptyList<HeldItem>(), unknown.eraseAll)
         val empty = HeldPage.of(HeldList(known = true), now, locale = uk)
         assertEquals("Nothing is waiting to be erased.", empty.message)
         assertEquals(DeleteText.CANNOT_ERASE, HeldPage.of(HeldList(known = true, cannotErase = true), now, locale = uk).banner)
@@ -377,7 +376,8 @@ class DeleteTextTest {
         val hide = ErasePage.of(chosen.take(1), cannotErase = true, locale = uk)
         assertEquals("Hide 1 item in your cloud?", hide.title)
         assertEquals(listOf("It will still be stored. This key cannot erase files."), hide.lines)
-        assertEquals("Hide 1", hide.button)
+        assertEquals("one item is Confirm or Cancel", "Confirm", hide.button)
+        assertTrue(hide.mayConfirm(""))
     }
 
     @Test

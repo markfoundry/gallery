@@ -30,6 +30,7 @@ import com.markfoundry.gallery.cloudgrid.GridFilter
 import com.markfoundry.gallery.data.LibraryViewModel
 import com.markfoundry.gallery.data.MediaItem
 import com.markfoundry.gallery.settings.AppSettings
+import com.markfoundry.gallery.ui.popFrom
 import com.markfoundry.gallery.ui.Route
 import com.markfoundry.gallery.ui.cloudlib.CloudViewerEntry
 import com.markfoundry.gallery.ui.components.BarToolbar
@@ -126,7 +127,7 @@ fun CloudGridViewerEntry(entry: NavBackStackEntry, nav: NavController, settings:
     LaunchedEffect(timeline, askedFor) {
         val asked = askedFor ?: return@LaunchedEffect
         // Only a read that worked says the photo is no tile any more: a read that failed shows no tile at all for a moment.
-        if (CloudGridRules.closes(timeline.read, timeline.tiles.has(asked))) nav.popBackStack()
+        if (CloudGridRules.closes(timeline.read, timeline.tiles.has(asked))) nav.popFrom(entry)
     }
     var removing by rememberSaveable { mutableStateOf<String?>(null) }
     val context = LocalContext.current

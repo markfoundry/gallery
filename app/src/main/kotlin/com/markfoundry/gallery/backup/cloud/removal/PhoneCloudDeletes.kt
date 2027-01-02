@@ -7,6 +7,7 @@ import com.markfoundry.gallery.backup.BackupStores
 import com.markfoundry.gallery.backup.cloud.CloudSession
 import com.markfoundry.gallery.backup.cloud.CloudStores
 import com.markfoundry.gallery.log.Log
+import com.markfoundry.sealedbucket.backup.BackupLedger
 import com.markfoundry.sealedbucket.backup.cloud.Asked
 import com.markfoundry.sealedbucket.backup.cloud.RemovalAction
 import com.markfoundry.sealedbucket.backup.cloud.RemovalMode
@@ -16,6 +17,7 @@ import com.markfoundry.sealedbucket.backup.cloud.SealedBucketInternal
 import com.markfoundry.sealedbucket.backup.cloud.Tombstone
 import com.markfoundry.sealedbucket.backup.cloud.library.LibraryVisit
 import java.io.IOException
+import kotlin.coroutines.cancellation.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.withContext
@@ -132,7 +134,7 @@ class PhoneCloudDeletes(context: Context, private val library: LibraryVisit) : C
         CloudStores.state(app, stamp).format() < CloudDeleteGate.FORMAT_WITH_DELETES
     }
 
-    override suspend fun delete(items: List<DeleteItem>): DeleteAsked = withContext(Dispatchers.IO) { requests.saveDelete(items) }
+    override suspend fun delete(items: List<DeleteItem>): DeleteAsked = withContext(Dispatchers.IO) { requests.saveDelete(foldered(items, { library.details(it)?.folder })) }
 
     override suspend fun held(): HeldList {
         val lines = library.deleted() ?: return HeldList(known = false)
@@ -152,7 +154,7 @@ class PhoneCloudDeletes(context: Context, private val library: LibraryVisit) : C
                     sizes = notes?.sizes().orEmpty(),
                 )
                 val shown = CloudDeleteRules.held(lines.values.map { CloudDeleteRules.Line(it.id, it.atMs, it.purgeAfterMs) }, known, System.currentTimeMillis())
-                HeldList(known = true, items = shown, cannotErase = notes?.cannotErase() == true)
+                HeldList(known = true, items = noted(shown, notes?.looks().orEmpty()), cannotErase = notes?.cannotErase() == true)
             }
         }
     }
@@ -179,6 +181,40 @@ class PhoneCloudDeletes(context: Context, private val library: LibraryVisit) : C
         const val OBJECTS = "o/"
     }
 }
+
+/**
+ * [items], each not private one with its folder's mark ([folderOf], which only the list names and only until the delete is applied). Best effort:
+ * once [budgetMs] is spent, or where the folder cannot be read, an item goes without; the delete is never held back or lost for a mark.
+ */
+internal suspend fun foldered(
+    items: List<DeleteItem>,
+    folderOf: suspend (id: String) -> String?,
+    budgetMs: Long = FOLDER_BUDGET_MS,
+    nowMs: () -> Long = { System.nanoTime() / 1_000_000 },
+): List<DeleteItem> {
+    val until = nowMs() + budgetMs
+    return items.map { item ->
+        if (item.isPrivate != false || nowMs() >= until) return@map item
+        val folder = try {
+            folderOf(item.id)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.w("CloudDelete", "foldered: a folder could not be read, ${e.javaClass.simpleName}")
+            null
+        }
+        item.copy(folderPrint = folder?.let(::folderPrint))
+    }
+}
+
+private const val FOLDER_BUDGET_MS = 1_500L
+
+/** The ids of deleted items that had a file on this phone: the list still shows them after an erase, so their notes are kept. */
+internal fun filedDeletes(ledger: BackupLedger, target: String): Set<String> = ledger.removed(target).values.mapTo(HashSet()) { it.destPath.removePrefix("o/") }
+
+/** [items] with what this phone noted of each when it deleted it ([DeleteNotes.looks]); an item it noted nothing of is not known. */
+internal fun noted(items: List<HeldItem>, looks: Map<String, DeleteLook>): List<HeldItem> =
+    items.map { item -> looks[item.id]?.let { item.copy(dateTakenMs = it.takenMs, isPrivate = it.isPrivate, folderPrint = it.folderPrint) } ?: item }
 
 /**
  * The line of the cloud's list each item was shown with, handed back with a put back or an erase: exactly the times the list showed, so the writer
