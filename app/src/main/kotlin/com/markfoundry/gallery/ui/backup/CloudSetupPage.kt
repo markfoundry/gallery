@@ -36,6 +36,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -70,6 +71,7 @@ import com.markfoundry.gallery.backup.cloud.CloudSession
 import com.markfoundry.gallery.backup.cloud.CloudSetupFlow
 import com.markfoundry.gallery.backup.cloud.CloudStores
 import com.markfoundry.gallery.backup.cloud.RestoreDidNotStop
+import com.markfoundry.gallery.backup.cloud.removal.CloudDeleteFacts
 import com.markfoundry.gallery.backup.cloud.restore.RestoreScheduler
 import com.markfoundry.gallery.backup.selected.SelectedBackups
 import com.markfoundry.gallery.domain.CloudConfig
@@ -356,10 +358,17 @@ internal fun CloudSetupPage(initial: CloudConfig, onClose: () -> Unit, onDone: (
     }
 
     askStopUsing?.let { key ->
+        // The requests that still wait go with the key, as with the Back up page's Stop using: the question says so.
+        val stopLeaves by produceState<String?>(null, key) {
+            value = withContext(Dispatchers.IO) { CloudDeleteFacts.left(context).let { StopLeavesText.warning(it, known = it != null) } }
+        }
         AlertDialog(
             onDismissRequest = { askStopUsing = null },
             title = { Text(CloudText.STOP_USING_KEY_TITLE) },
-            text = { Text(if (key == CloudSetupFlow.LeftKey.UNREADABLE) CloudText.STOP_USING_KEY_BODY else CloudText.STOP_USING_KEY_BODY_ANOTHER) },
+            text = {
+                val body = if (key == CloudSetupFlow.LeftKey.UNREADABLE) CloudText.STOP_USING_KEY_BODY else CloudText.STOP_USING_KEY_BODY_ANOTHER
+                Text(body + (stopLeaves?.let { "\n\n$it" } ?: ""))
+            },
             confirmButton = {
                 TextButton(
                     onClick = {
