@@ -9,7 +9,8 @@ import kotlin.concurrent.thread
 /**
  * The rebuild drill's switches (docs/REBUILD_DRILL.md), for adb only (it needs DUMP): `arm` (`port` of the fake bucket on the computer, 0 to
  * end the drill), `setup` (`bucket`, `region`, `keyId`, `secret`, and `code` when the backup is already there), `backup` ("Back up now"),
- * `library` (the cloud library's read of the list), `userdata` (a tag, a date, an album, a hidden album, a blurred folder), `dropkey` (the phone's own key for
+ * `library` (the cloud library's read of the list), `restore` (a thumbnail and a photo opened, then everything the library shows
+ * restored by the real worker), `forget` (Stop using), `userdata` (a tag, a date, an album, a hidden album, a blurred folder), `dropkey` (the phone's own key for
  * the secrets file is deleted, the file left) and `report` (counts and sizes only).
  */
 class DrillHarnessActivity : ComponentActivity() {
@@ -32,6 +33,8 @@ class DrillHarnessActivity : ComponentActivity() {
                     )
                     "backup" -> DrillHarness.backup(app)
                     "library" -> DrillHarness.library(app)
+                    "restore" -> DrillHarness.restore(app)
+                    "forget" -> DrillHarness.forget(app)
                     "userdata" -> DrillHarness.userData(app)
                     "dropkey" -> DrillHarness.dropDeviceKey(app)
                     "report" -> DrillHarness.report(app)

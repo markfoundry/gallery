@@ -9,6 +9,7 @@ import com.markfoundry.gallery.backup.cloud.CloudSession
 import com.markfoundry.gallery.backup.cloud.CloudSetupFlow
 import com.markfoundry.gallery.backup.cloud.CloudStores
 import com.markfoundry.gallery.backup.cloud.RestoreDidNotStop
+import com.markfoundry.gallery.backup.cloud.restore.PhoneRestoreQueue
 import com.markfoundry.gallery.backup.cloud.restore.RestoreScheduler
 import com.markfoundry.gallery.data.DateKey
 import com.markfoundry.gallery.data.DateOverrideStore
@@ -21,6 +22,7 @@ import com.markfoundry.gallery.ui.cloudlib.phoneLibraryVisit
 import com.markfoundry.gallery.ui.privacy.PrivateBlur
 import com.markfoundry.sealedbucket.backup.BackupTargetIds
 import com.markfoundry.sealedbucket.backup.cloud.library.LibraryState
+import com.markfoundry.sealedbucket.backup.cloud.library.LibraryVisit
 import com.markfoundry.sealedbucket.net.BucketRequest
 import com.markfoundry.sealedbucket.net.BucketTransport
 import com.markfoundry.sealedbucket.net.HttpResponse
@@ -31,6 +33,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.runBlocking
 
 /**
  * The rebuild drill (docs/REBUILD_DRILL.md): the app's **own** setup flow, backup worker, ledger, journal and cloud library against a bucket that
@@ -153,7 +156,35 @@ object DrillHarness {
     }
 
     /** The cloud library's own read of the bucket's list (the phone's visit, as the screen opens it): how many items, and the list's health. */
-    fun library(c: Context) {
+    fun library(c: Context) = withLibrary(c) { _, state ->
+        when (state) {
+            is LibraryState.Ready -> Log.i(TAG, "library: ready, ${state.rows.size} items shown, ${state.rows.entryCount} entries, ${state.rows.entryBytes} bytes, fresh ${state.fresh}, ${state.health}")
+            is LibraryState.Refused -> Log.w(TAG, "library: refused, ${state.why}")
+            else -> Log.w(TAG, "library: ${state.javaClass.simpleName}, ${state.rows?.size ?: -1} items")
+        }
+    }
+
+    /** One thumbnail and one photo opened, then Restore for everything the library shows, as its sheet starts it: the real queue and worker. */
+    fun restore(c: Context) = withLibrary(c) { visit, state ->
+        val rows = state.rows ?: return@withLibrary Unit.also { Log.w(TAG, "restore: no list") }
+        val ids = (0 until rows.size).map(rows::id)
+        val opened = runBlocking {
+            val first = ids.first()
+            "thumb ${visit.thumbs.jpeg(first, true).javaClass.simpleName}, photo ${visit.originals.photo(first, true) { _, _ -> }.javaClass.simpleName}"
+        }
+        val queue = PhoneRestoreQueue(c.applicationContext, { null }, { rows })
+        val check = runBlocking { queue.check(ids) }
+        Log.i(TAG, "restore: $opened; ${check.count} chosen, ${check.alreadyHere} here, refusals ${check.refusals}, started ${queue.start(ids, allowMetered = true)}")
+    }
+
+    /** "Stop using" as the page ends it: the records, the saved lists and copies and the key of this destination go; the bucket is not touched. */
+    fun forget(c: Context) {
+        val app = c.applicationContext
+        val target = BackupStores.config(app).flow.value.cloudTarget
+        Log.i(TAG, "forget: ${CloudStores.forgetNow(app, target)}, key file ${secretsFileOf(app).exists()}, saved list ${File(app.noBackupFilesDir, CloudStores.LIBRARY_DIR).exists()}")
+    }
+
+    private fun withLibrary(c: Context, then: (LibraryVisit, LibraryState) -> Unit) {
         val visit = phoneLibraryVisit(c.applicationContext)
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
         try {
@@ -165,11 +196,7 @@ object DrillHarness {
                 Thread.sleep(250)
                 state = visit.state.value
             }
-            when (state) {
-                is LibraryState.Ready -> Log.i(TAG, "library: ready, ${state.rows.size} items shown, ${state.rows.entryCount} entries, ${state.rows.entryBytes} bytes, fresh ${state.fresh}, ${state.health}")
-                is LibraryState.Refused -> Log.w(TAG, "library: refused, ${state.why}")
-                else -> Log.w(TAG, "library: ${state.javaClass.simpleName}, ${state.rows?.size ?: -1} items")
-            }
+            then(visit, state)
         } finally {
             visit.screenStopped()
             visit.end()

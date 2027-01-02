@@ -28,6 +28,10 @@ second time** by a kill, by `pm clear`, or by losing the secrets file or its key
 
 To run it again: `./gradlew :app:assembleDebug`, `tools/drill/drill.sh bucket` in one terminal, then `drill.sh probe arm`, `drill.sh setup`,
 `drill.sh probe backup`, `drill.sh ask stats` and so on (the script's header lists them; it refuses any device but the AVD `stax_test`).
+`probe restore` restores everything the library shows through the real queue and worker, and `probe forget` is Stop using (both added for R31).
+
+**Run again 2 Jan 2027 for R31** (the Rust engine only, 4 photos and a 23 MB video): setup, 5 files uploaded with no bad signature, the list read,
+the files deleted from the phone and restored with the same SHA-256, Stop using, then the same bucket opened with the code and a backup that sent nothing.
 
 ## 2. Setting up (a new repository)
 
