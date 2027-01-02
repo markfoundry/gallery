@@ -65,6 +65,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
+import coil3.ImageLoader
 import coil3.PlatformContext
 import coil3.SingletonImageLoader
 import coil3.compose.AsyncImage
@@ -109,6 +110,39 @@ import kotlinx.coroutines.launch
  * ([ThumbLoads], as the grid's fast scroller). Nothing is composed for the strip until it shows; a 60,000 item list
  * costs the visible items only.
  */
+
+/**
+ * What the strip draws, one item per page of the pager over it, by index: the phone's library here ([MediaStripItems]),
+ * the Cloud library's own thumbnails in its viewer. [request] is a thumbnail at about [bucket] pixels and never an
+ * original; null draws the plain square and asks nothing. Implementations are read in composition, item by item.
+ */
+internal interface StripItems {
+    val size: Int
+    fun key(index: Int): Any
+    fun isVideo(index: Int): Boolean
+
+    @Composable
+    fun request(index: Int, bucket: Int): ImageRequest?
+
+    /** The loader of [request]: its memory answers while loads wait. */
+    val loader: ImageLoader
+}
+
+/** The phone's items: the grid's request for each (same data, same memory key). */
+private class MediaStripItems(private val items: List<MediaItem>, private val context: PlatformContext) : StripItems {
+    override val size get() = items.size
+    override fun key(index: Int): Any = items[index].id
+    override fun isVideo(index: Int) = items[index].isVideo
+    override val loader: ImageLoader get() = SingletonImageLoader.get(context)
+
+    @Composable
+    override fun request(index: Int, bucket: Int): ImageRequest {
+        val item = items[index]
+        // Asked here, not inside remember: a folder blurred (or shown) while the viewer is open must not keep its old request.
+        val blurred = PrivateBlur.current.isBlurred(item)
+        return remember(item.uri, bucket, blurred) { thumbRequest(context, item, bucket, blurred) }
+    }
+}
 
 /** Width of a strip item for the Look: 4:5 where tiles are tall or uncropped, else square. */
 internal fun stripItemWidth(tokens: LookTokens): Dp = if (tokens.tileAspect < 1f || tokens.tileFit) StripSizes.itemTall else StripSizes.item
@@ -222,6 +256,12 @@ internal fun rememberPreviewStrip(pager: PagerState): PreviewStripState {
  */
 @Composable
 internal fun PreviewStripSlot(state: PreviewStripState, shown: () -> Boolean, items: List<MediaItem>, colors: ViewerColors) {
+    val context = LocalPlatformContext.current
+    PreviewStripSlot(state, shown, remember(items, context) { MediaStripItems(items, context) }, colors)
+}
+
+@Composable
+internal fun PreviewStripSlot(state: PreviewStripState, shown: () -> Boolean, items: StripItems, colors: ViewerColors) {
     val motion = LocalMotion.current
     val nav = LocalNavAnimatedVisibilityScope.current
     val entered by remember(nav) {
@@ -241,7 +281,7 @@ internal fun PreviewStripSlot(state: PreviewStripState, shown: () -> Boolean, it
  * one node, "Preview strip, Photo 12 of 340", with Previous and Next; the pager stays the main way to move.
  */
 @Composable
-private fun PreviewStrip(state: PreviewStripState, items: List<MediaItem>, colors: ViewerColors) {
+private fun PreviewStrip(state: PreviewStripState, items: StripItems, colors: ViewerColors) {
     val tokens = LocalLookTokens.current
     val dot = LocalUiStyle.current.isDot
     val reduced by rememberUpdatedState(LocalMotion.current.reduced)
@@ -294,8 +334,8 @@ private fun PreviewStrip(state: PreviewStripState, items: List<MediaItem>, color
                 // Its items are not separate TalkBack stops: StripA11y speaks for the strip.
                 modifier = Modifier.fillMaxWidth().clearAndSetSemantics {},
             ) {
-                items(items.size, key = { items[it].id }, contentType = { 0 }) { i ->
-                    StripThumb(items[i], i, bucket, state.loads, shape, itemW, placeholder, play)
+                items(items.size, key = { items.key(it) }, contentType = { 0 }) { i ->
+                    StripThumb(items, i, bucket, state.loads, shape, itemW, placeholder, play)
                 }
             }
             StripA11y(state, items, Modifier.matchParentSize())
@@ -328,11 +368,11 @@ private fun DrawScope.drawRing(left: Float, top: Float, width: Float, height: Fl
 
 /** One node for TalkBack; it reads the page in its own scope, so only it recomposes when the page changes. */
 @Composable
-private fun StripA11y(state: PreviewStripState, items: List<MediaItem>, modifier: Modifier) {
-    if (items.isEmpty()) return
-    val page = state.pager.currentPage.coerceIn(0, items.lastIndex)
+private fun StripA11y(state: PreviewStripState, items: StripItems, modifier: Modifier) {
+    if (items.size == 0) return
+    val page = state.pager.currentPage.coerceIn(0, items.size - 1)
     val reduced by rememberUpdatedState(LocalMotion.current.reduced)
-    val position = StripText.position(page, items.size, items[page].isVideo)
+    val position = StripText.position(page, items.size, items.isVideo(page))
     // Built once: they read the page when used, so a page change rebuilds only the position text.
     val actions = remember(state) {
         listOf(
@@ -350,26 +390,23 @@ private fun StripA11y(state: PreviewStripState, items: List<MediaItem>, modifier
 }
 
 /**
- * One item: the grid's request for this photo (same data, same memory key, no size: `MediaTile`'s `Thumb`), cropped.
- * While the strip's loads wait (a fast fling) only a thumbnail already in memory shows. Videos carry a play mark.
+ * One item, cropped: its thumbnail request, with no size (`MediaTile`'s `Thumb`). While the strip's loads wait (a fast
+ * fling) only a thumbnail already in memory shows. Videos carry a play mark.
  */
 @Composable
-private fun StripThumb(item: MediaItem, index: Int, bucket: Int, loads: ThumbLoads, shape: Shape, width: Dp, placeholder: Color, play: Painter) {
-    val context = LocalPlatformContext.current
-    // Asked here, not inside remember: a folder blurred (or shown) while the viewer is open must not keep its old request.
-    val blurred = PrivateBlur.current.isBlurred(item)
-    val request = remember(item.uri, bucket, blurred) { thumbRequest(context, item, bucket, blurred) }
+private fun StripThumb(items: StripItems, index: Int, bucket: Int, loads: ThumbLoads, shape: Shape, width: Dp, placeholder: Color, play: Painter) {
+    val request = items.request(index, bucket)
     val waits by remember(loads, index) { derivedStateOf { loads.waits(index) } }
     val box = Modifier
         .size(width, StripSizes.item)
         .clip(shape)
         .background(placeholder)
-        .then(if (item.isVideo) Modifier.drawWithContent { drawContent(); drawPlayMark(play) } else Modifier)
-    if (waits && !inMemory(context, request)) {
+        .then(if (items.isVideo(index)) Modifier.drawWithContent { drawContent(); drawPlayMark(play) } else Modifier)
+    if (request == null || (waits && !inMemory(items.loader, request))) {
         Spacer(box)
         return
     }
-    AsyncImage(model = request, contentDescription = null, contentScale = ContentScale.Crop, modifier = box)
+    AsyncImage(model = request, imageLoader = items.loader, contentDescription = null, contentScale = ContentScale.Crop, modifier = box)
 }
 
 private fun DrawScope.drawPlayMark(play: Painter) {
@@ -414,9 +451,9 @@ private fun thumbRequest(context: PlatformContext, item: MediaItem, bucket: Int,
     return ImageRequest.Builder(context).data(thumb).memoryCacheKey(thumb.cacheKey).crossfade(THUMB_FADE_MS).build()
 }
 
-private fun inMemory(context: PlatformContext, request: ImageRequest): Boolean {
+private fun inMemory(loader: ImageLoader, request: ImageRequest): Boolean {
     val key = request.memoryCacheKey ?: return false
-    return SingletonImageLoader.get(context).memoryCache?.get(MemoryCache.Key(key)) != null
+    return loader.memoryCache?.get(MemoryCache.Key(key)) != null
 }
 
 private const val PLACEHOLDER_ALPHA = 0.12f
