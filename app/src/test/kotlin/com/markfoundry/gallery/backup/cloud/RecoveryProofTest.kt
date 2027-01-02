@@ -126,6 +126,14 @@ class RecoveryProofTest {
         assertEquals(both(CodeVerdict.WRONG), both(phoneStore(saveFor = ""), "ZZZZ"))
     }
 
+    /** A key that is gone for good stays "unreadable": trying again is not the only way said. */
+    @Test
+    fun aKeyThatStaysUnreadableHasAWayOut() {
+        for (words in listOf(RecoveryText.CHECK_UNREADABLE, RecoveryText.CODE_UNREADABLE)) {
+            assertTrue(words, words.contains("whole code") && words.indexOf("Stop using") in 0 until words.indexOf("set the backup up again"))
+        }
+    }
+
     @Test
     fun eachAnswerHasItsOwnWords() {
         assertNull(RecoveryText.problem(CodeVerdict.RIGHT))

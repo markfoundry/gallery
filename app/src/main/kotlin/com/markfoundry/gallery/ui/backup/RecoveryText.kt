@@ -23,7 +23,7 @@ object RecoveryText {
     const val CHECK_ACTION = "Check"
     const val CHECK_WRONG = "That is not the recovery code. Look at your copy again."
     const val CHECK_NO_CODE = "The recovery code saved on this phone cannot be read, so it cannot be checked here. Keep the copy you wrote down safe. Setting the backup up again with the whole code checks it, once this phone can keep a key again."
-    const val CHECK_UNREADABLE = "The recovery code saved on this phone could not be opened just now, so it was not checked. Try again, or restart the phone. Keep the copy you wrote down safe."
+    const val CHECK_UNREADABLE = "The recovery code saved on this phone could not be opened just now, so it was not checked. Try again, or restart the phone. Keep the copy you wrote down safe. If it stays like this and you have the whole code written down, use Stop using, then set the backup up again with it."
 
     /** What the check says under the box, or null when the code was right. */
     fun problem(verdict: CodeVerdict): String? = when (verdict) {
@@ -37,7 +37,7 @@ object RecoveryText {
     // Showing the code again, when there is none to show.
     const val CODE_OPENING = "Opening the saved code."
     const val CODE_GONE = "The code is not on this phone any more. Use the copy you wrote down."
-    const val CODE_UNREADABLE = "The saved code could not be opened just now. Try again, or restart the phone. Use the copy you wrote down."
+    const val CODE_UNREADABLE = "The saved code could not be opened just now. Try again, or restart the phone. Use the copy you wrote down. If it stays like this and you have the whole code written down, use Stop using, then set the backup up again with it."
 
     /** What the dialog says in place of the code; [kept] null while it is read. */
     fun noCode(kept: KeptCode?): String = when (kept) {
