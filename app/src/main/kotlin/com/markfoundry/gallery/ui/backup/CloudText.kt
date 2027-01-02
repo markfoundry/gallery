@@ -167,12 +167,15 @@ object CloudText {
     /** Stop using under a restore from the bucket that did not stop when asked: nothing was stopped further or forgotten. */
     const val RESTORE_DID_NOT_STOP = "The restore did not stop. Try again."
 
-    /** The setup page's own Stop using ([com.markfoundry.gallery.backup.cloud.CloudSetupFlow.stopUsing]): a key that does not open, and no cloud set up. */
+    /** The setup page's own Stop using ([com.markfoundry.gallery.backup.cloud.CloudSetupFlow.stopUsing]): a key that does not open or is another backup's, and no cloud set up. */
     const val STOP_USING_KEY = "Stop using the old key"
     const val STOP_USING_KEY_TITLE = "Remove the old key?"
-    const val STOP_USING_KEY_BODY = "This phone keeps a backup key that does not open now. That can pass: try again or restart the phone first. " +
-        "If you remove it, the backup it belongs to can be opened only with the recovery code you wrote down. Its saved list, copies and share links on this phone go too. Nothing in the cloud is deleted."
+    private const val STOP_USING_KEY_LOSES = "If you remove it, the backup it belongs to can be opened only with the recovery code you wrote down. Its saved list, copies and list of share links on this phone go too. " +
+        "Nothing in the cloud is deleted, and links you made keep working until they end. ${ShareLinksText.AFTER_STOP}"
+    const val STOP_USING_KEY_BODY = "This phone keeps a backup key that does not open now. That can pass: try again or restart the phone first. $STOP_USING_KEY_LOSES"
+    const val STOP_USING_KEY_BODY_ANOTHER = "This phone keeps the key of another backup, and it still opens. $STOP_USING_KEY_LOSES"
     const val STOP_USING_KEY_CONFIRM = "Remove"
+    const val STOP_USING_KEY_RUNNING = "Removing the old key. This can take a minute."
 
     /** The switch of the automatic cloud backup ([com.markfoundry.gallery.backup.BackupAutoRule.cloudStart]): on unless the user turns it off. */
     const val AUTO_TITLE = "Back up automatically while charging on Wi-Fi"

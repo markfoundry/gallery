@@ -45,6 +45,7 @@ open class CloudSetupFlowTest {
     private var forgetEnd = CloudStores.ForgetEnd.DONE
     private var forgetWorks = true
     private var forgets = 0
+    private var whileForgetting: () -> Unit = {}
     private var restoreStuck = false
     private var stopStuck = false
     private var backupStopped = false
@@ -107,8 +108,10 @@ open class CloudSetupFlowTest {
                 kept += it
                 secretsWhenKept += secrets.load()?.targetId
             },
-            forgetKey = {
+            forgetKey = { stillAsked ->
                 forgets++
+                whileForgetting()
+                if (!stillAsked()) return@CloudSetupFlow CloudStores.ForgetEnd.KEPT
                 if (forgetEnd == CloudStores.ForgetEnd.DONE && forgetWorks) secrets.clear()
                 forgetEnd
             },
@@ -273,6 +276,7 @@ open class CloudSetupFlowTest {
 
     @Test
     fun theSelectionsOfAPlaceAreForgottenWheneverItsLedgerOrItsRecordsAreClearedAndOnlyThen() {
+        currentBucketId = targetId
         rig.writeRepo()
         // The phone holds this very key: the selections go exactly when something of the place was cleared.
         secrets.save(rig.server.credentials.keyId, rig.server.credentials.secret, rig.code, rig.master, targetId)
@@ -297,6 +301,7 @@ open class CloudSetupFlowTest {
 
     @Test
     fun anExistingRepositoryKeepsItsLedgerOnlyWhenItsKeyIsTheOneThePhoneHolds() {
+        currentBucketId = targetId
         rig.writeRepo()
         // The phone holds this very key (set up again after "stop using"): the rows are true.
         secrets.save(rig.server.credentials.keyId, rig.server.credentials.secret, rig.code, rig.master, targetId)
@@ -327,6 +332,7 @@ open class CloudSetupFlowTest {
 
     @Test
     fun aLedgerThatCannotBeClearedEndsInWordsAndLosesNothing() {
+        currentBucketId = targetId
         secrets.save("old-id", "old-secret", CoreKit.newCode(), CloudRepo.newMaster(), "cloud:old/place/")
         val before = secretsFile.readBytes()
         val look = flow.look(form(), consent = true) as CloudSetupFlow.Look.NewRepository
@@ -345,6 +351,7 @@ open class CloudSetupFlowTest {
     /** Review of 28 Dec: the page's stopRun refuses first (the restore stops before the backup), so the words claim no backup was stopped. */
     @Test
     fun aRestoreThatDidNotStopAtTheRunsStopSaysSoStopsNothingAndLosesNothing() {
+        currentBucketId = targetId
         secrets.save("old-id", "old-secret", CoreKit.newCode(), CloudRepo.newMaster(), "cloud:old/place/")
         val before = secretsFile.readBytes()
         val look = flow.look(form(), consent = true) as CloudSetupFlow.Look.NewRepository
@@ -366,6 +373,7 @@ open class CloudSetupFlowTest {
     /** The ledger's own stop refusing after the run's stop: the backup was stopped by then, and the words say so. */
     @Test
     fun aRestoreThatDidNotStopAtTheLedgerSaysTheBackupWasStopped() {
+        currentBucketId = targetId
         secrets.save("old-id", "old-secret", CoreKit.newCode(), CloudRepo.newMaster(), "cloud:old/place/")
         val before = secretsFile.readBytes()
         val look = flow.look(form(), consent = true) as CloudSetupFlow.Look.NewRepository
@@ -454,6 +462,7 @@ open class CloudSetupFlowTest {
 
     @Test
     fun aDestinationThatBecameAnotherBucketAfterTheTestIsRefusedBeforeAnythingIsWrittenOrKept() {
+        currentBucketId = targetId
         val old = secrets.also { it.save("old-id", "old-secret", CoreKit.newCode(), CloudRepo.newMaster(), "cloud:old/place/") }
         val before = secretsFile.readBytes()
         val look = flow.look(form(), consent = true) as CloudSetupFlow.Look.NewRepository
@@ -485,6 +494,7 @@ open class CloudSetupFlowTest {
 
     @Test
     fun aDestinationThatBecameAnotherBucketWhileTheRepositoryWasBeingMadeIsRefusedAtTheCommitAndKeepsNothing() {
+        currentBucketId = targetId
         secrets.save("old-id", "old-secret", CoreKit.newCode(), CloudRepo.newMaster(), "cloud:old/place/")
         val before = secretsFile.readBytes()
         val look = flow.look(form(), consent = true) as CloudSetupFlow.Look.NewRepository
@@ -565,6 +575,7 @@ open class CloudSetupFlowTest {
 
     @Test
     fun aKeystoreThatFailsEndsInWordsAndTheOldSecretsJournalAndStateStay() {
+        currentBucketId = targetId
         secrets.save("old-id", "old-secret", CoreKit.newCode(), CloudRepo.newMaster(), "cloud:old/place/")
         val before = secretsFile.readBytes()
         val look = flow.look(form(), consent = true) as CloudSetupFlow.Look.NewRepository
@@ -579,6 +590,7 @@ open class CloudSetupFlowTest {
 
     @Test
     fun theSameKeyAtTheSamePlaceKeepsItsPendingEntriesAndItsUploadIdsAndAnyOtherDoesNot() {
+        currentBucketId = targetId
         rig.writeRepo()
         fun existing() = flow.look(form(), consent = true) as CloudSetupFlow.Look.ExistingRepository
         // Set up again after "stop using" or on the same phone: the same repository at the same place. What the phone holds of it is still true.
@@ -602,6 +614,7 @@ open class CloudSetupFlowTest {
 
     @Test
     fun aSecretsFileFromAnEarlierBuildThatNamesNoPlaceKeepsItsJournalWhenSetUpAgainWithTheSameKey() {
+        currentBucketId = targetId
         rig.writeRepo()
         // Rounds 1 and 2 wrote no destination in the secrets file.
         secrets.save(rig.server.credentials.keyId, rig.server.credentials.secret, rig.code, rig.master, "")
@@ -769,21 +782,21 @@ open class CloudSetupFlowTest {
         keyLocked = true
         val stop = flow.look(form(), consent = true) as CloudSetupFlow.Look.Stop
         assertEquals(CloudSetupFlow.KEY_UNREADABLE, stop)
-        assertTrue(stop.stopUsing && "restart the phone" in stop.body && "Stop using" in stop.body)
+        assertTrue(stop.stopUsing == CloudSetupFlow.LeftKey.UNREADABLE && "restart the phone" in stop.body && "Stop using" in stop.body)
         currentBucketId = targetId
         val inUse = flow.look(form(), consent = true) as CloudSetupFlow.Look.Stop
-        assertFalse("the Back up page's own Stop using is there to press", inUse.stopUsing)
+        assertNull("the Back up page's own Stop using is there to press", inUse.stopUsing)
         assertTrue(inUse.body, "use Stop using first" in inUse.body)
         assertEquals(0, rig.server.requests.size)
         assertNothingWasDone(before)
         // The fault passed: the setup goes on.
-        currentBucketId = null
         keyLocked = false
         assertTrue(flow.look(form(), consent = true) is CloudSetupFlow.Look.NewRepository)
     }
 
     @Test
     fun aKeyThatStopsOpeningBeforeTheConfirmMakesNothingInTheCloudAndChangesNothing() {
+        currentBucketId = targetId
         val before = anotherKeyIsKept()
         val pending = flow.newCode(flow.look(form(), consent = true) as CloudSetupFlow.Look.NewRepository)
         keyLocked = true
@@ -811,6 +824,7 @@ open class CloudSetupFlowTest {
     /** The second ask: it opened when the setup was confirmed, and not once the run was stopped. */
     @Test
     fun aKeyThatStopsOpeningWhileTheRunIsStoppedClearsNothingAndKeepsNothing() {
+        currentBucketId = targetId
         val before = anotherKeyIsKept()
         rig.writeRepo()
         whileStopping = { keyLocked = true }
@@ -834,36 +848,105 @@ open class CloudSetupFlowTest {
         val said = SetupKeepFailed.Why.entries.associateWith { CloudSetupFlow.couldNotKeep(SetupKeepFailed(it)) }
         assertEquals(CloudSetupFlow.KEY_STORE_FAILED, said[SetupKeepFailed.Why.KEY_STORE])
         assertEquals(CloudSetupFlow.COULD_NOT_KEEP, said[SetupKeepFailed.Why.FULL])
+        for (why in SetupKeepFailed.Why.entries - SetupKeepFailed.Why.FULL) assertFalse("$why is not about room", "space" in said.getValue(why).body)
         assertEquals(CloudSetupFlow.KEY_UNREADABLE_BACKUP_STOPPED, said[SetupKeepFailed.Why.UNREADABLE])
         assertEquals(CloudSetupFlow.SETUP_TOO_OLD, said[SetupKeepFailed.Why.FORGOTTEN])
     }
 
     @Test
     fun stopUsingRemovesAKeyThatDoesNotOpenOnlyWithNoDestinationAndOnlyWhileItDoesNotOpen() {
+        val unreadable = CloudSetupFlow.LeftKey.UNREADABLE
         val before = anotherKeyIsKept()
-        assertEquals("one that opens by now is kept", CloudSetupFlow.KEY_OPENS_AGAIN, flow.stopUsing())
+        assertEquals("one that opens by now is kept", CloudSetupFlow.KEY_OPENS_AGAIN, flow.stopUsing(unreadable))
         keyLocked = true
         currentBucketId = targetId
-        assertEquals(CloudSetupFlow.KEY_UNREADABLE_IN_USE, flow.stopUsing())
+        assertEquals(CloudSetupFlow.KEY_UNREADABLE_IN_USE, flow.stopUsing(unreadable))
         currentBucketId = null
         assertEquals(0, forgets)
         // Refused by what runs: nothing is removed, and it can be asked again.
         for (end in CloudStores.ForgetEnd.entries - CloudStores.ForgetEnd.DONE) {
             forgetEnd = end
-            val r = flow.stopUsing()
+            val r = flow.stopUsing(unreadable)
             assertTrue("$end: ${r.title}", "not removed" in r.title)
-            assertEquals("$end", end != CloudStores.ForgetEnd.UNAVAILABLE, r.stopUsing)
+            assertEquals("$end", if (end == CloudStores.ForgetEnd.UNAVAILABLE) null else unreadable, r.stopUsing)
             assertArrayEquals(before, secretsFile.readBytes())
         }
         forgetEnd = CloudStores.ForgetEnd.DONE
         forgetWorks = false
-        assertEquals("a delete that failed is not said to be done", CloudSetupFlow.KEY_NOT_FORGOTTEN, flow.stopUsing())
+        assertTrue("a delete that failed is not said to be done", "not removed" in flow.stopUsing(unreadable).title)
         forgetWorks = true
-        assertEquals(CloudSetupFlow.KEY_FORGOTTEN, flow.stopUsing())
+        assertEquals(CloudSetupFlow.KEY_FORGOTTEN, flow.stopUsing(unreadable))
         assertFalse(secrets.exists())
         assertEquals("no request", 0, rig.server.requests.size)
-        // And the phone can be set up again (its key store still cannot open anything, which a phone with no key file does not need yet).
+        // And the phone can be set up again.
         val pending = flow.newCode(flow.look(form(), consent = true) as CloudSetupFlow.Look.NewRepository)
         assertTrue(flow.finishNew(pending, pending.code.lastFour) is CloudSetupFlow.Finished.Done)
+    }
+
+    /** The restore and the deletes are waited for first, up to a minute: a key that opens by then stays. */
+    @Test
+    fun aKeyThatOpensAgainWhileStopUsingWaitsIsNotRemoved() {
+        val before = anotherKeyIsKept()
+        keyLocked = true
+        whileForgetting = { keyLocked = false }
+        assertEquals(CloudSetupFlow.KEY_OPENS_AGAIN, flow.stopUsing(CloudSetupFlow.LeftKey.UNREADABLE))
+        assertEquals("it was asked while it did not open", 1, forgets)
+        assertArrayEquals(before, secretsFile.readBytes())
+        // And a destination saved meanwhile is the Back up page's to leave.
+        keyLocked = true
+        whileForgetting = { currentBucketId = targetId }
+        assertEquals(CloudSetupFlow.KEY_UNREADABLE_IN_USE, flow.stopUsing(CloudSetupFlow.LeftKey.UNREADABLE))
+        assertArrayEquals(before, secretsFile.readBytes())
+    }
+
+    // --------------------------------------------------------- a key that opens, of another backup, and no destination saved
+
+    @Test
+    fun aKeyOfAnotherBackupIsNeverReplacedWithoutAskingWhenNoDestinationIsSaved() {
+        val before = anotherKeyIsKept()
+        // A new backup: asked before a new code is shown.
+        val stop = flow.look(form(), consent = true) as CloudSetupFlow.Look.Stop
+        assertEquals(CloudSetupFlow.KEY_OF_ANOTHER, stop)
+        assertEquals(CloudSetupFlow.LeftKey.ANOTHER, stop.stopUsing)
+        assertTrue(stop.body, "only the recovery code you wrote down could open that backup" in stop.body && "Stop using" in stop.body)
+        // One that is there, its marker missing: asked once its code has opened it, before the marker is written.
+        rig.writeRepo()
+        rig.server.objects.remove("repo.json")
+        fun refused() {
+            val r = flow.finishExisting(flow.look(form(), consent = true) as CloudSetupFlow.Look.ExistingRepository, rig.code.text) as CloudSetupFlow.Finished.Problem
+            assertEquals(CloudSetupFlow.KEY_OF_ANOTHER.title to CloudSetupFlow.LeftKey.ANOTHER, r.title to r.stopUsing)
+        }
+        refused()
+        assertTrue(writes().isEmpty())
+        assertEquals(emptyList<String>(), events)
+        assertNothingWasDone(before)
+        // This very key, kept for another place.
+        secrets.save("old-id", "old-value", rig.code, rig.master, "cloud:old/place/")
+        val moved = secretsFile.readBytes()
+        refused()
+        assertNothingWasDone(moved)
+        // Stop using removes it after the user's word, and the setup goes on.
+        assertEquals(CloudSetupFlow.KEY_FORGOTTEN, flow.stopUsing(CloudSetupFlow.LeftKey.ANOTHER))
+        assertTrue(flow.finishExisting(flow.look(form(), consent = true) as CloudSetupFlow.Look.ExistingRepository, rig.code.text) is CloudSetupFlow.Finished.Done)
+    }
+
+    /** A setup cut off between its key and its choices is done again at the same place: that key is its own, and nothing is asked. */
+    @Test
+    fun theSameKeyAtTheSamePlaceIsNotAskedAboutWhenNoDestinationIsSaved() {
+        rig.writeRepo()
+        for (place in listOf(targetId, "")) {
+            secrets.save(rig.server.credentials.keyId, rig.server.credentials.secret, rig.code, rig.master, place)
+            assertTrue("[$place]", flow.finishExisting(flow.look(form(), consent = true) as CloudSetupFlow.Look.ExistingRepository, rig.code.text) is CloudSetupFlow.Finished.Done)
+        }
+    }
+
+    @Test
+    fun aDestinationThatIsLostWhileTheRunIsStoppedStillKeepsTheOtherKey() {
+        val before = anotherKeyIsKept()
+        currentBucketId = targetId
+        val pending = flow.newCode(flow.look(form(), consent = true) as CloudSetupFlow.Look.NewRepository)
+        whileStopping = { currentBucketId = null }
+        assertEquals(CloudSetupFlow.KEY_OF_ANOTHER_BACKUP_STOPPED, flow.finishNew(pending, pending.code.lastFour))
+        assertNothingWasDone(before)
     }
 }

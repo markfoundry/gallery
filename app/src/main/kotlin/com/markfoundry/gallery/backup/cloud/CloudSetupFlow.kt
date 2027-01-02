@@ -108,8 +108,8 @@ class CloudSetupFlow(
      * with "the saved key cannot be used". Called on the thread that commits, after the secrets are saved; it must not wait for the page.
      */
     private val keepChoices: (CloudConfig) -> Unit = {},
-    /** Forgets the key this phone keeps and what belongs to it, for no destination ([stopUsing] asks it, after the user's own word). Blocks. */
-    private val forgetKey: () -> CloudStores.ForgetEnd = { CloudStores.ForgetEnd.UNAVAILABLE },
+    /** Forgets the key this phone keeps and what belongs to it, for no destination ([CloudStores.forgetLeftKey]), asking its argument right before the key goes. Blocks. */
+    private val forgetKey: (stillAsked: () -> Boolean) -> CloudStores.ForgetEnd = { CloudStores.ForgetEnd.UNAVAILABLE },
 ) {
     /**
      * The stop button of one setup (Test connection, then the steps after it). [cancel] is answered at once and never waits for the network:
@@ -177,6 +177,9 @@ class CloudSetupFlow(
         internal fun <T> commitIfLive(block: () -> T): T? = stop.commitIfLive(block)
     }
 
+    /** A key this phone keeps while no destination is saved, which a setup would write over: one that does not open, or one of another backup. */
+    enum class LeftKey { UNREADABLE, ANOTHER }
+
     sealed interface Look {
         /** The folder holds nothing: a new repository can be made here. */
         class NewRepository(val attempt: Attempt) : Look
@@ -185,10 +188,10 @@ class CloudSetupFlow(
         class ExistingRepository(val attempt: Attempt, val check: String?) : Look
 
         /**
-         * Nothing is made here; [title] and [body] say why and what to do. [stopUsing]: this phone keeps a key that does not open and no destination
+         * Nothing is made here; [title] and [body] say why and what to do. [stopUsing]: the key this phone keeps is in the way and no destination
          * is saved, so the page offers its own "Stop using" (there is no other to press then).
          */
-        class Stop(val title: String, val body: String, val stopUsing: Boolean = false) : Look
+        class Stop(val title: String, val body: String, val stopUsing: LeftKey? = null) : Look
     }
 
     /** "Test connection", once [consent] was given for exactly this host and bucket. Without consent no request is made. */
@@ -202,13 +205,15 @@ class CloudSetupFlow(
         // A build whose format layer cannot be used sets nothing up: its words, never a connection problem.
         if (!bucketSetup.formatUsable()) return Look.Stop(CloudText.FORMAT_UNAVAILABLE_TITLE, CloudText.FORMAT_UNAVAILABLE_SETUP_BODY)
         // Before the first request: a setup that could not be kept is not begun, and this is where its way out is offered.
-        if (bucketSetup.keyUnreadable()) return if (currentBucket() == null) KEY_UNREADABLE else KEY_UNREADABLE_IN_USE
+        val kept = bucketSetup.kept()
+        if (kept == BucketSetup.Kept.UNREADABLE) return if (currentBucket() == null) KEY_UNREADABLE else KEY_UNREADABLE_IN_USE
         val setup = bucketSetup.attempt(to, credentials, cancel::isCancelled)
             ?: return Look.Stop("The endpoint or the bucket name looks wrong", "Check the endpoint and the bucket name.")
         cancel.closeWith { setup.cancel() }
         val attempt = Attempt(config, setup, cancel)
         val seen = when (val probe = setup.probe()) {
-            CloudSetup.Probe.New -> Look.NewRepository(attempt)
+            // A new backup's key is never the one that is kept: asked about before a new code is written down for nothing.
+            CloudSetup.Probe.New -> if (kept == BucketSetup.Kept.OPENS && currentBucket() == null) KEY_OF_ANOTHER else Look.NewRepository(attempt)
             is CloudSetup.Probe.Existing -> Look.ExistingRepository(attempt, probe.check)
             CloudSetup.Probe.Partial -> Look.ExistingRepository(attempt, null)
             CloudSetup.Probe.NotEmpty -> Look.Stop(
@@ -222,22 +227,35 @@ class CloudSetupFlow(
     }
 
     /**
-     * "Stop using" for a key file that does not open while **no destination is saved** (one left by a setup that was cut short): without it this phone
-     * could never be set up again. Only after the user's own word. It looks again first: a key that opens by now is not touched.
+     * "Stop using" for the key [asked] about while **no destination is saved** ([LeftKey]): without it this phone could never be set up again. Only after the
+     * user's own word, and only while it is still that: looked at here, and again right before the key goes (the waits before it can take a
+     * minute). A key that did not open and opens by then is not touched.
      */
-    fun stopUsing(): Look.Stop {
-        if (currentBucket() != null) return KEY_UNREADABLE_IN_USE
+    fun stopUsing(asked: LeftKey): Look.Stop {
         // No request is made here, so nothing is allowed.
         val setup = setupFor { _, _ -> false }
         if (!setup.formatUsable()) return Look.Stop(CloudText.FORMAT_UNAVAILABLE_TITLE, CloudText.FORGET_UNAVAILABLE)
-        if (!setup.keyUnreadable()) return KEY_OPENS_AGAIN
-        return when (forgetKey()) {
+        changed(setup, asked)?.let { return it }
+        return when (forgetKey { changed(setup, asked) == null }) {
             // The file may still be there: a delete that failed is not said to be done.
-            CloudStores.ForgetEnd.DONE -> if (setup.keyUnreadable()) KEY_NOT_FORGOTTEN else KEY_FORGOTTEN
-            CloudStores.ForgetEnd.RESTORE_RUNNING -> Look.Stop(NOT_FORGOTTEN_TITLE, CloudText.RESTORE_DID_NOT_STOP, stopUsing = true)
-            CloudStores.ForgetEnd.DELETE_RUNNING -> Look.Stop(NOT_FORGOTTEN_TITLE, CloudText.DELETE_DID_NOT_STOP, stopUsing = true)
+            CloudStores.ForgetEnd.DONE -> if (setup.kept() == BucketSetup.Kept.NONE) KEY_FORGOTTEN else Look.Stop(NOT_FORGOTTEN_TITLE, "The phone did not delete it. Restart the phone and try again.", asked)
+            // It changed in the wait, or changed and is as it was by now: asked again either way.
+            CloudStores.ForgetEnd.KEPT -> changed(setup, asked) ?: Look.Stop(NOT_FORGOTTEN_TITLE, "Try again in a moment.", asked)
+            CloudStores.ForgetEnd.RESTORE_RUNNING -> Look.Stop(NOT_FORGOTTEN_TITLE, CloudText.RESTORE_DID_NOT_STOP, asked)
+            CloudStores.ForgetEnd.DELETE_RUNNING -> Look.Stop(NOT_FORGOTTEN_TITLE, CloudText.DELETE_DID_NOT_STOP, asked)
             CloudStores.ForgetEnd.UNAVAILABLE -> Look.Stop(NOT_FORGOTTEN_TITLE, CloudText.FORGET_UNAVAILABLE)
-            CloudStores.ForgetEnd.NO_ROOM -> Look.Stop(NOT_FORGOTTEN_TITLE, CloudText.COULD_NOT_FORGET, stopUsing = true)
+            CloudStores.ForgetEnd.NO_ROOM -> Look.Stop(NOT_FORGOTTEN_TITLE, CloudText.COULD_NOT_FORGET, asked)
+        }
+    }
+
+    /** What to say when what is kept is no longer what the user was [asked] about, or null while it is. */
+    private fun changed(setup: BucketSetup, asked: LeftKey): Look.Stop? {
+        val kept = setup.kept()
+        return when {
+            kept == BucketSetup.Kept.NONE -> KEY_FORGOTTEN
+            currentBucket() != null -> if (kept == BucketSetup.Kept.UNREADABLE) KEY_UNREADABLE_IN_USE else REPLACES_ANOTHER_BUCKET
+            kept == BucketSetup.Kept.UNREADABLE -> KEY_UNREADABLE.takeIf { asked != LeftKey.UNREADABLE }
+            else -> KEY_OPENS_AGAIN.takeIf { asked == LeftKey.UNREADABLE }
         }
     }
 
@@ -274,7 +292,8 @@ class CloudSetupFlow(
         /** Saved: [config] has the consent in it and goes in `files/cloud.json`; the backup choice follows. */
         class Done(val config: CloudConfig) : Finished
 
-        class Problem(val title: String, val body: String) : Finished
+        /** [stopUsing]: as [Look.Stop.stopUsing]; the page goes back to its form and offers it there. */
+        class Problem(val title: String, val body: String, val stopUsing: LeftKey? = null) : Finished
 
         /** The typed last four characters are not the code's. */
         data object WrongLastFour : Finished
@@ -295,7 +314,7 @@ class CloudSetupFlow(
         val keys = pending.copies() ?: return Finished.Cancelled
         try {
             // Nothing is made in the bucket for a setup that cannot be kept.
-            if (a.setup.heldBefore(keys) == SetupAttempt.Held.UNREADABLE) return KEY_UNREADABLE_NOTHING_DONE
+            refusedFor(a.setup.heldBefore(keys))?.let { return it }
             return leftIfCancelled(a) { when (val made = a.setup.create(keys, live = { a.live })) {
                 CloudSetup.Created.Done -> keep(a, keys, newRepository = true)
                 CloudSetup.Created.Cancelled -> Finished.Cancelled
@@ -347,7 +366,7 @@ class CloudSetupFlow(
     private fun keepOpened(a: Attempt, look: Look.ExistingRepository, keys: SetupKeys): Finished {
         // A key object that wraps zeros (a setup an older build cut short): its files are sealed under a key anyone can derive.
         if (!keys.usable) return EMPTY_KEY
-        if (a.setup.heldBefore(keys) == SetupAttempt.Held.UNREADABLE) return KEY_UNREADABLE_NOTHING_DONE
+        refusedFor(a.setup.heldBefore(keys))?.let { return it }
         if (look.check == null) {
             // A setup that was cut short, or a marker that was deleted or damaged: only the marker is written now, once the code has opened the key object.
             val made = a.setup.writeMarker(keys, live = { a.live })
@@ -373,6 +392,7 @@ class CloudSetupFlow(
     private fun untrue(a: Attempt, keys: SetupKeys, newRepository: Boolean): Untrue {
         val held = a.setup.heldBefore(keys)
         if (held == SetupAttempt.Held.UNREADABLE) throw SetupKeepFailed(SetupKeepFailed.Why.UNREADABLE)
+        if (anothersKey(held)) throw AnothersKey()
         // A repository made now holds none of the files a ledger of the same place remembers.
         if (newRepository) return Untrue(ledger = true, local = true)
         val sameKey = held == SetupAttempt.Held.SAME_KEY_OTHER_PLACE || held == SetupAttempt.Held.SAME_KEY_SAME_PLACE
@@ -389,6 +409,23 @@ class CloudSetupFlow(
     private fun replacesAnotherBucket(config: CloudConfig): Boolean {
         val current = currentBucket() ?: return false
         return current != BackupTargetIds.cloud(config.host, config.bucket, config.prefix)
+    }
+
+    /**
+     * Whether the key that is kept is of another backup or place and **no destination says so** (the choices were lost, or the phone was cut off between the
+     * key and the choices): [replacesAnotherBucket] sees nothing then, and the keep would write over the only copy of that key and its code.
+     */
+    private fun anothersKey(held: SetupAttempt.Held): Boolean =
+        (held == SetupAttempt.Held.OTHER_KEY || held == SetupAttempt.Held.SAME_KEY_OTHER_PLACE) && currentBucket() == null
+
+    /** [anothersKey], seen only inside the commit. */
+    private class AnothersKey : IOException("another backup's key is kept")
+
+    /** Asked before anything is written to the bucket or changed here. */
+    private fun refusedFor(held: SetupAttempt.Held): Finished.Problem? = when {
+        held == SetupAttempt.Held.UNREADABLE -> KEY_UNREADABLE_NOTHING_DONE
+        anothersKey(held) -> KEY_OF_ANOTHER.let { Finished.Problem(it.title, it.body, it.stopUsing) }
+        else -> null
     }
 
     private fun refusedFor(config: CloudConfig): Finished.Problem? =
@@ -433,6 +470,8 @@ class CloudSetupFlow(
         } catch (e: RestoreDidNotStop) {
             // Refused by the run's stop: nothing was stopped. Refused by the ledger's own stop after it: the backup was.
             return if (runStopped) RESTORE_DID_NOT_STOP_BACKUP_STOPPED else RESTORE_DID_NOT_STOP
+        } catch (e: AnothersKey) {
+            return KEY_OF_ANOTHER_BACKUP_STOPPED
         } catch (e: IOException) {
             return couldNotKeep(e)
         } catch (e: LedgerFull) {
@@ -468,7 +507,8 @@ class CloudSetupFlow(
                 SetupKeepFailed.Why.KEY_STORE -> return KEY_STORE_FAILED
                 SetupKeepFailed.Why.UNREADABLE -> return KEY_UNREADABLE_BACKUP_STOPPED
                 SetupKeepFailed.Why.FORGOTTEN -> return SETUP_TOO_OLD
-                SetupKeepFailed.Why.FULL, SetupKeepFailed.Why.EMPTY_KEYS, SetupKeepFailed.Why.FAILED -> return COULD_NOT_KEEP
+                SetupKeepFailed.Why.FULL -> return COULD_NOT_KEEP
+                SetupKeepFailed.Why.EMPTY_KEYS, SetupKeepFailed.Why.FAILED -> return NOT_SAVED
                 // Kotlin's setup says it by the cause.
                 null -> Unit
             }
@@ -480,6 +520,25 @@ class CloudSetupFlow(
             return COULD_NOT_KEEP
         }
 
+        /** The key was not saved and nothing says that the phone is full: no advice about room. */
+        val NOT_SAVED = Finished.Problem(
+            "Could not keep the key on this phone",
+            "The phone did not save it. Restart the phone and set up again. The recovery code you wrote down opens this backup. The backup that was running was stopped: Back up now starts it again.",
+        )
+
+        /** A key that opens, of another backup or place, while no destination is saved: as [REPLACES_ANOTHER_BUCKET], with this page's own "Stop using". */
+        val KEY_OF_ANOTHER = Look.Stop(
+            "This phone keeps the key of another backup",
+            "Setting up here would remove that key and its recovery code from this phone, and only the recovery code you wrote down could open that backup then. Nothing was changed. " +
+                "To go on with that backup, set up its own cloud and folder. To leave it, use Stop using below first.",
+            stopUsing = LeftKey.ANOTHER,
+        )
+        val KEY_OF_ANOTHER_BACKUP_STOPPED = Finished.Problem(
+            KEY_OF_ANOTHER.title,
+            "The new key was not kept, so that key stays. Test the connection again to set up. The recovery code you wrote down opens this backup. " +
+                "The backup that was running was stopped: Back up now starts it again.",
+        )
+
         private const val KEY_UNREADABLE_TITLE = "The key on this phone cannot be opened now"
         private const val NOT_FORGOTTEN_TITLE = "The old key was not removed"
 
@@ -488,7 +547,7 @@ class CloudSetupFlow(
             KEY_UNREADABLE_TITLE,
             "This phone already keeps a backup key, and it does not open. Nothing was sent or changed. Try again in a moment, or restart the phone: it often opens again. " +
                 "If it never does, Stop using removes it so you can set up again.",
-            stopUsing = true,
+            stopUsing = LeftKey.UNREADABLE,
         )
 
         /** The same while a cloud is the destination: its own "Stop using" asks first. */
@@ -500,7 +559,6 @@ class CloudSetupFlow(
 
         val KEY_OPENS_AGAIN = Look.Stop("The key on this phone opens again", "It was not removed. Test the connection again.")
         val KEY_FORGOTTEN = Look.Stop("The old key was removed", "Test the connection again to set up.")
-        val KEY_NOT_FORGOTTEN = Look.Stop(NOT_FORGOTTEN_TITLE, "The phone did not delete it. Restart the phone and try again.", stopUsing = true)
 
         /** The key file stopped opening after Test connection, before anything was written, stopped or cleared. */
         val KEY_UNREADABLE_NOTHING_DONE = Finished.Problem(

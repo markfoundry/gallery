@@ -70,6 +70,8 @@ open class CloudSetupKeysTest {
             forgetLocal = {},
             forgetLedger = { ledger() },
             stopRun = { stopRun() },
+            // This place is the destination: with none saved, a key of another backup is asked about first.
+            currentBucket = { com.markfoundry.sealedbucket.backup.BackupTargetIds.cloud(rig.host, rig.server.bucket, "") },
         )
     }
 
