@@ -84,6 +84,7 @@ import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.toSize
 import androidx.compose.ui.viewinterop.AndroidView
@@ -118,8 +119,10 @@ import com.markfoundry.gallery.ui.privacy.rememberRevealGate
 import com.markfoundry.gallery.ui.theme.LocalMotion
 import com.markfoundry.gallery.ui.theme.LocalUiStyle
 import com.markfoundry.gallery.ui.theme.Spacing
+import com.markfoundry.gallery.ui.theme.StripSizes
 import com.markfoundry.gallery.ui.theme.isDot
 import com.markfoundry.gallery.ui.viewer.DismissMath
+import com.markfoundry.gallery.ui.viewer.PreviewStripSlot
 import com.markfoundry.gallery.ui.viewer.TOP_SCRIM_HEIGHT
 import com.markfoundry.gallery.ui.viewer.ViewerColors
 import com.markfoundry.gallery.ui.viewer.ViewerDecodeSize
@@ -128,6 +131,7 @@ import com.markfoundry.gallery.ui.viewer.ViewerTopBar
 import com.markfoundry.gallery.ui.viewer.ZoomLimits
 import com.markfoundry.gallery.ui.viewer.ZoomState
 import com.markfoundry.gallery.ui.viewer.bottomScrim
+import com.markfoundry.gallery.ui.viewer.rememberPreviewStrip
 import com.markfoundry.gallery.ui.viewer.rememberZoomState
 import com.markfoundry.gallery.ui.viewer.topScrim
 import com.markfoundry.gallery.ui.viewer.viewerColors
@@ -199,6 +203,8 @@ fun CloudViewerScreen(
     recheck: () -> Unit = {},
     // "Remove location when sharing" (Settings > Privacy), for Send.
     stripLocationOnShare: Boolean = false,
+    // "Preview strip" (Settings > Viewer), as in the Photos viewer.
+    previewStrip: Boolean = true,
 ) {
     val context = LocalContext.current
     val density = LocalDensity.current
@@ -281,6 +287,16 @@ fun CloudViewerScreen(
             returns++
         }
     }
+    // The preview strip of the Photos viewer over the same ids: thumbnails only (CloudStrip.kt). Shown for two items or more.
+    val strip = if (previewStrip) rememberPreviewStrip(pager) else null
+    val stripSlot = strip?.takeIf { ids.size > 1 }
+    val stripPaper = MaterialTheme.colorScheme.surfaceContainerHigh.toArgb()
+    val stripInk = MaterialTheme.colorScheme.onSurfaceVariant.toArgb()
+    val stripItems = remember(ids, rows, loader, stripPaper, stripInk, returns, lostToo) {
+        CloudStripItems(ids, { ViewerFacts.of(rows, it) }, lostToo, loader, context, stripPaper, stripInk, returns)
+    }
+    // What sits above the toolbar on a page (the video bar, the opening pill) sits above the strip too.
+    val lift = if (stripSlot != null) StripSizes.strip else 0.dp
     BackHandler(onBack = onBack)
     ViewerSystemBars(visible = chrome, lightIcons = colors.lightIcons)
 
@@ -343,11 +359,13 @@ fun CloudViewerScreen(
                 if (facts.isVideo) player.allowMetered(id)
             }
             if (facts.isVideo) {
-                CloudVideoPage(library, loader, player, id, facts, isCurrent, allow, returns, chrome, colors, { chrome = !chrome }, onAllow, nav.openBackup, recheck)
+                CloudVideoPage(library, loader, player, id, facts, isCurrent, allow, returns, chrome, lift, colors, { chrome = !chrome }, onAllow, nav.openBackup, recheck)
             } else {
-                CloudPhotoPage(library, loader, id, facts, isCurrent, onScreen, allow, returns, awake, if (isCurrent) zoom else null, ZoomLimits.doubleTapScale(doubleTapPercent), colors, { chrome = !chrome }, onAllow, nav.openBackup, onBack, recheck)
+                CloudPhotoPage(library, loader, id, facts, isCurrent, onScreen, allow, returns, awake, if (isCurrent) zoom else null, ZoomLimits.doubleTapScale(doubleTapPercent), lift, colors, { chrome = !chrome }, onAllow, nav.openBackup, onBack, recheck)
             }
         }
+
+        strip?.let { CloudScrubPreview(it, stripItems, colors.background) }
 
         val chromeAlpha = DismissMath.chromeAlpha(drag, with(density) { DismissMath.CHROME_FADE_DP.dp.toPx() })
         AnimatedVisibility(
@@ -369,6 +387,17 @@ fun CloudViewerScreen(
                     onBack = onBack,
                     onFavorite = {},
                 )
+            }
+        }
+        if (stripSlot != null) {
+            Box(
+                Modifier
+                    .align(Alignment.BottomCenter)
+                    .graphicsLayer { alpha = chromeAlpha }
+                    .windowInsetsPadding(WindowInsets.navigationBars)
+                    .padding(bottom = Spacing.barHeight + Spacing.barBottom + Spacing.xs),
+            ) {
+                PreviewStripSlot(stripSlot, { chrome && currentId != null && !zoom.zoomed && drag == 0f }, stripItems, colors)
             }
         }
     }
@@ -505,6 +534,7 @@ private fun CloudPhotoPage(
     awake: () -> Boolean,
     zoom: ZoomState?,
     doubleTap: Float,
+    lift: Dp,
     colors: ViewerColors,
     onTap: () -> Unit,
     onAllow: () -> Unit,
@@ -618,7 +648,7 @@ private fun CloudPhotoPage(
             }
         }
         when (val p = page) {
-            is PhotoPage.Opening -> if (isCurrent && image == null) OpeningPill(p, facts.sizeBytes, colors, Modifier.align(Alignment.BottomCenter))
+            is PhotoPage.Opening -> if (isCurrent && image == null) OpeningPill(p, facts.sizeBytes, colors, Modifier.align(Alignment.BottomCenter).padding(bottom = lift))
             // A lost page's notice follows its facts now (could not be checked, refused, gone), not the ones the effect last ran with.
             is PhotoPage.Notice -> Notice(CloudViewerModel.pageNotice(facts, p.notice), colors, onAction = { action ->
                 when (action) {
@@ -729,6 +759,7 @@ private fun CloudVideoPage(
     allow: Boolean,
     returns: Int,
     chrome: Boolean,
+    lift: Dp,
     colors: ViewerColors,
     onTap: () -> Unit,
     onAllow: () -> Unit,
@@ -838,7 +869,7 @@ private fun CloudVideoPage(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .windowInsetsPadding(WindowInsets.navigationBars)
-                .padding(bottom = ABOVE_TOOLBAR),
+                .padding(bottom = ABOVE_TOOLBAR + lift),
         ) {
             VideoBar(player, colors)
         }

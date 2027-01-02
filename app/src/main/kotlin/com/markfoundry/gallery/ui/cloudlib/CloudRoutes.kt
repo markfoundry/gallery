@@ -220,6 +220,7 @@ fun CloudViewerEntry(
         since = since,
         recheck = recheck,
         stripLocationOnShare = settings.stripLocationOnShare,
+        previewStrip = settings.previewStrip,
     )
 }
 
