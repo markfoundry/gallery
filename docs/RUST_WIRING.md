@@ -423,7 +423,12 @@ The bindings of every R31 stage, generated once. Nothing that ships calls them y
 | `facade_plan.rs` | `planBackup`, `retryMinutes`, `afterRun`, `endingShows`, `finishEncode`, `finishDecode`, `finishShownAt` | built; beside Kotlin's in `PlanOnEngineTest` |
 | `facade_drive.rs` (D) | The ports `DriveTargetPort`, `DriveReadPort`, `DriveFilePort`, `LocalMonthPort` and their adapters; `EngineDrive.run`, `isThere`, `plan` | ports built, the three calls not: they throw |
 
-- **A key file that does not open is `Unreadable`, never "no key"** (`CloudSecrets::look`). A setup stops on it and clears nothing.
+- **A key file that does not open is `Unreadable`, never "no key"** (`CloudSecrets::look`). The host asks `heldBefore` before `create` and
+  again right before it clears the ledger; `UNREADABLE` stops the setup with nothing cleared. `keep` looks at the file itself and never
+  writes over one that does not open (`KeepException.Unreadable`).
+- **The way out of an unreadable key**: try again, or restart the phone; then the user's own "Stop using", then `forgetKeys`, which needs no
+  destination and no key that opens. The setup page offers it too when no destination is saved (a file left by a setup cut short): there is no
+  other "Stop using" to press then. It warns first: the file may be only briefly unreadable, and the backup then opens with its recovery code alone.
 - `KeepException.KeyStore` is any failed seal. `Forgotten` comes from `HostException.Forgotten`, which a `FolderStore` throws for a write
   after its folder was forgotten: the setup is made again over a new store.
 - A plan answers places in the list it was given, so the host keeps its own rows. Keys cross through `sendable()`:
@@ -434,3 +439,15 @@ The bindings of every R31 stage, generated once. Nothing that ships calls them y
 - A size or a free space a drive does not say is null, never 0.
 - The `///` text of an exported item is part of its checksum and of `gcb_ffi.kt`: a stage that fills a body leaves it alone. "UniFFI API
   checksum mismatch" in a test means the Kotlin class is older than the library: run `:sealed-bucket:rust-bridge:compileKotlin --rerun`.
+- **Stage B must not build `lostIds` or `seenFormat` on `CloudState::read`** (nor on `lost_ids()` and `format()` over it): it turns a failed read,
+  damaged JSON and a wrong shape into a new, empty state. They need a read that reports each of these, as `StateException.Unreadable`. A
+  `lostIds` that failed is never passed to `planBackup` as an empty list: every lost file would count as backed up.
+- **A drive**: a new `EngineDrive` over a new `DriveTargetPort` for each run and each look, one thread at a time, no listing used again in another
+  look (the question after a run is a look of its own).
+- `DriveFilePort.discard` is never called after a `commit` that answered, and the host's adapter makes it a no-op then: a guard that discards at
+  its drop would delete good copies. The Rust adapter keeps the same rule.
+- In a run, a `preflight`, `freeBytes`, `list` or `deleteTemp` that fails with `DriveException.Failed` is `HostException.Failed` from `run`: never
+  an empty folder, never `Complete`. **Stricter than Kotlin in one place**: `DrivePresence` believes the ledger when a folder cannot be listed,
+  inside a run too. `isThere` and `plan` still do.
+- A size the drive does not say is believed for a copy the ledger has a row for, and never makes a file on the drive a match for one without.
+- `FolderStore.read` answers null only for a file that is not there; one that cannot be looked at is an error.
