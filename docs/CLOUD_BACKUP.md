@@ -1849,8 +1849,7 @@ hour, a put back that waited), `RepositoryRemovalsTest` and `RepositoryForgetTes
 `@SealedBucketInternal`; the app opts in only in `backup/cloud/removal/PhoneCloudDeletes.kt` (saves a request a confirm sheet handed it) and
 `backup/cloud/removal/CloudDeleteWorker.kt` (runs the writer as work). `DeleteFromCloudEntryPointsTest` replaces `NoDeleteFromCloudYetTest`: no
 other shipped source or build file names the writer, a request is made only by the first file, a run only by the second, the entry point is made
-only for the Cloud library's visit, and both red buttons are off until the count is typed (the one exception is the viewer's Delete of the single
-item on screen, below).
+only for the Cloud library's visit, and both red buttons are off until the count is typed (the exceptions are one item at a time: the viewer's Delete and Erase now of a single item, below).
 
 **The screens (the app's `ui/cloudlib`, words in `DeleteText`).**
 
@@ -1859,8 +1858,8 @@ item on screen, below).
   out; a saved list that could not be checked and a list read in part keep Select and Restore and never the bin) and the phone was looked at.
   The confirm sheet says how many and how much, that they leave the library on every device, which copies on this phone stay, the 30 days in
   "Deleted from cloud", what is permanent after them, and in red: how many are not on this phone, a large part of the backup, the first delete in
-  this cloud. The red button works only once the count is typed (`CloudDeleteRules.mayConfirm`; asked for every delete and every erase, which is
-  stricter than decision D6). The tap saves the request on this phone and asks for the worker; nothing is sent from the tap.
+  this cloud. The red button works only once the count is typed (`CloudDeleteRules.mayConfirm`; asked for every delete and erase of more than one item
+  and for the bulk Delete of one; the viewer's Delete and Erase now of a single item are Confirm or Cancel). The tap saves the request on this phone and asks for the worker; nothing is sent from the tap.
 - **Delete in the viewer** (the library's viewer, not the one Photos opens): a toolbar action for the item on screen, off exactly when the bin is
   (`CloudLibraryPage.binOn`) or the list does not name the item. The same sheet and the same request, as Confirm or Cancel with no typed number
   (owner, 1-02); the item is kept from the tap. After Confirm the viewer drops that page and shows the next one, else the one before, else closes.

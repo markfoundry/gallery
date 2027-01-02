@@ -35,6 +35,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.toArgb
@@ -91,13 +92,20 @@ internal fun DeletedScreen(deletes: CloudDeletes, loader: ImageLoader, rows: Lib
     val cannotErase = list?.cannotErase == true
     val selection = rememberSelectionState()
     var selectMode by remember { mutableStateOf(false) }
-    // The item shown larger, and the items an erase is being confirmed for: each as the list showed them at the tap.
-    var previewed by remember { mutableStateOf<HeldItem?>(null) }
+    // The item shown larger, by id and saved: a trip to the Vault's lock screen to reveal it comes back to it.
+    var previewedId by rememberSaveable { mutableStateOf<String?>(null) }
+    val previewed = items.firstOrNull { it.id == previewedId }
+    // The items an erase is being confirmed for, as the list showed them at the tap.
     var erasing by remember { mutableStateOf<List<HeldItem>?>(null) }
     var said by remember { mutableStateOf<String?>(null) }
     // Every put back and back up again saves through this: one at a time, and never cut from its answer.
     val one = remember { OneAsk() }
-    LaunchedEffect(list) { if (list?.known == true) selection.set(DeletedGrid.kept(selection.ids, items)) }
+    // Only a list that is known says what left it: until it is read, nothing is dropped.
+    LaunchedEffect(list) {
+        if (list?.known != true) return@LaunchedEffect
+        selection.set(DeletedGrid.kept(selection.ids, items))
+        if (previewed == null) previewedId = null
+    }
     val done = { text: String ->
         said = text
         selection.clear()
@@ -179,7 +187,7 @@ internal fun DeletedScreen(deletes: CloudDeletes, loader: ImageLoader, rows: Lib
                     settings = settings,
                     onOpen = { i ->
                         val tile = tiles.getOrNull(i) ?: return@MediaGrid
-                        if (selectMode || selection.active) selection.toggle(tile.id) else previewed = byTile[tile.id]
+                        if (selectMode || selection.active) selection.toggle(tile.id) else previewedId = byTile[tile.id]?.id
                     },
                     selection = selection,
                     contentPadding = PaddingValues(),
@@ -196,17 +204,17 @@ internal fun DeletedScreen(deletes: CloudDeletes, loader: ImageLoader, rows: Lib
     previewed?.let { item ->
         DeletedPreview(
             item, loader, page?.rows?.firstOrNull { it.item.id == item.id }, openVault,
-            onDismiss = { previewed = null },
+            onDismiss = { previewedId = null },
             onPutBack = {
-                previewed = null
+                previewedId = null
                 putBack(listOf(item))
             },
             onErase = {
-                previewed = null
+                previewedId = null
                 erasing = listOf(item)
             },
             onAgain = {
-                previewed = null
+                previewedId = null
                 scope.launch { one.ask({ deletes.backUpAgain(item) }) { saved -> done(if (saved) DeleteText.ASKED_AGAIN else DeleteText.NOT_ASKED) } }
             },
         )

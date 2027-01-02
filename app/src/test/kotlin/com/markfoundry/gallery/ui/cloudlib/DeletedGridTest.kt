@@ -76,10 +76,20 @@ class DeletedGridTest {
         assertTrue(DeleteNotes(file, "s").looks().isEmpty())
     }
 
+    /** A PIN-only Vault is unlocked on its own screen: the grid and the item shown larger are still there on the way back. */
+    @Test
+    fun theGridAndThePreviewSurviveATripToTheVault() {
+        val library = SourceScan.code(File("src/main/kotlin/com/markfoundry/gallery/ui/cloudlib/CloudLibraryScreen.kt"))
+        assertTrue(library.contains("var heldOpen by rememberSaveable { mutableStateOf(false) }"))
+        val grid = SourceScan.code(File("src/main/kotlin/com/markfoundry/gallery/ui/cloudlib/DeletedScreen.kt"))
+        assertTrue(grid.contains("var previewedId by rememberSaveable { mutableStateOf<String?>(null) }"))
+        assertTrue("an unread list closes nothing", grid.contains("if (list?.known != true) return@LaunchedEffect"))
+    }
+
     @Test
     fun cancelAndBackAskNothingAndTheItemsAreTakenAtTheTap() {
         val grid = SourceScan.code(File("src/main/kotlin/com/markfoundry/gallery/ui/cloudlib/DeletedScreen.kt"))
-        assertTrue("Cancel and Back only close", grid.contains("onDismiss = { erasing = null },") && grid.contains("onDismiss = { previewed = null },"))
+        assertTrue("Cancel and Back only close", grid.contains("onDismiss = { erasing = null },") && grid.contains("onDismiss = { previewedId = null },"))
         assertTrue(grid.contains("BackHandler(enabled = !selection.active) { if (selectMode) selectMode = false else onClose() }"))
         // The erase is handed the list captured by the tap, never the selection as it is later.
         assertTrue(grid.contains("erasing?.let { chosen ->") && grid.contains("deletes, chosen, cannotErase,"))

@@ -47,6 +47,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -193,7 +194,7 @@ fun CloudLibraryScreen(
     // The items a delete is being confirmed for (the confirm sheet reads them), as their rows showed them when Delete was tapped.
     var deleting by remember { mutableStateOf<List<DeleteItem>?>(null) }
     // "Deleted from cloud": the grid of what waits out its hold, in place of the library's own.
-    var heldOpen by remember { mutableStateOf(false) }
+    var heldOpen by rememberSaveable { mutableStateOf(false) }
     val restoreState by restore.state.collectAsStateWithLifecycle()
     val cardShown = restoreState.status != RestoreStatus.IDLE
     val locale = LocalConfiguration.current.locales[0]
