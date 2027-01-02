@@ -43,7 +43,7 @@ class CloudRoutesTest {
         val gate = entry.indexOf("CloudLibraryGate.shownNow(context)")
         assertTrue("the gate is asked", gate >= 0)
         assertTrue("before the visit is built", gate < entry.indexOf("viewModel(entry)"))
-        assertTrue("no bucket: back at once", entry.contains("false -> LaunchedEffect(Unit) { nav.popBackStack() }"))
+        assertTrue("no bucket: back at once", entry.contains("false -> LaunchedEffect(Unit) { nav.popFrom(entry) }"))
         assertTrue("the visit only once the gate said yes", entry.substringBefore("true -> {").contains("viewModel(").not())
     }
 
