@@ -13,12 +13,13 @@ import com.markfoundry.sealedbucket.net.SharePolicy
  * phone's repository. **The one place in the app that builds a [ShareGateway]** ([doors]); `NetworkOnlyInNetTest` pins it.
  */
 object ShareStores {
-    /** The `User-Agent` of every request to the share service: the same bytes as before the gateway left the app. */
+    /** The `User-Agent` of every request to the share service: the engine sends its own fixed one, which the tests hold equal to this. */
     const val USER_AGENT = "${AppInfo.NAME}-share-links"
 
     /**
-     * The app's doors to the share service: for each operation a new gateway with the saved site's own policy ([SharePolicy.forSite]: https, port
-     * 443, exactly that host), the real transport, and the consent and the token [ShareLinks] reads from the sealed site for every request.
+     * The app's doors to the share service, used only while the format layer cannot be used (the engine has a gateway of its own over
+     * the host's network): for each operation a new gateway with the saved site's own policy ([SharePolicy.forSite]: https, port 443,
+     * exactly that host), the real transport, and the consent and the token [ShareLinks] reads from the sealed site for every request.
      */
     val doors = ShareDoors { host, consent, token -> SharePolicy.forSite(host)?.let { ShareGateway(it, JdkTransport(), consent, token, USER_AGENT) } }
 
