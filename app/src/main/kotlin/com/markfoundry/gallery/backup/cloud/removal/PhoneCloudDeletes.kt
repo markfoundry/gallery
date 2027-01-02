@@ -152,7 +152,7 @@ class PhoneCloudDeletes(context: Context, private val library: LibraryVisit) : C
                     sizes = notes?.sizes().orEmpty(),
                 )
                 val shown = CloudDeleteRules.held(lines.values.map { CloudDeleteRules.Line(it.id, it.atMs, it.purgeAfterMs) }, known, System.currentTimeMillis())
-                HeldList(known = true, items = shown, cannotErase = notes?.cannotErase() == true)
+                HeldList(known = true, items = noted(shown, notes?.looks().orEmpty()), cannotErase = notes?.cannotErase() == true)
             }
         }
     }
@@ -179,6 +179,10 @@ class PhoneCloudDeletes(context: Context, private val library: LibraryVisit) : C
         const val OBJECTS = "o/"
     }
 }
+
+/** [items] with what this phone noted of each when it deleted it ([DeleteNotes.looks]); an item it noted nothing of is not known. */
+internal fun noted(items: List<HeldItem>, looks: Map<String, Pair<Long, Boolean>>): List<HeldItem> =
+    items.map { item -> looks[item.id]?.let { item.copy(takenMs = it.first, isPrivate = it.second) } ?: item }
 
 /**
  * The line of the cloud's list each item was shown with, handed back with a put back or an erase: exactly the times the list showed, so the writer

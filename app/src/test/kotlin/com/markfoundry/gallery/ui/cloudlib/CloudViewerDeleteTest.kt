@@ -26,7 +26,7 @@ class CloudViewerDeleteTest {
     fun theSheetIsHandedTheOneItemOnScreenAsItsRowShowsIt() {
         val bin = CloudViewerDelete.bin(ready(), id1)
         assertNull(bin.off)
-        assertEquals(DeleteItem(id1, 7, isVideo = false, onPhone = true), bin.item)
+        assertEquals(DeleteItem(id1, 7, isVideo = false, onPhone = true, takenMs = list.takenMs(1), isPrivate = false), bin.item)
         assertEquals(3, bin.librarySize)
         assertNotNull("a lost or private item can be deleted in bulk, so here too", CloudViewerDelete.bin(ready(), list.id(2)).item)
     }
