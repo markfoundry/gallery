@@ -28,6 +28,7 @@ object DeleteText {
     const val SHOW = "Show"
     const val OK = "OK"
     const val PUT_BACK = "Put back"
+    const val SHOW_ALL = "Show all"
     const val ERASE_NOW = "Erase now"
     const val CONFIRM = "Confirm"
     const val BACK_UP_AGAIN = "Back up again"

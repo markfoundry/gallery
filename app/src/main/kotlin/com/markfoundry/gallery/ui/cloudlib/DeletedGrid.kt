@@ -21,17 +21,32 @@ internal object DeletedGrid {
     /** The selection without what left the list. */
     fun kept(selected: Set<Long>, items: List<HeldItem>): Set<Long> = selected.intersect(items.mapTo(HashSet(), ::tileId))
 
-    /** Blurred unless this phone noted that it was not private: a deleted item's list no longer says. */
-    fun private(item: HeldItem): Boolean = item.isPrivate != false
+    /**
+     * Blurred unless this phone noted that it was not private (a deleted item's list no longer says), and blurred when the folder noted with it is
+     * one marked private now ([marked]: the [folderPrint] of each).
+     */
+    fun private(item: HeldItem, marked: Set<String> = emptySet()): Boolean = item.isPrivate != false || item.folderPrint in marked
+
+    /** "Show all" holds until the app leaves the screen: [shownAt] is the count of leaves it was granted at ([PrivateBlur.backgrounds]). */
+    fun revealed(shownAt: Int?, backgrounds: Int): Boolean = shownAt == backgrounds
+
+    /** What Back does in the grid, also when the list cannot be read and no grid is there to clear a selection. */
+    fun back(selected: Boolean, selectMode: Boolean): Back = when {
+        selected -> Back.CLEAR
+        selectMode -> Back.STOP_SELECTING
+        else -> Back.CLOSE
+    }
+
+    enum class Back { CLEAR, STOP_SELECTING, CLOSE }
 
     /** The days a tile shows: only for an item in its hold that a run can erase after it. */
     fun days(item: HeldItem, nowMs: Long, cannotErase: Boolean): Int =
         if (item.kind == HeldKind.HELD && !item.asked && !cannotErase) CloudDeleteRules.daysLeft(item.purgeAfterMs, nowMs) else 0
 
     /** The thumbnail of a tile, never an original; [revealed] only after the Vault's lock agreed. An erased item has none to ask for. */
-    fun thumb(item: HeldItem, sizePx: Int, paper: Int, ink: Int, days: Int = 0, revealed: Boolean = false): CloudThumb =
+    fun thumb(item: HeldItem, sizePx: Int, paper: Int, ink: Int, days: Int = 0, revealed: Boolean = false, marked: Set<String> = emptySet()): CloudThumb =
         CloudThumb(
-            item.id, sizePx, private(item) && !revealed, item.isVideo == true, hasThumb = item.kind != HeldKind.ERASED_ON_PHONE,
+            item.id, sizePx, private(item, marked) && !revealed, item.isVideo == true, hasThumb = item.kind != HeldKind.ERASED_ON_PHONE,
             paper = paper, ink = ink, days = days, phone = item.onPhone,
         )
 }

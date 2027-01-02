@@ -7,6 +7,7 @@ import com.markfoundry.gallery.backup.BackupStores
 import com.markfoundry.gallery.backup.cloud.CloudSession
 import com.markfoundry.gallery.backup.cloud.CloudStores
 import com.markfoundry.gallery.log.Log
+import com.markfoundry.sealedbucket.backup.BackupLedger
 import com.markfoundry.sealedbucket.backup.cloud.Asked
 import com.markfoundry.sealedbucket.backup.cloud.RemovalAction
 import com.markfoundry.sealedbucket.backup.cloud.RemovalMode
@@ -132,7 +133,11 @@ class PhoneCloudDeletes(context: Context, private val library: LibraryVisit) : C
         CloudStores.state(app, stamp).format() < CloudDeleteGate.FORMAT_WITH_DELETES
     }
 
-    override suspend fun delete(items: List<DeleteItem>): DeleteAsked = withContext(Dispatchers.IO) { requests.saveDelete(items) }
+    override suspend fun delete(items: List<DeleteItem>): DeleteAsked = withContext(Dispatchers.IO) { requests.saveDelete(items.map { foldered(it) }) }
+
+    /** [item] with its folder's mark, which only the list names and only until the delete is applied. A private one stays blurred without it. */
+    private suspend fun foldered(item: DeleteItem): DeleteItem =
+        if (item.isPrivate != false) item else item.copy(folderPrint = library.details(item.id)?.folder?.let(::folderPrint))
 
     override suspend fun held(): HeldList {
         val lines = library.deleted() ?: return HeldList(known = false)
@@ -180,9 +185,12 @@ class PhoneCloudDeletes(context: Context, private val library: LibraryVisit) : C
     }
 }
 
+/** The ids of deleted items that had a file on this phone: the list still shows them after an erase, so their notes are kept. */
+internal fun filedDeletes(ledger: BackupLedger, target: String): Set<String> = ledger.removed(target).values.mapTo(HashSet()) { it.destPath.removePrefix("o/") }
+
 /** [items] with what this phone noted of each when it deleted it ([DeleteNotes.looks]); an item it noted nothing of is not known. */
-internal fun noted(items: List<HeldItem>, looks: Map<String, Pair<Long, Boolean>>): List<HeldItem> =
-    items.map { item -> looks[item.id]?.let { item.copy(dateTakenMs = it.first, isPrivate = it.second) } ?: item }
+internal fun noted(items: List<HeldItem>, looks: Map<String, DeleteLook>): List<HeldItem> =
+    items.map { item -> looks[item.id]?.let { item.copy(dateTakenMs = it.takenMs, isPrivate = it.isPrivate, folderPrint = it.folderPrint) } ?: item }
 
 /**
  * The line of the cloud's list each item was shown with, handed back with a put back or an erase: exactly the times the list showed, so the writer

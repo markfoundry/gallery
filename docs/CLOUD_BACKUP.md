@@ -1897,7 +1897,12 @@ only for the Cloud library's visit, and both red buttons are off until the count
   for a single item with no phone copy). A put back and an erase hand back exactly the line that was shown (`seenOf`).
 - **What a tile may draw.** The cloud's list keeps no name, date or private flag of a deleted item. This phone notes the date and the flag when it
   deletes (`DeleteNotes`). An item noted as private, or not noted (deleted on another device or before this), is blurred, and its larger view
-  asks the Vault's lock first. Names are not shown.
+  asks the Vault's lock first. Names are not shown. A mark of the folder (a digest, not its
+  name) is noted for an item that was not private, so a folder marked private later blurs it. "Show all" asks the Vault's lock once and shows every
+  tile sharp until the app leaves the screen, keeping no sharp private picture in memory. A note goes once its item was put back, or erased with no
+  file on this phone.
+- **Buttons and the confirm.** In both viewers no button acts while the preview strip shows another picture than the page (`PageActions`). A
+  one-tap Confirm is on only once its sheet stands still (`sheetSettled`), and the viewer's shows the item's thumbnail.
   Any answer of the writer but "queued" is said as "could not be done now",
   **but for one**: a request refused because some of its items already wait for an earlier request says how many ("3 of these already wait for
   an earlier request. Nothing was changed."), on the confirm sheet too, and never "try again" (a second try is refused the same way). A tap

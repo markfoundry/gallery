@@ -1,6 +1,8 @@
 package com.markfoundry.gallery.ui.cloudlib
 
 import com.markfoundry.gallery.SourceScan
+import com.markfoundry.gallery.backup.cloud.removal.CloudDeleteRun
+import com.markfoundry.gallery.backup.cloud.removal.folderPrint
 import com.markfoundry.gallery.backup.cloud.removal.DeleteItem
 import com.markfoundry.gallery.backup.cloud.removal.DeleteNotes
 import com.markfoundry.gallery.backup.cloud.removal.HeldItem
@@ -87,10 +89,44 @@ class DeletedGridTest {
     }
 
     @Test
+    fun aFolderMarkedPrivateAfterTheDeleteBlursTheTile() {
+        val item = held(1).copy(folderPrint = folderPrint("DCIM/Family/"))
+        assertFalse(DeletedGrid.thumb(item, 192, 1, 2).isPrivate)
+        val marked = setOf(folderPrint("DCIM/Family/"))
+        assertTrue(DeletedGrid.thumb(item, 192, 1, 2, marked = marked).isPrivate)
+        assertFalse("shown behind the lock", DeletedGrid.thumb(item, 192, 1, 2, revealed = true, marked = marked).isPrivate)
+        assertFalse("the note holds no name", "Family" in folderPrint("DCIM/Family/"))
+    }
+
+    @Test
+    fun showAllEndsWhenTheAppLeavesTheScreen() {
+        assertFalse(DeletedGrid.revealed(null, 0))
+        assertTrue(DeletedGrid.revealed(3, 3))
+        assertFalse(DeletedGrid.revealed(3, 4))
+    }
+
+    @Test
+    fun backWorksWithItemsSelectedAndNoGrid() {
+        assertEquals(DeletedGrid.Back.CLEAR, DeletedGrid.back(selected = true, selectMode = true))
+        assertEquals(DeletedGrid.Back.STOP_SELECTING, DeletedGrid.back(selected = false, selectMode = true))
+        assertEquals(DeletedGrid.Back.CLOSE, DeletedGrid.back(selected = false, selectMode = false))
+    }
+
+    @Test
+    fun notesGoOnlyForWhatNothingShowsAnyMore() {
+        val none = emptySet<String>()
+        assertEquals(setOf("a", "b"), CloudDeleteRun.spent(setOf("a", "b"), 2, none, emptyList(), null))
+        assertEquals("one was not put back: which is not known", none, CloudDeleteRun.spent(setOf("a", "b"), 1, none, emptyList(), null))
+        assertEquals("erased with its file still here stays", setOf("c"), CloudDeleteRun.spent(none, 0, none, listOf("c", "d"), setOf("d")))
+        assertEquals("phone files not known", none, CloudDeleteRun.spent(none, 0, none, listOf("c"), null))
+        assertEquals("asked again meanwhile", none, CloudDeleteRun.spent(setOf("a"), 1, setOf("a"), emptyList(), null))
+    }
+
+    @Test
     fun cancelAndBackAskNothingAndTheItemsAreTakenAtTheTap() {
         val grid = SourceScan.code(File("src/main/kotlin/com/markfoundry/gallery/ui/cloudlib/DeletedScreen.kt"))
         assertTrue("Cancel and Back only close", grid.contains("onDismiss = { erasing = null },") && grid.contains("onDismiss = { previewedId = null },"))
-        assertTrue(grid.contains("BackHandler(enabled = !selection.active) { if (selectMode) selectMode = false else onClose() }"))
+        assertTrue(grid.contains("when (DeletedGrid.back(selection.active, selectMode)) {"))
         // The erase is handed the list captured by the tap, never the selection as it is later.
         assertTrue(grid.contains("erasing?.let { chosen ->") && grid.contains("deletes, chosen, cannotErase,"))
         assertFalse("no original is asked for", "originals" in grid)
