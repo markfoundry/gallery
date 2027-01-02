@@ -581,7 +581,7 @@ class RestoreHarnessActivity : ComponentActivity() {
         private fun worker(c: Context) {
             // The real worker, scheduler and notification over the harness's bucket and list (this process only: a new process opens the real one).
             RestoreWiring.open = { _, _, _ ->
-                HarnessKit.restoreOpen(STAMP, TARGET, LocalBucket(dir(c), delayMs = 6_000), { entries(c)[it] }, idOf())
+                HarnessKit.restoreOpen(STAMP, TARGET, RestoreScheduler.queueFile(c), { AndroidRestorePhone(c) }, BackupStores.ledger(c), LocalBucket(dir(c), delayMs = 6_000), { entries(c)[it] }, idOf())
             }
             val all = listOf(newBig(c))
             RestoreScheduler.queueFile(c).delete()

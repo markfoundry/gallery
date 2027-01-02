@@ -33,7 +33,7 @@ case "${1:-}" in
     stdlib=$(find "$HOME/.gradle/caches/modules-2" -name 'kotlin-stdlib-2*.jar' | sort | tail -1)
     [ -n "$stdlib" ] || { echo "drill.sh: no kotlin-stdlib jar in the Gradle cache" >&2; exit 1; }
     pk="$root/sealed-bucket/kotlin"
-    cp="$pk/transport-jdk/build/classes/kotlin/testFixtures:$pk/transport-jdk/build/classes/kotlin/main:$pk/core/build/classes/kotlin/main:$stdlib"
+    cp="$pk/transport-jdk/build/classes/kotlin/testFixtures:$pk/transport-jdk/build/classes/kotlin/main:$pk/core/build/classes/kotlin/testFixtures:$pk/core/build/classes/kotlin/main:$stdlib"
     [ -d "$pk/transport-jdk/build/classes/kotlin/testFixtures" ] || { echo "drill.sh: build first (./gradlew :app:assembleDebug)" >&2; exit 1; }
     mkdir -p "$control"
     exec "$java_home/bin/java" -Xmx1g -cp "$cp" "$root/tools/drill/DrillBucket.java" "$bucket" "$region" "$key_id" "$key_secret" "$control"
