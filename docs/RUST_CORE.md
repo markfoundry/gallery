@@ -2,7 +2,8 @@
 
 **Paths since 1 Jan:** the package moved to `sealed-bucket/` (`rust/` = `sealed-bucket/rust/`, `cloudcore*` = `sealed-bucket/kotlin/*`,
 namespace `com.markfoundry.sealedbucket`). This page is as written against main 9ba97219; what the Kotlin engine gained since, and the
-engine here does not have yet, is docs/RUST_WIRING.md section 11.
+engine here does not have yet, is docs/RUST_WIRING.md section 11. Since R31 the Kotlin files of the map below are the tests' oracle, in the
+package's test fixtures, and no release holds them (docs/RUST_WIRING.md section 4).
 
 The Kotlin cloud core (`cloudcore`, 85 files, 14,115 lines, plus the JDK door `cloudcore-jdk`, 529 lines) ported to Rust, so the
 Android app (through UniFFI bindings loaded with JNA), iOS and the web reader share one engine. This page is the map the five

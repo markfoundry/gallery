@@ -61,24 +61,26 @@ The code is the only way to open the backup on a new phone, and the phone's own 
 ## 10. Where the network code is
 
 Only `net/` opens a connection (`NetworkOnlyInNetTest`). `HostPolicy` (the model downloads) is untouched, and so is
-`ModelGateway`. The bucket has its own `BucketGateway`: https only, port 443 only, no user name, the host must be a
+`ModelGateway`. The cloud's requests are made by the Rust engine, over the plain `JdkTransport` that `CloudSession.transports` gives it, the one
+place the app gives the cloud a network. The engine's own gateway keeps the rules: https only, port 443 only, no user name, the host must be a
 DNS name with at least one dot (no IP address, no `localhost`), and it connects **only to the exact host saved with the
 destination**, after the user's consent for that host and that bucket. A changed host or bucket asks again; withdrawing
-the consent stops the very next request. It signs with AWS Signature Version 4 (`SigV4`), path style
+the consent stops the very next request. It signs with AWS Signature Version 4, path style
 (`host/bucket/key`, which works with dotted bucket names), with the real payload hash. Share links' service has its own
-`ShareGateway`, with the same rules for the share site's host (13.13).
+gateway there, with the same rules for the share site's host (13.13).
 
-The pure part of `net/` (`SigV4` with `BucketCredentials`, `NetError`, `BucketEndpoint`, `ShareAddress`, the transport and door
-interfaces) is built in the package module `sealed-bucket/kotlin/core/` (package `com.markfoundry.sealedbucket.net`, `sealed-bucket/kotlin/core/src/main/kotlin/com/markfoundry/sealedbucket/net/`),
-with its tests. So is the format layer (`CloudFormat`, `CloudEntry`, `CloudCode`, `ContentIds`, `StrictJson`, `Utf8`, the cloud copy
-of AES-GCM, HKDF and random bytes, `Fingerprint`, `SecretWrap`, `CoreLog`, in `backup/cloud/`) and the Vault's `RecoveryCode` (`vault/`).
-So are the upload engine and what it runs against (`BackupEngine`, `BackupTarget` with the ledger and source contracts, `KeyedUploads`,
-`UploadSlots`, `BackupOutcome`, in `backup/`; `BackupLayout`, `BackupPlan`, in `domain/`) and the bucket client with the state around it
-(`S3Client`, `BucketBackupTarget`, `CloudIndex`, `CloudState`, `CloudSecrets`, `CloudSetup`, `CloudFailures`, in `backup/cloud/`), and the
-cloud library (every file of `backup/cloud/library/` but `CloudCaches` and `DeviceLink`, which need a `Context`) with the three restore
-contracts it reads (`RestoreList`, `PhoneSide`, `LocalMatch`, in `backup/cloud/restore/`), and the restore engine with its queue file
-(`RestoreEngine`, `RestoreQueue`, same folder; the restore's worker, phone port and notices stay); the workers, the stores, the caches and the
-setup flow stay in the app. Its test fixtures (`CoreKit`, `HarnessKit`, `RecordingLog`, the plain backup fakes of `BackupFixtures`,
+**The Kotlin engine is the tests' oracle (since R31, docs/RUST_WIRING.md section 4).** What this page calls `S3Client`, `BucketGateway`, `ShareGateway`,
+`SigV4`, `BackupEngine`, `BucketBackupTarget`, `KeyedUploads`, `CloudIndex`, `CloudState`, `CloudSecrets`, `CloudKeys`, `CloudReader`, `LibraryIndex`,
+`ThumbStore`, `SealedStore`, `RestoreEngine`, `ShareCreator` or `ServiceRegistrar`'s calls is described as it was built in Kotlin; the engine does the same
+in Rust, and the Kotlin is in the package's test fixtures, which no release holds.
+
+The pure part of `net/` (`BucketCredentials`, `BucketConsent`, `NetError`, `BucketEndpoint`, `ShareAddress`, the transport
+interface) is built in the package module `sealed-bucket/kotlin/core/` (package `com.markfoundry.sealedbucket.net`, `sealed-bucket/kotlin/core/src/main/kotlin/com/markfoundry/sealedbucket/net/`),
+with its tests. So are the format's names and lengths (`CloudFormat`, `CloudEntry`, `CloudCode`, `Utf8`, `Fingerprint`, `SecretWrap`, `CoreLog`, in
+`backup/cloud/`), the Vault's `RecoveryCode` (`vault/`), the contracts a run is given (`BackupTarget` with the ledger and source contracts, `BackupControl`,
+`BackupOutcome`, in `backup/`; `BackupLayout`, `BackupPlan`, in `domain/`), the facades, and the engine's ports and words (`backup/cloud/engine/`); the
+workers, the stores, the caches and the
+setup flow stay in the app. Its test fixtures (the Kotlin engine, `CoreKit`, `HarnessKit`, `RecordingLog`, the plain backup fakes of `BackupFixtures`,
 `FakeDeviceWrap`, the library's `LibraryKit` and `OriginalKit`, the restore's `FakeRestorePhone`) reach debug builds and tests only, never
 a release: `CoreFixturesGuardTest` keeps them out of the app's main code. That module opens no socket: `NoNetworkInCoreTest` fails if its sources or fixtures name a class
 `NetworkOnlyInNetTest` forbids, and the app's guards that read every source (network, brand, privacy claims, log, spelling) read it too.
@@ -98,35 +100,25 @@ its internals goes through `ShareCoreKit` (core fixtures); `ShareKit` (jdk fixtu
 share as the viewer does. The same two guards keep both out of the app's main code.
 
 What a host app may call is what the two modules make public without `@SealedBucketInternal`: [PACKAGE_API.md](../sealed-bucket/PACKAGE_API.md) lists it,
-made from the sources by `sealed-bucket/tools/package-api/package_api.py`. The marker holds back what only the package uses across its own modules: the
-cloud copy of AES-GCM and HKDF, `CloudSeal`, the metadata block's seal, the chunk primitives, a reader's keys, the strict UTF-8 and JSON
-readers, the `Content-Range` checks; since step 8 stage F also the bucket client (`S3Client` and its results and errors), a run's target
-(`BucketBackupTarget`, `CloudDestination`), the failure classes, the opening stream, ranged answers, the index read and the content ids; a
-visit's parts (the `LibraryVisit` constructor, `LibraryParts`, `LibraryOpen`, `Repository.reader` and `libraryParts`, the index, its saved
-list and rows, the thumbnails, the saved copies and what is open (`ThumbStore`, `SealedStore`, `ChunkCache`), the originals, the
-chunk fetches, the phone's copies, the duplicate reader, `CloudReader`'s constructor and `withMaster`);
-the repository's key object and `repo.json` (`CloudRepo`), the index (`CloudIndex`), the keys (`CloudKeys`) and the sealing stream
-(`SealingOutputStream`), which the two debug harnesses seed through `HarnessKit`; the restore's list, matching and bucket reads (`RestoreList`, `LibraryRestoreList`, `LocalMatch`, `ChunkBucket`); and the making of a link
-(`ShareCreator`, `ShareSigning`, `ShareTools`, the item headers, a `ShareList`'s constructor and `add`, `ServiceRegistrar`'s constructor).
+made from the sources by `sealed-bucket/tools/package-api/package_api.py`. The marker holds back what only the package uses across its own modules
+(the writer of deletions, `ShareList.add`, a code made from nothing, HKDF, the strict UTF-8 reader, `EngineHost`), and everything of the Kotlin
+engine in the fixtures, which the two debug harnesses seed through `HarnessKit`. An interface that a test implements and a host does not
+(`Repository`, `LibraryVisit`, `ShareLinks`, `CopyCheck`) asks the opt-in of a subclass only.
 Using it is a compile error unless a source set opts in, and only the package's own do, with the app's unit tests file by file (a test opt-in
 ships nothing; `OptInGuardTest` keeps the app's main and debug code and its build files from naming it, and the debug harnesses reach what
-they need through `HarnessKit`). What has no user outside `sealed-bucket/kotlin/core/` is plain `internal` (`Repository.whyNot`, the constructors of
-`RestoreSession` and `RestoreOpen.Ready`, `PhoneCopies`, `QueueGone`, `HeadMayBeOld`, `ShareListUnreadable`).
+they need through `HarnessKit`).
 
 **What a host may call**, in short: the facades `BucketSetup` (with `SetupAttempt` and `SetupKeys`), `Repository` (`cannotStart`, `stamp`,
 `backup`, `library`, `restore`, `links`, the cache calls, `clearSaved`, `forgetKeys`, `forgetLocal`), `LibraryVisit` (made by
 `Repository.library`), `RestoreJob` (by `Repository.restore`) and `ShareLinks` (by `Repository.links`); what it gives them (`Host`,
-`Destination`, `BucketDoors`, `ShareDoors`, `LibraryHost`, `BackupParts`, `BackupOptions`, and the ports `BucketDoor`, `ShareDoor`,
-`BucketConsent`, `ShareConsent`, `SourceReader`, `BackupLedger`, `SecretWrap`, `CoreLog`, `PhoneSide`, `ThumbnailMaker`); one run to the bucket (`CloudBackup`, by
-`Repository.backup`, with `BackupControl`); the engine a run to a drive uses (`BackupEngine`); and the data types that cross (design 2.7: setup results and `CloudWhy`,
+`Destination`, `LibraryHost`, `BackupParts`, `BackupOptions`, and the ports `BucketTransport`,
+`BucketConsent`, `SourceReader`, `BackupLedger`, `SecretWrap`, `CoreLog`, `PhoneSide`, `ThumbnailMaker`); one run to the bucket (`CloudBackup`, by
+`Repository.backup`, with `BackupControl`); a run to a folder or drive and its look (`DriveBackup`, `DriveLook`); and the data types that cross (design 2.7: setup results and `CloudWhy`,
 the backup's records and ends, the library's state, rows, thumbnails and originals, the restore's state and checks, the share list's records
 and the site). The consent rule is one per facade: a setup's attempt asks `Host.consent` before every request itself; a run and every
-session a `Repository` opens read `Host.consent` when made (`cannotStart`, `stamp` and `savedCopies` too), and every bucket request is
-left to the door, which must ask it again (`BucketGateway` does). The share service has a consent of its own, the share site's:
-`ShareLinks` hands it to the `ShareDoors`, and `ShareGateway` asks it before every request. Still public for the app or its debug harnesses, and held back in a later step: `CloudSecrets` (the Back up page reads
-the recovery code and the key's presence), `CloudState` (the backup status's lost ids), `ShareManifest`'s limits, `ShareSiteStore.FILE`, `UploadSlots.SMALL_BELOW`,
-and what the restore harness builds its own engine from (`BucketReader`, `RestoreEngine`, `RestoreQueueFile` and its data, `LedgerOf`,
-`ChunkedObject`, `CloudChunks`). The package keeps its rules in its
+session a `Repository` opens read `Host.consent` when made (`cannotStart` and `stamp` too), and the engine asks it again before every bucket
+request. The share service has a consent of its own, the share site's, which the engine reads from the sealed site before every request.
+The package keeps its rules in its
 own tests too, with no app file read: `PackageLogTest` (a `CoreLog` line carries counts, ids and reasons, read whole, past any comma),
 `PackageTextTest` (no em or en dash, UK spelling, no part of the phone maker's brand, no person's name) and, in `sealed-bucket/kotlin/transport-jdk/`,
 `JdkNetworkGuardTest` (only `JdkTransport` opens a connection, the plain-http hooks stay `internal` and only `LoopbackNet` reaches them).
@@ -134,28 +126,25 @@ own tests too, with no app file read: `PackageLogTest` (a `CoreLog` line carries
 **A second host** (a desktop tool, a test) makes a run's target the way the app does, through three types in `backup/cloud/Host.kt` and
 `Repository.kt`. `Host` is what the device gives: `keep`, a folder outside every device backup (the secrets, the index journal, the state,
 the saved list, the restore queue, the share files); `cache`, a folder the system may clear (thumbnails, open originals, saved copies);
-`wrap`, the `SecretWrap` that seals the secrets file; `doors`, a `BucketDoors` that makes a new `BucketDoor` for each client, so that a
-cancel closes only that client's connections; `consent`, read when a run is made, which a host's door must ask again before every
-request (the app's `BucketGateway` does; the package cannot make a second host's door do it); and
+`wrap`, the `SecretWrap` that seals the secrets file; `transports`, which makes a new plain `BucketTransport` for each client, so that a
+cancel closes only that client's connections; `consent`, read when a run is made and asked again by the engine before every request; and
 `log`. `Destination` is the place (host, bucket, folder, region); its `targetId`, `cloud:host/bucket/folder`, is the ledger's id and the
 input of the stamp, and never changes. `Repository(host) { destination }` holds no key: `cannotStart()` says why nothing can start from
 what is saved (no destination, no consent, a folder with one of the backup's own names, then secrets that are missing, kept for another
 place or a master key of zeros, in that order), `stamp()` is what the device's records of this key and place are stamped with, and
 `backup(parts, options, stop)` makes one run (`CloudBackup`) or says why there is none; each loads the secrets, copies what it needs and
-wipes the rest. The run is the Rust engine's and needs `Host.transports`, plain ones, as the engine signs itself: `run(sources, control,
+wipes the rest. The run is the Rust engine's, which signs each request itself: `run(sources, control,
 ledger, reader)` (null when another run holds the process's flag), then `unreachable`, `isThere` and `listed`, and `release` however it
-ended. The host saves the run's ending itself (docs/RUST_WIRING.md, sections 4 and 5). `backupTarget` is the same run in Kotlin, kept for the
-tests that compare the two. The names under `keep` and `cache` are fixed (`RepoFiles`, each
-pinned by `RepoFilesTest`): a renamed one would leave a phone's key, journal or queue behind without a word. The app's doors are
-`CloudSession.doors` (the policy of the saved host and bucket, a `BucketGateway`, a `JdkTransport`); a host without `transport-jdk`
-implements `BucketDoor.send` itself and signs with `SigV4.sign`.
+ended. The host saves the run's ending itself (docs/RUST_WIRING.md, sections 4 and 5). The names under `keep` and `cache` are fixed (`RepoFiles`, each
+pinned by `RepoFilesTest`): a renamed one would leave a phone's key, journal or queue behind without a word. The app's network is
+`CloudSession.transports` (a `JdkTransport`); a host without `transport-jdk` implements `BucketTransport.send` itself.
 
 **Setting up a bucket** (section 6) goes through `BucketSetup(host)` in `backup/cloud/BucketSetup.kt`; the words, the order of the steps
 and the commit (`CloudSetupFlow` and its `Cancel` in the app) stay the host's. A setup has no saved destination yet, so its `Host`
 carries the consent the user gave for exactly the place on the form: the app makes one per Test connection (`CloudSession.setup(context,
-consent)`, over `CloudSession.doors(consent)`). `attempt(to, credentials, stop)` gives a `SetupAttempt` over a new door of its own, so
-`cancel()` closes only that attempt's connections; it gives null when the host may not reach `to` or its door is for another host or
-bucket, and every request of an attempt asks `Host.consent` for its place first, whatever the door does. The attempt keeps no key:
+consent)`). `attempt(to, credentials, stop)` gives a `SetupAttempt` over a transport of its own, so
+`cancel()` closes only that attempt's connections; it gives null when `to` is not a valid place, and every request of an attempt asks
+`Host.consent` for its place first. The attempt keeps no key:
 `probe()`, `create(keys)`, `open(code)` and `writeMarker(keys)` are `CloudSetup`'s steps with the same results, `newKeys()` makes a new
 recovery code and master key (the only way a host gets a new code), and the keys are a `SetupKeys`, whose master key a host cannot read:
 `copy()` gives a step keys of its own (null once discarded), `discard()` zeroes the code and the key. `heldBefore(keys)` says what the
@@ -163,24 +152,20 @@ device holds before a keep (`NONE`, `OTHER_KEY`, `SAME_KEY_OTHER_PLACE`, `SAME_K
 as this place): the ledger's rows go for the first two, the local records for all but the last. `UNREADABLE`, a file that does not open
 now, stops the setup: ask before `create` or `writeMarker` and again right before the ledger is cleared. It wipes what it loaded. `keep(keys)`
 writes the key id, the application key, the code, the master key and the place to the secrets file, over what was there, and throws an
-`IOException` when it cannot (`SetupKeepFailed` says why); it never writes over a file that does not open. **A `Host` with `transports` has the
-Rust engine's setup** (`engine/EngineSetupOf.kt`: no door is asked, and the master key never leaves the engine); one without has Kotlin's, which
-the same tests hold beside it. The attempt's client tries each request up to 5 times and writes to `Host.log`, as a run's does.
+`IOException` when it cannot (`SetupKeepFailed` says why); it never writes over a file that does not open. The setup is the
+Rust engine's (`engine/EngineSetupOf.kt`): the master key never leaves it. The attempt's client tries each request up to 5 times and writes to `Host.log`, as a run's does.
 
-**Share links for a second host.** `Repository.links(doors)` gives a `ShareLinks` (`backup/cloud/ShareLinks.kt`): the list of links this
+**Share links for a second host.** `Repository.links()` gives a `ShareLinks` (`backup/cloud/ShareLinks.kt`): the list of links this
 device made and the share site, both in `keep` under fixed names (`cloud-shares.json`, sealed with a key made from the master key and
 stamped for the destination; `share-site.bin`, sealed by `wrap`). It holds no key. `list(block)` makes the list's keys from the saved
 secrets for one call and wipes them after the block, a throw from it too (what it loaded is wiped before the block runs); it is null when there is no destination or
 its key cannot be opened here (none, another place's, a master key of zeros). The bucket's consent is not asked: the list is on the
 device, and cancelling a link needs only the share service. `liveCount(nowMs)` is Stop using's count (0 without a list, null when it is
 there and cannot be read); `site()` and `saveSite(site)` read and write the site of the destination now; `forget()` removes both files and
-their temp files and needs no key. `service()` makes a new `ServiceRegistrar` for one operation over a new door from the host's
-`ShareDoors` (`open(host, consent, token)`, null for an address the host may not use), or is null without a site or a token; the consent
-and the token it hands the door read the sealed site again each time they are asked. **Asking that consent before every request and
-reading the token for each one is the door's duty**: the package cannot see what a second host's door sends, so a door that asked once
-would let a withdrawn consent through. The app's doors are `ShareStores.doors` (`SharePolicy.forSite`, a `ShareGateway`, a `JdkTransport`
-and the app's user agent), which ask both on every request. The package does not check that a door goes to the host it was opened for (a
-test's door to the fake service on 127.0.0.1 is opened for the site's host): that is the door's duty too. `ShareLinksTest` (7, in
+their temp files and needs no key. `usable()` is false while the engine's library cannot be loaded: the list and the site are then not known, never
+empty or none. `service()` makes a new `ServiceRegistrar` for one operation over a transport of its own, or is null without a site or a token; the
+engine reads the consent and the token from the sealed site again before every request, and connects only to the site's own host.
+`ShareLinksTest` (7, in
 `sealed-bucket/kotlin/transport-jdk/`) holds all of this against the fake share service.
 
 **Forget (Stop using, a new destination) for a second host.** The host stops its own restore first and clears its own ledger rows of the
@@ -239,7 +224,7 @@ confirm.
 ### 13.1 What was built
 
 - **A read-only session** (`library/CloudReader.kt`, made by `Repository.reader` for the screens' visit and the restore (`Repository.library` and `restore` open it) and by `Repository`'s `contentsFor` for a backup
-  run's list of what the bucket holds (13.14), both through the app's `CloudSession.doors`, the one place that builds a `BucketGateway`): the saved choices,
+  run's list of what the bucket holds (13.14); the engine's since R31): the saved choices,
   secrets and the v1 reasons not to start, the consent read again before every request, **two tries per request** (`INTERACTIVE_TRIES`: one wait of
   a second or the bucket's `Retry-After`), the repository check once a session (`repo.json` newer than 1 refuses; `k` must open to this phone's
   master key; a missing `k` is a note, never a write), and a close that ends every request and wipes the keys when the screen's (or the run's)
@@ -1223,15 +1208,15 @@ another app is Send, [CLOUD_SEND.md](CLOUD_SEND.md).)
   stops the next one. The token goes only in `X-Gallery-Owner` and must have the service's shape (`[A-Za-z0-9_-]{43}`). Fixed headers (a user
   agent of its own, `Accept: application/json`, a type only with a body), no redirect followed (a 3xx is a failure), answers capped at 4 KiB,
   bodies at 256 KiB, the transport's timeouts and a 30 s deadline for the whole request (an answer that comes after it is refused: the JDK may
-  send a GET again on a new connection). `backup/cloud/ShareStores` is the one place that builds a `ShareGateway` (`NetworkOnlyInNetTest`), a
-  new one for each operation (`ShareStores.doors`, the app's `ShareDoors`), and it gives the gateway its user agent (`ShareStores.USER_AGENT`, the app's name plus `-share-links`). The core sees the gateway only as a
+  send a GET again on a new connection). The gateway is the engine's, a new one for each operation, and the app builds none (`NetworkOnlyInNetTest`);
+  its user agent is the app's name plus `-share-links` (`ShareStores.USER_AGENT` is what the tests hold it to). The core sees the gateway only as a
   `ShareDoor` (`ServiceRegistrar`), and a bucket's as a `BucketDoor` (`S3Client`): the doors are the interfaces the cloud package asks the host for.
 - **`ServiceRegistrar`** (the `ShareRegistrar` of the core): exact statuses (ping 200 with exactly `{"ok":true,"v":2}`, register 201, cancel
   204), every other answer a plain `ServiceWhy` (not allowed, no token, unreachable, not a share service, token refused, id exists, invalid,
   service error, stopped, retry). **The registrar tries nothing again**: a lost answer to a `PUT` would come back as "exists". Only the exact
   `503 {"error":"retry"}` (the service's clock at or behind the last Cancel all) is "retry", and the sheet then makes the link again with a
   **new** id and `S`, at most twice, after 0.7 s and 1.4 s, before it offers tier 1. Logs say the call and the status only.
-- **The share site** (`ShareSite`, `ShareSiteStore`, `no_backup/share-site.bin`): the viewer's origin, the optional owner token, the host the user
+- **The share site** (`ShareSite`, `no_backup/share-site.bin`): the viewer's origin, the optional owner token, the host the user
   allowed and the destination's id, in one file sealed by the bucket key's Keystore key with its own authenticated data. A site of another
   destination reads as none; Stop using deletes it with the list of links (`cloud-shares.json`), and both are rows of Settings > Privacy.
 - **The sheet** (`ShareSheetModel`, `ShareWords`, `ShareSheet`): Share link in the Cloud library's selection bar and in the viewer's toolbar (a

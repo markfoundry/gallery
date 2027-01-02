@@ -14,6 +14,11 @@ Owner's rules this plan keeps: Rust is the long-term home of the cloud core; eac
 **backup, restore and the restore queue card switch together** (RUST_CORE.md section 11, shipping rule); format v1 stays frozen and
 byte compatible; Google Drive comes later as a Rust door in the same package.
 
+**Since R31 (2 Jan 2027) the plan is done: the app runs on the Rust engine alone.** The Kotlin engine is not in a release. It is the package's test
+fixtures (`sealed-bucket/kotlin/core/src/testFixtures`, and the signing gateways in `transport-jdk/src/testFixtures`), which the tests and the debug
+harnesses have: the oracle the engine is held against. Section 4 says what that leaves in Kotlin; where an older section speaks of a Kotlin path, a
+Kotlin fallback or `Host.doors` in the app, section 4 is right.
+
 ## 1. Where W0 leaves it
 
 - `feat/rust-wire` = main + `feat/rust-e1` (the engine, `gcb-ffi`'s `engine_ports`, the five streams, reviews A and B). The
@@ -53,7 +58,7 @@ port, so the app's own classes do not change.
 | `BackupControlPort`, `RunNotesPort` | the worker's stop, hold, pacer, progress; the run's log notes (`file_ended` by media id) | `BackupControl`, `BackupRunNotes` (`BackupRunLog.notes`) | W1: `EngineHost.control`, `notes` |
 | `PrivateFolderPort` | the library's blur, asked per row | `LibraryHost.privateFolder` | W1: `EngineHost.privateFolders` (not asked yet) |
 | `PhoneSidePort` | the phone's library, hashes, the restore's pending file (flattened to `open_pending`, `read_at`, `write_at`, `cut`, `sync`, `close_pending`) | `PhoneSide` + `PendingFile` (`AndroidRestorePhone`) | W1: `PhoneSidePortOf`, keeps the open `PendingFile` per address |
-| `ShareDoorsPort` | the share service's socket, one per operation | `ShareDoors` (`ShareStores.doors`: `SharePolicy` + `ShareGateway` + `JdkTransport`) | W1: `EngineHost.shareDoors`, returns a raw `TransportPort`; the engine's `share::gateway` adds consent, the claim and the policy |
+| `ShareDoorsPort` | the share service's socket, one per operation | `CloudSession.transports` (`JdkTransport`); until R31 `ShareStores.doors` | W1: `EngineHost.shareDoors`, returns a raw `TransportPort`; the engine's `share::gateway` adds consent, the claim and the policy |
 | `Door`, `BucketDoors`, `ShareDoor` | (engine side) | `BucketGateway`, `ShareGateway` | not implemented by a host |
 
 ## 3. Threads and re-entrancy (RUST_CORE.md section 5, and the ffi port rules)
@@ -124,26 +129,28 @@ Where "unchanged" cannot fully hold (each is an owner question, section 10):
 
 | Kotlin API | Rust engine | Proposed |
 |---|---|---|
-| `Host.doors: BucketDoors` gives a signing Kotlin door | needs raw `Transports` (it signs itself) | add `Host.transports: () -> BucketTransport` (additive, default null); `CloudSession` passes `{ JdkTransport() }`; `doors` stays for the Kotlin path until it goes |
-| `Repository.backupTarget()` returns a `KeyedTarget` the app's `BackupEngine` drives file by file | `back_up` runs the whole run (uploads, journal, finish) | **Done (W4):** `Repository.backup(parts, options, stop): Backup`, `Ready(CloudBackup)` or `Cannot(why)`. `CloudBackup` is one run, asked of the one `EngineRepository` the `Repository` holds (the engine keeps the run's target in it): `run(sources, control, ledger, reader): BackupResult?` (null: a run is going, nothing sent), then `unreachable()`, `isThere(record)`, `listed()`, and `release()` in a `finally`. `BackupWorker`'s cloud branch calls it. `BackupEngine` stays for the drive, `backupTarget` for the oracle. The engine's own `setFinish` is dropped in the facade: only the worker knows which ending its page may show. It counts a run that could not reach the bucket itself, so Kotlin's `noteEnd` is not called (it would count twice) |
+| `Host.doors: BucketDoors` gives a signing Kotlin door | needs raw `Transports` (it signs itself) | add `Host.transports: () -> BucketTransport` (additive, default null); `CloudSession` passes `{ JdkTransport() }`. **Since R31 `doors` is gone from `Host`**: only a test's host has them (`OracleHost`) |
+| `Repository.backupTarget()` returns a `KeyedTarget` the app's `BackupEngine` drives file by file | `back_up` runs the whole run (uploads, journal, finish) | **Done (W4):** `Repository.backup(parts, options, stop): Backup`, `Ready(CloudBackup)` or `Cannot(why)`. `CloudBackup` is one run, asked of the one `EngineRepository` the `Repository` holds (the engine keeps the run's target in it): `run(sources, control, ledger, reader): BackupResult?` (null: a run is going, nothing sent), then `unreachable()`, `isThere(record)`, `listed()`, and `release()` in a `finally`. `BackupWorker`'s cloud branch calls it. `BackupEngine` and `backupTarget` are the oracle's (`KotlinRepository`); a drive's run is `DriveBackup` since R31. The engine's own `setFinish` is dropped in the facade: only the worker knows which ending its page may show. It counts a run that could not reach the bucket itself, so Kotlin's `noteEnd` is not called (it would count twice) |
 | `BackupParts.isPrivate: (BackupSource) -> Boolean` | `private_folders: Vec<String>` | an ffi change: a per-file port like `PrivateFolderPort`, which keeps `BackupParts` as it is (only this branch is additive), or the app passes the list, which changes `BackupParts` (a list in place of the per-file rule, and a mark made during a run counts from the next one) |
 | `LibraryHost.savedCap: () -> Long` read at every write; `phone: () -> PhoneSide` lazy; `uriOf` | `saved_cap: u64` fixed per session; `phone` given at once; the phone's address through `SessionPhone::uri_of` | lazy `PhoneSidePort` wrapper (no change); `savedCap` read once per session is **a change of meaning**, not of shape: today a new cap applies at the next write, then from the next session (an ffi change to a read per write keeps today's meaning); how Rust gets `uriOf` is UNVERIFIED |
 | `ShareDoors` gives a Kotlin `ShareDoor` | `ShareDoorsPort.openDoor(host)` gives a raw transport | same as `doors`: a transport-giving variant |
 | `RestoreQueue.state: StateFlow` | `RestoreJob` state read from a `Mutex` | Kotlin polls or the ffi adds a listener port (W3) |
 | `BucketSetup(Host(..., consent))`, the form's consent (`CloudSession.setup(context, consent)`) | the engine's setup asked the repository's `Host.consent` | **Decided and done (W1):** the setup's consent is its own argument, `EngineHost.setup(repository, consent)` (ffi `EngineRepository.setup(consent)`). Its doors and every request ask only that consent, never the saved `config().consents`, so a setup reaches no host the user has not typed in the form, even one consented before (`EngineRoundtripTest`) |
 
-`EngineWiringGuardTest` (app) pins the wiring: only its reviewed files name `EngineHost`, `EngineRepository` or `EngineSetup`, the one engine
-is made over `{ JdkTransport() }` and over a `Host(...)` whose consent is `BucketConsent { host, bucket -> config().consents(host, bucket) }`, and
-**nothing that ships runs the Kotlin engine** for a backup to a bucket or a drive, a restore, the library, share links or a delete.
+`EngineWiringGuardTest` (app) pins the wiring: only its reviewed files name `EngineHost`, `EngineRepository` or `EngineSetup`; the one engine
+is made over `CloudSession.transports` (a plain `JdkTransport`) and over a `Host(...)` whose consent is
+`BucketConsent { host, bucket -> config().consents(host, bucket) }`; and **no main source, the app's or the package's, declares or names a class of the
+Kotlin engine**. It lists those classes with the fixture that declares each, and checks that no build file gives the fixtures to a release.
 
-What stays Kotlin, each listed in that test with its reason: the setup of a bucket (`BucketSetup`), the key file (`CloudSecrets`: the recovery code's
-check, `stamp`, `cannotStart`, `forgetKeys`), the reads of `cloud-state.json` (lost files, the list's format), the share service's ping, cancel and
-"cancel all" and the links' `forget` (plain deletes).
+What stays Kotlin in a release: the facade's types and words, the ports over the phone (MediaStore, the ledger's database, the Keystore, the
+sockets), the numbers the screens need (`CloudFormat`'s lengths, `UploadSlots`' limits, `CachePolicy`), and one reader, `DriveCopyReader` in the
+app: Free up space reads the copies on a folder or drive back itself, and compares them with the phone's bytes.
 
-**When the Rust library cannot be loaded** (`RustFormat.usable()` false; no engine object exists in the process then, so nothing is written from
-two sides): a backup, a delete, the library, its thumbnails and originals, Free up space's check and a restore's run do not start, and say
-`FORMAT_UNAVAILABLE`. In Kotlin still go: the restore card's own taps on its queue (stop, continue, clear), `forgetLocal`, the count, the sweeps
-and the clear of saved copies, and the share site (`EngineShareLinksOf`; the list of links needs keys the library makes, so it cannot be read).
+**When the Rust library cannot be loaded** (`RustFormat.usable()` false) nothing has a Kotlin way round: no engine object exists, and every part says so
+in words of its own. A backup (a bucket's or a drive's), a delete, the library, Free up space's check and a restore do not start
+(`FORMAT_UNAVAILABLE`, `RestoreRefusal.UNAVAILABLE`); a restore that waits is shown as stopped, with no count; the share links and the share site
+(`ShareLinks.usable`) and the saved copies are "cannot be used right now", never an empty list, no site or 0 items; a clear or a Stop using that
+removed nothing says that nothing was removed (`clearSaved`, `forgetLocal` and `forgetKeys` answer false), and the key stays.
 `ProcessRunFlag` then says that no engine run is inside, and the host's own count of `BackupRunning` still holds.
 
 ## 5. The run flag and the restore queue lock
@@ -264,7 +271,7 @@ at most that whole first use, about 30 ms on the R8 build.
   `CloudState`, `cloud-restore.json`, the share list, the saved list). RUST_CORE.md says the Kotlin read of Rust-written files is
   not tested and Android's JSON spelling is unconfirmed against a phone. **Gate before W3+W4 ship:** a JVM test where Kotlin opens
   a keep folder and a bucket Rust wrote (W1 does the bucket half).
-- In the tree: revert the stage's merge. The Kotlin engine stays in the tree (oracle) until the owner retires it.
+- In the tree: revert the stage's merge. The Kotlin engine stays in the tree as the tests' oracle (the fixtures, since R31) until the owner retires it.
 
 ## 9. Size and first use (measured 30 Dec, release profile, opt-level 3, panic unwind, LTO, stripped)
 
@@ -323,7 +330,7 @@ flag in `build-libs.sh`; (c) accept it now: about +1 MB of library at W1, plus t
 2. Size: option (a), (b) or (c) of section 9, and any of the three measured ideas (callback interfaces -143 KB, the engine at
    `opt-level = "z"` -64 KB, a second library for the engine: today's path at main's size, +501 KB in all).
 3. W2 alone, or with W3+W4 (section 5).
-4. The Kotlin engine after sign-off: into `:cloudcore-oracle`, or deleted (D10).
+4. The Kotlin engine after sign-off: into `:cloudcore-oracle`, or deleted (D10). Since R31 it is the core's test fixtures: out of a release, and still the oracle.
 5. UniFFI's licence: the regenerated `gcb_ffi.kt` is still unmodified UniFFI 0.33.0 output, and the shipped tree adds no crate but
    our `gcb-engine` (`uniffi` and `uniffi_core` 0.33.0 as before, already in `NOTICE` with `licenses/MPL-2.0-UniFFI.txt`). What
    grows is the template-made code in the shipped dex: 18,410 lines of it, kept whole by `-keep ffi.**` (it was 3,950). Whether
