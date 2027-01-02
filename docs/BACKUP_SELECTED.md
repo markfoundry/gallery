@@ -151,6 +151,7 @@ Snackbar, with the action **View** where marked:
 | A restore is going | Restoring from the cloud. Back up when it ends. |
 | A Vault import is unfinished | Finish adding to the Vault first |
 | The phone is full | Not backed up. The phone has no room to keep the list. Free up some space and try again. |
+| The backup engine cannot be used | Not backed up. Backup cannot be used right now. Restart the app and try again. |
 
 The question about mobile data (a bucket, the phone on mobile data):
 

@@ -9,6 +9,7 @@ import com.markfoundry.gallery.domain.CloudConfig
 import com.markfoundry.gallery.ui.models.Connection
 import com.markfoundry.sealedbucket.backup.BackupProgress
 import com.markfoundry.sealedbucket.backup.LedgerFacts
+import com.markfoundry.sealedbucket.backup.cloud.engine.planOnEngine
 import com.markfoundry.sealedbucket.domain.BackupSource
 import java.time.Instant
 import java.time.ZoneId
@@ -98,7 +99,10 @@ internal object MobileData {
         return Plan(taken, fresh.size)
     }
 
-    /** [take] for a run or a count: [covered] is what the backup covers, [facts] the ledger's whole word on it, [items] the library that says when each was added. */
+    /**
+     * [take] for a run or a count: [covered] is what the backup covers, [facts] the ledger's whole word on it, [items] the library that says when each was added.
+     * Null: what waits is not known, as the engine cannot be used.
+     */
     fun plan(
         covered: List<BackupSource>,
         facts: LedgerFacts,
@@ -106,7 +110,10 @@ internal object MobileData {
         cloud: CloudConfig,
         watch: BackupWatchState,
         today: Long,
-    ): Plan = take(MobileCuts.left(facts.plan(covered).pending, watch, today), addedOf(items), cloud.mobileConsentAtMs, left(limitOrDefault(cloud.mobileLimitBytes), watch, today))
+    ): Plan? {
+        val pending = facts.planOnEngine(covered)?.pending ?: return null
+        return take(MobileCuts.left(pending, watch, today), addedOf(items), cloud.mobileConsentAtMs, left(limitOrDefault(cloud.mobileLimitBytes), watch, today))
+    }
 
     /**
      * By library id, the second an item counts as added ([countsFromSec]: MediaStore's date added, held back to the item's own date for a

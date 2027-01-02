@@ -5,10 +5,9 @@ import com.markfoundry.gallery.domain.BackupSelection
 import com.markfoundry.gallery.testItem
 import com.markfoundry.sealedbucket.backup.BackupControl
 import com.markfoundry.sealedbucket.backup.BackupEnd
-import com.markfoundry.sealedbucket.backup.BackupEngine
 import com.markfoundry.sealedbucket.backup.BackupResult
 import com.markfoundry.sealedbucket.backup.BackupTarget
-import com.markfoundry.sealedbucket.backup.DrivePresence
+import com.markfoundry.sealedbucket.backup.DriveEngine
 import com.markfoundry.sealedbucket.backup.FaultyTarget
 import com.markfoundry.sealedbucket.backup.FileBackupTarget
 import com.markfoundry.sealedbucket.backup.MemoryLedger
@@ -31,7 +30,10 @@ import org.junit.rules.TemporaryFolder
  * A "Back up" of a selection as the worker runs it ([SelectedRun]): the engine an album run uses, over exactly the files of the set, each leaving
  * the set as the ledger gets it. To a folder here; to a bucket in [SelectedCloudTest].
  */
-class SelectedRunTest {
+open class SelectedRunTest {
+    /** The engine these cases run on: each runs on both. */
+    internal open val on = DriveEngine.KOTLIN
+
     @get:Rule val tmp = TemporaryFolder()
 
     private val phone = MemoryPhone()
@@ -59,8 +61,8 @@ class SelectedRunTest {
         if (picked.isEmpty()) return null
         val sources = picked.sources(library, null, ledger)
         if (sources.isEmpty()) return null
-        val result = BackupEngine(target, picked.ledger(ledger), phone, BackupArrangement.BY_DATE, ZoneId.of("UTC")) { clock++ }.run(sources, control)
-        picked.ended(result, DrivePresence(target)::isThere, listed = { true })
+        val result = on.of(target, picked.ledger(ledger), phone, BackupArrangement.BY_DATE, ZoneId.of("UTC")) { clock++ }.run(sources, control)
+        picked.ended(result, on.presence(target), listed = { true })
         return result
     }
 
@@ -88,7 +90,7 @@ class SelectedRunTest {
     fun theLedgerRowsAreTheOnesAnAlbumRunReadsSoItCopiesNothingAgain() {
         select("r1", 2, 5)
         run()
-        val album = BackupEngine(target(), ledger, phone, BackupArrangement.BY_DATE, ZoneId.of("UTC")) { clock++ }.run(BackupSelection.sources(library, BackupSelection.DEFAULT_ALBUMS))
+        val album = on.of(target(), ledger, phone, BackupArrangement.BY_DATE, ZoneId.of("UTC")) { clock++ }.run(BackupSelection.sources(library, BackupSelection.DEFAULT_ALBUMS))
         assertEquals("the album run copies only the six it had left", 6, album.copied)
         assertEquals(0, album.alreadyThere)
         assertEquals(8, filesAt().size)
@@ -124,9 +126,9 @@ class SelectedRunTest {
         val sources = picked.sources(library, null, ledger)
         val left = sources.filter { it.mediaId == 2L }
         picked.notGiven(left)
-        val result = BackupEngine(target(), picked.ledger(ledger), phone, BackupArrangement.BY_DATE, ZoneId.of("UTC")) { clock++ }.run(sources - left.toSet(), BackupControl())
+        val result = on.of(target(), picked.ledger(ledger), phone, BackupArrangement.BY_DATE, ZoneId.of("UTC")) { clock++ }.run(sources - left.toSet(), BackupControl())
         assertEquals(BackupEnd.Complete, result.end)
-        picked.ended(result, DrivePresence(target())::isThere, listed = { true })
+        picked.ended(result, on.presence(target()), listed = { true })
         val p = progress("r1")
         assertEquals(2, p.done)
         assertFalse("one file still waits: the request is not finished", p.finished)
@@ -143,7 +145,7 @@ class SelectedRunTest {
         select("r1", 1, 2)
         val one = BackupSelection.explicit(library, setOf(1L)).single()
         // The copy was made and its ledger row written, and the process died before the set heard of it.
-        assertEquals(1, BackupEngine(target(), ledger, phone, BackupArrangement.BY_DATE, ZoneId.of("UTC")) { clock++ }.run(listOf(one)).copied)
+        assertEquals(1, on.of(target(), ledger, phone, BackupArrangement.BY_DATE, ZoneId.of("UTC")) { clock++ }.run(listOf(one)).copied)
         phone.opens.clear()
         val r = run()!!
         assertEquals(1, r.copied)
@@ -169,9 +171,9 @@ class SelectedRunTest {
     fun aFileEditedSinceItsBackupThatCannotBeCopiedNowIsNotDoneOnTheOldCopy() {
         // Backed up as it was, by an earlier run: the ledger has the row and the drive has the copy.
         val old = BackupSelection.explicit(library, setOf(6L)).single()
-        assertEquals(1, BackupEngine(target(), ledger, phone, BackupArrangement.BY_DATE, ZoneId.of("UTC")) { clock++ }.run(listOf(old)).copied)
+        assertEquals(1, on.of(target(), ledger, phone, BackupArrangement.BY_DATE, ZoneId.of("UTC")) { clock++ }.run(listOf(old)).copied)
         val oldRow = ledger.records(target().id).getValue(old.key)
-        assertTrue("the old copy is still on the drive", DrivePresence(target()).isThere(oldRow))
+        assertTrue("the old copy is still on the drive", on.presence(target())(oldRow))
         for ((what, edit) in listOf<Pair<String, (MediaItem) -> MediaItem>>(
             "a new size" to { it.copy(sizeBytes = 500) },
             "a new modified time only" to { it.copy(modifiedSec = it.modifiedSec + 60) },
@@ -197,7 +199,7 @@ class SelectedRunTest {
         select("r1", 1, 2)
         val one = BackupSelection.explicit(library, setOf(1L)).single()
         // File 1 was copied and its row written just before a kill: this run finds it there. File 2 is copied by it.
-        assertEquals(1, BackupEngine(target(), ledger, phone, BackupArrangement.BY_DATE, ZoneId.of("UTC")) { clock++ }.run(listOf(one)).copied)
+        assertEquals(1, on.of(target(), ledger, phone, BackupArrangement.BY_DATE, ZoneId.of("UTC")) { clock++ }.run(listOf(one)).copied)
         run()!!
         val rows = ledger.records(target().id)
         for (id in 1L..2L) {
@@ -298,4 +300,8 @@ class SelectedRunTest {
         assertEquals(500L, ledger.records(target().id).values.single().sizeBytes)
         assertTrue(progress("r1").finished)
     }
+}
+
+class SelectedRunRustTest : SelectedRunTest() {
+    override val on = DriveEngine.RUST
 }

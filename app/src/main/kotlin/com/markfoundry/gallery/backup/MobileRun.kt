@@ -38,7 +38,7 @@ internal object MobileRun {
 
     /**
      * Of [covered] (what the backup covers), the files this run takes ([MobileData.plan]), or null when it takes none: nothing is new, or
-     * nothing fits what is left of today's limit (told once a day, when no screen shows) or the backup's list could not be read.
+     * nothing fits what is left of today's limit (told once a day, when no screen shows) or what waits is not known (the backup's list could not be read, or the engine cannot be used).
      */
     fun taken(context: Context, covered: List<BackupSource>, items: List<MediaItem>, target: String, nowMs: Long = System.currentTimeMillis()): List<BackupSource>? {
         val app = context.applicationContext
@@ -50,6 +50,10 @@ internal object MobileRun {
             return null
         } catch (e: SQLiteException) {
             Log.w(TAG, "mobile: the backup's list could not be read, ${e.javaClass.simpleName}")
+            return null
+        }
+        if (plan == null) {
+            Log.w(TAG, "mobile: the backup engine cannot be used, nothing is sent")
             return null
         }
         val files = plan.taken.size

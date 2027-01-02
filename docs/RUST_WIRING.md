@@ -446,8 +446,8 @@ The bindings of every R31 stage, generated once. Nothing that ships calls them y
   look (the question after a run is a look of its own).
 - `DriveFilePort.discard` is never called after a `commit` that answered, and the host's adapter makes it a no-op then: a guard that discards at
   its drop would delete good copies. The Rust adapter keeps the same rule.
-- In a run, a `preflight`, `freeBytes`, `list` or `deleteTemp` that fails with `DriveException.Failed` is `HostException.Failed` from `run`: never
-  an empty folder, never `Complete`. **Stricter than Kotlin in one place**: `DrivePresence` believes the ledger when a folder cannot be listed,
-  inside a run too. `isThere` and `plan` still do.
+- In a run, a `preflight`, `freeBytes` or `deleteTemp`, or a `list` needed to choose a name or compare, that fails with `DriveException.Failed`
+  is `HostException.Failed` from `run`: never an empty folder. As in Kotlin, a ledger-backed done may be believed when a folder cannot be listed,
+  in a run as in `isThere` and `plan`.
 - A size the drive does not say is believed for a copy the ledger has a row for, and never makes a file on the drive a match for one without.
 - `FolderStore.read` answers null only for a file that is not there; one that cannot be looked at is an error.

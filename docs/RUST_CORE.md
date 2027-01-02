@@ -100,7 +100,7 @@ Not ported (S2):
 
 | Kotlin | Lines | Rust |
 |---|---:|---|
-| backup/BackupEngine.kt, BackupRunning.kt, BackupRunNotes.kt, PauseKind.kt, DrivePresence.kt | 689 | `backup/engine.rs` |
+| backup/BackupEngine.kt, BackupRunning.kt, BackupRunNotes.kt, PauseKind.kt, DrivePresence.kt | 689 | `backup/engine.rs` (a bucket), `backup/drive.rs`, `presence.rs` (a folder or drive, R31) |
 | backup/BackupOutcome.kt | 162 | `backup/endings.rs` |
 | backup/BackupTarget.kt (BackupTarget, KeyedTarget, SourceReader, BackupLedger) | 252 | `ports.rs` (done), `backup/target.rs` |
 | backup/KeyedUploads.kt | 328 | `backup/keyed_uploads.rs` |
@@ -162,9 +162,14 @@ As landed (feat/rust-s3):
 
 Not ported (S3):
 
-- The drive half: `FileBackupTarget`'s path through `BackupEngine` (folders, names, temp files, times, read-back compare),
-  `BackupLayout`'s drive names, `DrivePresence`, and their tests (about 45 of `BackupEngineTest`'s 59). There is no drive
-  target in `ports.rs`.
+- (The drive half is ported since R31: `backup/drive.rs`, `layout.rs`, `presence.rs` over `ports::DriveTarget`, used from Kotlin
+  through `DriveBackup`. The app's worker still runs Kotlin's `BackupEngine` for a drive until it is moved over. The cases of
+  `BackupEngineTest`, `DrivePresenceTest` and `SafBackupTargetTest` run on both engines, and `DriveParityTest` runs random
+  libraries, drives and troubles through both. Different on purpose: folder years and months are always in Latin digits; half a
+  surrogate pair in a name becomes `_`; a skipped file's row that a full phone refuses is dropped, and a phone's file whose read
+  breaks with a runtime error half way is one failed file (both as for a bucket); a stop during a comparison opens one file less; a photo whose
+  name ends in `.photos-part` is copied with `_photos-part` there (Kotlin's next run removes such a copy as a partial file); a
+  file is "already there" only when the phone's bytes are also as many as the library said.)
 - Kotlin tests that need what MemBucket or the Rust client does not have: a TLS certificate-dates failure, per-thread throttle
   sleeps, a request cut on its way out at the door, `startFile` twice in a row with its one-second wait, the location-blanking
   reader cases of `DuplicatesTest`, a fault thrown by the run's own report, a thread that cannot be made, and the released
@@ -596,7 +601,6 @@ line's version (S2 codec against S4's reader), and `back_up` without the run fla
 
 Not ported, across the engine:
 
-- The drive half of the backup (S3): `FileBackupTarget`, `BackupLayout`'s drive names, `DrivePresence`; no drive port.
 - `SealedStore`'s per-object reads and writes (S2) and what reads through it (S4): saved copies, kept heads, `headAgain`,
   `HeadMayBeOld`. `Store` has no write at an offset.
 - Interrupting the player's thread (the host closes the handle).

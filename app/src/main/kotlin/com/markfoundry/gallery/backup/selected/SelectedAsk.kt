@@ -4,6 +4,7 @@ import com.markfoundry.gallery.data.MediaItem
 import com.markfoundry.gallery.domain.BackupConfig
 import com.markfoundry.gallery.domain.BackupSelection
 import com.markfoundry.sealedbucket.backup.LedgerFacts
+import com.markfoundry.sealedbucket.backup.cloud.engine.planOnEngine
 import com.markfoundry.sealedbucket.backup.cloud.library.Link
 import com.markfoundry.sealedbucket.domain.BackupRecord
 import com.markfoundry.sealedbucket.domain.BackupRemoved
@@ -11,7 +12,8 @@ import com.markfoundry.sealedbucket.domain.BackupSkip
 
 /**
  * What the phone says at the moment "Back up" is tapped on a selection. [covered]: the item is in a blurred folder and not shown now.
- * [records] and [skipped] are the ledger's for the destination; [isThere] is false for a copy the destination is known to have lost.
+ * [records] and [skipped] are the ledger's for the destination; [isThere] is false for a copy the destination is known to have lost, judged by its place
+ * alone.
  */
 class AskFacts(
     val config: BackupConfig,
@@ -52,6 +54,9 @@ sealed interface AskPlan {
 
     /** The phone has no room to read the backup's list or to write the request down ([SelectedBackups.ask] says it; nothing is queued). */
     data object PhoneFull : AskPlan
+
+    /** The backup engine cannot be used, so what waits is not known: nothing is queued. */
+    data object CannotRun : AskPlan
     class NothingToDo(val sorted: Sorted) : AskPlan
 
     /** A bucket, the phone on mobile data, and nobody said yet whether this selection may use it: asked once, before anything is kept or sent. */
@@ -71,7 +76,7 @@ object SelectedAsk {
         if (!facts.config.hasDestination) return AskPlan.NoDestination
         if (facts.restoring) return AskPlan.Restoring
         if (facts.vaultImport) return AskPlan.VaultFirst
-        val sorted = sort(chosen, facts)
+        val sorted = sort(chosen, facts) ?: return AskPlan.CannotRun
         if (sorted.items.isEmpty()) return AskPlan.NothingToDo(sorted)
         val cloud = facts.config.isCloud
         if (cloud && facts.link == Link.METERED && mobileData == null) return AskPlan.MobileData(sorted)
@@ -79,7 +84,8 @@ object SelectedAsk {
         return AskPlan.Go(sorted, queued = facts.runGoing, mobileData = allowed, waitsForWifi = cloud && !allowed && facts.link != Link.UNMETERED)
     }
 
-    fun sort(chosen: List<MediaItem>, facts: AskFacts): Sorted {
+    /** Null: what waits is not known, as the engine cannot be used. */
+    fun sort(chosen: List<MediaItem>, facts: AskFacts): Sorted? {
         val own = facts.config.folderOnThisPhone
         val refused = LinkedHashMap<Long, SelectedRefusal>()
         val taken = HashSet<Long>()
@@ -89,7 +95,8 @@ object SelectedAsk {
         }
         // The same sources, with the same keys, as the run will make of them.
         val sources = BackupSelection.explicit(facts.library, taken, own)
-        val plan = LedgerFacts(facts.records, facts.skipped, facts.removed).plan(sources, facts.isThere)
+        val lost = facts.records.values.filterNot(facts.isThere).mapTo(HashSet()) { it.destPath.removePrefix("o/") }
+        val plan = LedgerFacts(facts.records, facts.skipped, facts.removed).planOnEngine(sources, lost) ?: return null
         val pending = plan.pending.mapTo(HashSet()) { it.mediaId }
         val already = ArrayList<Long>()
         val tooBig = ArrayList<Long>()

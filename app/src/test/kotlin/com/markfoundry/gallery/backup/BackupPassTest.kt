@@ -17,10 +17,10 @@ import com.markfoundry.gallery.perf.Thermal
 import com.markfoundry.sealedbucket.backup.BackupControl
 import com.markfoundry.sealedbucket.backup.BackupEnd
 import com.markfoundry.sealedbucket.backup.BackupEndings
-import com.markfoundry.sealedbucket.backup.BackupEngine
 import com.markfoundry.sealedbucket.backup.BackupProgress
 import com.markfoundry.sealedbucket.backup.BackupResult
 import com.markfoundry.sealedbucket.backup.BackupTarget
+import com.markfoundry.sealedbucket.backup.DriveEngine
 import com.markfoundry.sealedbucket.backup.FileBackupTarget
 import com.markfoundry.sealedbucket.backup.MemoryLedger
 import com.markfoundry.sealedbucket.backup.MemoryPhone
@@ -40,7 +40,10 @@ import org.junit.rules.TemporaryFolder
  * for the phone's sake ends the run at a file boundary with every file so far in the ledger and none counted as failed, that the
  * Vault-import hold still wins while the pacer sleeps, and that the worker asks before it reads, lists or shows anything.
  */
-class BackupPassTest {
+open class BackupPassTest {
+    /** The engine these cases run on: each runs on both. */
+    internal open val on = DriveEngine.KOTLIN
+
     @get:Rule val tmp = TemporaryFolder()
 
     private val phone = MemoryPhone()
@@ -78,7 +81,7 @@ class BackupPassTest {
 
     private fun files(n: Int): List<BackupSource> = (1..n).map { phone.add(it.toLong()) }
 
-    private fun engine(target: BackupTarget) = BackupEngine(target, ledger, phone, BackupArrangement.BY_DATE, ZoneId.of("UTC")) { clock++ }
+    private fun engine(target: BackupTarget) = on.of(target, ledger, phone, BackupArrangement.BY_DATE, ZoneId.of("UTC")) { clock++ }
 
     /** What the worker does: ask first, then run with the pacer, whose stop test includes the Vault hold. Null: it was deferred. */
     private fun worker(job: ScanJob, target: BackupTarget, sources: List<BackupSource>, between: (() -> Boolean) -> () -> Boolean = { it }, progress: (BackupProgress) -> Unit = {}): BackupResult? {
@@ -344,4 +347,8 @@ class BackupPassTest {
         assertTrue(request.contains("setBackoffCriteria(BackoffPolicy.LINEAR, backoffSeconds(cloud), TimeUnit.SECONDS)"))
         assertFalse("WorkManager throws for a back-off on work that needs an idle phone", request.contains("setRequiresDeviceIdle"))
     }
+}
+
+class BackupPassRustTest : BackupPassTest() {
+    override val on = DriveEngine.RUST
 }

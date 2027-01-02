@@ -16,6 +16,7 @@ import com.markfoundry.sealedbucket.backup.BackupLedger
 import com.markfoundry.sealedbucket.backup.BackupTargetIds
 import com.markfoundry.sealedbucket.backup.LedgerFacts
 import com.markfoundry.sealedbucket.backup.LedgerFull
+import com.markfoundry.sealedbucket.backup.cloud.engine.planOnEngine
 import com.markfoundry.sealedbucket.domain.BackupSource
 import java.io.IOException
 import kotlinx.coroutines.CoroutineScope
@@ -74,7 +75,10 @@ internal class BackupAutoLook(private val env: AutoEnv, private val libraryWaitM
             val ledger = env.ledger()
             val id = BackupTargetIds.saf(tree)
             val sources = env.sources(config, items)
-            val pending = if (sources == null) 0 else LedgerFacts.of(ledger, id).plan(sources).pending.size
+            val pending = if (sources == null) 0 else LedgerFacts.of(ledger, id).planOnEngine(sources)?.pending?.size ?: run {
+                Log.w(TAG, "look: the backup engine cannot be used, no look this time")
+                return false
+            }
             val last = ledger.lastFinish(id)
             val free = if (last != null) env.freeBytes(tree) else null
             // Asked only when it decides: after a run that ended write-protected.
