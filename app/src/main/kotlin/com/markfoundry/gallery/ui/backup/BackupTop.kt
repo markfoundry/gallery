@@ -2,6 +2,7 @@ package com.markfoundry.gallery.ui.backup
 
 import com.markfoundry.gallery.backup.BackupMessages
 import com.markfoundry.gallery.backup.BackupWorkState
+import com.markfoundry.gallery.backup.NotKnown
 import com.markfoundry.gallery.domain.SizeFormat
 import java.util.Locale
 
@@ -11,12 +12,12 @@ import java.util.Locale
  */
 internal object BackupTop {
     /** In the order they win: work that goes or waits first (its Stop must stay in reach), then what keeps a backup from starting, then the count. */
-    enum class Kind { RUNNING, WAITING, KEY_MISSING, OFF, NO_ACCESS, NOT_CONNECTED, CHECKING, VAULT, TO_DO, DONE }
+    enum class Kind { RUNNING, WAITING, KEY_MISSING, OFF, NO_ACCESS, NOT_CONNECTED, CHECKING, VAULT, NOT_KNOWN, UNUSABLE, TO_DO, DONE }
 
     /** The one button of a state that has no run to start or stop. */
     enum class Fix(val label: String) { TURN_ON("Turn on"), SET_UP("Set up again"), CHOOSE("Choose it again") }
 
-    fun kind(isCloud: Boolean, hasKey: Boolean, allowed: Boolean, dest: DestState, work: BackupWorkState, counted: Boolean, heldByVault: Boolean, pending: Int): Kind = when {
+    fun kind(isCloud: Boolean, hasKey: Boolean, allowed: Boolean, dest: DestState, work: BackupWorkState, counted: Boolean, heldByVault: Boolean, pending: Int, notKnown: NotKnown? = null): Kind = when {
         work.running -> Kind.RUNNING
         work.queued -> Kind.WAITING
         isCloud && !hasKey -> Kind.KEY_MISSING
@@ -25,6 +26,8 @@ internal object BackupTop {
         dest == DestState.NOT_CONNECTED -> Kind.NOT_CONNECTED
         !counted || dest == DestState.CHECKING -> Kind.CHECKING
         heldByVault -> Kind.VAULT
+        notKnown == NotKnown.LOST_LIST -> Kind.NOT_KNOWN
+        notKnown == NotKnown.LIBRARY -> Kind.UNUSABLE
         pending > 0 -> Kind.TO_DO
         else -> Kind.DONE
     }
@@ -37,6 +40,8 @@ internal object BackupTop {
         Kind.NOT_CONNECTED -> "Drive not connected"
         Kind.CHECKING -> "Checking what is backed up"
         Kind.VAULT -> BackupMessages.VAULT_FIRST
+        Kind.NOT_KNOWN -> "Could not check what is backed up"
+        Kind.UNUSABLE -> CloudText.FORMAT_UNAVAILABLE_TITLE
         else -> BackupPageText.pending(pending, locale, partial, removed)
     }
 
@@ -51,7 +56,8 @@ internal object BackupTop {
         Kind.NO_ACCESS -> "Choose the drive again to go on backing up."
         Kind.NOT_CONNECTED -> if (pending > 0) "${BackupPageText.pending(pending, locale)}. Plug it in to back up." else "Plug it in to back up."
         Kind.VAULT -> "Nothing is copied until then."
-        Kind.TO_DO, Kind.DONE -> lastBackup
+        Kind.TO_DO, Kind.DONE, Kind.NOT_KNOWN -> lastBackup
+        Kind.UNUSABLE -> CloudText.FORMAT_UNAVAILABLE_BODY
         else -> ""
     }
 
@@ -62,8 +68,8 @@ internal object BackupTop {
         else -> null
     }
 
-    /** "Back up now" is offered only where a tap can start a run: not while the page still counts, and not where something else must be done first. */
-    fun offersBackUp(kind: Kind): Boolean = kind == Kind.TO_DO || kind == Kind.DONE
+    /** "Back up now" is offered only where a tap can start a run: not while the page still counts, and not where something else must be done first. A run also rewrites a damaged list of lost files. */
+    fun offersBackUp(kind: Kind): Boolean = kind == Kind.NOT_KNOWN || kind == Kind.TO_DO || kind == Kind.DONE
 
     /** With files waiting the button is the page's main one; with nothing to do it is a quiet one. */
     fun primary(kind: Kind): Boolean = kind != Kind.DONE

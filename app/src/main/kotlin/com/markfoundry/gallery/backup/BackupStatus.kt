@@ -52,7 +52,12 @@ data class BackupOverview(
     val mobileWaiting: Int = 0,
     /** Files left out of [pending] because their copy was deleted from the cloud on purpose: they are **not** backed up, and the page says so. */
     val removed: Int = 0,
+    /** Set when what the bucket lost could not be asked: the counts of what waits are then not known, and are 0. */
+    val notKnown: NotKnown? = null,
 )
+
+/** Why there is no count: the list of lost files could not be read now, or the library that reads it cannot be used. */
+enum class NotKnown { LOST_LIST, LIBRARY }
 
 object BackupStatus {
     /** Works out the overview from the pieces; the Android side below reads them. */
@@ -80,13 +85,15 @@ object BackupStatus {
     /**
      * Blocking (a ledger query): call it off the main thread. [checkDrive]: also look in the drive's folders for each copy
      * the ledger knows, so a copy deleted there counts as not backed up (the backup page); the Utilities card counts by the
-     * ledger alone, since it must not wake a drive. Null when the ledger cannot be read (a full phone, a damaged file), or a bucket's list of lost files.
+     * ledger alone, since it must not wake a drive. Null when the ledger cannot be read (a full phone, a damaged file).
      */
     fun read(context: Context, config: BackupConfig, items: List<MediaItem>, checkDrive: Boolean = false): BackupOverview? {
         if (!config.hasDestination) return BackupOverview(configured = false)
         // A bucket is counted by the ledger and by what its last check found missing (kept on the phone): listing it on every visit of the page would be a request per file.
-        // Not known which are lost: no count at all, never one that takes every copy for there.
-        val presence = if (config.isCloud) cloudPresence(CloudSession.phoneRepository(context).lostFiles() ?: return null) else if (checkDrive) config.treeUri?.let { drivePresence(context, it) } else null
+        val repository = if (config.isCloud) CloudSession.phoneRepository(context) else null
+        val lost = repository?.lostFiles()
+        val notKnown = if (repository == null || lost != null) null else if (repository.formatUsable()) NotKnown.LOST_LIST else NotKnown.LIBRARY
+        val presence = if (config.isCloud) lost?.let(::cloudPresence) else if (checkDrive) config.treeUri?.let { drivePresence(context, it) } else null
         // Only a bucket's backup runs in the background slices that leave large files out.
         val watch = if (config.isCloud) BackupWatch.store(context).flow.value else null
         val big: (List<BackupSource>) -> Int = { pending -> watch?.let { BigFiles.count(pending, it, System.currentTimeMillis()) } ?: 0 }
@@ -96,9 +103,13 @@ object BackupStatus {
             if (cloud == null || watch == null || !MobileData.wanted(config, cloud)) null
             else MobileData.take(pending, MobileData.addedOf(items), cloud.mobileConsentAtMs, MobileData.left(MobileData.limitOrDefault(cloud.mobileLimitBytes), watch, MobileData.dayOf(System.currentTimeMillis()))).let { it.fresh to it.waiting }
         }
-        return readFrom(BackupStores.ledger(context), config, items, VaultImportHold.isOpen(context), presence, big, mobile)
+        val read = readFrom(BackupStores.ledger(context), config, items, VaultImportHold.isOpen(context), presence, big, mobile)
             ?.copy(partial = MediaAccess.current(context) == Access.PARTIAL)
+        return if (notKnown == null) read else read?.let { uncounted(it, notKnown) }
     }
+
+    /** [o] without the counts of what waits: the ledger alone would take a lost copy for there. */
+    fun uncounted(o: BackupOverview, why: NotKnown): BackupOverview = o.copy(pending = 0, pendingBytes = 0, bigWaiting = 0, mobileNew = 0, mobileWaiting = 0, notKnown = why)
 
     /** [read] with the pieces handed in. */
     fun readFrom(
@@ -165,6 +176,7 @@ object BackupStatus {
     fun toolLine(o: BackupOverview, locale: Locale = Locale.getDefault()): String = when {
         !o.configured -> TOOL_NOT_SET_UP
         o.heldByVault -> "Waiting for the Vault"
+        o.notKnown != null -> TOOL_NOT_KNOWN
         o.pending > 0 -> "${com.markfoundry.gallery.domain.SizeFormat.count(o.pending, locale)} to back up"
         // With only some photos visible "Up to date" would speak for photos it cannot see.
         o.partial -> TOOL_PARTIAL
@@ -172,6 +184,7 @@ object BackupStatus {
     }
 
     const val TOOL_NOT_SET_UP = "Not set up"
+    const val TOOL_NOT_KNOWN = "Could not check"
     const val TOOL_RUNNING = "Backing up now"
     const val TOOL_PARTIAL = "Sees only some photos"
 

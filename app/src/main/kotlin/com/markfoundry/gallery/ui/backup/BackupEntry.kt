@@ -1064,7 +1064,7 @@ private fun StatusCard(
                     else -> Icons.Outlined.Usb
                 }
                 val held = overview?.heldByVault == true
-                val kind = BackupTop.kind(config.isCloud, hasKey, cloud.allowed, dest.state, work, counted = overview != null, heldByVault = held, pending = overview?.pending ?: 0)
+                val kind = BackupTop.kind(config.isCloud, hasKey, cloud.allowed, dest.state, work, counted = overview != null, heldByVault = held, pending = overview?.pending ?: 0, notKnown = overview?.notKnown)
                 // The retry line counts down in minutes from the clock, which nothing else here changes: it is drawn again at each change and when its time passes.
                 val retryAt = work.retryAtMs
                 val startsAt = work.startsAtMs
