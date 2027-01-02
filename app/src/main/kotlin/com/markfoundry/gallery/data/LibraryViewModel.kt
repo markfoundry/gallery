@@ -7,19 +7,20 @@ import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import android.provider.MediaStore
-import com.markfoundry.gallery.log.Log
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.markfoundry.gallery.domain.Album
 import com.markfoundry.gallery.domain.Albums
+import com.markfoundry.gallery.log.Log
 import com.markfoundry.gallery.perf.Perf
+import com.markfoundry.sealedbucket.backup.cloud.engine.lostFiles
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.async
 import kotlinx.coroutines.asCoroutineDispatcher
+import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -221,8 +222,9 @@ class LibraryViewModel(private val app: Application) : AndroidViewModel(app) {
             ledgerChanged = com.markfoundry.gallery.backup.SqliteBackupLedger.changes,
             rows = { target -> com.markfoundry.gallery.backup.BackupStores.ledger(app).records(target) },
             // The list the Back up page counts by (BackupStatus.read): a copy the bucket's last check found missing is no backup.
-            lost = { com.markfoundry.gallery.backup.cloud.CloudStores.state(app).lostIds() },
-            lostChanged = com.markfoundry.sealedbucket.backup.cloud.CloudState.lossChanges,
+            // Not known is a failed read: the marks then say nothing, and take no copy for there.
+            lost = { checkNotNull(com.markfoundry.gallery.backup.cloud.CloudSession.phoneRepository(app).lostFiles()) { "the lost list is not known" } },
+            lostChanged = com.markfoundry.sealedbucket.backup.cloud.engine.LostListChanges.flow,
             warn = { Log.w(TAG, it) },
         ).marks
     }

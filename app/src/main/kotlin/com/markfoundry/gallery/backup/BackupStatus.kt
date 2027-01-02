@@ -4,6 +4,7 @@ import android.content.Context
 import android.database.sqlite.SQLiteException
 import android.net.Uri
 import com.markfoundry.gallery.AppInfo
+import com.markfoundry.gallery.backup.cloud.CloudSession
 import com.markfoundry.gallery.data.Access
 import com.markfoundry.gallery.data.MediaAccess
 import com.markfoundry.gallery.data.MediaItem
@@ -20,6 +21,7 @@ import com.markfoundry.sealedbucket.backup.LedgerFacts
 import com.markfoundry.sealedbucket.backup.LedgerFull
 import com.markfoundry.sealedbucket.backup.TargetFull
 import com.markfoundry.sealedbucket.backup.TargetUnavailable
+import com.markfoundry.sealedbucket.backup.cloud.engine.lostFiles
 import com.markfoundry.sealedbucket.domain.BackupRecord
 import com.markfoundry.sealedbucket.domain.BackupRemoved
 import com.markfoundry.sealedbucket.domain.BackupRun
@@ -78,12 +80,13 @@ object BackupStatus {
     /**
      * Blocking (a ledger query): call it off the main thread. [checkDrive]: also look in the drive's folders for each copy
      * the ledger knows, so a copy deleted there counts as not backed up (the backup page); the Utilities card counts by the
-     * ledger alone, since it must not wake a drive. Null when the ledger cannot be read (a full phone, a damaged file).
+     * ledger alone, since it must not wake a drive. Null when the ledger cannot be read (a full phone, a damaged file), or a bucket's list of lost files.
      */
     fun read(context: Context, config: BackupConfig, items: List<MediaItem>, checkDrive: Boolean = false): BackupOverview? {
         if (!config.hasDestination) return BackupOverview(configured = false)
         // A bucket is counted by the ledger and by what its last check found missing (kept on the phone): listing it on every visit of the page would be a request per file.
-        val presence = if (config.isCloud) cloudPresence(com.markfoundry.gallery.backup.cloud.CloudStores.state(context).lostIds()) else if (checkDrive) config.treeUri?.let { drivePresence(context, it) } else null
+        // Not known which are lost: no count at all, never one that takes every copy for there.
+        val presence = if (config.isCloud) cloudPresence(CloudSession.phoneRepository(context).lostFiles() ?: return null) else if (checkDrive) config.treeUri?.let { drivePresence(context, it) } else null
         // Only a bucket's backup runs in the background slices that leave large files out.
         val watch = if (config.isCloud) BackupWatch.store(context).flow.value else null
         val big: (List<BackupSource>) -> Int = { pending -> watch?.let { BigFiles.count(pending, it, System.currentTimeMillis()) } ?: 0 }
