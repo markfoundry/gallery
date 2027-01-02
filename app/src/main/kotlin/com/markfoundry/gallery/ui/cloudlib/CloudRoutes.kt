@@ -221,6 +221,8 @@ fun CloudViewerEntry(
         recheck = recheck,
         stripLocationOnShare = settings.stripLocationOnShare,
         previewStrip = settings.previewStrip,
+        // The library's viewer only: the card of what waits, Cancel and Put back are the library's, not the Photos screen's.
+        deletes = visit.deletes.takeIf { parentRoute == Route.CLOUD_LIBRARY },
     )
 }
 

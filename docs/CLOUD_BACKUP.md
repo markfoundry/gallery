@@ -1849,7 +1849,8 @@ hour, a put back that waited), `RepositoryRemovalsTest` and `RepositoryForgetTes
 `@SealedBucketInternal`; the app opts in only in `backup/cloud/removal/PhoneCloudDeletes.kt` (saves a request a confirm sheet handed it) and
 `backup/cloud/removal/CloudDeleteWorker.kt` (runs the writer as work). `DeleteFromCloudEntryPointsTest` replaces `NoDeleteFromCloudYetTest`: no
 other shipped source or build file names the writer, a request is made only by the first file, a run only by the second, the entry point is made
-only for the Cloud library's visit, and both red buttons are off until the count is typed.
+only for the Cloud library's visit, and both red buttons are off until the count is typed (the one exception is the viewer's Delete of the single
+item on screen, below).
 
 **The screens (the app's `ui/cloudlib`, words in `DeleteText`).**
 
@@ -1860,6 +1861,11 @@ only for the Cloud library's visit, and both red buttons are off until the count
   "Deleted from cloud", what is permanent after them, and in red: how many are not on this phone, a large part of the backup, the first delete in
   this cloud. The red button works only once the count is typed (`CloudDeleteRules.mayConfirm`; asked for every delete and every erase, which is
   stricter than decision D6). The tap saves the request on this phone and asks for the worker; nothing is sent from the tap.
+- **Delete in the viewer** (the library's viewer, not the one Photos opens): a toolbar action for the item on screen, off exactly when the bin is
+  (`CloudLibraryPage.binOn`) or the list does not name the item. The same sheet and the same request, as Confirm or Cancel with no typed number
+  (owner, 1-02); the item is kept from the tap. After Confirm the viewer drops that page and shows the next one, else the one before, else closes.
+- **Preview strip in the viewer** ("Preview strip", Settings > Viewer): the Photos viewer's strip over the same pages, thumbnails only and never
+  over mobile data (`CloudStrip.kt`). A private item is blurred in it even after its page was shown; a lost one is a plain square.
 - **The card** in the Cloud library: what waits and for what (Wi-Fi, a backup or restore going, the cloud's time, its confirmation, a refusal),
   with Cancel while no run has started on it; then what the last run did, from `RemovalRun`'s counts ("Deleted 12 items from the cloud. They stay
   held for 30 days or more. After that 340 MB is freed in your cloud."). "Erased" is said only of what the purge says is gone, never with a key that cannot erase.

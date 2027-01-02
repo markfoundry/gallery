@@ -35,6 +35,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.BrokenImage
+import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Link
@@ -94,6 +95,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil3.compose.AsyncImage
 import coil3.request.ImageRequest
+import com.markfoundry.gallery.backup.cloud.removal.CloudDeletes
 import com.markfoundry.gallery.settings.ViewerBackground
 import com.markfoundry.gallery.ui.components.BarToolbar
 import com.markfoundry.gallery.ui.components.LocalHaptics
@@ -177,7 +179,7 @@ class CloudViewerNav(
 fun CloudViewerScreen(
     library: CloudLibrary,
     restore: RestoreQueue,
-    ids: List<String>,
+    opened: List<String>,
     startIndex: Int,
     nav: CloudViewerNav,
     onBack: () -> Unit,
@@ -205,11 +207,16 @@ fun CloudViewerScreen(
     stripLocationOnShare: Boolean = false,
     // "Preview strip" (Settings > Viewer), as in the Photos viewer.
     previewStrip: Boolean = true,
+    // Delete from cloud for the page shown; null where the viewer offers none.
+    deletes: CloudDeletes? = null,
 ) {
     val context = LocalContext.current
     val density = LocalDensity.current
     val motion = LocalMotion.current
     val haptics = LocalHaptics.current
+    // The pages are what the viewer was opened over, less what was deleted from here (the list keeps it until the request is applied).
+    var gone by rememberSaveable { mutableStateOf(arrayListOf<String>()) }
+    val ids = remember(opened, gone) { if (gone.isEmpty()) opened else opened - gone.toHashSet() }
     val pager = rememberPagerState(startIndex.coerceIn(0, (ids.size - 1).coerceAtLeast(0))) { ids.size }
     var chrome by remember { mutableStateOf(true) }
     var info by remember { mutableStateOf<String?>(null) }
@@ -217,6 +224,8 @@ fun CloudViewerScreen(
     var asking by remember { mutableStateOf<List<String>?>(null) }
     // The id a link is being made of.
     var sharingId by remember { mutableStateOf<String?>(null) }
+    // The bin as it was when Delete was tapped: the confirm sheet is about that item, whatever the pager does.
+    var deleting by remember { mutableStateOf<ViewerBin?>(null) }
     // What Send was asked for (docs/CLOUD_SEND.md): the page shown when it was tapped.
     var sending by remember { mutableStateOf<SendChoice?>(null) }
     var drag by remember { mutableFloatStateOf(0f) }
@@ -233,7 +242,7 @@ fun CloudViewerScreen(
     val allowed = remember { mutableStateOf(emptySet<String>()) }
     // The item the user opened by a tap, pinned once when the viewer opens (kept across a turn of the phone): the route's saved id follows the page
     // swiped to, so it is never read for this. After the process ended there is none, and the saved pin itself is cleared (CloudVeil.opened).
-    val pin = rememberSaveable { mutableStateOf(if (restored) null else ids.getOrNull(startIndex)) }
+    val pin = rememberSaveable { mutableStateOf(if (restored) null else opened.getOrNull(startIndex)) }
     if (restored && pin.value != null) pin.value = null
     val openedId = CloudVeil.opened(restored, pin.value)
     val veil = rememberCloudVeil(blurInViewer, openedId)
@@ -402,6 +411,7 @@ fun CloudViewerScreen(
         }
     }
 
+    val bin = remember(state, currentId) { CloudViewerDelete.bin(state, currentId) }
     val toolbarKey = remember { Any() }
     BarToolbar(toolbarKey, visible = chrome && currentId != null && drag == 0f) {
         val id = currentId ?: return@BarToolbar
@@ -416,6 +426,8 @@ fun CloudViewerScreen(
             ) + listOfNotNull(
                 // Only an item in the bucket has a link, and a covered page shares nothing until it is shown (as Restore).
                 sharing?.let { ToolbarAction(ShareWords.TITLE, Icons.Outlined.Link, { sharingId = id }, enabled = !currentLost && !currentCovered) },
+                // Opens the confirm sheet only. As the library's bin, so a covered or lost item has it too: the sheet names nothing.
+                deletes?.let { ToolbarAction(CloudLibraryPage.deleteLabel(bin.off), Icons.Outlined.Delete, { deleting = bin }, enabled = bin.item != null, destructive = true) },
             ),
             onBlack = true,
         )
@@ -429,6 +441,26 @@ fun CloudViewerScreen(
                 asking = listOf(it)
             })
         }
+    }
+    val asked = deleting
+    val doomed = asked?.item
+    if (deletes != null && doomed != null) {
+        DeleteSheet(
+            deletes, listOf(doomed), librarySize = asked.librarySize,
+            onDismiss = { deleting = null },
+            onAsked = {
+                deleting = null
+                val next = CloudViewerDelete.pageAfter(ids, doomed.id)
+                if (next == null) {
+                    onBack()
+                } else {
+                    zoom.reset()
+                    gone = ArrayList(gone + doomed.id)
+                    pager.requestScrollToPage(next)
+                }
+            },
+            askCount = false,
+        )
     }
     asking?.let { chosen -> RestoreSheet(restore, chosen, onDismiss = { asking = null }, onStopBackup = nav.stopBackup, onStarted = { asking = null }) }
     sharingId?.let { id -> if (sharing != null) ShareSheet(sharing, listOf(id), onDismiss = { sharingId = null }, onOpenBackup = nav.openBackup) }
