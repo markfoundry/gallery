@@ -5,7 +5,7 @@ import com.markfoundry.gallery.data.TagsSql
 import com.markfoundry.gallery.ml.ModelCatalog
 import com.markfoundry.gallery.ml.ModelConsent
 import com.markfoundry.sealedbucket.backup.cloud.share.ShareList
-import com.markfoundry.sealedbucket.backup.cloud.share.ShareSiteStore
+import com.markfoundry.sealedbucket.backup.cloud.share.ShareSite
 
 /**
  * Turns the permissions Android says this app requested (the merged manifest, read at run time from
@@ -360,7 +360,7 @@ object PrivacyReport {
      */
     fun companions(path: String): List<String> = when {
         // The list of links and the share site are sealed whole and put in place through a temporary file; neither is ever moved aside.
-        path == ShareList.FILE || path == ShareSiteStore.FILE -> listOf(".tmp")
+        path == ShareList.FILE || path == ShareSite.FILE -> listOf(".tmp")
         // A going restore adds its steps to a log beside the queue instead of writing the queue again (docs/CLOUD_BACKUP.md 13.19).
         path == "cloud-restore.json" -> listOf(".tmp", ".bak", ".log")
         path.endsWith(".json") -> listOf(".tmp", ".bak")

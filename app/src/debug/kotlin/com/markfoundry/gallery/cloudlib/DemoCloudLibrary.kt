@@ -139,8 +139,9 @@ class DemoCloudLibrary(context: Context, private val scenario: String, open: Str
 
     override val originals: OriginalOpener = DemoOriginals(context.applicationContext, rows, open)
 
-    override suspend fun clearSaved() {
+    override suspend fun clearSaved(): Boolean {
         delay(300)
+        return true
     }
 }
 

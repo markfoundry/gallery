@@ -46,6 +46,7 @@ class RestoreTextTest {
         assertEquals("Needs 3.4 GB, 1.2 GB free. Choose fewer, or free up space first.", words[RestoreRefusal.NO_ROOM])
         assertEquals("A backup is going. Stop it, or wait until it ends.", words[RestoreRefusal.BACKUP_RUNNING])
         assertEquals("A restore is going already. Its card shows how far it is.", words[RestoreRefusal.RESTORE_RUNNING])
+        assertEquals("Restore cannot be used right now. Restart the app and try again.", words[RestoreRefusal.UNAVAILABLE])
         assertEquals(RestoreRefusal.entries.size, words.values.toSet().size)
     }
 
@@ -81,6 +82,8 @@ class RestoreTextTest {
         val refused = RestoreState(RestoreStatus.REFUSED, total = 120, restored = 34, refused = CloudWhy.NOT_ALLOWED)
         assertEquals("Stopped. " + CloudLibraryText.refusedTitle(CloudWhy.NOT_ALLOWED) + ". 86 left.", RestoreText.refused(CloudWhy.NOT_ALLOWED, refused, uk))
         assertEquals("Stopped. The cloud cannot be used now. 86 left.", RestoreText.refused(null, refused, uk))
+        // A saved queue that could not be read has no count: how many are left is not said, and never "0 left".
+        assertEquals("Stopped. The cloud cannot be used now.", RestoreText.refused(null, RestoreState(RestoreStatus.REFUSED), uk))
         assertEquals("Stopped. This cloud's answers cannot be used to restore files. 86 left.", RestoreText.badAnswers(refused, uk))
     }
 

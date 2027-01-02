@@ -48,6 +48,8 @@ class SavedCopiesScreenTest {
         val saved = SavedCounts(3, 1_200_000)
         assertEquals(SavedCopiesText.summary(saved, uk), SavedCopiesText.line(SavedCopiesNow(saved, CachePolicy.DEFAULT_CAP), uk))
         assertEquals(SavedCopiesText.NONE, SavedCopiesText.line(SavedCopiesNow(SavedCounts(0, 0), CachePolicy.DEFAULT_CAP), uk))
+        // The library that counts them did not load: not known, never "nothing".
+        assertEquals("Saved copies cannot be read right now. Restart the app and try again.", SavedCopiesText.line(SavedCopiesNow(null, CachePolicy.DEFAULT_CAP), uk))
         assertTrue("the sheet's live line", source("ui/cloudlib/SavedCopies.kt").contains("SavedCopiesText.line(now, locale),\n                style = MaterialTheme.typography.bodyLarge,\n                modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },"))
         assertTrue("the Back up page's row", source("ui/backup/BackupEntry.kt").contains("summary = SavedCopiesText.line(saved),"))
     }
@@ -84,9 +86,9 @@ class SavedCopiesScreenTest {
         assertTrue("Clear is the caller's question, and off with its reason", sheet.contains("onClick = onClear,\n                enabled = clearOff == null,") && sheet.contains("if (clearOff != null) Text(clearOff,"))
         assertTrue("a full touch target", sheet.contains("Modifier.fillMaxWidth().heightIn(min = Spacing.touchTarget)"))
         // With no visit, Clear clears what the library's does: the package's Repository.clearSaved (RepositoryLibraryTest runs it) over the phone's repository.
-        assertEquals(1, Regex(Regex.escape("fun clearAll(context: Context) = CloudSession.phoneRepository(context).clearSaved()")).findAll(sheet).count())
-        val repository = source("backup/cloud/Repository.kt")
-        val clearSaved = repository.substring(repository.indexOf("    fun clearSaved() {")).substringBefore("\n    }")
+        assertEquals(1, Regex(Regex.escape("fun clearAll(context: Context): Boolean = CloudSession.phoneRepository(context).clearSaved()")).findAll(sheet).count())
+        val repository = com.markfoundry.gallery.SourceScan.code(com.markfoundry.gallery.SourceScan.oracle("backup/cloud/KotlinRepository.kt"))
+        val clearSaved = repository.substring(repository.indexOf("fun clearSaved(): Boolean {")).substringBefore("\n    }")
         assertTrue("the visit's Clear, then the kept originals: $clearSaved", clearSaved.indexOf("caches.forgetSaved()") in 0 until clearSaved.indexOf("caches.clearSaved()"))
     }
 
@@ -104,6 +106,6 @@ class SavedCopiesScreenTest {
         val clear = page.substring(page.indexOf("if (savedClearing) {")).substringBefore("dismissButton")
         assertTrue("asked in the library's words: $clear", clear.contains("Text(CloudLibraryText.CLEAR_TITLE)") && clear.contains("Text(CloudLibraryText.CLEAR_BODY)"))
         assertTrue("not under a restore that began meanwhile, and off the main thread: $clear",
-            clear.contains("if (CloudLibraryText.clearSavedOff(RestoreScheduler.state.value.status) == null) {") && clear.contains("withContext(Dispatchers.IO) { SavedCopies.clearAll(context) }\n                            savedVersion++"))
+            clear.contains("if (CloudLibraryText.clearSavedOff(RestoreScheduler.state.value.status) == null) {") && clear.contains("val cleared = withContext(Dispatchers.IO) { SavedCopies.clearAll(context) }\n                            savedVersion++\n                            if (!cleared) snackbar.showSnackbar(SavedCopiesText.NOT_CLEARED)"))
     }
 }

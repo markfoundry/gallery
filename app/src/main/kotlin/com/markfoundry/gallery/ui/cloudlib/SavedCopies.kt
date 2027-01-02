@@ -51,6 +51,12 @@ object SavedCopiesText {
     const val READING = "Reading saved copies"
     const val LIMIT = "Keep at most"
 
+    /** The library that keeps them cannot be loaded, so how many there are is not known: never [NONE]. */
+    const val UNUSABLE = "Saved copies cannot be read right now. Restart the app and try again."
+
+    /** Clear's answer when nothing went. */
+    const val NOT_CLEARED = "Nothing was cleared. Restart the app and try again."
+
     /**
      * How long they are kept ([CachePolicy]): 24 hours after the last open, 7 days for what was taken in the last week (photos and videos alike). Nothing
      * runs in the background, so one past its time goes when the app next starts or comes to the front ([ForegroundSweep]), or at a visit or an open.
@@ -66,7 +72,11 @@ object SavedCopiesText {
         if (saved.items <= 0) NONE else "${saved.items} ${if (saved.items == 1) "item" else "items"}, ${SizeFormat.bytes(saved.bytes, locale)} saved on this phone"
 
     /** The line under "Saved copies": [summary] once the counts are read ([now]), [READING] until then, never empty (TalkBack reads it as it changes). */
-    fun line(now: SavedCopiesNow?, locale: Locale = Locale.getDefault()): String = now?.let { summary(it.saved, locale) } ?: READING
+    fun line(now: SavedCopiesNow?, locale: Locale = Locale.getDefault()): String = when {
+        now == null -> READING
+        now.saved == null -> UNUSABLE
+        else -> summary(now.saved, locale)
+    }
 
     /**
      * A cap of [CachePolicy.CAP_CHOICES] as the owner chooses it, in the decimal units of every size the app shows: "2 GB" for a whole number of
@@ -78,8 +88,8 @@ object SavedCopiesText {
     fun capLabels(locale: Locale = Locale.getDefault()): List<String> = CachePolicy.CAP_CHOICES.map { capLabel(it, locale) }
 }
 
-/** What "Saved copies" shows: the counts and the cap, read off the main thread. */
-data class SavedCopiesNow(val saved: SavedCounts, val capBytes: Long)
+/** What "Saved copies" shows: the counts (null: not known) and the cap, read off the main thread. */
+data class SavedCopiesNow(val saved: SavedCounts?, val capBytes: Long)
 
 object SavedCopies {
     /** The counts of the destination set up now (another key's copies are not counted and go) and the cap. Blocking. */
@@ -90,9 +100,9 @@ object SavedCopies {
 
     /**
      * "Clear saved copies" with no visit of the library (the Back up page): the saved list, the saved thumbnails and the copies of what was opened go,
-     * as the library's own Clear does. Blocking: off the main thread.
+     * as the library's own Clear does. False: nothing went ([SavedCopiesText.NOT_CLEARED]). Blocking: off the main thread.
      */
-    fun clearAll(context: Context) = CloudSession.phoneRepository(context).clearSaved()
+    fun clearAll(context: Context): Boolean = CloudSession.phoneRepository(context).clearSaved()
 }
 
 /** The counts and the cap, read off the main thread again whenever [version] changes; null until read. */

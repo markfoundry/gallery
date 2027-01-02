@@ -5,7 +5,6 @@ package com.markfoundry.gallery.backup.cloud
 import com.markfoundry.gallery.domain.CloudConfig
 import com.markfoundry.gallery.domain.CloudProvider
 import com.markfoundry.gallery.vault.FakeDeviceKey
-import com.markfoundry.sealedbucket.backup.cloud.BucketSetup
 import com.markfoundry.sealedbucket.backup.cloud.CloudRepo
 import com.markfoundry.sealedbucket.backup.cloud.CloudRig
 import com.markfoundry.sealedbucket.backup.cloud.CloudSecrets
@@ -54,7 +53,7 @@ open class CloudSetupCancelTest {
     private val flow by lazy {
         CloudSetupFlow(
             setupFor = { consent ->
-                BucketSetup(
+                CoreKit.setupOf(
                     if (!kotlin) Host(secretsFile.parentFile, tmp.root, device, { _, _ -> null }, consent, transports = rig::newTransport) else Host(secretsFile.parentFile, tmp.root, device, { to, access -> BucketGateway(LoopbackNet.bucketPolicy("127.0.0.1", rig.server.bucket, rig.server.port), LoopbackNet.transport(), consent, access, to.region) }, consent),
                 )
             },

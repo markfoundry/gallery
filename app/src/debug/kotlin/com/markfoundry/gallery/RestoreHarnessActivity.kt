@@ -39,6 +39,7 @@ import com.markfoundry.sealedbucket.backup.cloud.library.ChunkedObject
 import com.markfoundry.sealedbucket.backup.cloud.library.CloudChunks
 import com.markfoundry.sealedbucket.backup.cloud.library.CloudReader
 import com.markfoundry.sealedbucket.backup.cloud.library.OpenWhy
+import com.markfoundry.sealedbucket.backup.cloud.parseHeader
 import com.markfoundry.sealedbucket.backup.cloud.restore.BucketReader
 import com.markfoundry.sealedbucket.backup.cloud.restore.LedgerOf
 import com.markfoundry.sealedbucket.backup.cloud.restore.RestoreEngine

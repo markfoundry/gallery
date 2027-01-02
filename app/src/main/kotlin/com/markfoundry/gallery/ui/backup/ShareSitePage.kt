@@ -108,7 +108,7 @@ internal fun ShareSitePage(onClose: () -> Unit) {
                 verticalArrangement = Arrangement.spacedBy(Spacing.sm),
             ) {
                 Text(ShareLinksText.SITE_INTRO, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                if (!state.destination) Text(ShareLinksText.NO_KEYS, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error)
+                if (!state.destination) Text(if (state.unusable) ShareLinksText.UNUSABLE else ShareLinksText.NO_KEYS, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error)
                 OutlinedTextField(
                     value = address,
                     onValueChange = { address = it },

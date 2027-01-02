@@ -31,7 +31,6 @@ import com.markfoundry.gallery.ui.privacy.PrivateBlur
 import com.markfoundry.gallery.vault.Rng
 import com.markfoundry.gallery.vault.android.KeystoreDeviceKey
 import com.markfoundry.sealedbucket.backup.BackupTargetIds
-import com.markfoundry.sealedbucket.backup.cloud.BucketDoors
 import com.markfoundry.sealedbucket.backup.cloud.CloudCode
 import com.markfoundry.sealedbucket.backup.cloud.CloudEntry
 import com.markfoundry.sealedbucket.backup.cloud.CloudFormat
@@ -41,9 +40,6 @@ import com.markfoundry.sealedbucket.backup.cloud.LibraryHost
 import com.markfoundry.sealedbucket.backup.cloud.library.Link
 import com.markfoundry.sealedbucket.backup.cloud.restore.RestoreJob
 import com.markfoundry.sealedbucket.domain.BackupRecord
-import com.markfoundry.sealedbucket.net.BucketConsent
-import com.markfoundry.sealedbucket.net.BucketGateway
-import com.markfoundry.sealedbucket.net.BucketPolicy
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.RandomAccessFile
@@ -95,24 +91,12 @@ object IntegHarness {
 
     /**
      * The phone's repository (the same saved choices, secrets, folders, reasons, consent and tries) with one difference: while the mark is there its
-     * doors and the engine's network are [MemBucket], checked when each client opens its own (off the main thread); without the mark they are the app's.
+     * network is [MemBucket], checked when each client opens its own (off the main thread); without the mark it is the app's.
      */
     private fun repository(app: Context) = CloudSession.repository(
         { CloudStores.config(app).flow.value }, app.noBackupFilesDir, app.cacheDir, KeystoreDeviceKey(CloudStores.KEY_ALIAS),
-        doors = { consent -> doors(app, consent) },
         transports = { if (on(app)) MemBucket(bucketDir(app), BUCKET, slowFile(app), downFile(app)) else CloudSession.transports() },
     )
-
-    private fun doors(app: Context, consent: BucketConsent): BucketDoors {
-        val phone = CloudSession.doors(consent)
-        return BucketDoors { to, access ->
-            if (!on(app)) {
-                phone.open(to, access)
-            } else {
-                BucketPolicy.forDestination(to.host, to.bucket)?.let { BucketGateway(it, MemBucket(bucketDir(app), to.bucket, slowFile(app), downFile(app)), consent, access, to.region) }
-            }
-        }
-    }
 
     /** `RestoreWiring.job` over [repository]. */
     private fun restore(app: Context, link: () -> Link): RestoreJob =
@@ -246,7 +230,7 @@ object IntegHarness {
         val queue = RestoreScheduler.queueFile(app)
         RestoreScheduler.refresh(app)
         Log.i(TAG, "report: mark ${on(app)}, cloud ${BackupStores.config(app).flow.value.isCloud}, key ${secretsFileOf(app).exists()}, served ${MemBucket.served.get()}")
-        Log.i(TAG, "report: saved list ${size(File(app.noBackupFilesDir, CloudStores.LIBRARY_DIR))} B, thumbs ${size(File(app.cacheDir, "cloud-thumbs"))} B, media ${size(File(app.cacheDir, "cloud-media"))} B (${CloudCaches.savedCopies(app).items} items), open ${size(File(app.cacheDir, "cloud-open"))} B, queue ${if (queue.isFile) queue.length() else -1} B")
+        Log.i(TAG, "report: saved list ${size(File(app.noBackupFilesDir, CloudStores.LIBRARY_DIR))} B, thumbs ${size(File(app.cacheDir, "cloud-thumbs"))} B, media ${size(File(app.cacheDir, "cloud-media"))} B (${CloudCaches.savedCopies(app)?.items} items), open ${size(File(app.cacheDir, "cloud-open"))} B, queue ${if (queue.isFile) queue.length() else -1} B")
         Log.i(TAG, "report: restore ${RestoreScheduler.state.value.status}, ${RestoreScheduler.state.value.restored} of ${RestoreScheduler.state.value.total}")
         for ((folder, rows) in rows(app).groupBy { it.first }) Log.i(TAG, "report: $folder ${rows.count { !it.second }} shown, ${rows.count { it.second }} hidden")
     }

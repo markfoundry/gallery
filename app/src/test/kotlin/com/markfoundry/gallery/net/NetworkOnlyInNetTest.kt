@@ -197,12 +197,12 @@ class NetworkOnlyInNetTest {
 
     @Test
     fun theTestOnlyHooksAreNotUsedByTheApp() {
-        // HostPolicy.forTests, BucketPolicy.forLocalTests, SharePolicy.forLocalService and JdkTransport(allowCleartext) exist for the unit tests and the debug
+        // HostPolicy.forTests and JdkTransport(allowCleartext) exist for the unit tests and the debug
         // harness. They are found by their marker, not by name, so a rename cannot hide them; the app builds HostPolicy.production() and JdkTransport().
         val found = hooks()
         assertEquals(
-            "the four hooks are marked, the model downloads' in the app and the transport's in :transport-jdk: $found",
-            setOf("src/main/kotlin/com/markfoundry/gallery/net/HostPolicy.kt", "$jdkNet/BucketPolicy.kt", "$jdkNet/JdkTransport.kt", "$jdkNet/SharePolicy.kt"),
+            "both hooks are marked, the model downloads' in the app and the transport's in :transport-jdk: $found",
+            setOf("src/main/kotlin/com/markfoundry/gallery/net/HostPolicy.kt", "$jdkNet/JdkTransport.kt"),
             found.map { it.path }.toSet(),
         )
         // Cleartext stays out of the package's public API: its hooks are internal, and tests and the harness reach them through LoopbackNet.
@@ -260,42 +260,28 @@ class NetworkOnlyInNetTest {
     }
 
     @Test
-    fun theAppBuildsOneBucketGatewayWithTheDestinationRules() {
-        // The cloud backup's own gateway (docs/CLOUD_BACKUP.md section 10) is made in one place: the policy of the saved host and bucket
-        // (https, port 443, exactly that host), the real transport, and the user's consent read again for every request.
-        val made = appSources().filterNot { it.first.startsWith(net) }
-            .flatMap { (rel, f) -> code(f.readText()).filter { (_, l) -> "BucketGateway(" in l && "class BucketGateway" !in l }.map { (_, l) -> rel to l } }
-        assertEquals(listOf("backup/cloud/CloudStores.kt"), made.map { it.first })
-        assertTrue(made.single().second, "JdkTransport()" in made.single().second)
-        val file = code(appSources().first { it.first == made.single().first }.second.readText()).joinToString("\n") { it.second }
-        assertTrue("the policy must be BucketPolicy.forDestination", "BucketPolicy.forDestination(" in file)
-        assertFalse("a bucket request may never take the model gateway's policy or a test hook", "HostPolicy" in file || "forLocalTests" in file)
-        // A ModelGateway is not given the cloud's gateway, and the cloud gets no model policy.
-        val cloud = appSources().filter { it.first.startsWith("backup/cloud/") }.joinToString("\n") { code(it.second.readText()).joinToString("\n") { l -> l.second } }
+    fun theAppGivesTheCloudOneNetworkThePlainTransportAndBuildsNoGatewayToIt() {
+        // The cloud's requests are the engine's (docs/CLOUD_BACKUP.md section 10, sealed-bucket/spec/WEB_SHARING.md section 7): it signs each one, holds it to
+        // the saved destination's or site's own host over https and asks the consent before it. The app gives it a socket opener and nothing else, in
+        // one place. The Kotlin gateways with the same rules are the tests' oracle, in the package's fixtures.
+        val app = appSources().filterNot { it.first.startsWith(net) }.map { (rel, f) -> rel to code(f.readText()).map { it.second } }
+        val gateways = app.filter { (_, lines) -> lines.any { Regex("""\b(Bucket|Share)(Gateway|Policy|Doors?)\b""").containsMatchIn(it) } }.map { it.first }
+        assertEquals("the app builds no gateway to the cloud", emptyList<String>(), gateways)
+        val made = app.flatMap { (rel, lines) -> lines.filter { "JdkTransport(" in it }.map { rel to it.trim() } }
+        assertEquals(setOf("backup/cloud/CloudStores.kt", "ml/ModelRuntime.kt"), made.map { it.first }.toSet())
+        assertEquals(
+            listOf("internal fun transports(): BucketTransport = harnessTransports?.invoke() ?: JdkTransport()"),
+            made.filter { it.first == "backup/cloud/CloudStores.kt" }.map { it.second },
+        )
+        // A ModelGateway is not given the cloud's network, and the cloud gets no model policy.
+        val cloud = app.filter { it.first.startsWith("backup/cloud/") }.flatMap { it.second }.joinToString("\n")
         assertFalse("ModelGateway" in cloud || "HostPolicy" in cloud)
-    }
-
-    @Test
-    fun theAppBuildsOneShareGatewayWithTheSiteRules() {
-        // The share service's gateway (sealed-bucket/spec/WEB_SHARING.md section 7) is made in one place: the policy of the saved site's host (https, port 443, exactly
-        // that host, owner paths only), the real transport, and the consent and the token read again for every request.
-        val made = appSources().filterNot { it.first.startsWith(net) }
-            .flatMap { (rel, f) -> code(f.readText()).filter { (_, l) -> "ShareGateway(" in l && "class ShareGateway" !in l }.map { (_, l) -> rel to l } }
-        assertEquals(listOf("backup/cloud/ShareStores.kt"), made.map { it.first })
-        assertTrue(made.single().second, "JdkTransport()" in made.single().second)
-        val file = code(appSources().first { it.first == made.single().first }.second.readText()).joinToString("\n") { it.second }
-        assertTrue("the policy must be SharePolicy.forSite, on the line that builds it", "SharePolicy.forSite(" in made.single().second)
-        assertTrue("and the app's own User-Agent", "USER_AGENT)" in made.single().second)
-        // The consent and the token the package hands the door are the ones the gateway is given: a door with its own would pass every behaviour
-        // case that stays off the network.
-        assertEquals(1, Regex(Regex.escape("ShareGateway(it, JdkTransport(), consent, token, USER_AGENT)")).findAll(file).count())
-        assertFalse("a share request may never take another gateway's policy or a test hook", "HostPolicy" in file || "BucketPolicy" in file || "forLocal" in file)
     }
 
     @Test
     fun theGatewayHasNoAndroidInIt() {
         val files = nets().flatMap { SourceScan.sources(it) }
-        assertTrue("the package's net/ is read too", files.any { it.first == "SigV4.kt" })
+        assertTrue("the package's net/ is read too", files.any { it.first == "ShareAddress.kt" })
         val bad = files.filter { (_, f) -> f.readLines().any { it.trim().startsWith("import android.") || it.trim().startsWith("import androidx.") } }.map { it.first }
         assertTrue("net/ is plain Kotlin so its rules are unit tested: $bad", bad.isEmpty())
     }

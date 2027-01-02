@@ -60,6 +60,8 @@ open class ShareLinksModelTest {
 
     private inner class Parts(var facts: SiteFacts? = site, var keysThere: Boolean = true) : LinksParts {
         var failEdit: Exception? = null
+        var usable = true
+        override fun usable(): Boolean = usable
         override fun load(): LinksNow? = if (!keysThere) null else list().let { LinksNow(it.all(), it.unreadable(), facts) }
         override fun <T> edit(block: (ShareList) -> T): T? {
             failEdit?.let { throw it }
@@ -83,6 +85,13 @@ open class ShareLinksModelTest {
         val new = record(ShareTier.SERVICE, now - 1_000)
         assertEquals(listOf(new.id, old.id), ready(model()).records.map { it.id })
         assertEquals(LinksState.NoKeys, model(Parts(keysThere = false)).state.value)
+    }
+
+    @Test
+    fun aListThatCannotBeReadInThisProcessIsNeverALostKeyOrAnEmptyList() {
+        // The library did not load: what the list holds is not known, and the key is not lost.
+        assertEquals(LinksState.Unusable, model(Parts(keysThere = false).also { it.usable = false }).state.value)
+        assertEquals("Share links cannot be used right now. Restart the app and try again.", ShareLinksText.UNUSABLE)
     }
 
     @Test

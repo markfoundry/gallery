@@ -141,7 +141,7 @@ class ShareLinksTextTest {
     @Test
     fun theWordsKeepTheProductRules() {
         val words = listOf(
-            ShareLinksText.ROW_SUMMARY, ShareLinksText.EMPTY, ShareLinksText.UNREADABLE, ShareLinksText.NO_KEYS, ShareLinksText.SITE_NONE, ShareLinksText.SITE_INTRO,
+            ShareLinksText.ROW_SUMMARY, ShareLinksText.EMPTY, ShareLinksText.UNREADABLE, ShareLinksText.UNUSABLE, ShareLinksText.NO_KEYS, ShareLinksText.SITE_NONE, ShareLinksText.SITE_INTRO,
             ShareLinksText.ADDRESS_BAD, ShareLinksText.TOKEN_HINT, ShareLinksText.TOKEN_BAD, ShareLinksText.TOKEN_KEPT, ShareLinksText.TOKEN_REMOVED,
             ShareLinksText.CANCEL_ONE_BODY, ShareLinksText.consentBody("h.example"), ShareLinksText.cancelAllQuestion(3), ShareLinksText.stopUsingLine(2),
             ShareLinksText.stopUsingLine(null), ShareLinksText.siteSummary(ready), ShareLinksText.siteSummary(ready.copy(serviceReady = false)), ShareLinksText.siteSummary(null),

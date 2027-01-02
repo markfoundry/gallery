@@ -5,7 +5,7 @@ import com.markfoundry.gallery.SourceScan
 import com.markfoundry.sealedbucket.backup.cloud.library.OpenWhy
 import com.markfoundry.sealedbucket.backup.cloud.share.ShareExpiry
 import com.markfoundry.sealedbucket.backup.cloud.share.ShareFailed
-import com.markfoundry.sealedbucket.backup.cloud.share.ShareManifest
+import com.markfoundry.sealedbucket.backup.cloud.share.ShareLimits
 import com.markfoundry.sealedbucket.backup.cloud.share.ShareTier
 import java.io.File
 import java.time.Instant
@@ -69,8 +69,8 @@ class ShareWordsTest {
     @Test
     fun theSheetsInputsShowTheBoundsTheCreatorChecks() {
         // The title holds at most the manifest's longest, counted as the creator counts it, and never ends in half a character.
-        assertEquals(200, ShareManifest.MAX_TITLE)
-        assertEquals(ShareManifest.MAX_TITLE, ShareSheetModel.fitTitle("a".repeat(300)).length)
+        assertEquals(200, ShareLimits.MAX_TITLE)
+        assertEquals(ShareLimits.MAX_TITLE, ShareSheetModel.fitTitle("a".repeat(300)).length)
         val smile = "\uD83D\uDE00"
         assertEquals("a".repeat(199), ShareSheetModel.fitTitle("a".repeat(199) + smile))
         assertEquals("a".repeat(198) + smile, ShareSheetModel.fitTitle("a".repeat(198) + smile + "b"))

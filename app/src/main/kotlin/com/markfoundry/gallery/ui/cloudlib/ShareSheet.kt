@@ -135,7 +135,7 @@ fun ShareSheet(parts: ShareSheetParts, ids: List<String>, onDismiss: () -> Unit,
                 }
                 SheetStep.NoSession -> Said(ShareWords.NO_SESSION, close)
                 SheetStep.NoneInBucket -> Said(ShareWords.NONE_IN_BUCKET, close)
-                is SheetStep.TooMany -> Said(ShareWords.tooMany(s.count, com.markfoundry.sealedbucket.backup.cloud.share.ShareManifest.MAX_ITEMS), close)
+                is SheetStep.TooMany -> Said(ShareWords.tooMany(s.count, com.markfoundry.sealedbucket.backup.cloud.share.ShareLimits.MAX_ITEMS), close)
                 is SheetStep.AskPrivate -> {
                     Text(ShareWords.privateAsk(s.privateCount, s.total), style = MaterialTheme.typography.bodyLarge, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
                     Buttons(ShareWords.CANCEL to close, ShareWords.privateConfirm(s.privateCount) to model::confirmPrivate)

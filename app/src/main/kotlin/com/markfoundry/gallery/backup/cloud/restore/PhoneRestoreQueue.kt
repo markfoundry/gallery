@@ -10,7 +10,7 @@ import com.markfoundry.sealedbucket.backup.cloud.library.RestoreNetwork
 import com.markfoundry.sealedbucket.backup.cloud.library.RestoreQueue
 import com.markfoundry.sealedbucket.backup.cloud.library.RestoreState
 import com.markfoundry.sealedbucket.backup.cloud.restore.PhoneSide
-import com.markfoundry.sealedbucket.backup.cloud.restore.RestoreFacts
+import com.markfoundry.sealedbucket.backup.cloud.restore.chosenFor
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.withContext
@@ -43,7 +43,7 @@ class PhoneRestoreQueue(
     }
 
     override suspend fun check(ids: List<String>): RestoreCheck {
-        val chosen = RestoreFacts.chosen(ids, rows(), details)
+        val chosen = chosenFor(ids, rows(), details)
         // The job reads the saved folders as it is made: off the main thread, as its check is.
         val job = withContext(Dispatchers.IO) { RestoreWiring.job(app) }
         return job.check(

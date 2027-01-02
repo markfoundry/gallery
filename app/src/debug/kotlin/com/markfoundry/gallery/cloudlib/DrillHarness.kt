@@ -20,11 +20,7 @@ import com.markfoundry.gallery.log.Log
 import com.markfoundry.gallery.ui.cloudlib.phoneLibraryVisit
 import com.markfoundry.gallery.ui.privacy.PrivateBlur
 import com.markfoundry.sealedbucket.backup.BackupTargetIds
-import com.markfoundry.sealedbucket.backup.cloud.BucketDoors
 import com.markfoundry.sealedbucket.backup.cloud.library.LibraryState
-import com.markfoundry.sealedbucket.net.BucketConsent
-import com.markfoundry.sealedbucket.net.BucketDoor
-import com.markfoundry.sealedbucket.net.BucketGateway
 import com.markfoundry.sealedbucket.net.BucketRequest
 import com.markfoundry.sealedbucket.net.BucketTransport
 import com.markfoundry.sealedbucket.net.HttpResponse
@@ -40,8 +36,8 @@ import kotlinx.coroutines.cancel
  * The rebuild drill (docs/REBUILD_DRILL.md): the app's **own** setup flow, backup worker, ledger, journal and cloud library against a bucket that
  * is not on the phone, so it is still there after `pm clear`. The bucket is the package's fake S3 server run on the computer
  * (`tools/drill/DrillBucket.java`), reached from an emulator at 10.0.2.2 over plain http, which the debug network config allows for that one
- * address. While its port file is there, [CloudSession.harnessDoors] sends every request for [HOST] to it; nothing else is reachable through
- * those doors, and without the file the app's own doors answer. Debug builds only, started over adb (the activity needs DUMP).
+ * address. While its port file is there, [CloudSession.harnessTransports] sends every request for [HOST] to it; nothing else is reachable
+ * over it, and without the file the app's own network answers. Debug builds only, started over adb (the activity needs DUMP).
  */
 object DrillHarness {
     private const val TAG = "DrillHarness"
@@ -57,29 +53,15 @@ object DrillHarness {
     /** The new repository's recovery code, kept as text for the drill only (a throwaway bucket of the computer's): `run-as` reads it before `pm clear`. */
     private fun codeFile(c: Context) = File(dir(c), "code")
 
-    /** At every start of the process: the drill's doors while its port file is there (a worker that Android runs again after a kill needs them too). */
+    /** At every start of the process: the drill's network while its port file is there (a worker that Android runs again after a kill needs it too). */
     fun install(c: Context) {
         val port = portFile(c).takeIf { it.isFile }?.readText()?.trim()?.toIntOrNull()
-        CloudSession.harnessDoors = port?.let { p -> { consent -> doors(consent, p) } }
         CloudSession.harnessTransports = port?.let { p -> { DrillTransport(p) } }
-    }
-
-    private fun doors(consent: BucketConsent, port: Int) = BucketDoors { to, access ->
-        if (to.host != HOST) {
-            null
-        } else {
-            // The consent was given for the destination's own name, not for the emulator's address of the computer; and the door answers to that
-            // name too (a setup refuses a door of another host than the one it asked for).
-            val gateway = BucketGateway(LoopbackNet.bucketPolicy(EMULATOR_HOST, to.bucket, port), LoopbackNet.transport(), { _, bucket -> consent.allows(to.host, bucket) }, access, to.region)
-            object : BucketDoor by gateway {
-                override val host: String get() = to.host
-            }
-        }
     }
 
     /**
      * The engine's network in the drill: its `https://`[HOST]`/...` sent as plain http to the computer, with [HOST] as the `Host` it signed for (Android
-     * sends the header it is given, where the JDK drops it). Any other host is refused, as [doors] gives none.
+     * sends the header it is given, where the JDK drops it). Any other host is refused.
      */
     private class DrillTransport(private val port: Int) : BucketTransport {
         private val net = LoopbackNet.transport()
@@ -93,7 +75,7 @@ object DrillHarness {
         override fun cancelAll() = net.cancelAll()
     }
 
-    /** The fake bucket listens on [port] of the computer (0: the drill is over, the app's own doors again). */
+    /** The fake bucket listens on [port] of the computer (0: the drill is over, the app's own network again). */
     fun arm(c: Context, port: Int) {
         if (port > 0) {
             dir(c).mkdirs()
@@ -102,7 +84,7 @@ object DrillHarness {
             portFile(c).delete()
         }
         install(c)
-        Log.i(TAG, "arm: port $port, doors ${if (CloudSession.harnessDoors != null) "the drill's" else "the app's"}")
+        Log.i(TAG, "arm: port $port, network ${if (CloudSession.harnessTransports != null) "the drill's" else "the app's"}")
     }
 
     /**
@@ -231,7 +213,7 @@ object DrillHarness {
         val config = BackupStores.config(app).flow.value
         val cloud = CloudStores.config(app).flow.value
         val target = config.cloudTarget
-        Log.i(TAG, "report: armed ${CloudSession.harnessDoors != null}, cloud ${config.isCloud}, the drill's ${target == BackupTargetIds.cloud(HOST, cloud.bucket, cloud.prefix)}, key file ${secretsFileOf(app).exists()}")
+        Log.i(TAG, "report: armed ${CloudSession.harnessTransports != null}, cloud ${config.isCloud}, the drill's ${target == BackupTargetIds.cloud(HOST, cloud.bucket, cloud.prefix)}, key file ${secretsFileOf(app).exists()}")
         if (target != null) {
             val ledger = BackupStores.ledger(app)
             Log.i(TAG, "report: ledger ${ledger.records(target).size} rows, ${ledger.skipped(target).size} skipped, last run ${ledger.lastRun(target) != null}")

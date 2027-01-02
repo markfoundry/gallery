@@ -27,7 +27,7 @@ class PrivacyClaimsTest {
     /** The Kotlin of the app's main source set and of the cloud package's, which makes the same promises. */
     private fun kotlinSources(): List<File> = SourceScan.sourceSets("main").flatMap { set ->
         File(set, "kotlin").walkTopDown().filter { it.isFile && it.extension == "kt" }.toList()
-    }.also { all -> assertTrue("the cloud package's sources are read too", all.any { it.name == "SigV4.kt" }) }
+    }.also { all -> assertTrue("the cloud package's sources are read too", all.any { it.name == "ShareAddress.kt" }) }
 
     private val sentence = "${AppInfo.NAME} can connect to the internet to download model files you choose and, only if you set it up and allow it, to back up to cloud storage of your own, encrypted on this phone first. It never sends an identifier, and nothing else leaves the phone."
 

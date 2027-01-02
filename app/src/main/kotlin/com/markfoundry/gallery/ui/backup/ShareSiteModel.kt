@@ -11,7 +11,6 @@ import com.markfoundry.sealedbucket.backup.cloud.share.ServiceRegistrar
 import com.markfoundry.sealedbucket.backup.cloud.share.ServiceWhy
 import com.markfoundry.sealedbucket.backup.cloud.share.ShareSite
 import com.markfoundry.sealedbucket.net.ShareAddress
-import com.markfoundry.sealedbucket.net.ShareDoor
 import java.io.IOException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -23,6 +22,9 @@ import kotlinx.coroutines.withContext
 
 /** What the share site page asks of the phone. Every call blocks: off the main thread. */
 interface SiteParts {
+    /** Whether the sealed site can be read at all in this process; false is never "no site". */
+    fun usable(): Boolean = true
+
     /** The destination set up now; null without one. */
     fun targetId(): String?
 
@@ -48,6 +50,8 @@ fun phoneSiteParts(context: Context): SiteParts {
  * between two calls of one operation reads as none, as the store reads another destination's.
  */
 internal fun siteParts(links: () -> ShareLinks, current: () -> String?): SiteParts = object : SiteParts {
+    override fun usable(): Boolean = links().usable()
+
     override fun targetId(): String? = current()
 
     override fun load(targetId: String): ShareSite? {
@@ -75,6 +79,8 @@ sealed interface SiteCheck {
 data class SiteState(
     val reading: Boolean = true,
     val destination: Boolean = true,
+    /** The sealed site cannot be read in this process: nothing is shown as not set up, and nothing can be saved. */
+    val unusable: Boolean = false,
     val facts: SiteFacts? = null,
     val busy: Boolean = false,
     val asking: String? = null,
@@ -103,6 +109,10 @@ class ShareSiteModel(
 
     fun load() {
         scope.launch {
+            if (!withContext(io) { parts.usable() }) {
+                _state.value = SiteState(reading = false, destination = false, unusable = true)
+                return@launch
+            }
             val read = withContext(io) { parts.targetId()?.let { id -> parts.load(id)?.let { site -> site.facts().also { site.wipe() } } to id } }
             _state.value = SiteState(reading = false, destination = read != null, facts = read?.first)
         }
@@ -228,7 +238,7 @@ class ShareSiteModel(
                 viewer == null -> ShareLinksText.ADDRESS_BAD
                 else -> null
             }
-            val tokenProblem = if (t.isNotEmpty() && !ShareDoor.TOKEN.matches(t)) ShareLinksText.TOKEN_BAD else null
+            val tokenProblem = if (t.isNotEmpty() && !ShareSite.TOKEN.matches(t)) ShareLinksText.TOKEN_BAD else null
             return if (viewer == null || tokenProblem != null) SiteCheck.Problems(addressProblem, tokenProblem) else SiteCheck.Ok(viewer, t.ifEmpty { null })
         }
 

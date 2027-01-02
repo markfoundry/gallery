@@ -12,12 +12,13 @@ class IndexMergeWiringTest {
         val store = SourceScan.code(SourceScan.files().first { it.first == "data/PrivateFoldersStore.kt" }.second)
         val of = store.substringAfter("fun of(context: Context)").substringBefore("\n    }\n")
         assertTrue("one store a file in a process: a mark made on one screen is the cloud library's at once", of.contains("shared.computeIfAbsent(file.absolutePath) { at(file) }"))
-        // The phone gives the store's marks as its LibraryHost's rule, and the package's index reads that rule.
+        // The phone gives the store's marks as its LibraryHost's rule, and the package's engine reads that rule.
         val phone = SourceScan.code(SourceScan.files().first { it.first == "ui/cloudlib/PhoneLibrary.kt" }.second)
         fun count(text: String, what: String) = Regex(Regex.escape(what)).findAll(text).count()
         assertEquals(1, count(phone, "val folders by lazy { PrivateFoldersStore.of(app) }"))
         assertEquals(1, count(phone, "privateFolder = { folders.flow.value.isMarked(it) },"))
-        val caches = SourceScan.code(SourceScan.files().first { it.first == "backup/cloud/LibraryCaches.kt" }.second)
-        assertEquals(1, count(caches, "LibraryIndex(reader, segments(reader.stamp), privateFolder = library.privateFolder, log = host.log)"))
+        val repository = SourceScan.code(SourceScan.files().first { it.first == "backup/cloud/Repository.kt" }.second)
+        assertEquals("to the engine", 1, count(repository, "EngineHost.privateFolders(parts.privateFolder),"))
+        assertEquals("and to the rows the screens read", 1, count(repository, "privateFolder = parts.privateFolder,"))
     }
 }

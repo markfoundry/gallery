@@ -19,6 +19,7 @@ class CloudStoresForgetTest {
 
     private val stores by lazy { source("backup/cloud/CloudStores.kt") }
     private val repository by lazy { source("backup/cloud/Repository.kt") }
+    private val oracle by lazy { SourceScan.code(SourceScan.oracle("backup/cloud/KotlinRepository.kt")) }
 
     private fun body(text: String, signature: String): String {
         val at = text.indexOf(signature)
@@ -45,8 +46,8 @@ class CloudStoresForgetTest {
         assertInOrder(
             forget,
             listOf(
-                // Nothing at all while the format layer cannot read the key: it would only look lost.
-                "if (!CloudSession.phoneRepository(app).canForgetKeys()) return ForgetEnd.UNAVAILABLE",
+                // Nothing at all while the format layer cannot be used: the key would only look lost, and the files would stay under a "forgotten" bucket.
+                "if (!CloudSession.phoneRepository(app).formatUsable()) return ForgetEnd.UNAVAILABLE",
                 "if (!RestoreScheduler.stopAndWait(app)) return ForgetEnd.RESTORE_RUNNING",
                 "BackupStores.ledger(app).clear(it)",
                 "if (!CloudSession.phoneRepository(app).forgetKeys()) return ForgetEnd.KEY_STAYED",
@@ -57,8 +58,8 @@ class CloudStoresForgetTest {
         assertEquals(1, Regex("""stopAndWait\(""").findAll(forget).count())
         assertFalse(body("private fun clearLocal(app: Context)").contains("stopAndWait"))
         assertTrue(body("fun forget(context: Context, targetId: String?)").contains("forgetNow(context, targetId) == ForgetEnd.DONE"))
-        assertEquals("the keys are the secrets file", 1, count(repository, "private fun secretsFile() = File(host.keep, RepoFiles.SECRETS)"))
-        assertEquals(1, count(repository, "CloudSecrets(secretsFile(), host.wrap).clear()"))
+        assertEquals("the keys are the secrets file", 1, count(oracle, "private fun secretsFile() = File(host.keep, RepoFiles.SECRETS)"))
+        assertEquals(1, count(oracle, "CloudSecrets(secretsFile(), host.wrap).clear()"))
     }
 
     /** The setup page's Stop using: the question is asked again after every wait, with nothing between it and the key's removal. */
@@ -68,7 +69,7 @@ class CloudStoresForgetTest {
         assertInOrder(
             forget,
             listOf(
-                "if (!CloudSession.phoneRepository(app).canForgetKeys()) return ForgetEnd.UNAVAILABLE",
+                "if (!CloudSession.phoneRepository(app).formatUsable()) return ForgetEnd.UNAVAILABLE",
                 "if (!RestoreScheduler.stopAndWait(app)) return ForgetEnd.RESTORE_RUNNING",
                 "if (!CloudDeleteScheduler.stopAndHold(app)) return ForgetEnd.DELETE_RUNNING",
                 "clearLocal(app)",
@@ -97,32 +98,26 @@ class CloudStoresForgetTest {
     fun theLocalFilesGoInTheDesignsOrder() {
         assertInOrder(body("fun forgetLocal(context: Context)"), listOf("RestoreScheduler.stopAndWait(app)", "clearLocal(app)"))
         val local = body("private fun clearLocal(app: Context)")
-        assertInOrder(local, listOf("CloudSession.phoneRepository(app).forgetLocal(AndroidRestorePhone(app))", "RestoreScheduler.refresh(app)"))
+        assertInOrder(local, listOf("if (!CloudSession.phoneRepository(app).forgetLocal(AndroidRestorePhone(app))) Log.w(", "RestoreScheduler.refresh(app)"))
         // The hidden rows go only through the phone port, which deletes a row only when it is this app's own and still hidden.
         assertFalse(local.contains("contentResolver") || local.contains(".delete(Uri"))
         assertInOrder(
-            body(repository, "private fun forgetLocalOnKotlin(phone: PhoneSide)"),
+            body(oracle, "fun forgetLocal(phone: PhoneSide)"),
             listOf(
                 "File(host.keep, RepoFiles.LIBRARY).deleteRecursively()",
                 "forgetQueue(File(host.keep, RepoFiles.RESTORE_QUEUE), phone)",
                 "caches.forget()",
-                "ShareLinks(host, destination, load) { _, _, _ -> null }.forget()",
+                "links().forget()",
                 "File(host.keep, RepoFiles.JOURNAL).delete()",
                 "File(host.keep, RepoFiles.STATE).delete()",
                 "File(host.keep, \"\${RepoFiles.STATE}.tmp\").delete()",
             ),
         )
-        // With a network for the engine (the app's repository) the engine does all of the above; RepositoryForgetRustTest pins its order.
-        // Before the first file goes and after the last, whatever engine is still at work writes nothing more.
-        assertEquals(
-            "{ shutStores() try { if (onEngine()) forgetLocalOnEngine(phone) else forgetLocalOnKotlin(phone) } finally { shutStores() } }",
-            body(repository, "fun forgetLocal(phone: PhoneSide)").trim().replace(Regex("""\s+"""), " ").let { it.substring(it.indexOf('{')) },
-        )
+        // The app's repository is the engine's, which does all of the above in the same order (RepositoryForgetRustTest). Before the first file goes and
+        // after the last, whatever engine is still at work writes nothing more; with no engine nothing goes, and the caller is told.
+        assertInOrder(body(repository, "override fun forgetLocal(phone: PhoneSide)").let { it.substring(it.indexOf('{')) }, listOf("if (usable() == null) return false", "checkNotNull(engine).forgetLocal(it)", "return true"))
+        assertEquals(2, count(repository.substringAfter("override fun forgetLocal(").substringBefore("private fun shutStores()"), "shutStores()"))
         assertInOrder(body(repository, "private fun shutStores()"), listOf("FolderStore.forget(host.keep)", "FolderStore.forget(host.cache)"))
-        assertInOrder(
-            body(repository, "private fun forgetLocalOnEngine(phone: PhoneSide)"),
-            listOf("checkNotNull(engine).forgetLocal(it)", "caches.forget()", "ShareLinks(host, destination, load) { _, _, _ -> null }.forget()"),
-        )
         assertTrue(stores.contains("const val LIBRARY_DIR = \"cloud-library\""))
     }
 
@@ -131,13 +126,13 @@ class CloudStoresForgetTest {
     fun theShareSiteAndTheListOfLinksGoWithTheDestination() {
         // The app's links are the phone's repository's: its no-backup folder (BackupExclusionTest) and its device key.
         val share = source("backup/cloud/ShareStores.kt")
-        assertEquals(1, count(share, "fun links(context: Context): ShareLinks = CloudSession.phoneRepository(context).links(doors)"))
+        assertEquals(1, count(share, "fun links(context: Context): ShareLinks = CloudSession.phoneRepository(context).links()"))
         // The library's Create link writes the list in the package, under the links' own folder and name: the app names no file of it.
         assertEquals(0, count(share, "ShareList.FILE"))
-        assertEquals(1, count(source("backup/cloud/LibraryCaches.kt"), "ShareList(File(host.keep, RepoFiles.SHARES), keys, stamp)"))
+        assertEquals(1, count(SourceScan.code(SourceScan.oracle("backup/cloud/LibraryCaches.kt")), "ShareList(File(host.keep, RepoFiles.SHARES), keys, stamp)"))
         assertEquals(ShareList.FILE, CoreKit.localNames.getValue("SHARES"))
         // What goes is the package's to say (ShareLinksTest reads the files gone): the site with its temp file, the list and the list's temp file.
-        val links = source("backup/cloud/ShareLinks.kt")
+        val links = SourceScan.code(SourceScan.oracle("backup/cloud/KotlinShareLinks.kt"))
         val forget = body(links, "fun forget()")
         for (step in listOf("sites.clear()", "listFile.delete()", "File(host.keep, \"\${RepoFiles.SHARES}.tmp\").delete()")) assertEquals(step, 1, count(forget, step))
         assertEquals(1, count(links, "File(host.keep, RepoFiles.SHARES)"))

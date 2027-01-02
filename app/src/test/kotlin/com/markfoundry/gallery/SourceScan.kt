@@ -46,6 +46,12 @@ object SourceScan {
         check(twice.isEmpty()) { "the same path in two modules: $twice" }
     }
 
+    /**
+     * The Kotlin engine the Rust one is held against (the core's test fixtures, docs/RUST_WIRING.md section 4), by its path under the package: for a guard
+     * over the oracle's own text. It is on the classpath of the tests and of a debug build, never of a release.
+     */
+    fun oracle(path: String): File = File(present(listOf(File("../sealed-bucket/kotlin/core/src/testFixtures/$PACKAGE_ROOT"))).single(), path).also { check(it.isFile) { "no such file of the oracle: $path" } }
+
     /** The app's own main sources only, for a rule about what the app builds (the package builds its own parts its own way). */
     fun appFiles(): List<Pair<String, File>> {
         check(main.isDirectory) { "run from the app module: ${main.absolutePath}" }

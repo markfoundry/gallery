@@ -925,8 +925,9 @@ private fun BackupPage(
                     // A restore may have begun while the question was open: then nothing is cleared.
                     if (CloudLibraryText.clearSavedOff(RestoreScheduler.state.value.status) == null) {
                         scope.launch {
-                            withContext(Dispatchers.IO) { SavedCopies.clearAll(context) }
+                            val cleared = withContext(Dispatchers.IO) { SavedCopies.clearAll(context) }
                             savedVersion++
+                            if (!cleared) snackbar.showSnackbar(SavedCopiesText.NOT_CLEARED)
                         }
                     }
                 }, colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error)) { Text(dotCase(CloudLibraryText.CLEAR_CONFIRM)) }

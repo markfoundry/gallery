@@ -15,14 +15,14 @@ class SourceScanTest {
     fun theScanReadsTheAppAndThePackage() {
         val files = SourceScan.files().toMap()
         assertTrue("an app file", files.getValue("net/ModelGateway.kt").invariantSeparatorsPath.startsWith("src/main/"))
-        for (moved in listOf("net/SigV4.kt", "backup/cloud/CloudFormat.kt")) {
+        for (moved in listOf("net/ShareAddress.kt", "backup/cloud/CloudFormat.kt")) {
             assertTrue("$moved, by its package path", files.getValue(moved).invariantSeparatorsPath.startsWith("../sealed-bucket/kotlin/core/src/main/"))
         }
-        for (moved in listOf("net/JdkTransport.kt", "net/BucketGateway.kt", "net/ShareGateway.kt")) {
+        for (moved in listOf("net/JdkTransport.kt", "net/TestOnlyNetworkHook.kt")) {
             assertTrue("$moved, by its package path", files.getValue(moved).invariantSeparatorsPath.startsWith("../sealed-bucket/kotlin/transport-jdk/src/main/"))
         }
         assertTrue("both sides in full", files.values.count { it.invariantSeparatorsPath.startsWith("../sealed-bucket/kotlin/core/") } >= 19 && files.size > 500)
-        assertEquals("a rule about what the app builds reads only the app", null, SourceScan.appFiles().toMap()["net/SigV4.kt"])
+        assertEquals("a rule about what the app builds reads only the app", null, SourceScan.appFiles().toMap()["net/ShareAddress.kt"])
     }
 
     @Test

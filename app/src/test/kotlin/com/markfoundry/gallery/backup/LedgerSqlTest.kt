@@ -194,15 +194,14 @@ class LedgerSqlTest {
         // The marks, the "Not backed up" chip, restore's matching and Free up space read the copied rows; the removed ones are asked for
         // by the ledger's own classes alone (and by the package's backup run, which leaves those files out).
         val asking = com.markfoundry.gallery.SourceScan.files().filter { Regex("""\b[lL]edger\.removed\(|SELECT_REMOVED""").containsMatchIn(com.markfoundry.gallery.SourceScan.code(it.second)) }.map { it.first }
-        // The engine settles them, and LedgerFacts (BackupTarget.kt) hands them to the planner, which leaves such a file out: neither counts one as backed up.
-        // The writer of deletions (cloud/Removals.kt) reads one to mark it for "Back up again": it counts nothing as backed up either.
+        // LedgerFacts (BackupTarget.kt) hands them to the planner, which leaves such a file out: neither counts one as backed up.
         // The screens' entry point (cloud/removal/PhoneCloudDeletes.kt) reads them for the list of deleted items only: which phone file a deleted
         // item was, and whether "Back up again" was asked for it. It shows them as deleted and counts nothing as backed up.
         // The Rust engine's ledger port (cloud/engine/LedgerPortOf.kt) hands them to that engine's planner, which leaves such a file out as the
-        // Kotlin one does: it counts nothing as backed up, and no production path calls it yet (docs/RUST_WIRING.md section 11, row 8).
+        // Kotlin one does: it counts nothing as backed up.
         assertEquals(
             listOf(
-                "backup/BackupEngine.kt", "backup/BackupTarget.kt", "backup/LedgerOnUse.kt", "backup/LedgerSql.kt", "backup/SqliteBackupLedger.kt", "backup/cloud/Removals.kt",
+                "backup/BackupTarget.kt", "backup/LedgerOnUse.kt", "backup/LedgerSql.kt", "backup/SqliteBackupLedger.kt",
                 "backup/cloud/engine/LedgerPortOf.kt", "backup/cloud/removal/PhoneCloudDeletes.kt",
             ),
             asking.sorted(),

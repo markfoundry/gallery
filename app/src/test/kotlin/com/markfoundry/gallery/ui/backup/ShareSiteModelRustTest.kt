@@ -33,7 +33,7 @@ class ShareSiteModelRustTest : ShareSiteModelTest() {
         FakeShareService(owner, ShareStores.USER_AGENT).use { phone ->
             val config = CloudConfig(host = "s3.example.com", region = "r1", bucket = "photos", prefix = "phone", consentHost = "s3.example.com", consentBucket = "photos")
             val repository = CloudSession.repository({ config }, tmp.newFolder(), tmp.newFolder(), FakeDeviceKey(), transports = { LoopbackNet.named(ShareEngineKit.HOST, phone.port) })
-            val links = repository.links(ShareStores.doors)
+            val links = repository.links()
             val parts = siteParts({ links }) { CloudSession.destinationOf(config)?.targetId }
             val now = checkNotNull(parts.targetId())
             parts.save(ShareSite("https://viewer.example", owner, "viewer.example", now))

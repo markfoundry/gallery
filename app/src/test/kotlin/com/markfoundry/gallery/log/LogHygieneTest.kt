@@ -20,7 +20,7 @@ import org.junit.Test
  * - No StrictMode, no debuggable flag in the manifest, no test-only component in the main source set.
  */
 class LogHygieneTest {
-    private val loggers = listOf("Log.v", "Log.d", "Log.i", "Log.w", "Log.e", "log", "log.d", "log.i", "log.w")
+    private val loggers = listOf("Log.v", "Log.d", "Log.i", "Log.w", "Log.e", "log", "log.d", "log.i", "log.w", "host.log.i", "host.log.w")
 
     /**
      * Whole objects: a data class prints all its fields, the name and path of a photo included (`BackupSource` is "relative path plus name"), so none may be
@@ -118,8 +118,8 @@ class LogHygieneTest {
         assertEquals("A cloud log line may say that something happened and its class, never what the key, the code or the bucket is:", emptyList<String>(), hits)
         // The cloud code does log (a run that cannot be used says why), so this scan has something to look at.
         assertTrue(messages().any { (rel, _, _) -> rel == "backup/BackupWorker.kt" })
-        // The lines of a run (its start, heartbeat, files, pauses and the retries of a request) are among what it reads.
-        for (file in listOf("backup/BackupRunLog.kt", "backup/BackupPass.kt", "backup/cloud/S3Client.kt")) assertTrue(file, messages().any { (rel, _, _) -> rel == file })
+        // The lines of a run (its start, heartbeat, files and pauses) and why a repository cannot start are among what it reads.
+        for (file in listOf("backup/BackupRunLog.kt", "backup/BackupPass.kt", "backup/cloud/Repository.kt")) assertTrue(file, messages().any { (rel, _, _) -> rel == file })
     }
 
     @Test

@@ -33,12 +33,13 @@ class BucketReadOnlyTest {
             assertEquals(rel, emptyList<String>(), found)
             assertEquals("$rel: nothing here makes a tombstone", 0, Regex("""\bTombstone\s*\(""").findAll(code(rel)).count())
         }
+        // The check on a phone is the engine's (what it may send is pinned in Rust, over the same fake bucket). What follows is its Kotlin oracle.
         // The check's own calls on the bucket: list, get, a ranged get and a head, and the marker. Nothing else of the reads is named.
-        val check = code("backup/cloud/library/CopyCheck.kt")
+        val check = SourceScan.code(SourceScan.oracle("backup/cloud/library/KotlinCopyCheck.kt"))
         val reads = Regex("""reads\.(\w+)\(""").findAll(check).map { it.groupValues[1] }.toSet()
         assertEquals(setOf("marker", "list", "get", "getRanged", "head"), reads)
         // The reads it makes are BucketReads': none of them sends anything but a GET or a HEAD.
-        val reader = code("backup/cloud/library/CloudReader.kt")
+        val reader = SourceScan.code(SourceScan.oracle("backup/cloud/library/CloudReader.kt"))
         val bucketReads = reader.substring(reader.indexOf("class BucketReads"))
         val sent = Regex("""s3\.(\w+)\(""").findAll(bucketReads.substring(0, bucketReads.indexOf("\n}"))).map { it.groupValues[1] }.toSet()
         assertTrue(sent.toString(), sent.all { it in setOf("get", "getRanged", "list", "listAll", "head", "getMarker", "getKeyObject", "cancel") })
@@ -46,11 +47,11 @@ class BucketReadOnlyTest {
 
     @Test
     fun theChecksSessionIsTheOneWithNoWriter() {
-        // The check opens Repository.checkReader, never Repository.reader (whose session carries ShareTools and its PUT writer).
-        val check = code("backup/cloud/library/CopyCheck.kt")
-        assertEquals(2, Regex("""repository\.checkReader\(""").findAll(check).count())
+        // The Kotlin check opens KotlinRepository.checkReader, never KotlinRepository.reader (whose session carries ShareTools and its PUT writer).
+        val check = SourceScan.code(SourceScan.oracle("backup/cloud/library/KotlinCopyCheck.kt"))
+        assertEquals(2, Regex("""\(repository as KotlinRepository\)\.checkReader\(""").findAll(check).count())
         assertTrue(Regex("""\.reader\(""").findAll(check).none())
-        val repo = code("backup/cloud/Repository.kt")
+        val repo = SourceScan.code(SourceScan.oracle("backup/cloud/KotlinRepository.kt"))
         val checkReader = repo.substring(repo.indexOf("internal fun checkReader("), repo.indexOf("private fun <T> session("))
         assertTrue(checkReader, Regex("""\b(ShareTools|ShareSigning|writer|put|client)\b""").findAll(checkReader).none())
         // What the session hands on is the reader, whose public reads are GET and HEAD only (CloudReaderTest).

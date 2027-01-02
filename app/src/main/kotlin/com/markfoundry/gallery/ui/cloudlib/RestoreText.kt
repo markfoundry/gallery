@@ -30,6 +30,7 @@ object RestoreText {
     const val NO_LOCATION_ACCESS = "Allow photo locations first, so photos are compared as the camera saved them."
     const val BACKUP_RUNNING = "A backup is going. Stop it, or wait until it ends."
     const val RESTORE_RUNNING = "A restore is going already. Its card shows how far it is."
+    const val UNAVAILABLE = "Restore cannot be used right now. Restart the app and try again."
 
     // At the tap: nothing is queued when the restore could not start now.
     const val ON_MOBILE_DATA = "This phone is on mobile data. Connect to Wi-Fi, or turn on Use mobile data for this restore. Nothing was queued."
@@ -81,6 +82,7 @@ object RestoreText {
         RestoreRefusal.NO_ROOM -> noRoom(check.bytes, check.freeBytes, locale)
         RestoreRefusal.BACKUP_RUNNING -> BACKUP_RUNNING
         RestoreRefusal.RESTORE_RUNNING -> RESTORE_RUNNING
+        RestoreRefusal.UNAVAILABLE -> UNAVAILABLE
     }
 
     // The card.
@@ -138,8 +140,9 @@ object RestoreText {
     fun stopped(state: RestoreState, locale: Locale = Locale.getDefault()): String =
         "Stopped. Restored ${SizeFormat.count(state.restored, locale)} of ${SizeFormat.count(state.total, locale)}."
 
+    /** With no count ([RestoreState.total] 0): the saved queue could not be read, so how many are left is not said. */
     fun refused(why: CloudWhy?, state: RestoreState, locale: Locale = Locale.getDefault()): String =
-        "Stopped. " + (why?.let { CloudLibraryText.refusedTitle(it) } ?: "The cloud cannot be used now") + ". ${left(state.left, locale)}"
+        "Stopped. " + (why?.let { CloudLibraryText.refusedTitle(it) } ?: "The cloud cannot be used now") + "." + if (state.total > 0) " ${left(state.left, locale)}" else ""
 
     fun badAnswers(state: RestoreState, locale: Locale = Locale.getDefault()): String = "Stopped. $BAD_ANSWERS ${left(state.left, locale)}"
 

@@ -204,7 +204,8 @@ class StoredDataTest {
             assertTrue("docs/DATA_LOCATIONS.md lists it", "no_backup/${start.removeSuffix("*")}<place>.json" in File("../docs/DATA_LOCATIONS.md").readText())
         }
         // What each holds is said as it is: the queue is sealed, the records are plain and may hold the key ID (RemovalState writes it as text).
-        val files = File(pkg, "backup/cloud/RemovalFiles.kt").readText()
+        // The Kotlin writer is read, the one in plain words: the engine and it go on from each other's files (RemovalsOnEngineTest).
+        val files = com.markfoundry.gallery.SourceScan.oracle("backup/cloud/RemovalFiles.kt").readText()
         assertTrue(files.contains("it.write(Gcm.seal(key, o.toString().toByteArray(Charsets.UTF_8), ad))"))
         assertTrue(files.contains(".put(\"cannotErase\", cannotEraseKey ?: \"\")"))
         assertTrue("encrypted" in PrivacyReport.stored.single { it.path == "cloud-removals-*" }.what)

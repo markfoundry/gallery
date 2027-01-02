@@ -27,6 +27,9 @@ class LinksNow(val records: List<ShareRecord>, val unreadable: Boolean, val site
 
 /** What the links page asks of the phone. Every call blocks: off the main thread. */
 interface LinksParts {
+    /** Whether the sealed list can be read at all in this process; false is never "no keys". */
+    fun usable(): Boolean = true
+
     /** The list and the site; null when the destination's keys are not on this phone. */
     fun load(): LinksNow?
 
@@ -41,6 +44,9 @@ interface LinksParts {
 sealed interface LinksState {
     data object Reading : LinksState
     data object NoKeys : LinksState
+
+    /** The list cannot be read in this process, whatever it holds. */
+    data object Unusable : LinksState
     data class Ready(val records: List<ShareRecord>, val unreadable: Boolean, val site: SiteFacts?, val busy: Boolean = false, val message: String? = null) : LinksState
 }
 
@@ -53,6 +59,8 @@ fun phoneLinksParts(context: Context): LinksParts {
     // Made at the first call, off the main thread: the page builds its parts while composing.
     val links by lazy { ShareStores.links(app) }
     return object : LinksParts {
+        override fun usable(): Boolean = links.usable()
+
         override fun load(): LinksNow? = links.list { list ->
             val site = links.site()
             LinksNow(list.all(), list.unreadable(), site?.facts()).also { site?.wipe() }
@@ -80,7 +88,11 @@ class ShareLinksModel(
 
     fun reload(message: String? = null) {
         scope.launch {
-            _state.value = withContext(io) { parts.load() }?.let { LinksState.Ready(it.records.sortedByDescending { r -> r.createdMs }, it.unreadable, it.site, message = message) } ?: LinksState.NoKeys
+            _state.value = withContext(io) {
+                if (!parts.usable()) return@withContext LinksState.Unusable
+                val read = parts.load() ?: return@withContext LinksState.NoKeys
+                LinksState.Ready(read.records.sortedByDescending { r -> r.createdMs }, read.unreadable, read.site, message = message)
+            }
         }
     }
 

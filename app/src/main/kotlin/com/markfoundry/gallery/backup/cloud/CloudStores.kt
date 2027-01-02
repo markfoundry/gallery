@@ -34,14 +34,11 @@ import com.markfoundry.gallery.domain.CloudConfig
 import com.markfoundry.gallery.log.AppLog
 import com.markfoundry.gallery.log.Log
 import com.markfoundry.sealedbucket.net.BucketConsent
-import com.markfoundry.sealedbucket.net.BucketGateway
-import com.markfoundry.sealedbucket.net.BucketPolicy
 import com.markfoundry.sealedbucket.net.BucketTransport
 import com.markfoundry.sealedbucket.net.JdkTransport
 import com.markfoundry.gallery.vault.android.KeystoreDeviceKey
 import com.markfoundry.sealedbucket.backup.cloud.BackupOptions
 import com.markfoundry.sealedbucket.backup.cloud.BackupParts
-import com.markfoundry.sealedbucket.backup.cloud.BucketDoors
 import com.markfoundry.sealedbucket.backup.cloud.BucketSetup
 import com.markfoundry.sealedbucket.backup.cloud.CloudBackup
 import com.markfoundry.sealedbucket.backup.cloud.CloudWhy
@@ -127,7 +124,8 @@ object CloudStores {
         // thumbnail back after the caches are gone.
         PreviewPasses.phone.stop()
         PreviewKeeper.phoneIfAny()?.forget()
-        CloudSession.phoneRepository(app).forgetLocal(AndroidRestorePhone(app))
+        // Asked before (forgetNow, forgetLeftKey) or just used (a setup that was kept): what stays is bound to the old stamp, so it is no list for the next place.
+        if (!CloudSession.phoneRepository(app).forgetLocal(AndroidRestorePhone(app))) Log.w("CloudStores", "clearLocal: the format layer cannot be used, the files stay")
         // What was removed from Photos names objects of that destination only (docs/CLOUD_GRID.md): none is kept for the next one.
         CloudHiddenStore.of(app).update { CloudHidden() }
         // The notes of this phone's own deletes (sizes, the last result) are that destination's too.
@@ -155,8 +153,9 @@ object CloudStores {
     /** [forget], saying how it ended. Blocking: off the main thread (up to [RestoreScheduler.stopAndWait]'s wait, once). */
     fun forgetNow(context: Context, targetId: String?): ForgetEnd {
         val app = context.applicationContext
-        // Never the phone's only copy of the key and the code while the format layer cannot read them (Repository.canForgetKeys).
-        if (!CloudSession.phoneRepository(app).canForgetKeys()) return ForgetEnd.UNAVAILABLE
+        // Never the phone's only copy of the key and the code while the format layer cannot read them, and nothing else either: it is the one that deletes
+        // the files (Repository.forgetLocal), so without it a "forgotten" bucket would still be here.
+        if (!CloudSession.phoneRepository(app).formatUsable()) return ForgetEnd.UNAVAILABLE
         // A restore writes ledger rows of this destination: it is stopped (counted) and waited for, once, before the rows go. One that did not stop
         // forgets nothing: "try again", never a bucket forgotten under a run.
         if (!RestoreScheduler.stopAndWait(app)) return ForgetEnd.RESTORE_RUNNING
@@ -188,7 +187,7 @@ object CloudStores {
      */
     fun forgetLeftKey(context: Context, stillAsked: () -> Boolean): ForgetEnd {
         val app = context.applicationContext
-        if (!CloudSession.phoneRepository(app).canForgetKeys()) return ForgetEnd.UNAVAILABLE
+        if (!CloudSession.phoneRepository(app).formatUsable()) return ForgetEnd.UNAVAILABLE
         if (!RestoreScheduler.stopAndWait(app)) return ForgetEnd.RESTORE_RUNNING
         try {
             if (!CloudDeleteScheduler.stopAndHold(app)) return ForgetEnd.DELETE_RUNNING
@@ -251,32 +250,17 @@ class AndroidThumbnails(context: Context) : ThumbnailMaker {
 }
 
 /**
- * Makes the pieces of a cloud run and of a session from what is saved. **The one place in the app that builds a [BucketGateway]** ([doors]): with the
- * destination's own policy ([BucketPolicy.forDestination]) and the real transport ([JdkTransport]); `NetworkOnlyInNetTest` pins it.
+ * Makes the pieces of a cloud run and of a session from what is saved. **The one place in the app that gives the cloud a network** ([transports]: the
+ * plain [JdkTransport]); the engine signs every request, holds it to the destination's own host and asks the consent before it. `NetworkOnlyInNetTest` pins it.
  */
 object CloudSession {
-    /**
-     * The app's doors to a bucket: for each client a new gateway with the destination's own policy, a transport of its own (so a cancel closes only that
-     * client's connections) and [consent], asked before every request. Null for a host or bucket that is not a valid destination.
-     */
-    fun doors(consent: BucketConsent): BucketDoors = harnessDoors?.invoke(consent) ?: BucketDoors { to, access ->
-        BucketPolicy.forDestination(to.host, to.bucket)?.let { BucketGateway(it, JdkTransport(), consent, access, to.region) }
-    }
+    /** The network the engine sends over, one for each of its clients, so a cancel closes only that client's connections. */
+    internal fun transports(): BucketTransport = harnessTransports?.invoke() ?: JdkTransport()
 
     /**
-     * Doors of a debug harness's own, asked in place of the app's: the rebuild drill's local bucket on an emulator (docs/REBUILD_DRILL.md), so the real
-     * worker, setup and library run against it. Null in every build's own code: only `app/src/debug` sets it, and `CloudSessionWiringTest` pins that
-     * nothing in main does.
+     * The network of a debug harness, in place of the app's: the rebuild drill's local bucket on an emulator (docs/REBUILD_DRILL.md), so the real worker,
+     * setup and library run against it. Null in every build's own code: only `app/src/debug` sets it, and `CloudSessionWiringTest` pins that nothing in main does.
      */
-    @Volatile internal var harnessDoors: ((BucketConsent) -> BucketDoors)? = null
-
-    /**
-     * The network the Rust engine sends over, one for each of its clients: the plain transport, since the engine signs every request and asks the
-     * consent itself. A harness with doors of its own must give its network too ([harnessTransports]): its requests never reach the real one.
-     */
-    internal fun transports(): BucketTransport = harnessTransports?.invoke() ?: if (harnessDoors != null) error("a harness with no network of its own") else JdkTransport()
-
-    /** [harnessDoors] for the engine: the debug harness's network, null in every build's own code. */
     @Volatile internal var harnessTransports: (() -> BucketTransport)? = null
 
     private fun placeOf(config: CloudConfig) = Destination(config.host, config.bucket, config.prefix, config.region)
@@ -290,12 +274,12 @@ object CloudSession {
     }
 
     /**
-     * The repository of the destination [config] saves: the choices are read at each call, and the consent again before every request. [doors]: the
-     * app's own ([CloudSession.doors]), and [transports] the engine's network; a debug harness gives **both**, to a bucket of its own.
+     * The repository of the destination [config] saves: the choices are read at each call, and the consent again before every request. [transports]: the
+     * app's own network; a debug harness gives one to a bucket of its own.
      */
-    internal fun repository(config: () -> CloudConfig, keep: File, cache: File, wrap: SecretWrap, doors: (BucketConsent) -> BucketDoors = ::doors, transports: () -> BucketTransport = ::transports): Repository {
+    internal fun repository(config: () -> CloudConfig, keep: File, cache: File, wrap: SecretWrap, transports: () -> BucketTransport = ::transports): Repository {
         val consent = BucketConsent { host, bucket -> config().consents(host, bucket) }
-        return Repository(Host(keep, cache, wrap, doors(consent), consent, AppLog, android.os.SystemClock::elapsedRealtime, transports)) { destinationOf(config()) }
+        return Repository(Host(keep, cache, wrap, consent, AppLog, android.os.SystemClock::elapsedRealtime, transports)) { destinationOf(config()) }
     }
 
     /** The repository of the destination this phone saves: its no-backup folder, its cache folder and the Keystore key the secrets are sealed with. */
@@ -317,11 +301,11 @@ object CloudSession {
     }
 
     /**
-     * The setup of a destination (sealed-bucket/spec/FORMAT.md section 6): the app's doors with [consent], which the setup gives for exactly the host and bucket of
+     * The setup of a destination (sealed-bucket/spec/FORMAT.md section 6): [consent] is the one the setup gives for exactly the host and bucket of
      * its form, and the secrets file a run reads (`no_backup/`, sealed by the device key).
      */
     fun setup(context: Context, consent: BucketConsent): BucketSetup {
         val app = context.applicationContext
-        return BucketSetup(Host(app.noBackupFilesDir, app.cacheDir, KeystoreDeviceKey(CloudStores.KEY_ALIAS), doors(consent), consent, AppLog, android.os.SystemClock::elapsedRealtime, ::transports))
+        return BucketSetup(Host(app.noBackupFilesDir, app.cacheDir, KeystoreDeviceKey(CloudStores.KEY_ALIAS), consent, AppLog, android.os.SystemClock::elapsedRealtime, ::transports))
     }
 }

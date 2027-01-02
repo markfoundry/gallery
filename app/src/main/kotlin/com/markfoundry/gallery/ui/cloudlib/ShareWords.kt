@@ -5,7 +5,7 @@ import com.markfoundry.sealedbucket.backup.cloud.library.OpenWhy
 import com.markfoundry.sealedbucket.backup.cloud.share.ServiceWhy
 import com.markfoundry.sealedbucket.backup.cloud.share.ShareExpiry
 import com.markfoundry.sealedbucket.backup.cloud.share.ShareFailed
-import com.markfoundry.sealedbucket.backup.cloud.share.ShareManifest
+import com.markfoundry.sealedbucket.backup.cloud.share.ShareLimits
 import com.markfoundry.sealedbucket.backup.cloud.share.ShareTier
 import java.time.Instant
 import java.time.ZoneId
@@ -69,7 +69,7 @@ object ShareWords {
     }
 
     /** The title field's line: what it is for, and how much of the longest title the creator takes is used. */
-    fun titleHint(length: Int): String = "$TITLE_HINT $length of ${ShareManifest.MAX_TITLE} characters."
+    fun titleHint(length: Int): String = "$TITLE_HINT $length of ${ShareLimits.MAX_TITLE} characters."
 
     /** The custom field's bounds for [tier]: a whole hour (the smallest unit, past every tier's shortest) to the tier's longest. */
     fun customBounds(tier: ShareTier): String = "From 1 hour to ${ShareExpiry.maxMinutes(tier) / (24 * 60)} days."

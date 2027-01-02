@@ -10,7 +10,7 @@ import com.markfoundry.sealedbucket.backup.cloud.share.ServiceRegistrar
 import com.markfoundry.sealedbucket.backup.cloud.share.ServiceWhy
 import com.markfoundry.sealedbucket.backup.cloud.share.ShareExpiry
 import com.markfoundry.sealedbucket.backup.cloud.share.ShareFailed
-import com.markfoundry.sealedbucket.backup.cloud.share.ShareManifest
+import com.markfoundry.sealedbucket.backup.cloud.share.ShareLimits
 import com.markfoundry.sealedbucket.backup.cloud.share.ShareRegistrationFailed
 import com.markfoundry.sealedbucket.backup.cloud.share.ShareRequest
 import com.markfoundry.sealedbucket.backup.cloud.share.ShareTier
@@ -120,7 +120,7 @@ class ShareSheetModel(
             _step.value = when {
                 found == null -> SheetStep.NoSession
                 entries.isEmpty() -> SheetStep.NoneInBucket
-                entries.size > ShareManifest.MAX_ITEMS -> SheetStep.TooMany(entries.size)
+                entries.size > ShareLimits.MAX_ITEMS -> SheetStep.TooMany(entries.size)
                 privateCount > 0 -> SheetStep.AskPrivate(privateCount, entries.size)
                 else -> choose()
             }
@@ -284,8 +284,8 @@ class ShareSheetModel(
 
         private const val TAG = "ShareSheet"
 
-        /** What the title field keeps of [typed]: at most [ShareManifest.MAX_TITLE] (the creator refuses more), never ending in half a character. */
-        fun fitTitle(typed: String): String = typed.take(ShareManifest.MAX_TITLE).let { if (it.lastOrNull()?.isHighSurrogate() == true) it.dropLast(1) else it }
+        /** What the title field keeps of [typed]: at most [ShareLimits.MAX_TITLE] (the creator refuses more), never ending in half a character. */
+        fun fitTitle(typed: String): String = typed.take(ShareLimits.MAX_TITLE).let { if (it.lastOrNull()?.isHighSurrogate() == true) it.dropLast(1) else it }
 
         /** The choices of [tier], in the sheet's order: the fixed times, then Custom. */
         fun choices(tier: ShareTier): List<ExpiryChoice> = ShareExpiry.choices(tier).map { ExpiryChoice.Fixed(it) } + ExpiryChoice.Custom

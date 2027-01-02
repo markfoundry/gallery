@@ -57,7 +57,7 @@ open class CloudSetupFlowTest {
         override fun delete() = device.delete()
     }
     /** The setup under test, over the phone's folder and key. */
-    private fun setupOf(consent: BucketConsent): BucketSetup = BucketSetup(
+    private fun setupOf(consent: BucketConsent): BucketSetup = CoreKit.setupOf(
         if (kotlin) {
             Host(secretsFile.parentFile, tmp.root, phoneKey, { to, access -> BucketGateway(LoopbackNet.bucketPolicy("127.0.0.1", rig.server.bucket, rig.server.port), LoopbackNet.transport(), consent, access, to.region) }, consent)
         } else {

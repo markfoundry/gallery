@@ -3,7 +3,6 @@ package com.markfoundry.gallery.backup
 import com.markfoundry.sealedbucket.backup.BackupEnd
 import com.markfoundry.sealedbucket.backup.BackupFinish
 import com.markfoundry.sealedbucket.backup.cloud.CloudWhy
-import com.markfoundry.sealedbucket.domain.BackupSpace
 
 /**
  * "Back up when I open the app and the drive is there": when the app looks, and when it starts a run. Pure Kotlin. The
@@ -68,7 +67,7 @@ object BackupAutoRule {
         if (freeNow == null || before == null) return nowMs - last.atMs >= RETRY_UNKNOWN_ROOM_MS
         if (freeNow <= before) return false
         val refused = last.result.end as? BackupEnd.Refused ?: return true
-        return freeNow >= refused.needed + BackupSpace.RESERVE_BYTES
+        return freeNow >= refused.needed + BackupEnd.Refused.RESERVE_BYTES
     }
 
     // ------------------------------------------------------------------------------------------------ the cloud's own rule

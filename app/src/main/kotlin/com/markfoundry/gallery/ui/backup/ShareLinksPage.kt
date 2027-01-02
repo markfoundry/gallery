@@ -116,6 +116,7 @@ internal fun ShareLinksPage(onClose: () -> Unit) {
                 when (val s = state) {
                     LinksState.Reading -> item(key = "reading") { LinearProgressIndicator(Modifier.fillMaxWidth()) }
                     LinksState.NoKeys -> item(key = "no-keys") { Note(ShareLinksText.NO_KEYS) }
+                    LinksState.Unusable -> item(key = "unusable") { Note(ShareLinksText.UNUSABLE) }
                     is LinksState.Ready -> {
                         if (s.unreadable) {
                             item(key = "unreadable") {

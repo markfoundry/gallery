@@ -55,8 +55,9 @@ internal class FakeLibrary(initial: LibraryState = LibraryState.Idle) : CloudLib
         override fun video(id: String, allowMetered: Boolean): VideoHandle = throw UnsupportedOperationException()
     }
 
-    override suspend fun clearSaved() {
+    override suspend fun clearSaved(): Boolean {
         cleared++
+        return true
     }
 }
 

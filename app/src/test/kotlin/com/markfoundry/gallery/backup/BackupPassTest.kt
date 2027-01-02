@@ -332,8 +332,8 @@ open class BackupPassTest {
 
     @Test
     fun aBackupIsNeverBehindTheGate() {
-        for (f in listOf("BackupWorker.kt", "BackupPass.kt", "BackupEngine.kt")) {
-            // The engine is in the package: read by its path under the package, wherever it is built.
+        // The run is the engine's (cloud/CloudBackup.kt, cloud/engine/EngineDriveOf.kt): read by its path under the package.
+        for (f in listOf("BackupWorker.kt", "BackupPass.kt", "cloud/CloudBackup.kt", "cloud/engine/EngineDriveOf.kt")) {
             val src = code(SourceScan.files().first { it.first == "backup/$f" }.second.readText())
             assertFalse("$f takes the gate", Regex("""\bgated\(|gate\.|tryAcquire|acquireWithin""").containsMatchIn(src))
         }

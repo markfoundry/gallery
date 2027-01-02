@@ -55,28 +55,20 @@ class CloudCachesTest {
         index.writeText(index.readText().lines().joinToString("\n") { line -> line.split(' ').let { p -> if (p.size == 5 && p[0] == id(n)) "${p[0]} ${p[1]} $openedMs ${p[3]} ${p[4]}" else line } })
     }
 
+    /** What a viewer still has open then writes nothing back: the package's `RepositoryLibraryRustTest` holds the engine to it. */
     @Test
-    fun forgettingRemovesEveryFolderAndNothingElseOfTheCacheAndAVideoStillOpenWritesNothingBack() {
+    fun forgettingRemovesEveryFolderAndNothingElseOfTheCache() {
         val cache = tmp.newFolder("cache")
         val c = contextOver(cache)
         File(File(c.cacheDir, "cloud-thumbs"), "stamp/" + "a".repeat(64)).apply { parentFile!!.mkdirs(); writeBytes(ByteArray(10)) }
         File(File(c.cacheDir, "cloud-open"), "b".repeat(32) + "/0").apply { parentFile!!.mkdirs(); writeBytes(ByteArray(10)) }
         val other = File(cache, "share/x.jpg").apply { parentFile!!.mkdirs(); writeBytes(ByteArray(3)) }
-        // A session's store with an object open (a video playing) while Stop using runs.
-        val live = SealedStore.of(File(c.cacheDir, "cloud-media"), stamp, { CachePolicy.DEFAULT_CAP }, { Long.MAX_VALUE / 4 })
-        val length = CloudFormat.objectLength(CloudFormat.KIND_ORIGINAL, 10)
-        assertTrue(live.putHead(id(1), ByteArray(CloudChunks.HEAD), length, 0))
-        val lease = live.open(id(1))
+        File(File(c.cacheDir, "cloud-media"), "$stamp/${id(1)}").apply { parentFile!!.mkdirs(); writeBytes(ByteArray(10)) }
         CloudSession.phoneRepository(c).forgetLocal(FakeRestorePhone())
         assertFalse(File(c.cacheDir, "cloud-thumbs").exists())
         assertFalse(File(c.cacheDir, "cloud-open").exists())
         assertFalse(File(c.cacheDir, "cloud-media").exists())
         assertTrue("another cache of the app stays", other.isFile)
-        // The video closes after: no index of the forgotten destination comes back, and nothing more is kept by that store.
-        lease.close()
-        assertFalse(live.putHead(id(2), ByteArray(CloudChunks.HEAD), length, 0))
-        assertFalse("nothing of the forgotten destination is written again", File(c.cacheDir, "cloud-media").exists())
-        assertFalse("the next session has a store of its own", live === SealedStore.of(File(c.cacheDir, "cloud-media"), stamp, { 0 }, { 0 }))
     }
 
     @Test
@@ -204,20 +196,13 @@ class CloudCachesTest {
 
     @Test
     fun theScreensMakeTheirCachesOnlyHereSoTheyMeasureTheRightVolume() {
-        // The visit's ThumbStore and CloudOriginals are the package's now (LibraryCaches): made there only, so they measure the volume their files go to.
-        val maker = Regex("""(?<![\w.])(ThumbStore|CloudOriginals)\(""")
-        val made = SourceScan.files().associate { (rel, f) -> rel to maker.findAll(SourceScan.code(f).lines().filterNot { "class " in it }.joinToString("\n")).count() }.filterValues { it > 0 }
-        assertEquals("a ThumbStore or CloudOriginals made elsewhere picks its own free space", mapOf("backup/cloud/LibraryCaches.kt" to 2), made)
-        val code = SourceScan.code(SourceScan.files().first { it.first == "backup/cloud/LibraryCaches.kt" }.second)
-        fun count(what: String) = Regex(Regex.escape(what)).findAll(code).count()
-        assertEquals(1, count("ThumbStore(reader, thumbs, freeBytes = free, takenOf = takenOf, phone = phone(reader), log = host.log)"))
-        assertEquals(1, count("CloudOriginals(reader, open, sizeOf, free, store = store, phone = phone(reader))"))
-        assertEquals(1, count("SealedStore.of(media, reader.stamp, library.savedCap, free, log = host.log)"))
-        assertEquals("the cache folder's own free space", 1, count("val free: () -> Long = host.cache.let { dir -> { dir.usableSpace } }"))
-        assertEquals("the folders are the host's cache", 3, count("File(host.cache, RepoFiles."))
-        // The fifth is Delete from cloud's forgetIds: it opens the saved copies of one destination to drop those of the ids that are gone.
-        assertEquals("the log goes to the index, the thumbnails, the saved copies, the look at the phone and the saved copies a delete drops (forgetIds)", 5, count("log = host.log"))
-        assertEquals("forgetIds opens the saved copies as the visit does, with the same log", 1, count("val copies = SealedStore.of(media, stamp, cap, free, log = host.log)"))
+        // The engine makes the visit's caches over the host's folders, and the room it asks about is the volume each folder is on.
+        val store = SourceScan.code(SourceScan.files().first { it.first == "backup/cloud/engine/FolderStore.kt" }.second)
+        assertTrue("the folder's own volume", store.contains("override fun freeBytes(): Long = try {\n        root.usableSpace\n"))
+        val measures = SourceScan.appFiles().filter { (rel, f) -> (rel.startsWith("backup/cloud/library/") || rel == "ui/cloudlib/PhoneLibrary.kt") && "usableSpace" in SourceScan.code(f) }
+        assertEquals("the phone measures none for it", emptyList<String>(), measures.map { it.first })
+        val repository = SourceScan.code(SourceScan.files().first { it.first == "backup/cloud/Repository.kt" }.second)
+        assertEquals("the cap goes to the engine", 1, Regex(Regex.escape("EngineHost.savedCap(parts.savedCap)")).findAll(repository).count())
         // The phone gives the cap it reads again at every write and sweep, the one Settings writes.
         val phone = SourceScan.code(SourceScan.files().first { it.first == "ui/cloudlib/PhoneLibrary.kt" }.second)
         assertEquals(1, Regex(Regex.escape("savedCap = CloudCaches.cap(app),")).findAll(phone).count())

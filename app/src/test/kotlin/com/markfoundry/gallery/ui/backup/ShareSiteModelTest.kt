@@ -46,6 +46,9 @@ open class ShareSiteModelTest {
     /** Saved sites are copies, as a sealed file gives: the model wipes what it reads and what it saved. */
     private inner class Parts(var saved: ShareSite? = null) : SiteParts {
         var failSave = false
+        var usable = true
+
+        override fun usable(): Boolean = usable
 
         override fun targetId(): String = target
         override fun load(targetId: String): ShareSite? = saved?.takeIf { it.targetId == targetId }?.copy()
@@ -85,6 +88,15 @@ open class ShareSiteModelTest {
         assertEquals(owner, ok.token)
         assertNull((ShareSiteModel.check("viewer.example", "") as SiteCheck.Ok).token)
         assertFalse(ok.toString().contains(owner))
+    }
+
+    @Test
+    fun aSiteThatCannotBeReadInThisProcessIsNotShownAsNoneAndNothingIsSavedOverIt() {
+        val parts = Parts(ShareSite("https://viewer.example", owner, "viewer.example", target)).also { it.usable = false }
+        val m = model(parts)
+        assertTrue(m.state.value.unusable && !m.state.value.destination && !m.state.value.reading)
+        assertFalse("nothing is saved", m.save("other.example", ""))
+        assertEquals("https://viewer.example", parts.saved!!.viewer)
     }
 
     @Test

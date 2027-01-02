@@ -32,9 +32,9 @@ object CloudCaches {
 
     /**
      * What the saved copies of the destination in use hold now ("N items, X MB saved on this phone"): copies kept under another key or place are not
-     * counted, and go now. Nothing when no destination could be opened. Reads the sealed key once: blocking, off the main thread.
+     * counted, and go now. Nothing when no destination could be opened; null, not known, while the format layer cannot be used. Reads the sealed key once: blocking, off the main thread.
      */
-    fun savedCopies(context: Context): SavedCopies = CloudSession.phoneRepository(context).savedCopies(cap(context))
+    fun savedCopies(context: Context): SavedCopies? = CloudSession.phoneRepository(context).savedCopies(cap(context))
 
     /** App start: [sweepNow]. */
     fun sweepAtStart(context: Context) = sweepNow(context)

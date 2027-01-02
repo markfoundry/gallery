@@ -18,6 +18,7 @@ import com.markfoundry.sealedbucket.backup.cloud.library.RestoreState
 import com.markfoundry.sealedbucket.backup.cloud.library.RestoreStatus
 import com.markfoundry.sealedbucket.backup.cloud.restore.RestoreEngine
 import com.markfoundry.sealedbucket.backup.cloud.restore.RestoreFacts
+import com.markfoundry.sealedbucket.backup.cloud.restore.chosenFor
 import com.markfoundry.sealedbucket.backup.cloud.restore.RestoreQueueFile
 import com.markfoundry.sealedbucket.backup.cloud.restore.RestoreStop
 import com.markfoundry.sealedbucket.backup.cloud.restore.Step
@@ -43,8 +44,8 @@ class RestoreWorkerTest {
 
     /** The restore's files, in the app and in the package: the absence rules below read each, so one the scan stops seeing fails here, not silently. */
     private val restoreFiles = listOf(
-        "AndroidRestorePhone", "LocalMatch", "PhoneRestoreQueue", "PhoneSide", "RestoreEngine",
-        "RestoreList", "RestoreNotices", "RestoreQueue", "RestoreStopReceiver", "RestoreWorker",
+        "AndroidRestorePhone", "Chosen", "PhoneRestoreQueue", "PhoneSide", "RestoreJob",
+        "RestoreNotices", "RestoreStop", "RestoreStopReceiver", "RestoreWorker",
     ).map { "backup/cloud/restore/$it.kt" }
 
     private val restoreSources by lazy {
@@ -417,7 +418,7 @@ class RestoreWorkerTest {
 
     private val ok = RestoreFacts(seesEverything = true, readsOriginals = true, freeBytes = 64L shl 30, backupActive = false, restoreQueued = false)
 
-    private fun chosen(vararg e: CloudEntry) = runBlocking { RestoreFacts.chosen(e.map { it.id }, null) { id -> e.firstOrNull { it.id == id } } }
+    private fun chosen(vararg e: CloudEntry) = runBlocking { chosenFor(e.map { it.id }, null) { id -> e.firstOrNull { it.id == id } } }
 
     @Test
     fun theSheetCountsAndRefusesMostUrgentFirst() {
@@ -444,7 +445,7 @@ class RestoreWorkerTest {
         val older = entry(99_999, 7_000)
         var asked = 0
         val ids = (0 until 18_000).map { rows.id(it) } + older.id
-        val picked = runBlocking { RestoreFacts.chosen(ids, rows) { id -> asked++; older.takeIf { it.id == id } } }
+        val picked = runBlocking { chosenFor(ids, rows) { id -> asked++; older.takeIf { it.id == id } } }
         assertEquals("only the id the rows do not hold (an older copy) is looked up", 1, asked)
         val c = RestoreFacts.check(picked, ok.copy(freeBytes = 21L shl 30))
         assertEquals(18_001, c.count)
@@ -453,13 +454,13 @@ class RestoreWorkerTest {
         assertEquals("the files not on the phone, and the older copy", 1_000 * 5_400_000L + 7_000, c.bytes)
         assertTrue("room for those: Restore is on", c.allowed)
         // Everything chosen is on the phone: the sheet's "all here" case.
-        val here = runBlocking { RestoreFacts.chosen((1_000 until 18_000).map { rows.id(it) }, rows) { null } }
+        val here = runBlocking { chosenFor((1_000 until 18_000).map { rows.id(it) }, rows) { null } }
         val all = RestoreFacts.check(here, ok.copy(freeBytes = 0))
         assertEquals(all.count, all.alreadyHere)
         assertEquals(0L, all.bytes)
         // The screens hand the rows they show to the queue.
         val queue = SourceScan.code(SourceScan.files().first { it.first == "backup/cloud/restore/PhoneRestoreQueue.kt" }.second)
-        assertTrue(queue.contains("val chosen = RestoreFacts.chosen(ids, rows(), details)"))
+        assertTrue(queue.contains("val chosen = chosenFor(ids, rows(), details)"))
     }
 
     // ------------------------------------------------------------------------------------------------------------- forgetting

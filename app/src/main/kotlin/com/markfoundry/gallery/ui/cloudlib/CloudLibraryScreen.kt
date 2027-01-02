@@ -1,5 +1,6 @@
 package com.markfoundry.gallery.ui.cloudlib
 
+import android.widget.Toast
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.VisibilityThreshold
@@ -58,6 +59,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -153,6 +155,7 @@ fun CloudLibraryScreen(
     // Delete from cloud (docs/CLOUD_BACKUP.md section 14) over the selection, its card and the list of deleted items; null where nothing can be deleted.
     deletes: CloudDeletes? = null,
 ) {
+    val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val hostNow = rememberUpdatedState(host)
     val controller = remember(library, restore) {
@@ -528,7 +531,7 @@ fun CloudLibraryScreen(
                     // A restore may have begun while the question was open: then nothing is cleared.
                     if (CloudLibraryText.clearSavedOff(restore.state.value.status) == null) {
                         scope.launch {
-                            library.clearSaved()
+                            if (!library.clearSaved()) Toast.makeText(context, SavedCopiesText.NOT_CLEARED, Toast.LENGTH_LONG).show()
                             controller.tryAgain()
                         }
                     }

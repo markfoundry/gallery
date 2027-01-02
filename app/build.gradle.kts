@@ -301,7 +301,7 @@ tasks.withType<Test>().configureEach {
 
 // Apache-2.0 / MIT / BSD libraries, and one exception: UniFFI, inside the Rust library (libgcb_ffi.so), is MPL-2.0 (NOTICE says where its
 // source is; the owner decides whether that stands). No network libraries (no OkHttp, Retrofit, Ktor, Coil network): the only connection
-// is net/JdkTransport, for model downloads after consent and for the user's own cloud backup (net/BucketGateway).
+// is net/JdkTransport, for model downloads after consent and for the user's own cloud backup (the cloud package).
 dependencies {
     implementation(platform("androidx.compose:compose-bom:2026.12.00"))
     implementation("androidx.compose.ui:ui")

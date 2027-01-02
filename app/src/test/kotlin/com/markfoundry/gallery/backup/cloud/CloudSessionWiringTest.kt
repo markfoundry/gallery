@@ -1,30 +1,36 @@
 package com.markfoundry.gallery.backup.cloud
 
 import com.markfoundry.gallery.SourceScan
-import com.markfoundry.sealedbucket.backup.cloud.BucketDoors
+import com.markfoundry.gallery.vault.FakeDeviceKey
+import com.markfoundry.sealedbucket.backup.cloud.BucketSetup
 import com.markfoundry.sealedbucket.backup.cloud.CoreKit
 import com.markfoundry.sealedbucket.backup.cloud.Destination
+import com.markfoundry.sealedbucket.backup.cloud.Host
 import com.markfoundry.sealedbucket.net.BucketCredentials
 import com.markfoundry.sealedbucket.net.BucketRequest
 import com.markfoundry.sealedbucket.net.BucketTransport
 import com.markfoundry.sealedbucket.net.JdkTransport
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNotSame
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
-import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
+import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TemporaryFolder
 
 /**
  * The places that build a run's pieces (the app's half needs a Context, so it is read, not run) wire what the unit tests of the pieces rely on. The run's
  * own wiring is the package's `Repository` now (its behaviour is `RepositoryTest`'s); the app gives it its folders, its key, its doors and its consent.
  */
 class CloudSessionWiringTest {
+    @get:Rule val tmp = TemporaryFolder()
     private val session = SourceScan.code(SourceScan.files().first { it.first == "backup/cloud/CloudStores.kt" }.second)
     private val repository = SourceScan.code(SourceScan.files().first { it.first == "backup/cloud/Repository.kt" }.second)
+
+    /** The Kotlin engine's repository, which the engine's is held against: how it wires a run is still read here. */
+    private val oracle = SourceScan.code(SourceScan.oracle("backup/cloud/KotlinRepository.kt"))
 
     /** The body of `fun [name](` in [text], which must be there: a missing one would leave a check reading the whole file. */
     private fun body(text: String, name: String): String {
@@ -39,7 +45,7 @@ class CloudSessionWiringTest {
 
     @Test
     fun theStateAndTheJournalOfARunAreStampedForItsKeyAndPlace() {
-        val run = body(repository, "backupTarget")
+        val run = body(oracle, "backupTarget")
         assertEquals("the stamp is made from the destination's ledger id", 1, count(run, "keys.stamp(to.targetId)"))
         assertEquals("the state file is read and written for it", 1, count(run, "CloudState(File(host.keep, RepoFiles.STATE), stamp)"))
         assertEquals("and so is the journal", 1, count(run, "CloudIndex(s3, keys, File(host.keep, RepoFiles.JOURNAL), state, stamp = stamp)"))
@@ -47,18 +53,17 @@ class CloudSessionWiringTest {
 
     @Test
     fun theSavedMasterKeyIsZeroedOnceTheRunHoldsItsOwnCopy() {
-        assertEquals(1, count(body(repository, "backupTarget"), "keys = CloudKeys(saved.master)\n            saved.master.fill(0)"))
+        assertEquals(1, count(body(oracle, "backupTarget"), "keys = CloudKeys(saved.master)\n            saved.master.fill(0)"))
     }
 
     @Test
-    fun theAppGivesTheRunItsNoBackupFolderTheSecretsKeyAndOneConsentForTheCheckAndTheDoors() {
+    fun theAppGivesTheRunItsNoBackupFolderTheSecretsKeyAndOneConsentForTheCheckAndTheRequests() {
         assertEquals(1, count(body(session, "target"), "phoneRepository(app).backup(parts, options, stop)"))
         assertEquals(1, count(body(session, "phoneRepository"), "repository({ CloudStores.config(app).flow.value }, app.noBackupFilesDir, app.cacheDir, KeystoreDeviceKey(CloudStores.KEY_ALIAS))"))
         assertEquals("the app opens neither the key file nor the state itself", 0, count(session, "CloudSecrets") + count(session, "CloudState("))
         val made = body(session, "repository")
-        assertEquals("the consent the doors ask before every request is the one a run is checked against", 1, count(made, "Host(keep, cache, wrap, doors(consent), consent, AppLog, android.os.SystemClock::elapsedRealtime, transports)"))
-        // `doors` there is the parameter (the debug harness gives its own); the phone's are the app's own, CloudSession.doors.
-        assertEquals("the phone's doors are the app's", 1, count(made, "doors: (BucketConsent) -> BucketDoors = ::doors, transports: () -> BucketTransport = ::transports): Repository {"))
+        assertEquals("the consent the engine asks before every request is the one a run is checked against", 1, count(made, "Host(keep, cache, wrap, consent, AppLog, android.os.SystemClock::elapsedRealtime, transports)"))
+        assertEquals("the phone's network is the app's (the debug harness gives its own)", 1, count(made, "wrap: SecretWrap, transports: () -> BucketTransport = ::transports): Repository {"))
         assertEquals("read from the saved choices at each ask", 1, count(made, "BucketConsent { host, bucket -> config().consents(host, bucket) }"))
     }
 
@@ -66,7 +71,7 @@ class CloudSessionWiringTest {
     fun aSetupKeepsTheSecretsInTheFolderARunReadsSealedWithTheSameKey() {
         // A setup that wrote the secrets in one folder or under one key and a run that read another would be a key that is gone, with no word of why.
         val setup = body(session, "setup")
-        assertEquals(1, count(setup, "BucketSetup(Host(app.noBackupFilesDir, app.cacheDir, KeystoreDeviceKey(CloudStores.KEY_ALIAS), doors(consent), consent, AppLog, android.os.SystemClock::elapsedRealtime, ::transports))"))
+        assertEquals(1, count(setup, "BucketSetup(Host(app.noBackupFilesDir, app.cacheDir, KeystoreDeviceKey(CloudStores.KEY_ALIAS), consent, AppLog, android.os.SystemClock::elapsedRealtime, ::transports))"))
     }
 
     @Test
@@ -120,76 +125,55 @@ class CloudSessionWiringTest {
     @Test
     fun aRunLooksForCopiesOnlyWithTheSwitchOnOverASessionOfItsOwnThatStopsWithTheRun() {
         // The list's session is made for every run (it says what was deleted from the backup); copies are looked for through it only with the switch on.
-        assertEquals("off: nothing is hashed", 1, count(body(repository, "backupTarget"), "contents = contents.takeIf { options.skipDuplicates },"))
-        assertEquals("read for what was deleted whatever the switch says", 1, count(body(repository, "backupTarget"), "listSource = contents,"))
+        assertEquals("off: nothing is hashed", 1, count(body(oracle, "backupTarget"), "contents = contents.takeIf { options.skipDuplicates },"))
+        assertEquals("read for what was deleted whatever the switch says", 1, count(body(oracle, "backupTarget"), "listSource = contents,"))
         // The run the app makes is the engine's: it is given the caller's own choices and stop.
-        assertEquals(1, count(body(repository, "backup"), "CloudBackup(engine, parts, options, host.log, stop)"))
+        assertEquals(1, count(body("fun backup(" + repository.substringAfter("override fun backup("), "backup"), "CloudBackup(checkNotNull(engine), parts, options, host.log, stop)"))
         val run = SourceScan.code(SourceScan.files().first { it.first == "backup/cloud/CloudBackup.kt" }.second)
         assertEquals(1, count(run, "skipDuplicates = options.skipDuplicates,"))
         assertEquals(1, count(run, "uploads = options.uploads,"))
         assertEquals("the switch is the one the user saved", 1, count(body(session, "target"), "BackupOptions(skipDuplicates = CloudStores.config(app).flow.value.skipDuplicates)"))
-        val made = body(repository, "contentsFor")
+        val made = body(oracle, "contentsFor")
         assertEquals("its requests stop with the run's", 1, count(made, "{ s() || stop() }"))
         assertTrue("its own copies of the key and the code, which it wipes", count(made, "CloudKeys(master)") == 1 && count(made, "master.fill(0)") == 1 && count(made, "code = saved.code.copy()") == 1)
         assertEquals("the library's saved list, so only new parts of the list are fetched", 1, count(made, "SegmentCache(File(host.keep, RepoFiles.LIBRARY), stamp, host.log)"))
-        val target = SourceScan.code(SourceScan.files().first { it.first == "backup/cloud/BucketBackupTarget.kt" }.second)
+        val target = SourceScan.code(SourceScan.oracle("backup/cloud/BucketBackupTarget.kt"))
         assertTrue("released with the target however the run ends", target.substringAfter("override fun release() {").substringBefore("}").contains("contents?.close()"))
     }
 
     @Test
-    fun theAppsDoorsOpenOnlyForAValidDestinationAndANewOneForEachClient() {
-        // What a run's loaded key and code become when there is no door is RepositoryTest's ("no door to that place"): wiped.
-        val doors = CloudSession.doors { _, _ -> true }
-        val access = { BucketCredentials("id", "k") }
-        assertNull("no policy for that host", doors.open(Destination("not a host", "bkt", "", "us-east-1"), access))
-        val place = Destination("s3.us-west-004.backblazeb2.com", "bkt", "", "us-west-004")
-        val one = doors.open(place, access)
-        assertNotNull(one)
-        assertNotSame("a cancel closes only its own client's connections", one, doors.open(place, access))
-    }
-
-    @Test
-    fun aDebugHarnessCanPutDoorsOfItsOwnInPlaceAndNothingInTheAppsOwnCodeDoes() {
-        // The rebuild drill (docs/REBUILD_DRILL.md) runs the real worker, setup and library against a local bucket on an emulator: its doors go in here.
-        val access = { BucketCredentials("id", "k") }
-        val place = Destination("s3.us-west-004.backblazeb2.com", "bkt", "", "us-west-004")
-        val own = CloudSession.doors { _, _ -> true }.open(place, access)
-        try {
-            CloudSession.harnessDoors = { _ -> BucketDoors { to, _ -> own.takeIf { to == place } } }
-            assertSame("the harness's doors are asked in place of the app's", own, CloudSession.doors { _, _ -> true }.open(place, access))
-            assertNull(CloudSession.doors { _, _ -> true }.open(place.copy(bucket = "other"), access))
-        } finally {
-            CloudSession.harnessDoors = null
+    fun anInvalidDestinationIsRefusedBeforeAnythingIsSent() {
+        // The app gave the Kotlin engine a door only for a valid place; the engine refuses one itself, and sends nothing over the network it has.
+        val silent = object : BucketTransport {
+            override fun send(request: BucketRequest) = throw AssertionError("nothing is sent")
         }
-        assertNotSame("without one the app's own doors answer", own, CloudSession.doors { _, _ -> true }.open(place, access))
-        // Main code declares it and reads it once; only app/src/debug may set it.
-        val named = SourceScan.files().filter { "harnessDoors" in SourceScan.code(it.second) }.map { it.first }
-        assertEquals(listOf("backup/cloud/CloudStores.kt"), named)
-        assertEquals("declared, read once in doors, and asked for by the engine's network", 3, count(session, "harnessDoors"))
-        assertEquals(0, count(session, "harnessDoors ="))
-        assertEquals(1, count(session, "@Volatile internal var harnessDoors: ((BucketConsent) -> BucketDoors)? = null"))
+        val setup = BucketSetup(Host(tmp.newFolder(), tmp.newFolder(), FakeDeviceKey(), { _, _ -> true }, transports = { silent }))
+        for (to in listOf(Destination("not a host", "bkt", "", "us-east-1"), Destination("s3.us-west-004.backblazeb2.com", "Bad Bucket", "", "us-west-004"))) {
+            assertNull(setup.attempt(to, BucketCredentials("id", "k")) { false })
+        }
     }
 
     @Test
-    fun theEnginesNetworkIsThePlainTransportAndAHarnessWithoutOneOfItsOwnReachesNone() {
+    fun aDebugHarnessCanPutANetworkOfItsOwnInPlaceAndNothingInTheAppsOwnCodeDoes() {
+        // The rebuild drill (docs/REBUILD_DRILL.md) runs the real worker, setup and library against a local bucket on an emulator: its network goes in here.
         assertTrue(CloudSession.transports() is JdkTransport)
-        assertNotSame("one for each client", CloudSession.transports(), CloudSession.transports())
+        assertNotSame("one for each client: a cancel closes only its own connections", CloudSession.transports(), CloudSession.transports())
         try {
-            CloudSession.harnessDoors = { _ -> BucketDoors { _, _ -> null } }
-            assertThrows("a harness that gave doors only never sends to the real network", IllegalStateException::class.java) { CloudSession.transports() }
             val own = object : BucketTransport {
                 override fun send(request: BucketRequest) = throw AssertionError("not asked")
             }
             CloudSession.harnessTransports = { own }
-            assertSame(own, CloudSession.transports())
+            assertSame("the harness's network is asked in place of the app's", own, CloudSession.transports())
         } finally {
-            CloudSession.harnessDoors = null
             CloudSession.harnessTransports = null
         }
+        assertTrue("without one the app's own answers", CloudSession.transports() is JdkTransport)
+        // Main code declares it and reads it once; only app/src/debug may set it.
         val named = SourceScan.files().filter { "harnessTransports" in SourceScan.code(it.second) }.map { it.first }
         assertEquals(listOf("backup/cloud/CloudStores.kt"), named)
         assertEquals("declared, and read once", 2, count(session, "harnessTransports"))
         assertEquals(0, count(session, "harnessTransports ="))
+        assertEquals(1, count(session, "@Volatile internal var harnessTransports: (() -> BucketTransport)? = null"))
     }
 
     @Test

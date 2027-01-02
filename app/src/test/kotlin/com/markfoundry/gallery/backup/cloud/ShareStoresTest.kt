@@ -11,6 +11,7 @@ import com.markfoundry.sealedbucket.backup.cloud.CloudKeys
 import com.markfoundry.sealedbucket.backup.cloud.CloudSecrets
 import com.markfoundry.sealedbucket.backup.cloud.CoreKit
 import com.markfoundry.sealedbucket.backup.cloud.Host
+import com.markfoundry.sealedbucket.backup.cloud.ShareDoors
 import com.markfoundry.sealedbucket.backup.cloud.ShareLinks
 import com.markfoundry.sealedbucket.backup.cloud.share.ServiceFailed
 import com.markfoundry.sealedbucket.backup.cloud.share.ServiceRegistrar
@@ -23,6 +24,7 @@ import com.markfoundry.sealedbucket.backup.cloud.share.ShareSiteStore
 import com.markfoundry.sealedbucket.backup.cloud.share.ShareTier
 import com.markfoundry.sealedbucket.net.BucketConsent
 import com.markfoundry.sealedbucket.net.FakeShareService
+import com.markfoundry.sealedbucket.net.JdkTransport
 import com.markfoundry.sealedbucket.net.LoopbackNet
 import com.markfoundry.sealedbucket.net.NetError
 import com.markfoundry.sealedbucket.net.ShareConsent
@@ -68,10 +70,10 @@ class ShareStoresTest {
         if (s != null) CloudSecrets(at, phoneKey).save("id", "k", CoreKit.newCode(), s.m.copyOf(), s.t)
     }
 
-    /** The app's links of [config] over the test's folders, with the app's doors. */
+    /** The app's links of [config] over the test's folders. */
     private fun links(config: CloudConfig, s: Secrets?): ShareLinks {
         kept(s)
-        return CloudSession.repository({ config }, keep, tmp.newFolder(), phoneKey).links(ShareStores.doors)
+        return CloudSession.repository({ config }, keep, tmp.newFolder(), phoneKey).links()
     }
 
     private fun listable(config: CloudConfig, s: Secrets?) = links(config, s).list { true } == true
@@ -102,8 +104,8 @@ class ShareStoresTest {
         kept(secrets())
         val loads = ArrayList<Pair<ByteArray, CloudCode>>()
         val consent = BucketConsent { host, bucket -> off.consents(host, bucket) }
-        CoreKit.watchedRepository(Host(keep, tmp.newFolder(), phoneKey, CloudSession.doors(consent), consent, AppLog), { CloudSession.destinationOf(off) }, loads)
-            .links(ShareStores.doors).list { Unit }
+        CoreKit.watchedRepository(Host(keep, tmp.newFolder(), phoneKey, { _, _ -> null }, consent, AppLog), { CloudSession.destinationOf(off) }, loads)
+            .links(doors).list { Unit }
         assertTrue(loads.single().first.all { it == 0.toByte() })
         assertTrue("and the code", CoreKit.codeBytes(loads.single().second).all { it == 0.toByte() })
     }
@@ -137,7 +139,7 @@ class ShareStoresTest {
         // A host with no network of the engine's: the registrar is Kotlin's, over these doors. The engine's is the test below.
         val consent = BucketConsent { host, bucket -> on.consents(host, bucket) }
         fun registrar(policy: (String) -> SharePolicy? = { LoopbackNet.sharePolicy("127.0.0.1", 9) }) =
-            CoreKit.watchedRepository(Host(keep, tmp.newFolder(), phoneKey, CloudSession.doors(consent), consent, AppLog), { CloudSession.destinationOf(on) }, ArrayList()).links { h, c, t ->
+            CoreKit.watchedRepository(Host(keep, tmp.newFolder(), phoneKey, { _, _ -> null }, consent, AppLog), { CloudSession.destinationOf(on) }, ArrayList()).links { h, c, t ->
                 policy(h)?.let { p ->
                     built = Built(c, t)
                     ShareGateway(p, LoopbackNet.transport(), c, t, FakeShareService.AGENT)
@@ -180,7 +182,7 @@ class ShareStoresTest {
             fun registrar() = CloudSession.repository({ on }, keep, tmp.newFolder(), phoneKey, transports = {
                 check(reachable) { "no connection" }
                 LoopbackNet.named("viewer.example", service.port)
-            }).links(ShareStores.doors).service()
+            }).links().service()
             fun why(r: ServiceRegistrar) = assertThrows(ServiceFailed::class.java) { r.ping() }.why
             assertNull("no site", registrar())
             store.save(ShareSite("https://viewer.example", null, "viewer.example", target))
@@ -206,15 +208,21 @@ class ShareStoresTest {
         }
     }
 
+    /**
+     * The doors the app gave the Kotlin share service until the engine made every request (R31). The app builds none now (`NetworkOnlyInNetTest`); the
+     * gateway behind them is still the oracle's, so its rules stay checked here.
+     */
+    private val doors = ShareDoors { host, consent, token -> SharePolicy.forSite(host)?.let { ShareGateway(it, JdkTransport(), consent, token, ShareStores.USER_AGENT) } }
+
     @Test
     fun theAppsDoorsAreANewGatewayForEachOperationOnlyForASiteHostAndAskTheConsentTheyAreGiven() {
         val owner = FakeShareService.claim(4)
-        val one = checkNotNull(ShareStores.doors.open("viewer.example", { true }, { owner }))
+        val one = checkNotNull(doors.open("viewer.example", { true }, { owner }))
         assertEquals("viewer.example", one.host)
-        assertNotSame(one, ShareStores.doors.open("viewer.example", { true }, { owner }))
-        for (refused in listOf("127.0.0.1", "viewer", "", "Viewer.Example")) assertNull(refused, ShareStores.doors.open(refused, { true }, { owner }))
+        assertNotSame(one, doors.open("viewer.example", { true }, { owner }))
+        for (refused in listOf("127.0.0.1", "viewer", "", "Viewer.Example")) assertNull(refused, doors.open(refused, { true }, { owner }))
         // The consent given is the one asked. With no token as well, a door that ignored it would stop at the token, still before any
         // socket: this case never reaches the network, even when it fails. That the token given is the one sent is NetworkOnlyInNetTest's count.
-        assertThrows(NetError.ConsentRequired::class.java) { ShareStores.doors.open("viewer.example", { false }, { null })!!.send("GET", "/api/owner/ping") }
+        assertThrows(NetError.ConsentRequired::class.java) { doors.open("viewer.example", { false }, { null })!!.send("GET", "/api/owner/ping") }
     }
 }

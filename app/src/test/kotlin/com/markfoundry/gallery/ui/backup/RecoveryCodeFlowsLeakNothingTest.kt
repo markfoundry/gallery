@@ -32,7 +32,7 @@ class RecoveryCodeFlowsLeakNothingTest {
         "a toast or a snackbar" to Regex("""\bToast\b|showSnackbar|SnackbarHost"""),
         "the app's own folders or shared storage" to Regex("""filesDir|cacheDir|noBackupFilesDir|externalFilesDir|externalCacheDir|dataDir|\bFile\(|FileWriter|createTempFile|FileProvider|MediaStore|Environment\."""),
         "saved state or preferences" to Regex("""rememberSaveable|onSaveInstanceState|SavedStateHandle|SharedPreferences|DataStore"""),
-        "the network" to Regex("""java\.net|HttpURLConnection|okhttp|BucketGateway|JdkTransport|CloudSession\.doors"""),
+        "the network" to Regex("""java\.net|HttpURLConnection|okhttp|BucketGateway|JdkTransport|CloudSession\.transports"""),
     )
 
     @Test
