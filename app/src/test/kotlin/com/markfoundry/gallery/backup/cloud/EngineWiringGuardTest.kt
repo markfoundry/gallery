@@ -79,11 +79,11 @@ class EngineWiringGuardTest {
     private val staysKotlin: Map<String, Set<String>> = mapOf(
         // Setting a bucket up: its own consent, its own door, and the one writer of the key file.
         "BucketSetup" to setOf("backup/cloud/CloudSetupFlow.kt", "backup/cloud/CloudStores.kt"),
-        // The key file, read for the recovery code's check and "is there a key"; forgetKeys deletes it.
-        "CloudSecrets" to setOf("backup/cloud/RecoveryProof.kt", "backup/cloud/CloudStores.kt"),
+        // The key file, read for "is there a key"; forgetKeys deletes it. The recovery code's check and show are the engine's.
+        "CloudSecrets" to setOf("backup/cloud/CloudStores.kt"),
         "forgetKeys" to setOf("backup/cloud/CloudStores.kt"),
-        // The run's state, read only (lost files, the list's format): the engine replaces the file whole, so a read sees one state.
-        "CloudState" to setOf("backup/cloud/CloudStores.kt", "data/LibraryViewModel.kt"),
+        // The run's state, read only (the list's format; the lost files are the engine's to read): the engine replaces the file whole.
+        "CloudState" to setOf("backup/cloud/CloudStores.kt"),
         // The share service: ping, cancel and "cancel all" are requests to it alone; a registration is the engine's.
         "ServiceRegistrar" to setOf("ui/backup/ShareLinksModel.kt", "ui/backup/ShareSiteModel.kt", "ui/cloudlib/ShareSheetModel.kt"),
         "ShareGateway" to setOf("backup/cloud/ShareStores.kt"),
@@ -121,12 +121,12 @@ class EngineWiringGuardTest {
         // While the library cannot be loaded the card's own taps are Kotlin's, with no engine beside them: its run is refused before a session is made.
         val refused = restore.indexOf("if (host.transports != null) return@RestoreJob RestoreOpen.Cannot(CloudWhy.FORMAT_UNAVAILABLE)")
         assertTrue("no Kotlin restore for a host with a network", refused in 0 until restore.indexOf("RestoreSession("))
-        // And every host the app makes has one, but the setup's, which makes no repository.
+        // And every host the app makes has one, the setup's too.
         val hosts = SourceScan.appFiles().flatMap { (path, file) ->
             val text = SourceScan.code(file)
             listOf("Repository", "BucketSetup").flatMap { of -> SourceScan.calls(text, of).flatMap { it.second }.filter { it.startsWith("Host(") }.map { Triple(path, of, SourceScan.args(it, 4).size) } }
         }
-        assertEquals(listOf(Triple("backup/cloud/CloudStores.kt", "Repository", TRANSPORTS + 1), Triple("backup/cloud/CloudStores.kt", "BucketSetup", TRANSPORTS)), hosts)
+        assertEquals(listOf(Triple("backup/cloud/CloudStores.kt", "Repository", TRANSPORTS + 1), Triple("backup/cloud/CloudStores.kt", "BucketSetup", TRANSPORTS + 1)), hosts)
         assertEquals("no other Host", 2, SourceScan.appFiles().sumOf { (_, file) -> Regex("""(?<![A-Za-z])Host\(""").findAll(SourceScan.code(file)).count() })
     }
 
@@ -138,7 +138,7 @@ class EngineWiringGuardTest {
         }
         // The state is only read, whoever holds one.
         val state = Regex("""CloudStores\.state\([^)]*\)\s*\.?(\w+)""")
-        assertEquals(setOf("lostIds", "format"), app.values.flatMap { text -> state.findAll(text).map { it.groupValues[1] } }.toSet())
+        assertEquals(setOf("format"), app.values.flatMap { text -> state.findAll(text).map { it.groupValues[1] } }.toSet())
     }
 
     @Test

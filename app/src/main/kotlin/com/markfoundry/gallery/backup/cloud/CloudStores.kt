@@ -327,6 +327,6 @@ object CloudSession {
      */
     fun setup(context: Context, consent: BucketConsent): BucketSetup {
         val app = context.applicationContext
-        return BucketSetup(Host(app.noBackupFilesDir, app.cacheDir, KeystoreDeviceKey(CloudStores.KEY_ALIAS), doors(consent), consent, AppLog, android.os.SystemClock::elapsedRealtime))
+        return BucketSetup(Host(app.noBackupFilesDir, app.cacheDir, KeystoreDeviceKey(CloudStores.KEY_ALIAS), doors(consent), consent, AppLog, android.os.SystemClock::elapsedRealtime, ::transports))
     }
 }
