@@ -432,3 +432,5 @@ The bindings of every R31 stage, generated once. Nothing that ships calls them y
   while the library cannot be used: the ledger keeps Kotlin's `BackupFinishCodec`, held equal by `PlanOnEngineTest`.
 - `EngineDrive.run` takes the process's run flag itself: a worker that holds `tryEnter()` gets null every time (`tryEnterHost()` instead).
 - A size or a free space a drive does not say is null, never 0.
+- The `///` text of an exported item is part of its checksum and of `gcb_ffi.kt`: a stage that fills a body leaves it alone. "UniFFI API
+  checksum mismatch" in a test means the Kotlin class is older than the library: run `:sealed-bucket:rust-bridge:compileKotlin --rerun`.
