@@ -12,6 +12,9 @@ import com.markfoundry.sealedbucket.backup.cloud.CloudSecrets
 import com.markfoundry.sealedbucket.backup.cloud.CoreKit
 import com.markfoundry.sealedbucket.backup.cloud.Host
 import com.markfoundry.sealedbucket.backup.cloud.ShareLinks
+import com.markfoundry.sealedbucket.backup.cloud.share.ServiceFailed
+import com.markfoundry.sealedbucket.backup.cloud.share.ServiceRegistrar
+import com.markfoundry.sealedbucket.backup.cloud.share.ServiceWhy
 import com.markfoundry.sealedbucket.backup.cloud.share.ShareId
 import com.markfoundry.sealedbucket.backup.cloud.share.ShareList
 import com.markfoundry.sealedbucket.backup.cloud.share.ShareRecord
@@ -131,8 +134,10 @@ class ShareStoresTest {
         val store = ShareSiteStore(File(keep, ShareSiteStore.FILE), phoneKey)
         val owner = FakeShareService.claim(4)
         var built: Built? = null
+        // A host with no network of the engine's: the registrar is Kotlin's, over these doors. The engine's is the test below.
+        val consent = BucketConsent { host, bucket -> on.consents(host, bucket) }
         fun registrar(policy: (String) -> SharePolicy? = { LoopbackNet.sharePolicy("127.0.0.1", 9) }) =
-            CloudSession.repository({ on }, keep, tmp.newFolder(), phoneKey).links { h, c, t ->
+            CoreKit.watchedRepository(Host(keep, tmp.newFolder(), phoneKey, CloudSession.doors(consent), consent, AppLog), { CloudSession.destinationOf(on) }, ArrayList()).links { h, c, t ->
                 policy(h)?.let { p ->
                     built = Built(c, t)
                     ShareGateway(p, LoopbackNet.transport(), c, t, FakeShareService.AGENT)
@@ -163,6 +168,42 @@ class ShareStoresTest {
         store.clear()
         assertFalse(b.consent.allows("viewer.example"))
         assertNull(b.token())
+    }
+
+    @Test
+    fun theEnginesRegistrarReadsTheConsentAndTheTokenFromTheSealedSiteForEveryRequestAsTheApp() {
+        val store = ShareSiteStore(File(keep, ShareSiteStore.FILE), phoneKey)
+        val owner = FakeShareService.claim(4)
+        // The fake takes only the app's own `User-Agent`, which the engine's fixed one must equal.
+        FakeShareService(owner, ShareStores.USER_AGENT).use { service ->
+            var reachable = true
+            fun registrar() = CloudSession.repository({ on }, keep, tmp.newFolder(), phoneKey, transports = {
+                check(reachable) { "no connection" }
+                LoopbackNet.named("viewer.example", service.port)
+            }).links(ShareStores.doors).service()
+            fun why(r: ServiceRegistrar) = assertThrows(ServiceFailed::class.java) { r.ping() }.why
+            assertNull("no site", registrar())
+            store.save(ShareSite("https://viewer.example", null, "viewer.example", target))
+            assertNull("no token", registrar())
+            val site = ShareSite("https://viewer.example", owner, "viewer.example", target)
+            store.save(site)
+            reachable = false
+            assertNull("no connection to be had", registrar())
+            reachable = true
+            val r = checkNotNull(registrar())
+            r.ping()
+            store.save(site.withConsent(false))
+            assertEquals(ServiceWhy.NOT_ALLOWED, why(r))
+            store.save(site.withToken(FakeShareService.claim(8)))
+            assertEquals("the new token is the one sent", ServiceWhy.TOKEN_REFUSED, why(r))
+            assertEquals(FakeShareService.claim(8), service.requests.last().headers["x-gallery-owner"])
+            store.save(site.withViewer("https://other.example"))
+            assertEquals(ServiceWhy.NOT_ALLOWED, why(r))
+            store.clear()
+            assertEquals(ServiceWhy.NOT_ALLOWED, why(r))
+            assertEquals("the ping and the refused token only", 2, service.requests.size)
+            assertEquals(emptyList<String>(), service.problems)
+        }
     }
 
     @Test

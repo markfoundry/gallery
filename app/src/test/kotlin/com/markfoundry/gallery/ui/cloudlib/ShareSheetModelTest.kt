@@ -41,11 +41,14 @@ import org.junit.Test
 /**
  * The share sheet's steps (sealed-bucket/spec/WEB_SHARING.md section 7) on fakes: the site first, the items in the bucket, more than 500 said plainly, private
  * folders asked with a count, the tier's choices and custom bounds, the request "Create link" makes, a failed registration that offers (never makes) a
- * tier 1 link with a new id, a stop, and mobile data. Everything runs on the caller's thread ([Dispatchers.Unconfined]).
+ * tier 1 link with a new id, a stop, and mobile data. Everything runs on the caller's thread ([Dispatchers.Unconfined]). The Kotlin share
+ * service here, the engine's in [ShareSheetModelRustTest].
  */
-class ShareSheetModelTest {
-    private val owner = FakeShareService.claim(7)
-    private val service = FakeShareService(owner)
+open class ShareSheetModelTest {
+    protected val owner = FakeShareService.claim(7)
+    /** The one `User-Agent` the service takes. */
+    protected open val agent = FakeShareService.AGENT
+    protected val service by lazy { FakeShareService(owner, agent) }
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
     private val viewer = "https://viewer.example"
     private val now = 1_767_004_200_000L
@@ -88,14 +91,14 @@ class ShareSheetModelTest {
         ShareSheetModel(
             ShareSheetParts(
                 maker, { site },
-                {
-                    ServiceRegistrar(ShareGateway(LoopbackNet.sharePolicy("127.0.0.1", service.port), LoopbackNet.transport(), { true }, { owner }, FakeShareService.AGENT))
-                        .also { registrars += it }
-                },
+                { registrar().also { registrars += it } },
                 { it.id in private },
             ),
             ids, scope, { now }, io, backoff,
         ).also { it.start() }
+
+    protected open fun registrar(): ServiceRegistrar =
+        ServiceRegistrar(ShareGateway(LoopbackNet.sharePolicy("127.0.0.1", service.port), LoopbackNet.transport(), { true }, { owner }, FakeShareService.AGENT))
 
     private fun entries(n: Int, videos: Int = 0) = (1..n).map { LibraryKit.entry(it, mime = if (it <= videos) "video/mp4" else "image/jpeg") }
 
