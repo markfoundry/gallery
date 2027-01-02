@@ -44,7 +44,9 @@ class BackupTopTest {
     fun aMissingKeyHasOneButtonThatSetsItUpAgain() {
         assertEquals(Kind.KEY_MISSING, kind(hasKey = false, dest = DestState.NO_ACCESS))
         assertEquals("The key is missing on this phone", BackupTop.headline(Kind.KEY_MISSING, 3, false, us))
-        assertEquals("Set up this cloud again to go on backing up.", BackupTop.detail(Kind.KEY_MISSING, 3, last, us))
+        // The setup refuses a key file that does not open, so the words say what comes before it.
+        val detail = BackupTop.detail(Kind.KEY_MISSING, 3, last, us)
+        assertTrue(detail, detail.indexOf("restart the phone") in 0 until detail.indexOf("set up this cloud again") && "Stop using" in detail)
         assertEquals(Fix.SET_UP, BackupTop.fix(Kind.KEY_MISSING))
         assertFalse(BackupTop.offersBackUp(Kind.KEY_MISSING))
     }
