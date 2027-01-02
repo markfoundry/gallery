@@ -74,7 +74,6 @@ import coil3.ImageLoader
 import coil3.request.CachePolicy
 import com.markfoundry.sealedbucket.backup.cloud.library.CloudLibrary
 import com.markfoundry.sealedbucket.backup.cloud.library.LibraryRows
-import com.markfoundry.sealedbucket.backup.cloud.library.MarksPending
 import com.markfoundry.sealedbucket.backup.cloud.library.RestoreQueue
 import com.markfoundry.sealedbucket.backup.cloud.library.RestoreStatus
 import com.markfoundry.gallery.backup.cloud.removal.CloudDeletes
@@ -262,8 +261,8 @@ fun CloudLibraryScreen(
                 // looked at (the sheet says which of them stay on this phone).
                 // While it is off its label says why (read by TalkBack and shown on a long press).
                 deletes?.let {
-                    val off = page.deleteOff ?: DeleteText.OFF_PHONE.takeIf { tiles.rows is MarksPending }
-                    ToolbarAction(CloudLibraryPage.deleteLabel(off), Icons.Outlined.Delete, { deleting = CloudTiles.deleteItems(tiles.rows, tiles.idsOf(selection.ids)) }, enabled = off == null && page.selectEnabled && selection.ids.isNotEmpty(), destructive = true)
+                    val off = CloudLibraryPage.binOff(page, tiles.rows)
+                    ToolbarAction(CloudLibraryPage.deleteLabel(off), Icons.Outlined.Delete, { deleting = CloudTiles.deleteItems(tiles.rows, tiles.idsOf(selection.ids)) }, enabled = CloudLibraryPage.binOn(page, tiles.rows, selection.ids.isNotEmpty()), destructive = true)
                 },
             ),
         )

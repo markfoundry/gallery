@@ -164,16 +164,17 @@ private fun Said(text: String) {
  * The confirm sheet of "Delete from cloud" for the chosen [items] (the rows as the library showed them): how many and how much, what leaves,
  * what stays on this phone, the hold and what is permanent after it. The red button works only once the count is typed, and then saves the
  * request on this phone ([CloudDeletes.delete] with exactly the items shown); nothing is sent from here. When it cannot be saved the words stay
- * in the sheet. [onAsked]: the request was saved. The sheet cannot be left between the tap and its answer.
+ * in the sheet. [onAsked]: the request was saved. The sheet cannot be left between the tap and its answer. [askCount] off: the viewer's Delete of
+ * the one item on screen, a plain Confirm or Cancel; with any other number of items the count is typed all the same.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun DeleteSheet(deletes: CloudDeletes, items: List<DeleteItem>, librarySize: Int, onDismiss: () -> Unit, onAsked: () -> Unit) {
+fun DeleteSheet(deletes: CloudDeletes, items: List<DeleteItem>, librarySize: Int, onDismiss: () -> Unit, onAsked: () -> Unit, askCount: Boolean = true) {
     val locale = LocalConfiguration.current.locales[0]
     val scope = rememberCoroutineScope()
     val firstDelete by produceState(false, deletes) { value = deletes.firstDelete() }
     val cannotErase by rememberCannotErase(deletes)
-    val page = remember(items, librarySize, firstDelete, cannotErase, locale) { DeleteSheetPage.of(items, librarySize, firstDelete, cannotErase, locale = locale) }
+    val page = remember(items, librarySize, firstDelete, cannotErase, locale) { DeleteSheetPage.of(items, librarySize, firstDelete, cannotErase, locale = locale, askCount = askCount) }
     var typed by remember(items) { mutableStateOf("") }
     var refused by remember(items) { mutableStateOf<String?>(null) }
     // While the request is being saved the sheet stays: Back, a swipe and Cancel wait for the answer, so the sheet is never gone with a
@@ -189,7 +190,7 @@ fun DeleteSheet(deletes: CloudDeletes, items: List<DeleteItem>, librarySize: Int
                 for (warning in page.warnings) Text(warning, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error)
                 if (page.details.isNotEmpty()) DetailsRow(DeleteText.MORE_DETAILS, page.details)
             }
-            if (page.count > 0) TypedCount(page.typeLabel, typed) { typed = it }
+            if (page.count > 0 && page.asksCount) TypedCount(page.typeLabel, typed) { typed = it }
             refused?.let { Said(it) }
             RedButton(page.button, enabled = page.mayConfirm(typed) && !asking.value) {
                 asking.value = true

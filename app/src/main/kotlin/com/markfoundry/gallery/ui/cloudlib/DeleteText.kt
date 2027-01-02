@@ -29,6 +29,7 @@ object DeleteText {
     const val OK = "OK"
     const val PUT_BACK = "Put back"
     const val ERASE_NOW = "Erase now"
+    const val CONFIRM = "Confirm"
     const val ERASE_ALL_NOW = "Erase all now"
     const val BACK_UP_AGAIN = "Back up again"
     const val LOADING = "Reading what was deleted"
@@ -285,9 +286,11 @@ data class DeleteSheetPage(
     val notOnPhone: Int,
     val typeLabel: String,
     val button: String,
+    /** False only for one item deleted from the viewer: Confirm with nothing typed. */
+    val asksCount: Boolean = true,
 ) {
-    /** The red button: something is chosen and its count was typed. */
-    fun mayConfirm(typed: String): Boolean = CloudDeleteRules.mayConfirm(count, typed)
+    /** The red button: something is chosen and, where it is asked, its count was typed. */
+    fun mayConfirm(typed: String): Boolean = if (asksCount) CloudDeleteRules.mayConfirm(count, typed) else count == 1
 
     companion object {
         /** [cannotErase]: an earlier run found that the key in use can only hide ([CloudDeleteFacts.cannotErase]); the sheet then promises no erasure. */
@@ -298,6 +301,7 @@ data class DeleteSheetPage(
             cannotErase: Boolean = false,
             days: Int = CloudDeleteRules.HOLD_DAYS,
             locale: Locale = Locale.getDefault(),
+            askCount: Boolean = true,
         ): DeleteSheetPage {
             val chosen = items.distinctBy { it.id }
             val count = chosen.size
@@ -318,7 +322,9 @@ data class DeleteSheetPage(
                 DeleteText.FIRST_DELETE.takeIf { firstDelete },
             )
             val details = listOf(DeleteText.NOTHING_YET, DeleteText.SOONER, DeleteText.NOT_BACKED_UP_AGAIN, DeleteText.LINKS)
-            return DeleteSheetPage(DeleteText.title(count, locale), facts, warnings, details, count, count - onPhone, DeleteText.typeLabel(count), DeleteText.deleteButton(count, locale))
+            val asks = askCount || count != 1
+            val button = if (asks) DeleteText.deleteButton(count, locale) else DeleteText.CONFIRM
+            return DeleteSheetPage(DeleteText.title(count, locale), facts, warnings, details, count, count - onPhone, DeleteText.typeLabel(count), button, asks)
         }
     }
 }

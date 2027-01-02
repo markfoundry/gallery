@@ -5,6 +5,7 @@ import com.markfoundry.sealedbucket.backup.cloud.CloudWhy
 import com.markfoundry.sealedbucket.backup.cloud.library.LibraryHealth
 import com.markfoundry.sealedbucket.backup.cloud.library.LibraryRows
 import com.markfoundry.sealedbucket.backup.cloud.library.LibraryState
+import com.markfoundry.sealedbucket.backup.cloud.library.MarksPending
 import com.markfoundry.sealedbucket.backup.cloud.library.ObjectsCheck
 import java.time.ZoneId
 import java.util.Locale
@@ -373,9 +374,14 @@ class CloudLibraryPageTest {
         assertTrue("Select and Restore stay on for a saved list: only the bin is stricter", page(off.getValue("a saved list that could not be checked")).selectEnabled)
         // The bin follows the page's rule and says why it is off; the phone not looked at yet is the second reason.
         val screen = java.io.File("src/main/kotlin/com/markfoundry/gallery/ui/cloudlib/CloudLibraryScreen.kt").readText()
-        assertTrue(screen.contains("val off = page.deleteOff ?: DeleteText.OFF_PHONE.takeIf { tiles.rows is MarksPending }"))
+        val complete = page(LibraryState.Ready(list, checked, saved, fresh = true))
+        assertNull(CloudLibraryPage.binOff(complete, list))
+        assertEquals(DeleteText.OFF_PHONE, CloudLibraryPage.binOff(complete, MarksPending(list)))
+        assertFalse("nothing chosen", CloudLibraryPage.binOn(complete, list, chosen = false))
+        assertTrue(CloudLibraryPage.binOn(complete, list, chosen = true))
+        assertTrue(screen.contains("val off = CloudLibraryPage.binOff(page, tiles.rows)"))
         assertTrue(screen.contains("ToolbarAction(CloudLibraryPage.deleteLabel(off), Icons.Outlined.Delete,"))
-        assertTrue(screen.contains("enabled = off == null && page.selectEnabled && selection.ids.isNotEmpty(), destructive = true)"))
+        assertTrue(screen.contains("enabled = CloudLibraryPage.binOn(page, tiles.rows, selection.ids.isNotEmpty()), destructive = true)"))
         assertEquals("the bin is the only way to the confirm sheet", 1, Regex("""deleting = CloudTiles\.deleteItems\(""").findAll(screen).count())
     }
 }

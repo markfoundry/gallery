@@ -40,7 +40,7 @@ class DeleteFromCloudEntryPointsTest {
         Regex("""\.request\(.*RemovalMode""") to (setOf("PhoneCloudDeletes.kt") to "a request is saved only by the screens' entry point"),
         Regex("""\.removals\.run\(""") to (setOf("CloudDeleteWorker.kt") to "the writer runs only as the worker's work, never from a tap"),
         Regex("""(?<![A-Za-z])(?<!class )PhoneCloudDeletes\(""") to (setOf("CloudRoutes.kt") to "the entry point is made for the Cloud library's visit only"),
-        Regex("""\bdeletes\.delete\(|\.eraseNow\(""") to (setOf("DeleteSheets.kt") to "a delete and an erase are asked only by a confirm sheet, after the typed count"),
+        Regex("""\bdeletes\.delete\(|\.eraseNow\(""") to (setOf("DeleteSheets.kt") to "a delete and an erase are asked only by a confirm sheet"),
         Regex("""(?<![A-Za-z])(?<!class )CloudDeleteWorker>""") to (setOf("CloudDeleteWorker.kt") to "the work is asked for by its own scheduler"),
     )
 
