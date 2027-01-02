@@ -138,7 +138,7 @@ would scan them). If the drive refuses to make `.nomedia` on the external storag
 cloud provider has no scanner to keep out, so it is let through). Choosing DCIM, or the whole phone, as the destination is
 therefore safe: `BackupConfig.folderOnThisPhone` is `<picked>/Photos backup`, so `DCIM/Camera` is still backed up. `By
 date` is `Photos backup/2026/12/IMG_1.jpg` by the date taken (taken, else modified, else added; no date at all goes in
-`Undated`), with the year and the month in Latin digits whatever the phone's language; `Like on this phone` mirrors the folders. Folder and file names have `\ / : * ? " < > |`, control characters and
+`Undated`); `Like on this phone` mirrors the folders. Folder and file names have `\ / : * ? " < > |`, control characters and
 DEL replaced with `_`, no trailing dot or space, and are cut by **UTF-8 bytes** (200 for a file name, 120 for a folder, so
 " (1)" and the `.photos-part` suffix still fit in 255), never in the middle of a character. Folder names are compared
 without case, in the engine's cache too. A folder name that a *file* already holds becomes "name (1)" once and the same
