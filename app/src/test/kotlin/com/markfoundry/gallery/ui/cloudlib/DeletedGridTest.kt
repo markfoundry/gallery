@@ -123,6 +123,14 @@ class DeletedGridTest {
     }
 
     @Test
+    fun anItemNotedWithNoFolderIsBlurredOnceAnyFolderIsPrivate() {
+        val item = held(1).copy(isPrivate = false, folderPrint = null)
+        assertFalse(DeletedGrid.private(item))
+        assertTrue(DeletedGrid.private(item, setOf(folderPrint("DCIM/Family/"))))
+        assertFalse(DeletedGrid.private(item.copy(folderPrint = folderPrint("DCIM/Camera/")), setOf(folderPrint("DCIM/Family/"))))
+    }
+
+    @Test
     fun showAllEndsWhenTheAppLeavesTheScreen() {
         assertFalse(DeletedGrid.revealed(null, 0))
         assertTrue(DeletedGrid.revealed(3, 3))

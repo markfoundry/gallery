@@ -23,9 +23,10 @@ internal object DeletedGrid {
 
     /**
      * Blurred unless this phone noted that it was not private (a deleted item's list no longer says), and blurred when the folder noted with it is
-     * one marked private now ([marked]: the [folderPrint] of each).
+     * one marked private now ([marked]: the [folderPrint] of each). With any folder marked, an item noted with no folder may be from one: blurred.
      */
-    fun private(item: HeldItem, marked: Set<String> = emptySet()): Boolean = item.isPrivate != false || item.folderPrint in marked
+    fun private(item: HeldItem, marked: Set<String> = emptySet()): Boolean =
+        item.isPrivate != false || item.folderPrint in marked || (item.folderPrint == null && marked.isNotEmpty())
 
     /** "Show all" holds until the app leaves the screen: [shownAt] is the count of leaves it was granted at ([PrivateBlur.backgrounds]). */
     fun revealed(shownAt: Int?, backgrounds: Int): Boolean = shownAt == backgrounds
