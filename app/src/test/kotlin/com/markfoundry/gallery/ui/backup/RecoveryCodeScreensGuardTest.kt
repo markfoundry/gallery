@@ -57,9 +57,10 @@ class RecoveryCodeScreensGuardTest {
     @Test
     fun theRecoveryCodeDialogReadsTheCodeThroughTheOneReaderAndZeroesTheMasterKeyAndTheCodeWhenItGoes() {
         val dialog = body("ui/backup/RecoveryCodeDialog.kt", "RecoveryCodeDialog")
-        assertTrue("the code is read by the reader that zeroes the master key that comes with it: $dialog", dialog.contains("SavedCode.read(context)"))
-        val reader = SourceScan.code(SourceScan.files().first { it.first == "backup/cloud/RecoveryProof.kt" }.second).substringAfter("fun read(")
-        assertTrue("the master key is zeroed at once: $reader", reader.contains("saved.master.fill(0)"))
+        assertTrue("the code is read by the one reader: $dialog", dialog.contains("SavedCode.read(context)"))
+        // The engine opens the file, so the master key never reaches Kotlin; its code object is wiped once the screen's copy is made.
+        val reader = SourceScan.code(SourceScan.files().first { it.first == "backup/cloud/engine/EngineKeysOf.kt" }.second).substringAfter("fun Repository.keptCode(")
+        assertTrue("the engine's code is discarded: $reader", Regex("""finally\s*\{\s*held\.discard\(\)""").containsMatchIn(reader))
         assertTrue("the code's bytes go with the dialog", dialog.contains("onDispose { code?.wipe() }"))
     }
 

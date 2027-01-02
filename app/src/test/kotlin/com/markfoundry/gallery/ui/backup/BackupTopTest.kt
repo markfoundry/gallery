@@ -2,6 +2,7 @@ package com.markfoundry.gallery.ui.backup
 
 import com.markfoundry.gallery.backup.BackupMessages
 import com.markfoundry.gallery.backup.BackupWorkState
+import com.markfoundry.gallery.backup.NotKnown
 import com.markfoundry.gallery.ui.backup.BackupTop.Fix
 import com.markfoundry.gallery.ui.backup.BackupTop.Kind
 import java.util.Locale
@@ -21,6 +22,19 @@ class BackupTopTest {
         isCloud: Boolean = true, hasKey: Boolean = true, allowed: Boolean = true, dest: DestState = DestState.CONNECTED,
         work: BackupWorkState = idle, counted: Boolean = true, held: Boolean = false, pending: Int = 0,
     ) = BackupTop.kind(isCloud, hasKey, allowed, dest, work, counted, held, pending)
+
+    @Test
+    fun aCountThatIsNotKnownIsNeitherStillCountingNorDone() {
+        fun of(why: NotKnown, held: Boolean = false) = BackupTop.kind(true, true, true, DestState.CONNECTED, idle, true, held, 0, why)
+        assertEquals(Kind.NOT_KNOWN, of(NotKnown.LOST_LIST))
+        assertTrue("a run rewrites a damaged list", BackupTop.offersBackUp(Kind.NOT_KNOWN) && BackupTop.primary(Kind.NOT_KNOWN))
+        assertEquals("Could not check what is backed up", BackupTop.headline(Kind.NOT_KNOWN, 0, false))
+        assertEquals("no run can start without the library", Kind.UNUSABLE, of(NotKnown.LIBRARY))
+        assertFalse(BackupTop.offersBackUp(Kind.UNUSABLE))
+        assertEquals(CloudText.FORMAT_UNAVAILABLE_TITLE, BackupTop.headline(Kind.UNUSABLE, 0, false))
+        assertEquals(CloudText.FORMAT_UNAVAILABLE_BODY, BackupTop.detail(Kind.UNUSABLE, 0, "x"))
+        assertEquals(Kind.VAULT, of(NotKnown.LOST_LIST, held = true))
+    }
 
     @Test
     fun aRunThatGoesSaysHowFarItIs() {

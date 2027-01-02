@@ -12,23 +12,20 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.SecureFlagPolicy
-import com.markfoundry.gallery.backup.cloud.CloudSession
 import com.markfoundry.gallery.backup.cloud.SavedCode
 import com.markfoundry.gallery.domain.CloudConfig
 import com.markfoundry.gallery.ui.components.dot.AlertDialog
 import com.markfoundry.gallery.ui.theme.Spacing
 import com.markfoundry.gallery.ui.vault.SensitiveClip
 import com.markfoundry.gallery.vault.android.VaultSecureWindow
-import com.markfoundry.sealedbucket.backup.cloud.CloudCode
+import com.markfoundry.sealedbucket.backup.cloud.engine.KeptCode
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -44,17 +41,11 @@ internal fun RecoveryCodeDialog(cloud: CloudConfig, onDismiss: () -> Unit) {
     val activity = LocalActivity.current
     val guard = remember { CodeViewGuard(SystemClock::elapsedRealtime) }
     CloseWhenAppLeaves(guard, onDismiss)
-    // Until the read ends nothing is said about the code: "not on this phone" is only for a read that found none.
-    var unusable by remember { mutableStateOf(false) }
-    var read by remember { mutableStateOf(false) }
-    // Only the code is wanted (the master key that comes with it is zeroed on the way), and the code's own bytes go when the dialog does.
-    val code by produceState<CloudCode?>(null) {
-        value = withContext(Dispatchers.IO) { SavedCode.read(context) }
-        // No code read: lost, or a format layer that cannot read it (then it is still there, and the words say so).
-        if (value == null) unusable = withContext(Dispatchers.IO) { !CloudSession.phoneRepository(context).formatUsable() }
-        read = true
-    }
-    DisposableEffect(Unit) { onDispose { code?.wipe() } }
+    // Until the read ends nothing is said about the code: "not on this phone" is only for a read that found no key file.
+    val kept by produceState<KeptCode?>(null) { value = withContext(Dispatchers.IO) { SavedCode.read(context) } }
+    // The code's own bytes go when the dialog does.
+    val code = (kept as? KeptCode.Ok)?.code
+    DisposableEffect(code) { onDispose { code?.wipe() } }
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(CloudText.SHOW_CODE_TITLE) },
@@ -62,13 +53,7 @@ internal fun RecoveryCodeDialog(cloud: CloudConfig, onDismiss: () -> Unit) {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(Spacing.s)) {
                 val c = code
                 if (c == null) {
-                    Text(
-                        when {
-                            !read -> "Opening the saved code."
-                            unusable -> CloudText.FORMAT_UNAVAILABLE_TITLE + ". " + CloudText.FORMAT_UNAVAILABLE_BODY
-                            else -> "The code is not on this phone any more. Use the copy you wrote down."
-                        },
-                    )
+                    Text(RecoveryText.noCode(kept))
                 } else {
                     Text(c.text, style = MaterialTheme.typography.titleMedium.copy(fontFamily = FontFamily.Monospace))
                     for ((name, value) in CloudText.detailLines(cloud)) Text("$name: $value", style = MaterialTheme.typography.bodySmall)

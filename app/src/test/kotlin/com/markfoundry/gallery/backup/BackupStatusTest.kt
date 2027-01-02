@@ -157,6 +157,9 @@ class BackupStatusTest {
         val o = BackupStatus.overview(configured, camera, emptyMap(), null)
         assertEquals("5 to back up", BackupStatus.toolLine(o, Locale.US))
         assertEquals("Not set up", BackupStatus.toolLine(BackupOverview(configured = false), Locale.US))
+        val unknown = BackupStatus.uncounted(o.copy(mobileNew = 2, mobileWaiting = 1, bigWaiting = 1), NotKnown.LOST_LIST)
+        assertEquals(listOf(0, 0, 0, 0), listOf(unknown.pending, unknown.mobileNew, unknown.mobileWaiting, unknown.bigWaiting))
+        assertEquals("never up to date", "Could not check", BackupStatus.toolLine(unknown, Locale.US))
     }
 
     @Test

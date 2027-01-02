@@ -9,7 +9,7 @@ import com.markfoundry.gallery.backup.BackupStatus
 import com.markfoundry.gallery.backup.BackupStores
 import com.markfoundry.gallery.backup.SelectedPark
 import com.markfoundry.gallery.backup.VaultImportHold
-import com.markfoundry.gallery.backup.cloud.CloudStores
+import com.markfoundry.gallery.backup.cloud.CloudSession
 import com.markfoundry.gallery.backup.cloud.library.DeviceLink
 import com.markfoundry.gallery.backup.cloud.restore.RestoreScheduler
 import com.markfoundry.gallery.data.MediaItem
@@ -17,7 +17,9 @@ import com.markfoundry.gallery.domain.BackupConfig
 import com.markfoundry.gallery.log.Log
 import com.markfoundry.sealedbucket.backup.LedgerFacts
 import com.markfoundry.sealedbucket.backup.LedgerFull
+import com.markfoundry.sealedbucket.backup.cloud.engine.lostFiles
 import com.markfoundry.sealedbucket.backup.cloud.library.RestoreStatus
+import com.markfoundry.sealedbucket.domain.BackupRecord
 import java.io.File
 import java.util.UUID
 import kotlinx.coroutines.flow.Flow
@@ -80,7 +82,13 @@ object SelectedBackups {
     private fun factsOf(app: Context, config: BackupConfig, target: String, library: List<MediaItem>, covered: (MediaItem) -> Boolean): AskFacts {
         val ledger = BackupStores.ledger(app)
         // A bucket's copy counts unless its last check found the object missing, as on the Back up page; a drive is not woken for a tap.
-        val there = if (config.isCloud) BackupStatus.cloudPresence(CloudStores.state(app).lostIds()) else null
+        // With the list not known, no copy in the bucket is vouched for: the run looks at what was picked again.
+        val there: ((BackupRecord) -> Boolean)? = if (!config.isCloud) {
+            null
+        } else {
+            val lost = CloudSession.phoneRepository(app).lostFiles()
+            if (lost == null) ({ false }) else BackupStatus.cloudPresence(lost)
+        }
         val word = LedgerFacts.of(ledger, target)
         return AskFacts(
             config = config,
