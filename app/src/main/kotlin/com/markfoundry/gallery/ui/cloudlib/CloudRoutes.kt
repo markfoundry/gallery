@@ -118,6 +118,7 @@ fun CloudLibraryEntry(entry: NavBackStackEntry, nav: NavController, settings: Ap
                         ids.getOrNull(index)?.let { nav.currentBackStackEntry?.savedStateHandle?.set(CLOUD_VIEWER_ID, it) }
                     },
                     stopBackup = { BackupScheduler.stopOffMain(context) },
+                    openVault = { nav.navigate(Route.VAULT) { launchSingleTop = true } },
                 )
             }
             val start = entry.savedStateHandle.get<String>(CLOUD_START_FILTER)?.let { name -> LibraryFilter.entries.firstOrNull { it.name == name } }
@@ -221,6 +222,9 @@ fun CloudViewerEntry(
         since = since,
         recheck = recheck,
         stripLocationOnShare = settings.stripLocationOnShare,
+        previewStrip = settings.previewStrip,
+        // The library's viewer only: the card of what waits, Cancel and Put back are the library's, not the Photos screen's.
+        deletes = visit.deletes.takeIf { parentRoute == Route.CLOUD_LIBRARY },
     )
 }
 

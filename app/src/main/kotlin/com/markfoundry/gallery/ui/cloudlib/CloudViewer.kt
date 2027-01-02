@@ -35,6 +35,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.BrokenImage
+import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Link
@@ -84,6 +85,7 @@ import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.toSize
 import androidx.compose.ui.viewinterop.AndroidView
@@ -93,6 +95,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil3.compose.AsyncImage
 import coil3.request.ImageRequest
+import com.markfoundry.gallery.backup.cloud.removal.CloudDeletes
 import com.markfoundry.gallery.settings.ViewerBackground
 import com.markfoundry.gallery.ui.components.BarToolbar
 import com.markfoundry.gallery.ui.components.LocalHaptics
@@ -118,8 +121,11 @@ import com.markfoundry.gallery.ui.privacy.rememberRevealGate
 import com.markfoundry.gallery.ui.theme.LocalMotion
 import com.markfoundry.gallery.ui.theme.LocalUiStyle
 import com.markfoundry.gallery.ui.theme.Spacing
+import com.markfoundry.gallery.ui.theme.StripSizes
 import com.markfoundry.gallery.ui.theme.isDot
 import com.markfoundry.gallery.ui.viewer.DismissMath
+import com.markfoundry.gallery.ui.viewer.PageActions
+import com.markfoundry.gallery.ui.viewer.PreviewStripSlot
 import com.markfoundry.gallery.ui.viewer.TOP_SCRIM_HEIGHT
 import com.markfoundry.gallery.ui.viewer.ViewerColors
 import com.markfoundry.gallery.ui.viewer.ViewerDecodeSize
@@ -128,6 +134,7 @@ import com.markfoundry.gallery.ui.viewer.ViewerTopBar
 import com.markfoundry.gallery.ui.viewer.ZoomLimits
 import com.markfoundry.gallery.ui.viewer.ZoomState
 import com.markfoundry.gallery.ui.viewer.bottomScrim
+import com.markfoundry.gallery.ui.viewer.rememberPreviewStrip
 import com.markfoundry.gallery.ui.viewer.rememberZoomState
 import com.markfoundry.gallery.ui.viewer.topScrim
 import com.markfoundry.gallery.ui.viewer.viewerColors
@@ -173,7 +180,7 @@ class CloudViewerNav(
 fun CloudViewerScreen(
     library: CloudLibrary,
     restore: RestoreQueue,
-    ids: List<String>,
+    opened: List<String>,
     startIndex: Int,
     nav: CloudViewerNav,
     onBack: () -> Unit,
@@ -199,11 +206,18 @@ fun CloudViewerScreen(
     recheck: () -> Unit = {},
     // "Remove location when sharing" (Settings > Privacy), for Send.
     stripLocationOnShare: Boolean = false,
+    // "Preview strip" (Settings > Viewer), as in the Photos viewer.
+    previewStrip: Boolean = true,
+    // Delete from cloud for the page shown; null where the viewer offers none.
+    deletes: CloudDeletes? = null,
 ) {
     val context = LocalContext.current
     val density = LocalDensity.current
     val motion = LocalMotion.current
     val haptics = LocalHaptics.current
+    // The pages are what the viewer was opened over, less what was deleted from here (the list keeps it until the request is applied).
+    var gone by rememberSaveable { mutableStateOf(arrayListOf<String>()) }
+    val ids = remember(opened, gone) { if (gone.isEmpty()) opened else opened - gone.toHashSet() }
     val pager = rememberPagerState(startIndex.coerceIn(0, (ids.size - 1).coerceAtLeast(0))) { ids.size }
     var chrome by remember { mutableStateOf(true) }
     var info by remember { mutableStateOf<String?>(null) }
@@ -211,6 +225,8 @@ fun CloudViewerScreen(
     var asking by remember { mutableStateOf<List<String>?>(null) }
     // The id a link is being made of.
     var sharingId by remember { mutableStateOf<String?>(null) }
+    // The bin as it was when Delete was tapped: the confirm sheet is about that item, whatever the pager does.
+    var deleting by remember { mutableStateOf<ViewerBin?>(null) }
     // What Send was asked for (docs/CLOUD_SEND.md): the page shown when it was tapped.
     var sending by remember { mutableStateOf<SendChoice?>(null) }
     var drag by remember { mutableFloatStateOf(0f) }
@@ -227,7 +243,7 @@ fun CloudViewerScreen(
     val allowed = remember { mutableStateOf(emptySet<String>()) }
     // The item the user opened by a tap, pinned once when the viewer opens (kept across a turn of the phone): the route's saved id follows the page
     // swiped to, so it is never read for this. After the process ended there is none, and the saved pin itself is cleared (CloudVeil.opened).
-    val pin = rememberSaveable { mutableStateOf(if (restored) null else ids.getOrNull(startIndex)) }
+    val pin = rememberSaveable { mutableStateOf(if (restored) null else opened.getOrNull(startIndex)) }
     if (restored && pin.value != null) pin.value = null
     val openedId = CloudVeil.opened(restored, pin.value)
     val veil = rememberCloudVeil(blurInViewer, openedId)
@@ -281,6 +297,16 @@ fun CloudViewerScreen(
             returns++
         }
     }
+    // The preview strip of the Photos viewer over the same ids: thumbnails only (CloudStrip.kt). Shown for two items or more.
+    val strip = if (previewStrip) rememberPreviewStrip(pager) else null
+    val stripSlot = strip?.takeIf { ids.size > 1 }
+    val stripPaper = MaterialTheme.colorScheme.surfaceContainerHigh.toArgb()
+    val stripInk = MaterialTheme.colorScheme.onSurfaceVariant.toArgb()
+    val stripItems = remember(ids, rows, loader, stripPaper, stripInk, returns, lostToo) {
+        CloudStripItems(ids, { ViewerFacts.of(rows, it) }, lostToo, loader, context, stripPaper, stripInk, returns)
+    }
+    // What sits above the toolbar on a page (the video bar, the opening pill) sits above the strip too.
+    val lift = if (stripSlot != null) StripSizes.strip else 0.dp
     BackHandler(onBack = onBack)
     ViewerSystemBars(visible = chrome, lightIcons = colors.lightIcons)
 
@@ -343,11 +369,13 @@ fun CloudViewerScreen(
                 if (facts.isVideo) player.allowMetered(id)
             }
             if (facts.isVideo) {
-                CloudVideoPage(library, loader, player, id, facts, isCurrent, allow, returns, chrome, colors, { chrome = !chrome }, onAllow, nav.openBackup, recheck)
+                CloudVideoPage(library, loader, player, id, facts, isCurrent, allow, returns, chrome, lift, colors, { chrome = !chrome }, onAllow, nav.openBackup, recheck)
             } else {
-                CloudPhotoPage(library, loader, id, facts, isCurrent, onScreen, allow, returns, awake, if (isCurrent) zoom else null, ZoomLimits.doubleTapScale(doubleTapPercent), colors, { chrome = !chrome }, onAllow, nav.openBackup, onBack, recheck)
+                CloudPhotoPage(library, loader, id, facts, isCurrent, onScreen, allow, returns, awake, if (isCurrent) zoom else null, ZoomLimits.doubleTapScale(doubleTapPercent), lift, colors, { chrome = !chrome }, onAllow, nav.openBackup, onBack, recheck)
             }
         }
+
+        strip?.let { CloudScrubPreview(it, stripItems, colors.background) }
 
         val chromeAlpha = DismissMath.chromeAlpha(drag, with(density) { DismissMath.CHROME_FADE_DP.dp.toPx() })
         AnimatedVisibility(
@@ -371,13 +399,24 @@ fun CloudViewerScreen(
                 )
             }
         }
+        if (stripSlot != null) {
+            Box(
+                Modifier
+                    .align(Alignment.BottomCenter)
+                    .graphicsLayer { alpha = chromeAlpha }
+                    .windowInsetsPadding(WindowInsets.navigationBars)
+                    .padding(bottom = Spacing.barHeight + Spacing.barBottom + Spacing.xs),
+            ) {
+                PreviewStripSlot(stripSlot, { chrome && currentId != null && !zoom.zoomed && drag == 0f }, stripItems, colors)
+            }
+        }
     }
 
+    val bin = remember(state, currentId) { CloudViewerDelete.bin(state, currentId) }
     val toolbarKey = remember { Any() }
     BarToolbar(toolbarKey, visible = chrome && currentId != null && drag == 0f) {
         val id = currentId ?: return@BarToolbar
-        ViewerToolbar(
-            actions = first(id) + listOf(
+        val actions = first(id) + listOf(
                 // A covered page restores nothing: the copy would land sharp where its folder is not marked (Pictures/Restored, another phone),
                 // without the lock, as Copy to folder would (docs/PRIVATE-BLUR.md).
                 ToolbarAction(CloudViewerText.RESTORE, Icons.Outlined.Download, { asking = listOf(id) }, enabled = !currentLost && !currentCovered),
@@ -387,9 +426,11 @@ fun CloudViewerScreen(
             ) + listOfNotNull(
                 // Only an item in the bucket has a link, and a covered page shares nothing until it is shown (as Restore).
                 sharing?.let { ToolbarAction(ShareWords.TITLE, Icons.Outlined.Link, { sharingId = id }, enabled = !currentLost && !currentCovered) },
-            ),
-            onBlack = true,
-        )
+                // Opens the confirm sheet only. As the library's bin, so a covered or lost item has it too: the sheet names nothing.
+                deletes?.let { ToolbarAction(CloudLibraryPage.deleteLabel(bin.off), Icons.Outlined.Delete, { deleting = bin }, enabled = bin.item != null, destructive = true) },
+            )
+        // Off while the strip shows another picture than the page the actions would take (PageActions).
+        ViewerToolbar(actions = PageActions.guard(actions) { PageActions.steady(strip, pager) }, onBlack = true)
     }
 
     // Not for a frame over a page that was just covered (the effect above clears it a frame later).
@@ -400,6 +441,27 @@ fun CloudViewerScreen(
                 asking = listOf(it)
             })
         }
+    }
+    val asked = deleting
+    val doomed = asked?.item
+    if (deletes != null && doomed != null) {
+        DeleteSheet(
+            deletes, listOf(doomed), librarySize = asked.librarySize,
+            onDismiss = { deleting = null },
+            onAsked = {
+                deleting = null
+                val next = CloudViewerDelete.pageAfter(ids, doomed.id)
+                if (next == null) {
+                    onBack()
+                } else {
+                    zoom.reset()
+                    gone = ArrayList(gone + doomed.id)
+                    pager.requestScrollToPage(next)
+                }
+            },
+            askCount = false,
+            pictures = { ConfirmPicture(stripThumb(doomed.id, ViewerFacts.of(rows, doomed.id), lostToo(doomed.id), CONFIRM_PX, stripPaper, stripInk, returns), loader) },
+        )
     }
     asking?.let { chosen -> RestoreSheet(restore, chosen, onDismiss = { asking = null }, onStopBackup = nav.stopBackup, onStarted = { asking = null }) }
     sharingId?.let { id -> if (sharing != null) ShareSheet(sharing, listOf(id), onDismiss = { sharingId = null }, onOpenBackup = nav.openBackup) }
@@ -505,6 +567,7 @@ private fun CloudPhotoPage(
     awake: () -> Boolean,
     zoom: ZoomState?,
     doubleTap: Float,
+    lift: Dp,
     colors: ViewerColors,
     onTap: () -> Unit,
     onAllow: () -> Unit,
@@ -618,7 +681,7 @@ private fun CloudPhotoPage(
             }
         }
         when (val p = page) {
-            is PhotoPage.Opening -> if (isCurrent && image == null) OpeningPill(p, facts.sizeBytes, colors, Modifier.align(Alignment.BottomCenter))
+            is PhotoPage.Opening -> if (isCurrent && image == null) OpeningPill(p, facts.sizeBytes, colors, Modifier.align(Alignment.BottomCenter).padding(bottom = lift))
             // A lost page's notice follows its facts now (could not be checked, refused, gone), not the ones the effect last ran with.
             is PhotoPage.Notice -> Notice(CloudViewerModel.pageNotice(facts, p.notice), colors, onAction = { action ->
                 when (action) {
@@ -729,6 +792,7 @@ private fun CloudVideoPage(
     allow: Boolean,
     returns: Int,
     chrome: Boolean,
+    lift: Dp,
     colors: ViewerColors,
     onTap: () -> Unit,
     onAllow: () -> Unit,
@@ -838,7 +902,7 @@ private fun CloudVideoPage(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .windowInsetsPadding(WindowInsets.navigationBars)
-                .padding(bottom = ABOVE_TOOLBAR),
+                .padding(bottom = ABOVE_TOOLBAR + lift),
         ) {
             VideoBar(player, colors)
         }
@@ -959,6 +1023,7 @@ internal suspend fun bindEach(targets: Flow<Any?>, onPhone: suspend (String) -> 
 
 private val ABOVE_TOOLBAR = Spacing.barHeight + Spacing.barBottom + Spacing.sm
 private const val POSTER_PX = 512
+private const val CONFIRM_PX = 192
 private const val POSITION_POLL_MS = 250L
 private const val NOTICE_ALPHA = 0.7f
 private const val PILL_ALPHA = 0.7f

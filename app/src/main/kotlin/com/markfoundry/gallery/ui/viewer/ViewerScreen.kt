@@ -843,7 +843,7 @@ private fun ViewerContent(
                             onCutOut = if (offers(PageAction.CUT_OUT) && CutoutSupport.canCutOut(current.mime, current.name, current.isVideo, current.expiresSec > 0, Build.VERSION.SDK_INT)) ({ cutoutPick = null; cutoutId = current.id }) else null, // cutout
                             onConvert = if (offers(PageAction.CONVERT) && SingleMenu.canConvert(current) && !heicUnavailable) ({ singleRequest = SingleRequest(SingleKind.CONVERT, listOf(current.id)) }) else null, // heicsingle
                             onCompress = if (offers(PageAction.COMPRESS) && SingleMenu.canCompress(current)) ({ singleRequest = SingleRequest(SingleKind.COMPRESS, listOf(current.id)) }) else null, // heicsingle
-                        ),
+                        ).map { e -> e.copy(onClick = { if (PageActions.steady(strip, pager)) e.onClick() }) },
                         onBack = onClose,
                         onFavorite = { actions.setFavorite(listOf(current), !current.favorite) },
                     )
@@ -1066,7 +1066,8 @@ private fun ViewerContent(
             )
         }
         ViewerToolbar(
-            if (live.open && live.found(item.id)) liveTextActions(live, context, ::say) else toolbarActions,
+            // Off while the strip shows another picture than the page (PageActions).
+            PageActions.guard(if (live.open && live.found(item.id)) liveTextActions(live, context, ::say) else toolbarActions) { PageActions.steady(strip, pager) },
             onBlack = colors.toolbarOnBlack,
         )
     }

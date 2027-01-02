@@ -123,6 +123,12 @@ object CloudLibraryPage {
     /** The label of the bin: the action, and while it is off the reason ([off]; the phone not looked at yet is the screen's own, [DeleteText.OFF_PHONE]). */
     fun deleteLabel(off: String?): String = if (off == null) DeleteText.ACTION else "${DeleteText.ACTION}. $off"
 
+    /** Why the bin is off over [page] drawing [rows], or null: the list's own reason, else that the phone was not looked at yet. Bulk and viewer. */
+    fun binOff(page: LibraryPage, rows: LibraryRows): String? = page.deleteOff ?: DeleteText.OFF_PHONE.takeIf { rows is MarksPending }
+
+    /** Whether the bin may be tapped with something [chosen]. */
+    fun binOn(page: LibraryPage, rows: LibraryRows, chosen: Boolean): Boolean = binOff(page, rows) == null && page.selectEnabled && chosen
+
     private fun working(title: String, progress: Float?) =
         LibraryPage(PageKind.WORKING, LibraryRows.EMPTY, message = PageMessage(title, null, null), progress = progress)
 
@@ -287,7 +293,7 @@ class CloudTiles(val rows: LibraryRows, val items: List<MediaItem>, private val 
         /** The chosen tiles [selected] that [rows] still has: a list read again keeps the choice. None when there is no list. */
         /** The rows of [ids] as the delete sheet is handed them: each id once, with the size, kind and "on this phone" mark its tile showed. An id the rows do not name is left out. */
         fun deleteItems(rows: LibraryRows, ids: List<String>): List<DeleteItem> = ids.distinct().mapNotNull { id ->
-            rows.indexOf(id).takeIf { it >= 0 }?.let { DeleteItem(id, rows.sizeBytes(it), rows.isVideo(it), rows.onPhone(it)) }
+            rows.indexOf(id).takeIf { it >= 0 }?.let { DeleteItem(id, rows.sizeBytes(it), rows.isVideo(it), rows.onPhone(it), rows.takenMs(it), rows.isPrivate(it)) }
         }
 
         fun stillThere(selected: Set<Long>, rows: LibraryRows): Set<Long> {

@@ -1849,7 +1849,7 @@ hour, a put back that waited), `RepositoryRemovalsTest` and `RepositoryForgetTes
 `@SealedBucketInternal`; the app opts in only in `backup/cloud/removal/PhoneCloudDeletes.kt` (saves a request a confirm sheet handed it) and
 `backup/cloud/removal/CloudDeleteWorker.kt` (runs the writer as work). `DeleteFromCloudEntryPointsTest` replaces `NoDeleteFromCloudYetTest`: no
 other shipped source or build file names the writer, a request is made only by the first file, a run only by the second, the entry point is made
-only for the Cloud library's visit, and both red buttons are off until the count is typed.
+only for the Cloud library's visit, and both red buttons are off until the count is typed (the exceptions are one item at a time: the viewer's Delete and Erase now of a single item, below).
 
 **The screens (the app's `ui/cloudlib`, words in `DeleteText`).**
 
@@ -1858,8 +1858,13 @@ only for the Cloud library's visit, and both red buttons are off until the count
   out; a saved list that could not be checked and a list read in part keep Select and Restore and never the bin) and the phone was looked at.
   The confirm sheet says how many and how much, that they leave the library on every device, which copies on this phone stay, the 30 days in
   "Deleted from cloud", what is permanent after them, and in red: how many are not on this phone, a large part of the backup, the first delete in
-  this cloud. The red button works only once the count is typed (`CloudDeleteRules.mayConfirm`; asked for every delete and every erase, which is
-  stricter than decision D6). The tap saves the request on this phone and asks for the worker; nothing is sent from the tap.
+  this cloud. The red button works only once the count is typed (`CloudDeleteRules.mayConfirm`; asked for every delete and erase of more than one item
+  and for the bulk Delete of one; the viewer's Delete and Erase now of a single item are Confirm or Cancel). The tap saves the request on this phone and asks for the worker; nothing is sent from the tap.
+- **Delete in the viewer** (the library's viewer, not the one Photos opens): a toolbar action for the item on screen, off exactly when the bin is
+  (`CloudLibraryPage.binOn`) or the list does not name the item. The same sheet and the same request, as Confirm or Cancel with no typed number
+  (owner, 1-02); the item is kept from the tap. After Confirm the viewer drops that page and shows the next one, else the one before, else closes.
+- **Preview strip in the viewer** ("Preview strip", Settings > Viewer): the Photos viewer's strip over the same pages, thumbnails only and never
+  over mobile data (`CloudStrip.kt`). A private item is blurred in it even after its page was shown; a lost one is a plain square.
 - **The card** in the Cloud library: what waits and for what (Wi-Fi, a backup or restore going, the cloud's time, its confirmation, a refusal),
   with Cancel while no run has started on it; then what the last run did, from `RemovalRun`'s counts ("Deleted 12 items from the cloud. They stay
   held for 30 days or more. After that 340 MB is freed in your cloud."). "Erased" is said only of what the purge says is gone, never with a key that cannot erase.
@@ -1884,10 +1889,21 @@ only for the Cloud library's visit, and both red buttons are off until the count
   the items says "It already started, so it cannot be taken back. You can put it back after." (nothing is promised of an erase), never
   "try again"; "Could not cancel now ... Try again in a moment." is said only when the saved requests could not be opened. Then what the last run did, from `RemovalRun`'s counts ("Deleted 12 items from the cloud. They stay
   held for 30 days, then 340 MB is freed in your cloud."). "Erased" is said only of what the purge says is gone, never with a key that cannot erase.
-- **Deleted from cloud** (the library's menu, and Show on the card): the lines of the list read whole in this visit (`LibraryVisit.deleted`), each
-  with Put back, Erase now (a second step with the typed count) or Back up again (only once it can no longer be put back and its file is on this
-  phone), and Erase all now. A put back and an erase hand back exactly the line that was shown (`seenOf`). No thumbnail is drawn: the list of a
-  deleted item no longer says whether its folder was private. Any answer of the writer but "queued" is said as "could not be done now",
+- **Deleted from cloud** (the library's menu, and Show on the card): a grid (`DeletedScreen`) of the lines of the list read whole in this visit
+  (`LibraryVisit.deleted`), in the library's place. A tile is the item's thumbnail through the library's loader, never an original, with its days
+  left. Long press or Select, Select all, then Put back or Erase now over the selection, each taking only the items it can act on; a tap shows one
+  larger with the same actions and Back up again. "Erase all" is Select all then Erase now. The erase confirm shows thumbnails and says how many,
+  that it is permanent and how many have no copy here; one item is Confirm or Cancel, more are typed (owner, 1-02: this replaces D6's typed count
+  for a single item with no phone copy). A put back and an erase hand back exactly the line that was shown (`seenOf`).
+- **What a tile may draw.** The cloud's list keeps no name, date or private flag of a deleted item. This phone notes the date and the flag when it
+  deletes (`DeleteNotes`). An item noted as private, or not noted (deleted on another device or before this), is blurred, and its larger view
+  asks the Vault's lock first. Names are not shown. A mark of the folder (a digest, not its
+  name) is noted for an item that was not private, so a folder marked private later blurs it. "Show all" asks the Vault's lock once and shows every
+  tile sharp until the app leaves the screen, keeping no sharp private picture in memory. A note goes once its item was put back, or erased with no
+  file on this phone.
+- **Buttons and the confirm.** In both viewers no button acts while the preview strip shows another picture than the page (`PageActions`). A
+  one-tap Confirm is on only once its sheet stands still (`sheetSettled`), and the viewer's shows the item's thumbnail.
+  Any answer of the writer but "queued" is said as "could not be done now",
   **but for one**: a request refused because some of its items already wait for an earlier request says how many ("3 of these already wait for
   an earlier request. Nothing was changed."), on the confirm sheet too, and never "try again" (a second try is refused the same way). A tap
   in the list is saved in one piece and one at a time (`OneAsk`): a double tap asks once, and a closed sheet does not cut a save from its answer.
