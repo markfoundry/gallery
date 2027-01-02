@@ -167,7 +167,9 @@ Not ported (S3):
   `BackupEngineTest`, `DrivePresenceTest` and `SafBackupTargetTest` run on both engines, and `DriveParityTest` runs random
   libraries, drives and troubles through both. Different on purpose: folder years and months are always in Latin digits; half a
   surrogate pair in a name becomes `_`; a skipped file's row that a full phone refuses is dropped, and a phone's file whose read
-  breaks with a runtime error half way is one failed file (both as for a bucket); a stop during a comparison opens one file less.)
+  breaks with a runtime error half way is one failed file (both as for a bucket); a stop during a comparison opens one file less; a photo whose
+  name ends in `.photos-part` is copied with `_photos-part` there (Kotlin's next run removes such a copy as a partial file); a
+  file is "already there" only when the phone's bytes are also as many as the library said.)
 - Kotlin tests that need what MemBucket or the Rust client does not have: a TLS certificate-dates failure, per-thread throttle
   sleeps, a request cut on its way out at the door, `startFile` twice in a row with its one-second wait, the location-blanking
   reader cases of `DuplicatesTest`, a fault thrown by the run's own report, a thread that cannot be made, and the released
