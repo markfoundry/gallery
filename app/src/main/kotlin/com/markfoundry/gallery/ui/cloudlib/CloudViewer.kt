@@ -124,6 +124,7 @@ import com.markfoundry.gallery.ui.theme.Spacing
 import com.markfoundry.gallery.ui.theme.StripSizes
 import com.markfoundry.gallery.ui.theme.isDot
 import com.markfoundry.gallery.ui.viewer.DismissMath
+import com.markfoundry.gallery.ui.viewer.PageActions
 import com.markfoundry.gallery.ui.viewer.PreviewStripSlot
 import com.markfoundry.gallery.ui.viewer.TOP_SCRIM_HEIGHT
 import com.markfoundry.gallery.ui.viewer.ViewerColors
@@ -415,8 +416,7 @@ fun CloudViewerScreen(
     val toolbarKey = remember { Any() }
     BarToolbar(toolbarKey, visible = chrome && currentId != null && drag == 0f) {
         val id = currentId ?: return@BarToolbar
-        ViewerToolbar(
-            actions = first(id) + listOf(
+        val actions = first(id) + listOf(
                 // A covered page restores nothing: the copy would land sharp where its folder is not marked (Pictures/Restored, another phone),
                 // without the lock, as Copy to folder would (docs/PRIVATE-BLUR.md).
                 ToolbarAction(CloudViewerText.RESTORE, Icons.Outlined.Download, { asking = listOf(id) }, enabled = !currentLost && !currentCovered),
@@ -428,9 +428,9 @@ fun CloudViewerScreen(
                 sharing?.let { ToolbarAction(ShareWords.TITLE, Icons.Outlined.Link, { sharingId = id }, enabled = !currentLost && !currentCovered) },
                 // Opens the confirm sheet only. As the library's bin, so a covered or lost item has it too: the sheet names nothing.
                 deletes?.let { ToolbarAction(CloudLibraryPage.deleteLabel(bin.off), Icons.Outlined.Delete, { deleting = bin }, enabled = bin.item != null, destructive = true) },
-            ),
-            onBlack = true,
-        )
+            )
+        // Off while the strip shows another picture than the page the actions would take (PageActions).
+        ViewerToolbar(actions = PageActions.guard(actions) { PageActions.steady(strip, pager) }, onBlack = true)
     }
 
     // Not for a frame over a page that was just covered (the effect above clears it a frame later).
@@ -460,6 +460,7 @@ fun CloudViewerScreen(
                 }
             },
             askCount = false,
+            pictures = { ConfirmPicture(stripThumb(doomed.id, ViewerFacts.of(rows, doomed.id), lostToo(doomed.id), CONFIRM_PX, stripPaper, stripInk, returns), loader) },
         )
     }
     asking?.let { chosen -> RestoreSheet(restore, chosen, onDismiss = { asking = null }, onStopBackup = nav.stopBackup, onStarted = { asking = null }) }
@@ -1022,6 +1023,7 @@ internal suspend fun bindEach(targets: Flow<Any?>, onPhone: suspend (String) -> 
 
 private val ABOVE_TOOLBAR = Spacing.barHeight + Spacing.barBottom + Spacing.sm
 private const val POSTER_PX = 512
+private const val CONFIRM_PX = 192
 private const val POSITION_POLL_MS = 250L
 private const val NOTICE_ALPHA = 0.7f
 private const val PILL_ALPHA = 0.7f

@@ -3,16 +3,20 @@ package com.markfoundry.gallery.ui.cloudlib
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import coil3.ImageLoader
 import coil3.PlatformContext
 import coil3.compose.AsyncImage
 import coil3.request.ImageRequest
+import com.markfoundry.gallery.ui.theme.Spacing
 import com.markfoundry.gallery.ui.viewer.PreviewStripState
 import com.markfoundry.gallery.ui.viewer.StripItems
 
@@ -48,6 +52,15 @@ internal class CloudStripItems(
         val thumb = stripThumb(id, facts(id), lost(id), bucket, paper, ink, wake) ?: return null
         return remember(thumb) { ImageRequest.Builder(context).data(thumb).memoryCacheKey(thumb.cacheKey).build() }
     }
+}
+
+/** The item a confirm sheet is about, small; nothing for one of which no thumbnail may be asked (null). */
+@Composable
+internal fun ConfirmPicture(thumb: CloudThumb?, loader: ImageLoader) {
+    if (thumb == null) return
+    val context = LocalContext.current
+    val request = remember(thumb) { ImageRequest.Builder(context).data(thumb).memoryCacheKey(thumb.cacheKey).build() }
+    AsyncImage(model = request, imageLoader = loader, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.padding(top = Spacing.sm).size(Spacing.touchTarget + Spacing.l))
 }
 
 /** While the strip leads: the middle item's thumbnail fitted over the page, until the pager lands on it. Decorative for TalkBack. */
