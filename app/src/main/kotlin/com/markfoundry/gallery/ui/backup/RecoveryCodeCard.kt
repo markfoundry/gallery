@@ -36,6 +36,7 @@ import com.markfoundry.gallery.ui.components.dot.AlertDialog
 import com.markfoundry.gallery.ui.theme.Spacing
 import com.markfoundry.gallery.vault.android.VaultSecureWindow
 import com.markfoundry.sealedbucket.backup.cloud.CloudCode
+import com.markfoundry.sealedbucket.backup.cloud.engine.CodeVerdict
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -76,11 +77,7 @@ internal fun CheckCodeDialog(place: String, onRight: () -> Unit, onDismiss: () -
         scope.launch {
             val verdict = withContext(Dispatchers.IO) { SavedCode.check(context, typed, place) }
             busy = false
-            when (verdict) {
-                SavedCode.Verdict.Right -> onRight()
-                SavedCode.Verdict.Wrong -> problem = RecoveryText.CHECK_WRONG
-                SavedCode.Verdict.NoCode -> problem = RecoveryText.CHECK_NO_CODE
-            }
+            if (verdict == CodeVerdict.RIGHT) onRight() else problem = RecoveryText.problem(verdict)
         }
     }
     AlertDialog(
