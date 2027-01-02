@@ -217,4 +217,21 @@ class CloudTextTest {
         assertTrue(other, "S3 standard" in other)
         for (p in CloudProvider.entries) assertFalse("${p.name}: no em dash", '\u2014' in CloudText.help(p))
     }
+
+    @Test
+    fun theSetupPagesStopUsingSaysWhatIsLostAndThatLinksKeepWorking() {
+        for (body in listOf(CloudText.STOP_USING_KEY_BODY, CloudText.STOP_USING_KEY_BODY_ANOTHER)) {
+            assertTrue(body, "links you made keep working until they end" in body && "can no longer cancel links" in body)
+            assertTrue(body, "only with the recovery code you wrote down" in body)
+        }
+    }
+
+    /** The setup refuses a key file that does not open: the words for a key that cannot be used never send the user straight to it. */
+    @Test
+    fun aSavedKeyThatCannotBeUsedSaysTryAgainThenStopUsingThenSetUp() {
+        val why = com.markfoundry.sealedbucket.backup.cloud.CloudWhy.NO_SECRETS
+        val body = com.markfoundry.gallery.backup.BackupMessages.cloud(why, com.markfoundry.sealedbucket.backup.BackupResult(com.markfoundry.sealedbucket.backup.BackupEnd.Cloud(why), 0, 0, 0, 0L, 0)).body
+        val at = listOf("try again", "restart the phone", "use Stop using", "set up this cloud again").map { body.indexOf(it) }
+        assertTrue("$at: $body", at.all { it >= 0 } && at == at.sorted())
+    }
 }

@@ -23,7 +23,7 @@ class CloudStoresForgetTest {
     private fun body(text: String, signature: String): String {
         val at = text.indexOf(signature)
         assertTrue(signature, at >= 0)
-        val open = text.indexOf('{', text.indexOf(')', at))
+        val open = text.indexOf('{', SourceScan.close(text, text.indexOf('(', at)))
         return text.substring(at, SourceScan.close(text, open) + 1)
     }
 
@@ -59,6 +59,29 @@ class CloudStoresForgetTest {
         assertTrue(body("fun forget(context: Context, targetId: String?)").contains("forgetNow(context, targetId) == ForgetEnd.DONE"))
         assertEquals("the keys are the secrets file", 1, count(repository, "private fun secretsFile() = File(host.keep, RepoFiles.SECRETS)"))
         assertEquals(1, count(repository, "CloudSecrets(secretsFile(), host.wrap).clear()"))
+    }
+
+    /** The setup page's Stop using: the question is asked again after every wait, with nothing between it and the key's removal. */
+    @Test
+    fun aKeyLeftWithNoDestinationIsLookedAtAgainRightBeforeItGoes() {
+        val forget = body("fun forgetLeftKey(context: Context, stillAsked: () -> Boolean): ForgetEnd")
+        assertInOrder(
+            forget,
+            listOf(
+                "if (!CloudSession.phoneRepository(app).canForgetKeys()) return ForgetEnd.UNAVAILABLE",
+                "if (!RestoreScheduler.stopAndWait(app)) return ForgetEnd.RESTORE_RUNNING",
+                "if (!CloudDeleteScheduler.stopAndHold(app)) return ForgetEnd.DELETE_RUNNING",
+                "clearLocal(app)",
+                "config(app).update { CloudConfig() }",
+                "CloudDeleteScheduler.release()",
+            ),
+        )
+        assertTrue(Regex("""if \(!stillAsked\(\)\) return ForgetEnd\.KEPT\s+CloudSession\.phoneRepository\(app\)\.forgetKeys\(\)""").containsMatchIn(forget))
+        val page = source("ui/backup/CloudSetupPage.kt")
+        assertEquals(1, count(page, "forgetKey = { stillAsked -> CloudStores.forgetLeftKey(context, stillAsked) }"))
+        // Back waits for it: a setup begun beside it would be forgotten with the old key.
+        assertTrue("Back is held first of all", Regex("""fun back\(\) \{\s*if \(stoppingUse\) return""").containsMatchIn(page))
+        assertTrue(Regex("""stoppingUse = true\s+scope\.launch \{\s+val said = withContext\(Dispatchers\.IO\) \{ flow\.stopUsing\(key\) \}\s+stoppingUse = false""").containsMatchIn(page))
     }
 
     @Test

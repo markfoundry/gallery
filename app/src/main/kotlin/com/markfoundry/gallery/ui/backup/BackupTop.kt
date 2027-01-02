@@ -46,7 +46,7 @@ internal object BackupTop {
 
     /** The line under the sentence, or "" for none. [lastBackup]: when the last run ended, as the page words it. */
     fun detail(kind: Kind, pending: Int, lastBackup: String, locale: Locale = Locale.getDefault()): String = when (kind) {
-        Kind.KEY_MISSING -> "Set up this cloud again to go on backing up."
+        Kind.KEY_MISSING -> "Try again or restart the phone first. If the key stays missing, set up this cloud again; if the setup says the key cannot be opened, use Stop using first."
         Kind.OFF -> "Nothing is sent or read until you turn it on."
         Kind.NO_ACCESS -> "Choose the drive again to go on backing up."
         Kind.NOT_CONNECTED -> if (pending > 0) "${BackupPageText.pending(pending, locale)}. Plug it in to back up." else "Plug it in to back up."

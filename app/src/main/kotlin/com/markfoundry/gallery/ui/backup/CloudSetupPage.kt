@@ -21,6 +21,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -46,6 +47,7 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
@@ -76,6 +78,7 @@ import com.markfoundry.gallery.ui.drives.rememberOpenedStore
 import com.markfoundry.gallery.domain.CloudProvider
 import com.markfoundry.gallery.ui.albums.PushedTopBar
 import com.markfoundry.gallery.ui.components.dot.LinearProgressIndicator
+import com.markfoundry.gallery.ui.components.dot.AlertDialog
 import com.markfoundry.gallery.ui.components.dot.ModalBottomSheet
 import com.markfoundry.gallery.ui.components.dot.containerFill
 import com.markfoundry.gallery.ui.components.dot.containerShape
@@ -125,6 +128,7 @@ internal fun CloudSetupPage(initial: CloudConfig, onClose: () -> Unit, onDone: (
             },
             currentBucket = { CloudStores.currentBucket(context) },
             keepChoices = { done -> CloudStores.keepNewDestination(context, done) },
+            forgetKey = { stillAsked -> CloudStores.forgetLeftKey(context, stillAsked) },
         )
     }
     var providerName by rememberSaveable { mutableStateOf(initial.provider.name) }
@@ -141,6 +145,14 @@ internal fun CloudSetupPage(initial: CloudConfig, onClose: () -> Unit, onDone: (
     var message by remember { mutableStateOf<Pair<String, String>?>(null) }
     var asking by remember { mutableStateOf<CloudFormCheck.Ok?>(null) }
     var busy by remember { mutableStateOf(false) }
+    // The key this phone keeps is in the way and no destination is saved: this page's own "Stop using", its question, and while it runs.
+    var canStopUsing by remember { mutableStateOf<CloudSetupFlow.LeftKey?>(null) }
+    var askStopUsing by remember { mutableStateOf<CloudSetupFlow.LeftKey?>(null) }
+    var stoppingUse by remember { mutableStateOf(false) }
+    fun say(stop: CloudSetupFlow.Look.Stop) {
+        message = stop.title to stop.body
+        canStopUsing = stop.stopUsing
+    }
     // The stop button of the Test connection that is running (Step.Working): Back closes its connection.
     var testing by remember { mutableStateOf<CloudSetupFlow.Cancel?>(null) }
     val provider = CloudProvider.of(providerName)
@@ -170,6 +182,8 @@ internal fun CloudSetupPage(initial: CloudConfig, onClose: () -> Unit, onDone: (
         }
     }
     fun back() {
+        // Stop using cannot be left half way: what it did is said here, and a setup begun beside it would be forgotten with the old key.
+        if (stoppingUse) return
         // Back ends the setup that is running: the connection is closed, nothing more is written and nothing is kept. The one exception is a setup
         // that already began to keep its secrets on the phone (a few milliseconds of local work): that finishes first, so it is never half kept.
         val attempt = (step as? Step.NewCode)?.pending?.attempt ?: (step as? Step.Existing)?.look?.attempt
@@ -183,7 +197,14 @@ internal fun CloudSetupPage(initial: CloudConfig, onClose: () -> Unit, onDone: (
 
     fun finished(r: CloudSetupFlow.Finished): String? = when (r) {
         is CloudSetupFlow.Finished.Done -> null.also { onDone(r.config) }
-        is CloudSetupFlow.Finished.Problem -> r.title + ". " + r.body
+        is CloudSetupFlow.Finished.Problem -> if (r.stopUsing == null) r.title + ". " + r.body else {
+            // The way out is on the form: this setup is given up, and its words go there.
+            (step as? Step.NewCode)?.pending?.discard()
+            (step as? Step.Existing)?.look?.attempt?.cancel()
+            step = Step.Form
+            say(CloudSetupFlow.Look.Stop(r.title, r.body, r.stopUsing))
+            null
+        }
         CloudSetupFlow.Finished.WrongLastFour -> CloudText.LAST_FOUR_MISMATCH
         is CloudSetupFlow.Finished.WrongCode -> r.message
         CloudSetupFlow.Finished.Cancelled -> null
@@ -272,13 +293,19 @@ internal fun CloudSetupPage(initial: CloudConfig, onClose: () -> Unit, onDone: (
                                 modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
                             )
                         }
-                        if (working) {
-                            Text(CloudText.TESTING, style = MaterialTheme.typography.bodyMedium)
+                        canStopUsing?.let { key ->
+                            OutlinedButton(onClick = { askStopUsing = key }, enabled = !working && !stoppingUse, modifier = Modifier.fillMaxWidth().testTag("cloud-setup-stop-using-btn")) {
+                                Text(dotCase(CloudText.STOP_USING_KEY))
+                            }
+                        }
+                        if (working || stoppingUse) {
+                            Text(if (working) CloudText.TESTING else CloudText.STOP_USING_KEY_RUNNING, style = MaterialTheme.typography.bodyMedium)
                             LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
                         }
                         Button(
                             onClick = {
                                 message = null
+                                canStopUsing = null
                                 when (val c = CloudFormCheck.check(form())) {
                                     is CloudFormCheck.Problems -> {
                                         // The first field with a problem, from the top, is scrolled to and focused, so the problem is not a screen away.
@@ -291,7 +318,7 @@ internal fun CloudSetupPage(initial: CloudConfig, onClose: () -> Unit, onDone: (
                                     }
                                 }
                             },
-                            enabled = !working,
+                            enabled = !working && !stoppingUse,
                             modifier = Modifier.fillMaxWidth(),
                         ) { Text(dotCase(CloudText.TEST)) }
                     }
@@ -328,6 +355,30 @@ internal fun CloudSetupPage(initial: CloudConfig, onClose: () -> Unit, onDone: (
         }
     }
 
+    askStopUsing?.let { key ->
+        AlertDialog(
+            onDismissRequest = { askStopUsing = null },
+            title = { Text(CloudText.STOP_USING_KEY_TITLE) },
+            text = { Text(if (key == CloudSetupFlow.LeftKey.UNREADABLE) CloudText.STOP_USING_KEY_BODY else CloudText.STOP_USING_KEY_BODY_ANOTHER) },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        askStopUsing = null
+                        stoppingUse = true
+                        scope.launch {
+                            val said = withContext(Dispatchers.IO) { flow.stopUsing(key) }
+                            stoppingUse = false
+                            say(said)
+                        }
+                    },
+                    colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error),
+                    modifier = Modifier.testTag("cloud-setup-stop-using-confirm-btn"),
+                ) { Text(dotCase(CloudText.STOP_USING_KEY_CONFIRM)) }
+            },
+            dismissButton = { TextButton(onClick = { askStopUsing = null }, modifier = Modifier.testTag("cloud-setup-stop-using-cancel-btn")) { Text(dotCase(CloudText.CANCEL)) } },
+        )
+    }
+
     asking?.let { ok ->
         ModalBottomSheet(onDismissRequest = { asking = null }) {
             Column(Modifier.padding(horizontal = Spacing.screenMargin).navigationBarsPadding(), verticalArrangement = Arrangement.spacedBy(Spacing.sm)) {
@@ -346,7 +397,7 @@ internal fun CloudSetupPage(initial: CloudConfig, onClose: () -> Unit, onDone: (
                                 testing = null
                                 when (look) {
                                     is CloudSetupFlow.Look.Stop -> {
-                                        message = look.title to look.body
+                                        say(look)
                                         step = Step.Form
                                     }
                                     is CloudSetupFlow.Look.NewRepository -> step = Step.NewCode(flow.newCode(look))

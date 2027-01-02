@@ -145,9 +145,9 @@ object CloudStores {
     /**
      * How Stop using ended: [DONE]; [NO_ROOM], the phone had no room to clear the ledger; [RESTORE_RUNNING], the restore did not stop;
      * [DELETE_RUNNING], a run that applies deletes did not stop; [UNAVAILABLE], the format layer cannot be used, so the saved key would only
-     * look lost. Nothing is forgotten but on [DONE].
+     * look lost; [KEPT], what was asked about is not so any more ([forgetLeftKey]). Nothing is forgotten but on [DONE].
      */
-    enum class ForgetEnd { DONE, NO_ROOM, RESTORE_RUNNING, UNAVAILABLE, DELETE_RUNNING }
+    enum class ForgetEnd { DONE, NO_ROOM, RESTORE_RUNNING, UNAVAILABLE, DELETE_RUNNING, KEPT }
 
     /**
      * Everything this phone keeps for a cloud destination except the choices in `files/cloud.json` (the caller resets those): the key, the code
@@ -180,6 +180,28 @@ object CloudStores {
             targetId?.let { SelectedBackups.forgetDestination(app, it) }
             CloudSession.phoneRepository(app).forgetKeys()
             clearLocal(app)
+            return ForgetEnd.DONE
+        } finally {
+            CloudDeleteScheduler.release()
+        }
+    }
+
+    /**
+     * The setup page's own Stop using: a key this phone keeps while **no destination is saved**, so there are no rows or selections of one to clear (the
+     * next setup clears its own place's). The waits can take a minute, in which a key that did not open may open again: [stillAsked] is asked
+     * right before the key goes, and false keeps everything ([ForgetEnd.KEPT]). Blocking: off the main thread.
+     */
+    fun forgetLeftKey(context: Context, stillAsked: () -> Boolean): ForgetEnd {
+        val app = context.applicationContext
+        if (!CloudSession.phoneRepository(app).canForgetKeys()) return ForgetEnd.UNAVAILABLE
+        if (!RestoreScheduler.stopAndWait(app)) return ForgetEnd.RESTORE_RUNNING
+        try {
+            if (!CloudDeleteScheduler.stopAndHold(app)) return ForgetEnd.DELETE_RUNNING
+            if (!stillAsked()) return ForgetEnd.KEPT
+            CloudSession.phoneRepository(app).forgetKeys()
+            clearLocal(app)
+            // Choices that a setup cut short may have left go as with the Back up page's Stop using.
+            config(app).update { CloudConfig() }
             return ForgetEnd.DONE
         } finally {
             CloudDeleteScheduler.release()
