@@ -36,10 +36,12 @@ import org.junit.rules.TemporaryFolder
 /**
  * Back on the setup page ends the setup that is running: the connection that waits for a slow bucket is closed, nothing more is written and
  * nothing is kept, and a Stop that lands in the middle of a body on the last try is a Stop (never a broken connection that trips the breaker).
+ * The setup is Kotlin's here; [CloudSetupCancelRustTest] runs the same on the engine.
  */
-class CloudSetupCancelTest {
+open class CloudSetupCancelTest {
+    protected open val kotlin = true
     @get:Rule val tmp = TemporaryFolder()
-    private val rig by lazy { CloudRig(tmp.newFolder()) }
+    private val rig by lazy { CloudRig(tmp.newFolder(), host = if (kotlin) CloudRig.ADDRESS else CloudRig.NAMED) }
     private val secretsFile by lazy { File(tmp.newFolder(), "cloud-secrets.bin") }
     private val device = FakeDeviceKey()
     private val secrets by lazy { CloudSecrets(secretsFile, device) }
@@ -53,7 +55,7 @@ class CloudSetupCancelTest {
         CloudSetupFlow(
             setupFor = { consent ->
                 BucketSetup(
-                    Host(secretsFile.parentFile, tmp.root, device, { to, access -> BucketGateway(LoopbackNet.bucketPolicy("127.0.0.1", rig.server.bucket, rig.server.port), LoopbackNet.transport(), consent, access, to.region) }, consent),
+                    if (!kotlin) Host(secretsFile.parentFile, tmp.root, device, { _, _ -> null }, consent, transports = rig::newTransport) else Host(secretsFile.parentFile, tmp.root, device, { to, access -> BucketGateway(LoopbackNet.bucketPolicy("127.0.0.1", rig.server.bucket, rig.server.port), LoopbackNet.transport(), consent, access, to.region) }, consent),
                 )
             },
             forgetLocal = { forgotten++ },
@@ -61,7 +63,7 @@ class CloudSetupCancelTest {
         )
     }
 
-    private fun form() = CloudFormCheck.Ok(CloudConfig(CloudProvider.B2, "127.0.0.1", rig.server.region, rig.server.bucket, ""), rig.server.credentials.keyId, rig.server.credentials.secret)
+    private fun form() = CloudFormCheck.Ok(CloudConfig(CloudProvider.B2, rig.host, rig.server.region, rig.server.bucket, ""), rig.server.credentials.keyId, rig.server.credentials.secret)
 
     /** Runs [block] on another thread; the answer and how long it took are read after [wait]. */
     private class Running<T>(block: () -> T) {

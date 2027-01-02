@@ -71,7 +71,7 @@ class RecoveryCodeScreensGuardTest {
         assertTrue("and also when the check of the destination throws: $existing", existing.indexOf("try {") in 0 until existing.indexOf("refusedFor(a.config)"))
         // The secrets read to compare keys are loaded by the package's setup attempt (step 8), not by the flow.
         val setup = SourceScan.code(SourceScan.files().first { it.first == "backup/cloud/BucketSetup.kt" }.second)
-        val held = setup.substringAfter("fun heldBefore(", "").substringBefore("\n    }\n")
+        val held = setup.substringAfter("override fun heldBefore(", "").substringBefore("\n    }\n")
         assertEquals("the secrets read to compare keys give up their code", 1, Regex(Regex.escape("stored.code.wipe()")).findAll(held).count())
         assertEquals("and their master key", 1, Regex(Regex.escape("stored.master.fill(0)")).findAll(held).count())
         assertFalse("the flow loads no secrets itself", flow.contains("secrets.load()"))

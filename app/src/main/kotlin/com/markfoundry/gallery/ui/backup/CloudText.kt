@@ -167,6 +167,13 @@ object CloudText {
     /** Stop using under a restore from the bucket that did not stop when asked: nothing was stopped further or forgotten. */
     const val RESTORE_DID_NOT_STOP = "The restore did not stop. Try again."
 
+    /** The setup page's own Stop using ([com.markfoundry.gallery.backup.cloud.CloudSetupFlow.stopUsing]): a key that does not open, and no cloud set up. */
+    const val STOP_USING_KEY = "Stop using the old key"
+    const val STOP_USING_KEY_TITLE = "Remove the old key?"
+    const val STOP_USING_KEY_BODY = "This phone keeps a backup key that does not open now. That can pass: try again or restart the phone first. " +
+        "If you remove it, the backup it belongs to can be opened only with the recovery code you wrote down. Its saved list, copies and share links on this phone go too. Nothing in the cloud is deleted."
+    const val STOP_USING_KEY_CONFIRM = "Remove"
+
     /** The switch of the automatic cloud backup ([com.markfoundry.gallery.backup.BackupAutoRule.cloudStart]): on unless the user turns it off. */
     const val AUTO_TITLE = "Back up automatically while charging on Wi-Fi"
 
