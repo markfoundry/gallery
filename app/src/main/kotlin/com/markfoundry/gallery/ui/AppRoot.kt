@@ -396,6 +396,19 @@ fun AppRoot(
         if (nav.currentBackStackEntry?.destination?.route != Route.PHOTOS) selectTab(navItems[0])
     }
 
+    // NavPop never empties the stack. Should something else do it, the window would draw nothing and answer nothing: go to Photos.
+    LaunchedEffect(nav) {
+        var drawn = false
+        nav.visibleEntries.collect { shown ->
+            if (shown.isNotEmpty()) {
+                drawn = true
+            } else if (drawn && nav.currentBackStackEntry == null) {
+                nav.navigate(startRoute)
+                showPhotos()
+            }
+        }
+    }
+
     // The tour plays over the Photos grid (the effect below brings it there, from Settings too), and the Vault tip over the
     // Utilities tab where the Vault is; it leaves you on Photos.
     val scope = rememberCoroutineScope()
