@@ -817,7 +817,7 @@ open class CloudSetupFlowTest {
         val look = flow.look(form(), consent = true) as CloudSetupFlow.Look.ExistingRepository
         val r = flow.finishExisting(look, rig.code.text) as CloudSetupFlow.Finished.Problem
         assertEquals(CloudSetupFlow.KEY_UNREADABLE_BACKUP_STOPPED, r)
-        assertTrue(r.body, "nothing was cleared" in r.body && "Back up now starts it again" in r.body)
+        assertTrue(r.body, "the new one was not kept" in r.body && "Back up now starts it again" in r.body)
         assertEquals(listOf("stop"), events)
         assertNothingWasDone(before)
         assertTrue("and Back works", look.attempt.cancel())

@@ -508,10 +508,10 @@ class CloudSetupFlow(
             "This phone already keeps a backup key, and it does not open, so nothing was set up or changed. Try again in a moment, or restart the phone. If it stays so, go back and test the connection again.",
         )
 
-        /** The same inside the commit: nothing was kept or cleared, and the backup that was running is stopped by then. */
+        /** The same inside the commit, where the backup that was running is stopped by then. The keep looks once more after the ledger was cleared, so this never says that nothing was. */
         val KEY_UNREADABLE_BACKUP_STOPPED = Finished.Problem(
             KEY_UNREADABLE_TITLE,
-            "This phone already keeps a backup key, and it does not open, so the new one was not kept and nothing was cleared. Try again in a moment, or restart the phone. " +
+            "This phone already keeps a backup key, and it does not open, so the new one was not kept. Try again in a moment, or restart the phone. " +
                 "The recovery code you wrote down opens this backup. The backup that was running was stopped: Back up now starts it again.",
         )
 
