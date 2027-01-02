@@ -117,6 +117,8 @@ class CloudLibraryNav(
     val openViewer: (ids: List<String>, index: Int) -> Unit = { _, _ -> },
     /** The Stop of "A backup is going" in the restore sheet (the backup's own stop). */
     val stopBackup: () -> Unit = {},
+    /** The Vault's lock screen, for revealing a covered preview when the Vault has only a PIN; null when it cannot be opened from here. */
+    val openVault: (() -> Unit)? = null,
 )
 
 /**
@@ -190,8 +192,8 @@ fun CloudLibraryScreen(
     var sending by remember { mutableStateOf<SendChoice?>(null) }
     // The items a delete is being confirmed for (the confirm sheet reads them), as their rows showed them when Delete was tapped.
     var deleting by remember { mutableStateOf<List<DeleteItem>?>(null) }
-    // "Deleted from cloud": the list of what waits out its hold.
-    var heldSheet by remember { mutableStateOf(false) }
+    // "Deleted from cloud": the grid of what waits out its hold, in place of the library's own.
+    var heldOpen by remember { mutableStateOf(false) }
     val restoreState by restore.state.collectAsStateWithLifecycle()
     val cardShown = restoreState.status != RestoreStatus.IDLE
     val locale = LocalConfiguration.current.locales[0]
@@ -232,7 +234,7 @@ fun CloudLibraryScreen(
     val motion = LocalMotion.current
 
     val restoreKey = remember { Any() }
-    BarToolbar(restoreKey, visible = selecting) {
+    BarToolbar(restoreKey, visible = selecting && !heldOpen) {
         val chosen = selection.ids
         val count = tiles.restorable(chosen).size
         if (filter == LibraryFilter.HIDDEN && hidden != null) {
@@ -268,7 +270,9 @@ fun CloudLibraryScreen(
         )
     }
 
-    Column(Modifier.fillMaxSize()) {
+    if (heldOpen && deletes != null) {
+        DeletedScreen(deletes, loader, page.rows, gridSettings, nav.openVault, onClose = { heldOpen = false })
+    } else Column(Modifier.fillMaxSize()) {
         BarOrSelection(selection, tiles.items) {
             PushedTopBar(
                 title = CloudLibraryText.TITLE,
@@ -303,7 +307,7 @@ fun CloudLibraryScreen(
                                     text = { Text(DeleteText.HELD_TITLE) },
                                     onClick = {
                                         menu = false
-                                        heldSheet = true
+                                        heldOpen = true
                                     },
                                 )
                             }
@@ -326,7 +330,7 @@ fun CloudLibraryScreen(
         // The card stays at the top, over every page: a restore goes on while the list is scrolled, and a message does not hide it.
         if (cardShown) Box(Modifier.padding(horizontal = Spacing.screenMargin, vertical = Spacing.s)) { card() }
         // What waits to be deleted, or what the last run did: said here until it is done or read.
-        if (deletes != null) DeleteCard(deletes, onShow = { heldSheet = true }, modifier = Modifier.padding(horizontal = Spacing.screenMargin, vertical = Spacing.s))
+        if (deletes != null) DeleteCard(deletes, onShow = { heldOpen = true }, modifier = Modifier.padding(horizontal = Spacing.screenMargin, vertical = Spacing.s))
         if (page.showChips) {
             Row(
                 Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = Spacing.screenMargin, vertical = Spacing.xs),
@@ -477,7 +481,6 @@ fun CloudLibraryScreen(
                 },
             )
         }
-        if (heldSheet) HeldSheet(deletes, onDismiss = { heldSheet = false })
     }
     sharingIds?.let { ids ->
         if (sharing != null) {

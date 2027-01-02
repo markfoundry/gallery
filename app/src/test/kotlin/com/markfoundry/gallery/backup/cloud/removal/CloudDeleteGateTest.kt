@@ -170,15 +170,16 @@ class CloudDeleteGateTest {
         val page = com.markfoundry.gallery.ui.cloudlib.HeldPage.of(HeldList(known = true, items = shown + due), now)
         assertEquals(3, page.rows.size)
         for ((row, item) in page.rows.zip(shown + due)) assertTrue("the row holds the item as it was read", row.item === item)
-        assertTrue("Erase all now takes the same items", page.eraseAll.size == 2 && page.eraseAll.zip(shown).all { (a, b) -> a === b })
-        // The sheet hands exactly those rows on, a put back at once and an erase through its second step...
+        val erasable = com.markfoundry.gallery.ui.cloudlib.DeletedGrid.toErase(shown + due)
+        assertTrue("Erase now takes the same items", erasable.size == 2 && erasable.zip(shown).all { (a, b) -> a === b })
+        // The grid hands exactly those items on, a put back at once and an erase through its confirm step...
         val sheets = java.io.File("src/main/kotlin/com/markfoundry/gallery/ui/cloudlib/DeleteSheets.kt").readText()
-        assertTrue(sheets.contains("deletes.putBack(listOf(row.item))"))
-        assertTrue(sheets.contains("onErase = { erasing = listOf(row.item) }"))
-        assertTrue(sheets.contains("TextButton(onClick = { erasing = page.eraseAll }"))
-        assertTrue(sheets.contains("val chosen = erasing"))
+        val grid = java.io.File("src/main/kotlin/com/markfoundry/gallery/ui/cloudlib/DeletedScreen.kt").readText()
+        assertTrue(grid.contains("{ putBack(back) }") && grid.contains("putBack(listOf(item))"))
+        assertTrue(grid.contains("{ erasing = gone }") && grid.contains("erasing = listOf(item)"))
+        assertTrue(grid.contains("deletes, chosen, cannotErase,"))
         assertTrue(Regex("""deletes\.eraseNow\(chosen\)""").findAll(sheets).count() == 1)
-        assertEquals("no other put back or erase is asked from the screens", 1, Regex("""\.putBack\(""").findAll(sheets).count())
+        assertEquals("no other put back is asked from the screens", 1, Regex("""\.putBack\(""").findAll(sheets + grid).count())
         // ...and the entry point asks the writer for the ids of the rows it was handed, each with the line that was shown, and for nothing else:
         // only the rows the list offered the action for, once each.
         val entry = java.io.File("src/main/kotlin/com/markfoundry/gallery/backup/cloud/removal/PhoneCloudDeletes.kt").readText()

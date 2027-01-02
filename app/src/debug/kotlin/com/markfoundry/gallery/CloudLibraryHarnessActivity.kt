@@ -29,7 +29,9 @@ import com.markfoundry.gallery.ui.cloudlib.CloudLibraryScreen
 import com.markfoundry.gallery.ui.cloudlib.CloudViewerNav
 import com.markfoundry.gallery.ui.cloudlib.CloudViewerScreen
 import com.markfoundry.gallery.ui.cloudlib.DeleteSheet
-import com.markfoundry.gallery.ui.cloudlib.HeldSheet
+import com.markfoundry.gallery.ui.cloudlib.DeletedScreen
+import com.markfoundry.gallery.ui.cloudlib.rememberCloudImageLoader
+import com.markfoundry.sealedbucket.backup.cloud.library.LibraryRows
 import com.markfoundry.gallery.ui.components.BarHost
 import com.markfoundry.gallery.ui.components.LocalBarHost
 import com.markfoundry.gallery.ui.components.LocalHaptics
@@ -52,7 +54,7 @@ import com.markfoundry.gallery.ui.theme.GalleryTheme
  *   (`ok`, `slow`, `metered`, `damaged`, `missing`, `noroom`, `offline`, `bad`, `unreachable`, `refused`, `refused-noconn`).
  * - `delete`: the card of Delete from cloud (`none`, `waiting`, `busy`, `time`, `cannot`, `done`, `mixed`, `hidden`), `deleted`: what the list of
  *   deleted items shows (`some`, `empty`, `unknown`, `cannot-erase`), and `sheet`: a sheet to open at once (`delete`: the confirm sheet for 12
- *   items, 3 of them not on this phone; `delete-refused`: the same, and the request is not saved; `held`: the list): see [DemoCloudDeletes].
+ *   items, 3 of them not on this phone; `delete-refused`: the same, and the request is not saved; `held`: the grid of deleted items): see [DemoCloudDeletes].
  *   Nothing is deleted anywhere: the harness has no cloud.
  * It needs the DUMP permission (the manifest), which only the shell holds, so no other app can start it.
  */
@@ -98,7 +100,10 @@ class CloudLibraryHarnessActivity : ComponentActivity() {
                                     deletes, List(12) { DeleteItem(DemoRows.idOf(it), 28_000_000L + it * 1_000_000L, isVideo = it % 4 == 0, onPhone = it >= 3) }, librarySize = 30,
                                     onDismiss = { sheetNow = null }, onAsked = { sheetNow = null },
                                 )
-                                "held" -> HeldSheet(deletes, onDismiss = { sheetNow = null })
+                                "held" -> Surface(Modifier.fillMaxSize()) {
+                                    val loader = rememberCloudImageLoader(library.thumbs, allowMetered = false, epoch = 0, awake = { true })
+                                    DeletedScreen(deletes, loader, LibraryRows.EMPTY, settings, openVault = null, onClose = { sheetNow = null })
+                                }
                             }
                             viewer?.let { (ids, index) ->
                                 CloudViewerScreen(

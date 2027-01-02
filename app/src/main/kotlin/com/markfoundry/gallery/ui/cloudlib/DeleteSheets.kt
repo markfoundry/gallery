@@ -2,24 +2,16 @@ package com.markfoundry.gallery.ui.cloudlib
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.Image
-import androidx.compose.material.icons.outlined.Videocam
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.SheetValue
@@ -29,19 +21,15 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.LiveRegionMode
-import androidx.compose.ui.semantics.clearAndSetSemantics
-import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
@@ -52,11 +40,8 @@ import com.markfoundry.gallery.backup.cloud.removal.CloudDeletes
 import com.markfoundry.gallery.backup.cloud.removal.DeleteAsked
 import com.markfoundry.gallery.backup.cloud.removal.DeleteItem
 import com.markfoundry.gallery.backup.cloud.removal.HeldItem
-import com.markfoundry.gallery.backup.cloud.removal.HeldList
 import com.markfoundry.gallery.ui.components.Banner
 import com.markfoundry.gallery.ui.components.BannerAction
-import com.markfoundry.gallery.ui.components.BannerTone
-import com.markfoundry.gallery.ui.components.dot.CircularProgressIndicator
 import com.markfoundry.gallery.ui.components.dot.DotHeading
 import com.markfoundry.gallery.ui.components.dot.ModalBottomSheet
 import com.markfoundry.gallery.ui.components.dot.dotCase
@@ -207,115 +192,36 @@ fun DeleteSheet(deletes: CloudDeletes, items: List<DeleteItem>, librarySize: Int
 }
 
 /**
- * "Deleted from cloud": the items waiting out their hold, each with what can still be done for it (Put back, Erase now, Back up again), and
- * Erase all now. An erase is asked in a second step of the same sheet, with the typed count. Every tap saves a request on this phone and says
- * so; nothing is sent from here. No thumbnail is drawn: the list of a deleted item no longer says whether it was in a private folder.
+ * The confirm sheet of "Erase now" for [chosen], the items as they were when it was tapped: what is permanent, with their thumbnails ([pictures]).
+ * One item is Confirm or Cancel, more are typed. It saves the request on this phone; [onAsked] is told what to say about the answer. The sheet
+ * cannot be left between the tap and its answer.
  */
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun HeldSheet(deletes: CloudDeletes, onDismiss: () -> Unit) {
+fun EraseSheet(deletes: CloudDeletes, chosen: List<HeldItem>, cannotErase: Boolean, pictures: @Composable () -> Unit, onDismiss: () -> Unit, onAsked: (String) -> Unit) {
     val locale = LocalConfiguration.current.locales[0]
     val scope = rememberCoroutineScope()
-    var again by remember { mutableIntStateOf(0) }
-    val list by produceState<HeldList?>(null, deletes, again) { value = deletes.held() }
-    val state by deletes.state.collectAsStateWithLifecycle()
-    // The items an erase is being confirmed for (the second step), exactly as the list showed them.
-    var erasing by remember { mutableStateOf<List<HeldItem>?>(null) }
-    var typed by remember { mutableStateOf("") }
-    var said by remember { mutableStateOf<String?>(null) }
-    // Every tap here saves through this: one at a time, and never cut from its answer by a closed sheet.
-    val one = remember { OneAsk() }
-    val answer: (DeleteAsked, String) -> Unit = { asked, ok ->
-        said = DeleteText.asked(asked, ok, locale)
-        again++
-    }
-    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
-        Column(Modifier.fillMaxWidth().padding(horizontal = Spacing.l).padding(bottom = Spacing.l)) {
-            val known = list
-            val chosen = erasing
-            if (chosen != null && known != null) {
-                val page = remember(chosen, known.cannotErase, locale) { ErasePage.of(chosen, known.cannotErase, locale) }
-                DotHeading(page.title, style = MaterialTheme.typography.titleLarge, maxLines = Int.MAX_VALUE)
-                for (line in page.lines) Text(line, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(top = Spacing.sm))
-                TypedCount(page.typeLabel, typed) { typed = it }
-                RedButton(page.button, enabled = page.mayConfirm(typed) && !one.busy) {
-                    erasing = null
-                    typed = ""
-                    scope.launch { one.ask({ deletes.eraseNow(chosen) }) { answer(it, DeleteText.askedErase(chosen.size, locale)) } }
-                }
-                TextButton(
-                    onClick = {
-                        erasing = null
-                        typed = ""
-                    },
-                    modifier = Modifier.fillMaxWidth().padding(top = Spacing.s).heightIn(min = Spacing.touchTarget),
-                ) { Text(dotCase(DeleteText.CANCEL)) }
-                return@Column
-            }
-            DotHeading(DeleteText.HELD_TITLE, style = MaterialTheme.typography.titleLarge, maxLines = Int.MAX_VALUE)
-            if (known == null) {
-                Row(Modifier.padding(top = Spacing.sm), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Spacing.sm)) {
-                    CircularProgressIndicator()
-                    Text(DeleteText.LOADING, style = MaterialTheme.typography.bodyMedium)
-                }
-            } else {
-                val now = remember(known) { System.currentTimeMillis() }
-                val page = remember(known, now, state, locale) { HeldPage.of(known, now, state, locale = locale) }
-                Text(page.message ?: page.top, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = Spacing.sm))
-                page.banner?.let { Banner(it, modifier = Modifier.padding(top = Spacing.sm), tone = BannerTone.WARNING) }
-                said?.let { Said(it) }
-                LazyColumn(Modifier.weight(1f, fill = false).padding(top = Spacing.sm)) {
-                    items(page.rows, key = { it.item.id }) { row ->
-                        HeldRowView(
-                            row,
-                            enabled = !one.busy,
-                            onPutBack = { scope.launch { one.ask({ deletes.putBack(listOf(row.item)) }) { answer(it, DeleteText.askedPutBack(1, locale)) } } },
-                            onErase = { erasing = listOf(row.item) },
-                            onAgain = {
-                                scope.launch {
-                                    one.ask({ deletes.backUpAgain(row.item) }) { saved ->
-                                        said = if (saved) DeleteText.ASKED_AGAIN else DeleteText.NOT_ASKED
-                                        again++
-                                    }
-                                }
-                            },
-                        )
-                    }
-                }
-                if (page.eraseAll.size > 1) {
-                    TextButton(onClick = { erasing = page.eraseAll }, modifier = Modifier.fillMaxWidth().padding(top = Spacing.s).heightIn(min = Spacing.touchTarget)) {
-                        Text(dotCase(DeleteText.ERASE_ALL_NOW), color = MaterialTheme.colorScheme.error)
+    val page = remember(chosen, cannotErase, locale) { ErasePage.of(chosen, cannotErase, locale) }
+    var typed by remember(chosen) { mutableStateOf("") }
+    val asking = remember(chosen) { mutableStateOf(false) }
+    val mayLeave = remember(asking) { { _: SheetValue -> !asking.value } }
+    val leave = { if (!asking.value) onDismiss() }
+    ModalBottomSheet(onDismissRequest = leave, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true, confirmValueChange = mayLeave)) {
+        Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = Spacing.l).padding(bottom = Spacing.l)) {
+            DotHeading(page.title, style = MaterialTheme.typography.titleLarge, maxLines = Int.MAX_VALUE)
+            pictures()
+            for (line in page.lines) Text(line, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(top = Spacing.sm))
+            if (page.asksCount) TypedCount(page.typeLabel, typed) { typed = it }
+            RedButton(page.button, enabled = page.mayConfirm(typed) && !asking.value) {
+                asking.value = true
+                scope.launch {
+                    askedInOnePiece({ deletes.eraseNow(chosen) }) { asked ->
+                        asking.value = false
+                        onAsked(DeleteText.asked(asked, DeleteText.askedErase(chosen.size, locale), locale))
                     }
                 }
             }
-            TextButton(onClick = onDismiss, modifier = Modifier.fillMaxWidth().padding(top = Spacing.s).heightIn(min = Spacing.touchTarget)) { Text(dotCase(DeleteText.CLOSE)) }
-        }
-    }
-}
-
-/** One deleted item: what it is and where it is in one spoken line, and its buttons under it (they wrap at a large font). Off while a tap is being saved. */
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-private fun HeldRowView(row: HeldRow, enabled: Boolean, onPutBack: () -> Unit, onErase: () -> Unit, onAgain: () -> Unit) {
-    val scheme = MaterialTheme.colorScheme
-    Column(Modifier.fillMaxWidth().padding(vertical = Spacing.xs)) {
-        Row(
-            Modifier.fillMaxWidth().heightIn(min = Spacing.touchTarget).clearAndSetSemantics { contentDescription = row.label },
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(Spacing.m),
-        ) {
-            Icon(if (row.item.isVideo == true) Icons.Outlined.Videocam else Icons.Outlined.Image, contentDescription = null, tint = scheme.onSurfaceVariant)
-            Column(Modifier.weight(1f)) {
-                Text(row.kind, style = MaterialTheme.typography.bodyLarge)
-                row.facts?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant) }
-            }
-        }
-        if (row.putBack || row.eraseNow || row.backUpAgain) {
-            FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(Spacing.xs, Alignment.End)) {
-                if (row.eraseNow) TextButton(onClick = onErase, enabled = enabled, modifier = Modifier.heightIn(min = Spacing.touchTarget)) { Text(dotCase(DeleteText.ERASE_NOW), color = scheme.error) }
-                if (row.putBack) TextButton(onClick = onPutBack, enabled = enabled, modifier = Modifier.heightIn(min = Spacing.touchTarget)) { Text(dotCase(DeleteText.PUT_BACK)) }
-                if (row.backUpAgain) TextButton(onClick = onAgain, enabled = enabled, modifier = Modifier.heightIn(min = Spacing.touchTarget)) { Text(dotCase(DeleteText.BACK_UP_AGAIN)) }
-            }
+            TextButton(onClick = leave, enabled = !asking.value, modifier = Modifier.fillMaxWidth().padding(top = Spacing.s).heightIn(min = Spacing.touchTarget)) { Text(dotCase(DeleteText.CANCEL)) }
         }
     }
 }

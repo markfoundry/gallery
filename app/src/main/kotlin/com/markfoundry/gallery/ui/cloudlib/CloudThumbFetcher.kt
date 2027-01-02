@@ -71,13 +71,15 @@ data class CloudThumb(
     val ink: Int,
     val marks: Int = 0,
     val older: Int = 0,
+    // Days left in "Deleted from cloud", drawn on the tile; 0: none.
+    val days: Int = 0,
     val meteredOk: Boolean = false,
     val wake: Int = 0,
     val phone: Boolean? = false,
 ) {
     val cacheKey: String
         get() = "cloud:$id@$sizePx" + (if (isPrivate) "~blur" else "") + (if (hasThumb) "" else "~none") + (if (marks != 0) "~m$marks" else "") +
-            (if (older > 0) "~o$older" else "") + (if (phone == true) "~p" else "") + "#${paper xor (ink * 31)}"
+            (if (older > 0) "~o$older" else "") + (if (days > 0) "~d$days" else "") + (if (phone == true) "~p" else "") + "#${paper xor (ink * 31)}"
 }
 
 class CloudThumbKeyer : Keyer<CloudThumb> {
@@ -154,7 +156,7 @@ class CloudThumbFetcher(
         val px = ThumbBlur.decodePx(data.sizePx, data.isPrivate)
         ImageDecoder.decodeBitmap(ImageDecoder.createSource(ByteBuffer.wrap(bytes))) { decoder, info, _ ->
             // A tile with marks is drawn on, so its picture is made in software memory; the others may sit in the GPU's.
-            if (data.marks != 0 || data.older > 0) decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
+            if (data.marks != 0 || data.older > 0 || data.days > 0) decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
             val scale = CloudThumbs.scale(max(info.size.width, info.size.height), px)
             if (scale < 1f) decoder.setTargetSize(max(1, (info.size.width * scale).roundToInt()), max(1, (info.size.height * scale).roundToInt()))
         }
@@ -241,7 +243,7 @@ private object Art {
         val lost = data.marks and CloudThumbs.MARK_LOST != 0
         val phone = data.marks and CloudThumbs.MARK_PHONE != 0
         val cloud = data.marks and CloudThumbs.MARK_CLOUD != 0
-        if (!lost && !phone && !cloud && !damaged && data.older <= 0) return picture
+        if (!lost && !phone && !cloud && !damaged && data.older <= 0 && data.days <= 0) return picture
         val enlarged = if (max(picture.width, picture.height) < MIN_MARKED_PX) {
             val k = MIN_MARKED_PX.toFloat() / max(picture.width, picture.height)
             Bitmap.createScaledBitmap(picture, max(1, (picture.width * k).roundToInt()), max(1, (picture.height * k).roundToInt()), true)
@@ -261,6 +263,7 @@ private object Art {
         if (phone) drawPhone(canvas, paint, side - (13 + 26 * slot++) * unit, 13 * unit, unit)
         if (damaged) drawBang(canvas, paint, side - (13 + 26 * slot) * unit, 13 * unit, unit)
         if (data.older > 0) drawOlder(canvas, paint, "+${data.older}", side, side, unit)
+        if (data.days > 0) drawOlder(canvas, paint, "${data.days}d", side, side, unit)
         if (cloud) drawCloud(canvas, paint, 13 * unit, side - 13 * unit, unit)
         return target
     }

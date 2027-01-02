@@ -129,7 +129,7 @@ data class HeldItem(
     val againAsked: Boolean = false,
     val asked: Boolean = false,
     /** As this phone noted them when it deleted the item; null: deleted on another device or before they were noted, so not known. */
-    val takenMs: Long? = null,
+    val dateTakenMs: Long? = null,
     val isPrivate: Boolean? = null,
 ) {
     val onPhone: Boolean get() = phoneKey != null
