@@ -451,6 +451,8 @@ fun AppRoot(
     val top = backStack?.takeIf { route == Route.VIEWER && it.lifecycle.currentState.isAtLeast(Lifecycle.State.CREATED) }?.let { viewerOwner(it, vm) }
     // The entry the effect decides for, as this composition saw it: `backStack` is state and may be the next screen after the sort.
     val topId = backStack?.id
+    // Also what the effect may pop: never whatever is on top by the time its body runs.
+    val topEntry = backStack
     LaunchedEffect(session, topId, route, items, confirmed) {
         val saved = if (route == Route.VIEWER) runCatching { backStack?.savedStateHandle?.get<Long>(ViewerRestore.KEY) }.getOrNull() else null
         when (val step = ViewerRestore.step(route == Route.VIEWER, ViewerPop.shows(top?.held, session, vm.pendingOpening), vm.viewerOpened, saved, items, confirmed)) {
@@ -460,14 +462,14 @@ fun AppRoot(
                 val restored = withContext(Dispatchers.Default) { ViewerRestore.session(step.id, library, key, settings.gridDirection, restored = true) }
                 if (!ViewerRestore.stillFor(topId, nav.currentBackStackEntry?.id, vm.viewerOpened)) return@LaunchedEffect
                 if (restored == null) {
-                    nav.popFrom(backStack)
+                    nav.popFrom(topEntry)
                 } else {
                     vm.openViewer(restored.items, restored.index, restored = true)
                     // Its viewer's at once, so no other route drawn in the same frame can take it.
                     top?.claim(vm.viewer.value)
                 }
             }
-            ViewerRestore.Step.Leave -> nav.popFrom(backStack)
+            ViewerRestore.Step.Leave -> nav.popFrom(topEntry)
             ViewerRestore.Step.Stay -> Unit
         }
     }

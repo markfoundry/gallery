@@ -361,10 +361,11 @@ class ViewerOwnerTest {
         assertTrue("it runs again when one viewer replaces another on top", root.contains("LaunchedEffect(session, topId, route, items, confirmed)"))
         // After its sort off the main thread the restore acts only for the viewer still on top, read as the composition saw it.
         assertTrue(root.contains("val topId = backStack?.id"))
-        val opens = root.substring(root.indexOf("is ViewerRestore.Step.Open ->"), root.indexOf("ViewerRestore.Step.Leave -> nav.popFrom(backStack)"))
+        val opens = root.substring(root.indexOf("is ViewerRestore.Step.Open ->"), root.indexOf("ViewerRestore.Step.Leave -> nav.popFrom(topEntry)"))
+        assertFalse("the effect pops the entry the composition saw, not the one on top by now", root.contains("popFrom(backStack)"))
         val sorted = opens.indexOf("withContext(Dispatchers.Default)")
         val guard = opens.indexOf("if (!ViewerRestore.stillFor(topId, nav.currentBackStackEntry?.id, vm.viewerOpened)) return@LaunchedEffect")
-        assertTrue(opens, sorted in 0 until guard && guard < opens.indexOf("nav.popFrom(backStack)") && guard < opens.indexOf("vm.openViewer("))
+        assertTrue(opens, sorted in 0 until guard && guard < opens.indexOf("nav.popFrom(topEntry)") && guard < opens.indexOf("vm.openViewer("))
         assertTrue("the restored session is its viewer's at once", Regex("""vm\.openViewer\(restored\.items, restored\.index, restored = true\)\s*top\?\.claim\(vm\.viewer\.value\)""").containsMatchIn(opens))
         val viewer = SourceScan.code(SourceScan.files().first { it.first == "ui/viewer/ViewerScreen.kt" }.second)
         assertFalse("the viewer does not read the app's session for what it draws", viewer.contains("vm.viewer.collectAsState"))
