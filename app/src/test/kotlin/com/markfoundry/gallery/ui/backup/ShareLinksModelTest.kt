@@ -29,11 +29,14 @@ import org.junit.rules.TemporaryFolder
 /**
  * Share links (sealed-bucket/spec/WEB_SHARING.md section 7) over a real sealed list and the fake share service: a cancel is marked only once the service said 204,
  * Cancel all marks only this service's links, a tier 1 link or one of another host sends nothing, Remove takes it off the list, newest first.
+ * The Kotlin share service here, the engine's in [ShareLinksModelRustTest].
  */
-class ShareLinksModelTest {
+open class ShareLinksModelTest {
     @get:Rule val tmp = TemporaryFolder()
-    private val owner = FakeShareService.claim(5)
-    private val service = FakeShareService(owner)
+    protected val owner = FakeShareService.claim(5)
+    /** The one `User-Agent` the service takes. */
+    protected open val agent = FakeShareService.AGENT
+    protected val service by lazy { FakeShareService(owner, agent) }
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
     private val now = 1_767_004_200_000L
     private val keys = CloudKeys(ByteArray(32) { (it + 9).toByte() })
@@ -62,9 +65,11 @@ class ShareLinksModelTest {
             failEdit?.let { throw it }
             return if (!keysThere) null else block(list())
         }
-        override fun registrar(): ServiceRegistrar =
-            ServiceRegistrar(ShareGateway(LoopbackNet.sharePolicy("127.0.0.1", service.port), LoopbackNet.transport(), { true }, { owner }, FakeShareService.AGENT))
+        override fun registrar(): ServiceRegistrar = this@ShareLinksModelTest.registrar()
     }
+
+    protected open fun registrar(): ServiceRegistrar =
+        ServiceRegistrar(ShareGateway(LoopbackNet.sharePolicy("127.0.0.1", service.port), LoopbackNet.transport(), { true }, { owner }, FakeShareService.AGENT))
 
     private fun model(parts: Parts = Parts()) = ShareLinksModel(parts, scope, { now }, Dispatchers.Unconfined).also { it.reload() }
 
