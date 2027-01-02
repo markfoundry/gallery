@@ -12,21 +12,24 @@ import com.markfoundry.gallery.domain.BackupConfig
 import com.markfoundry.gallery.domain.BackupSelection
 import com.markfoundry.gallery.domain.BackupText
 import com.markfoundry.gallery.domain.SizeFormat
+import com.markfoundry.gallery.log.AppLog
 import com.markfoundry.sealedbucket.backup.BackupEnd
 import com.markfoundry.sealedbucket.backup.BackupLedger
 import com.markfoundry.sealedbucket.backup.BackupResult
 import com.markfoundry.sealedbucket.backup.BackupTargetIds
-import com.markfoundry.sealedbucket.backup.DrivePresence
 import com.markfoundry.sealedbucket.backup.LedgerFacts
 import com.markfoundry.sealedbucket.backup.LedgerFull
-import com.markfoundry.sealedbucket.backup.TargetFull
-import com.markfoundry.sealedbucket.backup.TargetUnavailable
+import com.markfoundry.sealedbucket.backup.cloud.CloudWhy
+import com.markfoundry.sealedbucket.backup.cloud.engine.DriveBackup
 import com.markfoundry.sealedbucket.backup.cloud.engine.lostFiles
+import com.markfoundry.sealedbucket.backup.cloud.engine.planOnEngine
+import com.markfoundry.sealedbucket.domain.BackupPlan
 import com.markfoundry.sealedbucket.domain.BackupRecord
 import com.markfoundry.sealedbucket.domain.BackupRemoved
 import com.markfoundry.sealedbucket.domain.BackupRun
 import com.markfoundry.sealedbucket.domain.BackupSkip
 import com.markfoundry.sealedbucket.domain.BackupSource
+import java.io.IOException
 import java.time.ZoneId
 import java.util.Locale
 
@@ -59,6 +62,9 @@ data class BackupOverview(
 /** Why there is no count: the list of lost files could not be read now, or the library that reads it cannot be used. */
 enum class NotKnown { LOST_LIST, LIBRARY }
 
+/** What of the sources waits, by the ledger's rows; null when that is not known, as the engine cannot be used. */
+typealias BackupPlanOf = (LedgerFacts, List<BackupSource>) -> BackupPlan?
+
 object BackupStatus {
     /** Works out the overview from the pieces; the Android side below reads them. */
     fun overview(
@@ -68,7 +74,7 @@ object BackupStatus {
         lastRun: BackupRun?,
         skipped: Map<String, BackupSkip> = emptyMap(),
         held: Boolean = false,
-        isOnDrive: (BackupRecord) -> Boolean = { true },
+        plan: BackupPlanOf = LEDGER_ALONE,
         big: (List<BackupSource>) -> Int = { 0 },
         /** For the files that wait: how many are new items that may go on mobile data, and how many of those do not fit what is left of today; null while that is not allowed. */
         mobile: (List<BackupSource>) -> Pair<Int, Int>? = { null },
@@ -77,9 +83,10 @@ object BackupStatus {
     ): BackupOverview {
         if (!config.hasDestination) return BackupOverview(configured = false)
         if (held) return BackupOverview(true, config.destName, lastRun = lastRun, heldByVault = true)
-        val plan = LedgerFacts(records, skipped, removed).plan(BackupSelection.sources(items, config.albums, insideFolder = config.folderOnThisPhone), isOnDrive)
-        val onMobile = mobile(plan.pending)
-        return BackupOverview(true, config.destName, plan.pending.size, plan.pendingBytes, lastRun, plan.skipped, bigWaiting = big(plan.pending), mobileNew = onMobile?.first ?: 0, mobileWaiting = onMobile?.second ?: 0, removed = plan.removed)
+        val made = plan(LedgerFacts(records, skipped, removed), BackupSelection.sources(items, config.albums, insideFolder = config.folderOnThisPhone))
+            ?: return BackupOverview(true, config.destName, lastRun = lastRun, notKnown = NotKnown.LIBRARY)
+        val onMobile = mobile(made.pending)
+        return BackupOverview(true, config.destName, made.pending.size, made.pendingBytes, lastRun, made.skipped, bigWaiting = big(made.pending), mobileNew = onMobile?.first ?: 0, mobileWaiting = onMobile?.second ?: 0, removed = made.removed)
     }
 
     /**
@@ -93,7 +100,7 @@ object BackupStatus {
         val repository = if (config.isCloud) CloudSession.phoneRepository(context) else null
         val lost = repository?.lostFiles()
         val notKnown = if (repository == null || lost != null) null else if (repository.formatUsable()) NotKnown.LOST_LIST else NotKnown.LIBRARY
-        val presence = if (config.isCloud) lost?.let(::cloudPresence) else if (checkDrive) config.treeUri?.let { drivePresence(context, it) } else null
+        val plan = if (config.isCloud) lost?.let(::withoutLost) else if (checkDrive) config.treeUri?.let { onDrive(context, it) } else null
         // Only a bucket's backup runs in the background slices that leave large files out.
         val watch = if (config.isCloud) BackupWatch.store(context).flow.value else null
         val big: (List<BackupSource>) -> Int = { pending -> watch?.let { BigFiles.count(pending, it, System.currentTimeMillis()) } ?: 0 }
@@ -103,7 +110,7 @@ object BackupStatus {
             if (cloud == null || watch == null || !MobileData.wanted(config, cloud)) null
             else MobileData.take(pending, MobileData.addedOf(items), cloud.mobileConsentAtMs, MobileData.left(MobileData.limitOrDefault(cloud.mobileLimitBytes), watch, MobileData.dayOf(System.currentTimeMillis()))).let { it.fresh to it.waiting }
         }
-        val read = readFrom(BackupStores.ledger(context), config, items, VaultImportHold.isOpen(context), presence, big, mobile)
+        val read = readFrom(BackupStores.ledger(context), config, items, VaultImportHold.isOpen(context), plan, big, mobile)
             ?.copy(partial = MediaAccess.current(context) == Access.PARTIAL)
         return if (notKnown == null) read else read?.let { uncounted(it, notKnown) }
     }
@@ -111,13 +118,13 @@ object BackupStatus {
     /** [o] without the counts of what waits: the ledger alone would take a lost copy for there. */
     fun uncounted(o: BackupOverview, why: NotKnown): BackupOverview = o.copy(pending = 0, pendingBytes = 0, bigWaiting = 0, mobileNew = 0, mobileWaiting = 0, notKnown = why)
 
-    /** [read] with the pieces handed in. */
+    /** [read] with the pieces handed in. [plan]: one that looks at the destination too; null: the ledger alone. */
     fun readFrom(
         ledger: BackupLedger,
         config: BackupConfig,
         items: List<MediaItem>,
         held: Boolean,
-        isOnDrive: ((BackupRecord) -> Boolean)? = null,
+        plan: BackupPlanOf? = null,
         big: (List<BackupSource>) -> Int = { 0 },
         mobile: (List<BackupSource>) -> Pair<Int, Int>? = { null },
     ): BackupOverview? {
@@ -127,17 +134,15 @@ object BackupStatus {
             val records = facts.records
             val lastRun = ledger.lastRun(id)
             val skipped = facts.skipped
-            if (isOnDrive == null) {
-                overview(config, items, records, lastRun, skipped, held, big = big, mobile = mobile, removed = facts.removed)
+            fun by(how: BackupPlanOf) = overview(config, items, records, lastRun, skipped, held, how, big, mobile, facts.removed)
+            if (plan == null) {
+                by(LEDGER_ALONE)
             } else {
                 try {
-                    overview(config, items, records, lastRun, skipped, held, isOnDrive, big, mobile, facts.removed)
-                } catch (e: TargetUnavailable) {
-                    // The drive went away while it was looked at: the ledger's own count is what there is.
-                    overview(config, items, records, lastRun, skipped, held, big = big, mobile = mobile)
-                } catch (e: TargetFull) {
-                    // DrivePresence tells a full drive on, since a copy is never made on a doubt; reading is not writing.
-                    overview(config, items, records, lastRun, skipped, held, big = big, mobile = mobile)
+                    by(plan)
+                } catch (e: IOException) {
+                    // The drive went away while it was looked at, is full, or could not answer: the ledger's own count is what there is.
+                    by(LEDGER_ALONE)
                 }
             }
         } catch (e: LedgerFull) {
@@ -151,9 +156,17 @@ object BackupStatus {
     internal fun cloudPresence(lost: Set<String>): ((BackupRecord) -> Boolean)? =
         if (lost.isEmpty()) null else { record -> record.destPath.removePrefix("o/") !in lost }
 
-    private fun drivePresence(context: Context, tree: String): ((BackupRecord) -> Boolean)? = try {
-        val presence = DrivePresence(SafBackupTarget(context, Uri.parse(tree)))
-        presence::isThere
+    /** What waits by the ledger alone: no destination is looked at. */
+    private val LEDGER_ALONE: BackupPlanOf = { facts, sources -> facts.planOnEngine(sources) }
+
+    /** A copy in a bucket counts unless the bucket's last check found its object missing ([lost]: ids): such a file waits again while it is still on the phone. */
+    internal fun withoutLost(lost: Set<String>): BackupPlanOf = { facts, sources -> facts.planOnEngine(sources, lost) }
+
+    /** One look at the drive's folders, for one count. */
+    private fun onDrive(context: Context, tree: String): BackupPlanOf? = try {
+        val target = SafBackupTarget(context, Uri.parse(tree))
+        val plan: BackupPlanOf = { facts, sources -> DriveBackup({ target }, AppLog).look().use { it.plan(sources, facts) } }
+        plan
     } catch (e: RuntimeException) {
         null
     }
@@ -211,6 +224,12 @@ object BackupMessages {
         "Some photos you chose for the Vault are still in your library. Open the Vault and finish adding them, or leave them there, then back up again. " +
             "Until then nothing is copied, so no photo is backed up without its protection.",
     )
+
+    /** A backup to a folder or drive that did not run, as the library that makes it cannot be used. */
+    private fun driveUnusable() = BackupMessage(BackupMessage.Tone.ERROR, UNUSABLE_TITLE, "Nothing was copied. $UNUSABLE_BODY")
+
+    const val UNUSABLE_TITLE = "Backup cannot be used right now"
+    const val UNUSABLE_BODY = "Restart the app and try again."
 
     private fun tooBig(n: Int, cloud: Boolean) = if (n > 0) " " + (if (cloud) TOO_BIG_BODY_CLOUD else TOO_BIG_BODY) else ""
 
@@ -328,7 +347,8 @@ object BackupMessages {
                 BackupMessage.Tone.ERROR, "${AppInfo.NAME} cannot read your photos and videos",
                 "Allow Photos to see photos and videos in the phone's settings, then back up again.",
             )
-            is BackupEnd.Cloud -> cloud(end.why, r, locale)
+            // The one ending a drive's run has of these: the library that makes the backup cannot be used.
+            is BackupEnd.Cloud -> if (!cloud && end.why == CloudWhy.FORMAT_UNAVAILABLE) driveUnusable() else cloud(end.why, r, locale)
             BackupEnd.Stopped -> BackupMessage(
                 BackupMessage.Tone.INFO, "Stopped",
                 if (r.copied > 0) "${files(r.copied)} ${were(r.copied)} copied. Back up again to go on from there." else "Back up again whenever you like.",

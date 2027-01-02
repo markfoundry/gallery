@@ -92,7 +92,7 @@ start with a dot are left out. It takes any
 
 `BackupWorker` (a `CoroutineWorker`, foreground, unique work `photo-backup-now` or `photo-backup-auto`) checks the grant, the photo
 permission and the Vault (below), lists the library (`MediaSource.read`), takes the sources (`BackupPreflight.sources`,
-which is `BackupSelection.sources` unless a Vault import is open) and runs `BackupEngine` against a `SafBackupTarget`.
+which is `BackupSelection.sources` unless a Vault import is open) and runs the engine (`DriveBackup`) against a `SafBackupTarget`.
 The run, the page's count and the automatic start all call `BackupPreflight`, so they cannot disagree.
 
 **What is taken (`BackupSelection`):** the files whose folder is ticked (the Camera folder `DCIM/Camera/` until the user
@@ -138,7 +138,7 @@ would scan them). If the drive refuses to make `.nomedia` on the external storag
 cloud provider has no scanner to keep out, so it is let through). Choosing DCIM, or the whole phone, as the destination is
 therefore safe: `BackupConfig.folderOnThisPhone` is `<picked>/Photos backup`, so `DCIM/Camera` is still backed up. `By
 date` is `Photos backup/2026/12/IMG_1.jpg` by the date taken (taken, else modified, else added; no date at all goes in
-`Undated`); `Like on this phone` mirrors the folders. Folder and file names have `\ / : * ? " < > |`, control characters and
+`Undated`, with the year and the month in Latin digits whatever the phone's language); `Like on this phone` mirrors the folders. Folder and file names have `\ / : * ? " < > |`, control characters and
 DEL replaced with `_`, no trailing dot or space, and are cut by **UTF-8 bytes** (200 for a file name, 120 for a folder, so
 " (1)" and the `.photos-part` suffix still fit in 255), never in the middle of a character. Folder names are compared
 without case, in the engine's cache too. A folder name that a *file* already holds becomes "name (1)" once and the same
@@ -246,7 +246,7 @@ a card whose lock was switched off or that was put back). A grant or photo permi
 look checks both live. It asks for "battery not low". The library list is the confirmed one (`BackupLibrary.of(vm)`).
 "Back up now" and an automatic start are two pieces of work under two unique names (`BackupScheduler.uniqueFor`), both
 KEEP, so neither ever cancels the other and there is no check-then-replace step to go wrong; the worker lets one run be
-inside its work (`BackupRunning.tryEnter`) and a second piece of work that finds one going ends at once. Stop, the page
+inside its work (`BackupRunning.tryEnterHost`) and a second piece of work that finds one going ends at once. Stop, the page
 and the look follow the one tag.
 
 **Pausing for the phone (`BackupPass`, `BackupControl.between`, docs/EFFICIENCY.md):** a backup is input and output bound and

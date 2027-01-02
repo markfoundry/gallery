@@ -134,11 +134,11 @@ Where "unchanged" cannot fully hold (each is an owner question, section 10):
 
 `EngineWiringGuardTest` (app) pins the wiring: only its reviewed files name `EngineHost`, `EngineRepository` or `EngineSetup`, the one engine
 is made over `{ JdkTransport() }` and over a `Host(...)` whose consent is `BucketConsent { host, bucket -> config().consents(host, bucket) }`, and
-**nothing that ships runs the Kotlin engine** for a backup to a bucket, a restore, the library, share links or a delete.
+**nothing that ships runs the Kotlin engine** for a backup to a bucket or a drive, a restore, the library, share links or a delete.
 
 What stays Kotlin, each listed in that test with its reason: the setup of a bucket (`BucketSetup`), the key file (`CloudSecrets`: the recovery code's
 check, `stamp`, `cannotStart`, `forgetKeys`), the reads of `cloud-state.json` (lost files, the list's format), the share service's ping, cancel and
-"cancel all" and the links' `forget` (plain deletes), and the backup to a drive (`BackupEngine`).
+"cancel all" and the links' `forget` (plain deletes).
 
 **When the Rust library cannot be loaded** (`RustFormat.usable()` false; no engine object exists in the process then, so nothing is written from
 two sides): a backup, a delete, the library, its thumbnails and originals, Free up space's check and a restore's run do not start, and say
@@ -157,8 +157,8 @@ Both live only in Rust once the engine runs (`restore::engine::process_running()
   `AlbumHub`'s move, `FreeUp.backupRunning`, the Kotlin `RestoreJob` until W3) then share one flag with the engine. Free up
   space's own jobs keep their `FreeUpRunning`. Tests that pass their own `BackupRunning()` stay Kotlin-only.
 - **Done (W4):** `BackupWorker` chooses drive or cloud before it takes anything, since a held guard makes `back_up` answer `None`, a backup
-  that silently does nothing. A drive takes `tryEnter()`. A bucket takes `tryEnterHost()`: false while any run is going, it keeps a second
-  worker out, and leaves the engine's flag free for `back_up` to take. A run that gets in between the two makes `back_up` answer null: the
+  that silently does nothing. Both take `tryEnterHost()` (a drive since R31): false while any run is going, it keeps a second worker out, and
+  leaves the engine's flag free for the engine's own run to take. A run that gets in between the two makes that run answer null: the
   worker saves no ending and is tried again (`RunGuardTest`, `ProcessRunFlagTest`).
 - The engine asks the host's stop between chunks, but only a pressed `Cancel` ends a request in flight or a wait between two tries, so
   `CloudBackup` asks the worker's stop every 250 ms and presses it (`BackupRunContractTest`).
@@ -179,7 +179,7 @@ Both live only in Rust once the engine runs (`restore::engine::process_running()
   `FolderStore` must rename); Kotlin's `SegmentCache` write is UNVERIFIED. With both atomic the last writer wins with a whole file. W2 ships alone only if a test runs a Kotlin restore read during a Rust visit write; else W2
   ships with W3+W4.
 
-- **Who holds what.** A backup to a bucket, a restore and a delete each hold the host's half (`tryEnterHost`) from before their engine run
+- **Who holds what.** A backup, a restore and a delete each hold the host's half (`tryEnterHost`) from before their engine run
   until after the phone was told, and the engine takes its own flag inside: so each keeps the other two out also between the two flags. A restore
   that finds it held saves its queue as `PAUSED_BACKUP`; a delete answers `BUSY` (`RestoreJobRunTest`, `RemovalsOnEngineTest`).
 - **Stop using with the engine at work.** `Repository.forgetLocal` first ends the writes of every `FolderStore` this process made over the two
@@ -412,16 +412,16 @@ one owner for that file.
 
 ## 12. R31: the calls for the rest of the Kotlin engine (contract, stage S0)
 
-The bindings of every R31 stage, generated once. Nothing that ships calls them yet.
+The bindings of every R31 stage, generated once. The app calls all of them that are built.
 
 | File (`rust/ffi/src/`) | Calls | State |
 |---|---|---|
 | `facade_setup.rs` (A) | The setup objects, moved here. New: `EngineSetupKeys.groups`, `matchesLastFour`, `copy`; `keep` throws `KeepException`; `SetupHeld.UNREADABLE` | built |
 | `facade_saved_key.rs` (B) | `EngineRepository.keyState`, `forgetKeys` (now answers whether the key is gone) | built |
-| | `savedCode`, `checkCode` | not built: `Unreadable` |
-| `facade_state.rs` (B) | `lostIds` (no stamp, key or consent needed), `seenFormat` (stamped) | not built: `StateException.Unreadable` |
+| | `savedCode`, `checkCode` | built |
+| `facade_state.rs` (B) | `lostIds` (no stamp, key or consent needed), `seenFormat` (stamped) | built |
 | `facade_plan.rs` | `planBackup`, `retryMinutes`, `afterRun`, `endingShows`, `finishEncode`, `finishDecode`, `finishShownAt` | built; beside Kotlin's in `PlanOnEngineTest` |
-| `facade_drive.rs` (D) | The ports `DriveTargetPort`, `DriveReadPort`, `DriveFilePort`, `LocalMonthPort` and their adapters; `EngineDrive.run`, `isThere`, `plan` | ports built, the three calls not: they throw |
+| `facade_drive.rs` (D) | The ports `DriveTargetPort`, `DriveReadPort`, `DriveFilePort`, `LocalMonthPort` and their adapters; `EngineDrive.run`, `isThere`, `plan` | built; the app runs them through `DriveBackup` and `DriveLook` |
 
 - **A key file that does not open is `Unreadable`, never "no key"** (`CloudSecrets::look`). The host asks `heldBefore` before `create` and
   again right before it clears the ledger; `UNREADABLE` stops the setup with nothing cleared. `keep` looks at the file itself and never
@@ -439,8 +439,8 @@ The bindings of every R31 stage, generated once. Nothing that ships calls them y
 - A size or a free space a drive does not say is null, never 0.
 - The `///` text of an exported item is part of its checksum and of `gcb_ffi.kt`: a stage that fills a body leaves it alone. "UniFFI API
   checksum mismatch" in a test means the Kotlin class is older than the library: run `:sealed-bucket:rust-bridge:compileKotlin --rerun`.
-- **Stage B must not build `lostIds` or `seenFormat` on `CloudState::read`** (nor on `lost_ids()` and `format()` over it): it turns a failed read,
-  damaged JSON and a wrong shape into a new, empty state. They need a read that reports each of these, as `StateException.Unreadable`. A
+- **`lostIds` and `seenFormat` are not built on `CloudState::read`** (nor on `lost_ids()` and `format()` over it): it turns a failed read,
+  damaged JSON and a wrong shape into a new, empty state. Their own read reports each of these, as `StateException.Unreadable`. A
   `lostIds` that failed is never passed to `planBackup` as an empty list: every lost file would count as backed up.
 - **A drive**: a new `EngineDrive` over a new `DriveTargetPort` for each run and each look, one thread at a time, no listing used again in another
   look (the question after a run is a look of its own).

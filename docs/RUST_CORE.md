@@ -163,7 +163,7 @@ As landed (feat/rust-s3):
 Not ported (S3):
 
 - (The drive half is ported since R31: `backup/drive.rs`, `layout.rs`, `presence.rs` over `ports::DriveTarget`, used from Kotlin
-  through `DriveBackup`. The app's worker still runs Kotlin's `BackupEngine` for a drive until it is moved over. The cases of
+  through `DriveBackup`, as the app's worker runs it. The cases of
   `BackupEngineTest`, `DrivePresenceTest` and `SafBackupTargetTest` run on both engines, and `DriveParityTest` runs random
   libraries, drives and troubles through both. Different on purpose: folder years and months are always in Latin digits; half a
   surrogate pair in a name becomes `_`; a skipped file's row that a full phone refuses is dropped, and a phone's file whose read

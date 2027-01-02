@@ -145,6 +145,15 @@ class BackupMessagesTest {
     }
 
     @Test
+    fun aDriveBackupThatCannotBeUsedSaysNothingOfTheCloudItsKeyOrItsCode() {
+        val r = BackupResult(BackupEnd.Cloud(com.markfoundry.sealedbucket.backup.cloud.CloudWhy.FORMAT_UNAVAILABLE), 0, 0, 0, 0, 4)
+        val m = BackupMessages.finish(r, "Backup drive", Locale.US)!!
+        assertEquals(BackupMessage(BackupMessage.Tone.ERROR, "Backup cannot be used right now", "Nothing was copied. Restart the app and try again."), m)
+        assertEquals("the notice too", m.title, BackupAlerts.ending(r, cloud = false)!!.title)
+        assertEquals("the cloud keeps its own words", com.markfoundry.gallery.ui.backup.CloudText.FORMAT_UNAVAILABLE_TITLE, BackupAlerts.ending(r, cloud = true)!!.title)
+    }
+
+    @Test
     fun everyCloudReasonHasWordsThatNameWhatToDo() {
         val titles = com.markfoundry.sealedbucket.backup.cloud.CloudWhy.entries.map { why ->
             val m = BackupMessages.cloud(why, BackupResult(BackupEnd.Cloud(why), 0, 0, 0, 0, 0))

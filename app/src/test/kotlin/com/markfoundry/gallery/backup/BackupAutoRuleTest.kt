@@ -3,6 +3,7 @@ package com.markfoundry.gallery.backup
 import com.markfoundry.sealedbucket.backup.BackupEnd
 import com.markfoundry.sealedbucket.backup.BackupFinish
 import com.markfoundry.sealedbucket.backup.BackupResult
+import com.markfoundry.sealedbucket.backup.cloud.CloudWhy
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -27,6 +28,12 @@ class BackupAutoRuleTest {
         reachable = true, canWrite = true, pending = pending, running = running, held = held, last = last, freeNow = freeNow, nowMs = nowMs,
         takesNewFiles = takesFiles,
     )
+
+    @Test
+    fun aDriveWhoseLastRunFoundNoEngineIsTriedAgainOnceWhatWaitsCanBeCounted() {
+        assertTrue(start(last = ended(BackupEnd.Cloud(CloudWhy.FORMAT_UNAVAILABLE))))
+        assertFalse("every other reason is a cloud's, which has a rule of its own", start(last = ended(BackupEnd.Cloud(CloudWhy.NO_CONNECTION))))
+    }
 
     @Test
     fun offByDefaultNeverLooks() {

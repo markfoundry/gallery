@@ -58,7 +58,7 @@ class SelectedWiringTest {
         assertTrue("and the worker answers that with a retry", worker.contains("RunNext.AGAIN -> Result.retry()"))
         assertTrue("the work says which kind it is", worker.contains("override val selected: String? get() = inputData.getString(SelectedWork.KEY)"))
         assertFalse(busy.contains("RunNext.DONE"))
-        assertTrue("one run at a time, for a selection too: it enters the same latch", doWork.contains("if (!entered()) {") && Regex("""\.tryEnter\w*\(""").findAll(worker).count() == 2)
+        assertTrue("one run at a time, for a selection too: it enters the same latch", doWork.contains("if (!entered()) {") && Regex("""\.tryEnter\w*\(""").findAll(worker).count() == 1)
     }
 
     @Test
@@ -69,10 +69,10 @@ class SelectedWiringTest {
             "the set's files in place of the folders', and the Vault hold for both",
             runBackup.contains("(if (picked != null) SelectedWork.sources(picked, config, items, vaultDir, BackupStores.ledger(app)) else BackupPreflight.sources(config, items, vaultDir)) ?: run {"),
         )
-        assertEquals("one engine for both kinds of run", 1, Regex("BackupEngine\\(").findAll(runBackup).count())
+        assertEquals("one drive run for both kinds of run", 1, Regex("DriveBackup\\(").findAll(runBackup).count())
         assertTrue(runBackup.contains("val ledger = picked?.ledger(BackupStores.ledger(app)) ?: BackupStores.ledger(app)\n"))
-        assertTrue("a drive's engine and a bucket's run are given the same files, control, ledger and reader", runBackup.contains("if (drive != null) BackupEngine(drive, ledger, reader, config.arrangement).run(taken, control) else keyed!!.run(taken, control, ledger, reader)"))
-        assertTrue("the set is told how the run ended, right after it", runBackup.substringAfter("keyed!!.run(").substringBefore("val changed =").contains("picked?.ended(result, keyed?.let { it::isThere } ?: DrivePresence(drive!!)::isThere, listed = { keyed?.listed() ?: true })"))
+        assertTrue("a drive's engine and a bucket's run are given the same files, control, ledger and reader", runBackup.contains("if (onDrive != null) onDrive.run(taken, control, ledger, reader, config.arrangement) else keyed!!.run(taken, control, ledger, reader)"))
+        assertTrue("the set is told how the run ended, right after it", runBackup.substringAfter("keyed!!.run(").substringBefore("val changed =").contains("picked?.ended(result, keyed?.let { it::isThere } ?: { row -> (look ?: onDrive!!.look().also { look = it }).isThere(row) }, listed = { keyed?.listed() ?: true })"))
         assertTrue("its ending is saved and shown as any run's", runBackup.contains("ended(result, free)"))
     }
 

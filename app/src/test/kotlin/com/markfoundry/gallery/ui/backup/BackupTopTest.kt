@@ -37,6 +37,15 @@ class BackupTopTest {
     }
 
     @Test
+    fun aDriveWhoseBackupCannotBeUsedSaysNothingOfTheCloud() {
+        val kind = BackupTop.kind(false, false, false, DestState.CONNECTED, idle, true, false, 0, NotKnown.LIBRARY)
+        assertEquals(Kind.DRIVE_UNUSABLE, kind)
+        assertFalse(BackupTop.offersBackUp(kind))
+        val words = BackupTop.headline(kind, 0, false) + ". " + BackupTop.detail(kind, 0, "x")
+        assertEquals("Backup cannot be used right now. Restart the app and try again.", words)
+    }
+
+    @Test
     fun aRunThatGoesSaysHowFarItIs() {
         val w = BackupWorkState(running = true, done = 12, total = 42, bytesDone = 40_000_000, bytesTotal = 1_200_000_000)
         assertEquals(Kind.RUNNING, kind(work = w, pending = 30))

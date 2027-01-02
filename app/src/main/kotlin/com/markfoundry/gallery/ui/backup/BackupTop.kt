@@ -12,7 +12,7 @@ import java.util.Locale
  */
 internal object BackupTop {
     /** In the order they win: work that goes or waits first (its Stop must stay in reach), then what keeps a backup from starting, then the count. */
-    enum class Kind { RUNNING, WAITING, KEY_MISSING, OFF, NO_ACCESS, NOT_CONNECTED, CHECKING, VAULT, NOT_KNOWN, UNUSABLE, TO_DO, DONE }
+    enum class Kind { RUNNING, WAITING, KEY_MISSING, OFF, NO_ACCESS, NOT_CONNECTED, CHECKING, VAULT, NOT_KNOWN, UNUSABLE, DRIVE_UNUSABLE, TO_DO, DONE }
 
     /** The one button of a state that has no run to start or stop. */
     enum class Fix(val label: String) { TURN_ON("Turn on"), SET_UP("Set up again"), CHOOSE("Choose it again") }
@@ -27,7 +27,7 @@ internal object BackupTop {
         !counted || dest == DestState.CHECKING -> Kind.CHECKING
         heldByVault -> Kind.VAULT
         notKnown == NotKnown.LOST_LIST -> Kind.NOT_KNOWN
-        notKnown == NotKnown.LIBRARY -> Kind.UNUSABLE
+        notKnown == NotKnown.LIBRARY -> if (isCloud) Kind.UNUSABLE else Kind.DRIVE_UNUSABLE
         pending > 0 -> Kind.TO_DO
         else -> Kind.DONE
     }
@@ -42,6 +42,7 @@ internal object BackupTop {
         Kind.VAULT -> BackupMessages.VAULT_FIRST
         Kind.NOT_KNOWN -> "Could not check what is backed up"
         Kind.UNUSABLE -> CloudText.FORMAT_UNAVAILABLE_TITLE
+        Kind.DRIVE_UNUSABLE -> BackupMessages.UNUSABLE_TITLE
         else -> BackupPageText.pending(pending, locale, partial, removed)
     }
 
@@ -58,6 +59,7 @@ internal object BackupTop {
         Kind.VAULT -> "Nothing is copied until then."
         Kind.TO_DO, Kind.DONE, Kind.NOT_KNOWN -> lastBackup
         Kind.UNUSABLE -> CloudText.FORMAT_UNAVAILABLE_BODY
+        Kind.DRIVE_UNUSABLE -> BackupMessages.UNUSABLE_BODY
         else -> ""
     }
 

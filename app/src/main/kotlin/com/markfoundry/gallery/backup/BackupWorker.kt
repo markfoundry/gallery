@@ -7,6 +7,7 @@ import android.content.Context
 import android.content.pm.PackageManager
 import android.os.Build
 import com.markfoundry.gallery.ForegroundTypes
+import com.markfoundry.gallery.log.AppLog
 import com.markfoundry.gallery.log.Log
 import androidx.core.app.NotificationChannelCompat
 import androidx.core.app.NotificationCompat
@@ -35,13 +36,11 @@ import com.markfoundry.gallery.domain.BackupConfig
 import com.markfoundry.gallery.ml.ScanPolicy
 import com.markfoundry.gallery.perf.ForegroundStart
 import com.markfoundry.gallery.perf.Perf
-import com.markfoundry.sealedbucket.backup.BackupEngine
 import com.markfoundry.sealedbucket.backup.BackupFinish
 import com.markfoundry.sealedbucket.backup.BackupProgress
 import com.markfoundry.sealedbucket.backup.BackupResult
 import com.markfoundry.sealedbucket.backup.BackupRunning
 import com.markfoundry.sealedbucket.backup.BackupTargetIds
-import com.markfoundry.sealedbucket.backup.DrivePresence
 import com.markfoundry.sealedbucket.backup.LedgerFull
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CancellationException
@@ -68,9 +67,11 @@ import com.markfoundry.gallery.ui.models.DeviceConditions
 import com.markfoundry.sealedbucket.backup.BackupControl
 import com.markfoundry.sealedbucket.backup.BackupEnd
 import com.markfoundry.sealedbucket.backup.BackupEndings
-import com.markfoundry.sealedbucket.backup.BackupTarget
 import com.markfoundry.sealedbucket.backup.UploadSlots
 import com.markfoundry.sealedbucket.backup.cloud.CloudBackup
+import com.markfoundry.sealedbucket.backup.cloud.engine.DriveBackup
+import com.markfoundry.sealedbucket.backup.cloud.engine.DriveLook
+import com.markfoundry.sealedbucket.backup.cloud.engine.EngineEndings
 import java.util.Locale
 
 /**
@@ -204,10 +205,10 @@ internal class BackupRun(private val app: Context, private val host: BackupHost)
     private val config: BackupConfig = BackupStores.config(app).flow.value
 
     /**
-     * Into the one flag of every run. The engine's run to a bucket takes the engine's own flag itself, so this leaves that one free then and keeps only
-     * the app's other runs out, from the first check to the last write: what must not happen under a run (Stop using, a folder merge) waits for all of it.
+     * Into the one flag of every run. The engine's run, to a bucket or a drive, takes the engine's own flag itself, so this leaves that one free and keeps
+     * only the app's other runs out, from the first check to the last write: what must not happen under a run (Stop using, a folder merge) waits for all of it.
      */
-    private fun entered(): Boolean = if (config.isCloud) BackupRunning.global.tryEnterHost() else BackupRunning.global.tryEnter()
+    private fun entered(): Boolean = BackupRunning.global.tryEnterHost()
 
     suspend fun guarded(): RunNext {
         // One run at a time. "Back up now" and an automatic start are two pieces of work, and neither replaces the other: one
@@ -374,8 +375,8 @@ internal class BackupRun(private val app: Context, private val host: BackupHost)
         // run has the foreground is found out now, and one without it ends with no request made.
         val shownEarly = if (picked != null && SelectedPark.before(BigFiles.forRun(sources, watch.flow.value, true, System.currentTimeMillis()).size, sources.size)) host.show(BackupNotices.of(null)) else null
         if (shownEarly == false) return park(sources.size)
-        // A drive is written by the app's own engine, file by file; a bucket's whole run is the package's ([CloudBackup]).
-        val drive: BackupTarget? = if (cloud != null) {
+        // Both runs are the package's: [CloudBackup] to a bucket, [DriveBackup] to a folder or drive.
+        val onDrive: DriveBackup? = if (cloud != null) {
             when (val made = CloudSession.target(app, stop)) {
                 is CloudSession.Made.Ready -> {
                     keyed = made.run
@@ -389,7 +390,10 @@ internal class BackupRun(private val app: Context, private val host: BackupHost)
             }
         } else {
             try {
-                SafBackupTarget(app, Uri.parse(tree!!))
+                val uri = Uri.parse(tree!!)
+                // Made once here so that a bad tree is caught, and anew for the run and for the look after it: what one keeps of the drive is old by then.
+                SafBackupTarget(app, uri)
+                DriveBackup({ SafBackupTarget(app, uri) }, AppLog)
             } catch (e: RuntimeException) {
                 Log.w(TAG, "doWork: the destination is not a folder tree, ${e.javaClass.simpleName}")
                 nothing(BackupEnd.NoAccess)
@@ -459,7 +463,7 @@ internal class BackupRun(private val app: Context, private val host: BackupHost)
                 listRead = { meter?.read(it) },
                 urgentPause = { if (Perf.isReady && PacerPause.memoryShort(Perf.deviceState(), job) && !pacing.mayStart()) pacing.deferredFor?.let(PacerPause::kind) else null },
             )
-            if (drive != null) BackupEngine(drive, ledger, reader, config.arrangement).run(taken, control) else keyed!!.run(taken, control, ledger, reader)
+            if (onDrive != null) onDrive.run(taken, control, ledger, reader, config.arrangement) else keyed!!.run(taken, control, ledger, reader)
         }
         meter?.close()
         // A restore, or the work that applies deletes, took the engine's flag since this run began: nothing was sent and nothing ended. Run again after it.
@@ -469,7 +473,13 @@ internal class BackupRun(private val app: Context, private val host: BackupHost)
         }
         // The set is told how its files ended, by the destination's own word on a copy the ledger had (a bucket's check, a drive's folders) and on
         // whether the bucket's index lists what was sent: a file that is not listed is not done.
-        picked?.ended(result, keyed?.let { it::isThere } ?: DrivePresence(drive!!)::isThere, listed = { keyed?.listed() ?: true })
+        // The look at the drive is made inside the question: one that cannot be made is an answer not known, and the ending is still saved and shown.
+        var look: DriveLook? = null
+        try {
+            picked?.ended(result, keyed?.let { it::isThere } ?: { row -> (look ?: onDrive!!.look().also { look = it }).isThere(row) }, listed = { keyed?.listed() ?: true })
+        } finally {
+            look?.close()
+        }
         val changed = BackupStores.config(app).flow.value.let { it.treeUri != tree || it.cloudTarget != cloud }
         // Why it ended, in the log's words (BackupWhy): the pacer's pause, else what WorkManager says stopped it, else a Stop or a change of destination.
         val stoppedBy = host.stopCode
@@ -497,15 +507,15 @@ internal class BackupRun(private val app: Context, private val host: BackupHost)
         }
         val free = when (val end = result.end) {
             is BackupEnd.Refused -> end.free
-            BackupEnd.DriveFull -> drive?.freeBytes()
+            BackupEnd.DriveFull -> tree?.let { SafBackupTarget.freeBytesOf(app, it) }
             else -> null
         }
         // A bucket keeps its own count of runs that could not reach it (reset by one that copied a file): WorkManager's attempt count grows
         // with every start of the work, whatever ended it, and says nothing of that.
         // The run counted itself already; one that was stopped while it ended without the bucket says nothing of the bucket and is not counted.
         val unreachable = keyed?.unreachable() ?: 0
-        val retryIn = BackupEndings.cloudRetryMinutes(result, unreachable)
-        val after = BackupEndings.afterRun(result, retryIn, changed, host.stopped) { minutes ->
+        val retryIn = EngineEndings.cloudRetryMinutes(result, unreachable)
+        val after = EngineEndings.afterRun(result, retryIn, changed, host.stopped) { minutes ->
             Log.i(TAG, "doWork: the bucket could not be reached, trying again in $minutes minutes, runs in a row=$unreachable")
             // Bound to this destination, and refused when a Stop or a change of destination came while the run was ending (its journal flush can wait a minute offline).
             val kind = host.selected
@@ -518,7 +528,7 @@ internal class BackupRun(private val app: Context, private val host: BackupHost)
             BackupEndings.RunAfter.STOPPED -> {
                 // A cancelled job has the state CANCELLED already; one the system stopped is still running, and WorkManager runs it again.
                 val byUser = changed || host.cancelledByUser()
-                BackupEndings.toShow(result.copy(end = BackupEnd.Stopped), byUser)?.let { ended(it) }
+                EngineEndings.toShow(result.copy(end = BackupEnd.Stopped), byUser)?.let { ended(it) }
                 when (val next = SliceEnd.afterStop(byUser, stoppedBy, background, result.copied, cutCounted || mobileCut)) {
                     SliceEnd.Next.DONE -> {
                         // Stopped in Android's list of running apps: the system only stopped the work and would run it again. It is taken out.
@@ -561,7 +571,7 @@ internal class BackupRun(private val app: Context, private val host: BackupHost)
             BackupEndings.RunAfter.RETRY_QUEUED -> RunNext.DONE
             BackupEndings.RunAfter.RETRY_REFUSED -> {
                 Log.i(TAG, "doWork: a Stop or a change came first, no retry is scheduled")
-                BackupEndings.toShow(result.copy(end = BackupEnd.Stopped), cancelledByUser = true)?.let { ended(it) }
+                EngineEndings.toShow(result.copy(end = BackupEnd.Stopped), cancelledByUser = true)?.let { ended(it) }
                 RunNext.DONE
             }
             BackupEndings.RunAfter.SHOW -> {
@@ -773,7 +783,7 @@ object BackupScheduler {
      * "Back up now" and an automatic start (not on a low battery: it may wait for the charger) are two pieces of work under
      * two names, both started with KEEP, so neither ever cancels the other: a press while the automatic run waits for the
      * battery runs at once, and one while a run goes does nothing, with no step in between to go wrong. The worker lets only
-     * one run be inside its work ([BackupRunning.tryEnter]); an automatic run that comes after has nothing new to do.
+     * one run be inside its work ([BackupRunning.tryEnterHost]); an automatic run that comes after has nothing new to do.
      */
     fun uniqueFor(auto: Boolean): String = if (auto) UNIQUE_AUTO else UNIQUE_NOW
 
@@ -929,7 +939,7 @@ object BackupScheduler {
     /**
      * The run for new items that may use mobile data ([MobileData], started by [CloudMobileLook]): work of its own under its own name, so it
      * neither replaces nor is replaced by the Wi-Fi backup's, with its own constraints ([MobileData.constraints]) and the automatic work's tag.
-     * One run at a time is the worker's rule ([BackupRunning.tryEnter]), as for every other start.
+     * One run at a time is the worker's rule ([BackupRunning.tryEnterHost]), as for every other start.
      */
     internal fun startMobile(context: Context, forTarget: String) {
         val app = context.applicationContext

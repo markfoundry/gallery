@@ -193,7 +193,7 @@ Wi-Fi starts at once. A look that new photos asked for and that is skipped for t
 
 **No start storm, no double run** (`CloudAutoRuleTest.noStartStorm`, `CloudAutoLookTest.manyLooksInARowStartOnce` and
 `aRunThatIsGoingOrWaitingIsNeverDoubled`): row 13 is kept in `files/backup-watch.json` (`lastAutoStartMs`), row 9 reads WorkManager and
-the transfer job, the two work names are started with KEEP, and the worker lets one run in at a time (`BackupRunning.tryEnter`).
+the transfer job, the two work names are started with KEEP, and the worker lets one run in at a time (`BackupRunning.tryEnterHost`).
 
 **How far an automatic run gets.** It starts with the app off screen, where Android 12 and newer refuses a foreground service unless
 battery use for the app is Unrestricted (section 5). Refused, it runs as plain work: about ten minutes a slice, then 30 seconds, then the
@@ -606,7 +606,7 @@ library: no "nothing left", no cut counted for `BigFiles`, no hold after a slice
 again). A mobile run that must wait (battery saver, heat, memory) ends instead of waiting in the queue; the next look starts another. Its
 retry after a bucket that could not be reached is a mobile run again.
 
-**One run at a time** is still the worker's flag (`BackupRunning.tryEnter`): the start that finds a run going ends at once.
+**One run at a time** is still the worker's flag (`BackupRunning.tryEnterHost`): the start that finds a run going ends at once.
 
 **The page.** The status card's line for queued work says "Waiting for mobile data or Wi-Fi, not roaming" when only the mobile run waits.
 Under the card one line says what new items wait for: that mobile data is allowed, "Today's limit for mobile data is used", "Waiting for

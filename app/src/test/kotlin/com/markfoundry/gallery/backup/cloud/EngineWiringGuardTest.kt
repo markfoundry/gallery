@@ -52,7 +52,7 @@ class EngineWiringGuardTest {
         // Backup.
         "backupTarget" to emptySet(),
         "BucketBackupTarget" to setOf("backup/cloud/Repository.kt"), // in backupTarget, which nothing calls
-        "BackupEngine" to setOf("backup/BackupWorker.kt"), // a drive's run: the engine has no drive yet (pinned below)
+        "BackupEngine" to emptySet(),
         // Restore.
         "RestoreEngine" to setOf("backup/cloud/restore/RestoreJob.kt"), // a session of Kotlin's only
         "KotlinRestoreSession" to setOf("backup/cloud/restore/RestoreJob.kt"),
@@ -87,8 +87,6 @@ class EngineWiringGuardTest {
         // The share service: ping, cancel and "cancel all" are requests to it alone; a registration is the engine's.
         "ServiceRegistrar" to setOf("ui/backup/ShareLinksModel.kt", "ui/backup/ShareSiteModel.kt", "ui/cloudlib/ShareSheetModel.kt"),
         "ShareGateway" to setOf("backup/cloud/ShareStores.kt"),
-        // A backup to a drive, file by file.
-        "BackupEngine" to setOf("backup/BackupWorker.kt"),
     )
 
     @Test
@@ -99,8 +97,8 @@ class EngineWiringGuardTest {
             assertEquals("who calls $name", allowed, code.filterValues { call.containsMatchIn(it) }.keys)
         }
         assertEquals("the Kotlin writer's oracle", setOf("backup/cloud/KotlinRemovalsOracle.kt"), code.filterValues { "KotlinRemovalsOracle" in it }.keys)
-        // The one engine run the app makes itself is a drive's; a bucket's goes to the package.
-        assertTrue("if (drive != null) BackupEngine(drive, ledger, reader, config.arrangement).run(taken, control) else keyed!!.run(" in code.getValue("backup/BackupWorker.kt"))
+        // Both runs are the package's, over its engine.
+        assertTrue("if (onDrive != null) onDrive.run(taken, control, ledger, reader, config.arrangement) else keyed!!.run(" in code.getValue("backup/BackupWorker.kt"))
     }
 
     @Test

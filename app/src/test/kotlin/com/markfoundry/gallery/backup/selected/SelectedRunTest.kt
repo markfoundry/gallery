@@ -13,6 +13,7 @@ import com.markfoundry.sealedbucket.backup.FileBackupTarget
 import com.markfoundry.sealedbucket.backup.MemoryLedger
 import com.markfoundry.sealedbucket.backup.MemoryPhone
 import com.markfoundry.sealedbucket.backup.SimulatedKill
+import com.markfoundry.sealedbucket.backup.TargetUnavailable
 import com.markfoundry.sealedbucket.domain.BackupArrangement
 import com.markfoundry.sealedbucket.domain.BackupRecord
 import java.io.File
@@ -152,6 +153,18 @@ open class SelectedRunTest {
         assertEquals(listOf(2L), phone.opens.distinct())
         assertTrue(progress("r1").finished)
         assertEquals(2, progress("r1").done)
+    }
+
+    @Test
+    fun aLookAtTheDestinationThatCannotBeMadeAfterTheRunLeavesTheFileWaitingAndEndsNothing() {
+        select("r1", 1)
+        val picked = SelectedRun.of(store.value, target().id, mobileDataOnly = false, bucket = false)
+        val one = picked.sources(library, null, ledger).single()
+        picked.ledger(ledger)
+        ledger.record(target().id, BackupRecord(one.key, one.sizeBytes, one.modifiedMs, "2026/12/IMG_1.jpg", clock))
+        // The run counted the file as there, and the library went before the set asked where its copy is.
+        picked.ended(BackupResult(BackupEnd.Complete, 0, 1, 0, 0, 0), isThere = { throw TargetUnavailable("the engine cannot be used") }, listed = { true })
+        assertFalse("neither done nor failed", SelectedRun.of(store.value, target().id, mobileDataOnly = false, bucket = false).isEmpty())
     }
 
     @Test

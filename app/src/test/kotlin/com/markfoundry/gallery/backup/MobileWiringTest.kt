@@ -163,7 +163,7 @@ class MobileWiringTest {
     fun oneRunAtATimeIsStillTheWorkersRule() {
         // Both starts go through the same flag; the one that finds a run going ends at once, as before.
         assertEquals(1, Regex("""if \(!entered\(\)\) \{""").findAll(worker).count())
-        assertEquals("one for a drive, one for a bucket", 2, Regex("""BackupRunning\.global\.tryEnter(Host)?\(\)""").findAll(worker).count())
+        assertEquals("one way in, for a drive and a bucket", 1, Regex("""BackupRunning\.global\.tryEnter(Host)?\(\)""").findAll(worker).count())
         assertEquals(RunNext.DONE, RunGuard.whenBusy(restoreActive = false, ownFiles = false, behindSelection = false))
         assertTrue(worker.contains("return RunGuard.whenBusy(restoreActive = RestoreScheduler.active(app), ownFiles = host.keepsAsking || host.selected != null, behindSelection = host.selected == null && BackupScheduler.selectionRunning(app))"))
     }
@@ -236,9 +236,9 @@ class MobileWiringTest {
             }
         }
         // The same engine, target and ledger as every run: a mobile run only narrows the list of files it is given.
-        assertEquals(1, Regex("""BackupEngine\(""").findAll(worker).count())
+        assertEquals(1, Regex("""onDrive\.run\(""").findAll(worker).count())
         assertEquals(1, Regex("""keyed!!\.run\(""").findAll(worker).count())
-        assertFalse(src("backup/MobileRun.kt").contains("BackupEngine") || src("backup/MobileRun.kt").contains("CloudSession"))
+        assertFalse(src("backup/MobileRun.kt").contains("DriveBackup") || src("backup/MobileRun.kt").contains("CloudSession"))
     }
 
     @Test

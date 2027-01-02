@@ -98,9 +98,9 @@ class RunGuardTest {
 
     /** docs/RUST_WIRING.md section 5: the engine's run takes the engine's flag itself, so a worker that held it would back nothing up, without a word. */
     @Test
-    fun aRunToABucketLeavesTheEnginesFlagToItsOwnRunAndOneToADriveTakesIt() {
+    fun aRunToABucketOrADriveLeavesTheEnginesFlagToTheEnginesOwnRun() {
         assertTrue(worker.contains("private val config: BackupConfig = BackupStores.config(app).flow.value"))
-        assertTrue(worker.contains("private fun entered(): Boolean = if (config.isCloud) BackupRunning.global.tryEnterHost() else BackupRunning.global.tryEnter()"))
+        assertTrue(worker.contains("private fun entered(): Boolean = BackupRunning.global.tryEnterHost()"))
         assertEquals("the run is for the very choices the flag was taken for", 1, Regex(Regex.escape("val cloud = config.cloudTarget")).findAll(worker.substringAfter("private suspend fun runBackup(): RunNext {").substringBefore("internal object SliceEnd")).count())
         // The engine's flag was taken by a restore or a delete since: run again after it, with no ending saved and no dropped chain.
         val run = worker.substringAfter("private suspend fun runBackup(): RunNext {").substringBefore("internal object SliceEnd")

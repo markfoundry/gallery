@@ -54,7 +54,8 @@ object BackupAutoRule {
             BackupEnd.Complete -> !(r.copied == 0 && r.failed > 0 && pending <= r.failed)
             BackupEnd.Unavailable, BackupEnd.Held -> true
             // A cloud destination is never started by opening the app: it has a rule of its own ([cloudStart]: the charger and an unmetered network).
-            is BackupEnd.Cloud -> false
+            // A drive's run ends like this only when the engine could not be used, and the count of what waits is the engine's: it can be used now.
+            is BackupEnd.Cloud -> r.end == BackupEnd.Cloud(CloudWhy.FORMAT_UNAVAILABLE)
         }
     }
 

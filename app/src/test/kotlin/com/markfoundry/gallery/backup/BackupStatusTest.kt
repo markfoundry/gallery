@@ -9,6 +9,7 @@ import com.markfoundry.sealedbucket.backup.LedgerFull
 import com.markfoundry.sealedbucket.backup.MemoryLedger
 import com.markfoundry.sealedbucket.backup.TargetFull
 import com.markfoundry.sealedbucket.backup.TargetUnavailable
+import com.markfoundry.sealedbucket.backup.cloud.engine.planOnEngine
 import com.markfoundry.sealedbucket.domain.BackupArrangement
 import com.markfoundry.sealedbucket.domain.BackupRecord
 import com.markfoundry.sealedbucket.domain.BackupRemoved
@@ -26,6 +27,21 @@ class BackupStatusTest {
     private val trips = listOf(testItem(9, sizeBytes = 5_000).copy(relativePath = "Pictures/Trips/", bucket = "Trips"))
 
     private fun record(i: com.markfoundry.gallery.data.MediaItem) = BackupRecord(i.relativePath + i.name, i.sizeBytes, i.modifiedSec * 1000, "2026/12/${i.name}", 1)
+
+    /** A plan that asks [isThere] of each copy the ledger knows, as a look at the drive does. */
+    private fun looking(isThere: (BackupRecord) -> Boolean): BackupPlanOf = { facts, sources ->
+        facts.planOnEngine(sources, facts.records.values.filterNot(isThere).mapTo(HashSet()) { it.destPath })
+    }
+
+    @Test
+    fun aDriveThatCannotAnswerIsCountedByTheLedgerAloneAndAnEngineThatCannotBeUsedCountsNothing() {
+        val ledger = MemoryLedger()
+        for (i in camera) ledger.record(BackupTargetIds.saf(configured.treeUri!!), record(i))
+        assertEquals(0, BackupStatus.readFrom(ledger, configured, camera, held = false, plan = looking { throw java.io.IOException("no answer") })!!.pending)
+        val unusable = BackupStatus.overview(configured, camera, emptyMap(), null, plan = { _, _ -> null })
+        assertEquals("not known is never up to date", NotKnown.LIBRARY, unusable.notKnown)
+        assertEquals("Could not check", BackupStatus.toolLine(unusable, Locale.US))
+    }
 
     @Test
     fun noDestinationIsNotConfigured() {
@@ -60,7 +76,7 @@ class BackupStatusTest {
     fun aCopyDeletedOnTheDriveIsNotBackedUpAnyMore() {
         val ledger = camera.associate { it.relativePath + it.name to record(it) }
         val gone = setOf(camera[1].relativePath + camera[1].name)
-        val o = BackupStatus.overview(configured, camera, ledger, null, isOnDrive = { it.key !in gone })
+        val o = BackupStatus.overview(configured, camera, ledger, null, plan = looking { it.key !in gone })
         assertEquals(1, o.pending)
         assertEquals(1_000L, o.pendingBytes)
         assertEquals("1 item to back up", com.markfoundry.gallery.domain.BackupText.notBackedUp(o.pending, Locale.US))
@@ -71,8 +87,8 @@ class BackupStatusTest {
         // sealed-bucket/spec/DEDUP.md: two copies of one photo, the second recorded as held by the first's object (no upload of its own).
         val ledger = camera.take(2).associate { it.relativePath + it.name to record(it).copy(destPath = "o/id-shared") }
         assertEquals(3, BackupStatus.overview(configured, camera, ledger, null).pending)
-        assertEquals(3, BackupStatus.overview(configured, camera, ledger, null, isOnDrive = BackupStatus.cloudPresence(setOf("id-other"))!!).pending)
-        assertEquals("both go back in the queue", 5, BackupStatus.overview(configured, camera, ledger, null, isOnDrive = BackupStatus.cloudPresence(setOf("id-shared"))!!).pending)
+        assertEquals(3, BackupStatus.overview(configured, camera, ledger, null, plan = BackupStatus.withoutLost(setOf("id-other"))).pending)
+        assertEquals("both go back in the queue", 5, BackupStatus.overview(configured, camera, ledger, null, plan = BackupStatus.withoutLost(setOf("id-shared"))).pending)
     }
 
     @Test
@@ -80,7 +96,7 @@ class BackupStatusTest {
         // The ledger believes every copy; the bucket's last check found two objects missing (ids are the object names without "o/").
         val ledger = camera.associate { it.relativePath + it.name to record(it).copy(destPath = "o/id-" + it.id) }
         val lost = setOf("id-" + camera[0].id, "id-" + camera[3].id)
-        val o = BackupStatus.overview(configured, camera, ledger, null, isOnDrive = BackupStatus.cloudPresence(lost)!!)
+        val o = BackupStatus.overview(configured, camera, ledger, null, plan = BackupStatus.withoutLost(lost))
         assertEquals("the two the bucket lacks are to be copied again", 2, o.pending)
         assertEquals(2_000L, o.pendingBytes)
         assertNull("nothing known missing: the ledger alone", BackupStatus.cloudPresence(emptySet()))
@@ -107,7 +123,7 @@ class BackupStatusTest {
         val id = BackupTargetIds.saf(configured.treeUri!!)
         for (i in camera.take(2)) record(i).let { ledger.recordRemoved(id, BackupRemoved(it.key, it.sizeBytes, it.modifiedMs, it.destPath, 1)) }
         assertEquals(camera.size - 2, BackupStatus.readFrom(ledger, configured, camera, held = false)!!.pending)
-        assertEquals("and with a look at the drive", camera.size - 2, BackupStatus.readFrom(ledger, configured, camera, held = false, isOnDrive = { true })!!.pending)
+        assertEquals("and with a look at the drive", camera.size - 2, BackupStatus.readFrom(ledger, configured, camera, held = false, plan = looking { true })!!.pending)
     }
 
     /** One helper reads the ledger's whole word: no plan in the app is made from the copied and refused rows alone. */
@@ -124,7 +140,7 @@ class BackupStatusTest {
         val id = BackupTargetIds.saf(configured.treeUri!!)
         for (i in camera) ledger.record(id, record(i))
         assertEquals(0, BackupStatus.readFrom(ledger, configured, camera, held = false)!!.pending)
-        assertEquals(5, BackupStatus.readFrom(ledger, configured, camera, held = false, isOnDrive = { false })!!.pending)
+        assertEquals(5, BackupStatus.readFrom(ledger, configured, camera, held = false, plan = looking { false })!!.pending)
     }
 
     @Test
@@ -132,17 +148,17 @@ class BackupStatusTest {
         val ledger = MemoryLedger()
         val id = BackupTargetIds.saf(configured.treeUri!!)
         for (i in camera) ledger.record(id, record(i))
-        val gone = BackupStatus.readFrom(ledger, configured, camera, held = false, isOnDrive = { throw TargetUnavailable("unplugged") })
+        val gone = BackupStatus.readFrom(ledger, configured, camera, held = false, plan = looking { throw TargetUnavailable("unplugged") })
         assertEquals(0, gone!!.pending)
     }
 
     @Test
     fun aDriveThatIsFullWhileItIsLookedAtIsCountedByTheLedgerAloneToo() {
-        // DrivePresence tells a full drive on (a copy is never made on a doubt); the page must not fail on it.
+        // A look at a drive tells a full one on (a copy is never made on a doubt); the page must not fail on it.
         val ledger = MemoryLedger()
         val id = BackupTargetIds.saf(configured.treeUri!!)
         for (i in camera) ledger.record(id, record(i))
-        val full = BackupStatus.readFrom(ledger, configured, camera, held = false, isOnDrive = { throw TargetFull("the drive is full") })
+        val full = BackupStatus.readFrom(ledger, configured, camera, held = false, plan = looking { throw TargetFull("the drive is full") })
         assertEquals(0, full!!.pending)
     }
 
