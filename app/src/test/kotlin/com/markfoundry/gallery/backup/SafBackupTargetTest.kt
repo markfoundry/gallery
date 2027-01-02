@@ -2,8 +2,8 @@ package com.markfoundry.gallery.backup
 
 import com.markfoundry.sealedbucket.backup.BackupControl
 import com.markfoundry.sealedbucket.backup.BackupEnd
-import com.markfoundry.sealedbucket.backup.BackupEngine
 import com.markfoundry.sealedbucket.backup.BackupTarget
+import com.markfoundry.sealedbucket.backup.DriveEngine
 import com.markfoundry.sealedbucket.backup.MemoryLedger
 import com.markfoundry.sealedbucket.backup.MemoryPhone
 import com.markfoundry.sealedbucket.backup.TargetEntry
@@ -26,7 +26,10 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /** [SafBackupTarget] against a provider in memory: what it writes, where, and how each failure is told apart. */
-class SafBackupTargetTest {
+open class SafBackupTargetTest {
+    /** The engine these cases run on: each runs on both. */
+    internal open val on = DriveEngine.KOTLIN
+
     private val provider = FakeDocumentProvider()
     private val tree = "content://com.android.externalstorage.documents/tree/1234-ABCD%3A"
     private val ledger = MemoryLedger()
@@ -45,7 +48,7 @@ class SafBackupTargetTest {
     /** An entry known by its name only (a file the engine has not listed): the target finds it by looking. */
     private fun named(name: String) = TargetEntry(name, 0, 0, false)
 
-    private fun engine(t: BackupTarget) = BackupEngine(t, ledger, phone, BackupArrangement.BY_DATE, utc) { 1_800_000_000_000L }
+    private fun engine(t: BackupTarget) = on.of(t, ledger, phone, BackupArrangement.BY_DATE, utc) { 1_800_000_000_000L }
 
     // ---- where the copies go
 
@@ -481,4 +484,8 @@ class SafBackupTargetTest {
         // root, Photos backup, 2026, 12 to find the folder once: no listing per file.
         assertTrue("${provider.childrenCalls - before} listings", provider.childrenCalls - before <= 5)
     }
+}
+
+class SafBackupTargetRustTest : SafBackupTargetTest() {
+    override val on = DriveEngine.RUST
 }

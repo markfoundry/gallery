@@ -2,8 +2,8 @@ package com.markfoundry.gallery.backup
 
 import com.markfoundry.gallery.domain.BackupSelection
 import com.markfoundry.gallery.testItem
-import com.markfoundry.sealedbucket.backup.BackupEngine
 import com.markfoundry.sealedbucket.backup.BackupTarget
+import com.markfoundry.sealedbucket.backup.DriveEngine
 import com.markfoundry.sealedbucket.backup.FileBackupTarget
 import com.markfoundry.sealedbucket.backup.MemoryLedger
 import com.markfoundry.sealedbucket.backup.MemoryPhone
@@ -20,7 +20,10 @@ import org.junit.rules.TemporaryFolder
  * The engine over the sources the app's selection rule makes of the library ([BackupSelection], an app type): one name on two volumes,
  * and what "already there" means for it. The engine's other cases are in the package's BackupEngineTest.
  */
-class BackupEngineSelectionTest {
+open class BackupEngineSelectionTest {
+    /** The engine these cases run on: each runs on both. */
+    internal open val on = DriveEngine.KOTLIN
+
     @get:Rule val tmp = TemporaryFolder()
 
     private val phone = MemoryPhone()
@@ -30,7 +33,7 @@ class BackupEngineSelectionTest {
 
     private fun root(): File = File(tmp.root, "drive").also { it.mkdirs() }
 
-    private fun engine(target: BackupTarget) = BackupEngine(target, ledger, phone, BackupArrangement.BY_DATE, utc) { clock++ }
+    private fun engine(target: BackupTarget) = on.of(target, ledger, phone, BackupArrangement.BY_DATE, utc) { clock++ }
 
     private fun File.under(vararg parts: String) = parts.fold(this) { f, p -> File(f, p) }
 
@@ -120,4 +123,8 @@ class BackupEngineSelectionTest {
         assertEquals(0, again.copied + again.alreadyThere)
         assertTrue(phone.opens.isEmpty())
     }
+}
+
+class BackupEngineSelectionRustTest : BackupEngineSelectionTest() {
+    override val on = DriveEngine.RUST
 }

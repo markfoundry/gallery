@@ -4,6 +4,7 @@ import com.markfoundry.gallery.data.MediaItem
 import com.markfoundry.gallery.domain.BackupConfig
 import com.markfoundry.gallery.domain.BackupSelection
 import com.markfoundry.gallery.testItem
+import com.markfoundry.sealedbucket.backup.withoutTheEngine
 import com.markfoundry.sealedbucket.backup.cloud.library.Link
 import com.markfoundry.sealedbucket.domain.BackupRecord
 import com.markfoundry.sealedbucket.domain.BackupRemoved
@@ -210,5 +211,10 @@ class SelectedAskTest {
         assertEquals(AskPlan.NoDestination, SelectedAsk.plan(chosen(1), facts(config = BackupConfig()), mobileData = null))
         assertEquals(AskPlan.Restoring, SelectedAsk.plan(chosen(1), facts(restoring = true), mobileData = null))
         assertEquals(AskPlan.VaultFirst, SelectedAsk.plan(chosen(1), facts(vaultImport = true), mobileData = null))
+    }
+
+    @Test
+    fun withAnEngineThatCannotBeUsedTheSelectionIsNotCalledBackedUpNorQueued() {
+        assertEquals(AskPlan.CannotRun, withoutTheEngine { SelectedAsk.plan(chosen(1, 2), facts(backedUp = listOf(2)), mobileData = null) })
     }
 }

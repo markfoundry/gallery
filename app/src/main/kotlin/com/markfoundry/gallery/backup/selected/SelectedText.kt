@@ -13,6 +13,7 @@ object SelectedText {
     const val OPEN = "View"
     const val NO_DESTINATION = "Choose where to back up first"
     const val NO_ROOM = "Not backed up. The phone has no room to keep the list. Free up some space and try again."
+    const val CANNOT_RUN = "Not backed up. Backup cannot be used right now. Restart the app and try again."
     const val MOBILE_TITLE = "Use mobile data?"
     const val MOBILE_YES = "Use mobile data"
     const val MOBILE_NO = "Wait for Wi-Fi"

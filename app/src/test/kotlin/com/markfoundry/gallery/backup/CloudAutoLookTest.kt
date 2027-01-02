@@ -13,11 +13,13 @@ import com.markfoundry.sealedbucket.backup.BackupFinish
 import com.markfoundry.sealedbucket.backup.BackupLedger
 import com.markfoundry.sealedbucket.backup.BackupResult
 import com.markfoundry.sealedbucket.backup.MemoryLedger
+import com.markfoundry.sealedbucket.backup.withoutTheEngine
 import com.markfoundry.sealedbucket.domain.BackupRecord
 import com.markfoundry.sealedbucket.domain.BackupRemoved
 import com.markfoundry.sealedbucket.domain.BackupSource
 import java.util.concurrent.Executor
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -327,5 +329,19 @@ class CloudAutoLookTest {
         assertNull(CloudAutoLook(one).look(now))
         val unrestricted = Env().apply { watch = BackupWatchState(cuts = cut, cutAtMs = cut.mapValues { now }); foreground = true }
         assertNull(CloudAutoLook(unrestricted).look(now))
+    }
+
+    @Test
+    fun withAnEngineThatCannotBeUsedNeitherLookStartsSaysOrRemembersAnything() {
+        // Files wait since two days ago: a look that took "not known" for "nothing waits" would forget that.
+        val env = Env().apply { sawPending(3, 0, now - 2 * day) }
+        val before = env.watch
+        withoutTheEngine {
+            assertEquals(CloudNo.NOTHING_NEW, CloudAutoLook(env).look(now))
+            assertFalse(CloudWatchLook(env).look(now))
+        }
+        assertEquals(before, env.watch)
+        assertTrue(env.started.isEmpty() && env.alerts.isEmpty())
+        assertTrue("the same look with it tells", CloudWatchLook(env).look(now))
     }
 }

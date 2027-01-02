@@ -5,6 +5,7 @@ import com.markfoundry.gallery.data.MediaItem
 import com.markfoundry.gallery.domain.BackupConfig
 import com.markfoundry.gallery.domain.BackupSelection
 import com.markfoundry.gallery.testItem
+import com.markfoundry.sealedbucket.backup.withoutTheEngine
 import com.markfoundry.sealedbucket.backup.BackupEnd
 import com.markfoundry.sealedbucket.backup.BackupFinish
 import com.markfoundry.sealedbucket.backup.BackupLedger
@@ -175,5 +176,12 @@ class BackupAutoLookTest {
         val env = Env(on())
         assertTrue(look(env))
         assertEquals(0, env.takesFilesAsked)
+    }
+
+    @Test
+    fun withAnEngineThatCannotBeUsedNothingIsKnownSoNothingStarts() {
+        val env = Env(on())
+        assertFalse(withoutTheEngine { look(env) })
+        assertEquals(0, env.started)
     }
 }

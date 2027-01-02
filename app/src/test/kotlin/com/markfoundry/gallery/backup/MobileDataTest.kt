@@ -251,7 +251,7 @@ class MobileDataTest {
         assertEquals("an id the library does not have", 0L, added(77))
         // The run's own plan reads the same rule.
         val sources = items.map { source(it.id, 10) }
-        assertEquals(4, MobileData.plan(sources, LedgerFacts(emptyMap(), emptyMap(), emptyMap()), items, allowed, BackupWatchState(), 100).fresh)
+        assertEquals(4, MobileData.plan(sources, LedgerFacts(emptyMap(), emptyMap(), emptyMap()), items, allowed, BackupWatchState(), 100)?.fresh)
     }
 
     @Test

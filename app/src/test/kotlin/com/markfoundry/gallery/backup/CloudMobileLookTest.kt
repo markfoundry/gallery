@@ -9,6 +9,7 @@ import com.markfoundry.gallery.domain.BackupSelection
 import com.markfoundry.gallery.domain.CloudConfig
 import com.markfoundry.gallery.testItem
 import com.markfoundry.gallery.ui.models.Connection
+import com.markfoundry.sealedbucket.backup.withoutTheEngine
 import com.markfoundry.sealedbucket.backup.BackupLedger
 import com.markfoundry.sealedbucket.backup.MemoryLedger
 import com.markfoundry.sealedbucket.domain.BackupRecord
@@ -242,5 +243,13 @@ class CloudMobileLookTest {
         assertTrue(env.started.isEmpty())
         assertNull(env.look(now - 60_000 + BackupAutoRule.NO_PROGRESS_HOLD_MS))
         assertEquals(1, env.started.size)
+    }
+
+    @Test
+    fun withAnEngineThatCannotBeUsedNothingIsKnownSoNothingStartsAndNothingIsSaid() {
+        val env = Env()
+        assertEquals(No.HELD, withoutTheEngine { env.look() })
+        assertTrue(env.started.isEmpty() && env.alerts.isEmpty())
+        assertNull("the same look with it starts a run", env.look())
     }
 }

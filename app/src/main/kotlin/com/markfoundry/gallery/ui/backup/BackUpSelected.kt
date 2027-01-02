@@ -102,6 +102,7 @@ class BackUpSelected internal constructor(
             when (val plan = answer.plan) {
                 AskPlan.NoDestination -> say(SelectedText.NO_DESTINATION, open = true)
                 AskPlan.PhoneFull -> say(SelectedText.NO_ROOM)
+                AskPlan.CannotRun -> say(SelectedText.CANNOT_RUN)
                 AskPlan.Restoring -> say(BackupPageText.RESTORING)
                 AskPlan.VaultFirst -> say(BackupMessages.VAULT_FIRST)
                 is AskPlan.NothingToDo -> say(SelectedText.nothing(plan.sorted))
