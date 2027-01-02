@@ -154,7 +154,7 @@ private fun Said(text: String) {
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun DeleteSheet(deletes: CloudDeletes, items: List<DeleteItem>, librarySize: Int, onDismiss: () -> Unit, onAsked: () -> Unit, askCount: Boolean = true) {
+fun DeleteSheet(deletes: CloudDeletes, items: List<DeleteItem>, librarySize: Int, onDismiss: () -> Unit, onAsked: () -> Unit, askCount: Boolean = true, pictures: (@Composable () -> Unit)? = null) {
     val locale = LocalConfiguration.current.locales[0]
     val scope = rememberCoroutineScope()
     val firstDelete by produceState(false, deletes) { value = deletes.firstDelete() }
@@ -167,9 +167,12 @@ fun DeleteSheet(deletes: CloudDeletes, items: List<DeleteItem>, librarySize: Int
     val asking = remember(items) { mutableStateOf(false) }
     val mayLeave = remember(asking) { { _: SheetValue -> !asking.value } }
     val leave = { if (!asking.value) onDismiss() }
-    ModalBottomSheet(onDismissRequest = leave, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true, confirmValueChange = mayLeave)) {
+    val sheet = rememberModalBottomSheetState(skipPartiallyExpanded = true, confirmValueChange = mayLeave)
+    val settled by rememberSettled(sheet)
+    ModalBottomSheet(onDismissRequest = leave, sheetState = sheet) {
         Column(Modifier.fillMaxWidth().padding(horizontal = Spacing.l).padding(bottom = Spacing.l)) {
             DotHeading(page.title, style = MaterialTheme.typography.titleLarge, maxLines = Int.MAX_VALUE)
+            pictures?.invoke()
             Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()).padding(top = Spacing.sm), verticalArrangement = Arrangement.spacedBy(Spacing.sm)) {
                 for (fact in page.facts) Text(fact, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 for (warning in page.warnings) Text(warning, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error)
@@ -177,7 +180,7 @@ fun DeleteSheet(deletes: CloudDeletes, items: List<DeleteItem>, librarySize: Int
             }
             if (page.count > 0 && page.asksCount) TypedCount(page.typeLabel, typed) { typed = it }
             refused?.let { Said(it) }
-            RedButton(page.button, enabled = page.mayConfirm(typed) && !asking.value) {
+            RedButton(page.button, enabled = page.mayConfirm(typed) && (page.asksCount || settled) && !asking.value) {
                 asking.value = true
                 scope.launch {
                     askedInOnePiece({ deletes.delete(items) }) { asked ->
@@ -206,13 +209,15 @@ fun EraseSheet(deletes: CloudDeletes, chosen: List<HeldItem>, cannotErase: Boole
     val asking = remember(chosen) { mutableStateOf(false) }
     val mayLeave = remember(asking) { { _: SheetValue -> !asking.value } }
     val leave = { if (!asking.value) onDismiss() }
-    ModalBottomSheet(onDismissRequest = leave, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true, confirmValueChange = mayLeave)) {
+    val sheet = rememberModalBottomSheetState(skipPartiallyExpanded = true, confirmValueChange = mayLeave)
+    val settled by rememberSettled(sheet)
+    ModalBottomSheet(onDismissRequest = leave, sheetState = sheet) {
         Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = Spacing.l).padding(bottom = Spacing.l)) {
             DotHeading(page.title, style = MaterialTheme.typography.titleLarge, maxLines = Int.MAX_VALUE)
             pictures()
             for (line in page.lines) Text(line, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(top = Spacing.sm))
             if (page.asksCount) TypedCount(page.typeLabel, typed) { typed = it }
-            RedButton(page.button, enabled = page.mayConfirm(typed) && !asking.value) {
+            RedButton(page.button, enabled = page.mayConfirm(typed) && (page.asksCount || settled) && !asking.value) {
                 asking.value = true
                 scope.launch {
                     askedInOnePiece({ deletes.eraseNow(chosen) }) { asked ->

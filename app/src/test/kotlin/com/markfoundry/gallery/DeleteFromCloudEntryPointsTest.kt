@@ -135,7 +135,8 @@ class DeleteFromCloudEntryPointsTest {
         assertTrue(sheets.contains("internal suspend fun <T> askedInOnePiece(ask: suspend () -> T, then: (T) -> Unit) = withContext(NonCancellable) { then(ask()) }"))
         assertTrue(sheet.contains("val leave = { if (!asking.value) onDismiss() }"))
         assertTrue(sheet.contains("val mayLeave = remember(asking) { { _: SheetValue -> !asking.value } }"))
-        assertTrue(sheet.contains("ModalBottomSheet(onDismissRequest = leave, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true, confirmValueChange = mayLeave))"))
+        assertTrue(sheet.contains("val sheet = rememberModalBottomSheetState(skipPartiallyExpanded = true, confirmValueChange = mayLeave)"))
+        assertTrue(sheet.contains("ModalBottomSheet(onDismissRequest = leave, sheetState = sheet)"))
         assertEquals("no way out of the sheet goes round it", 0, Regex("""onDismiss\b(?!\()""").findAll(sheet.substringAfter("val leave")).count())
         assertTrue(sheet.contains("TextButton(onClick = leave, enabled = !asking.value"))
     }
